@@ -35,7 +35,7 @@
 
     <section class="surface detail-surface">
       <el-tabs :model-value="activeTab" class="detail-tabs" @tab-change="changeTab">
-        <el-tab-pane v-for="tab in tabs" :key="tab.name" :label="tab.label" :name="tab.name" />
+        <el-tab-pane v-for="tab in visibleTabs" :key="tab.name" :label="tab.label" :name="tab.name" />
       </el-tabs>
 
       <div class="tab-content">
@@ -106,6 +106,10 @@
               </div></el-collapse-item
             ></el-collapse
           >
+        </template>
+
+        <template v-else-if="activeTab === 'netmgmt'">
+          <NetmgmtHostView :cluster="clusterName" />
         </template>
 
         <template v-else>
@@ -451,15 +455,19 @@ import StatusTag from '@/components/StatusTag.vue'
 import MetricCard from '@/components/MetricCard.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import YamlEditorDialog from '@/components/YamlEditorDialog.vue'
+import NetmgmtHostView from '@/components/netmgmt/NetmgmtHostView.vue'
 import { clusterApi } from '@/api/cluster'
 import { monitorApi } from '@/api/observability'
 import { resourceApi, type ResourceDefinition } from '@/api/resource'
 import type { ClusterInfo, KubeResource } from '@/types/api'
 import { asText, formatBytes, formatDate, formatNumber, getByPath } from '@/utils/format'
 import { useViewport } from '@/composables/useViewport'
+import { canAccessPath } from '@/config/policy'
+import { useAuthStore } from '@/stores/auth'
+import { useFeatureStore } from '@/stores/feature'
 import { fromYAML, toYAML } from '@/utils/yaml'
 
-type TabName = 'info' | 'node' | 'storageclass' | 'persistentvolumes' | 'network' | 'monitor'
+type TabName = 'info' | 'node' | 'storageclass' | 'persistentvolumes' | 'network' | 'netmgmt' | 'monitor'
 interface MonitorMetric {
   label: string
   value: string
@@ -490,6 +498,7 @@ const tabs: Array<{ name: TabName; label: string }> = [
   { name: 'storageclass', label: '存储类别' },
   { name: 'persistentvolumes', label: '持久存储' },
   { name: 'network', label: '网络策略' },
+  { name: 'netmgmt', label: '网络管理' },
   { name: 'monitor', label: '监控' },
 ]
 const definitions: Partial<Record<TabName, ResourceDefinition>> = {
@@ -547,6 +556,26 @@ let summaryGeneration = 0
 let tabGeneration = 0
 const clusterName = computed(() => String(route.params.name || ''))
 const activeTab = computed<TabName>(() => (tabs.some((tab) => tab.name === route.params.tab) ? (route.params.tab as TabName) : 'info'))
+const auth = useAuthStore()
+const features = useFeatureStore()
+const featureAccess = computed(() => ({
+  monitoring: features.monitoring,
+  logseer: features.logseer,
+  audit: features.audit,
+  netmgmt: features.netmgmt,
+}))
+// The tab set is filtered through the same page-policy table as the router guard and
+// the sidebar: the 网络管理 tab is the only cluster sub-page behind the netmgmt feature.
+const visibleTabs = computed(() =>
+  tabs.filter((tab) =>
+    canAccessPath(
+      `/platform/cluster/${encodeURIComponent(clusterName.value)}/${tab.name}`,
+      auth.identities,
+      featureAccess.value,
+      features.auditEnabled,
+    ),
+  ),
+)
 const clusterTitle = computed(
   () => cluster.value?.clusterDisplayName || cluster.value?.annotations?.['cluster.kubecube.io/cn-name'] || clusterName.value,
 )
@@ -1033,7 +1062,7 @@ async function loadMonitor(generation: number) {
   }))
 }
 async function loadTab() {
-  if (!clusterName.value || activeTab.value === 'info') return
+  if (!clusterName.value || activeTab.value === 'info' || activeTab.value === 'netmgmt') return
   const generation = ++tabGeneration
   tabLoading.value = true
   tabError.value = ''

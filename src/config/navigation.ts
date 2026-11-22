@@ -58,6 +58,7 @@ export const controlNavigation: NavItem[] = [
       { label: '告警策略组', path: '/control/AlertmanagerConfig/list' },
     ],
   },
+  { label: '网络管理', path: '/control/netmgmt', icon: 'Connection' },
   { label: '常用工具', path: '/control/bootstrap', icon: 'SetUp' },
 ]
 

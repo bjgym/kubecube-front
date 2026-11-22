@@ -56,6 +56,12 @@ const routes: RouteRecordRaw[] = [
             component: () => import('@/views/control/LogSearchView.vue'),
             meta: { title: '日志查询' },
           },
+          {
+            path: 'netmgmt',
+            name: 'control.netmgmt',
+            component: () => import('@/views/control/NetmgmtStandaloneView.vue'),
+            meta: { title: '网络管理' },
+          },
           { path: 'crd', redirect: '/control/crd/Cluster' },
           {
             path: 'crd/:level',
@@ -173,7 +179,7 @@ const routes: RouteRecordRaw[] = [
           },
           { path: 'cluster/:name', redirect: (to) => `/platform/cluster/${to.params.name}/info` },
           {
-            path: 'cluster/:name/:tab(info|node|storageclass|persistentvolumes|network|monitor)',
+            path: 'cluster/:name/:tab(info|node|storageclass|persistentvolumes|network|netmgmt|monitor)',
             name: 'platform.cluster.detail',
             component: () => import('@/views/platform/ClusterDetailView.vue'),
             meta: { title: '集群详情' },
@@ -266,7 +272,12 @@ router.beforeEach(async (to) => {
     storageLikeSaveLastLocation(to.fullPath)
     return { name: 'login', query: { redirect: to.fullPath } }
   }
-  const features = { monitoring: featureStore.monitoring, logseer: featureStore.logseer, audit: featureStore.audit }
+  const features = {
+    monitoring: featureStore.monitoring,
+    logseer: featureStore.logseer,
+    audit: featureStore.audit,
+    netmgmt: featureStore.netmgmt,
+  }
   if (!canAccessPath(to.path, auth.identities, features, featureStore.auditEnabled)) return { name: 'noauth' }
   const workload = typeof to.params.workload === 'string' ? to.params.workload : ''
   if (workload && !getResourceConfig(workload)) return { name: 'not-found' }

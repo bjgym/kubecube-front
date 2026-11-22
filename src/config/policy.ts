@@ -1,7 +1,7 @@
 import type { ManagerRole, RoleIdentities } from '@/types/api'
 import { hasAnyRole, managerRoles } from './access'
 
-export type FeatureKey = 'monitoring' | 'logseer' | 'audit'
+export type FeatureKey = 'monitoring' | 'logseer' | 'audit' | 'netmgmt'
 
 export interface PagePolicy {
   roles?: ManagerRole[]
@@ -14,14 +14,25 @@ export interface FeatureAccess {
   monitoring: boolean
   logseer: boolean
   audit: boolean
+  netmgmt: boolean
 }
 
 /**
  * The single page-authorization table. Router guards and the sidebar both read
  * this table; do not add role or feature checks to route meta or navigation
  * items. More specific prefixes must come before their parents.
+ *
+ * An optional `match` narrows an entry to one exact path shape; it exists for
+ * /platform/cluster/<cluster>/netmgmt, which belongs to a feature but lives
+ * below the generic /platform/cluster/ prefix that must stay ungated.
  */
-const policies: Array<{ prefix: string; policy: PagePolicy }> = [
+const policies: Array<{ prefix: string; policy: PagePolicy; match?: RegExp }> = [
+  // The netmgmt tab of a cluster is the only cluster sub-page behind a feature.
+  {
+    prefix: '/platform/cluster/',
+    match: /^\/platform\/cluster\/[^/]+\/netmgmt$/,
+    policy: { roles: ['platformAdmin'], feature: 'netmgmt' },
+  },
   { prefix: '/platform/user/', policy: { roles: ['platformAdmin'] } },
   { prefix: '/platform/quota', policy: { roles: ['platformAdmin'] } },
   { prefix: '/platform/audit', policy: { roles: ['platformAdmin'], feature: 'audit', requireAuditEnabled: true } },
@@ -43,10 +54,13 @@ const policies: Array<{ prefix: string; policy: PagePolicy }> = [
   { prefix: '/control/AlertmanagerConfig', policy: { feature: 'monitoring' } },
   { prefix: '/control/lens/', policy: { feature: 'logseer' } },
   { prefix: '/control/logconfigs/', policy: { feature: 'logseer' } },
+  // The standalone netmgmt entry is manager-only; ordinary tenant users keep no
+  // entry and the backend still filters with SSAR.
+  { prefix: '/control/netmgmt', policy: { feature: 'netmgmt', requiresManager: true } },
 ]
 
 export function policyForPath(path: string): PagePolicy {
-  return policies.find((entry) => path.startsWith(entry.prefix))?.policy || {}
+  return policies.find((entry) => path.startsWith(entry.prefix) && (!entry.match || entry.match.test(path)))?.policy || {}
 }
 
 export function canAccessPath(

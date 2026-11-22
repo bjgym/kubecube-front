@@ -104,7 +104,12 @@ const activePath = computed(() => route.path)
 const activeArea = computed(() =>
   isPlatform.value ? 'platform' : isControl.value ? 'console' : route.name === 'namespace' ? 'workspace' : '',
 )
-const featureAccess = computed(() => ({ monitoring: features.monitoring, logseer: features.logseer, audit: features.audit }))
+const featureAccess = computed(() => ({
+  monitoring: features.monitoring,
+  logseer: features.logseer,
+  audit: features.audit,
+  netmgmt: features.netmgmt,
+}))
 const canManagePlatform = computed(() => canAccessPath('/platform/', auth.identities, featureAccess.value, features.auditEnabled))
 function canSee(item: NavItem): boolean {
   if (item.path && !canAccessPath(item.path, auth.identities, featureAccess.value, features.auditEnabled)) return false

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { canAccessPath } from '@/config/policy'
+import { canAccessPath, policyForPath } from '@/config/policy'
 import type { RoleIdentities } from '@/types/api'
 
 const platform: RoleIdentities = { platformAdmin: true, tenantAdmin: false, projectAdmin: false }
 const tenant: RoleIdentities = { platformAdmin: false, tenantAdmin: true, projectAdmin: false }
 const project: RoleIdentities = { platformAdmin: false, tenantAdmin: false, projectAdmin: true }
 const normal: RoleIdentities = {}
-const features = { monitoring: true, logseer: true, audit: true }
+const features = { monitoring: true, logseer: true, audit: true, netmgmt: true }
 
 describe('page policy', () => {
   it('keeps platform-only pages for platform administrators', () => {
@@ -49,5 +49,28 @@ describe('page policy', () => {
     expect(canAccessPath('/control/lens/normal', normal, { ...features, logseer: false }, true)).toBe(false)
     expect(canAccessPath('/control/PrometheusRule/list', normal, { ...features, monitoring: false }, true)).toBe(false)
     expect(canAccessPath('/control/AlertmanagerConfig/list', normal, { ...features, monitoring: false }, true)).toBe(false)
+  })
+
+  it('gates the netmgmt cluster tab precisely without touching other cluster tabs', () => {
+    const tab = '/platform/cluster/pivot/netmgmt'
+    expect(policyForPath(tab)).toEqual({ roles: ['platformAdmin'], feature: 'netmgmt' })
+    expect(policyForPath('/platform/cluster/pivot/network')).toEqual({ roles: ['platformAdmin'] })
+    expect(canAccessPath(tab, platform, features, true)).toBe(true)
+    expect(canAccessPath(tab, platform, { ...features, netmgmt: false }, true)).toBe(false)
+    expect(canAccessPath(tab, tenant, features, true)).toBe(false)
+    expect(canAccessPath(tab, project, features, true)).toBe(false)
+    // The feature gate must not leak onto the built-in cluster tabs.
+    for (const other of ['info', 'node', 'storageclass', 'persistentvolumes', 'network', 'monitor']) {
+      expect(canAccessPath(`/platform/cluster/pivot/${other}`, platform, { ...features, netmgmt: false }, true), other).toBe(true)
+    }
+  })
+
+  it('gives managers the standalone netmgmt entry but keeps ordinary users out', () => {
+    expect(policyForPath('/control/netmgmt')).toEqual({ feature: 'netmgmt', requiresManager: true })
+    expect(canAccessPath('/control/netmgmt', platform, features, true)).toBe(true)
+    expect(canAccessPath('/control/netmgmt', tenant, features, true)).toBe(true)
+    expect(canAccessPath('/control/netmgmt', project, features, true)).toBe(true)
+    expect(canAccessPath('/control/netmgmt', normal, features, true)).toBe(false)
+    expect(canAccessPath('/control/netmgmt', tenant, { ...features, netmgmt: false }, true)).toBe(false)
   })
 })
