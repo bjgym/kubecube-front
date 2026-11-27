@@ -2,6 +2,7 @@
 
 ## Feature
 
+- add the application centre: resource groups and their members, AI sessions with their one-time token reveal, authorizations with an absorbed badge and a resolved-scope preview, change requests, and the request centre; the section is gated by the mcp feature switch and authorized in policy.ts like every other page
 - rebuild the console with Vue 3, TypeScript, Vite, Pinia and Element Plus while preserving the existing KubeCube API, session, route and workspace-context contracts
 - unify responsive application navigation, workspace selection, resource lists and details, forms, monitoring, logs, YAML editing and browser terminals under one design system
 - add backend-independent UI preview data and unit coverage for Kubernetes API paths, YAML processing, scope query inheritance and readable resource status
