@@ -11,6 +11,7 @@ export const useFeatureStore = defineStore('feature', () => {
   const logseer = computed(() => features.value.logseer === true)
   const audit = computed(() => features.value.audit === true)
   const netmgmt = computed(() => features.value.netmgmt === true)
+  const mcp = computed(() => features.value.mcp === true)
   const auditAvailable = computed(() => audit.value && auditEnabled.value)
 
   async function load() {
@@ -33,5 +34,5 @@ export const useFeatureStore = defineStore('feature', () => {
     }
   }
 
-  return { features, loaded, auditEnabled, monitoring, logseer, audit, netmgmt, auditAvailable, load }
+  return { features, loaded, auditEnabled, monitoring, logseer, audit, netmgmt, mcp, auditAvailable, load }
 })

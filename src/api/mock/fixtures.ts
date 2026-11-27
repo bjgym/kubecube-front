@@ -1,4 +1,12 @@
 import type { ClusterInfo, KubeResource } from '@/types/api'
+import type {
+  AgentChangeRequest,
+  AgentPermission,
+  AgentPermissionRequest,
+  AgentPermissionResolved,
+  AgentSession,
+  ResourceGroup,
+} from '@/types/agent'
 
 const created = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString()
 
@@ -665,3 +673,205 @@ export const auditItems = Array.from({ length: 18 }, (_, index) => ({
   status: index === 6 ? 'failed' : 'success',
   timestamp: created(index + 1),
 }))
+
+// ---- MCP application centre (mock fixtures) -------------------------------
+// One group, two sessions, one absorbed authorization, one pending change
+// request and one pending permission request: the minimum the console pages and
+// the two mock E2E cases need.
+
+const agentNamespace = 'online-shop'
+const agentCluster = 'production-shanghai'
+const agentGroupUID = 'rg-shop-web-7f1c4a62'
+const agentGroupRef = { name: 'shop-web', uid: agentGroupUID, cluster: agentCluster, namespace: agentNamespace }
+
+export const resourceGroups: ResourceGroup[] = [
+  {
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'ResourceGroup',
+    metadata: {
+      name: 'shop-web',
+      namespace: agentNamespace,
+      uid: agentGroupUID,
+      creationTimestamp: created(30),
+      labels: { 'kubecube.io/tenant': 'digital-retail', 'kubecube.io/project': 'online-business' },
+      resourceVersion: '501',
+    },
+    spec: {
+      displayName: '在线商城',
+      description: 'shop-web 前端与配置，供 AI 会话只读排查与沙箱验证。',
+      cluster: agentCluster,
+      scope: { deniedKinds: ['v1/Secret'] },
+      agent: { defaultMode: 'readonly', maxSessionTTL: '2h' },
+    },
+    status: {
+      phase: 'Ready',
+      groupUID: agentGroupUID,
+      environment: 'prod',
+      members: { declared: 2, derived: 3, unlabelledWarnings: 0 },
+      conditions: [
+        {
+          type: 'Ready',
+          status: 'True',
+          reason: 'MembersObserved',
+          message: '已观测到 2 个声明成员与 3 个派生成员。',
+          lastTransitionTime: created(30),
+        },
+      ],
+      observedGeneration: 1,
+    },
+    members: [
+      { apiVersion: 'apps/v1', kind: 'Deployment', name: 'shop-web' },
+      { apiVersion: 'v1', kind: 'ConfigMap', name: 'shop-config' },
+    ],
+  },
+]
+
+export const agentSessions: AgentSession[] = [
+  {
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'AgentSession',
+    metadata: { name: 'sess-audit-readonly', namespace: agentNamespace, uid: 'sess-audit-readonly-uid', creationTimestamp: created(6) },
+    spec: {
+      owner: { user: 'admin', client: 'Claude Desktop' },
+      groupRef: agentGroupRef,
+      mode: 'readonly',
+      tools: ['list_group_resources', 'list_permissions', 'describe_group', 'get_resource', 'get_events', 'get_logs'],
+    },
+    status: {
+      phase: 'Ready',
+      expiresAt: new Date(Date.now() + 90 * 60_000).toISOString(),
+      tokenJTI: '9a3f5c1d7b2e',
+      lastUsedAt: created(0.2),
+      actions: 42,
+    },
+  },
+  {
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'AgentSession',
+    metadata: { name: 'sess-sandbox-deploy', namespace: agentNamespace, uid: 'sess-sandbox-deploy-uid', creationTimestamp: created(3) },
+    spec: {
+      owner: { user: 'ai-assistant', client: 'Claude Code' },
+      groupRef: agentGroupRef,
+      mode: 'sandbox',
+      tools: [
+        'list_group_resources',
+        'list_permissions',
+        'describe_group',
+        'get_resource',
+        'get_logs',
+        'validate_change',
+        'sandbox_apply',
+        'propose_change',
+      ],
+      sandbox: { ttl: '1h' },
+    },
+    status: {
+      phase: 'Ready',
+      expiresAt: new Date(Date.now() + 55 * 60_000).toISOString(),
+      sandboxNamespace: 'kubecube-agent-shop-web',
+      sandboxNamespaceUID: 'sandbox-7a12c4e9',
+      tokenJTI: '4b7e09ac13df',
+      lastUsedAt: created(0.1),
+      actions: 17,
+    },
+  },
+]
+
+export const agentPermissions: AgentPermission[] = [
+  {
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'AgentPermission',
+    metadata: { name: 'perm-shop-wide', namespace: agentNamespace, uid: 'perm-shop-wide-uid', creationTimestamp: created(20) },
+    spec: {
+      cluster: agentCluster,
+      groupRef: agentGroupRef,
+      namespaces: [agentNamespace, 'shop-staging'],
+      target: { kinds: ['apps/v1/Deployment', 'v1/ConfigMap'], matchLabels: { app: 'shop-web' } },
+      tools: ['get_resource', 'get_events', 'get_logs'],
+      effect: 'Allow',
+      ttl: '72h',
+      source: 'Manual',
+    },
+    status: { phase: 'Active', absorbedCount: 1, resolved: { objects: 12, namespaces: 2, truncated: false } },
+  },
+  {
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'AgentPermission',
+    metadata: { name: 'perm-shop-label', namespace: agentNamespace, uid: 'perm-shop-label-uid', creationTimestamp: created(26) },
+    spec: {
+      cluster: agentCluster,
+      groupRef: agentGroupRef,
+      namespaces: [agentNamespace],
+      target: { kinds: ['apps/v1/Deployment'], matchLabels: { app: 'shop-web' } },
+      tools: ['get_resource'],
+      effect: 'Allow',
+      source: 'Baseline',
+    },
+    status: { phase: 'Active', absorbedBy: 'perm-shop-wide', resolved: { objects: 4, namespaces: 1, truncated: false } },
+  },
+]
+
+/** What `GET .../resolved` answers, keyed by authorization name. */
+export const agentPermissionResolved: Record<string, AgentPermissionResolved> = {
+  'perm-shop-wide': {
+    objects: 12,
+    namespaces: 2,
+    truncated: false,
+    sample: ['online-shop/shop-web', 'online-shop/shop-config', 'shop-staging/shop-web'],
+  },
+  'perm-shop-label': { objects: 4, namespaces: 1, truncated: false, sample: ['online-shop/shop-web'] },
+}
+
+export const agentPermissionRequests: AgentPermissionRequest[] = [
+  {
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'PermissionRequest',
+    metadata: { name: 'pr-3d91c4a0b7f18e22', namespace: agentNamespace, uid: 'pr-3d91c4a0-uid', creationTimestamp: created(2) },
+    spec: {
+      sessionRef: { namespace: agentNamespace, name: 'sess-sandbox-deploy', uid: 'sess-sandbox-deploy-uid' },
+      namespaces: ['shop-staging'],
+      target: { kinds: ['apps/v1/Deployment', 'v1/ConfigMap'], matchLabels: { app: 'shop-web' } },
+      tools: ['get_resource', 'get_logs'],
+      reason: '需要读取预发环境 shop-web 的发布状态，以核对回滚影响面。',
+      ttl: '1h',
+    },
+    status: { phase: 'Pending', requester: 'ai-assistant', approvals: [], requiredApprovers: 1 },
+    resolved: {
+      objects: 6,
+      namespaces: 1,
+      truncated: false,
+      sample: ['shop-staging/shop-web', 'shop-staging/shop-config'],
+    },
+  },
+]
+
+export const agentChangeRequests: AgentChangeRequest[] = [
+  {
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'ChangeRequest',
+    metadata: { name: 'cr-7a12c4e9d0b3', namespace: agentNamespace, uid: 'cr-7a12c4e9-uid', creationTimestamp: created(1) },
+    spec: {
+      groupRef: agentGroupRef,
+      sessionRef: { namespace: agentNamespace, name: 'sess-sandbox-deploy', uid: 'sess-sandbox-deploy-uid' },
+      summary: '将 shop-web 镜像从 v2.8.1 升级到 v2.8.2，并调整就绪探针。',
+      changeSet: {
+        namespace: 'kubecube-agent-shop-web',
+        configMapRef: 'change-cr-7a12c4e9d0b3',
+        digest: 'sha256:8f3ac1d9e07b4a62',
+        sandboxUID: 'sandbox-7a12c4e9',
+      },
+      evidence: {
+        digest: 'sha256:8f3ac1d9e07b4a62',
+        sandboxUID: 'sandbox-7a12c4e9',
+        dryRun: 'passed',
+        policy: 'passed',
+        quota: {
+          delta: { 'requests.cpu': '500m', 'requests.memory': '512Mi' },
+          remaining: { 'requests.cpu': '4.5', 'requests.memory': '8Gi' },
+        },
+        smokeTest: 'passed',
+      },
+    },
+    status: { phase: 'Pending', requester: 'ai-assistant', approvals: [], requiredApprovers: 2 },
+  },
+]

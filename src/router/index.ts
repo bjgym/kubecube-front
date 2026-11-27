@@ -62,6 +62,42 @@ const routes: RouteRecordRaw[] = [
             component: () => import('@/views/control/NetmgmtStandaloneView.vue'),
             meta: { title: '网络管理' },
           },
+          {
+            path: 'agent/resource-groups',
+            name: 'control.agent.resourceGroups',
+            component: () => import('@/views/agent/ResourceGroupsView.vue'),
+            meta: { title: '资源组' },
+          },
+          {
+            path: 'agent/resource-groups/:namespace/:name',
+            name: 'control.agent.resourceGroupDetail',
+            component: () => import('@/views/agent/ResourceGroupDetailView.vue'),
+            meta: { title: '资源组详情' },
+          },
+          {
+            path: 'agent/sessions',
+            name: 'control.agent.sessions',
+            component: () => import('@/views/agent/SessionsView.vue'),
+            meta: { title: '会话' },
+          },
+          {
+            path: 'agent/permissions',
+            name: 'control.agent.permissions',
+            component: () => import('@/views/agent/PermissionsView.vue'),
+            meta: { title: '授权' },
+          },
+          {
+            path: 'agent/change-requests',
+            name: 'control.agent.changeRequests',
+            component: () => import('@/views/agent/ChangeRequestsView.vue'),
+            meta: { title: '变更请求' },
+          },
+          {
+            path: 'agent/requests',
+            name: 'control.agent.requests',
+            component: () => import('@/views/agent/RequestsView.vue'),
+            meta: { title: '请求中心' },
+          },
           { path: 'crd', redirect: '/control/crd/Cluster' },
           {
             path: 'crd/:level',
@@ -277,6 +313,7 @@ router.beforeEach(async (to) => {
     logseer: featureStore.logseer,
     audit: featureStore.audit,
     netmgmt: featureStore.netmgmt,
+    mcp: featureStore.mcp,
   }
   if (!canAccessPath(to.path, auth.identities, features, featureStore.auditEnabled)) return { name: 'noauth' }
   const workload = typeof to.params.workload === 'string' ? to.params.workload : ''

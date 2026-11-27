@@ -563,6 +563,7 @@ const featureAccess = computed(() => ({
   logseer: features.logseer,
   audit: features.audit,
   netmgmt: features.netmgmt,
+  mcp: features.mcp,
 }))
 // The tab set is filtered through the same page-policy table as the router guard and
 // the sidebar: the 网络管理 tab is the only cluster sub-page behind the netmgmt feature.

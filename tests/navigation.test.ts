@@ -27,4 +27,22 @@ describe('navigation and policy', () => {
       expect(item).not.toHaveProperty('roles')
     }
   })
+
+  it('exposes the five MCP application-centre pages under one navigation group', () => {
+    const group = controlNavigation.find((item) => item.label === '应用中心')
+    expect(group?.icon).toBe('Cpu')
+    const children = group?.children?.map((child) => child.path) || []
+    expect(children).toEqual([
+      '/control/agent/resource-groups',
+      '/control/agent/sessions',
+      '/control/agent/permissions',
+      '/control/agent/change-requests',
+      '/control/agent/requests',
+    ])
+    for (const path of children) {
+      expect(router.resolve(path).name, path).not.toBe('not-found')
+      expect(policyForPath(path), path).toEqual({ feature: 'mcp', requiresManager: true })
+    }
+    expect(router.resolve('/control/agent/resource-groups/online-shop/shop-web').name).toBe('control.agent.resourceGroupDetail')
+  })
 })

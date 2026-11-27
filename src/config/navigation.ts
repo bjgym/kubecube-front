@@ -59,6 +59,17 @@ export const controlNavigation: NavItem[] = [
     ],
   },
   { label: '网络管理', path: '/control/netmgmt', icon: 'Connection' },
+  {
+    label: '应用中心',
+    icon: 'Cpu',
+    children: [
+      { label: '资源组', path: '/control/agent/resource-groups' },
+      { label: '会话', path: '/control/agent/sessions' },
+      { label: '授权', path: '/control/agent/permissions' },
+      { label: '变更请求', path: '/control/agent/change-requests' },
+      { label: '请求中心', path: '/control/agent/requests' },
+    ],
+  },
   { label: '常用工具', path: '/control/bootstrap', icon: 'SetUp' },
 ]
 

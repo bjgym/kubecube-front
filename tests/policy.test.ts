@@ -6,7 +6,7 @@ const platform: RoleIdentities = { platformAdmin: true, tenantAdmin: false, proj
 const tenant: RoleIdentities = { platformAdmin: false, tenantAdmin: true, projectAdmin: false }
 const project: RoleIdentities = { platformAdmin: false, tenantAdmin: false, projectAdmin: true }
 const normal: RoleIdentities = {}
-const features = { monitoring: true, logseer: true, audit: true, netmgmt: true }
+const features = { monitoring: true, logseer: true, audit: true, netmgmt: true, mcp: true }
 
 describe('page policy', () => {
   it('keeps platform-only pages for platform administrators', () => {
@@ -72,5 +72,24 @@ describe('page policy', () => {
     expect(canAccessPath('/control/netmgmt', project, features, true)).toBe(true)
     expect(canAccessPath('/control/netmgmt', normal, features, true)).toBe(false)
     expect(canAccessPath('/control/netmgmt', tenant, { ...features, netmgmt: false }, true)).toBe(false)
+  })
+
+  it('gates every MCP application-centre page behind the mcp feature and a manager identity', () => {
+    const paths = [
+      '/control/agent/resource-groups',
+      '/control/agent/resource-groups/online-shop/shop-web',
+      '/control/agent/sessions',
+      '/control/agent/permissions',
+      '/control/agent/change-requests',
+      '/control/agent/requests',
+    ]
+    for (const path of paths) {
+      expect(policyForPath(path), path).toEqual({ feature: 'mcp', requiresManager: true })
+      expect(canAccessPath(path, platform, features, true), path).toBe(true)
+      expect(canAccessPath(path, tenant, features, true), path).toBe(true)
+      expect(canAccessPath(path, project, features, true), path).toBe(true)
+      expect(canAccessPath(path, normal, features, true), path).toBe(false)
+      expect(canAccessPath(path, platform, { ...features, mcp: false }, true), path).toBe(false)
+    }
   })
 })

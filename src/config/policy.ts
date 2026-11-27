@@ -1,7 +1,7 @@
 import type { ManagerRole, RoleIdentities } from '@/types/api'
 import { hasAnyRole, managerRoles } from './access'
 
-export type FeatureKey = 'monitoring' | 'logseer' | 'audit' | 'netmgmt'
+export type FeatureKey = 'monitoring' | 'logseer' | 'audit' | 'netmgmt' | 'mcp'
 
 export interface PagePolicy {
   roles?: ManagerRole[]
@@ -15,6 +15,7 @@ export interface FeatureAccess {
   logseer: boolean
   audit: boolean
   netmgmt: boolean
+  mcp: boolean
 }
 
 /**
@@ -57,6 +58,20 @@ const policies: Array<{ prefix: string; policy: PagePolicy; match?: RegExp }> = 
   // The standalone netmgmt entry is manager-only; ordinary tenant users keep no
   // entry and the backend still filters with SSAR.
   { prefix: '/control/netmgmt', policy: { feature: 'netmgmt', requiresManager: true } },
+  // The MCP application centre. It is manager-only for now: a reviewer may need
+  // the permissions and requests pages without being a platform/tenant/project
+  // administrator, but RoleIdentities cannot express that identity yet, so the
+  // guard is the manager check until the backend exposes it. Do not move these
+  // checks into route meta: this table is the single authorization source.
+  { prefix: '/control/agent/resource-groups', policy: { feature: 'mcp', requiresManager: true } },
+  { prefix: '/control/agent/sessions', policy: { feature: 'mcp', requiresManager: true } },
+  // Reviewer visibility for /control/agent/permissions depends on RoleIdentities
+  // gaining a reviewer role; the feature gate stays here regardless.
+  { prefix: '/control/agent/permissions', policy: { feature: 'mcp', requiresManager: true } },
+  { prefix: '/control/agent/change-requests', policy: { feature: 'mcp', requiresManager: true } },
+  // Reviewer visibility for /control/agent/requests depends on RoleIdentities
+  // gaining a reviewer role; the feature gate stays here regardless.
+  { prefix: '/control/agent/requests', policy: { feature: 'mcp', requiresManager: true } },
 ]
 
 export function policyForPath(path: string): PagePolicy {

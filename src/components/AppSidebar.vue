@@ -62,6 +62,7 @@ import {
   Grid,
   DocumentChecked,
   Odometer,
+  Cpu,
   TopRight,
 } from '@element-plus/icons-vue'
 import AppLogo from './AppLogo.vue'
@@ -97,6 +98,7 @@ const icons: Record<string, unknown> = {
   Grid,
   DocumentChecked,
   Odometer,
+  Cpu,
 }
 const isPlatform = computed(() => route.path.startsWith('/platform'))
 const isControl = computed(() => route.path.startsWith('/control'))
@@ -109,6 +111,7 @@ const featureAccess = computed(() => ({
   logseer: features.logseer,
   audit: features.audit,
   netmgmt: features.netmgmt,
+  mcp: features.mcp,
 }))
 const canManagePlatform = computed(() => canAccessPath('/platform/', auth.identities, featureAccess.value, features.auditEnabled))
 function canSee(item: NavItem): boolean {
