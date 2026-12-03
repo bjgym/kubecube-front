@@ -2,8 +2,7 @@
 
 ## Feature
 
-- add the application centre: resource groups and their members, AI sessions with their one-time token reveal, authorizations with an absorbed badge and a resolved-scope preview, change requests, and the request centre; the section is gated by the mcp feature switch and authorized in policy.ts like every other page
-- rebuild the console with Vue 3, TypeScript, Vite, Pinia and Element Plus while preserving the existing KubeCube API, session, route and workspace-context contracts
+- rebuild the console with Cordis, React 19, Ant Design 6, TanStack Query 5, Tailwind CSS 4 and the History API while preserving the existing KubeCube API, session, route and workspace-context contracts
 - unify responsive application navigation, workspace selection, resource lists and details, forms, monitoring, logs, YAML editing and browser terminals under one design system
 - add backend-independent UI preview data and unit coverage for Kubernetes API paths, YAML processing, scope query inheritance and readable resource status
 - render monitoring from Dashboard CR variables, rows and graph/table/singleStat panels, falling back explicitly to built-in metrics when a definition is unavailable
@@ -16,16 +15,18 @@
 - add type-aware resource overviews, Pod container entry points, container mounts/probes/commands, PVC mounted Pods, Deployment current/history Pod filtering, event/Condition auto-refresh and replica scaling from the detail page
 - add direct RoleBinding/ClusterRoleBinding subjects to the role page, audit time sorting, node role/instance-type/GPU facts, namespace quota used/hard limits, quota capacity hints and inline quota/member steps in the quick-start wizard
 - add a structured global Alertmanager route/receiver editor while retaining the full YAML mode
-- validate the console against a live KubeCube 1.8.2 deployment and fix the contracts it exposed: `/clusters/namespaces` returns cluster names rather than cluster objects, direct `#/namespace` loads initialize scope, and a deployment without the monitoring feature enters the console through the deployment list instead of the monitoring dashboard
+- validate the console against a live KubeCube 1.8.2 deployment and fix the contracts it exposed: `/clusters/namespaces` returns cluster names rather than cluster objects, direct `/namespace` loads initialize scope, and a deployment without the monitoring feature enters the console through the deployment list instead of the monitoring dashboard
 - keep namespace overview loading within the browser's connection budget: metrics are skipped when monitoring is disabled, resource counts are silent and capped at two concurrent namespaces, and API calls allow 30 seconds for slower clusters
-- embed the kubecube-netmgmt network-management component through a thin same-origin Web Component host without any build-time import: `NetmgmtHostView.vue` fetches `/api/v1/netmgmt/ui/manifest`, rejects a contractVersion other than `v1`, normalizes the entry with `new URL(entry, location.origin)` and confines it to the same-origin `/api/v1/netmgmt/ui/` prefix (rejecting `..`, percent-encoded dots, backslashes, credentials, other origins and non-http schemes), injects one script tag per page, compares the element's `bundleVersion` with the manifest, waits for `kubecube-netmgmt:ready` with a timeout, forwards the context (cluster, optional namespace, locale, brand, apiBase) before insertion, and shows a local "组件未安装或加载失败" state with retry instead of throwing into the router. Leaving the route or changing the cluster/namespace destroys the element, whose `disconnectedCallback` unmounts its internal app
+- migrate `kubecube-netmgmt` into the Cordis plugin center as a native React 19 plugin under `src/plugins/netmgmt/`, keeping the standalone `/api/v1/netmgmt/v1/*` API contract while adding topology, exposure, explain, policy inventory/authoring, CNI detection and coverage-detail surfaces
 - register the component's host entries behind the `netmgmt` feature flag: a 网络管理 tab on the cluster detail page for platform administrators and a standalone `/control/netmgmt` entry for tenant/project administrators, both resolved through the single page-policy table with exact `feature: "netmgmt"` rules that take precedence over the generic `/platform/cluster/` and `/control/` prefixes. The sidebar, the tabs and the router guard all call the same `canAccessPath`, so an installation without the component has no entry anywhere; the built-in 网络策略 page and its create/edit routes are unchanged
-- cover the host adapter with unit tests: manifest contract validation, entry normalization against cross-origin, scheme, traversal, backslash and credential escapes, and the exact netmgmt page-policy rules including the guarantee that the netmgmt feature gate does not leak onto the other cluster tabs
+- cover netmgmt domain normalization, API behavior, policy authoring, graph options and plugin lifecycle, including complete removal of both console surfaces when `ctx.plugins.deactivate('kubecube-netmgmt')` runs
+- migrate `kubecube-agentenv` into the Cordis plugin center as a native React 19 plugin under `src/plugins/agentenv/`, preserving the `/api/v1/agentenv/v1/*` contract while adding environment/template/middleware/gateway/credential/E2E views, scoped lifecycle controls, lazy xterm/noVNC inspection and complete cleanup of PTY/noVNC resources when a drawer closes or the view unmounts
+- register `/control/agentenv` and its sidebar entry behind the exact `agentenv` feature policy, with complete route, navigation and policy cleanup when `ctx.plugins.deactivate('kubecube-agentenv')` runs
 
 ## Build
 
-- build the Vue 3 application with Node.js 24 in the container image; remove the node-sass, native-compilation and host-platform build-argument requirements, so plain `docker build` and buildx both work
-- move the Vue 3 application to the repository root and remove the legacy Vue 2 tree, its webpack/micro-app build, generated DLL and vendored libraries; the root npm commands now target the only application
+- build the React 19 application with Node.js 24 in the container image; remove host-platform build-argument requirements, so plain `docker build` and buildx both work
+- keep the React application at the repository root and exclusively use the root npm commands; the legacy Vue trees are removed
 - override DOMPurify to the patched 3.4.17 release for the Monaco dependency tree
 
 # V1.3.1

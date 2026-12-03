@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isAuthLocation, isSafeInternalPath, locationFromHash, splitInternalLocation } from '@/utils/last-location'
+import { isAuthLocation, isSafeInternalPath, locationFromHash, locationFromUrl, splitInternalLocation } from '@/utils/last-location'
 import { createUnauthorizedGate } from '@/utils/unauthorized'
 
 describe('last location', () => {
@@ -15,6 +15,14 @@ describe('last location', () => {
       path: '/control/deployments/shop-web/info',
       query: { namespace: 'team a' },
     })
+  })
+
+  it('uses the History API pathname and search directly', () => {
+    expect(locationFromUrl('/control/pods/list', '?tenant=retail&project=shop')).toEqual({
+      path: '/control/pods/list',
+      query: { tenant: 'retail', project: 'shop' },
+    })
+    expect(locationFromUrl('/control/pods/list')).toEqual({ path: '/control/pods/list', query: {} })
   })
 
   it('returns the default path for an empty hash and detects login routes', () => {

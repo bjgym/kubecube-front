@@ -15,7 +15,7 @@ import {
   seriesLabelValues,
   visibleRows,
   type DashboardSpec,
-} from '@/views/control/dashboard/parser'
+} from '@/domain/dashboard/parser'
 
 /**
  * Fixture modelled on the real `cube-resource-namespace` Dashboard CR shipped by

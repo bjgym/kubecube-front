@@ -1,0 +1,472 @@
+import type { Context } from '@deepseek-ai/cordis'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Alert, Button, Form, Input, InputNumber, Select, Space, Steps, Typography, message } from 'antd'
+import { Check, ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { userApi } from '@/api/auth'
+import { clusterApi, namespaceApi } from '@/api/cluster'
+import { scopeApi } from '@/api/scope'
+import { PageHeader } from '@/shell/components/PageHeader'
+import type { KubeResource } from '@/types/api'
+import { record, userFacingError } from '../shared'
+
+type StepKey = 'tenant' | 'tenantQuota' | 'project' | 'namespaceQuota' | 'member'
+
+interface TenantQuotaForm {
+  requestsCpu: number
+  limitsCpu: number
+  requestsMemory: number
+  limitsMemory: number
+  requestsStorage: number
+}
+
+interface NamespaceQuotaForm {
+  cpu: number
+  memory: number
+  storage: number
+}
+
+function resourceName(resource: KubeResource | undefined): string {
+  return resource?.metadata?.name || ''
+}
+
+function displayName(resource: KubeResource | undefined): string {
+  return String(record(resource?.spec).displayName || resourceName(resource))
+}
+
+function projectTenant(project: KubeResource): string {
+  return String(project.metadata.labels?.['kubecube.io/tenant'] || record(project.spec).tenant || '')
+}
+
+export function QuickStartPage({ ctx }: { ctx: Context }) {
+  const queryClient = useQueryClient()
+  const [active, setActive] = useState(0)
+  const [completed, setCompleted] = useState<Record<StepKey, boolean>>({
+    tenant: false,
+    tenantQuota: false,
+    project: false,
+    namespaceQuota: false,
+    member: false,
+  })
+  const [selectedTenant, setSelectedTenant] = useState(ctx.scope.tenant)
+  const [selectedProject, setSelectedProject] = useState(ctx.scope.project)
+  const [selectedCluster, setSelectedCluster] = useState(ctx.scope.cluster)
+  const [tenantForm] = Form.useForm<{ name: string; displayName: string }>()
+  const [tenantQuotaForm] = Form.useForm<TenantQuotaForm>()
+  const [projectForm] = Form.useForm<{ tenant: string; name: string; displayName: string; description?: string }>()
+  const [namespaceForm] = Form.useForm<{ cluster: string; namespace: string } & NamespaceQuotaForm>()
+  const [memberForm] = Form.useForm<{ user: string; role: string }>()
+
+  const clustersQuery = useQuery({ queryKey: ['quick-clusters'], queryFn: () => clusterApi.list({ prune: true }) })
+  const clusters = clustersQuery.data?.items || []
+  const control = ctx.scope.controlCluster || clusters.find((cluster) => !cluster.isMemberCluster)?.clusterName || ''
+  const tenantsQuery = useQuery({
+    queryKey: ['quick-tenants', control],
+    queryFn: () => scopeApi.list(control, 'tenants', { pageNum: 1, pageSize: 1000 }),
+    enabled: Boolean(control),
+  })
+  const projectsQuery = useQuery({
+    queryKey: ['quick-projects', control],
+    queryFn: () => scopeApi.list(control, 'projects', { pageNum: 1, pageSize: 1000 }),
+    enabled: Boolean(control),
+  })
+  const usersQuery = useQuery({ queryKey: ['quick-users'], queryFn: () => userApi.list({ pageNum: 1, pageSize: 1000 }) })
+  const rolesQuery = useQuery({ queryKey: ['quick-roles'], queryFn: () => userApi.clusterRoles('project') })
+
+  const tenants = tenantsQuery.data?.items || []
+  const projects = projectsQuery.data?.items || []
+  const users = usersQuery.data?.items || []
+  const roles = rolesQuery.data?.items || []
+  const selectedTenantName = selectedTenant || resourceName(tenants[0])
+  const projectsInTenant = projects.filter((project) => projectTenant(project) === selectedTenantName)
+  const selectedProjectName = selectedProject || resourceName(projectsInTenant[0])
+  const memberClusters = clusters.filter((cluster) => cluster.isMemberCluster && (cluster.status === 'normal' || !cluster.status))
+  const currentCluster = selectedCluster || memberClusters[0]?.clusterName || ''
+  const steps = useMemo(
+    () => [
+      { key: 'tenant' as const, title: '创建租户', description: '建立组织与资源边界' },
+      { key: 'tenantQuota' as const, title: '分配租户配额', description: '为租户分配集群资源' },
+      { key: 'project' as const, title: '创建项目', description: '组织业务与研发团队' },
+      { key: 'namespaceQuota' as const, title: '创建空间配额', description: '创建空间与 ResourceQuota' },
+      { key: 'member' as const, title: '绑定项目成员', description: '授予项目角色' },
+    ],
+    [],
+  )
+  const current = steps[active]!
+
+  const refresh = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['quick-tenants'] }),
+      queryClient.invalidateQueries({ queryKey: ['quick-projects'] }),
+      queryClient.invalidateQueries({ queryKey: ['quick-users'] }),
+    ])
+  }
+
+  const complete = (key: StepKey, text: string) => {
+    setCompleted((value) => ({ ...value, [key]: true }))
+    void message.success(text)
+  }
+
+  const createTenant = async (values: { name: string; displayName: string }) => {
+    try {
+      await scopeApi.create(control, 'tenants', {
+        apiVersion: 'tenant.kubecube.io/v1',
+        kind: 'Tenant',
+        metadata: { name: values.name.trim() },
+        spec: { displayName: values.displayName.trim() },
+      })
+      setSelectedTenant(values.name.trim())
+      complete('tenant', '租户创建成功')
+      tenantForm.resetFields()
+      await refresh()
+    } catch (error) {
+      void message.error(userFacingError(error))
+    }
+  }
+
+  const saveTenantQuota = async (values: TenantQuotaForm) => {
+    try {
+      const name = `${currentCluster}.${selectedTenantName}`
+      const hard = {
+        'requests.cpu': String(values.requestsCpu || 0),
+        'limits.cpu': String(values.limitsCpu || 0),
+        'requests.memory': `${values.requestsMemory || 0}Gi`,
+        'limits.memory': `${values.limitsMemory || 0}Gi`,
+        'requests.storage': `${values.requestsStorage || 0}Gi`,
+      }
+      const existing = (await scopeApi.quotas(control)).items.find((quota) => quota.metadata.name === name)
+      if (existing) await scopeApi.patchQuota(control, name, { spec: { hard } })
+      else
+        await scopeApi.createQuota(control, {
+          apiVersion: 'quota.kubecube.io/v1',
+          kind: 'CubeResourceQuota',
+          metadata: { name, labels: { 'kubecube.io/cluster': currentCluster, 'kubecube.io/tenant': selectedTenantName } },
+          spec: { hard, target: { name: selectedTenantName, kind: 'Tenant' } },
+        })
+      complete('tenantQuota', '租户配额已保存')
+    } catch (error) {
+      void message.error(userFacingError(error))
+    }
+  }
+
+  const createProject = async (values: { tenant: string; name: string; displayName: string; description?: string }) => {
+    try {
+      await scopeApi.create(control, 'projects', {
+        apiVersion: 'tenant.kubecube.io/v1',
+        kind: 'Project',
+        metadata: { name: values.name.trim(), labels: { 'kubecube.io/tenant': values.tenant } },
+        spec: { displayName: values.displayName.trim(), description: values.description || '' },
+      })
+      setSelectedTenant(values.tenant)
+      setSelectedProject(values.name.trim())
+      complete('project', '项目创建成功')
+      projectForm.resetFields()
+      await refresh()
+    } catch (error) {
+      void message.error(userFacingError(error))
+    }
+  }
+
+  const createNamespace = async (values: { cluster: string; namespace: string } & NamespaceQuotaForm) => {
+    try {
+      const project = projects.find((item) => resourceName(item) === selectedProjectName)
+      if (!project) throw new Error('请先选择项目')
+      const quotaName = `${values.cluster}.${selectedTenantName}.${selectedProjectName}.${values.namespace.trim()}`
+      await namespaceApi.createQuota({
+        cluster: values.cluster,
+        space: {
+          metadata: {
+            name: values.namespace.trim(),
+            namespace: String(record(project.spec).namespace || values.namespace.trim()),
+            labels: { 'kubecube.io/tenant': selectedTenantName, 'kubecube.io/project': selectedProjectName },
+          },
+        },
+        resourceQuota: {
+          apiVersion: 'v1',
+          kind: 'ResourceQuota',
+          metadata: {
+            name: quotaName,
+            namespace: values.namespace.trim(),
+            labels: {
+              'kubecube.io/quota': `${values.cluster}.${selectedTenantName}`,
+              'kubecube.io/cluster': values.cluster,
+              'kubecube.io/tenant': selectedTenantName,
+              'kubecube.io/project': selectedProjectName,
+            },
+          },
+          spec: {
+            hard: {
+              'requests.cpu': String(values.cpu),
+              'requests.memory': `${values.memory}Gi`,
+              'requests.storage': `${values.storage}Gi`,
+            },
+          },
+        },
+      })
+      setSelectedCluster(values.cluster)
+      complete('namespaceQuota', '空间与配额创建成功')
+      namespaceForm.setFieldValue('namespace', '')
+    } catch (error) {
+      void message.error(userFacingError(error))
+    }
+  }
+
+  const bindMember = async (values: { user: string; role: string }) => {
+    try {
+      const project = projects.find((item) => resourceName(item) === selectedProjectName)
+      if (!project) throw new Error('请先选择项目')
+      const namespace = String(record(project.spec).namespace || `kubecube-project-${selectedProjectName}`)
+      await userApi.createBinding({
+        apiVersion: 'rbac.authorization.k8s.io/v1',
+        kind: 'RoleBinding',
+        metadata: {
+          name: `${values.user}-in-${namespace}`,
+          namespace,
+          labels: { 'kubecube.io/rbac': 'true', 'kubecube.io/tenant': selectedTenantName, 'kubecube.io/project': selectedProjectName },
+          annotations: { 'kubecube.io/sync': 'true' },
+        },
+        roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: values.role },
+        subjects: [{ kind: 'User', name: values.user }],
+      })
+      complete('member', '项目成员绑定成功')
+    } catch (error) {
+      void message.error(userFacingError(error))
+    }
+  }
+
+  const managementPath = () => {
+    if (current.key === 'tenant') return '/platform/tenant/tenant'
+    if (current.key === 'tenantQuota') return '/platform/quota'
+    if (current.key === 'project') return '/platform/tenant/project'
+    if (current.key === 'namespaceQuota') return '/platform/nsquota'
+    return '/platform/tenant/member'
+  }
+
+  return (
+    <div>
+      <PageHeader
+        breadcrumbs={['平台治理', '组织管理']}
+        title="快速向导"
+        description="按步骤完成租户、配额、项目、空间和项目成员配置。"
+        actions={
+          <Button icon={<ExternalLink size={14} />} onClick={() => void ctx.router.navigate(managementPath())}>
+            前往管理页
+          </Button>
+        }
+      />
+      {clustersQuery.isError || tenantsQuery.isError || projectsQuery.isError ? (
+        <Alert
+          className="mb-3"
+          type="error"
+          showIcon
+          message={userFacingError(clustersQuery.error || tenantsQuery.error || projectsQuery.error)}
+        />
+      ) : null}
+      <section className="console-panel console-panel-body">
+        <Steps
+          current={active}
+          items={steps.map((step) => ({
+            title: step.title,
+            description: completed[step.key] ? '已完成' : step.description,
+            status: completed[step.key] ? 'finish' : undefined,
+          }))}
+          onChange={setActive}
+        />
+      </section>
+      <section className="console-panel mt-4">
+        <div className="console-panel-body">
+          <Typography.Title level={3} className="!mb-1 !text-[18px]">
+            {current.title}
+          </Typography.Title>
+          <Typography.Paragraph type="secondary">{current.description}</Typography.Paragraph>
+
+          {current.key === 'tenant' ? (
+            <Form form={tenantForm} layout="vertical" className="max-w-[680px]" onFinish={(values) => void createTenant(values)}>
+              <Form.Item name="displayName" label="租户名称" rules={[{ required: true, message: '请输入租户名称' }]}>
+                <Input maxLength={63} placeholder="例如：数字零售事业部" />
+              </Form.Item>
+              <Form.Item
+                name="name"
+                label="租户标识"
+                rules={[
+                  { required: true, message: '请输入租户标识' },
+                  { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '请使用小写字母、数字或中划线' },
+                ]}
+              >
+                <Input maxLength={63} placeholder="例如：digital-retail" />
+              </Form.Item>
+              <Button type="primary" htmlType="submit" disabled={!control}>
+                创建租户
+              </Button>
+            </Form>
+          ) : null}
+
+          {current.key === 'tenantQuota' ? (
+            <Form form={tenantQuotaForm} layout="vertical" onFinish={(values) => void saveTenantQuota(values)}>
+              <Space wrap className="mb-4">
+                <Select
+                  showSearch
+                  value={selectedTenantName}
+                  options={tenants.map((tenant) => ({ label: displayName(tenant), value: resourceName(tenant) }))}
+                  onChange={setSelectedTenant}
+                />
+                <Select
+                  showSearch
+                  value={currentCluster}
+                  placeholder="选择成员集群"
+                  options={memberClusters.map((cluster) => ({
+                    label: cluster.clusterDisplayName || cluster.clusterName,
+                    value: cluster.clusterName,
+                  }))}
+                  onChange={setSelectedCluster}
+                />
+              </Space>
+              <div className="console-form-grid">
+                {[
+                  ['requestsCpu', 'CPU Request（Cores）'],
+                  ['limitsCpu', 'CPU Limit（Cores）'],
+                  ['requestsMemory', '内存 Request（GiB）'],
+                  ['limitsMemory', '内存 Limit（GiB）'],
+                  ['requestsStorage', '存储 Request（GiB）'],
+                ].map(([key, label]) => (
+                  <Form.Item key={key} name={key} label={label} initialValue={0}>
+                    <InputNumber min={0} precision={2} className="w-full" />
+                  </Form.Item>
+                ))}
+              </div>
+              <Button type="primary" htmlType="submit" disabled={!selectedTenantName || !currentCluster}>
+                保存租户配额
+              </Button>
+            </Form>
+          ) : null}
+
+          {current.key === 'project' ? (
+            <Form form={projectForm} layout="vertical" onFinish={(values) => void createProject(values)}>
+              <Form.Item name="tenant" label="所属租户" rules={[{ required: true, message: '请选择租户' }]}>
+                <Select showSearch options={tenants.map((tenant) => ({ label: displayName(tenant), value: resourceName(tenant) }))} />
+              </Form.Item>
+              <div className="console-form-grid">
+                <Form.Item name="displayName" label="项目名称" rules={[{ required: true, message: '请输入项目名称' }]}>
+                  <Input maxLength={63} />
+                </Form.Item>
+                <Form.Item
+                  name="name"
+                  label="项目标识"
+                  rules={[
+                    { required: true, message: '请输入项目标识' },
+                    { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '请使用小写字母、数字或中划线' },
+                  ]}
+                >
+                  <Input maxLength={63} />
+                </Form.Item>
+              </div>
+              <Form.Item name="description" label="项目描述">
+                <Input.TextArea rows={3} maxLength={128} showCount />
+              </Form.Item>
+              <Button type="primary" htmlType="submit" disabled={!tenants.length}>
+                创建项目
+              </Button>
+            </Form>
+          ) : null}
+
+          {current.key === 'namespaceQuota' ? (
+            <Form form={namespaceForm} layout="vertical" onFinish={(values) => void createNamespace(values)}>
+              <div className="console-form-grid">
+                <Form.Item name="cluster" label="目标集群" rules={[{ required: true, message: '请选择目标集群' }]}>
+                  <Select
+                    showSearch
+                    options={memberClusters.map((cluster) => ({
+                      label: cluster.clusterDisplayName || cluster.clusterName,
+                      value: cluster.clusterName,
+                    }))}
+                    onChange={setSelectedCluster}
+                  />
+                </Form.Item>
+                <Form.Item
+                  name="namespace"
+                  label="空间名称"
+                  rules={[
+                    { required: true, message: '请输入空间名称' },
+                    { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '请使用小写字母、数字或中划线' },
+                  ]}
+                >
+                  <Input maxLength={63} />
+                </Form.Item>
+                <Form.Item name="cpu" label="CPU Request（Cores）" initialValue={1}>
+                  <InputNumber min={0} className="w-full" />
+                </Form.Item>
+                <Form.Item name="memory" label="内存 Request（GiB）" initialValue={2}>
+                  <InputNumber min={0} className="w-full" />
+                </Form.Item>
+                <Form.Item name="storage" label="存储 Request（GiB）" initialValue={10}>
+                  <InputNumber min={0} className="w-full" />
+                </Form.Item>
+              </div>
+              <Space className="mb-4" wrap>
+                <Select
+                  value={selectedTenantName}
+                  options={tenants.map((tenant) => ({ label: displayName(tenant), value: resourceName(tenant) }))}
+                  onChange={setSelectedTenant}
+                />
+                <Select
+                  value={selectedProjectName}
+                  options={projectsInTenant.map((project) => ({ label: displayName(project), value: resourceName(project) }))}
+                  onChange={setSelectedProject}
+                />
+              </Space>
+              <Button type="primary" htmlType="submit" disabled={!selectedTenantName || !selectedProjectName || !memberClusters.length}>
+                创建空间与配额
+              </Button>
+            </Form>
+          ) : null}
+
+          {current.key === 'member' ? (
+            <Form form={memberForm} layout="vertical" onFinish={(values) => void bindMember(values)}>
+              <Space wrap className="mb-4">
+                <Select
+                  value={selectedTenantName}
+                  options={tenants.map((tenant) => ({ label: displayName(tenant), value: resourceName(tenant) }))}
+                  onChange={setSelectedTenant}
+                />
+                <Select
+                  value={selectedProjectName}
+                  options={projectsInTenant.map((project) => ({ label: displayName(project), value: resourceName(project) }))}
+                  onChange={setSelectedProject}
+                />
+              </Space>
+              <div className="console-form-grid">
+                <Form.Item name="user" label="账号" rules={[{ required: true, message: '请选择账号' }]}>
+                  <Select
+                    showSearch
+                    options={users.map((user) => ({ label: `${displayName(user)} (${resourceName(user)})`, value: resourceName(user) }))}
+                  />
+                </Form.Item>
+                <Form.Item name="role" label="角色" rules={[{ required: true, message: '请选择角色' }]}>
+                  <Select showSearch options={roles.map((role) => ({ label: displayName(role), value: resourceName(role) }))} />
+                </Form.Item>
+              </div>
+              <Button type="primary" htmlType="submit" disabled={!selectedTenantName || !selectedProjectName}>
+                绑定项目成员
+              </Button>
+            </Form>
+          ) : null}
+        </div>
+      </section>
+      <footer className="mt-4 flex items-center justify-between gap-3">
+        <Button icon={<ChevronLeft size={14} />} disabled={active === 0} onClick={() => setActive((value) => Math.max(0, value - 1))}>
+          上一步
+        </Button>
+        <Typography.Text type="secondary">未完成的步骤不会自动跳过。</Typography.Text>
+        {active < steps.length - 1 ? (
+          <Button type="primary" onClick={() => setActive((value) => Math.min(steps.length - 1, value + 1))}>
+            下一步 <ChevronRight size={14} />
+          </Button>
+        ) : (
+          <Button type="primary" icon={<Check size={14} />} onClick={() => void ctx.router.navigate('/platform/tenant/member')}>
+            查看成员
+          </Button>
+        )}
+      </footer>
+    </div>
+  )
+}

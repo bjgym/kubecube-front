@@ -1,0 +1,113 @@
+import type { Context, Plugin } from '@deepseek-ai/cordis'
+import { Building2, FolderKanban, KeyRound, Network, UserRound, UsersRound } from 'lucide-react'
+import { NavGroup, NavItem } from '../shared'
+import { RoleManagePage } from './RoleManagePage'
+import { QuickStartPage } from './QuickStartPage'
+import { TenantProjectMemberPage } from './TenantProjectMemberPage'
+import { UserListPage } from './UserListPage'
+
+export const platformOrgPlugin: Plugin.Object<void> = {
+  name: 'kubecube-platform-org',
+  inject: ['ui', 'auth', 'scope', 'router'],
+  apply(ctx: Context) {
+    ctx.ui.place('nav.menu', {
+      id: 'plat-org',
+      order: 10,
+      area: 'platform',
+      component: (navProps) => <NavGroup navProps={navProps} label="组织管理" icon={UsersRound} />,
+    })
+    const items = [
+      { id: 'plat-user', label: '用户管理', path: '/platform/user/list', icon: UserRound },
+      { id: 'plat-role', label: '角色管理', path: '/platform/role/platform', icon: KeyRound },
+      { id: 'plat-tenant', label: '租户与项目', path: '/platform/tenant/tenant', icon: Building2 },
+      { id: 'plat-member', label: '成员管理', path: '/platform/tenant/member', icon: Network },
+      { id: 'plat-bootstrap', label: '快速向导', path: '/platform/bootstrap', icon: FolderKanban },
+    ]
+    for (const item of items) {
+      ctx.ui.place('nav.menu', {
+        id: item.id,
+        order: 10,
+        area: 'platform',
+        parentId: 'plat-org',
+        label: item.label,
+        path: item.path,
+        component: (navProps) => <NavItem navProps={navProps} path={item.path} label={item.label} icon={item.icon} />,
+      })
+    }
+
+    ctx.router.registerRedirect('/platform/user', '/platform/user/list')
+    ctx.router.registerRedirect('/platform/role', '/platform/role/platform')
+    ctx.router.registerRedirect('/platform/tenant', '/platform/tenant/tenant')
+
+    ctx.ui.place('page', {
+      id: 'platform-home',
+      order: 1,
+      path: '/platform',
+      area: 'platform',
+      label: '运维管理',
+      component: () => <PlatformHome ctx={ctx} />,
+    })
+    ctx.ui.place('page', {
+      id: 'platform-user-list',
+      order: 10,
+      path: '/platform/user/list',
+      area: 'platform',
+      label: '用户管理',
+      component: () => <UserListPage ctx={ctx} />,
+    })
+    ctx.ui.place('page', {
+      id: 'platform-role-manage',
+      order: 11,
+      path: '/platform/role/:identity',
+      area: 'platform',
+      label: '角色管理',
+      component: (props) => <RoleManagePage ctx={ctx} identity={props.params.identity} />,
+    })
+    ctx.ui.place('page', {
+      id: 'platform-tenant-manage',
+      order: 12,
+      path: '/platform/tenant/:tab',
+      area: 'platform',
+      label: '租户与项目',
+      component: (props) => <TenantProjectMemberPage ctx={ctx} tab={props.params.tab} />,
+    })
+    ctx.ui.place('page', {
+      id: 'platform-quick-start',
+      order: 13,
+      path: '/platform/bootstrap',
+      area: 'platform',
+      label: '快速向导',
+      component: () => <QuickStartPage ctx={ctx} />,
+    })
+  },
+}
+
+function PlatformHome({ ctx }: { ctx: Context }) {
+  const links = [
+    { title: '用户管理', description: '维护平台账号、状态与批量导入。', path: '/platform/user/list' },
+    { title: '角色管理', description: '按平台、租户和项目层级配置权限。', path: '/platform/role/platform' },
+    { title: '租户与项目', description: '管理资源边界、成员和项目归属。', path: '/platform/tenant/tenant' },
+    { title: '快速向导', description: '按步骤完成租户、配额、项目和成员配置。', path: '/platform/bootstrap' },
+  ]
+  return (
+    <div>
+      <header className="mb-5">
+        <h2 className="m-0 text-[20px]">平台治理</h2>
+        <p className="mt-1 text-[var(--color-text-weak)]">选择要管理的组织能力，或使用快速向导完成首次配置。</p>
+      </header>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {links.map((item) => (
+          <button
+            key={item.path}
+            type="button"
+            className="console-panel console-panel-body text-left transition hover:border-[var(--color-accent)]"
+            onClick={() => void ctx.router.navigate(item.path)}
+          >
+            <strong>{item.title}</strong>
+            <p className="mb-0 mt-2 text-[var(--color-text-weak)]">{item.description}</p>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}

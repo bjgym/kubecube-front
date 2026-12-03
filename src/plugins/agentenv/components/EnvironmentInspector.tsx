@@ -1,0 +1,449 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  Alert,
+  Button,
+  Drawer,
+  Form,
+  type FormInstance,
+  Input,
+  InputNumber,
+  Segmented,
+  Select,
+  Space,
+  Table,
+  Tag,
+  Typography,
+  message,
+} from 'antd'
+import { Link2, PlugZap, RefreshCw, Unplug } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { AgentEnvContext } from '../domain/context'
+import { errorMessage } from '../domain/helpers'
+import type { EnvironmentInstance, EnvironmentStatus, ExposedEndpoint } from '../domain/types'
+import { StateBlock } from './StateBlock'
+
+type InspectorPanel = 'overview' | 'terminal' | 'novnc'
+interface ExposeFormValues {
+  target_type: string
+  target: string
+  gateway_type: string
+  node_port?: number
+  ingress_host?: string
+}
+
+export function EnvironmentInspector({
+  open,
+  env,
+  context,
+  onClose,
+}: {
+  open: boolean
+  env: EnvironmentInstance | null
+  context: AgentEnvContext
+  onClose: () => void
+}) {
+  const queryClient = useQueryClient()
+  const [panel, setPanel] = useState<InspectorPanel>('overview')
+  const [exposeError, setExposeError] = useState('')
+  const [form] = Form.useForm<ExposeFormValues>()
+  const status = useQuery({
+    queryKey: ['agentenv', 'environment-status', env?.id],
+    queryFn: ({ signal }) => context.api.getEnvironmentStatus(env!.id, { signal }),
+    enabled: open && Boolean(env?.id),
+  })
+  const template = useQuery({
+    queryKey: ['agentenv', 'env-template', env?.template_id],
+    queryFn: ({ signal }) => context.api.getEnvTemplate(env!.template_id, { signal }),
+    enabled: open && Boolean(env?.template_id),
+  })
+  const expose = useMutation({
+    mutationFn: (values: ExposeFormValues) =>
+      context.api.exposeEnvironment(env!.id, {
+        target_type: values.target_type,
+        target_alias_or_port: values.target.trim(),
+        gateway_type: values.gateway_type,
+        node_port: values.gateway_type === 'nodeport' ? values.node_port : undefined,
+        ingress_host: values.gateway_type === 'ingress' ? values.ingress_host?.trim() : undefined,
+      }),
+    onSuccess: async () => {
+      void message.success('端口已开通')
+      await queryClient.invalidateQueries({ queryKey: ['agentenv', 'environment-status', env?.id] })
+      await queryClient.invalidateQueries({ queryKey: ['agentenv', 'environments'] })
+    },
+    onError: (error) => setExposeError(errorMessage(error)),
+  })
+  const unexpose = useMutation({
+    mutationFn: (endpointId: string) => context.api.unexposeEnvironment(env!.id, endpointId),
+    onSuccess: async () => {
+      void message.success('端口已撤销')
+      await queryClient.invalidateQueries({ queryKey: ['agentenv', 'environment-status', env?.id] })
+      await queryClient.invalidateQueries({ queryKey: ['agentenv', 'environments'] })
+    },
+    onError: (error) => setExposeError(errorMessage(error)),
+  })
+
+  const statusData = status.data
+  return (
+    <Drawer
+      open={open}
+      size="min(1040px, 96vw)"
+      destroyOnHidden
+      title={env ? `环境详情：${env.name}` : '环境详情'}
+      onClose={() => {
+        setPanel('overview')
+        setExposeError('')
+        form.resetFields()
+        onClose()
+      }}
+    >
+      <StateBlock loading={status.isLoading} error={status.error} minHeight={260}>
+        {statusData ? (
+          <div className="agentenv-view">
+            <Segmented
+              block
+              value={panel}
+              options={[
+                { label: '运行状态与网络', value: 'overview' },
+                { label: 'PTY 终端', value: 'terminal' },
+                { label: 'noVNC 浏览器', value: 'novnc' },
+              ]}
+              onChange={(value) => setPanel(value as InspectorPanel)}
+            />
+
+            {panel === 'overview' ? (
+              <OverviewPanel
+                status={statusData}
+                git={template.data?.git_config}
+                exposeError={exposeError}
+                exposeLoading={expose.isPending}
+                unexposeLoading={unexpose.isPending}
+                form={form}
+                onRefresh={() => void status.refetch()}
+                onExpose={(values) => {
+                  setExposeError('')
+                  expose.mutate(values)
+                }}
+                onUnexpose={(endpointId) => {
+                  setExposeError('')
+                  unexpose.mutate(endpointId)
+                }}
+              />
+            ) : null}
+            {panel === 'terminal' ? <TerminalPanel api={context.api} envId={statusData.environment.id} active /> : null}
+            {panel === 'novnc' ? (
+              <NoVncPanel active src={context.api.novncUrl(statusData.environment.id)} ready={statusData.runtime.cdp_ready} />
+            ) : null}
+          </div>
+        ) : null}
+      </StateBlock>
+    </Drawer>
+  )
+}
+
+function OverviewPanel({
+  status,
+  git,
+  exposeError,
+  exposeLoading,
+  unexposeLoading,
+  form,
+  onRefresh,
+  onExpose,
+  onUnexpose,
+}: {
+  status: EnvironmentStatus
+  git?: { repo_url?: string; branch?: string; commit?: string; subdir?: string }
+  exposeError: string
+  exposeLoading: boolean
+  unexposeLoading: boolean
+  form: FormInstance<ExposeFormValues>
+  onRefresh: () => void
+  onExpose: (values: ExposeFormValues) => void
+  onUnexpose: (endpointId: string) => void
+}) {
+  const runtime = status.runtime
+  return (
+    <>
+      <div className="agentenv-grid agentenv-grid-2">
+        <section className="agentenv-section">
+          <div className="agentenv-toolbar">
+            <h3 className="agentenv-section-title">Runtime 与 Browser Sidecar</h3>
+            <Button className="ml-auto" size="small" icon={<RefreshCw size={14} />} onClick={onRefresh}>
+              刷新
+            </Button>
+          </div>
+          <Space size={[6, 6]} wrap>
+            <Tag color={runtime.ready ? 'success' : 'warning'}>Pod {runtime.pod_name || '等待就绪'}</Tag>
+            <Tag color={runtime.envd_ok ? 'success' : 'default'}>envd {runtime.envd_ok ? '在线' : '未就绪'}</Tag>
+            <Tag color={runtime.cdp_ready ? 'success' : 'default'}>CDP {runtime.cdp_ready ? '就绪' : '未开启'}</Tag>
+          </Space>
+          {runtime.message ? (
+            <Typography.Paragraph type="secondary" className="!mb-0 !mt-3">
+              {runtime.message}
+            </Typography.Paragraph>
+          ) : null}
+        </section>
+
+        <section className="agentenv-section">
+          <h3 className="agentenv-section-title">Git 工作区</h3>
+          {git?.repo_url ? (
+            <div className="grid gap-2 text-sm">
+              <span className="agentenv-mono break-all">{git.repo_url}</span>
+              <Space size={[6, 6]} wrap>
+                <Tag>{git.branch || '默认分支'}</Tag>
+                {git.commit ? <Tag>{git.commit}</Tag> : null}
+                {git.subdir ? <Tag>{git.subdir}</Tag> : null}
+              </Space>
+            </div>
+          ) : (
+            <Typography.Text type="secondary">模板未配置 Git 仓库</Typography.Text>
+          )}
+        </section>
+      </div>
+
+      <section className="agentenv-section">
+        <h3 className="agentenv-section-title">绑定中间件</h3>
+        <Table
+          size="small"
+          rowKey={(row) => `${row.instance_id}-${row.alias}`}
+          pagination={false}
+          dataSource={status.middlewares}
+          locale={{ emptyText: '未绑定中间件' }}
+          columns={[
+            { title: 'Alias', dataIndex: 'alias', width: 130 },
+            { title: '模式', dataIndex: 'mode', width: 150 },
+            { title: '实例', dataIndex: 'instance_name', minWidth: 160 },
+            { title: '模板', dataIndex: 'template_name', minWidth: 140 },
+            {
+              title: '探活',
+              dataIndex: 'live',
+              width: 90,
+              render: (live: boolean) => <Tag color={live ? 'success' : 'error'}>{live ? '存活' : '异常'}</Tag>,
+            },
+          ]}
+        />
+      </section>
+
+      <section className="agentenv-section">
+        <h3 className="agentenv-section-title">外部调试与预览端口</h3>
+        <Form
+          form={form}
+          layout="inline"
+          className="mb-3"
+          onFinish={onExpose}
+          initialValues={{ target_type: 'runtime_port', target: '5173', gateway_type: 'nodeport' }}
+        >
+          <Form.Item name="target_type" label="目标类型">
+            <Select
+              className="w-36"
+              options={[
+                { label: 'Runtime 端口', value: 'runtime_port' },
+                { label: '独占中间件', value: 'middleware' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item name="target" label="端口或 Alias" rules={[{ required: true, message: '请输入端口或 Alias' }]}>
+            <Input className="w-44" placeholder="5173 或 mysql" />
+          </Form.Item>
+          <Form.Item name="gateway_type" label="网关">
+            <Select
+              className="w-28"
+              options={[
+                { label: 'NodePort', value: 'nodeport' },
+                { label: 'Ingress', value: 'ingress' },
+                { label: 'Proxy', value: 'proxy' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item
+            noStyle
+            shouldUpdate={(prev, next) => prev.gateway_type !== next.gateway_type || prev.target_type !== next.target_type}
+          >
+            {({ getFieldValue }) =>
+              getFieldValue('gateway_type') === 'nodeport' ? (
+                <Form.Item name="node_port" label="NodePort">
+                  <InputNumber min={30000} max={32767} placeholder="自动分配" />
+                </Form.Item>
+              ) : null
+            }
+          </Form.Item>
+          <Form.Item noStyle shouldUpdate={(prev, next) => prev.gateway_type !== next.gateway_type}>
+            {({ getFieldValue }) =>
+              getFieldValue('gateway_type') === 'ingress' ? (
+                <Form.Item name="ingress_host" label="Ingress Host" rules={[{ required: true, message: '请输入 Ingress Host' }]}>
+                  <Input className="w-48" placeholder="preview.example.com" />
+                </Form.Item>
+              ) : null
+            }
+          </Form.Item>
+          <Form.Item>
+            <Button type="primary" htmlType="submit" icon={<Link2 size={14} />} loading={exposeLoading}>
+              开通端口
+            </Button>
+          </Form.Item>
+        </Form>
+        {exposeError ? <Alert type="error" showIcon title={exposeError} className="mb-3" /> : null}
+        <Table<ExposedEndpoint>
+          size="small"
+          rowKey="id"
+          pagination={false}
+          dataSource={status.environment.exposed_endpoints ?? []}
+          locale={{ emptyText: '暂无暴露端口' }}
+          columns={[
+            { title: 'ID', dataIndex: 'id', width: 130, render: (value: string) => <span className="agentenv-mono">{value}</span> },
+            { title: '目标', dataIndex: 'target', width: 140 },
+            { title: '网关', dataIndex: 'gateway_type', width: 100 },
+            { title: '内部地址', dataIndex: 'internal_host', minWidth: 180 },
+            {
+              title: '外部地址',
+              dataIndex: 'addresses',
+              minWidth: 220,
+              render: (addresses: string[]) => <span className="agentenv-mono">{addresses?.join(', ') || '-'}</span>,
+            },
+            {
+              title: '操作',
+              key: 'actions',
+              width: 100,
+              render: (_value, row) => (
+                <Button
+                  type="link"
+                  danger
+                  size="small"
+                  loading={unexposeLoading}
+                  icon={<Unplug size={13} />}
+                  onClick={() => onUnexpose(row.id)}
+                >
+                  撤销
+                </Button>
+              ),
+            },
+          ]}
+        />
+      </section>
+    </>
+  )
+}
+
+export function TerminalPanel({ api, envId, active }: { api: AgentEnvContext['api']; envId: string; active: boolean }) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const terminalRef = useRef<{ write: (data: string) => void; dispose: () => void } | null>(null)
+  const socketRef = useRef<WebSocket | null>(null)
+  const [ready, setReady] = useState(false)
+  const [connected, setConnected] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!active || !containerRef.current) return
+    let disposed = false
+    let cleanupTerminal: (() => void) | undefined
+    void Promise.all([import('@xterm/xterm'), import('@xterm/xterm/css/xterm.css'), import('@xterm/addon-fit')])
+      .then(([{ Terminal }, _style, { FitAddon }]) => {
+        if (disposed || !containerRef.current) return
+        const terminal = new Terminal({
+          convertEol: true,
+          cursorBlink: true,
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+          fontSize: 13,
+          theme: { background: '#111827', foreground: '#e5e7eb' },
+        })
+        const fit = new FitAddon()
+        terminal.loadAddon(fit)
+        terminal.open(containerRef.current)
+        fit.fit()
+        terminal.focus()
+        terminalRef.current = terminal
+        const resize = () => {
+          try {
+            fit.fit()
+          } catch {
+            // The terminal may already be disposed during rapid drawer transitions.
+          }
+        }
+        const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null
+        observer?.observe(containerRef.current)
+        cleanupTerminal = () => observer?.disconnect()
+        setReady(true)
+      })
+      .catch((reason) => setError(errorMessage(reason)))
+
+    return () => {
+      disposed = true
+      cleanupTerminal?.()
+      socketRef.current?.close()
+      socketRef.current = null
+      terminalRef.current?.dispose()
+      terminalRef.current = null
+      setReady(false)
+      setConnected(false)
+    }
+  }, [active])
+
+  const connect = useCallback(() => {
+    if (!ready) return
+    socketRef.current?.close()
+    setError('')
+    terminalRef.current?.write('\r\n[connecting to envd /v1/pty]\r\n')
+    const decoder = new TextDecoder('utf-8')
+    const socket = new WebSocket(api.ptyWsUrl(envId))
+    socket.binaryType = 'arraybuffer'
+    socket.onopen = () => {
+      setConnected(true)
+      terminalRef.current?.write('[connected]\r\n')
+    }
+    socket.onmessage = (event) => {
+      if (typeof event.data === 'string') terminalRef.current?.write(event.data)
+      else if (event.data instanceof ArrayBuffer) terminalRef.current?.write(decoder.decode(new Uint8Array(event.data), { stream: true }))
+    }
+    socket.onclose = () => {
+      const tail = decoder.decode()
+      if (tail) terminalRef.current?.write(tail)
+      setConnected(false)
+      socketRef.current = null
+    }
+    socket.onerror = () => setError('PTY WebSocket 连接失败')
+    socketRef.current = socket
+  }, [api, envId, ready])
+
+  const disconnect = () => {
+    socketRef.current?.close()
+    socketRef.current = null
+    setConnected(false)
+  }
+
+  return (
+    <section className="agentenv-view" data-testid="agentenv-terminal-panel">
+      <div className="agentenv-toolbar">
+        <Typography.Text type="secondary">终端直接连接 envd /v1/pty，关闭抽屉或切换标签时会断开连接。</Typography.Text>
+        <Space className="ml-auto">
+          <Button size="small" type="primary" icon={<PlugZap size={14} />} disabled={!ready || connected} onClick={connect}>
+            连接终端
+          </Button>
+          <Button size="small" danger disabled={!connected} onClick={disconnect}>
+            断开
+          </Button>
+        </Space>
+      </div>
+      {error ? <Alert type="error" showIcon title={error} /> : null}
+      <div ref={containerRef} className="agentenv-terminal" aria-label="PTY 终端" />
+    </section>
+  )
+}
+
+export function NoVncPanel({ src, ready, active }: { src: string; ready: boolean; active: boolean }) {
+  const frameRef = useRef<HTMLIFrameElement>(null)
+
+  useEffect(() => {
+    const frame = frameRef.current
+    return () => {
+      if (frame) frame.src = 'about:blank'
+    }
+  }, [])
+
+  if (!active) return null
+  return (
+    <section className="agentenv-view" data-testid="agentenv-novnc-panel">
+      {!ready ? <Alert type="warning" showIcon title="Browser Sidecar 尚未就绪，noVNC 可能暂时无法连接。" /> : null}
+      <iframe ref={frameRef} className="agentenv-novnc" title="Browser noVNC" src={src} allow="clipboard-read; clipboard-write" />
+    </section>
+  )
+}

@@ -6,17 +6,20 @@ KubeCube Frontend is the web console for KubeCube: multi-cluster and multi-tenan
 Kubernetes resource management, platform administration, observability, YAML authoring,
 log search and browser terminals.
 
-The application is a Vue 3 + TypeScript + Vite single-page app. The former Vue 2
-implementation has been removed; this repository now builds and ships only the Vue 3
-console.
+The application is a React 19 + TypeScript + Vite single-page app built on a Cordis plugin
+runtime. The former Vue implementations have been removed; this repository now builds and
+ships only the React console.
 
 ## Architecture
 
-- Vue 3, TypeScript, Vite, Vue Router and Pinia
-- Element Plus with shared CSS design tokens, compact/comfortable density and responsive
-  layouts
+- React 19, Cordis services, TanStack Query 5 and a History API router
+- Ant Design 6 and Tailwind CSS 4 with shared design tokens and responsive layouts
+- Typed Cordis slots for navigation, pages and cluster tabs; plugin deactivation removes its
+  routes and page policies through the same lifecycle
+- A floating Plugin Console for non-core built-in plugins and runtime ESM plugins, plus a
+  local Plugin Center service for upload/list/delete during development
 - Typed API modules that preserve the KubeCube API, session and workspace contracts
-- ECharts, Monaco Editor and xterm.js loaded behind lazy boundaries
+- ECharts 6, Monaco Editor and xterm.js loaded behind lazy boundaries
 - A single page-policy table for routing and navigation authorization
 - Vitest unit tests, Playwright mock/visual E2E and a Live backend suite
 
@@ -32,8 +35,7 @@ npm ci
 npm run dev
 ```
 
-Open `http://localhost:4330/public/`. The development server uses hash-based routes and
-serves the application under `/public/`.
+Open `http://localhost:4330/`. The development server uses History API routes.
 
 Copy `.env.example` to `.env.local` to change API proxy targets. The available targets
 are the Cube API, monitoring, Logseer, WebConsole and audit services.
@@ -46,6 +48,18 @@ VITE_USE_MOCK=true
 
 Mock mode is for interface verification only. It does not validate Kubernetes behavior,
 permissions or backend compatibility.
+
+To exercise the local Plugin Center, run the development server and plugin service in
+separate terminals:
+
+```shell
+npm run dev
+npm run plugin-server
+```
+
+The plugin service listens on `127.0.0.1:3456`; Vite proxies `/plugin-center` to it. Runtime
+ESM plugins execute same-origin and are trusted code. The chart serves unversioned files from
+`/dev-plugins/` with `no-cache`.
 
 ## Verify
 
@@ -69,7 +83,12 @@ covers login, workspace selection, cross-cluster scope, resource lists and detai
 workload/Service/Ingress/Secret/NetworkPolicy/AlertmanagerConfig guided editors,
 container and PVC details, Monaco YAML editing and importing, platform administration,
 role bindings, audit sorting, quota capacity hints, Dashboard CR panels, Logseer task
-filtering and mobile overflow.
+filtering, the network-management policy/impact views and mobile overflow.
+
+The behavioural suite also covers History API shell geometry, the four-level scope selector,
+the native netmgmt and agentenv plugins, built-in plugin deactivation/reactivation and runtime
+ESM install/uninstall. Use `npx playwright test --grep-invert "visual regression"` for that
+subset; it starts both Vite and the Plugin Center service.
 
 The Live suite exercises the same UI against a running KubeCube API. Start the console
 with a live target (for example through an SSH tunnel), then set the account explicitly:

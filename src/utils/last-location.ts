@@ -16,6 +16,10 @@ export function locationFromHash(hash: string): StoredLocation {
   return splitInternalLocation(hash)
 }
 
+export function locationFromUrl(pathname: string, search = ''): StoredLocation {
+  return splitInternalLocation(`${pathname || '/'}${search}`)
+}
+
 export function isAuthLocation(location: StoredLocation): boolean {
   return location.path === '/login' || location.path.startsWith('/login/')
 }

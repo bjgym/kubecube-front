@@ -1,0 +1,54 @@
+:root {
+  --color-bg: #f4f7f8;
+  --color-surface: #ffffff;
+  --color-lane: #f8fbfb;
+  --color-line-soft: #e6ecee;
+  --color-line: #d7e0e3;
+  --color-hover: #edf4f4;
+  --color-accent: #0f6f75;
+  --color-accent-deep: #0a555a;
+  --color-accent-soft: #dff3f2;
+  --color-accent-fg: #ffffff;
+  --color-text: #1d292c;
+  --color-text-weak: #5d6d70;
+  --color-text-sub: #849296;
+  --color-online: #17835c;
+  --color-warning: #c07817;
+  --color-danger: #c83b3b;
+  --color-info: #326b9f;
+  --color-mask: rgba(21, 32, 35, 0.42);
+  --shadow-card: 0 1px 2px rgba(21, 32, 35, 0.05);
+  --shadow-hover: 0 5px 18px rgba(21, 32, 35, 0.09);
+  --shadow-pop: 0 10px 34px rgba(21, 32, 35, 0.14);
+  --radius-sm: 5px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --font-sans: 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-num: 'IBM Plex Mono', 'Noto Sans SC', monospace;
+  --duration-fast: 150ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html.dark {
+  --color-bg: #12191b;
+  --color-surface: #1a2326;
+  --color-lane: #202b2e;
+  --color-line-soft: #2b383c;
+  --color-line: #36464a;
+  --color-hover: #253236;
+  --color-accent: #62c2bd;
+  --color-accent-deep: #8ad8d3;
+  --color-accent-soft: #1d3b3d;
+  --color-accent-fg: #102123;
+  --color-text: #e7eeee;
+  --color-text-weak: #b0bdc0;
+  --color-text-sub: #829296;
+  --color-online: #52c995;
+  --color-warning: #e2a84d;
+  --color-danger: #ef7777;
+  --color-info: #80aede;
+  --color-mask: rgba(0, 0, 0, 0.56);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-hover: 0 5px 18px rgba(0, 0, 0, 0.34);
+  --shadow-pop: 0 10px 34px rgba(0, 0, 0, 0.46);
+}

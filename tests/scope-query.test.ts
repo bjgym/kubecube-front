@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { navigateToScope, pickScopeQuery, withScopeQuery } from '@/router/scope-query'
-import type { LocationQuery, Router } from 'vue-router'
+import type { QueryRecord } from '@/router/scope-query'
 
-const query = { tenant: 'retail', project: 'shop', cluster: 'prod', namespace: 'online', podName: 'web-1' } satisfies LocationQuery
+const query = { tenant: 'retail', project: 'shop', cluster: 'prod', namespace: 'online', podName: 'web-1' } satisfies QueryRecord
 
 describe('scope query compatibility', () => {
   it('keeps only the four context keys when requested', () => {
@@ -19,7 +19,7 @@ describe('scope query compatibility', () => {
   })
   it('navigates with one explicit scope target and overrides the clicked namespace', async () => {
     const pushes: unknown[] = []
-    const router = { push: async (location: unknown) => pushes.push(location) } as unknown as Router
+    const router = { push: async (location: unknown) => pushes.push(location) }
     await navigateToScope(router, '/control/deployments/list', query, { cluster: 'staging', namespace: 'shop-staging' })
     expect(pushes).toEqual([
       {

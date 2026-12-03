@@ -1,0 +1,48 @@
+{
+  "shell": {
+    "brand": "KubeCube",
+    "loading": "Loading",
+    "nav_main_aria": "Main navigation",
+    "nav_side_aria": "Secondary navigation",
+    "nav_collapse": "Collapse navigation",
+    "nav_expand": "Expand navigation",
+    "nav_home": "Workspace",
+    "nav_settings": "Settings",
+    "area_workspace": "Workspace",
+    "area_control": "Resource Console",
+    "area_platform": "Platform Admin",
+    "area_settings": "Settings",
+    "scope": "Resource scope",
+    "redirecting_login": "Redirecting to sign in",
+    "not_found": "Page not found",
+    "not_found_description": "There is no page at this address. Check the URL or return to the home page.",
+    "forbidden_title": "Access denied",
+    "forbidden_description": "This account or deployment cannot access this page.",
+    "back_home": "Back to home",
+    "retry": "Retry"
+  },
+  "header": {
+    "account_menu": "Account menu",
+    "language": "Language",
+    "role_platform_admin": "Platform admin",
+    "role_tenant_admin": "Tenant admin",
+    "role_project_admin": "Project admin",
+    "role_platform_user": "Platform user",
+    "scope": "Resource scope",
+    "scope_tenant": "Tenant",
+    "scope_project": "Project",
+    "scope_cluster": "Cluster",
+    "scope_namespace": "Namespace",
+    "scope_refresh": "Refresh scope",
+    "scope_unselected": "Not selected",
+    "theme_light": "Light",
+    "theme_dark": "Dark",
+    "theme_system": "Follow system"
+  },
+  "nav": {
+    "workspace": "Workspace overview",
+    "control": "Resource console",
+    "platform": "Platform admin",
+    "settings": "Settings"
+  }
+}

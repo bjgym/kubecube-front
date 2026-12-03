@@ -1,13 +1,13 @@
 import { fileURLToPath, URL } from 'node:url'
+import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vitest/config'
-import vue from '@vitejs/plugin-vue'
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [react()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   test: {
     environment: 'jsdom',
-    include: ['tests/**/*.test.ts', 'tests/**/*.test.mjs'],
-    coverage: { reporter: ['text', 'html'], include: ['src/api/**', 'src/utils/**', 'src/router/scope-query.ts'] },
+    setupFiles: ['src/test-setup.ts'],
+    include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'tests/**/*.test.ts', 'tests/**/*.test.tsx', 'tests/**/*.test.mjs'],
   },
 })

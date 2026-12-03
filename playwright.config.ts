@@ -8,17 +8,25 @@ export default defineConfig({
   workers: 1,
   reporter: [['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }]],
   use: {
-    baseURL: 'http://127.0.0.1:4330/public/',
+    baseURL: 'http://127.0.0.1:4330/',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
-  webServer: {
-    command: 'npm run dev -- --host 127.0.0.1',
-    url: 'http://127.0.0.1:4330/public/',
-    reuseExistingServer: !process.env.CI,
-    env: { VITE_USE_MOCK: 'true' },
-    timeout: 120_000,
-  },
+  webServer: [
+    {
+      command: 'npm run dev -- --host 127.0.0.1',
+      url: 'http://127.0.0.1:4330/',
+      reuseExistingServer: !process.env.CI,
+      env: { VITE_USE_MOCK: 'true' },
+      timeout: 120_000,
+    },
+    {
+      command: 'npm run plugin-server',
+      url: 'http://127.0.0.1:3456/api/plugins',
+      reuseExistingServer: !process.env.CI,
+      timeout: 60_000,
+    },
+  ],
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ChartDefinition, ChartState, DynamicPanel } from '@/views/control/dashboard/parser'
+import type { ChartDefinition, ChartState, DynamicPanel } from '@/domain/dashboard/parser'
 import {
   SERIES_PALETTE,
   axisValue,
@@ -9,7 +9,7 @@ import {
   tableCell,
   tableColumnLabel,
   tableLink,
-} from '@/views/control/dashboard/charts'
+} from '@/domain/dashboard/charts'
 
 const cpuDefinition: ChartDefinition = {
   key: 'cpu',

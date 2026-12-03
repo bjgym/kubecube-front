@@ -1,0 +1,219 @@
+import type { Context, Plugin } from '@deepseek-ai/cordis'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { Alert, Button, Card, Col, Row, Space, Statistic, Table, Typography } from 'antd'
+import { ArrowRight, Boxes, Building2, FolderKanban, Layers3, RefreshCw } from 'lucide-react'
+import type { TableColumnsType } from 'antd'
+import { clusterApi, namespaceApi } from '@/api/cluster.ts'
+import { scopeApi } from '@/api/scope.ts'
+import { PageHeader } from '@/shell/components/PageHeader.tsx'
+import { StatusBadge } from '@/shell/components/StatusBadge.tsx'
+import { useAuthState } from '@/shell/auth-service.ts'
+import { useScopeState, type ScopeState } from '@/shell/scope-service.ts'
+import type { ClusterInfo, KubeResource, NamespaceInfo } from '@/types/api'
+
+interface OverviewNamespace extends NamespaceInfo {
+  cluster: string
+  clusterLabel: string
+}
+
+interface OverviewData {
+  clusters: ClusterInfo[]
+  namespaces: OverviewNamespace[]
+  quotas: KubeResource[]
+  error: string | null
+}
+
+function clusterLabel(cluster: ClusterInfo): string {
+  return cluster.clusterDisplayName || cluster.annotations?.['cluster.kubecube.io/cn-name'] || cluster.clusterName
+}
+
+function resourceLabel(resource: KubeResource | undefined): string {
+  if (!resource) return '未选择'
+  const spec = resource.spec as Record<string, unknown> | undefined
+  return String(spec?.displayName || resource.metadata.name)
+}
+
+function labels(namespace: NamespaceInfo): Record<string, string> {
+  return namespace.metadata.labels || {}
+}
+
+async function loadOverview(scope: ScopeState): Promise<OverviewData> {
+  const [clusterResponse, visibleResponse] = await Promise.all([clusterApi.list({ prune: true }), clusterApi.visible({ prune: true })])
+  const allClusters = clusterResponse.items || []
+  const visibleNames = new Set(
+    (visibleResponse.items || []).map((item) => (typeof item === 'string' ? item : item.clusterName)).filter(Boolean),
+  )
+  const clusters = visibleNames.size ? allClusters.filter((cluster) => visibleNames.has(cluster.clusterName)) : allClusters
+  const labelSelector = [`kubecube.io/tenant=${scope.tenant}`, `kubecube.io/project=${scope.project}`]
+    .filter((item) => !item.endsWith('='))
+    .join(',')
+  const namespaceResults = await Promise.allSettled(
+    clusters.map(async (cluster) => {
+      const response = await namespaceApi.list(cluster.clusterName, { labelSelector })
+      return (response.items || []).map((namespace) => ({
+        ...namespace,
+        cluster: cluster.clusterName,
+        clusterLabel: clusterLabel(cluster),
+      }))
+    }),
+  )
+  const namespaceErrors: string[] = []
+  const namespaces = namespaceResults.flatMap((result, index) => {
+    if (result.status === 'fulfilled') return result.value
+    namespaceErrors.push(
+      `${clusterLabel(clusters[index]!)}：${result.reason instanceof Error ? result.reason.message : String(result.reason)}`,
+    )
+    return []
+  })
+  const controlCluster = allClusters.find((cluster) => !cluster.isMemberCluster)?.clusterName
+  let quotas: KubeResource[] = []
+  if (controlCluster) {
+    try {
+      quotas = (await scopeApi.quotas(controlCluster)).items || []
+    } catch {
+      // Quota data is supplementary and must not hide visible namespaces.
+    }
+  }
+  return {
+    clusters,
+    namespaces,
+    quotas,
+    error: namespaceErrors.length ? `部分空间加载失败：${namespaceErrors.join('；')}` : null,
+  }
+}
+
+function quotaSummary(quotas: KubeResource[], tenant: string): string {
+  const quota = quotas.find((item) => item.metadata.labels?.['kubecube.io/tenant'] === tenant)
+  if (!quota) return '暂无配额'
+  const used = (quota.status as Record<string, unknown> | undefined)?.used as Record<string, string> | undefined
+  const hard = (quota.spec as Record<string, unknown> | undefined)?.hard as Record<string, string> | undefined
+  if (!used || !hard) return '暂无配额'
+  return `CPU ${used['requests.cpu'] || '0'} / ${hard['requests.cpu'] || '0'} · 内存 ${used['requests.memory'] || '0'} / ${hard['requests.memory'] || '0'}`
+}
+
+export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
+  const auth = useAuthState()
+  const scope = useScopeState()
+  const currentTenant = scope.tenants.find((item) => item.metadata.name === scope.tenant)
+  const currentProject = scope.projects.find((item) => item.metadata.name === scope.project)
+  const query = useQuery({
+    queryKey: ['workspace-overview', scope.tenant, scope.project, scope.cluster, scope.namespace],
+    queryFn: () => loadOverview(scope),
+    enabled: auth.sessionStatus === 'authenticated' && scope.initialized,
+    placeholderData: keepPreviousData,
+  })
+  const data = query.data
+  const namespaces = data?.namespaces || []
+  const columns: TableColumnsType<OverviewNamespace> = [
+    { title: '空间', dataIndex: 'name', key: 'name', render: (_value, row) => <strong>{row.metadata.name}</strong> },
+    { title: '集群', key: 'cluster', render: (_value, row) => row.clusterLabel },
+    { title: '租户', key: 'tenant', render: (_value, row) => labels(row)['kubecube.io/tenant'] || scope.tenant },
+    { title: '项目', key: 'project', render: (_value, row) => labels(row)['kubecube.io/project'] || scope.project },
+    { title: '状态', key: 'status', render: (_value, row) => <StatusBadge status={row.status?.phase} /> },
+    {
+      title: '操作',
+      key: 'actions',
+      width: 148,
+      render: (_value, row) => (
+        <Button
+          type="link"
+          size="small"
+          icon={<ArrowRight size={13} />}
+          onClick={() =>
+            void ctx.router.navigate(
+              `/control/deployments/list?${new URLSearchParams({
+                tenant: labels(row)['kubecube.io/tenant'] || scope.tenant,
+                project: labels(row)['kubecube.io/project'] || scope.project,
+                cluster: row.cluster,
+                namespace: row.metadata.name,
+              }).toString()}`,
+            )
+          }
+        >
+          进入资源控制台
+        </Button>
+      ),
+    },
+  ]
+
+  return (
+    <div>
+      <PageHeader
+        breadcrumbs={['工作空间']}
+        title="空间总览"
+        description={`${resourceLabel(currentTenant)} / ${resourceLabel(currentProject)}，集中查看可见集群、空间与租户配额。`}
+        actions={
+          <Button icon={<RefreshCw size={14} />} loading={query.isFetching} onClick={() => void query.refetch()}>
+            刷新
+          </Button>
+        }
+      />
+      {query.isError ? (
+        <Alert
+          className="mb-4"
+          type="error"
+          showIcon
+          message="空间总览刷新失败，当前仍显示上次成功加载的数据。"
+          description={query.error instanceof Error ? query.error.message : String(query.error)}
+        />
+      ) : null}
+      {data?.error ? <Alert className="mb-4" type="warning" showIcon message={data.error} /> : null}
+      <Row gutter={[12, 12]} className="mb-5">
+        <Col xs={24} sm={12} xl={6}>
+          <Card>
+            <Statistic title="当前租户" value={resourceLabel(currentTenant)} prefix={<Building2 size={16} />} />
+            <Typography.Text type="secondary">{quotaSummary(data?.quotas || [], scope.tenant)}</Typography.Text>
+          </Card>
+        </Col>
+        <Col xs={24} sm={12} xl={6}>
+          <Card>
+            <Statistic title="当前项目" value={resourceLabel(currentProject)} prefix={<FolderKanban size={16} />} />
+          </Card>
+        </Col>
+        <Col xs={24} sm={12} xl={6}>
+          <Card>
+            <Statistic title="可见集群" value={data?.clusters.length || 0} prefix={<Layers3 size={16} />} loading={query.isLoading} />
+          </Card>
+        </Col>
+        <Col xs={24} sm={12} xl={6}>
+          <Card>
+            <Statistic title="可见空间" value={namespaces.length} prefix={<Boxes size={16} />} loading={query.isLoading} />
+          </Card>
+        </Col>
+      </Row>
+      <section>
+        <Space className="mb-3 w-full items-center justify-between">
+          <Typography.Title level={4} className="!mb-0 !text-base">
+            可见空间
+          </Typography.Title>
+          <Typography.Text type="secondary">{namespaces.length} 个空间</Typography.Text>
+        </Space>
+        <Table
+          rowKey={(row) => `${row.cluster}/${row.metadata.name}`}
+          loading={query.isLoading}
+          columns={columns}
+          dataSource={namespaces}
+          scroll={{ x: 760 }}
+          pagination={{ pageSize: 10, hideOnSinglePage: true }}
+        />
+      </section>
+    </div>
+  )
+}
+
+export const workspaceOverviewPlugin: Plugin.Object<void> = {
+  name: 'kubecube-workspace-overview',
+  inject: ['ui', 'scope', 'auth', 'router'],
+  apply(ctx: Context) {
+    ctx.ui.place('page', {
+      id: 'workspace-overview',
+      order: 10,
+      path: '/namespace',
+      area: 'workspace',
+      label: '空间总览',
+      showScope: true,
+      component: () => <WorkspaceOverviewPage ctx={ctx} />,
+    })
+    ctx.router.setLandingPath('/namespace')
+  },
+}

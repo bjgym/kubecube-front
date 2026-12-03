@@ -1,0 +1,351 @@
+import type { Context } from '@deepseek-ai/cordis'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Alert, Button, Checkbox, Empty, Form, Input, Modal, Segmented, Space, Table, Tag, Typography, message } from 'antd'
+import type { TableColumnsType } from 'antd'
+import { Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { useState } from 'react'
+import { userApi } from '@/api/auth'
+import { PageHeader } from '@/shell/components/PageHeader'
+import type { KubeResource } from '@/types/api'
+import { record, userFacingError } from '../shared'
+
+type RoleIdentity = 'platform' | 'tenant' | 'project'
+type PermissionVerb = 'read' | 'write' | 'all'
+
+interface CatalogueItem {
+  name: string
+  resources: string
+  levels: RoleIdentity[]
+}
+
+interface RoleDetail {
+  items: Record<string, PermissionVerb>
+  builtin: boolean
+  holders: number
+}
+
+interface PermissionRow extends CatalogueItem {
+  read: boolean
+  write: boolean
+}
+
+const identities: Array<{ value: RoleIdentity; label: string }> = [
+  { value: 'platform', label: '平台角色' },
+  { value: 'tenant', label: '租户角色' },
+  { value: 'project', label: '项目角色' },
+]
+
+function roleName(role: KubeResource): string {
+  return role.metadata?.name || String(record(role).name || '')
+}
+
+function roleScope(role: KubeResource, detail?: RoleDetail): RoleIdentity {
+  const value = record(record(role).metadata).labels as Record<string, unknown> | undefined
+  const scope = String(value?.['kubecube.io/role'] || record(role.spec).scope || detail?.items.scope || '')
+  return scope === 'tenant' || scope === 'project' ? scope : 'platform'
+}
+
+function builtIn(role: KubeResource, detail?: RoleDetail): boolean {
+  return Boolean(detail?.builtin || record(role.spec).builtIn || role.aggregationRule)
+}
+
+function parseCatalogue(value: unknown): CatalogueItem[] {
+  const items = record(record(value).items)
+  return Object.entries(items)
+    .map(([name, raw]) => {
+      const item = record(raw)
+      return {
+        name,
+        resources: String(item.resources || ''),
+        levels: Array.isArray(item.levels) ? (item.levels.map(String) as RoleIdentity[]) : [],
+      }
+    })
+    .filter((item) => item.name && item.levels.length)
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+function parseDetail(value: unknown): RoleDetail {
+  const data = record(value)
+  const items: Record<string, PermissionVerb> = {}
+  Object.entries(record(data.items)).forEach(([name, raw]) => {
+    const verb = String(record(raw).verb || raw)
+    if (verb === 'read' || verb === 'write' || verb === 'all') items[name] = verb
+  })
+  return { items, builtin: Boolean(data.builtin), holders: Math.max(0, Number(data.holders || 0)) }
+}
+
+export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: string }) {
+  const currentIdentity = (identities.some((item) => item.value === identity) ? identity : 'platform') as RoleIdentity
+  const queryClient = useQueryClient()
+  const [selected, setSelected] = useState('')
+  const [keyword, setKeyword] = useState('')
+  const [draft, setDraft] = useState<Record<string, { read: boolean; write: boolean }>>({})
+  const [createOpen, setCreateOpen] = useState(false)
+  const [createForm] = Form.useForm<{ name: string; mode: 'empty' | 'inherit' }>()
+
+  const rolesQuery = useQuery({
+    queryKey: ['roles', currentIdentity],
+    queryFn: () => userApi.clusterRoles(currentIdentity),
+  })
+  const catalogueQuery = useQuery({ queryKey: ['role-catalogue'], queryFn: userApi.catalogue })
+  const roles = rolesQuery.data?.items || []
+  const visibleRoles = roles
+    .filter((role) => roleScope(role) === currentIdentity || roleName(role).startsWith(`${currentIdentity}-`))
+    .filter((role) => !keyword.trim() || roleName(role).toLowerCase().includes(keyword.trim().toLowerCase()))
+    .sort((a, b) => Number(builtIn(a)) - Number(builtIn(b)) || roleName(a).localeCompare(roleName(b)))
+  const catalogue = parseCatalogue(catalogueQuery.data)
+  const selectedRole = visibleRoles.find((role) => roleName(role) === selected) || visibleRoles[0]
+  const effectiveSelected = selectedRole ? roleName(selectedRole) : ''
+  const detailQuery = useQuery({
+    queryKey: ['role-detail', effectiveSelected],
+    queryFn: () => userApi.roleItems(effectiveSelected),
+    enabled: Boolean(effectiveSelected),
+  })
+  const detail = detailQuery.data ? parseDetail(detailQuery.data) : undefined
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      if (!selectedRole || !detail) throw new Error('角色权限尚未加载')
+      const items: Record<string, PermissionVerb> = {}
+      for (const item of catalogue.filter((entry) => entry.levels.includes(currentIdentity))) {
+        const verb = detail.items[item.name]
+        const permission = draft[item.name] || { read: verb === 'read' || verb === 'all', write: verb === 'write' || verb === 'all' }
+        if (permission?.read && permission.write) items[item.name] = 'all'
+        else if (permission?.write) items[item.name] = 'write'
+        else if (permission?.read) items[item.name] = 'read'
+      }
+      await userApi.saveRoleItems(selectedRole.metadata.name, { scope: currentIdentity, items })
+    },
+    onSuccess: async () => {
+      void message.success('角色权限已保存')
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['roles', currentIdentity] }),
+        queryClient.invalidateQueries({ queryKey: ['role-detail', effectiveSelected] }),
+      ])
+      setDraft({})
+    },
+  })
+
+  const createMutation = useMutation({
+    mutationFn: async (values: { name: string; mode: 'empty' | 'inherit' }) => {
+      const items = values.mode === 'inherit' ? parseDetail(await userApi.roleItems(`${currentIdentity}-admin`)).items : {}
+      await userApi.saveRoleItems(values.name, { scope: currentIdentity, items })
+    },
+    onSuccess: async (_result, values) => {
+      void message.success('角色创建成功')
+      setCreateOpen(false)
+      createForm.resetFields()
+      setSelected(values.name)
+      await queryClient.invalidateQueries({ queryKey: ['roles', currentIdentity] })
+    },
+  })
+
+  const deleteMutation = useMutation({
+    mutationFn: (name: string) => userApi.deleteRole(name),
+    onSuccess: async () => {
+      void message.success('角色已删除')
+      setSelected('')
+      await queryClient.invalidateQueries({ queryKey: ['roles', currentIdentity] })
+    },
+  })
+
+  const rows: PermissionRow[] = catalogue.map((item) => {
+    const verb = detail?.items[item.name]
+    const permission = draft[item.name] || { read: verb === 'read' || verb === 'all', write: verb === 'write' || verb === 'all' }
+    return { ...item, ...permission }
+  })
+  const columns: TableColumnsType<PermissionRow> = [
+    { title: '权限项', dataIndex: 'name', key: 'name' },
+    { title: '资源', dataIndex: 'resources', key: 'resources' },
+    {
+      title: '读取',
+      width: 90,
+      render: (_value, row) => (
+        <Checkbox
+          checked={row.read}
+          disabled={!row.levels.includes(currentIdentity)}
+          onChange={(event) =>
+            setDraft((current) => ({
+              ...current,
+              [row.name]: { read: event.target.checked, write: event.target.checked ? current[row.name]?.write || false : false },
+            }))
+          }
+        />
+      ),
+    },
+    {
+      title: '写入',
+      width: 90,
+      render: (_value, row) => (
+        <Checkbox
+          checked={row.write}
+          disabled={!row.levels.includes(currentIdentity)}
+          onChange={(event) =>
+            setDraft((current) => ({
+              ...current,
+              [row.name]: { read: event.target.checked ? true : current[row.name]?.read || false, write: event.target.checked },
+            }))
+          }
+        />
+      ),
+    },
+  ]
+
+  return (
+    <div>
+      <PageHeader
+        breadcrumbs={['平台治理', '组织管理']}
+        title="角色管理"
+        description="按平台、租户和项目层级维护角色与权限。"
+        actions={
+          <Button type="primary" icon={<Plus size={14} />} onClick={() => setCreateOpen(true)}>
+            新建角色
+          </Button>
+        }
+      />
+      {ctx.auth.identities.platformAdmin ? null : (
+        <Alert className="mb-3" type="info" showIcon message="角色权限仍受服务端授权范围约束。" />
+      )}
+      {rolesQuery.isError || catalogueQuery.isError || detailQuery.isError ? (
+        <Alert
+          className="mb-3"
+          type="error"
+          showIcon
+          message={userFacingError(rolesQuery.error || catalogueQuery.error || detailQuery.error)}
+          action={
+            <Button onClick={() => void Promise.all([rolesQuery.refetch(), catalogueQuery.refetch(), detailQuery.refetch()])}>重试</Button>
+          }
+        />
+      ) : null}
+      <Segmented
+        className="mb-4"
+        value={currentIdentity}
+        options={identities}
+        onChange={(value) => void ctx.router.navigate(`/platform/role/${String(value)}${ctx.router.search}`)}
+      />
+      <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
+        <section className="console-panel">
+          <div className="console-toolbar">
+            <Input.Search allowClear placeholder="搜索角色" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
+            <Button icon={<RefreshCw size={14} />} loading={rolesQuery.isFetching} onClick={() => void rolesQuery.refetch()} />
+          </div>
+          <div className="max-h-[620px] overflow-auto p-2">
+            {visibleRoles.length ? (
+              visibleRoles.map((role) => {
+                const active = roleName(role) === selected
+                return (
+                  <button
+                    key={roleName(role)}
+                    type="button"
+                    className={`flex w-full items-start justify-between gap-3 rounded-md px-3 py-3 text-left ${
+                      active ? 'bg-[var(--color-accent-soft)]' : 'hover:bg-[var(--color-hover)]'
+                    }`}
+                    onClick={() => setSelected(roleName(role))}
+                  >
+                    <span className="min-w-0">
+                      <strong className="block">{String(record(role.spec).displayName || roleName(role))}</strong>
+                      <Typography.Text type="secondary">{roleName(role)}</Typography.Text>
+                    </span>
+                    {builtIn(role) ? <Tag>内置</Tag> : <Tag color="blue">自定义</Tag>}
+                  </button>
+                )
+              })
+            ) : (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无角色" />
+            )}
+          </div>
+        </section>
+        <section className="console-panel">
+          {selectedRole ? (
+            <>
+              <div className="console-toolbar">
+                <div>
+                  <Typography.Title level={4} className="!mb-0 !text-[16px]">
+                    {String(record(selectedRole.spec).displayName || roleName(selectedRole))}
+                  </Typography.Title>
+                  <Typography.Text type="secondary">
+                    {builtIn(selectedRole, detail) ? '内置角色只读' : `${detail?.holders || 0} 个绑定主体`}
+                  </Typography.Text>
+                </div>
+                <Space>
+                  {!builtIn(selectedRole, detail) ? (
+                    <Button
+                      danger
+                      icon={<Trash2 size={14} />}
+                      disabled={!detail || detail.holders > 0}
+                      loading={deleteMutation.isPending}
+                      onClick={() => {
+                        Modal.confirm({
+                          title: '删除角色',
+                          content: `确定删除角色“${roleName(selectedRole)}”吗？`,
+                          okText: '确认删除',
+                          okButtonProps: { danger: true },
+                          cancelText: '取消',
+                          onOk: () => deleteMutation.mutateAsync(roleName(selectedRole)),
+                        })
+                      }}
+                    >
+                      删除
+                    </Button>
+                  ) : null}
+                  <Button
+                    type="primary"
+                    disabled={!detail || builtIn(selectedRole, detail)}
+                    loading={saveMutation.isPending}
+                    onClick={() => saveMutation.mutate()}
+                  >
+                    保存权限
+                  </Button>
+                </Space>
+              </div>
+              <Table
+                rowKey="name"
+                loading={detailQuery.isLoading || catalogueQuery.isLoading}
+                dataSource={rows}
+                columns={columns}
+                pagination={false}
+                locale={{ emptyText: '权限目录为空' }}
+              />
+            </>
+          ) : (
+            <div className="p-8">
+              <Empty description="请选择角色" />
+            </div>
+          )}
+        </section>
+      </div>
+
+      <Modal
+        open={createOpen}
+        title="新建角色"
+        okText="创建角色"
+        cancelText="取消"
+        confirmLoading={createMutation.isPending}
+        destroyOnHidden
+        onCancel={() => setCreateOpen(false)}
+        onOk={() => createForm.submit()}
+      >
+        <Form form={createForm} layout="vertical" initialValues={{ mode: 'empty' }} onFinish={(values) => createMutation.mutate(values)}>
+          <Form.Item
+            name="name"
+            label="角色名称"
+            rules={[
+              { required: true, message: '请输入角色名称' },
+              { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '请使用小写字母、数字或中划线' },
+            ]}
+          >
+            <Input maxLength={63} placeholder="例如 platform-operator" />
+          </Form.Item>
+          <Form.Item name="mode" label="初始权限">
+            <Segmented
+              options={[
+                { label: '空权限', value: 'empty' },
+                { label: `继承 ${currentIdentity}-admin`, value: 'inherit' },
+              ]}
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
+    </div>
+  )
+}

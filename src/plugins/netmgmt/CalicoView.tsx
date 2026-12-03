@@ -1,0 +1,195 @@
+import { Alert, Button, Descriptions, Table, Tag, Typography } from 'antd'
+import { RefreshCw } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { useEffect, useMemo } from 'react'
+import type { ApiClient } from './domain/api'
+import { apiStateLabel } from './domain/coverage'
+import { classifyFailure } from './domain/reasons'
+import type { CalicoList, Coverage } from './domain/types'
+import { StateBlock } from './components/StateBlock'
+
+export function CalicoView({ api, cluster, onCoverage }: { api: ApiClient; cluster: string; onCoverage?: (coverage: Coverage) => void }) {
+  const graph = useQuery({
+    queryKey: ['netmgmt', 'graph', cluster, 'cluster', undefined],
+    queryFn: ({ signal }) => api.graph(cluster, { scope: 'cluster' }, signal),
+  })
+  const capabilities = useQuery({
+    queryKey: ['netmgmt', 'capabilities', cluster],
+    queryFn: ({ signal }) => api.capabilities(cluster, undefined, signal),
+  })
+  const globalPolicies = useQuery({
+    queryKey: ['netmgmt', 'calico', cluster, 'globalnetworkpolicies'],
+    queryFn: ({ signal }) => api.listCalico(cluster, 'globalnetworkpolicies', signal),
+  })
+  const clusterPolicies = useQuery({
+    queryKey: ['netmgmt', 'calico', cluster, 'clusternetworkpolicies'],
+    queryFn: ({ signal }) => api.listCalico(cluster, 'clusternetworkpolicies', signal),
+  })
+
+  useEffect(() => {
+    if (graph.data) onCoverage?.(graph.data.coverage)
+  }, [graph.data, onCoverage])
+
+  const coverage = graph.data?.coverage
+  const detected = useMemo(() => {
+    const names = new Set(coverage?.unsupportedPolicyKinds ?? [])
+    for (const state of coverage?.apiStates ?? []) {
+      if (state.state === 'present') names.add(state.resource)
+    }
+    return [...names].sort((left, right) => left.localeCompare(right))
+  }, [coverage])
+  const anyCalico = Boolean(
+    (globalPolicies.data?.resourceState === 'present' && globalPolicies.data.total > 0) ||
+    (clusterPolicies.data?.resourceState === 'present' && clusterPolicies.data.total > 0),
+  )
+
+  return (
+    <section className="grid gap-4" data-testid="calico-view">
+      <div className="flex flex-wrap items-center gap-2">
+        <Typography.Text strong>非标准 CNI / 策略检测</Typography.Text>
+        <Tag color={detected.length ? 'red' : 'green'}>{detected.length ? `检测到 ${detected.length} 类` : '未检测到'}</Tag>
+        <Button
+          className="ml-auto"
+          size="small"
+          icon={<RefreshCw size={14} />}
+          loading={graph.isFetching || capabilities.isFetching || globalPolicies.isFetching || clusterPolicies.isFetching}
+          onClick={() => {
+            void graph.refetch()
+            void capabilities.refetch()
+            void globalPolicies.refetch()
+            void clusterPolicies.refetch()
+          }}
+        >
+          刷新
+        </Button>
+      </div>
+
+      {anyCalico ? <Alert type="warning" showIcon message="检测到 Calico 集群级策略：覆盖检查会将其标记为未建模策略并阻断写入。" /> : null}
+
+      <Descriptions
+        bordered
+        size="small"
+        column={{ xs: 1, md: 2 }}
+        items={[
+          {
+            key: 'profile',
+            label: '策略配置档',
+            children: coverage ? `${coverage.policyProfile.name}（${coverage.policyProfile.state}）` : '等待覆盖检查',
+          },
+          {
+            key: 'admission',
+            label: '写入准入',
+            children: coverage ? (
+              <Tag color={coverage.writeEligible ? 'green' : 'orange'}>{coverage.writeEligible ? '可进入预览复核' : '准入阻断 / 只读'}</Tag>
+            ) : (
+              '等待覆盖检查'
+            ),
+          },
+          {
+            key: 'unsupported',
+            label: '未建模策略类型',
+            children: detected.length ? detected.join('、') : '无',
+          },
+          {
+            key: 'hostNetwork',
+            label: 'hostNetwork 端点',
+            children: coverage?.endpointModel.hostNetwork ?? 'unknown',
+          },
+        ]}
+      />
+
+      {capabilities.data ? (
+        <section>
+          <Typography.Title level={5}>API 检测状态</Typography.Title>
+          <Table
+            rowKey="resource"
+            size="small"
+            pagination={false}
+            dataSource={capabilities.data.apiStates}
+            columns={[
+              { title: '资源', dataIndex: 'resource' },
+              {
+                title: '状态',
+                dataIndex: 'state',
+                width: 130,
+                render: (state: Coverage['apiStates'][number]['state']) => <Tag>{apiStateLabel(state)}</Tag>,
+              },
+              { title: '说明', dataIndex: 'detail' },
+            ]}
+          />
+        </section>
+      ) : capabilities.error ? (
+        <Alert type="warning" showIcon message={classifyFailure(capabilities.error).message} />
+      ) : null}
+
+      <PolicyList
+        title="GlobalNetworkPolicy"
+        list={globalPolicies.data}
+        loading={globalPolicies.isLoading}
+        error={globalPolicies.error}
+        onRetry={() => void globalPolicies.refetch()}
+      />
+      <PolicyList
+        title="ClusterNetworkPolicy（Calico 3.32+）"
+        list={clusterPolicies.data}
+        loading={clusterPolicies.isLoading}
+        error={clusterPolicies.error}
+        onRetry={() => void clusterPolicies.refetch()}
+      />
+    </section>
+  )
+}
+
+function PolicyList({
+  title,
+  list,
+  loading,
+  error,
+  onRetry,
+}: {
+  title: string
+  list?: CalicoList
+  loading: boolean
+  error: Error | null
+  onRetry: () => void
+}) {
+  const stateLabel = list?.resourceState === 'present' ? '资源存在' : list?.resourceState === 'absent' ? 'CRD 未安装' : '状态未知'
+  return (
+    <section className="grid gap-2">
+      <div className="flex items-center justify-between gap-3">
+        <Typography.Title level={5} className="!mb-0">
+          {title}
+        </Typography.Title>
+        <Tag color={list?.resourceState === 'unknown' ? 'orange' : 'blue'}>{stateLabel}</Tag>
+      </div>
+      <StateBlock
+        loading={loading}
+        error={error ? classifyFailure(error) : null}
+        empty={!loading && !error && list?.resourceState !== 'unknown' && (list?.items.length ?? 0) === 0}
+        emptyText={list?.resourceState === 'absent' ? 'CRD 未安装，按不存在处理' : '已安装但没有策略对象'}
+        minHeight={140}
+        onRetry={onRetry}
+      >
+        {list?.resourceState === 'unknown' ? (
+          <Alert type="warning" showIcon message="无法确认该策略 API 状态，不能将其当成“不存在”。" />
+        ) : (
+          <Table
+            rowKey="name"
+            size="small"
+            pagination={false}
+            dataSource={list?.items ?? []}
+            columns={[
+              { title: '名称', dataIndex: 'name', minWidth: 260 },
+              {
+                title: '规则数',
+                dataIndex: 'ruleCount',
+                width: 110,
+                render: (value: number | undefined) => (typeof value === 'number' ? <Tag>{value}</Tag> : '—'),
+              },
+            ]}
+          />
+        )}
+      </StateBlock>
+    </section>
+  )
+}

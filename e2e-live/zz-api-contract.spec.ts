@@ -21,7 +21,7 @@ test.beforeEach(async ({ page }) => {
 })
 
 async function login(page: Page) {
-  await page.goto('/public/#/login')
+  await page.goto('/login')
   await page.getByPlaceholder('请输入账号').fill(userName)
   await page.getByPlaceholder('请输入密码').fill(password)
   await page.getByRole('button', { name: /登\s*录/ }).click()

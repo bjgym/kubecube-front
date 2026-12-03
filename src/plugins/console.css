@@ -1,0 +1,80 @@
+.plugin-console-anchor {
+  position: fixed;
+}
+
+.plugin-console-fab {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  border: 1px solid var(--color-line);
+  border-radius: 50%;
+  background: var(--color-surface);
+  color: var(--color-accent-deep);
+  box-shadow: var(--shadow-pop);
+  cursor: grab;
+  touch-action: none;
+}
+
+.plugin-console-fab:active {
+  cursor: grabbing;
+}
+
+.plugin-console-panel {
+  display: grid;
+  width: min(520px, calc(100vw - 32px));
+  max-height: min(70vh, 620px);
+  gap: 14px;
+  overflow: auto;
+  padding: 2px;
+}
+
+.plugin-console-section {
+  display: grid;
+  gap: 8px;
+}
+
+.plugin-console-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-line-soft);
+}
+
+.plugin-console-row:last-child {
+  border-bottom: 0;
+}
+
+.plugin-console-label {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.plugin-console-label strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plugin-console-url {
+  display: flex;
+  min-width: 0;
+  gap: 8px;
+}
+
+.plugin-console-url .ant-input {
+  min-width: 0;
+  flex: 1;
+}
+
+.plugin-console-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}

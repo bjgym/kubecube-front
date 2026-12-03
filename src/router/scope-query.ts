@@ -1,8 +1,17 @@
-import type { LocationQuery, LocationQueryRaw, RouteLocationRaw, Router } from 'vue-router'
-
 export const scopeQueryKeys = ['tenant', 'project', 'cluster', 'namespace'] as const
 
-export function pickScopeQuery(query: LocationQuery): LocationQueryRaw {
+export type QueryValue = string | string[] | null | undefined
+export type QueryRecord = Record<string, QueryValue>
+export type LocationQueryRaw = Record<string, QueryValue>
+export interface RouteLocationLike {
+  path: string
+  query?: LocationQueryRaw
+}
+export interface NavigationRouter {
+  push(to: string | RouteLocationLike): unknown | Promise<unknown>
+}
+
+export function pickScopeQuery(query: QueryRecord): LocationQueryRaw {
   return Object.fromEntries(
     scopeQueryKeys.flatMap((key) => {
       const value = query[key]
@@ -11,14 +20,14 @@ export function pickScopeQuery(query: LocationQuery): LocationQueryRaw {
   )
 }
 
-export function withScopeQuery(to: RouteLocationRaw, current: LocationQuery): RouteLocationRaw {
+export function withScopeQuery(to: string | RouteLocationLike, current: QueryRecord): string | RouteLocationLike {
   const scope = pickScopeQuery(current)
   if (typeof to === 'string') return { path: to, query: scope }
   return { ...to, query: { ...scope, ...('query' in to ? to.query : {}) } }
 }
 
 export async function navigateToScope(
-  router: Router,
+  router: NavigationRouter,
   path: string,
   scope: LocationQueryRaw | Record<string, string | undefined>,
   extra: Record<string, string | undefined> = {},

@@ -1,13 +1,16 @@
-import type { RouteLocationNormalizedLoaded } from 'vue-router'
-import type { ScopeQuery } from '@/stores/scope'
-
 export type ScopeField = 'tenant' | 'project' | 'cluster' | 'namespace'
+export type ScopeQuery = Partial<Record<ScopeField, string>>
 
 export interface ScopeSnapshot {
   tenant: string
   project: string
   cluster: string
   namespace: string
+}
+
+export interface RouteContext {
+  path: string
+  params?: Record<string, string | string[] | undefined>
 }
 
 const scopeKeys = ['tenant', 'project', 'cluster', 'namespace'] as const
@@ -38,9 +41,9 @@ export function scopeChangeQuery(field: ScopeField, value: string, current: Scop
  * A scope change from a resource detail or editor returns to the same resource
  * list. Tenant and project changes always return to the workspace overview.
  */
-export function scopeChangePath(field: ScopeField, route: RouteLocationNormalizedLoaded): string {
+export function scopeChangePath(field: ScopeField, route: RouteContext): string {
   if (field === 'tenant' || field === 'project') return '/namespace'
-  const workload = route.params.workload
+  const workload = route.params?.workload
   if (workload && !route.path.endsWith('/list')) return `/control/${String(workload)}/list`
   return route.path
 }

@@ -1,4 +1,4 @@
-import { parse, stringify } from 'yaml'
+import { parse, parseAllDocuments, stringify } from 'yaml'
 
 export function toYAML(value: unknown): string {
   return stringify(value, { indent: 2, lineWidth: 0 })
@@ -17,4 +17,14 @@ export function validateYAML(content: string): string | null {
   } catch (error) {
     return error instanceof Error ? error.message : 'YAML 格式不正确'
   }
+}
+
+export function parseYAMLAPIDocuments(content: string): unknown[] {
+  if (!content.trim()) throw new Error('YAML 内容不能为空')
+  const documents = parseAllDocuments(content)
+  const issue = documents.flatMap((document) => document.errors)[0]
+  if (issue) throw new Error(issue.message)
+  const objects = documents.filter((document) => document.contents).map((document) => document.toJS())
+  if (!objects.length) throw new Error('没有可部署的 Kubernetes 资源')
+  return objects
 }

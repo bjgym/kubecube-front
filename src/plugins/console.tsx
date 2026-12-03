@@ -1,0 +1,342 @@
+import type { Context, Plugin } from '@deepseek-ai/cordis'
+import { Alert, Button, Divider, Input, Popover, Space, Switch, Tag, Typography, Upload, message } from 'antd'
+import { Puzzle, RefreshCw, ShieldCheck, Upload as UploadIcon } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react'
+import type { PluginStatus } from '@/shell/plugin-manager.ts'
+import type { RemotePlugin } from '@/shell/plugin-center.ts'
+import type { InstalledPlugin } from '@/shell/runtime-plugins.ts'
+import './console.css'
+
+const CONSOLE_POSITION_KEY = 'kubecube-cordis.console-position'
+
+function usePluginStatuses(ctx: Context): readonly PluginStatus[] {
+  return useSyncExternalStore(
+    (listener) => ctx.plugins.subscribe(listener),
+    () => ctx.plugins.list(),
+  )
+}
+
+function useRuntimePlugins(ctx: Context): readonly InstalledPlugin[] {
+  return useSyncExternalStore(
+    (listener) => ctx.runtimePlugins.subscribe(listener),
+    () => ctx.runtimePlugins.list(),
+  )
+}
+
+function readPosition(): { left: number; top: number } {
+  try {
+    const value = JSON.parse(localStorage.getItem(CONSOLE_POSITION_KEY) || 'null') as unknown
+    if (value && typeof value === 'object') {
+      const record = value as Record<string, unknown>
+      if (typeof record.left === 'number' && typeof record.top === 'number') return { left: record.left, top: record.top }
+    }
+  } catch {
+    // Use the default anchor.
+  }
+  return { left: 24, top: 88 }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+export function PluginConsole({ ctx }: { ctx: Context }) {
+  const statuses = usePluginStatuses(ctx)
+  const runtimeItems = useRuntimePlugins(ctx)
+  const [open, setOpen] = useState(false)
+  const [position, setPosition] = useState(readPosition)
+  const [busy, setBusy] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [urlInput, setUrlInput] = useState('/dev-plugins/hello-kubecube.js')
+  const [centerItems, setCenterItems] = useState<RemotePlugin[]>([])
+  const [centerLoading, setCenterLoading] = useState(false)
+  const drag = useRef({ active: false, moved: false, pointerId: -1, startX: 0, startY: 0, left: 0, top: 0 })
+
+  const refreshCenter = useCallback(async () => {
+    setCenterLoading(true)
+    setActionError('')
+    try {
+      setCenterItems(await ctx.pluginCenter.list())
+    } catch (error) {
+      setActionError(errorMessage(error))
+    } finally {
+      setCenterLoading(false)
+    }
+  }, [ctx])
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (open) void refreshCenter()
+  }, [open, refreshCenter])
+
+  const run = async (id: string, task: () => Promise<unknown>, success?: string) => {
+    setBusy(id)
+    setActionError('')
+    try {
+      await task()
+      if (success) void message.success(success)
+    } catch (error) {
+      setActionError(errorMessage(error))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const pointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const target = event.currentTarget
+    target.setPointerCapture(event.pointerId)
+    drag.current = {
+      active: true,
+      moved: false,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      left: position.left,
+      top: position.top,
+    }
+  }
+
+  const pointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!drag.current.active || drag.current.pointerId !== event.pointerId) return
+    const deltaX = event.clientX - drag.current.startX
+    const deltaY = event.clientY - drag.current.startY
+    if (Math.abs(deltaX) + Math.abs(deltaY) > 4) drag.current.moved = true
+    setPosition({
+      left: Math.max(8, Math.min(window.innerWidth - 56, drag.current.left + deltaX)),
+      top: Math.max(48, Math.min(window.innerHeight - 56, drag.current.top + deltaY)),
+    })
+  }
+
+  const pointerUp = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (drag.current.pointerId !== event.pointerId) return
+    drag.current.active = false
+    event.currentTarget.releasePointerCapture(event.pointerId)
+    try {
+      localStorage.setItem(CONSOLE_POSITION_KEY, JSON.stringify(position))
+    } catch {
+      // Position persistence is optional.
+    }
+  }
+
+  const installedNames = new Set(runtimeItems.map((item) => item.name))
+  const panel = (
+    <div className="plugin-console-panel">
+      <div>
+        <Typography.Title level={4} className="!mb-0 !text-base">
+          插件控制台
+        </Typography.Title>
+        <Typography.Text type="secondary">管理内置、运行时与插件中心贡献。</Typography.Text>
+      </div>
+      {actionError ? <Alert type="error" showIcon closable message={actionError} onClose={() => setActionError('')} /> : null}
+
+      <section className="plugin-console-section" aria-labelledby="builtin-plugins">
+        <Typography.Text id="builtin-plugins" strong>
+          内置插件
+        </Typography.Text>
+        {statuses.map((status) => (
+          <div className="plugin-console-row" key={status.name}>
+            <span className="plugin-console-label">
+              <strong title={status.name}>{status.label}</strong>
+              {status.core ? <Tag color="blue">内置</Tag> : null}
+              {status.locked ? <Tag>锁定</Tag> : null}
+              {status.feature ? <Tag color="cyan">{status.feature}</Tag> : null}
+            </span>
+            <Switch
+              size="small"
+              checked={status.active}
+              disabled={status.core || status.locked || busy === status.name}
+              checkedChildren="运行"
+              unCheckedChildren="停用"
+              onChange={(checked) =>
+                void run(
+                  status.name,
+                  () => (checked ? ctx.plugins.activate(status.name) : ctx.plugins.deactivate(status.name)),
+                  checked ? `${status.label} 已激活` : `${status.label} 已停用`,
+                )
+              }
+            />
+          </div>
+        ))}
+      </section>
+
+      <Divider className="!my-0" />
+
+      <section className="plugin-console-section" aria-labelledby="runtime-plugins">
+        <Typography.Text id="runtime-plugins" strong>
+          URL 直装
+        </Typography.Text>
+        <div className="plugin-console-url">
+          <Input
+            aria-label="运行时插件 URL"
+            value={urlInput}
+            disabled={Boolean(busy)}
+            onChange={(event) => setUrlInput(event.target.value)}
+            onPressEnter={() => {
+              if (urlInput.trim()) void run('install-url', () => ctx.runtimePlugins.install(urlInput.trim()), '运行时插件已安装')
+            }}
+          />
+          <Button
+            type="primary"
+            loading={busy === 'install-url'}
+            disabled={!urlInput.trim() || Boolean(busy)}
+            onClick={() => void run('install-url', () => ctx.runtimePlugins.install(urlInput.trim()), '运行时插件已安装')}
+          >
+            安装
+          </Button>
+        </div>
+        {runtimeItems.length ? (
+          runtimeItems.map((item) => (
+            <div className="plugin-console-row" key={item.name}>
+              <span className="plugin-console-label">
+                <strong title={item.url}>{item.label}</strong>
+                <Tag color={item.error ? 'red' : 'green'}>{item.error ? '加载失败' : '运行中'}</Tag>
+              </span>
+              <Button
+                size="small"
+                danger
+                loading={busy === `uninstall-${item.name}`}
+                onClick={() => void run(`uninstall-${item.name}`, () => ctx.runtimePlugins.uninstall(item.name), '运行时插件已卸载')}
+              >
+                卸载
+              </Button>
+            </div>
+          ))
+        ) : (
+          <Typography.Text type="secondary">暂无运行时插件。</Typography.Text>
+        )}
+      </section>
+
+      <Divider className="!my-0" />
+
+      <section className="plugin-console-section" aria-labelledby="plugin-center">
+        <div className="flex items-center justify-between gap-3">
+          <Typography.Text id="plugin-center" strong>
+            插件中心
+          </Typography.Text>
+          <Space>
+            <Upload
+              accept=".js"
+              showUploadList={false}
+              beforeUpload={(file) => {
+                void run(
+                  'upload',
+                  async () => {
+                    await ctx.pluginCenter.upload(file)
+                    await refreshCenter()
+                  },
+                  '插件已上传',
+                )
+                return false
+              }}
+            >
+              <Button size="small" icon={<UploadIcon size={13} />} loading={busy === 'upload'}>
+                上传 .js
+              </Button>
+            </Upload>
+            <Button size="small" icon={<RefreshCw size={13} />} loading={centerLoading} onClick={() => void refreshCenter()}>
+              刷新
+            </Button>
+          </Space>
+        </div>
+        {centerLoading ? (
+          <Typography.Text type="secondary">正在加载插件中心…</Typography.Text>
+        ) : centerItems.length ? (
+          centerItems.map((item) => {
+            const installed = installedNames.has(item.name)
+            return (
+              <div className="plugin-console-row" key={item.name}>
+                <span className="plugin-console-label">
+                  <strong title={`${item.filename} · ${(item.size / 1024).toFixed(1)} KB`}>{item.name}</strong>
+                  {installed ? <Tag color="green">已安装</Tag> : null}
+                </span>
+                <div className="plugin-console-actions">
+                  <Button
+                    size="small"
+                    type={installed ? 'default' : 'primary'}
+                    loading={busy === `center-${item.name}`}
+                    onClick={() =>
+                      void run(
+                        `center-${item.name}`,
+                        () => (installed ? ctx.runtimePlugins.uninstall(item.name) : ctx.pluginCenter.install(item.name)),
+                        installed ? '插件已卸载' : '插件已安装',
+                      )
+                    }
+                  >
+                    {installed ? '卸载' : '安装'}
+                  </Button>
+                  <Button
+                    size="small"
+                    danger
+                    loading={busy === `delete-${item.name}`}
+                    onClick={() =>
+                      void run(
+                        `delete-${item.name}`,
+                        async () => {
+                          await ctx.pluginCenter.remove(item.name)
+                          await refreshCenter()
+                        },
+                        '插件已从中心删除',
+                      )
+                    }
+                  >
+                    删除
+                  </Button>
+                </div>
+              </div>
+            )
+          })
+        ) : (
+          <Typography.Text type="secondary">插件中心为空。</Typography.Text>
+        )}
+      </section>
+    </div>
+  )
+
+  return (
+    <div className="plugin-console-anchor" style={{ left: position.left, top: position.top }} data-testid="plugin-console">
+      <Popover
+        content={panel}
+        trigger="click"
+        placement="rightTop"
+        open={open}
+        onOpenChange={setOpen}
+        title={
+          <Space>
+            <ShieldCheck size={15} />
+            插件生命周期
+          </Space>
+        }
+      >
+        <button
+          className="plugin-console-fab"
+          type="button"
+          aria-label="打开插件控制台"
+          title="插件控制台"
+          onPointerDown={pointerDown}
+          onPointerMove={pointerMove}
+          onPointerUp={pointerUp}
+          onClick={(event) => {
+            if (!drag.current.moved) return
+            drag.current.moved = false
+            event.preventDefault()
+            event.stopPropagation()
+          }}
+        >
+          <Puzzle size={20} />
+        </button>
+      </Popover>
+    </div>
+  )
+}
+
+export const consolePlugin: Plugin.Object<void> = {
+  name: 'kubecube-console',
+  inject: ['ui', 'plugins', 'runtimePlugins', 'pluginCenter'],
+  apply(ctx: Context) {
+    ctx.ui.place('floating', {
+      id: 'plugin-console',
+      order: 1,
+      component: () => <PluginConsole ctx={ctx} />,
+    })
+  },
+}

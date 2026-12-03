@@ -82,3 +82,5 @@ playwright-report/
 test-results/
 artifacts/
 .playwright-browsers/
+plugin-server/plugins/
+start.sh

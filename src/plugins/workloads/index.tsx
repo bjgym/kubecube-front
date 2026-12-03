@@ -1,0 +1,146 @@
+import type { Context, Plugin } from '@deepseek-ai/cordis'
+import { Cloud, FileCode2, HardDrive, KeyRound, Network, Package, Workflow } from 'lucide-react'
+import { NavGroup, NavItem } from '../shared'
+import { ContainerDetailPage } from './ContainerDetailPage'
+import { WorkloadDetailContribution } from './ResourceDetailPage'
+import { WorkloadEditorContribution } from './ResourceEditorPage'
+import { WorkloadListContribution } from './ResourceListPage'
+
+const WORKLOADS = [
+  ['deployments', 'Deployments'],
+  ['statefulsets', 'StatefulSets'],
+  ['daemonsets', 'DaemonSets'],
+  ['cronjobs', 'CronJobs'],
+  ['jobs', 'Jobs'],
+  ['pods', 'Pods'],
+] as const
+
+const NETWORK_RESOURCES = [
+  ['services', 'Services'],
+  ['ingresses', 'Ingresses'],
+] as const
+
+const CONFIG_RESOURCES = [
+  ['configmaps', 'ConfigMaps'],
+  ['secrets', 'Secrets'],
+] as const
+
+export const workloadsPlugin: Plugin.Object<void> = {
+  name: 'kubecube-workloads',
+  inject: ['ui', 'scope', 'auth', 'router', 'actions', 'theme'],
+  apply(ctx: Context) {
+    ctx.ui.place('nav.menu', {
+      id: 'ctrl-workloads',
+      order: 20,
+      area: 'control',
+      component: (navProps) => <NavGroup navProps={navProps} label="工作负载" icon={Workflow} />,
+    })
+    for (const [key, label] of WORKLOADS) {
+      ctx.ui.place('nav.menu', {
+        id: `ctrl-${key}`,
+        order: 20,
+        area: 'control',
+        parentId: 'ctrl-workloads',
+        label,
+        path: `/control/${key}/list`,
+        component: (navProps) => <NavItem navProps={navProps} path={`/control/${key}/list`} label={label} icon={Package} />,
+      })
+    }
+    ctx.ui.place('nav.menu', {
+      id: 'ctrl-network',
+      order: 30,
+      area: 'control',
+      component: (navProps) => <NavGroup navProps={navProps} label="服务与发现" icon={Network} />,
+    })
+    for (const [key, label] of NETWORK_RESOURCES) {
+      ctx.ui.place('nav.menu', {
+        id: `ctrl-${key}`,
+        order: 30,
+        area: 'control',
+        parentId: 'ctrl-network',
+        label,
+        path: `/control/${key}/list`,
+        component: (navProps) => <NavItem navProps={navProps} path={`/control/${key}/list`} label={label} icon={Cloud} />,
+      })
+    }
+    ctx.ui.place('nav.menu', {
+      id: 'ctrl-pvc',
+      order: 40,
+      area: 'control',
+      label: '存储声明',
+      path: '/control/persistentvolumeclaims/list',
+      component: (navProps) => (
+        <NavItem navProps={navProps} path="/control/persistentvolumeclaims/list" label="存储声明" icon={HardDrive} />
+      ),
+    })
+    ctx.ui.place('nav.menu', {
+      id: 'ctrl-config',
+      order: 50,
+      area: 'control',
+      component: (navProps) => <NavGroup navProps={navProps} label="配置中心" icon={KeyRound} />,
+    })
+    for (const [key, label] of CONFIG_RESOURCES) {
+      ctx.ui.place('nav.menu', {
+        id: `ctrl-${key}`,
+        order: 50,
+        area: 'control',
+        parentId: 'ctrl-config',
+        label,
+        path: `/control/${key}/list`,
+        component: (navProps) => <NavItem navProps={navProps} path={`/control/${key}/list`} label={label} icon={FileCode2} />,
+      })
+    }
+
+    ctx.router.registerRedirect('/control/:workload', '/control/:workload/list')
+    ctx.ui.place('page', {
+      id: 'workload-list',
+      order: 200,
+      path: '/control/:workload/list',
+      area: 'control',
+      showScope: true,
+      component: (props) => <WorkloadListContribution ctx={ctx} params={props.params} />,
+    })
+    ctx.ui.place('page', {
+      id: 'workload-create',
+      order: 201,
+      path: '/control/:workload/create',
+      area: 'control',
+      showScope: true,
+      component: (props) => <WorkloadEditorContribution ctx={ctx} params={props.params} />,
+    })
+    ctx.ui.place('page', {
+      id: 'workload-edit',
+      order: 202,
+      path: '/control/:workload/:instance/edit',
+      area: 'control',
+      showScope: true,
+      component: (props) => <WorkloadEditorContribution ctx={ctx} params={props.params} />,
+    })
+    ctx.ui.place('page', {
+      id: 'workload-update-image',
+      order: 203,
+      path: '/control/:workload/:instance/updateImage',
+      area: 'control',
+      showScope: true,
+      component: (props) => <WorkloadEditorContribution ctx={ctx} params={props.params} updateImage />,
+    })
+    ctx.ui.place('page', {
+      id: 'workload-detail',
+      order: 204,
+      path: '/control/:workload/:instance/:tab',
+      area: 'control',
+      showScope: true,
+      component: (props) => <WorkloadDetailContribution ctx={ctx} params={props.params} />,
+    })
+    ctx.ui.place('page', {
+      id: 'workload-container',
+      order: 205,
+      path: '/control/:workload/:instance/:pod/:container',
+      area: 'control',
+      showScope: true,
+      component: (props) => (
+        <ContainerDetailPage ctx={ctx} podName={props.params.pod || props.params.instance} containerName={props.params.container || ''} />
+      ),
+    })
+  },
+}

@@ -1,0 +1,194 @@
+import { Context, Service } from '@deepseek-ai/cordis'
+import type { Plugin } from '@deepseek-ai/cordis'
+
+export interface InstalledPlugin {
+  url: string
+  name: string
+  label: string
+  installedAt: number
+  transient?: boolean
+  error?: string
+}
+
+export type RuntimeLoader = (url: string) => Promise<unknown>
+
+const STORE_KEY = 'kubecube-cordis.runtime-plugins'
+
+export class RuntimePluginService extends Service {
+  static readonly provide = 'runtimePlugins'
+
+  private readonly items: InstalledPlugin[]
+  private readonly listeners = new Set<() => void>()
+  private snapshot: readonly InstalledPlugin[] = Object.freeze([])
+  private loader: RuntimeLoader
+
+  constructor(ctx: Context, loader?: RuntimeLoader) {
+    super(ctx, 'runtimePlugins')
+    this.loader = loader ?? ((url) => import(/* @vite-ignore */ url))
+    this.items = this.load()
+    this.rebuildSnapshot()
+  }
+
+  setLoader(loader: RuntimeLoader): void {
+    this.loader = loader
+  }
+
+  list(): readonly InstalledPlugin[] {
+    return this.snapshot
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  async install(url: string): Promise<InstalledPlugin> {
+    const normalized = normalizeUrl(url)
+    const sameUrl = this.items.find((entry) => entry.url === normalized)
+    if (sameUrl) await this.uninstall(sameUrl.name)
+
+    let loaded: unknown
+    try {
+      loaded = await this.loader(normalized)
+    } catch (error) {
+      throw new Error(`插件加载失败：${errorMessage(error)}`, { cause: error })
+    }
+    const plugin = extractPlugin(loaded)
+    validatePlugin(plugin)
+
+    const rootPlugins = this.ctx.root.plugins
+    if (rootPlugins.has(plugin.name) || this.items.some((entry) => entry.name === plugin.name)) {
+      throw new Error(`插件名冲突：${plugin.name} 已存在`)
+    }
+
+    const entry: InstalledPlugin = {
+      url: normalized,
+      name: plugin.name,
+      label: plugin.name,
+      installedAt: Date.now(),
+    }
+    rootPlugins.declare([{ name: entry.name, label: entry.label, plugin }])
+    try {
+      await rootPlugins.activate(entry.name)
+    } catch (error) {
+      await rootPlugins.remove(entry.name).catch(() => {})
+      throw new Error(`插件激活失败：${errorMessage(error)}`, { cause: error })
+    }
+    this.items.push(entry)
+    this.persist()
+    this.notify()
+    return entry
+  }
+
+  async uninstall(name: string): Promise<void> {
+    const index = this.items.findIndex((entry) => entry.name === name)
+    if (index < 0) return
+    await this.ctx.root.plugins.remove(name)
+    this.items.splice(index, 1)
+    this.persist()
+    this.notify()
+  }
+
+  async restoreAll(): Promise<void> {
+    const rootPlugins = this.ctx.root.plugins
+    let changed = false
+    for (const entry of [...this.items]) {
+      if (rootPlugins.isActive(entry.name)) continue
+      try {
+        const loaded = await this.loader(entry.url)
+        const plugin = extractPlugin(loaded)
+        validatePlugin(plugin)
+        if (plugin.name !== entry.name) {
+          throw new Error(`插件格式不匹配：期望 name='${entry.name}'`)
+        }
+        rootPlugins.declare([{ name: entry.name, label: entry.label, plugin }])
+        await rootPlugins.activate(entry.name)
+        if (entry.error) {
+          delete entry.error
+          changed = true
+        }
+      } catch (error) {
+        const message = errorMessage(error)
+        console.warn(`[runtimePlugins] restore failed for ${entry.url}:`, error)
+        await rootPlugins.remove(entry.name).catch(() => {})
+        if (entry.error !== message) {
+          entry.error = message
+          changed = true
+        }
+      }
+    }
+    if (changed) this.notify()
+  }
+
+  private rebuildSnapshot(): void {
+    this.snapshot = Object.freeze([...this.items])
+  }
+
+  private notify(): void {
+    this.rebuildSnapshot()
+    for (const listener of this.listeners) listener()
+  }
+
+  private load(): InstalledPlugin[] {
+    try {
+      const raw = localStorage.getItem(STORE_KEY)
+      if (!raw) return []
+      const value = JSON.parse(raw)
+      if (!Array.isArray(value)) return []
+      return value.filter(
+        (entry): entry is InstalledPlugin =>
+          Boolean(entry) &&
+          typeof entry === 'object' &&
+          typeof entry.url === 'string' &&
+          typeof entry.name === 'string' &&
+          typeof entry.label === 'string' &&
+          typeof entry.installedAt === 'number',
+      )
+    } catch {
+      return []
+    }
+  }
+
+  private persist(): void {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(this.items.filter((entry) => !entry.transient)))
+    } catch {
+      // The loaded plugin remains active for this session.
+    }
+  }
+}
+
+function extractPlugin(module: unknown): Plugin {
+  if (!module || typeof module !== 'object') throw new Error('插件格式无效：需导出 Cordis plugin')
+  const record = module as Record<string, unknown>
+  if (record.default && typeof record.default === 'object') return record.default as Plugin
+  if (record.plugin && typeof record.plugin === 'object') return record.plugin as Plugin
+  if (typeof record.apply === 'function' && typeof record.name === 'string') return record as unknown as Plugin
+  throw new Error('插件格式无效：需导出 { name, inject?, apply }')
+}
+
+type NamedObjectPlugin = Plugin.Object & { name: string }
+
+function validatePlugin(plugin: Plugin): asserts plugin is NamedObjectPlugin {
+  if (typeof plugin !== 'object' || typeof plugin.name !== 'string' || !plugin.name || typeof plugin.apply !== 'function') {
+    throw new Error('插件格式无效：需导出 { name, inject?, apply }')
+  }
+}
+
+function normalizeUrl(value: string): string {
+  try {
+    return new URL(value, window.location.href).toString()
+  } catch {
+    return value.trim()
+  }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    runtimePlugins: RuntimePluginService
+  }
+}

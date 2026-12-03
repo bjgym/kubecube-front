@@ -1,0 +1,520 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag, message } from 'antd'
+import { Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { useState } from 'react'
+import type { AgentEnvContext } from '../domain/context'
+import { cloneEnvironmentTemplate, clonePreset, errorMessage, lines } from '../domain/helpers'
+import type { EnvironmentSQLScript, EnvironmentTemplate, MiddlewareInstance, MiddlewarePreset } from '../domain/types'
+import { StateBlock } from '../components/StateBlock'
+
+interface PresetForm extends MiddlewarePreset {
+  spec_json?: string
+}
+
+interface TemplateFormValues {
+  name: string
+  description?: string
+  runtime_image: string
+  runtime_class_name?: string
+  workspace_pvc_name?: string
+  runtime_resources_json?: string
+  browser_enabled: boolean
+  enable_novnc: boolean
+  shm_size?: string
+  middleware_presets: PresetForm[]
+  git_config: {
+    repo_url?: string
+    branch?: string
+    commit?: string
+    auth_secret_name?: string
+    subdir?: string
+  }
+  wait_tcp_targets?: string
+  sql_scripts_json?: string
+  bootstrap_script?: string
+  reset_script?: string
+  network_policy_spec: {
+    mode: 'standard' | 'strict_no_egress'
+    denied_cidrs_text?: string
+    allowed_egress_cidrs_text?: string
+    allowed_namespaces_text?: string
+  }
+  llm_provider_id?: number
+  allow_secret_override?: boolean
+  default_ttl_minutes: number
+}
+
+function emptyTemplate(): EnvironmentTemplate {
+  return {
+    id: 0,
+    name: '',
+    runtime_image: 'docker.io/kubecube/agentenv-runtime-node-python:v0.1.0',
+    runtime_resources: {},
+    agent_cli_config: {},
+    browser_enabled: true,
+    browser_spec: { enable_novnc: true, shm_size: '1Gi' },
+    middleware_presets: [],
+    git_config: { repo_url: '', branch: 'main' },
+    bootstrap_hooks: {},
+    network_policy_spec: { mode: 'standard' },
+    default_ttl_minutes: 240,
+  }
+}
+
+function formValues(template: EnvironmentTemplate): TemplateFormValues {
+  return {
+    name: template.name,
+    description: template.description ?? '',
+    runtime_image: template.runtime_image,
+    runtime_class_name: template.runtime_class_name ?? '',
+    workspace_pvc_name: template.workspace_pvc_name ?? '',
+    runtime_resources_json: pretty(template.runtime_resources),
+    browser_enabled: template.browser_enabled,
+    enable_novnc: Boolean(template.browser_spec?.enable_novnc),
+    shm_size: typeof template.browser_spec?.shm_size === 'string' ? template.browser_spec.shm_size : '1Gi',
+    middleware_presets: (template.middleware_presets ?? []).map((preset) => ({
+      ...clonePreset(preset),
+      spec_json: pretty(preset.spec_override),
+    })),
+    git_config: { ...template.git_config },
+    wait_tcp_targets: (template.bootstrap_hooks?.wait_tcp_targets ?? []).join('\n'),
+    sql_scripts_json: pretty(template.bootstrap_hooks?.sql_scripts),
+    bootstrap_script: template.bootstrap_hooks?.bootstrap_script ?? '',
+    reset_script: template.bootstrap_hooks?.reset_script ?? '',
+    network_policy_spec: {
+      mode: template.network_policy_spec?.mode ?? 'standard',
+      denied_cidrs_text: (template.network_policy_spec?.denied_cidrs ?? []).join('\n'),
+      allowed_egress_cidrs_text: (template.network_policy_spec?.allowed_egress_cidrs ?? []).join('\n'),
+      allowed_namespaces_text: (template.network_policy_spec?.allowed_namespaces ?? []).join('\n'),
+    },
+    llm_provider_id: template.llm_provider_id,
+    allow_secret_override: Boolean(template.agent_cli_config?.allow_secret_override),
+    default_ttl_minutes: template.default_ttl_minutes,
+  }
+}
+
+function pretty(value: unknown): string {
+  return value === undefined || value === null ? '' : JSON.stringify(value, null, 2)
+}
+
+function parseObject(value: string | undefined, label: string): Record<string, unknown> {
+  if (!value?.trim()) return {}
+  const parsed = JSON.parse(value) as unknown
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(`${label} 必须是 JSON 对象`)
+  return parsed as Record<string, unknown>
+}
+
+function parseArray(value: string | undefined, label: string): EnvironmentSQLScript[] {
+  if (!value?.trim()) return []
+  const parsed = JSON.parse(value) as unknown
+  if (!Array.isArray(parsed)) throw new Error(`${label} 必须是 JSON 数组`)
+  return parsed as EnvironmentSQLScript[]
+}
+
+function buildBootstrapHooks(
+  base: EnvironmentTemplate,
+  values: TemplateFormValues,
+  scripts: EnvironmentSQLScript[],
+): EnvironmentTemplate['bootstrap_hooks'] {
+  const next = {
+    ...base.bootstrap_hooks,
+    bootstrap_script: values.bootstrap_script ?? '',
+    reset_script: values.reset_script ?? '',
+  }
+  const waitTargets = lines(values.wait_tcp_targets ?? '')
+  if (base.bootstrap_hooks?.wait_tcp_targets !== undefined || waitTargets.length) next.wait_tcp_targets = waitTargets
+  if (base.bootstrap_hooks?.sql_scripts !== undefined || scripts.length) next.sql_scripts = scripts
+  return next
+}
+
+function optionalLines(
+  key: 'denied_cidrs' | 'allowed_egress_cidrs' | 'allowed_namespaces',
+  existing: string[] | undefined,
+  text: string | undefined,
+): Partial<Record<typeof key, string[]>> {
+  const values = lines(text ?? '')
+  if (existing === undefined && !values.length) return {}
+  return { [key]: values } as Partial<Record<typeof key, string[]>>
+}
+
+export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
+  const queryClient = useQueryClient()
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editingBase, setEditingBase] = useState<EnvironmentTemplate | null>(null)
+  const [formError, setFormError] = useState('')
+  const [form] = Form.useForm<TemplateFormValues>()
+
+  const templates = useQuery({
+    queryKey: ['agentenv', 'env-templates', context.scope.cluster],
+    queryFn: ({ signal }) => context.api.listEnvTemplates({ signal }),
+  })
+  const instances = useQuery({
+    queryKey: ['agentenv', 'middleware-instances', context.scope.cluster],
+    queryFn: ({ signal }) => context.api.listMiddlewareInstances(context.scope.cluster, { signal }),
+  })
+  const providers = useQuery({
+    queryKey: ['agentenv', 'llm-providers'],
+    queryFn: ({ signal }) => context.api.listLLMProviders({ signal }),
+  })
+
+  const save = useMutation({
+    mutationFn: async (values: TemplateFormValues) => {
+      const base = cloneEnvironmentTemplate(editingBase ?? emptyTemplate())
+      const runtimeResources = parseObject(values.runtime_resources_json, 'Runtime Resources')
+      const sqlScripts = parseArray(values.sql_scripts_json, 'SQL scripts')
+      const presets = values.middleware_presets.map((preset) => ({
+        alias: preset.alias.trim(),
+        mode: preset.mode,
+        template_name: preset.mode === 'dedicated' ? preset.template_name?.trim() : undefined,
+        shared_instance_id: preset.mode === 'shared_attached' ? preset.shared_instance_id : undefined,
+        spec_override: parseObject(preset.spec_json, `中间件 ${preset.alias} 的 spec_override`),
+        reset_hook: preset.reset_hook?.trim() || undefined,
+      })) as MiddlewarePreset[]
+      const next: EnvironmentTemplate = {
+        ...base,
+        name: values.name.trim(),
+        description: values.description?.trim() || undefined,
+        tenant: base.tenant || context.scope.tenant || undefined,
+        project: base.project || context.scope.project || undefined,
+        runtime_image: values.runtime_image.trim(),
+        runtime_class_name: values.runtime_class_name?.trim() || undefined,
+        workspace_pvc_name: values.workspace_pvc_name?.trim() || undefined,
+        runtime_resources: { ...base.runtime_resources, ...runtimeResources },
+        browser_enabled: values.browser_enabled,
+        browser_spec: {
+          ...(base.browser_spec ?? {}),
+          enable_novnc: values.enable_novnc,
+          shm_size: values.shm_size?.trim() || '1Gi',
+        },
+        middleware_presets: presets,
+        git_config: { ...base.git_config, ...values.git_config, repo_url: values.git_config.repo_url?.trim() || '' },
+        bootstrap_hooks: buildBootstrapHooks(base, values, sqlScripts),
+        network_policy_spec: {
+          ...base.network_policy_spec,
+          mode: values.network_policy_spec.mode,
+          ...optionalLines('denied_cidrs', base.network_policy_spec.denied_cidrs, values.network_policy_spec.denied_cidrs_text),
+          ...optionalLines(
+            'allowed_egress_cidrs',
+            base.network_policy_spec.allowed_egress_cidrs,
+            values.network_policy_spec.allowed_egress_cidrs_text,
+          ),
+          ...optionalLines(
+            'allowed_namespaces',
+            base.network_policy_spec.allowed_namespaces,
+            values.network_policy_spec.allowed_namespaces_text,
+          ),
+        },
+        llm_provider_id: values.llm_provider_id || undefined,
+        agent_cli_config: {
+          ...(base.agent_cli_config ?? {}),
+          allow_secret_override: Boolean(values.allow_secret_override),
+        },
+        default_ttl_minutes: values.default_ttl_minutes,
+      }
+      if (editingBase?.id) return context.api.updateEnvTemplate(editingBase.id, next)
+      const { id: _id, created_at: _createdAt, updated_at: _updatedAt, ...payload } = next
+      return context.api.createEnvTemplate(payload)
+    },
+    onSuccess: async () => {
+      setEditorOpen(false)
+      setEditingBase(null)
+      setFormError('')
+      await queryClient.invalidateQueries({ queryKey: ['agentenv', 'env-templates'] })
+      void message.success('环境模板已保存')
+    },
+    onError: (error) => setFormError(errorMessage(error)),
+  })
+  const remove = useMutation({
+    mutationFn: (id: number) => context.api.deleteEnvTemplate(id),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['agentenv', 'env-templates'] })
+      void message.success('环境模板已删除')
+    },
+    onError: (error) => void message.error(errorMessage(error)),
+  })
+
+  const openEditor = (template?: EnvironmentTemplate) => {
+    const next = template ? cloneEnvironmentTemplate(template) : emptyTemplate()
+    setEditingBase(next)
+    setFormError('')
+    form.setFieldsValue(formValues(next))
+    setEditorOpen(true)
+  }
+  const sharedInstances: MiddlewareInstance[] = (instances.data?.items ?? []).filter((item) => !item.owner_env_id)
+
+  return (
+    <section className="agentenv-view" data-testid="agentenv-env-templates-view">
+      <div className="agentenv-toolbar">
+        <span className="text-[var(--color-text-tertiary)]">定义 Runtime、Browser、Git、Bootstrap、网络策略和中间件绑定。</span>
+        <Button className="ml-auto" icon={<RefreshCw size={14} />} loading={templates.isFetching} onClick={() => void templates.refetch()}>
+          刷新
+        </Button>
+        <Button type="primary" icon={<Plus size={14} />} onClick={() => openEditor()}>
+          新建环境模板
+        </Button>
+      </div>
+      {templates.error ? <Alert type="error" showIcon title="模板列表加载失败" description={errorMessage(templates.error)} /> : null}
+      <StateBlock
+        loading={templates.isLoading}
+        empty={!templates.isLoading && !templates.error && (templates.data?.items.length ?? 0) === 0}
+        emptyText="暂无环境模板"
+      >
+        <Table<EnvironmentTemplate>
+          rowKey="id"
+          size="small"
+          dataSource={templates.data?.items ?? []}
+          pagination={{ pageSize: 20, hideOnSinglePage: true }}
+          scroll={{ x: 980 }}
+          columns={[
+            { title: '模板名称', dataIndex: 'name', minWidth: 180, fixed: 'left' },
+            {
+              title: 'Runtime 镜像',
+              dataIndex: 'runtime_image',
+              minWidth: 260,
+              render: (value: string) => <span className="agentenv-mono">{value}</span>,
+            },
+            {
+              title: 'Browser',
+              dataIndex: 'browser_enabled',
+              width: 100,
+              render: (value: boolean) => <Tag color={value ? 'success' : 'default'}>{value ? '开启' : '关闭'}</Tag>,
+            },
+            {
+              title: '网络策略',
+              key: 'network',
+              width: 150,
+              render: (_value, row) => <Tag>{row.network_policy_spec?.mode || 'standard'}</Tag>,
+            },
+            {
+              title: '中间件',
+              key: 'presets',
+              width: 110,
+              render: (_value, row) => `${(row.middleware_presets ?? []).length} 项`,
+            },
+            { title: '默认 TTL', dataIndex: 'default_ttl_minutes', width: 110, render: (value: number) => `${value} 分` },
+            {
+              title: '操作',
+              key: 'actions',
+              width: 150,
+              fixed: 'right',
+              render: (_value, row) => (
+                <Space size={0}>
+                  <Button type="link" size="small" icon={<Pencil size={13} />} onClick={() => openEditor(row)}>
+                    编辑
+                  </Button>
+                  <Popconfirm
+                    title={`删除模板 ${row.name}？`}
+                    okText="删除"
+                    cancelText="取消"
+                    okButtonProps={{ danger: true }}
+                    onConfirm={() => remove.mutate(row.id)}
+                  >
+                    <Button type="link" danger size="small" icon={<Trash2 size={13} />}>
+                      删除
+                    </Button>
+                  </Popconfirm>
+                </Space>
+              ),
+            },
+          ]}
+        />
+      </StateBlock>
+
+      <Modal
+        open={editorOpen}
+        title={editingBase?.id ? '编辑环境模板' : '新建环境模板'}
+        width="min(900px, 96vw)"
+        destroyOnHidden
+        okText="保存模板"
+        cancelText="取消"
+        confirmLoading={save.isPending}
+        onCancel={() => {
+          setEditorOpen(false)
+          setEditingBase(null)
+        }}
+        onOk={() => form.submit()}
+      >
+        {formError ? <Alert className="mb-3" type="error" showIcon title={formError} /> : null}
+        <Form form={form} layout="vertical" onFinish={(values) => save.mutate(values)}>
+          <div className="agentenv-grid agentenv-grid-2">
+            <Form.Item name="name" label="模板名称" rules={[{ required: true, message: '请输入模板名称' }]}>
+              <Input placeholder="例如 fullstack-node-mysql" />
+            </Form.Item>
+            <Form.Item name="runtime_image" label="Runtime 基础镜像" rules={[{ required: true, message: '请输入 Runtime 镜像' }]}>
+              <Select
+                showSearch
+                optionFilterProp="label"
+                options={[
+                  { value: 'docker.io/kubecube/agentenv-runtime-node-python:v0.1.0', label: 'Node 22 + Python 3.12' },
+                  { value: 'docker.io/kubecube/agentenv-runtime-java:v0.1.0', label: 'Java 21 + Maven/Gradle' },
+                  { value: 'docker.io/kubecube/agentenv-runtime-go:v0.1.0', label: 'Go 1.22' },
+                ]}
+              />
+            </Form.Item>
+            <Form.Item name="description" label="描述">
+              <Input placeholder="模板用途与适用场景" />
+            </Form.Item>
+            <Form.Item name="default_ttl_minutes" label="默认 TTL（分钟）">
+              <InputNumber min={15} max={10080} className="w-full" />
+            </Form.Item>
+            <Form.Item name="runtime_class_name" label="RuntimeClass">
+              <Input placeholder="可选" />
+            </Form.Item>
+            <Form.Item name="workspace_pvc_name" label="Workspace PVC">
+              <Input placeholder="可选共享 PVC" />
+            </Form.Item>
+          </div>
+
+          <section className="agentenv-section mb-3">
+            <h3 className="agentenv-section-title">Browser Sidecar</h3>
+            <div className="agentenv-grid agentenv-grid-2">
+              <Form.Item name="browser_enabled" label="启用 Browser" valuePropName="checked">
+                <Switch />
+              </Form.Item>
+              <Form.Item name="enable_novnc" label="启用 noVNC">
+                <Switch />
+              </Form.Item>
+              <Form.Item name="shm_size" label="Browser 共享内存">
+                <Input placeholder="1Gi" />
+              </Form.Item>
+            </div>
+          </section>
+
+          <section className="agentenv-section mb-3">
+            <h3 className="agentenv-section-title">Git 与 Bootstrap</h3>
+            <div className="agentenv-grid agentenv-grid-2">
+              <Form.Item name={['git_config', 'repo_url']} label="Git 仓库地址">
+                <Input placeholder="https://..." />
+              </Form.Item>
+              <Form.Item name={['git_config', 'branch']} label="分支">
+                <Input placeholder="main" />
+              </Form.Item>
+              <Form.Item name={['git_config', 'commit']} label="Commit">
+                <Input placeholder="可选" />
+              </Form.Item>
+              <Form.Item name={['git_config', 'subdir']} label="子目录">
+                <Input placeholder="可选" />
+              </Form.Item>
+              <Form.Item name={['git_config', 'auth_secret_name']} label="Git 凭据 Secret">
+                <Input placeholder="可选 Secret 名称" />
+              </Form.Item>
+              <Form.Item name="wait_tcp_targets" label="等待 TCP 目标">
+                <Input.TextArea rows={2} placeholder={'每行一个 host:port'} />
+              </Form.Item>
+            </div>
+            <Form.Item name="sql_scripts_json" label="SQL Seed 脚本（JSON 数组）">
+              <Input.TextArea rows={3} placeholder='[{"alias":"main","script":"SELECT 1"}]' />
+            </Form.Item>
+            <div className="agentenv-grid agentenv-grid-2">
+              <Form.Item name="bootstrap_script" label="Bootstrap 脚本">
+                <Input.TextArea rows={3} />
+              </Form.Item>
+              <Form.Item name="reset_script" label="Reset 脚本">
+                <Input.TextArea rows={3} />
+              </Form.Item>
+            </div>
+          </section>
+
+          <section className="agentenv-section mb-3">
+            <h3 className="agentenv-section-title">中间件预设</h3>
+            <Form.List name="middleware_presets">
+              {(fields, { add, remove }) => (
+                <>
+                  {fields.map((field) => (
+                    <div className="agentenv-section mb-2" key={field.key}>
+                      <div className="agentenv-grid agentenv-grid-2">
+                        <Form.Item name={[field.name, 'alias']} label="Alias" rules={[{ required: true, message: '请输入 Alias' }]}>
+                          <Input placeholder="mysql" />
+                        </Form.Item>
+                        <Form.Item name={[field.name, 'mode']} label="模式">
+                          <Select
+                            options={[
+                              { value: 'dedicated', label: 'dedicated 独占' },
+                              { value: 'shared_attached', label: 'shared_attached 共享' },
+                            ]}
+                          />
+                        </Form.Item>
+                        <Form.Item noStyle shouldUpdate>
+                          {({ getFieldValue }) =>
+                            getFieldValue(['middleware_presets', field.name, 'mode']) === 'shared_attached' ? (
+                              <Form.Item name={[field.name, 'shared_instance_id']} label="共享实例">
+                                <Select
+                                  options={sharedInstances.map((item) => ({
+                                    value: item.id,
+                                    label: `#${item.id} ${item.name} (${item.namespace})`,
+                                  }))}
+                                />
+                              </Form.Item>
+                            ) : (
+                              <Form.Item name={[field.name, 'template_name']} label="模板名称">
+                                <Input placeholder="mysql / redis" />
+                              </Form.Item>
+                            )
+                          }
+                        </Form.Item>
+                        <Form.Item name={[field.name, 'reset_hook']} label="Reset Hook">
+                          <Input placeholder="可选" />
+                        </Form.Item>
+                      </div>
+                      <Form.Item name={[field.name, 'spec_json']} label="Spec Override（JSON 对象）">
+                        <Input.TextArea rows={2} placeholder='{"node_port": 0}' />
+                      </Form.Item>
+                      <Button danger size="small" onClick={() => remove(field.name)}>
+                        移除预设
+                      </Button>
+                    </div>
+                  ))}
+                  <Button
+                    size="small"
+                    icon={<Plus size={13} />}
+                    onClick={() => add({ alias: 'mysql', mode: 'dedicated', template_name: 'mysql' })}
+                  >
+                    添加中间件预设
+                  </Button>
+                </>
+              )}
+            </Form.List>
+          </section>
+
+          <section className="agentenv-section mb-3">
+            <h3 className="agentenv-section-title">网络策略与模型</h3>
+            <div className="agentenv-grid agentenv-grid-2">
+              <Form.Item name={['network_policy_spec', 'mode']} label="网络策略模式">
+                <Select
+                  options={[
+                    { value: 'standard', label: 'standard' },
+                    { value: 'strict_no_egress', label: 'strict_no_egress' },
+                  ]}
+                />
+              </Form.Item>
+              <Form.Item name="llm_provider_id" label="绑定 LLM Provider">
+                <Select
+                  allowClear
+                  options={(providers.data?.items ?? []).map((item) => ({
+                    value: item.id,
+                    label: `${item.name} (${item.protocol})`,
+                  }))}
+                />
+              </Form.Item>
+              <Form.Item name={['network_policy_spec', 'denied_cidrs_text']} label="禁止访问 CIDR">
+                <Input.TextArea rows={2} placeholder="每行一个 CIDR" />
+              </Form.Item>
+              <Form.Item name={['network_policy_spec', 'allowed_egress_cidrs_text']} label="允许出站 CIDR">
+                <Input.TextArea rows={2} placeholder="每行一个 CIDR" />
+              </Form.Item>
+              <Form.Item name={['network_policy_spec', 'allowed_namespaces_text']} label="允许访问命名空间">
+                <Input.TextArea rows={2} placeholder="每行一个命名空间" />
+              </Form.Item>
+              <Form.Item name="allow_secret_override" label="允许用户自带模型密钥" valuePropName="checked">
+                <Switch />
+              </Form.Item>
+            </div>
+            <Form.Item name="runtime_resources_json" label="Runtime Resources（JSON 对象）">
+              <Input.TextArea rows={2} placeholder='{"requests":{"cpu":"500m","memory":"1Gi"}}' />
+            </Form.Item>
+          </section>
+        </Form>
+      </Modal>
+    </section>
+  )
+}

@@ -1,0 +1,104 @@
+.agentenv-console {
+  display: grid;
+  gap: 16px;
+}
+
+.agentenv-console-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.agentenv-view {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.agentenv-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.agentenv-section {
+  min-width: 0;
+  border: 1px solid var(--color-line-soft);
+  border-radius: 8px;
+  background: var(--color-bg-container);
+  padding: 12px;
+}
+
+.agentenv-section-title {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.agentenv-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.agentenv-grid-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 900px) {
+  .agentenv-grid-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.agentenv-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--color-text-tertiary);
+}
+
+.agentenv-code {
+  max-height: 280px;
+  overflow: auto;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--color-line-soft);
+  border-radius: 6px;
+  background: var(--color-bg-layout);
+  color: var(--color-text);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.agentenv-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.agentenv-terminal {
+  height: min(48vh, 420px);
+  min-height: 260px;
+  overflow: hidden;
+  border: 1px solid var(--color-line-soft);
+  border-radius: 6px;
+  background: #111827;
+  padding: 8px;
+}
+
+.agentenv-novnc {
+  width: 100%;
+  height: min(58vh, 620px);
+  min-height: 320px;
+  border: 1px solid var(--color-line-soft);
+  border-radius: 6px;
+  background: #111827;
+}
+
+.agentenv-inline-error {
+  margin: 8px 0;
+}

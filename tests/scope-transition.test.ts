@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { RouteLocationNormalizedLoaded } from 'vue-router'
-import { scopeChangePath, scopeChangeQuery, type ScopeSnapshot } from '@/router/scope-transition'
+import { scopeChangePath, scopeChangeQuery, type RouteContext, type ScopeSnapshot } from '@/router/scope-transition'
 
 const scope: ScopeSnapshot = {
   tenant: 'digital-retail',
@@ -9,8 +8,8 @@ const scope: ScopeSnapshot = {
   namespace: 'online-shop',
 }
 
-function route(path: string, workload?: string): RouteLocationNormalizedLoaded {
-  return { path, params: workload ? { workload } : {} } as RouteLocationNormalizedLoaded
+function route(path: string, workload?: string): RouteContext {
+  return { path, params: workload ? { workload } : {} }
 }
 
 describe('scope changes', () => {

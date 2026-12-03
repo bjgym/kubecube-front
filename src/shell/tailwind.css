@@ -1,0 +1,32 @@
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+
+@theme inline {
+  --color-page: var(--color-bg);
+  --color-surface: var(--color-surface);
+  --color-lane: var(--color-lane);
+  --color-line-soft: var(--color-line-soft);
+  --color-line: var(--color-line);
+  --color-hover-bg: var(--color-hover);
+  --color-brand: var(--color-accent);
+  --color-brand-deep: var(--color-accent-deep);
+  --color-brand-soft: var(--color-accent-soft);
+  --color-brand-fg: var(--color-accent-fg);
+  --color-ink: var(--color-text);
+  --color-ink-weak: var(--color-text-weak);
+  --color-ink-sub: var(--color-text-sub);
+  --color-online: var(--color-online);
+  --color-warning: var(--color-warning);
+  --color-danger: var(--color-danger);
+  --color-info: var(--color-info);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --shadow-card: var(--shadow-card);
+  --shadow-hover: var(--shadow-hover);
+  --shadow-pop: var(--shadow-pop);
+  --ease-out: var(--ease-out);
+  --font-sans: var(--font-sans);
+  --font-num: var(--font-num);
+}

@@ -1,0 +1,131 @@
+.header-controls {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.header-account-button {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.header-account-button:hover {
+  background: var(--color-hover);
+}
+
+.header-account-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  text-align: left;
+}
+
+.header-account-copy strong {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.header-account-copy small {
+  color: var(--color-text-sub);
+  font-size: 10px;
+}
+
+.header-account-panel {
+  min-width: 230px;
+}
+
+.scope-bar {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.scope-select {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  grid-template-columns: auto minmax(100px, 1fr);
+  align-items: center;
+  gap: 7px;
+}
+
+.scope-select-label {
+  color: var(--color-text-sub);
+  font-size: 11px;
+}
+
+.scope-select .ant-select {
+  min-width: 0;
+  width: 100%;
+}
+
+.scope-mobile-trigger {
+  display: none;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.scope-mobile-trigger span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scope-drawer-fields {
+  display: grid;
+  gap: 18px;
+}
+
+.scope-drawer-field {
+  display: grid;
+  gap: 7px;
+}
+
+.scope-drawer-field span {
+  color: var(--color-text-weak);
+  font-size: 12px;
+}
+
+@media (max-width: 1100px) {
+  .scope-select-label {
+    display: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .header-account-copy {
+    display: none;
+  }
+
+  .scope-bar {
+    display: none;
+  }
+
+  .scope-mobile-trigger {
+    display: flex;
+  }
+}

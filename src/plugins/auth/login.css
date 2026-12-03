@@ -1,0 +1,58 @@
+.login-page {
+  position: relative;
+  display: grid;
+  min-height: 100%;
+  place-items: center;
+  overflow: auto;
+  padding: 48px 20px;
+  background:
+    linear-gradient(var(--color-line-soft) 1px, transparent 1px), linear-gradient(90deg, var(--color-line-soft) 1px, transparent 1px),
+    var(--color-bg);
+  background-size: 42px 42px;
+}
+
+.login-page::before {
+  position: fixed;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 0%, var(--color-bg) 78%);
+  content: '';
+  pointer-events: none;
+}
+
+.login-card {
+  position: relative;
+  z-index: 1;
+  width: min(420px, 100%);
+  padding: 30px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--color-surface) 94%, transparent);
+  box-shadow: var(--shadow-pop);
+  backdrop-filter: blur(14px);
+}
+
+.login-brand-mark {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--color-accent);
+  color: var(--color-accent-fg);
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.login-form .ant-input-affix-wrapper {
+  border-radius: var(--radius-md);
+}
+
+@media (max-width: 520px) {
+  .login-page {
+    padding: 24px 14px;
+  }
+
+  .login-card {
+    padding: 22px 18px;
+  }
+}

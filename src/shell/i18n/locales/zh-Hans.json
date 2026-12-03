@@ -1,0 +1,48 @@
+{
+  "shell": {
+    "brand": "KubeCube",
+    "loading": "加载中",
+    "nav_main_aria": "主导航",
+    "nav_side_aria": "二级导航",
+    "nav_collapse": "收起导航",
+    "nav_expand": "展开导航",
+    "nav_home": "工作台",
+    "nav_settings": "设置",
+    "area_workspace": "空间总览",
+    "area_control": "资源控制台",
+    "area_platform": "运维管理",
+    "area_settings": "系统设置",
+    "scope": "资源范围",
+    "redirecting_login": "正在跳转到登录页",
+    "not_found": "页面不存在",
+    "not_found_description": "当前地址没有对应的页面，请检查地址或返回首页。",
+    "forbidden_title": "无权访问",
+    "forbidden_description": "当前账号或部署能力无法访问此页面。",
+    "back_home": "返回首页",
+    "retry": "重试"
+  },
+  "header": {
+    "account_menu": "账号菜单",
+    "language": "语言",
+    "role_platform_admin": "平台管理员",
+    "role_tenant_admin": "租户管理员",
+    "role_project_admin": "项目管理员",
+    "role_platform_user": "平台用户",
+    "scope": "当前工作空间",
+    "scope_tenant": "租户",
+    "scope_project": "项目",
+    "scope_cluster": "集群",
+    "scope_namespace": "空间",
+    "scope_refresh": "刷新当前空间",
+    "scope_unselected": "未选择",
+    "theme_light": "浅色",
+    "theme_dark": "深色",
+    "theme_system": "跟随系统"
+  },
+  "nav": {
+    "workspace": "空间总览",
+    "control": "资源控制台",
+    "platform": "运维管理",
+    "settings": "系统设置"
+  }
+}

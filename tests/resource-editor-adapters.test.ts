@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { KubeResource } from '@/types/api'
-import { networkPolicyFormAdapter } from '@/views/control/resource-editor/adapters/networkPolicy'
-import { secretFormAdapter } from '@/views/control/resource-editor/adapters/secret'
-import { serviceFormAdapter } from '@/views/control/resource-editor/adapters/service'
-import { getResourceFormAdapter, resourceFormAdapters } from '@/views/control/resource-editor/types'
+import { networkPolicyFormAdapter } from '@/domain/resource-editor/adapters/networkPolicy'
+import { secretFormAdapter } from '@/domain/resource-editor/adapters/secret'
+import { serviceFormAdapter } from '@/domain/resource-editor/adapters/service'
+import { getResourceFormAdapter, resourceFormAdapters } from '@/domain/resource-editor/types'
 
 const base64 = (value: string) => btoa(value)
 

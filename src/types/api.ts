@@ -73,6 +73,7 @@ export interface PaginationQuery {
   pageNum: number
   pageSize: number
   selector?: string
+  fieldSelector?: string
   sortName?: string
   sortOrder?: 'asc' | 'desc'
   sortFunc?: 'time' | 'string'

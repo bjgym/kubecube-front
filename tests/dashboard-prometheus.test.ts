@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { DashboardTableStyle, DashboardTarget } from '@/views/control/dashboard/parser'
+import type { DashboardTableStyle, DashboardTarget } from '@/domain/dashboard/parser'
 import {
   baseLabels,
   buildChartDefinitions,
@@ -12,7 +12,7 @@ import {
   resultSeries,
   tableFromResponses,
   type PrometheusContext,
-} from '@/views/control/dashboard/prometheus'
+} from '@/domain/dashboard/prometheus'
 
 const namespaceContext: PrometheusContext = {
   contextKind: 'namespace',

@@ -18,18 +18,18 @@ function unauthorizedAdapter(config: InternalAxiosRequestConfig): Promise<AxiosR
 describe('401 handling', () => {
   beforeEach(() => {
     localStorage.clear()
-    window.history.replaceState(null, '', '/public/')
+    window.history.replaceState(null, '', '/')
     http.defaults.adapter = unauthorizedAdapter
   })
 
   afterEach(() => {
     http.defaults.adapter = originalAdapter
-    window.history.replaceState(null, '', '/public/')
+    window.history.replaceState(null, '', '/')
     localStorage.clear()
   })
 
-  it('stores the current hash path and query separately before redirecting', async () => {
-    window.history.replaceState(null, '', '/public/#/control/deployments/shop-web/info?tenant=retail&cluster=prod&namespace=shop')
+  it('stores the current History path and query separately before redirecting', async () => {
+    window.history.replaceState(null, '', '/control/deployments/shop-web/info?tenant=retail&cluster=prod&namespace=shop')
     await expect(request({ url: '/api/v1/cube/user' })).rejects.toMatchObject({ status: 401 })
     expect(JSON.parse(localStorage.getItem('lastlocation') || '{}')).toEqual({
       path: '/control/deployments/shop-web/info',
@@ -38,7 +38,7 @@ describe('401 handling', () => {
   })
 
   it('does not overwrite the previous destination from a failed login request', async () => {
-    window.history.replaceState(null, '', '/public/#/login')
+    window.history.replaceState(null, '', '/login')
     await expect(request({ url: '/api/v1/cube/login', method: 'POST' })).rejects.toMatchObject({ status: 401 })
     expect(localStorage.getItem('lastlocation')).toBeNull()
   })

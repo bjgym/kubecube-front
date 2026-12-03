@@ -1,0 +1,283 @@
+import type { Context, Plugin } from '@deepseek-ai/cordis'
+import { Avatar, Drawer, Dropdown, Segmented, Select, Tag, Tooltip } from 'antd'
+import { Monitor, Moon, RefreshCw, Sun, UserRound } from 'lucide-react'
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useAuthState } from '@/shell/auth-service.ts'
+import { useT } from '@/shell/i18n/react.tsx'
+import type { Locale } from '@/shell/i18n/i18n-service.ts'
+import { Slot } from '@/shell/slot.tsx'
+import { useScopeState, type ScopeState } from '@/shell/scope-service.ts'
+import type { ThemeMode } from '@/shell/theme-service.ts'
+import type { RoleIdentities, UserAccount, KubeResource, ClusterInfo } from '@/types/api'
+import './header.css'
+
+function roleLabel(t: ReturnType<typeof useT>, identities: RoleIdentities): string {
+  if (identities.platformAdmin) return t('header.role_platform_admin')
+  if (identities.tenantAdmin) return t('header.role_tenant_admin')
+  if (identities.projectAdmin) return t('header.role_project_admin')
+  return t('header.role_platform_user')
+}
+
+function displayName(user: UserAccount): string {
+  return user.AccountDisplayName || user.AccountId || 'U'
+}
+
+function AccountControl({ ctx }: { ctx: Context }) {
+  const t = useT()
+  const auth = useAuthState()
+  const [open, setOpen] = useState(false)
+  const close = useMemo(() => () => setOpen(false), [])
+  const accountMenuProps = useMemo(() => ({ close }), [close])
+
+  if (!auth.user) return null
+  const name = displayName(auth.user)
+  const accountLabel = roleLabel(t, auth.identities)
+  const logout = () => {
+    ctx.auth.logout()
+    ctx.scope.reset()
+    void ctx.router.navigate('/login')
+  }
+
+  return (
+    <Dropdown
+      trigger={['click']}
+      open={open}
+      onOpenChange={setOpen}
+      menu={{
+        items: [
+          {
+            key: 'profile',
+            disabled: true,
+            label: (
+              <div className="header-account-panel">
+                <strong>{name}</strong>
+                <div className="text-xs text-[var(--color-text-sub)]">{accountLabel}</div>
+              </div>
+            ),
+          },
+          { type: 'divider' },
+          {
+            key: 'account-menu',
+            label: <Slot ctx={ctx} name="header.account-menu" ownerProps={accountMenuProps} />,
+          },
+          { type: 'divider' },
+          {
+            key: 'logout',
+            danger: true,
+            label: '安全退出',
+          },
+        ],
+        onClick: ({ key }) => {
+          if (key === 'logout') logout()
+        },
+      }}
+    >
+      <button className="header-account-button" type="button" aria-label={t('header.account_menu')}>
+        <Avatar size={28} icon={<UserRound size={14} />}>
+          {name.slice(0, 1).toUpperCase()}
+        </Avatar>
+        <span className="header-account-copy">
+          <strong>{name}</strong>
+          <small>{accountLabel}</small>
+        </span>
+      </button>
+    </Dropdown>
+  )
+}
+
+function HeaderContent({ ctx }: { ctx: Context }) {
+  const t = useT()
+  const themeMode = useSyncExternalStore(
+    (listener) => ctx.theme.subscribe(listener),
+    () => ctx.theme.mode,
+  )
+
+  return (
+    <div className="header-controls">
+      {import.meta.env.VITE_USE_MOCK === 'true' ? <Tag color="gold">Mock</Tag> : null}
+      <Segmented
+        className="header-theme-switch"
+        size="small"
+        value={themeMode}
+        onChange={(value) => ctx.theme.setMode(value as ThemeMode)}
+        options={[
+          {
+            value: 'light',
+            label: (
+              <Tooltip title={t('header.theme_light')}>
+                <Sun size={14} />
+              </Tooltip>
+            ),
+          },
+          {
+            value: 'dark',
+            label: (
+              <Tooltip title={t('header.theme_dark')}>
+                <Moon size={14} />
+              </Tooltip>
+            ),
+          },
+          {
+            value: 'system',
+            label: (
+              <Tooltip title={t('header.theme_system')}>
+                <Monitor size={14} />
+              </Tooltip>
+            ),
+          },
+        ]}
+      />
+      <Segmented
+        size="small"
+        value={ctx.i18n.locale}
+        onChange={(value) => ctx.i18n.setLocale(value as Locale)}
+        options={[
+          { value: 'zh-Hans', label: '中文' },
+          { value: 'en', label: 'EN' },
+        ]}
+        aria-label={t('header.language')}
+      />
+      <AccountControl ctx={ctx} />
+    </div>
+  )
+}
+
+function resourceLabel(item: KubeResource): string {
+  const spec = item.spec as Record<string, unknown> | undefined
+  return String(spec?.displayName || item.metadata.name)
+}
+
+function clusterLabel(item: ClusterInfo): string {
+  return item.clusterDisplayName || item.annotations?.['cluster.kubecube.io/cn-name'] || item.clusterName
+}
+
+function ScopeFields({ ctx, scope, drawer = false }: { ctx: Context; scope: ScopeState; drawer?: boolean }) {
+  const t = useT()
+  const activeClusters = scope.clusters.filter((item) => item.status === 'normal' || !item.status)
+  const set = (field: 'tenant' | 'project' | 'cluster' | 'namespace', value: string) => {
+    if (field === 'tenant') void ctx.scope.setTenant(value)
+    if (field === 'project') void ctx.scope.setProject(value)
+    if (field === 'cluster') void ctx.scope.setCluster(value)
+    if (field === 'namespace') void ctx.scope.setNamespace(value)
+  }
+  const field = (
+    label: ReactNode,
+    value: string,
+    options: Array<{ label: ReactNode; value: string }>,
+    disabled: boolean,
+    onChange: (value: string) => void,
+  ) => (
+    <label className={drawer ? 'scope-drawer-field' : 'scope-select'}>
+      {drawer ? <span>{label}</span> : <span className="scope-select-label">{label}</span>}
+      <Select
+        value={value || undefined}
+        placeholder={typeof label === 'string' ? label : ''}
+        loading={scope.loading}
+        disabled={disabled || scope.loading}
+        options={options}
+        onChange={onChange}
+        showSearch
+        optionFilterProp="label"
+      />
+    </label>
+  )
+
+  return (
+    <>
+      {field(
+        t('header.scope_tenant'),
+        scope.tenant,
+        scope.tenants.map((item) => ({ label: resourceLabel(item), value: item.metadata.name })),
+        false,
+        (value) => set('tenant', value),
+      )}
+      {field(
+        t('header.scope_project'),
+        scope.project,
+        scope.projects.map((item) => ({ label: resourceLabel(item), value: item.metadata.name })),
+        !scope.tenant,
+        (value) => set('project', value),
+      )}
+      {field(
+        t('header.scope_cluster'),
+        scope.cluster,
+        activeClusters.map((item) => ({ label: clusterLabel(item), value: item.clusterName })),
+        false,
+        (value) => set('cluster', value),
+      )}
+      {field(
+        t('header.scope_namespace'),
+        scope.namespace,
+        scope.namespaces.map((item) => ({ label: item.metadata.name, value: item.metadata.name })),
+        !scope.cluster,
+        (value) => set('namespace', value),
+      )}
+    </>
+  )
+}
+
+function useMobileScope(): boolean {
+  const [mobile, setMobile] = useState(false)
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 767px)')
+    const update = () => setMobile(media.matches)
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
+  return mobile
+}
+
+function ScopeBar({ ctx }: { ctx: Context }) {
+  const t = useT()
+  const scope = useScopeState()
+  const mobile = useMobileScope()
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const currentCluster = scope.clusters.find((item) => item.clusterName === scope.cluster)
+  const clusterText = currentCluster ? clusterLabel(currentCluster) : scope.cluster || t('header.scope_unselected')
+  const summary = `${clusterText} / ${scope.namespace || t('header.scope_unselected')}`
+
+  return (
+    <>
+      <div className="scope-bar" aria-label={t('header.scope')}>
+        <ScopeFields ctx={ctx} scope={scope} />
+        <Tooltip title={t('header.scope_refresh')}>
+          <button
+            className="rail-button"
+            type="button"
+            aria-label={t('header.scope_refresh')}
+            disabled={scope.loading}
+            onClick={() => void ctx.scope.refresh()}
+          >
+            <RefreshCw size={14} />
+          </button>
+        </Tooltip>
+      </div>
+      <button className="scope-mobile-trigger" type="button" aria-label={t('header.scope')} onClick={() => setDrawerOpen(true)}>
+        <span>{summary}</span>
+        <Monitor size={14} />
+      </button>
+      <Drawer title={t('header.scope')} placement="bottom" size="86%" open={mobile && drawerOpen} onClose={() => setDrawerOpen(false)}>
+        <div className="scope-drawer-fields">
+          <ScopeFields ctx={ctx} scope={scope} drawer />
+        </div>
+      </Drawer>
+    </>
+  )
+}
+
+export const headerPlugin: Plugin.Object<void> = {
+  name: 'kubecube-header',
+  inject: ['ui', 'auth', 'scope', 'theme', 'i18n', 'router'],
+  apply(ctx: Context) {
+    ctx.ui.place('header', {
+      id: 'header-controls',
+      order: 10,
+      component: () => <HeaderContent ctx={ctx} />,
+    })
+    ctx.ui.place('header.scopebar', {
+      id: 'scope-bar',
+      component: () => <ScopeBar ctx={ctx} />,
+    })
+  },
+}

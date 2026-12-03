@@ -1,8 +1,9 @@
 import axios, { AxiosError, type AxiosRequestConfig, type AxiosResponse } from 'axios'
-import { ElMessage } from 'element-plus'
+import { message } from 'antd'
 import { mockAdapter } from './mock/adapter'
 import { storage } from '@/utils/storage'
-import { isAuthLocation, locationFromHash } from '@/utils/last-location'
+import { isAuthLocation, locationFromUrl } from '@/utils/last-location'
+import { notifyUnauthorizedHandler } from '@/utils/unauthorized'
 
 export interface ApiRequestConfig<D = unknown> extends AxiosRequestConfig<D> {
   silent?: boolean
@@ -39,18 +40,17 @@ http.interceptors.response.use(undefined, (error: AxiosError) => {
   const status = error.response?.status ?? 0
   const data = error.response?.data
 
-  if (!config?.noAlert) {
-    if (status === 401) {
-      const current = locationFromHash(window.location.hash)
-      if (!isAuthLocation(current)) {
-        storage.remove('user')
-        storage.setJSON('lastlocation', current)
-        window.dispatchEvent(new CustomEvent('kubecube:unauthorized', { detail: current }))
-      }
-    } else if (!config?.silent) {
-      const message = status === 403 ? '您没有执行此操作的权限，请联系管理员' : errorMessage(error)
-      ElMessage.error(message)
+  if (status === 401) {
+    const current = locationFromUrl(window.location.pathname, window.location.search)
+    if (!isAuthLocation(current)) {
+      storage.remove('user')
+      storage.setJSON('lastlocation', current)
+      notifyUnauthorizedHandler(current)
+      window.dispatchEvent(new CustomEvent('kubecube:unauthorized', { detail: current }))
     }
+  } else if (!config?.noAlert && !config?.silent) {
+    const text = status === 403 ? '您没有执行此操作的权限，请联系管理员' : errorMessage(error)
+    void message.error(text)
   }
 
   throw new ApiError(errorMessage(error), status, data)

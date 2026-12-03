@@ -1,0 +1,1104 @@
+import type { Context } from '@deepseek-ai/cordis'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Alert, Button, Divider, Input, InputNumber, Segmented, Select, Space, Spin, Tag, Typography, message } from 'antd'
+import { FileCode2, Minus, Plus, Save } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { resourceApi } from '@/api/resource'
+import { defaultResourceYaml, getResourceConfig, type ResourceConfig } from '@/config/resources'
+import { buildBaseResource, newResourceFormBase, resourceFormBase } from '@/domain/resource-editor/shared'
+import type { ResourceFormBase } from '@/domain/resource-editor/types'
+import { secretFormAdapter, type SecretForm } from '@/domain/resource-editor/adapters/secret'
+import { serviceFormAdapter, type ServiceForm } from '@/domain/resource-editor/adapters/service'
+import { mergeIngressSpec, type IngressRuleForm, type IngressTlsForm } from '@/domain/ingress'
+import { buildContainer, containerToForm, newContainer, type ContainerForm } from '@/domain/workload'
+import { PageHeader } from '@/shell/components/PageHeader'
+import { MonacoYamlEditor } from '@/shell/components/MonacoYamlEditor'
+import { useScopeState } from '@/shell/scope-service'
+import type { PageProps } from '@/shell/ui-service'
+import type { KubeResource } from '@/types/api'
+import { fromYAML, toYAML, validateYAML } from '@/utils/yaml'
+import { record, resourceContext, scopeReady, scopedPath, userFacingError } from '../shared'
+
+const GUIDED_KEYS = new Set([
+  'deployments',
+  'statefulsets',
+  'daemonsets',
+  'cronjobs',
+  'jobs',
+  'services',
+  'ingresses',
+  'configmaps',
+  'secrets',
+  'persistentvolumeclaims',
+])
+
+interface GuideState {
+  base: ResourceFormBase
+  replicas: number
+  schedule: string
+  containers: ContainerForm[]
+  service?: ServiceForm
+  secret?: SecretForm
+  data: Array<{ key: string; value: string }>
+  ingress: {
+    className: string
+    rules: IngressRuleForm[]
+    tls: IngressTlsForm[]
+  }
+  pvc: {
+    storage: string
+    storageClass: string
+    accessMode: 'ReadWriteOnce' | 'ReadOnlyMany' | 'ReadWriteMany'
+  }
+}
+
+function defaultContainer(): ContainerForm {
+  const container = newContainer(1)
+  container.image = 'nginx:1.27'
+  return container
+}
+
+function guideState(config: ResourceConfig, existing: KubeResource | undefined, namespace: string): GuideState {
+  const base = existing ? resourceFormBase(existing) : { ...newResourceFormBase(), namespace }
+  if (!base.name) {
+    base.name = config.key === 'ingresses' ? 'example-ingress' : 'example-app'
+    base.labels[0]!.value = base.name
+  }
+  const spec = record(existing?.spec)
+  const podSpec = record(record(spec.template).spec)
+  const cronPodSpec = record(record(record(record(spec.jobTemplate).spec).template).spec)
+  const normalContainers = Array.isArray(podSpec.containers)
+    ? podSpec.containers
+    : Array.isArray(cronPodSpec.containers)
+      ? cronPodSpec.containers
+      : Array.isArray(spec.containers)
+        ? spec.containers
+        : []
+  const initContainers = Array.isArray(podSpec.initContainers) ? podSpec.initContainers : []
+  const containers =
+    normalContainers.length || initContainers.length
+      ? [
+          ...normalContainers.map((container: unknown) => containerToForm(record(container), 'normal')),
+          ...initContainers.map((container: unknown) => containerToForm(record(container), 'init')),
+        ]
+      : [defaultContainer()]
+  const serviceForm = existing ? serviceFormAdapter.fillForm(existing) : { ...serviceFormAdapter.createEmptyForm(), namespace }
+  const secretForm = existing ? secretFormAdapter.fillForm(existing) : { ...secretFormAdapter.createEmptyForm(), namespace }
+  const ingressRules: IngressRuleForm[] = Array.isArray(spec.rules)
+    ? spec.rules.map((ruleValue: unknown) => {
+        const rule = record(ruleValue)
+        return {
+          host: String(rule.host || ''),
+          paths: (Array.isArray(record(rule.http).paths) ? record(rule.http).paths : []).map((pathValue: unknown) => {
+            const path = record(pathValue)
+            return {
+              path: String(path.path || '/'),
+              pathType: path.pathType || 'Prefix',
+              serviceName: String(record(record(path.backend).service).name || ''),
+              servicePort: Number(record(record(record(path.backend).service).port).number || 80),
+            }
+          }),
+        }
+      })
+    : [{ host: '', paths: [{ path: '/', pathType: 'Prefix', serviceName: '', servicePort: 80 }] }]
+  return {
+    base,
+    replicas: Number(spec.replicas ?? 1),
+    schedule: String(spec.schedule || '0 2 * * *'),
+    containers,
+    service: serviceForm,
+    secret: secretForm,
+    data: existing?.data
+      ? Object.entries(existing.data).map(([key, value]) => ({ key, value }))
+      : [{ key: 'app.properties', value: 'key=value' }],
+    ingress: {
+      className: String(spec.ingressClassName || 'nginx'),
+      rules: ingressRules,
+      tls: Array.isArray(spec.tls)
+        ? spec.tls.map((tlsValue: unknown) => {
+            const tls = record(tlsValue)
+            return { hosts: Array.isArray(tls.hosts) ? tls.hosts.join(', ') : '', secretName: String(tls.secretName || '') }
+          })
+        : [],
+    },
+    pvc: {
+      storage: String(record(record(spec.resources).requests).storage || '10Gi'),
+      storageClass: String(spec.storageClassName || ''),
+      accessMode: Array.isArray(spec.accessModes) ? spec.accessModes[0] || 'ReadWriteOnce' : 'ReadWriteOnce',
+    },
+  }
+}
+
+function syncBase<T extends ResourceFormBase>(form: T, base: ResourceFormBase): T {
+  return { ...form, name: base.name, namespace: base.namespace, labels: base.labels }
+}
+
+function buildGuidedResource(config: ResourceConfig, state: GuideState, existing?: KubeResource): KubeResource {
+  if (config.key === 'services' && state.service) {
+    return serviceFormAdapter.buildResource(syncBase(state.service, state.base), existing)
+  }
+  if (config.key === 'secrets' && state.secret) {
+    return secretFormAdapter.buildResource(syncBase(state.secret, state.base), existing)
+  }
+  const base = buildBaseResource(config, state.base, existing)
+  if (['deployments', 'statefulsets', 'daemonsets', 'cronjobs', 'jobs'].includes(config.key)) {
+    const podContainers = state.containers
+      .filter((container) => container.kind === 'normal')
+      .map((container, index) => buildContainer(container, record(record(record(record(base.spec).template).spec).containers?.[index])))
+    const initContainers = state.containers.filter((container) => container.kind === 'init').map((container) => buildContainer(container))
+    const template = {
+      metadata: { labels: { app: state.base.name } },
+      spec: {
+        ...record(record(record(record(base.spec).template).spec)),
+        containers: podContainers,
+        ...(initContainers.length ? { initContainers } : {}),
+      },
+    }
+    if (config.key === 'cronjobs') {
+      base.spec = {
+        ...record(base.spec),
+        schedule: state.schedule,
+        jobTemplate: {
+          ...record(record(base.spec).jobTemplate),
+          spec: { ...record(record(record(base.spec).jobTemplate).spec), template },
+        },
+      }
+    } else {
+      base.spec = {
+        ...record(base.spec),
+        ...(config.key === 'deployments' || config.key === 'statefulsets' ? { replicas: state.replicas } : {}),
+        ...(config.key === 'deployments' || config.key === 'statefulsets' ? { selector: { matchLabels: { app: state.base.name } } } : {}),
+        template,
+      }
+    }
+  } else if (config.key === 'configmaps') {
+    base.data = Object.fromEntries(state.data.filter((item) => item.key).map((item) => [item.key, item.value]))
+  } else if (config.key === 'ingresses') {
+    base.spec = mergeIngressSpec(record(base.spec), {
+      className: state.ingress.className,
+      rules: state.ingress.rules,
+      tls: state.ingress.tls,
+      editing: Boolean(existing),
+    })
+  } else if (config.key === 'persistentvolumeclaims') {
+    base.spec = {
+      ...record(base.spec),
+      accessModes: [state.pvc.accessMode],
+      ...(state.pvc.storageClass ? { storageClassName: state.pvc.storageClass } : {}),
+      resources: { requests: { storage: state.pvc.storage } },
+    }
+  }
+  return base
+}
+
+function imageRows(resource: KubeResource | undefined): Array<{ name: string; image: string }> {
+  const containers = record(record(record(record(resource?.spec).template).spec)).containers
+  return (Array.isArray(containers) ? containers : []).map((container: unknown) => {
+    const value = record(container)
+    return { name: String(value.name || ''), image: String(value.image || '') }
+  })
+}
+
+function KeyValueEditor({
+  rows,
+  onChange,
+  keyPlaceholder = '键',
+  valuePlaceholder = '值',
+}: {
+  rows: Array<{ key: string; value: string }>
+  onChange: (rows: Array<{ key: string; value: string }>) => void
+  keyPlaceholder?: string
+  valuePlaceholder?: string
+}) {
+  return (
+    <>
+      {rows.map((row, index) => (
+        <div className="console-key-value-row" key={index}>
+          <Input
+            value={row.key}
+            placeholder={keyPlaceholder}
+            onChange={(event) =>
+              onChange(rows.map((item, itemIndex) => (itemIndex === index ? { ...item, key: event.target.value } : item)))
+            }
+          />
+          <Input
+            value={row.value}
+            placeholder={valuePlaceholder}
+            onChange={(event) =>
+              onChange(rows.map((item, itemIndex) => (itemIndex === index ? { ...item, value: event.target.value } : item)))
+            }
+          />
+          <Button
+            type="text"
+            danger
+            icon={<Minus size={14} />}
+            aria-label="删除"
+            onClick={() => onChange(rows.filter((_item, itemIndex) => itemIndex !== index))}
+          />
+        </div>
+      ))}
+      <Button icon={<Plus size={14} />} onClick={() => onChange([...rows, { key: '', value: '' }])}>
+        添加
+      </Button>
+    </>
+  )
+}
+
+function Field({ label, children, full = false }: { label: string; children: React.ReactNode; full?: boolean }) {
+  return (
+    <label className={`console-form-field${full ? ' console-form-field-full' : ''}`}>
+      <span>{label}</span>
+      {children}
+    </label>
+  )
+}
+
+function GuidedResourceEditor({
+  config,
+  existing,
+  namespace,
+  onChange,
+}: {
+  config: ResourceConfig
+  existing?: KubeResource
+  namespace: string
+  onChange: (resource: KubeResource) => void
+}) {
+  const [state, setState] = useState<GuideState>(() => guideState(config, existing, namespace))
+  const resource = useMemo(() => buildGuidedResource(config, state, existing), [config, existing, state])
+  useEffect(() => {
+    onChange(resource)
+  }, [onChange, resource])
+
+  const patch = (next: Partial<GuideState>) => setState((current) => ({ ...current, ...next }))
+
+  return (
+    <div className="console-form-grid">
+      <Field label="资源名称">
+        <Input
+          value={state.base.name}
+          disabled={Boolean(existing)}
+          placeholder="例如 order-service"
+          onChange={(event) => patch({ base: { ...state.base, name: event.target.value } })}
+        />
+      </Field>
+      <Field label="命名空间">
+        <Input value={existing?.metadata.namespace || namespace} disabled />
+      </Field>
+      {['deployments', 'statefulsets'].includes(config.key) ? (
+        <Field label="期望副本数">
+          <InputNumber min={0} max={1000} value={state.replicas} onChange={(value) => patch({ replicas: Number(value ?? 0) })} />
+        </Field>
+      ) : null}
+      {config.key === 'cronjobs' ? (
+        <Field label="Cron 调度规则">
+          <Input value={state.schedule} onChange={(event) => patch({ schedule: event.target.value })} />
+        </Field>
+      ) : null}
+      <Field label="标签" full>
+        <KeyValueEditor
+          rows={state.base.labels}
+          onChange={(labels) => patch({ base: { ...state.base, labels } })}
+          keyPlaceholder="标签键"
+          valuePlaceholder="标签值"
+        />
+      </Field>
+
+      {['deployments', 'statefulsets', 'daemonsets', 'cronjobs', 'jobs'].includes(config.key) ? (
+        <>
+          <Divider className="!my-2 console-form-field-full" />
+          <div className="console-form-field-full">
+            <Space className="mb-3">
+              <Typography.Text strong>容器</Typography.Text>
+              <Button
+                size="small"
+                icon={<Plus size={13} />}
+                onClick={() => patch({ containers: [...state.containers, newContainer(state.containers.length + 1)] })}
+              >
+                业务容器
+              </Button>
+              <Button
+                size="small"
+                icon={<Plus size={13} />}
+                onClick={() => patch({ containers: [...state.containers, newContainer(state.containers.length + 1, 'init')] })}
+              >
+                Init 容器
+              </Button>
+            </Space>
+            {state.containers.map((container, index) => (
+              <div className="console-inline-row" key={index}>
+                <Input
+                  value={container.name}
+                  placeholder="容器名称"
+                  onChange={(event) =>
+                    patch({
+                      containers: state.containers.map((item, itemIndex) =>
+                        itemIndex === index ? { ...item, name: event.target.value } : item,
+                      ),
+                    })
+                  }
+                />
+                <Input
+                  value={container.image}
+                  placeholder="registry/image:tag"
+                  onChange={(event) =>
+                    patch({
+                      containers: state.containers.map((item, itemIndex) =>
+                        itemIndex === index ? { ...item, image: event.target.value } : item,
+                      ),
+                    })
+                  }
+                />
+                <Select
+                  value={container.kind}
+                  options={[
+                    { label: '业务', value: 'normal' },
+                    { label: 'Init', value: 'init' },
+                  ]}
+                  onChange={(kind) =>
+                    patch({ containers: state.containers.map((item, itemIndex) => (itemIndex === index ? { ...item, kind } : item)) })
+                  }
+                />
+                <Input
+                  value={container.cpuRequest}
+                  placeholder="CPU 请求"
+                  onChange={(event) =>
+                    patch({
+                      containers: state.containers.map((item, itemIndex) =>
+                        itemIndex === index ? { ...item, cpuRequest: event.target.value } : item,
+                      ),
+                    })
+                  }
+                />
+                <Input
+                  value={container.memoryRequest}
+                  placeholder="内存请求"
+                  onChange={(event) =>
+                    patch({
+                      containers: state.containers.map((item, itemIndex) =>
+                        itemIndex === index ? { ...item, memoryRequest: event.target.value } : item,
+                      ),
+                    })
+                  }
+                />
+                <Button
+                  danger
+                  type="text"
+                  icon={<Minus size={14} />}
+                  disabled={state.containers.length === 1}
+                  onClick={() => patch({ containers: state.containers.filter((_item, itemIndex) => itemIndex !== index) })}
+                />
+              </div>
+            ))}
+            <Typography.Text type="secondary">高级探针、环境变量、存储与调度配置请切换 YAML 编辑。</Typography.Text>
+          </div>
+        </>
+      ) : null}
+
+      {config.key === 'services' && state.service ? (
+        <>
+          <Divider className="!my-2 console-form-field-full" />
+          <Field label="服务类型">
+            <Select
+              value={state.service.serviceType}
+              options={['ClusterIP', 'NodePort', 'LoadBalancer', 'ExternalName'].map((value) => ({ value }))}
+              onChange={(serviceType) => patch({ service: { ...state.service!, serviceType } })}
+            />
+          </Field>
+          <Field label="ExternalName">
+            <Input
+              value={state.service.serviceExternalName}
+              disabled={state.service.serviceType !== 'ExternalName'}
+              onChange={(event) => patch({ service: { ...state.service!, serviceExternalName: event.target.value } })}
+            />
+          </Field>
+          <Field label="Pod 选择器" full>
+            <KeyValueEditor
+              rows={state.service.serviceSelector}
+              onChange={(serviceSelector) => patch({ service: { ...state.service!, serviceSelector } })}
+              keyPlaceholder="标签键"
+              valuePlaceholder="标签值"
+            />
+          </Field>
+          <Field label="服务端口" full>
+            {state.service.servicePorts.map((portValue, index) => (
+              <div className="console-inline-row" key={index}>
+                <Input
+                  value={portValue.name}
+                  placeholder="http"
+                  onChange={(event) =>
+                    patch({
+                      service: {
+                        ...state.service!,
+                        servicePorts: state.service!.servicePorts.map((item, itemIndex) =>
+                          itemIndex === index ? { ...item, name: event.target.value } : item,
+                        ),
+                      },
+                    })
+                  }
+                />
+                <InputNumber
+                  min={1}
+                  max={65535}
+                  value={portValue.port}
+                  onChange={(value) =>
+                    patch({
+                      service: {
+                        ...state.service!,
+                        servicePorts: state.service!.servicePorts.map((item, itemIndex) =>
+                          itemIndex === index ? { ...item, port: Number(value || 1) } : item,
+                        ),
+                      },
+                    })
+                  }
+                />
+                <InputNumber
+                  min={1}
+                  max={65535}
+                  value={portValue.targetPort}
+                  onChange={(value) =>
+                    patch({
+                      service: {
+                        ...state.service!,
+                        servicePorts: state.service!.servicePorts.map((item, itemIndex) =>
+                          itemIndex === index ? { ...item, targetPort: Number(value || 1) } : item,
+                        ),
+                      },
+                    })
+                  }
+                />
+                <Select
+                  value={portValue.protocol}
+                  options={['TCP', 'UDP', 'SCTP'].map((value) => ({ value }))}
+                  onChange={(protocol) =>
+                    patch({
+                      service: {
+                        ...state.service!,
+                        servicePorts: state.service!.servicePorts.map((item, itemIndex) =>
+                          itemIndex === index ? { ...item, protocol } : item,
+                        ),
+                      },
+                    })
+                  }
+                />
+                <Button
+                  danger
+                  type="text"
+                  icon={<Minus size={14} />}
+                  onClick={() =>
+                    patch({
+                      service: {
+                        ...state.service!,
+                        servicePorts: state.service!.servicePorts.filter((_item, itemIndex) => itemIndex !== index),
+                      },
+                    })
+                  }
+                />
+              </div>
+            ))}
+            <Button
+              icon={<Plus size={14} />}
+              onClick={() =>
+                patch({
+                  service: {
+                    ...state.service!,
+                    servicePorts: [...state.service!.servicePorts, { name: '', port: 80, targetPort: 8080, protocol: 'TCP' }],
+                  },
+                })
+              }
+            >
+              添加端口
+            </Button>
+          </Field>
+        </>
+      ) : null}
+
+      {config.key === 'secrets' && state.secret ? (
+        <>
+          <Divider className="!my-2 console-form-field-full" />
+          <Field label="Secret 类型">
+            <Select
+              value={state.secret.secretType}
+              options={[
+                { label: 'Opaque', value: 'Opaque' },
+                { label: 'TLS 证书', value: 'kubernetes.io/tls' },
+                { label: '镜像仓库凭据', value: 'kubernetes.io/dockerconfigjson' },
+              ]}
+              onChange={(secretType) => patch({ secret: { ...state.secret!, secretType } })}
+            />
+          </Field>
+          {state.secret.secretType === 'kubernetes.io/tls' ? (
+            <>
+              <Field label="证书 tls.crt" full>
+                <Input.TextArea
+                  rows={4}
+                  value={state.secret.tlsCrt}
+                  onChange={(event) => patch({ secret: { ...state.secret!, tlsCrt: event.target.value } })}
+                />
+              </Field>
+              <Field label="私钥 tls.key" full>
+                <Input.TextArea
+                  rows={4}
+                  value={state.secret.tlsKey}
+                  onChange={(event) => patch({ secret: { ...state.secret!, tlsKey: event.target.value } })}
+                />
+              </Field>
+            </>
+          ) : state.secret.secretType === 'kubernetes.io/dockerconfigjson' ? (
+            <>
+              <Field label="仓库地址">
+                <Input
+                  value={state.secret.registryServer}
+                  onChange={(event) => patch({ secret: { ...state.secret!, registryServer: event.target.value } })}
+                />
+              </Field>
+              <Field label="用户名">
+                <Input
+                  value={state.secret.registryUsername}
+                  onChange={(event) => patch({ secret: { ...state.secret!, registryUsername: event.target.value } })}
+                />
+              </Field>
+              <Field label="密码">
+                <Input.Password
+                  value={state.secret.registryPassword}
+                  onChange={(event) => patch({ secret: { ...state.secret!, registryPassword: event.target.value } })}
+                />
+              </Field>
+              <Field label="邮箱">
+                <Input
+                  value={state.secret.registryEmail}
+                  onChange={(event) => patch({ secret: { ...state.secret!, registryEmail: event.target.value } })}
+                />
+              </Field>
+            </>
+          ) : (
+            <Field label="敏感数据" full>
+              <KeyValueEditor rows={state.secret.data} onChange={(data) => patch({ secret: { ...state.secret!, data } })} />
+            </Field>
+          )}
+        </>
+      ) : null}
+
+      {config.key === 'configmaps' ? (
+        <Field label="配置数据" full>
+          <KeyValueEditor
+            rows={state.data}
+            onChange={(data) => patch({ data })}
+            keyPlaceholder="键 / 文件名"
+            valuePlaceholder="值或文件内容"
+          />
+        </Field>
+      ) : null}
+
+      {config.key === 'ingresses' ? (
+        <>
+          <Divider className="!my-2 console-form-field-full" />
+          <Field label="Ingress Class">
+            <Input
+              value={state.ingress.className}
+              onChange={(event) => patch({ ingress: { ...state.ingress, className: event.target.value } })}
+            />
+          </Field>
+          <div className="console-form-field-full">
+            <Space className="mb-3">
+              <Typography.Text strong>规则</Typography.Text>
+              <Button
+                icon={<Plus size={13} />}
+                onClick={() =>
+                  patch({
+                    ingress: {
+                      ...state.ingress,
+                      rules: [
+                        ...state.ingress.rules,
+                        { host: '', paths: [{ path: '/', pathType: 'Prefix', serviceName: '', servicePort: 80 }] },
+                      ],
+                    },
+                  })
+                }
+              >
+                添加域名
+              </Button>
+            </Space>
+            {state.ingress.rules.map((rule, ruleIndex) => (
+              <div className="console-panel-body !p-3 mb-2" key={ruleIndex}>
+                <div className="console-inline-row">
+                  <Input
+                    value={rule.host}
+                    placeholder="域名"
+                    onChange={(event) =>
+                      patch({
+                        ingress: {
+                          ...state.ingress,
+                          rules: state.ingress.rules.map((item, itemIndex) =>
+                            itemIndex === ruleIndex ? { ...item, host: event.target.value } : item,
+                          ),
+                        },
+                      })
+                    }
+                  />
+                  <Button
+                    danger
+                    icon={<Minus size={14} />}
+                    onClick={() =>
+                      patch({
+                        ingress: { ...state.ingress, rules: state.ingress.rules.filter((_item, itemIndex) => itemIndex !== ruleIndex) },
+                      })
+                    }
+                  >
+                    删除域名
+                  </Button>
+                </div>
+                {rule.paths.map((pathValue, pathIndex) => (
+                  <div className="console-inline-row" key={pathIndex}>
+                    <Input
+                      value={pathValue.path}
+                      onChange={(event) =>
+                        patch({
+                          ingress: {
+                            ...state.ingress,
+                            rules: state.ingress.rules.map((item, itemIndex) =>
+                              itemIndex === ruleIndex
+                                ? {
+                                    ...item,
+                                    paths: item.paths.map((pathItem, pathItemIndex) =>
+                                      pathItemIndex === pathIndex ? { ...pathItem, path: event.target.value } : pathItem,
+                                    ),
+                                  }
+                                : item,
+                            ),
+                          },
+                        })
+                      }
+                    />
+                    <Select
+                      value={pathValue.pathType}
+                      options={['Prefix', 'Exact', 'ImplementationSpecific'].map((value) => ({ value }))}
+                      onChange={(pathType) =>
+                        patch({
+                          ingress: {
+                            ...state.ingress,
+                            rules: state.ingress.rules.map((item, itemIndex) =>
+                              itemIndex === ruleIndex
+                                ? {
+                                    ...item,
+                                    paths: item.paths.map((pathItem, pathItemIndex) =>
+                                      pathItemIndex === pathIndex ? { ...pathItem, pathType } : pathItem,
+                                    ),
+                                  }
+                                : item,
+                            ),
+                          },
+                        })
+                      }
+                    />
+                    <Input
+                      value={pathValue.serviceName}
+                      placeholder="Service"
+                      onChange={(event) =>
+                        patch({
+                          ingress: {
+                            ...state.ingress,
+                            rules: state.ingress.rules.map((item, itemIndex) =>
+                              itemIndex === ruleIndex
+                                ? {
+                                    ...item,
+                                    paths: item.paths.map((pathItem, pathItemIndex) =>
+                                      pathItemIndex === pathIndex ? { ...pathItem, serviceName: event.target.value } : pathItem,
+                                    ),
+                                  }
+                                : item,
+                            ),
+                          },
+                        })
+                      }
+                    />
+                    <InputNumber
+                      min={1}
+                      max={65535}
+                      value={pathValue.servicePort}
+                      onChange={(value) =>
+                        patch({
+                          ingress: {
+                            ...state.ingress,
+                            rules: state.ingress.rules.map((item, itemIndex) =>
+                              itemIndex === ruleIndex
+                                ? {
+                                    ...item,
+                                    paths: item.paths.map((pathItem, pathItemIndex) =>
+                                      pathItemIndex === pathIndex ? { ...pathItem, servicePort: Number(value || 80) } : pathItem,
+                                    ),
+                                  }
+                                : item,
+                            ),
+                          },
+                        })
+                      }
+                    />
+                    <Button
+                      danger
+                      type="text"
+                      icon={<Minus size={14} />}
+                      onClick={() =>
+                        patch({
+                          ingress: {
+                            ...state.ingress,
+                            rules: state.ingress.rules.map((item, itemIndex) =>
+                              itemIndex === ruleIndex
+                                ? { ...item, paths: item.paths.filter((_pathItem, pathItemIndex) => pathItemIndex !== pathIndex) }
+                                : item,
+                            ),
+                          },
+                        })
+                      }
+                    />
+                  </div>
+                ))}
+                <Button
+                  size="small"
+                  icon={<Plus size={13} />}
+                  onClick={() =>
+                    patch({
+                      ingress: {
+                        ...state.ingress,
+                        rules: state.ingress.rules.map((item, itemIndex) =>
+                          itemIndex === ruleIndex
+                            ? { ...item, paths: [...item.paths, { path: '/', pathType: 'Prefix', serviceName: '', servicePort: 80 }] }
+                            : item,
+                        ),
+                      },
+                    })
+                  }
+                >
+                  添加路径
+                </Button>
+              </div>
+            ))}
+          </div>
+          <Field label="TLS 证书" full>
+            {state.ingress.tls.map((tls, index) => (
+              <div className="console-inline-row" key={index}>
+                <Input
+                  value={tls.hosts}
+                  placeholder="域名列表，逗号分隔"
+                  onChange={(event) =>
+                    patch({
+                      ingress: {
+                        ...state.ingress,
+                        tls: state.ingress.tls.map((item, itemIndex) =>
+                          itemIndex === index ? { ...item, hosts: event.target.value } : item,
+                        ),
+                      },
+                    })
+                  }
+                />
+                <Input
+                  value={tls.secretName}
+                  placeholder="TLS Secret"
+                  onChange={(event) =>
+                    patch({
+                      ingress: {
+                        ...state.ingress,
+                        tls: state.ingress.tls.map((item, itemIndex) =>
+                          itemIndex === index ? { ...item, secretName: event.target.value } : item,
+                        ),
+                      },
+                    })
+                  }
+                />
+                <Button
+                  danger
+                  type="text"
+                  icon={<Minus size={14} />}
+                  onClick={() =>
+                    patch({ ingress: { ...state.ingress, tls: state.ingress.tls.filter((_item, itemIndex) => itemIndex !== index) } })
+                  }
+                />
+              </div>
+            ))}
+            <Button
+              icon={<Plus size={14} />}
+              onClick={() => patch({ ingress: { ...state.ingress, tls: [...state.ingress.tls, { hosts: '', secretName: '' }] } })}
+            >
+              添加 TLS
+            </Button>
+          </Field>
+        </>
+      ) : null}
+
+      {config.key === 'persistentvolumeclaims' ? (
+        <>
+          <Divider className="!my-2 console-form-field-full" />
+          <Field label="存储容量">
+            <Input value={state.pvc.storage} onChange={(event) => patch({ pvc: { ...state.pvc, storage: event.target.value } })} />
+          </Field>
+          <Field label="存储类别">
+            <Input
+              value={state.pvc.storageClass}
+              onChange={(event) => patch({ pvc: { ...state.pvc, storageClass: event.target.value } })}
+            />
+          </Field>
+          <Field label="访问模式">
+            <Select
+              value={state.pvc.accessMode}
+              options={['ReadWriteOnce', 'ReadOnlyMany', 'ReadWriteMany'].map((value) => ({ value }))}
+              onChange={(accessMode) => patch({ pvc: { ...state.pvc, accessMode } })}
+            />
+          </Field>
+        </>
+      ) : null}
+    </div>
+  )
+}
+
+function ResourceEditorBody({
+  ctx,
+  config,
+  name,
+  existing,
+  updateImage = false,
+}: {
+  ctx: Context
+  config: ResourceConfig
+  name?: string
+  existing?: KubeResource
+  updateImage?: boolean
+}) {
+  const scope = useScopeState()
+  const queryClient = useQueryClient()
+  const [mode, setMode] = useState<'guided' | 'yaml'>(GUIDED_KEYS.has(config.key) ? 'guided' : 'yaml')
+  const [yamlContent, setYamlContent] = useState(() => toYAML(existing || defaultResourceYaml(config, scope.namespace)))
+  const [guidedResource, setGuidedResource] = useState<KubeResource | undefined>()
+  const [images, setImages] = useState(() => imageRows(existing))
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState('')
+  const ready = scopeReady(scope, config)
+  const editing = Boolean(name)
+  const context = resourceContext(scope, name)
+
+  const submitMutation = useMutation({
+    mutationFn: async () => {
+      if (updateImage) {
+        const containers = record(record(record(record(existing?.spec).template).spec)).containers
+        const current = Array.isArray(containers) ? containers : []
+        const result = await resourceApi.patch(
+          config,
+          context,
+          {
+            spec: {
+              template: {
+                spec: {
+                  containers: current.map((container: unknown, index: number) => ({
+                    ...record(container),
+                    ...(images[index]?.image ? { image: images[index].image } : {}),
+                  })),
+                },
+              },
+            },
+          },
+          'merge',
+        )
+        return { result, targetName: name || '' }
+      }
+      const resource =
+        mode === 'yaml'
+          ? fromYAML<KubeResource>(yamlContent)
+          : guidedResource || buildGuidedResource(config, guideState(config, existing, scope.namespace), existing)
+      if (!resource.metadata?.name) throw new Error('资源必须包含 metadata.name')
+      const target = resourceContext(scope, editing ? name || resource.metadata.name : resource.metadata.name)
+      const result = editing ? await resourceApi.replace(config, target, resource) : await resourceApi.create(config, target, resource)
+      return { result, targetName: resource.metadata.name }
+    },
+    onSuccess: async ({ targetName }) => {
+      void message.success(updateImage ? '滚动更新已触发' : editing ? '资源配置已保存并应用' : '资源创建成功')
+      await queryClient.invalidateQueries({ queryKey: ['resource-list', config.key] })
+      await ctx.router.navigate(scopedPath(ctx, `/control/${config.key}/${encodeURIComponent(targetName)}/info`))
+    },
+  })
+
+  const submit = async () => {
+    setError('')
+    if (!ready) {
+      setError('请先选择集群和空间')
+      return
+    }
+    if (!updateImage && mode === 'yaml') {
+      const issue = validateYAML(yamlContent)
+      if (issue) {
+        setError(issue)
+        return
+      }
+    }
+    setSubmitting(true)
+    try {
+      await submitMutation.mutateAsync()
+    } catch (reason) {
+      setError(userFacingError(reason))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const title = updateImage ? '滚动更新镜像' : editing ? `设置 ${name}` : config.createLabel || `创建${config.shortTitle}`
+
+  return (
+    <div>
+      <PageHeader
+        breadcrumbs={['资源控制台', config.title, updateImage ? '滚动更新' : editing ? '设置' : '创建']}
+        title={title}
+        description={updateImage ? '更新容器镜像并触发一次滚动发布。' : config.description}
+        actions={
+          <>
+            <Button
+              onClick={() =>
+                void ctx.router.navigate(
+                  scopedPath(ctx, editing ? `/control/${config.key}/${encodeURIComponent(name!)}/info` : `/control/${config.key}/list`),
+                )
+              }
+            >
+              取消
+            </Button>
+            <Button type="primary" icon={<Save size={14} />} loading={submitting} onClick={() => void submit()}>
+              {editing ? '保存并应用' : '确认创建'}
+            </Button>
+          </>
+        }
+      />
+      {!ready ? <Alert className="mb-4" type="warning" showIcon message="请先选择集群和空间" /> : null}
+      {error ? <Alert className="mb-4" type="error" showIcon message={error} /> : null}
+
+      {updateImage ? (
+        <section className="console-panel">
+          <div className="console-panel-body">
+            <Typography.Title level={4} className="console-section-title">
+              容器镜像
+            </Typography.Title>
+            {images.map((image, index) => (
+              <div className="console-inline-row" key={image.name || index}>
+                <Input value={image.name} disabled />
+                <Input
+                  value={image.image}
+                  placeholder="registry/project/image:tag"
+                  onChange={(event) =>
+                    setImages((current) =>
+                      current.map((item, itemIndex) => (itemIndex === index ? { ...item, image: event.target.value } : item)),
+                    )
+                  }
+                />
+              </div>
+            ))}
+            {!images.length ? <Typography.Text type="secondary">当前工作负载未发现可更新的容器。</Typography.Text> : null}
+          </div>
+        </section>
+      ) : (
+        <>
+          <div className="console-panel mb-4">
+            <div className="console-toolbar">
+              <div>
+                <Typography.Text strong>配置方式</Typography.Text>
+                <Typography.Paragraph type="secondary" className="!mb-0">
+                  常用字段使用表单，高级字段切换 YAML 编辑。
+                </Typography.Paragraph>
+              </div>
+              <Segmented
+                value={mode}
+                options={[
+                  { label: '表单配置', value: 'guided', disabled: !GUIDED_KEYS.has(config.key) },
+                  { label: 'YAML 编辑', value: 'yaml' },
+                ]}
+                onChange={(value) => {
+                  const next = value as 'guided' | 'yaml'
+                  if (next === 'yaml' && mode === 'guided' && guidedResource) setYamlContent(toYAML(guidedResource))
+                  setMode(next)
+                }}
+              />
+            </div>
+          </div>
+          {mode === 'guided' ? (
+            <section className="console-panel">
+              <div className="console-panel-body">
+                <GuidedResourceEditor
+                  key={`${config.key}-${existing?.metadata.uid || 'new'}`}
+                  config={config}
+                  existing={existing}
+                  namespace={scope.namespace}
+                  onChange={setGuidedResource}
+                />
+              </div>
+            </section>
+          ) : (
+            <section className="console-panel">
+              <div className="console-panel-body">
+                <Space className="mb-3">
+                  <Tag icon={<FileCode2 size={12} />}>YAML</Tag>
+                  <Typography.Text type="secondary">支持 Kubernetes 完整对象结构。</Typography.Text>
+                </Space>
+                <MonacoYamlEditor
+                  ctx={ctx}
+                  value={yamlContent}
+                  onChange={setYamlContent}
+                  height="min(64vh, 680px)"
+                  ariaLabel={`${title} YAML`}
+                />
+              </div>
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+export function ResourceEditorPage({
+  ctx,
+  config,
+  name,
+  updateImage = false,
+}: {
+  ctx: Context
+  config: ResourceConfig
+  name?: string
+  updateImage?: boolean
+}) {
+  const scope = useScopeState()
+  const ready = scopeReady(scope, config)
+  const editing = Boolean(name)
+  const detailQuery = useQuery({
+    queryKey: ['resource-editor', config.key, scope.cluster, scope.namespace, name],
+    queryFn: () => resourceApi.get(config, resourceContext(scope, name)),
+    enabled: ready && editing,
+  })
+  if (editing && detailQuery.isLoading) {
+    return (
+      <div className="grid min-h-40 place-items-center">
+        <Spin />
+      </div>
+    )
+  }
+  if (detailQuery.isError) {
+    return <Alert type="error" showIcon message="资源加载失败" description={userFacingError(detailQuery.error)} />
+  }
+  return (
+    <ResourceEditorBody
+      key={`${config.key}:${name || 'new'}:${detailQuery.data?.metadata.uid || 'empty'}:${scope.namespace}`}
+      ctx={ctx}
+      config={config}
+      name={name}
+      existing={detailQuery.data}
+      updateImage={updateImage}
+    />
+  )
+}
+
+export function WorkloadEditorContribution({
+  ctx,
+  params,
+  updateImage = false,
+}: {
+  ctx: Context
+  params: PageProps['params']
+  updateImage?: boolean
+}) {
+  const config = getResourceConfig(params.workload || '')
+  if (!config) return <Alert type="error" showIcon message="未知资源类型" />
+  return <ResourceEditorPage ctx={ctx} config={config} name={params.instance} updateImage={updateImage} />
+}

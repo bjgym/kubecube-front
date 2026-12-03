@@ -29,7 +29,7 @@ test.beforeEach(async ({ page }) => {
 async function loginAs(page: Page, name: string, secret: string) {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      await page.goto('/public/#/login')
+      await page.goto('/login')
       await page.waitForTimeout(300)
       await page.getByPlaceholder('请输入账号').fill(name)
       await page.getByPlaceholder('请输入密码').fill(secret)
@@ -50,7 +50,7 @@ async function login(page: Page) {
 
 test('live login and cross-cluster namespace overview', async ({ page }) => {
   await login(page)
-  await page.goto('/public/#/namespace')
+  await page.goto('/namespace')
   await expect(page.getByRole('heading', { name: '全部空间', exact: true })).toBeVisible()
   await expect(page.locator('.namespace-card').filter({ hasText: 'member-arm64-6002' }).first()).toBeVisible()
   const card = page.locator('.namespace-card').filter({ hasText: 'kubecube-system' }).filter({ hasText: 'pivot-cluster' }).first()
@@ -64,7 +64,7 @@ test('live login and cross-cluster namespace overview', async ({ page }) => {
 test('live dashboard renders Prometheus panels and dimensions', async ({ page }) => {
   test.setTimeout(180_000)
   await login(page)
-  await page.goto('/public/#/control/dashboard?tenant=digital-retail&project=online-business&cluster=pivot-cluster&namespace=online-shop')
+  await page.goto('/control/dashboard?tenant=digital-retail&project=online-business&cluster=pivot-cluster&namespace=online-shop')
   await expect(page.getByText('核心指标', { exact: true })).toBeVisible({ timeout: 90_000 })
   await expect(page.getByText('实例在线', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('Go 协程趋势', { exact: true })).toBeVisible()
@@ -78,7 +78,7 @@ test('live dashboard renders Prometheus panels and dimensions', async ({ page })
 test('live global alert config saves and removes its secret', async ({ page }) => {
   test.setTimeout(180_000)
   await login(page)
-  await page.goto('/public/#/platform/AlertmanagerConfig')
+  await page.goto('/platform/AlertmanagerConfig')
   await expect(page.getByRole('heading', { name: '全局告警配置', exact: true })).toBeVisible({ timeout: 90_000 })
   const create = page.getByRole('button', { name: '创建配置', exact: true })
   const save = page.getByRole('button', { name: '保存配置', exact: true })
@@ -121,7 +121,7 @@ test('live audit list sorts and exports', async ({ page }) => {
     },
   })
   await page.waitForTimeout(2000)
-  await page.goto('/public/#/platform/audit')
+  await page.goto('/platform/audit')
   await expect(page.getByRole('heading', { name: '操作审计', exact: true })).toBeVisible({ timeout: 90_000 })
   await expect(page.getByText(/共 \d+ 条记录/)).toBeVisible({ timeout: 60_000 })
   await expect(page.getByText('live-audit-test', { exact: true }).first()).toBeVisible({ timeout: 60_000 })
@@ -135,7 +135,7 @@ test('live audit list sorts and exports', async ({ page }) => {
 test('live log search queries Elasticsearch logs', async ({ page }) => {
   test.setTimeout(180_000)
   await login(page)
-  await page.goto('/public/#/control/lens/normal?tenant=digital-retail&project=online-business&cluster=pivot-cluster&namespace=online-shop')
+  await page.goto('/control/lens/normal?tenant=digital-retail&project=online-business&cluster=pivot-cluster&namespace=online-shop')
   await expect(page.getByRole('heading', { name: '日志搜索', exact: true })).toBeVisible({ timeout: 90_000 })
   await page.locator('.filter-field').filter({ hasText: '日志任务' }).locator('.el-select').click()
   await page.getByRole('option', { name: 'shop-stdout-default', exact: true }).click()
@@ -154,7 +154,7 @@ test('live logconfig wizard creates a structured config', async ({ page }) => {
   test.setTimeout(180_000)
   await login(page)
   const name = 'live-logconfig'
-  await page.goto('/public/#/control/logconfigs/create?cluster=pivot-cluster&namespace=default')
+  await page.goto('/control/logconfigs/create?cluster=pivot-cluster&namespace=default')
   await expect(page.getByRole('heading', { name: '创建 LogConfig', exact: true })).toBeVisible({ timeout: 90_000 })
   await page.getByPlaceholder('例如：order-service').fill(name)
   await page.getByRole('button', { name: '下一步', exact: true }).click()
@@ -165,7 +165,7 @@ test('live logconfig wizard creates a structured config', async ({ page }) => {
   await expect(page.getByRole('heading', { name: '确认资源声明', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '确认创建', exact: true }).first().click()
   await expect(page.getByText(/创建成功|已创建/).first()).toBeVisible({ timeout: 60_000 })
-  await page.goto('/public/#/control/logconfigs/list?cluster=pivot-cluster&namespace=default')
+  await page.goto('/control/logconfigs/list?cluster=pivot-cluster&namespace=default')
   await expect(page.getByText(name, { exact: true }).first()).toBeVisible({ timeout: 60_000 })
   await page.request.delete(`/api/v2/logseer/extends/clusters/pivot-cluster/namespaces/default/logconfigs/${name}`)
 })
@@ -189,7 +189,7 @@ test('live log stream pauses and resumes automatic refresh', async ({ page }) =>
       ],
     },
   })
-  await page.goto('/public/#/control/lens/stream?cluster=pivot-cluster&namespace=default')
+  await page.goto('/control/lens/stream?cluster=pivot-cluster&namespace=default')
   await expect(page.getByRole('heading', { name: '实时日志流', exact: true })).toBeVisible({ timeout: 90_000 })
   await expect(page.getByText('自动刷新已开启', { exact: true })).toBeVisible({ timeout: 60_000 })
   await expect(page.locator('.log-table').getByText('stream timeout live', { exact: false }).first()).toBeVisible({
@@ -201,7 +201,7 @@ test('live log stream pauses and resumes automatic refresh', async ({ page }) =>
 
 test('live deployment list, detail and YAML editor', async ({ page }) => {
   await login(page)
-  await page.goto('/public/#/control/deployments/list?cluster=pivot-cluster&namespace=kubecube-system')
+  await page.goto('/control/deployments/list?cluster=pivot-cluster&namespace=kubecube-system')
   await expect(page.getByRole('heading', { name: 'Deployments', exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: 'audit', exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: 'kubecube', exact: true })).toBeVisible()
@@ -220,7 +220,7 @@ test('live deployment list, detail and YAML editor', async ({ page }) => {
 
 test('live member-cluster pod list and detail', async ({ page }) => {
   await login(page)
-  await page.goto('/public/#/control/pods/list?cluster=member-arm64-6002&namespace=kube-system')
+  await page.goto('/control/pods/list?cluster=member-arm64-6002&namespace=kube-system')
   await expect(page.getByRole('heading', { name: 'Pods', exact: true })).toBeVisible({ timeout: 90_000 })
   const pod = page.getByRole('link', { name: /coredns-6554b8b87f-/ }).first()
   await expect(pod).toBeVisible()
@@ -246,7 +246,7 @@ test('live pod log cursor loads a real backend page', async ({ page }) => {
   const body = (await response.json()) as { items?: Array<{ metadata?: { name?: string } }> }
   const podName = body.items?.[0]?.metadata?.name
   expect(podName).toBeTruthy()
-  await page.goto(`/public/#/control/pods/${podName}/log?cluster=pivot-cluster&namespace=kubecube-system`)
+  await page.goto(`/control/pods/${podName}/log?cluster=pivot-cluster&namespace=kubecube-system`)
   await expect(page.getByRole('heading', { name: podName!, exact: true })).toBeVisible({ timeout: 90_000 })
   await expect(page.locator('.log-viewer pre')).not.toHaveText('', { timeout: 90_000 })
   const older = page.getByRole('button', { name: '加载更早', exact: true })
@@ -260,25 +260,25 @@ test('live pod log cursor loads a real backend page', async ({ page }) => {
 test('live platform administration pages load real data', async ({ page }) => {
   await login(page)
   const pages = [
-    ['/public/#/platform/user/list', '用户管理'],
-    ['/public/#/platform/role/platform', '角色管理'],
-    ['/public/#/platform/tenant/tenant', '租户与项目'],
-    ['/public/#/platform/quota', '租户配额'],
-    ['/public/#/platform/nsquota', '空间管理'],
-    ['/public/#/platform/cluster/list', '集群管理'],
-    ['/public/#/platform/bootstrap', '快速开始'],
+    ['/platform/user/list', '用户管理'],
+    ['/platform/role/platform', '角色管理'],
+    ['/platform/tenant/tenant', '租户与项目'],
+    ['/platform/quota', '租户配额'],
+    ['/platform/nsquota', '空间管理'],
+    ['/platform/cluster/list', '集群管理'],
+    ['/platform/bootstrap', '快速开始'],
   ]
   for (const [path, heading] of pages) {
     await page.goto(path)
     await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible({ timeout: 90_000 })
   }
-  await page.goto('/public/#/platform/AlertmanagerConfig')
+  await page.goto('/platform/AlertmanagerConfig')
   await expect(page.getByRole('heading', { name: '全局告警配置', exact: true })).toBeVisible({ timeout: 90_000 })
-  await page.goto('/public/#/platform/cluster/pivot-cluster/info')
+  await page.goto('/platform/cluster/pivot-cluster/info')
   await expect(page.getByRole('heading', { name: /pivot-cluster/ })).toBeVisible({ timeout: 90_000 })
-  await page.goto('/public/#/platform/cluster/pivot-cluster/node')
+  await page.goto('/platform/cluster/pivot-cluster/node')
   await expect(page.locator('.el-table').first()).toBeVisible({ timeout: 90_000 })
-  await page.goto('/public/#/platform/cluster/pivot-cluster/storageclass')
+  await page.goto('/platform/cluster/pivot-cluster/storageclass')
   await expect(page.locator('.el-table').first()).toBeVisible({ timeout: 90_000 })
   await screenshot(page, '07-live-platform-admin')
 })
@@ -321,7 +321,7 @@ test('live node drain flow on a disposable node', async ({ page }) => {
   })
   expect(created.ok(), `node create: ${created.status()} ${await created.text()}`).toBeTruthy()
   try {
-    await page.goto('/public/#/platform/cluster/pivot-cluster/node')
+    await page.goto('/platform/cluster/pivot-cluster/node')
     const row = page.locator('.el-table__row').filter({ hasText: nodeName })
     await expect(row).toBeVisible({ timeout: 90_000 })
     await row.getByRole('button', { name: '更多', exact: true }).click()
@@ -422,11 +422,11 @@ test('live four-role menus and direct URL boundaries', async ({ browser, page })
     await ensureLiveBinding(page, users[1]!, 'kubecube-project-online-business', 'project-admin', 'digital-retail', 'online-business')
     const baseURL = process.env.KUBECUBE_LIVE_BASE_URL || 'http://127.0.0.1:4331'
     const cases = [
-      { user: users[0]!, path: '/public/#/platform/tenant/tenant', heading: '租户与项目' },
-      { user: users[1]!, path: '/public/#/platform/role/platform', heading: '角色管理' },
+      { user: users[0]!, path: '/platform/tenant/tenant', heading: '租户与项目' },
+      { user: users[1]!, path: '/platform/role/platform', heading: '角色管理' },
       {
         user: users[2]!,
-        path: '/public/#/control/deployments/list?cluster=pivot-cluster&namespace=kubecube-system',
+        path: '/control/deployments/list?cluster=pivot-cluster&namespace=kubecube-system',
         heading: 'Deployments',
       },
     ]
@@ -437,7 +437,7 @@ test('live four-role menus and direct URL boundaries', async ({ browser, page })
         await loginAs(rolePage, item.user, secret)
         await rolePage.goto(item.path)
         await expect(rolePage.getByRole('heading', { name: item.heading, exact: true })).toBeVisible({ timeout: 60_000 })
-        await rolePage.goto('/public/#/platform/user/list')
+        await rolePage.goto('/platform/user/list')
         await expect(rolePage.getByRole('heading', { name: '您没有访问此页面的权限', exact: true })).toBeVisible({
           timeout: 30_000,
         })
@@ -460,7 +460,7 @@ test('live four-role menus and direct URL boundaries', async ({ browser, page })
 test('live scope change from a dirty editor is transactional', async ({ page }) => {
   test.setTimeout(240_000)
   await login(page)
-  await page.goto('/public/#/control/deployments/create?cluster=member-arm64-6002&namespace=credflow-final')
+  await page.goto('/control/deployments/create?cluster=member-arm64-6002&namespace=credflow-final')
   await expect(page.getByRole('heading', { name: /创建/ }).first()).toBeVisible({ timeout: 90_000 })
   const name = page.getByPlaceholder('例如：order-service')
   await name.fill('scope-transaction-probe')
@@ -490,7 +490,7 @@ test('live scope change from a dirty editor is transactional', async ({ page }) 
 test('live cluster switch reloads namespaces and keeps the target scope', async ({ page }) => {
   test.setTimeout(180_000)
   await login(page)
-  await page.goto('/public/#/control/deployments/list?cluster=pivot-cluster&namespace=kubecube-system')
+  await page.goto('/control/deployments/list?cluster=pivot-cluster&namespace=kubecube-system')
   await expect(page.getByRole('heading', { name: 'Deployments', exact: true })).toBeVisible({ timeout: 90_000 })
   await page.locator('.scope-select').filter({ hasText: '集群' }).locator('.el-select').click()
   await page.getByRole('option', { name: /member-arm64-6002/ }).click()
@@ -553,7 +553,7 @@ test('live CronJob detail drills from job to pod', async ({ page }) => {
   })
   expect(createdPod.ok()).toBeTruthy()
   try {
-    await page.goto(`/public/#/control/cronjobs/${cron}/info?cluster=pivot-cluster&namespace=default`)
+    await page.goto(`/control/cronjobs/${cron}/info?cluster=pivot-cluster&namespace=default`)
     await expect(page.getByRole('heading', { name: cron, exact: true })).toBeVisible({ timeout: 90_000 })
     await page.getByRole('tab', { name: '任务列表', exact: true }).click()
     await expect(page.getByText(job, { exact: true }).first()).toBeVisible({ timeout: 90_000 })
@@ -597,7 +597,7 @@ test('live PVC detail shows the mounted pod', async ({ page }) => {
   })
   expect(createdPod.ok()).toBeTruthy()
   try {
-    await page.goto(`/public/#/control/persistentvolumeclaims/${pvc}/info?cluster=pivot-cluster&namespace=default`)
+    await page.goto(`/control/persistentvolumeclaims/${pvc}/info?cluster=pivot-cluster&namespace=default`)
     await expect(page.getByRole('heading', { name: pvc, exact: true })).toBeVisible({ timeout: 90_000 })
     await page.getByRole('tab', { name: '挂载 Pod', exact: true }).click()
     await expect(page.getByText(pod, { exact: true }).first()).toBeVisible({ timeout: 90_000 })
@@ -618,7 +618,7 @@ test('live container terminal connects through WebConsole', async ({ page }) => 
   expect(pod).toBeTruthy()
   const podName = String((pod!.metadata as Record<string, unknown>).name)
   const containerName = String(((pod!.spec as Record<string, unknown>).containers as Array<Record<string, unknown>>)[0]?.name)
-  await page.goto(`/public/#/control/pods/${podName}/${podName}/${containerName}?cluster=pivot-cluster&namespace=kubecube-system`)
+  await page.goto(`/control/pods/${podName}/${podName}/${containerName}?cluster=pivot-cluster&namespace=kubecube-system`)
   await expect(page.getByRole('button', { name: '打开终端', exact: true })).toBeVisible({ timeout: 90_000 })
   await page.getByRole('button', { name: '打开终端', exact: true }).click()
   await expect(page.getByText('已连接', { exact: true })).toBeVisible({ timeout: 90_000 })
@@ -643,7 +643,7 @@ test('live concurrent 401 responses redirect once', async ({ page }) => {
       return original(...args)
     }
   })
-  await page.goto('/public/index.html#/namespace')
+  await page.goto('/namespace')
   await expect(page).toHaveURL(/#\/login/, { timeout: 60_000 })
   await page.waitForTimeout(3000)
   const loginNavigations = await page.evaluate(() => (window as unknown as { __loginNavigations?: number }).__loginNavigations || 0)
@@ -686,7 +686,7 @@ test('live quick start saves inline quota and member', async ({ page }) => {
       ).ok(),
     ).toBeTruthy()
     await page.waitForTimeout(5000)
-    await page.goto('/public/#/platform/bootstrap')
+    await page.goto('/platform/bootstrap')
     await expect(page.getByRole('heading', { name: '快速开始', exact: true })).toBeVisible({ timeout: 90_000 })
     await page.getByRole('button', { name: /配置配额/ }).click()
     await page.locator('.el-form-item').filter({ hasText: '租户' }).locator('.el-select').first().click()
@@ -744,7 +744,7 @@ test('live identity failure can be retried', async ({ page }) => {
     }
     await route.continue()
   })
-  await page.goto('/public/#/login')
+  await page.goto('/login')
   await page.getByPlaceholder('请输入账号').fill(userName)
   await page.getByPlaceholder('请输入密码').fill(password)
   await page.getByRole('button', { name: /登\s*录/ }).click()
@@ -755,9 +755,9 @@ test('live identity failure can be retried', async ({ page }) => {
 
 test('live SSO callback failure keeps login usable', async ({ page }) => {
   test.setTimeout(120_000)
-  await page.goto('/public/#/login')
+  await page.goto('/login')
   await page.evaluate(() => sessionStorage.setItem('sso', 'missing-provider'))
-  await page.goto('/public/#/login?code=invalid-code')
+  await page.goto('/login?code=invalid-code')
   await expect(page.getByText(/单点登录|登录失败|认证失败|Authenticate failed/).first()).toBeVisible({ timeout: 60_000 })
   await expect(page.getByPlaceholder('请输入账号')).toBeVisible()
 })
@@ -771,7 +771,7 @@ test('live expired session redirects to login', async ({ page }) => {
   await page.context().clearCookies()
   // Hash-only navigation does not reload the document, so the in-memory auth
   // state would survive and this would not exercise an expired session.
-  await page.goto('/public/index.html#/control/deployments/list?cluster=pivot-cluster&namespace=kubecube-system')
+  await page.goto('/control/deployments/list?cluster=pivot-cluster&namespace=kubecube-system')
   await expect(page).toHaveURL(/#\/login/, { timeout: 60_000 })
   await expect(page.getByPlaceholder('请输入账号')).toBeVisible()
 })
@@ -803,7 +803,7 @@ test('live logout and password reset round trip', async ({ page }) => {
 
 test('live CRD list loads from the cluster', async ({ page }) => {
   await login(page)
-  await page.goto('/public/#/control/crd/Cluster?cluster=pivot-cluster')
+  await page.goto('/control/crd/Cluster?cluster=pivot-cluster')
   await expect(page.getByRole('heading', { name: '自定义资源', exact: true })).toBeVisible({ timeout: 90_000 })
   await expect(page.locator('.el-table').first()).toBeVisible({ timeout: 90_000 })
 })
@@ -813,7 +813,7 @@ test('live ConfigMap create and delete round trip', async ({ page }) => {
   const name = 'live-console-check'
   const apiPath = `/api/v1/cube/proxy/clusters/pivot-cluster/api/v1/namespaces/kubecube-system/configmaps/${name}`
   await page.request.delete(apiPath)
-  await page.goto('/public/#/control/configmaps/create?cluster=pivot-cluster&namespace=kubecube-system')
+  await page.goto('/control/configmaps/create?cluster=pivot-cluster&namespace=kubecube-system')
   await expect(page.getByRole('heading', { name: '创建 ConfigMap', exact: true })).toBeVisible({ timeout: 90_000 })
   await page.getByPlaceholder('例如：order-service').fill(name)
   await page.getByRole('button', { name: '下一步', exact: true }).click()
@@ -833,7 +833,7 @@ test('live Service keeps its workload selector while editing a port', async ({ p
   const servicePath = '/api/v1/cube/proxy/clusters/pivot-cluster/api/v1/namespaces/kubecube-system/services'
   const name = 'live-audit-svc'
   await page.request.delete(`${servicePath}/${name}`)
-  await page.goto('/public/#/control/services/create?cluster=pivot-cluster&namespace=kubecube-system')
+  await page.goto('/control/services/create?cluster=pivot-cluster&namespace=kubecube-system')
   await expect(page.getByRole('heading', { name: '创建 Service', exact: true })).toBeVisible({ timeout: 90_000 })
   await page.getByPlaceholder('例如：order-service').fill(name)
   await page.getByRole('button', { name: '下一步', exact: true }).click()

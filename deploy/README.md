@@ -11,11 +11,12 @@ reverse proxy, health endpoint and cache policy. Do not deploy a second
 
 - Deployment `frontend`, using `global.images.frontend` and the `nginx-config` ConfigMap;
 - Service `frontend-nodeport` on NodePort `30080`;
-- `nginx-config`, which serves `/public/`, proxies `/api/v1/cube`, `/api/v1/audit`,
-  `/api/v1/webconsole`, `/webconsole/api/sockjs`, Prometheus and Logseer, answers
-  `/healthz`, and redirects `/` to `/public/`;
-- cache policy: `public/index.html` is never cached, while hashed files under
-  `public/assets/` are cached for a year.
+- `nginx-config`, which serves the History API SPA from `/`, proxies `/api/v1/cube`,
+  `/api/v1/audit`, `/api/v1/webconsole`, `/webconsole/api/sockjs`,
+  `/api/v1/netmgmt/`, `/api/v1/agentenv/`, `/mcp`, Prometheus and Logseer, answers
+  `/healthz`, and redirects legacy `/public` and `/public/` bookmarks to `/`;
+- cache policy: `/index.html` is never cached, hashed files under `/assets/` are cached
+  for a year, and unversioned `/dev-plugins/` files use `no-cache`.
 
 The image itself therefore needs no `/healthz`, no API proxy and no custom port. It
 listens on nginx's default port `80`.
@@ -41,10 +42,10 @@ helm template kubecube kubecube-chart >/dev/null
 helm upgrade --install kubecube kubecube-chart -n kubecube-system --create-namespace
 kubectl -n kubecube-system rollout status deploy/frontend
 curl -fsS http://<nodeIP>:30080/healthz
-curl -fsS http://<nodeIP>:30080/public/ >/dev/null
+curl -fsS http://<nodeIP>:30080/ >/dev/null
 ```
 
-Then log in through `http://<nodeIP>:30080/public/` and check the four workspace
+Then log in through `http://<nodeIP>:30080/` and check the four workspace
 selectors, a resource list, the container terminal and the log page. The Live
 Playwright suite (`npm run test:e2e:live`) can target the same NodePort through the
 `KUBECUBE_LIVE_BASE_URL` environment variable; it does not need a second deployment.
