@@ -5,6 +5,7 @@ import { ArrowRight, Boxes, Building2, FolderKanban, Layers3, RefreshCw } from '
 import type { TableColumnsType } from 'antd'
 import { clusterApi, namespaceApi } from '@/api/cluster.ts'
 import { scopeApi } from '@/api/scope.ts'
+import { namespaceLabelSelector, namespaceProject, namespaceTenant, workspaceNamespace } from '@/domain/tenancy'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
 import { StatusBadge } from '@/shell/components/StatusBadge.tsx'
 import { useAuthState } from '@/shell/auth-service.ts'
@@ -37,6 +38,14 @@ function labels(namespace: NamespaceInfo): Record<string, string> {
   return namespace.metadata.labels || {}
 }
 
+function tenantOf(namespace: NamespaceInfo): string {
+  return namespaceTenant(labels(namespace))
+}
+
+function projectOf(namespace: NamespaceInfo): string {
+  return namespaceProject(labels(namespace))
+}
+
 async function loadOverview(scope: ScopeState): Promise<OverviewData> {
   const [clusterResponse, visibleResponse] = await Promise.all([clusterApi.list({ prune: true }), clusterApi.visible({ prune: true })])
   const allClusters = clusterResponse.items || []
@@ -44,17 +53,17 @@ async function loadOverview(scope: ScopeState): Promise<OverviewData> {
     (visibleResponse.items || []).map((item) => (typeof item === 'string' ? item : item.clusterName)).filter(Boolean),
   )
   const clusters = visibleNames.size ? allClusters.filter((cluster) => visibleNames.has(cluster.clusterName)) : allClusters
-  const labelSelector = [`kubecube.io/tenant=${scope.tenant}`, `kubecube.io/project=${scope.project}`]
-    .filter((item) => !item.endsWith('='))
-    .join(',')
+  const labelSelector = namespaceLabelSelector(scope.tenant, scope.project)
   const namespaceResults = await Promise.allSettled(
     clusters.map(async (cluster) => {
       const response = await namespaceApi.list(cluster.clusterName, { labelSelector })
-      return (response.items || []).map((namespace) => ({
-        ...namespace,
-        cluster: cluster.clusterName,
-        clusterLabel: clusterLabel(cluster),
-      }))
+      return (response.items || [])
+        .filter((namespace) => workspaceNamespace(namespace.metadata.labels))
+        .map((namespace) => ({
+          ...namespace,
+          cluster: cluster.clusterName,
+          clusterLabel: clusterLabel(cluster),
+        }))
     }),
   )
   const namespaceErrors: string[] = []
@@ -107,8 +116,8 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
   const columns: TableColumnsType<OverviewNamespace> = [
     { title: '空间', dataIndex: 'name', key: 'name', render: (_value, row) => <strong>{row.metadata.name}</strong> },
     { title: '集群', key: 'cluster', render: (_value, row) => row.clusterLabel },
-    { title: '租户', key: 'tenant', render: (_value, row) => labels(row)['kubecube.io/tenant'] || scope.tenant },
-    { title: '项目', key: 'project', render: (_value, row) => labels(row)['kubecube.io/project'] || scope.project },
+    { title: '租户', key: 'tenant', render: (_value, row) => tenantOf(row) || scope.tenant },
+    { title: '项目', key: 'project', render: (_value, row) => projectOf(row) || scope.project },
     { title: '状态', key: 'status', render: (_value, row) => <StatusBadge status={row.status?.phase} /> },
     {
       title: '操作',
@@ -122,8 +131,8 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
           onClick={() =>
             void ctx.router.navigate(
               `/control/deployments/list?${new URLSearchParams({
-                tenant: labels(row)['kubecube.io/tenant'] || scope.tenant,
-                project: labels(row)['kubecube.io/project'] || scope.project,
+                tenant: tenantOf(row) || scope.tenant,
+                project: projectOf(row) || scope.project,
                 cluster: row.cluster,
                 namespace: row.metadata.name,
               }).toString()}`,

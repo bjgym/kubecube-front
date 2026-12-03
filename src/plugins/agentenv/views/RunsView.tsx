@@ -209,7 +209,7 @@ export function RunsView({
         <Form form={form} layout="vertical" onFinish={(values) => start.mutate(values)}>
           <div className="agentenv-grid agentenv-grid-2">
             <Form.Item name="cli_name" label="Agent CLI">
-              <Select options={[{ value: 'claude' }, { value: 'codex' }, { value: 'gemini' }]} />
+              <Select options={[{ value: 'claude' }, { value: 'codex' }, { value: 'gemini' }, { value: 'opencode' }]} />
             </Form.Item>
             <Form.Item name="model" label="模型（可选）">
               <Input placeholder="例如 gpt-4.1 / claude-sonnet" />

@@ -266,7 +266,18 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
           scroll={{ x: 980 }}
           columns={[
-            { title: '模板名称', dataIndex: 'name', minWidth: 180, fixed: 'left' },
+            {
+              title: '模板名称',
+              dataIndex: 'name',
+              minWidth: 220,
+              fixed: 'left',
+              render: (value: string, row) => (
+                <Space size={4}>
+                  <span>{value}</span>
+                  {row.agent_cli_config?.builtin ? <Tag color="blue">预制</Tag> : null}
+                </Space>
+              ),
+            },
             {
               title: 'Runtime 镜像',
               dataIndex: 'runtime_image',
@@ -348,6 +359,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                   { value: 'docker.io/kubecube/agentenv-runtime-node-python:v0.1.0', label: 'Node 22 + Python 3.12' },
                   { value: 'docker.io/kubecube/agentenv-runtime-java:v0.1.0', label: 'Java 21 + Maven/Gradle' },
                   { value: 'docker.io/kubecube/agentenv-runtime-go:v0.1.0', label: 'Go 1.22' },
+                  { value: 'docker.io/kubecube/agentenv-runtime-ubuntu:v0.1.0', label: 'Ubuntu 24.04 + Agent CLI + Multica' },
                 ]}
               />
             </Form.Item>

@@ -22,10 +22,18 @@ const tabs: Array<{ value: AgentEnvTab; label: string }> = [
   { value: 'runs', label: 'E2E 执行记录' },
 ]
 
-export function AgentEnvConsole({ api, scope }: { api: AgentEnvApi; scope: AgentEnvScope }) {
+export function AgentEnvConsole({
+  api,
+  scope,
+  platformAdmin = false,
+}: {
+  api: AgentEnvApi
+  scope: AgentEnvScope
+  platformAdmin?: boolean
+}) {
   const [activeTab, setActiveTab] = useState<AgentEnvTab>('environments')
   const [selectedEnvId, setSelectedEnvId] = useState('')
-  const context: AgentEnvContextValue = { api, scope }
+  const context: AgentEnvContextValue = { api, scope, platformAdmin }
 
   return (
     <AgentEnvContextStore.Provider value={context}>

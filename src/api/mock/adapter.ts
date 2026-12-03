@@ -1,5 +1,6 @@
 import { AxiosError, type AxiosAdapter, type AxiosResponse } from 'axios'
 import { apiKeys, auditItems, clusters, namespaces, projects, quotas, resources, roleCatalogue, roles, tenants, users } from './fixtures'
+import type { Subnamespace } from '@/api/cluster'
 import type { KubeResource, ListResponse } from '@/types/api'
 
 type MockConfig = Parameters<AxiosAdapter>[0]
@@ -199,15 +200,16 @@ function removeScopeBindings(scopeType: string, scopeName: string) {
   )
 }
 
-function spaceView(resource: KubeResource): KubeResource {
+function spaceView(resource: KubeResource): Subnamespace {
   const labels = record(resource.metadata.labels)
+  const name = resourceName(resource)
   return {
-    ...resource,
-    namespace: resourceName(resource),
+    namespace: name,
     cluster: text(record(resource).cluster),
-    tenant: text(labels['kubecube.io/tenant']),
-    project: text(labels['kubecube.io/project']),
+    tenant: text(labels['kubecube.io/namespace-tenant']),
+    project: text(labels['kubecube.io/namespace-owner']).replace(/^project-/, ''),
     unmanaged: Boolean(record(resource).unmanaged),
+    namespaceBody: resource,
   }
 }
 
@@ -234,7 +236,13 @@ function saveSpace(body: ObjectRecord, onboard: boolean, config: MockConfig): Ku
       ...spaceMetadata,
       name,
       namespace: '',
-      labels: { ...record(existing?.metadata.labels), ...labels },
+      labels: {
+        ...record(existing?.metadata.labels),
+        ...labels,
+        'kubecube.io/namespace-owner': `project-${labels['kubecube.io/project']}`,
+        'kubecube.io/namespace-tenant': labels['kubecube.io/tenant'],
+        'kubecube.io/namespace-level': 'space',
+      },
     },
     status: { ...record(existing?.status), phase: 'Active' },
   })
@@ -608,7 +616,9 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       }
       for (let namespaceIndex = namespaces.length - 1; namespaceIndex >= 0; namespaceIndex--) {
         const labels = record(namespaces[namespaceIndex]?.metadata.labels)
-        if (labels[scope === 'tenants' ? 'kubecube.io/tenant' : 'kubecube.io/project'] === name) namespaces.splice(namespaceIndex, 1)
+        const ownerLabel = scope === 'tenants' ? 'kubecube.io/namespace-tenant' : 'kubecube.io/namespace-owner'
+        const ownerValue = scope === 'tenants' ? name : `project-${name}`
+        if (labels[ownerLabel] === ownerValue) namespaces.splice(namespaceIndex, 1)
       }
       resources.resourcequotas = quotaResources().filter(
         (item) => record(item.metadata.labels)[scope === 'tenants' ? 'kubecube.io/tenant' : 'kubecube.io/project'] !== name,

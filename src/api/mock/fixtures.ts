@@ -57,6 +57,17 @@ const metadata = (name: string, namespace = 'online-shop', hoursAgo = 72) => ({
   resourceVersion: '128639',
 })
 
+const ownershipLabels = (tenant: string, project: string, level: 'tenant' | 'project' | 'space') => ({
+  'kubecube.io/namespace-owner': level === 'tenant' ? `tenant-${tenant}` : `project-${project}`,
+  'kubecube.io/namespace-tenant': tenant,
+  'kubecube.io/namespace-level': level,
+})
+
+const namespaceMetadata = (name: string, tenant: string, project: string, hoursAgo: number) => {
+  const base = metadata(name, '', hoursAgo)
+  return { ...base, labels: { ...base.labels, ...ownershipLabels(tenant, project, 'space') } }
+}
+
 const containers = [
   {
     name: 'app',
@@ -435,34 +446,28 @@ export const namespaces: KubeResource[] = [
     apiVersion: 'v1',
     kind: 'Namespace',
     cluster: 'production-shanghai',
-    metadata: metadata('online-shop', '', 24 * 90),
+    metadata: namespaceMetadata('online-shop', 'digital-retail', 'online-business', 24 * 90),
     status: { phase: 'Active' },
   },
   {
     apiVersion: 'v1',
     kind: 'Namespace',
     cluster: 'production-shanghai',
-    metadata: {
-      ...metadata('member-center', '', 24 * 65),
-      labels: { 'kubecube.io/tenant': 'digital-retail', 'kubecube.io/project': 'customer-growth' },
-    },
+    metadata: namespaceMetadata('member-center', 'digital-retail', 'customer-growth', 24 * 65),
     status: { phase: 'Active' },
   },
   {
     apiVersion: 'v1',
     kind: 'Namespace',
     cluster: 'staging-hangzhou',
-    metadata: { ...metadata('data-platform', '', 24 * 40), labels: { 'kubecube.io/tenant': 'data-ai', 'kubecube.io/project': 'data-ai' } },
+    metadata: namespaceMetadata('data-platform', 'data-ai', 'data-ai', 24 * 40),
     status: { phase: 'Active' },
   },
   {
     apiVersion: 'v1',
     kind: 'Namespace',
     cluster: 'staging-hangzhou',
-    metadata: {
-      ...metadata('shop-staging', '', 24 * 32),
-      labels: { 'kubecube.io/tenant': 'digital-retail', 'kubecube.io/project': 'online-business' },
-    },
+    metadata: namespaceMetadata('shop-staging', 'digital-retail', 'online-business', 24 * 32),
     status: { phase: 'Active' },
   },
   {

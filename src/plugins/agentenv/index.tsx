@@ -4,12 +4,14 @@ import { Bot } from 'lucide-react'
 import { useMemo } from 'react'
 import { AgentEnvConsole } from './AgentEnvConsole'
 import { AgentEnvApi } from './domain/api'
+import { useAuthState } from '@/shell/auth-service'
 import { useScopeState } from '@/shell/scope-service'
 import { NavItem } from '../shared'
 
 export const AGENTENV_PATH = '/control/agentenv'
 
 export function AgentEnvStandalonePage({ ctx }: { ctx: Context }) {
+  const auth = useAuthState()
   const scope = useScopeState()
   const api = useMemo(
     () =>
@@ -24,6 +26,7 @@ export function AgentEnvStandalonePage({ ctx }: { ctx: Context }) {
   return (
     <AgentEnvConsole
       api={api}
+      platformAdmin={Boolean(auth.identities.platformAdmin)}
       scope={{
         cluster: scope.cluster,
         namespace: scope.namespace,

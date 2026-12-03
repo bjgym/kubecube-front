@@ -1,6 +1,7 @@
 node_modules
 .npm-cache
 .playwright-browsers
+.playwright-cli
 artifacts
 coverage
 playwright-report

@@ -55,6 +55,7 @@ export function EnvironmentsView({
       context.scope.namespace,
       context.scope.tenant,
       context.scope.project,
+      context.platformAdmin,
       allNamespaces,
       includeDeleted,
     ],
@@ -63,8 +64,8 @@ export function EnvironmentsView({
         {
           cluster: context.scope.cluster || undefined,
           namespace: allNamespaces ? undefined : context.scope.namespace || undefined,
-          tenant: context.scope.tenant || undefined,
-          project: context.scope.project || undefined,
+          tenant: context.platformAdmin && allNamespaces ? undefined : context.scope.tenant || undefined,
+          project: context.platformAdmin && allNamespaces ? undefined : context.scope.project || undefined,
           includeDeleted,
         },
         { signal },

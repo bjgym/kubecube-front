@@ -10,17 +10,7 @@ import { PageHeader } from '@/shell/components/PageHeader'
 import type { ClusterInfo, KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { record, userFacingError } from '../shared'
-
-interface SpaceRow {
-  key: string
-  cluster: string
-  namespace: string
-  tenant: string
-  project: string
-  status: string
-  unmanaged: boolean
-  creationTimestamp?: string
-}
+import { spaceRow, type SpaceRow } from './space-row'
 
 interface SpaceForm {
   mode: 'create' | 'onboard'
@@ -102,20 +92,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   })
   const tenants = tenantsQuery.data?.items || []
   const projects = projectsQuery.data?.items || []
-  const rows: SpaceRow[] = (spacesQuery.data?.items || []).map((space) => {
-    const raw = record(space)
-    const cluster = String(raw.cluster || '')
-    return {
-      key: `${cluster}/${space.metadata.name}`,
-      cluster,
-      namespace: String(raw.namespace || space.metadata.name),
-      tenant: String(raw.tenant || space.metadata.labels?.['kubecube.io/tenant'] || ''),
-      project: String(raw.project || space.metadata.labels?.['kubecube.io/project'] || ''),
-      status: typeof raw.status === 'string' ? raw.status : String(record(space.status).phase || 'Active'),
-      unmanaged: Boolean(raw.unmanaged),
-      creationTimestamp: space.metadata.creationTimestamp,
-    }
-  })
+  const rows: SpaceRow[] = (spacesQuery.data?.items || []).map(spaceRow)
   const filtered = rows.filter((row) =>
     `${row.cluster} ${row.namespace} ${row.tenant} ${row.project}`.toLowerCase().includes(keyword.trim().toLowerCase()),
   )

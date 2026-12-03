@@ -2,6 +2,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import { clusterApi, namespaceApi } from '@/api/cluster'
 import { userApi } from '@/api/auth'
+import { namespaceLabelSelector, workspaceNamespace } from '@/domain/tenancy'
 import type { ClusterInfo, KubeResource, NamespaceInfo } from '@/types/api'
 
 export interface ScopeSnapshot {
@@ -268,12 +269,13 @@ export class ScopeService extends Service {
       this.update({ namespaces: [], namespace: '' })
       return
     }
-    const selectors = [`kubecube.io/tenant=${this.state.tenant}`, `kubecube.io/project=${this.state.project}`]
-      .filter((item) => !item.endsWith('='))
-      .join(',')
     try {
-      const response = await namespaceApi.list(this.state.cluster, { labelSelector: selectors })
-      const namespaces = (response.items || []).map((item) => ({ ...item, cluster: this.state.cluster }))
+      const response = await namespaceApi.list(this.state.cluster, {
+        labelSelector: namespaceLabelSelector(this.state.tenant, this.state.project),
+      })
+      const namespaces = (response.items || [])
+        .filter((item) => workspaceNamespace(item.metadata.labels))
+        .map((item) => ({ ...item, cluster: this.state.cluster }))
       const selected = choose(namespaces, requested || this.state.namespace, (item) => item.metadata.name)
       this.update({ namespaces, namespace: selected?.metadata.name || '' })
     } catch {

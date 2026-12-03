@@ -11,6 +11,7 @@ export interface AgentEnvScope {
 export interface AgentEnvContext {
   api: AgentEnvApi
   scope: AgentEnvScope
+  platformAdmin?: boolean
 }
 
 export const AgentEnvContextStore = createContext<AgentEnvContext | null>(null)

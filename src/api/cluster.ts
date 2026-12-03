@@ -1,5 +1,15 @@
 import { request } from './http'
-import type { ClusterInfo, KubeResource, ListResponse, NamespaceInfo } from '@/types/api'
+import type { ClusterInfo, ListResponse, NamespaceInfo } from '@/types/api'
+
+export interface Subnamespace {
+  namespace: string
+  cluster: string
+  clusterName?: string
+  project?: string
+  tenant?: string
+  unmanaged?: boolean
+  namespaceBody: NamespaceInfo
+}
 
 export const clusterApi = {
   list: (params?: Record<string, unknown>) => request<ListResponse<ClusterInfo>>({ url: '/api/v1/cube/clusters/info', params }),
@@ -7,7 +17,7 @@ export const clusterApi = {
     request<ListResponse<string | ClusterInfo>>({ url: '/api/v1/cube/clusters/namespaces', params }),
   resources: () => request<unknown>({ url: '/api/v1/cube/clusters/resources' }),
   subnamespaces: (params?: Record<string, unknown>) =>
-    request<ListResponse<KubeResource>>({ url: '/api/v1/cube/clusters/subnamespaces', params }),
+    request<ListResponse<Subnamespace>>({ url: '/api/v1/cube/clusters/subnamespaces', params }),
   add: (data: unknown) => request<ClusterInfo>({ url: '/api/v1/cube/clusters/add', method: 'POST', data }),
   onboardNamespace: (data: unknown) => request<void>({ url: '/api/v1/cube/clusters/nsquota/onboard', method: 'POST', data }),
 }
