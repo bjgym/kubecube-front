@@ -289,31 +289,79 @@ function renderContribution(navProps: NavMenuProps) {
 
 function renderMenuTree(items: readonly UiContribution<NavMenuProps>[], navProps: NavMenuProps): ReactNode[] {
   const ids = new Set(items.map((entry) => entry.id))
-  return items
-    .filter((entry) => !entry.parentId || !ids.has(entry.parentId))
-    .map((entry) => {
-      const children = items.filter((child) => child.parentId === entry.id)
-      const ownerProps: NavMenuProps = {
-        ...navProps,
-        nested: Boolean(entry.parentId),
-        children: children.length ? (
-          <div className="shell-nav-children">
-            {children.map((child) => (
-              <Contribution key={contributionKey(child.owner, child.id)} entry={child} ownerProps={{ ...navProps, nested: true }} />
-            ))}
-          </div>
-        ) : undefined,
-      }
-      return <Contribution key={contributionKey(entry.owner, entry.id)} entry={entry} ownerProps={ownerProps} />
-    })
+  const roots = items.filter((entry) => !entry.parentId || !ids.has(entry.parentId))
+  return renderMenuNodes(roots, items, navProps, 0, new Set())
+}
+
+function renderMenuNodes(
+  nodes: readonly UiContribution<NavMenuProps>[],
+  all: readonly UiContribution<NavMenuProps>[],
+  navProps: NavMenuProps,
+  depth: number,
+  ancestors: ReadonlySet<string>,
+): ReactNode[] {
+  return nodes.map((entry) => {
+    if (ancestors.has(entry.id)) return null
+    const children = all.filter((child) => child.parentId === entry.id)
+    const nextAncestors = new Set(ancestors)
+    nextAncestors.add(entry.id)
+    const nestedAncestors = nextAncestors
+    const ownerProps: NavMenuProps = {
+      ...navProps,
+      nested: depth > 0,
+      depth,
+      containsActive: entry.path
+        ? navPathActive(entry.path, navProps.current)
+        : children.some((child) => subtreeContainsActive(child, all, navProps.current, nestedAncestors)),
+      children: children.length ? (
+        <div className="shell-nav-children">{renderMenuNodes(children, all, navProps, depth + 1, nestedAncestors)}</div>
+      ) : undefined,
+    }
+    return <Contribution key={contributionKey(entry.owner, entry.id)} entry={entry} ownerProps={ownerProps} />
+  })
+}
+
+function subtreeContainsActive(
+  entry: UiContribution<NavMenuProps>,
+  all: readonly UiContribution<NavMenuProps>[],
+  current: string,
+  ancestors: ReadonlySet<string>,
+): boolean {
+  if (ancestors.has(entry.id)) return false
+  if (entry.path && navPathActive(entry.path, current)) return true
+  const nextAncestors = new Set(ancestors)
+  nextAncestors.add(entry.id)
+  return all.filter((child) => child.parentId === entry.id).some((child) => subtreeContainsActive(child, all, current, nextAncestors))
+}
+
+function navPathActive(path: string, current: string): boolean {
+  const base = path.endsWith('/list') ? path.slice(0, -5) : path
+  return current === path || (Boolean(base) && current.startsWith(`${base}/`))
 }
 
 export function filterMenuItems(items: readonly UiContribution<NavMenuProps>[], ctx: Context): UiContribution<NavMenuProps>[] {
-  const accessible = items.filter((entry) => !entry.path || ctx.policy.canAccessPath(entry.path))
-  const groups = new Set(
-    items.filter((entry) => !entry.path && items.some((child) => child.parentId === entry.id)).map((entry) => entry.id),
-  )
-  return accessible.filter((entry) => !groups.has(entry.id) || accessible.some((child) => child.parentId === entry.id))
+  const childrenByParent = new Map<string, UiContribution<NavMenuProps>[]>()
+  for (const entry of items) {
+    if (!entry.parentId) continue
+    const children = childrenByParent.get(entry.parentId) ?? []
+    children.push(entry)
+    childrenByParent.set(entry.parentId, children)
+  }
+  const visible = new Map<string, boolean>()
+  const visiting = new Set<string>()
+  const isVisible = (entry: UiContribution<NavMenuProps>): boolean => {
+    const cached = visible.get(entry.id)
+    if (cached !== undefined) return cached
+    if (visiting.has(entry.id)) return false
+    visiting.add(entry.id)
+    const pathAllowed = !entry.path || ctx.policy.canAccessPath(entry.path)
+    const children = childrenByParent.get(entry.id) ?? []
+    const result = pathAllowed && (!children.length || Boolean(entry.path) || children.some(isVisible))
+    visiting.delete(entry.id)
+    visible.set(entry.id, result)
+    return result
+  }
+  return items.filter(isVisible)
 }
 
 function readSidebarCollapsed(): boolean {

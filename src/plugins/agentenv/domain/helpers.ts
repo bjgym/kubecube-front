@@ -1,4 +1,4 @@
-import type { EnvironmentTemplate, MiddlewarePreset } from './types'
+import type { EnvironmentTemplate, LLMProvider, MiddlewarePreset } from './types'
 
 export function cloneValue<T>(value: T): T {
   if (Array.isArray(value)) return value.map((item) => cloneValue(item)) as T
@@ -61,4 +61,9 @@ export function lines(value: string): string[] {
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+export function llmProviderRouteLabel(provider: LLMProvider): string {
+  const protocols = [provider.protocol, ...(provider.routes ?? []).filter((route) => route.enabled).map((route) => route.client_protocol)]
+  return [...new Set(protocols)].join(' / ')
 }

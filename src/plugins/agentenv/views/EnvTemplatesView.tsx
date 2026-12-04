@@ -3,7 +3,7 @@ import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Spa
 import { Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
-import { cloneEnvironmentTemplate, clonePreset, errorMessage, lines } from '../domain/helpers'
+import { cloneEnvironmentTemplate, clonePreset, errorMessage, lines, llmProviderRouteLabel } from '../domain/helpers'
 import type { EnvironmentSQLScript, EnvironmentTemplate, MiddlewareInstance, MiddlewarePreset } from '../domain/types'
 import { StateBlock } from '../components/StateBlock'
 
@@ -419,10 +419,10 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
             </Form.Item>
             <div className="agentenv-grid agentenv-grid-2">
               <Form.Item name="bootstrap_script" label="Bootstrap 脚本">
-                <Input.TextArea rows={3} />
+                <Input.TextArea rows={6} />
               </Form.Item>
               <Form.Item name="reset_script" label="Reset 脚本">
-                <Input.TextArea rows={3} />
+                <Input.TextArea rows={6} />
               </Form.Item>
             </div>
           </section>
@@ -504,7 +504,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                   allowClear
                   options={(providers.data?.items ?? []).map((item) => ({
                     value: item.id,
-                    label: `${item.name} (${item.protocol})`,
+                    label: `${item.name} (${llmProviderRouteLabel(item)})`,
                   }))}
                 />
               </Form.Item>

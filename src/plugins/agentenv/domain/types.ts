@@ -244,11 +244,34 @@ export interface LLMProvider {
   scope: 'platform' | 'tenant'
   tenant?: string
   protocol: 'openai' | 'anthropic' | 'gemini'
+  wire_api: LLMWireAPI
   base_url: string
+  models: LLMModel[]
+  default_model: string
   allowed_models: string[]
+  routes?: LLMProviderRoute[]
   enabled: boolean
   created_at: string
   updated_at: string
+}
+
+export interface LLMProviderRoute {
+  client_protocol: 'openai' | 'anthropic' | 'gemini'
+  upstream_protocol: 'openai' | 'anthropic' | 'gemini'
+  wire_api: LLMWireAPI
+  base_url: string
+  mode: 'passthrough'
+  enabled: boolean
+}
+
+export type LLMWireAPI = 'openai-chat' | 'openai-responses' | 'anthropic-messages' | 'gemini'
+
+export interface LLMModel {
+  id: string
+  display_name?: string
+  context_window?: number
+  max_output_tokens?: number
+  reasoning_effort?: string
 }
 
 export interface LLMVirtualKey {
@@ -322,6 +345,9 @@ export interface CreateEnvironmentPayload {
   git_branch?: string
   git_commit?: string
   use_own_llm_key?: boolean
+  llm_provider_id?: number
+  llm_model?: string
+  llm_max_tokens?: number
   env_overrides?: Record<string, string>
 }
 
@@ -363,9 +389,13 @@ export interface LLMProviderPayload {
   scope: string
   tenant?: string
   protocol: string
+  wire_api: string
   base_url: string
   api_key?: string
+  models: LLMModel[]
+  default_model: string
   allowed_models: string[]
+  routes?: LLMProviderRoute[]
   enabled: boolean
 }
 

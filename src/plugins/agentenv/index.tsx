@@ -43,7 +43,7 @@ export const agentenvPlugin: Plugin.Object<void> = {
   apply(ctx: Context) {
     ctx.ui.place('nav.menu', {
       id: 'ctrl-agentenv',
-      order: 92,
+      order: 25,
       area: 'control',
       label: '智能体环境',
       path: AGENTENV_PATH,

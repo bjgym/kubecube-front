@@ -3,18 +3,30 @@ import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Spa
 import { Copy, KeyRound, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
-import { csv, errorMessage } from '../domain/helpers'
-import type { EnvironmentInstance, LLMProvider, LLMVirtualKey, MCPSession } from '../domain/types'
+import { errorMessage, llmProviderRouteLabel } from '../domain/helpers'
+import type { EnvironmentInstance, LLMModel, LLMProvider, LLMProviderRoute, LLMVirtualKey, LLMWireAPI, MCPSession } from '../domain/types'
 import { StateBlock } from '../components/StateBlock'
+
+interface ProviderRouteForm {
+  client_protocol: LLMProviderRoute['client_protocol']
+  upstream_protocol: LLMProviderRoute['upstream_protocol']
+  wire_api: LLMWireAPI
+  base_url?: string
+  mode: 'passthrough'
+  enabled: boolean
+}
 
 interface ProviderForm {
   name: string
   scope: 'platform' | 'tenant'
   tenant?: string
   protocol: 'openai' | 'anthropic' | 'gemini'
+  wire_api: LLMWireAPI
   base_url: string
   api_key?: string
-  allowed_models?: string
+  models?: LLMModel[]
+  default_model?: string
+  routes?: ProviderRouteForm[]
   enabled: boolean
 }
 
@@ -60,6 +72,27 @@ const mcpTools = [
   'middleware_reset_seed',
 ]
 
+function defaultWireAPI(protocol: ProviderForm['protocol']): LLMWireAPI {
+  if (protocol === 'anthropic') return 'anthropic-messages'
+  if (protocol === 'gemini') return 'gemini'
+  return 'openai-chat'
+}
+
+const wireAPIOptions = [
+  { value: 'openai-chat', label: 'Chat Completions' },
+  { value: 'openai-responses', label: 'Responses' },
+  { value: 'anthropic-messages', label: 'Anthropic Messages' },
+  { value: 'gemini', label: 'Gemini API' },
+]
+
+function wireAPILabel(value: LLMWireAPI | undefined): string {
+  return wireAPIOptions.find((item) => item.value === value)?.label || value || '未设置'
+}
+
+function defaultAdditionalProtocol(primary: LLMProvider['protocol']): LLMProviderRoute['client_protocol'] {
+  return primary === 'openai' ? 'anthropic' : 'openai'
+}
+
 export function CredentialsView({
   context,
   selectedEnvId,
@@ -80,6 +113,8 @@ export function CredentialsView({
   const [mcpForm] = Form.useForm<MCPForm>()
   const [keyForm] = Form.useForm<KeyForm>()
   const providerScope = Form.useWatch('scope', providerForm)
+  const providerProtocol = Form.useWatch('protocol', providerForm)
+  const providerModels = Form.useWatch('models', providerForm)
 
   const environments = useQuery({
     queryKey: [
@@ -126,17 +161,48 @@ export function CredentialsView({
 
   const saveProvider = useMutation({
     mutationFn: async (values: ProviderForm) => {
+      const models = (values.models ?? [])
+        .map((model) => ({
+          id: model.id?.trim(),
+          display_name: model.display_name?.trim() || model.id?.trim(),
+          context_window: Number(model.context_window || 0),
+          max_output_tokens: Number(model.max_output_tokens || 0),
+          reasoning_effort: model.reasoning_effort?.trim() || undefined,
+        }))
+        .filter((model) => model.id)
+      const allowedModels = models.map((model) => model.id)
+      const defaultModel = values.default_model?.trim() || allowedModels[0] || ''
+      const routes = (values.routes ?? [])
+        .map((route) => ({
+          client_protocol: route.client_protocol,
+          upstream_protocol: route.upstream_protocol || route.client_protocol,
+          wire_api: route.wire_api || defaultWireAPI(route.client_protocol),
+          base_url: route.base_url?.trim() || values.base_url.trim(),
+          mode: 'passthrough' as const,
+          enabled: route.enabled !== false,
+        }))
+        .filter((route) => route.client_protocol)
+      const routeProtocols = new Set([values.protocol])
+      for (const route of routes) {
+        if (routeProtocols.has(route.client_protocol)) throw new Error('客户端协议路由不能重复，也不能与默认协议相同')
+        routeProtocols.add(route.client_protocol)
+      }
       const payload = {
         name: values.name.trim(),
         scope: values.scope,
         tenant: values.scope === 'tenant' ? values.tenant?.trim() || context.scope.tenant : undefined,
         protocol: values.protocol,
+        wire_api: values.wire_api,
         base_url: values.base_url.trim(),
         api_key: values.api_key?.trim() || undefined,
-        allowed_models: csv(values.allowed_models ?? ''),
+        models,
+        default_model: defaultModel,
+        allowed_models: allowedModels,
+        routes,
         enabled: values.enabled,
       }
       if (!editingProvider && !payload.api_key) throw new Error('新增 Provider 时 API Key 不能为空')
+      if (!models.length) throw new Error('至少配置一个模型')
       return editingProvider
         ? context.api.updateLLMProvider(editingProvider.id, payload)
         : context.api.createLLMProvider({ ...payload, api_key: payload.api_key! })
@@ -232,9 +298,23 @@ export function CredentialsView({
       scope: provider?.scope ?? 'platform',
       tenant: provider?.tenant ?? context.scope.tenant,
       protocol: provider?.protocol ?? 'openai',
+      wire_api: provider?.wire_api ?? defaultWireAPI(provider?.protocol ?? 'openai'),
       base_url: provider?.base_url ?? 'https://api.openai.com',
       api_key: '',
-      allowed_models: provider?.allowed_models.join(', ') ?? '',
+      models: provider?.models?.length
+        ? provider.models
+        : (provider?.allowed_models.map((id) => ({ id, display_name: id })) ?? [{ id: '', display_name: '' }]),
+      default_model: provider?.default_model || provider?.allowed_models[0],
+      routes: (provider?.routes ?? [])
+        .filter((route) => route.client_protocol !== provider?.protocol)
+        .map((route) => ({
+          client_protocol: route.client_protocol,
+          upstream_protocol: route.upstream_protocol,
+          wire_api: route.wire_api,
+          base_url: route.base_url,
+          mode: route.mode,
+          enabled: route.enabled,
+        })),
       enabled: provider?.enabled ?? true,
     })
     setProviderOpen(true)
@@ -324,7 +404,18 @@ export function CredentialsView({
             scroll={{ x: 940 }}
             columns={[
               { title: '名称', dataIndex: 'name', width: 150 },
-              { title: '协议', dataIndex: 'protocol', width: 110 },
+              {
+                title: '客户端协议',
+                key: 'client_protocols',
+                width: 170,
+                render: (_value, row) => <span className="agentenv-mono">{llmProviderRouteLabel(row)}</span>,
+              },
+              {
+                title: '默认上游格式',
+                dataIndex: 'wire_api',
+                width: 160,
+                render: (value: LLMWireAPI) => wireAPILabel(value),
+              },
               { title: '作用域', dataIndex: 'scope', width: 100 },
               {
                 title: 'Base URL',
@@ -333,10 +424,15 @@ export function CredentialsView({
                 render: (value: string) => <span className="agentenv-mono">{value}</span>,
               },
               {
-                title: '模型白名单',
-                dataIndex: 'allowed_models',
+                title: '默认模型',
+                key: 'default_model',
                 minWidth: 180,
-                render: (models: string[]) => models.join(', ') || '不限制',
+                render: (_value, row) => (
+                  <div>
+                    <div className="agentenv-mono">{row.default_model || row.allowed_models[0] || '未设置'}</div>
+                    <Typography.Text type="secondary">共 {row.models?.length || row.allowed_models.length} 个模型</Typography.Text>
+                  </div>
+                ),
               },
               {
                 title: '状态',
@@ -485,7 +581,8 @@ export function CredentialsView({
       <Modal
         open={providerOpen}
         title={editingProvider ? `编辑 Provider：${editingProvider.name}` : '新增上游 LLM Provider'}
-        width="min(620px, 96vw)"
+        width="min(1040px, 96vw)"
+        styles={{ body: { maxHeight: 'calc(100vh - 180px)', overflowY: 'auto' } }}
         destroyOnHidden
         okText="保存"
         cancelText="取消"
@@ -502,8 +599,11 @@ export function CredentialsView({
             <Form.Item name="name" label="名称" rules={[{ required: true, message: '请输入名称' }]}>
               <Input />
             </Form.Item>
-            <Form.Item name="protocol" label="协议">
-              <Select options={[{ value: 'openai' }, { value: 'anthropic' }, { value: 'gemini' }]} />
+            <Form.Item name="protocol" label="默认上游协议">
+              <Select
+                options={[{ value: 'openai' }, { value: 'anthropic' }, { value: 'gemini' }]}
+                onChange={(value: ProviderForm['protocol']) => providerForm.setFieldValue('wire_api', defaultWireAPI(value))}
+              />
             </Form.Item>
             <Form.Item name="scope" label="作用域">
               <Select options={[{ value: 'platform' }, { value: 'tenant' }]} />
@@ -514,7 +614,7 @@ export function CredentialsView({
               </Form.Item>
             ) : null}
           </div>
-          <Form.Item name="base_url" label="上游 Base URL" rules={[{ required: true, message: '请输入 Base URL' }]}>
+          <Form.Item name="base_url" label="默认上游 Base URL" rules={[{ required: true, message: '请输入 Base URL' }]}>
             <Input placeholder="https://api.openai.com" />
           </Form.Item>
           <Form.Item
@@ -525,8 +625,157 @@ export function CredentialsView({
           >
             <Input.Password autoComplete="new-password" />
           </Form.Item>
-          <Form.Item name="allowed_models" label="允许模型">
-            <Input placeholder="逗号分隔，留空表示不限制" />
+          <Form.Item name="wire_api" label="默认上游格式" rules={[{ required: true, message: '请选择上游格式' }]}>
+            <Select
+              options={wireAPIOptions.filter((item) => {
+                if (providerProtocol === 'anthropic') return item.value === 'anthropic-messages'
+                if (providerProtocol === 'gemini') return item.value === 'gemini'
+                return item.value.startsWith('openai-')
+              })}
+            />
+          </Form.Item>
+          <Form.Item label="兼容客户端路由">
+            <Form.List name="routes">
+              {(fields, { add, remove }) => (
+                <div className="agentenv-route-editor">
+                  {fields.length ? (
+                    <div className="agentenv-route-grid agentenv-route-grid-header">
+                      <span>客户端协议</span>
+                      <span>上游协议</span>
+                      <span>客户端格式</span>
+                      <span>Base URL</span>
+                      <span>状态</span>
+                      <span />
+                    </div>
+                  ) : null}
+                  {fields.map((field) => (
+                    <div className="agentenv-route-grid" key={field.key}>
+                      <Form.Item name={[field.name, 'client_protocol']} rules={[{ required: true, message: '请选择客户端协议' }]}>
+                        <Select
+                          options={[
+                            { value: 'openai', label: 'OpenAI' },
+                            { value: 'anthropic', label: 'Anthropic' },
+                            { value: 'gemini', label: 'Gemini' },
+                          ]}
+                          onChange={(value: LLMProviderRoute['client_protocol']) => {
+                            providerForm.setFieldValue(['routes', field.name, 'upstream_protocol'], value)
+                            providerForm.setFieldValue(['routes', field.name, 'wire_api'], defaultWireAPI(value))
+                          }}
+                        />
+                      </Form.Item>
+                      <Form.Item name={[field.name, 'upstream_protocol']} rules={[{ required: true, message: '请选择上游协议' }]}>
+                        <Select
+                          options={[
+                            { value: 'openai', label: 'OpenAI' },
+                            { value: 'anthropic', label: 'Anthropic' },
+                            { value: 'gemini', label: 'Gemini' },
+                          ]}
+                        />
+                      </Form.Item>
+                      <Form.Item name={[field.name, 'wire_api']} rules={[{ required: true, message: '请选择客户端格式' }]}>
+                        <Select options={wireAPIOptions} />
+                      </Form.Item>
+                      <Form.Item name={[field.name, 'base_url']}>
+                        <Input className="agentenv-mono" placeholder="默认 Base URL" />
+                      </Form.Item>
+                      <Form.Item name={[field.name, 'enabled']}>
+                        <Select
+                          options={[
+                            { value: true, label: '启用' },
+                            { value: false, label: '停用' },
+                          ]}
+                        />
+                      </Form.Item>
+                      <Button aria-label="删除兼容路由" type="text" danger icon={<Trash2 size={14} />} onClick={() => remove(field.name)} />
+                    </div>
+                  ))}
+                  <Button
+                    type="dashed"
+                    icon={<Plus size={14} />}
+                    onClick={() => {
+                      const primary = providerForm.getFieldValue('protocol') as LLMProvider['protocol']
+                      const client = defaultAdditionalProtocol(primary)
+                      add({
+                        client_protocol: client,
+                        upstream_protocol: primary,
+                        wire_api: defaultWireAPI(client),
+                        base_url: providerForm.getFieldValue('base_url') || '',
+                        mode: 'passthrough',
+                        enabled: true,
+                      })
+                    }}
+                  >
+                    添加兼容路由
+                  </Button>
+                </div>
+              )}
+            </Form.List>
+          </Form.Item>
+          <Form.Item label="模型目录" required>
+            <Form.List name="models">
+              {(fields, { add, remove }) => (
+                <div className="agentenv-model-editor">
+                  <div className="agentenv-model-grid agentenv-model-grid-header">
+                    <span>菜单显示名</span>
+                    <span>实际请求模型</span>
+                    <span>上下文窗口</span>
+                    <span>最大输出</span>
+                    <span>思考等级</span>
+                    <span />
+                  </div>
+                  {fields.map((field) => (
+                    <div className="agentenv-model-grid" key={field.key}>
+                      <Form.Item name={[field.name, 'display_name']} rules={[{ required: true, message: '请输入菜单显示名' }]}>
+                        <Input placeholder="例如 GLM-5.4" />
+                      </Form.Item>
+                      <Form.Item name={[field.name, 'id']} rules={[{ required: true, message: '请输入实际模型 ID' }]}>
+                        <Input className="agentenv-mono" placeholder="GLM-5.4" />
+                      </Form.Item>
+                      <Form.Item name={[field.name, 'context_window']}>
+                        <InputNumber min={0} step={1024} className="w-full" placeholder="128000" />
+                      </Form.Item>
+                      <Form.Item name={[field.name, 'max_output_tokens']}>
+                        <InputNumber min={0} step={1024} className="w-full" placeholder="可选" />
+                      </Form.Item>
+                      <Form.Item name={[field.name, 'reasoning_effort']}>
+                        <Select
+                          allowClear
+                          options={[
+                            { value: 'low', label: 'low' },
+                            { value: 'medium', label: 'medium' },
+                            { value: 'high', label: 'high' },
+                            { value: 'xhigh', label: 'xhigh' },
+                          ]}
+                        />
+                      </Form.Item>
+                      <Button
+                        aria-label="删除模型"
+                        type="text"
+                        danger
+                        icon={<Trash2 size={14} />}
+                        disabled={fields.length === 1}
+                        onClick={() => remove(field.name)}
+                      />
+                    </div>
+                  ))}
+                  <Button type="dashed" icon={<Plus size={14} />} onClick={() => add({ id: '', display_name: '' })}>
+                    添加模型
+                  </Button>
+                </div>
+              )}
+            </Form.List>
+          </Form.Item>
+          <Form.Item name="default_model" label="默认模型" rules={[{ required: true, message: '请选择默认模型' }]}>
+            <Select
+              showSearch
+              optionFilterProp="label"
+              options={(providerModels ?? [])
+                .filter((model) => model.id?.trim())
+                .map((model) => ({
+                  value: model.id,
+                  label: model.display_name?.trim() || model.id,
+                }))}
+            />
           </Form.Item>
           <Form.Item name="enabled" label="启用">
             <Select
@@ -584,7 +833,7 @@ export function CredentialsView({
             <Select
               options={(providers.data?.items ?? []).map((item) => ({
                 value: item.id,
-                label: `${item.name} (${item.protocol})`,
+                label: `${item.name} (${llmProviderRouteLabel(item)})`,
               }))}
             />
           </Form.Item>

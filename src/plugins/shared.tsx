@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { Alert, Modal, Space, Tag } from 'antd'
-import { Boxes, FileCode2, Settings2, TerminalSquare } from 'lucide-react'
-import { useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
+import { Boxes, ChevronDown, FileCode2, Settings2, TerminalSquare } from 'lucide-react'
+import { useId, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
 import type { ResourceContext, ResourceDefinition } from '@/api/resource'
 import type { ResourceConfig } from '@/config/resources'
 import { MonacoYamlEditor } from '@/shell/components/MonacoYamlEditor'
@@ -73,13 +73,41 @@ export function NavGroup({
   label: string
   icon?: ComponentType<{ size?: number }>
 }) {
+  const [open, setOpen] = useState(true)
+  const contentId = useId()
+  const hasChildren = Boolean(navProps.children)
+  const depth = navProps.depth ?? 0
+  const paddingLeft = depth === 0 ? 10 : 18 + depth * 14
+  const labelClass = `shell-nav-group-label${navProps.containsActive ? ' active' : ''}`
+
   return (
-    <div className="shell-nav-group" data-current={navProps.current}>
-      <span className="shell-nav-group-label">
-        <Icon size={14} />
-        <span>{label}</span>
-      </span>
-      {navProps.children}
+    <div className="shell-nav-group" data-current={navProps.current} data-depth={depth}>
+      {hasChildren ? (
+        <button
+          className={labelClass}
+          type="button"
+          aria-expanded={open}
+          aria-controls={contentId}
+          style={{ paddingLeft: `${paddingLeft}px` }}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <Icon size={14} />
+          <span>{label}</span>
+          <ChevronDown className={open ? 'open' : ''} size={14} />
+        </button>
+      ) : (
+        <span className={labelClass} style={{ paddingLeft: `${paddingLeft}px` }}>
+          <Icon size={14} />
+          <span>{label}</span>
+        </span>
+      )}
+      {hasChildren ? (
+        open ? (
+          <div id={contentId} className="shell-nav-group-children">
+            {navProps.children}
+          </div>
+        ) : null
+      ) : null}
     </div>
   )
 }
@@ -97,10 +125,12 @@ export function NavItem({
 }) {
   const base = path.endsWith('/list') ? path.slice(0, -5) : path
   const active = navProps.current === path || (Boolean(base) && navProps.current.startsWith(`${base}/`))
+  const depth = navProps.depth ?? (navProps.nested ? 1 : 0)
   return (
     <button
-      className={`shell-nav-item${active ? ' active' : ''}${navProps.nested ? ' nested' : ''}`}
+      className={`shell-nav-item${active ? ' active' : ''}${depth ? ' nested' : ''}`}
       type="button"
+      style={depth ? { paddingLeft: `${18 + depth * 14}px` } : undefined}
       onClick={() => navProps.activate(path)}
     >
       <Icon size={14} />
@@ -123,8 +153,15 @@ export function NavActionItem({
   icon?: ComponentType<{ size?: number }>
 }) {
   const available = ctx.actions.has(action)
+  const depth = _navProps.depth ?? (_navProps.nested ? 1 : 0)
   return (
-    <button className="shell-nav-item" type="button" disabled={!available} onClick={() => void ctx.actions.invoke(action)}>
+    <button
+      className={`shell-nav-item${depth ? ' nested' : ''}`}
+      type="button"
+      style={depth ? { paddingLeft: `${18 + depth * 14}px` } : undefined}
+      disabled={!available}
+      onClick={() => void ctx.actions.invoke(action)}
+    >
       <Icon size={14} />
       <span>{label}</span>
       {!available ? <Tag className="ml-auto">未启用</Tag> : null}

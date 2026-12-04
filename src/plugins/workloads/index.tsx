@@ -30,9 +30,16 @@ export const workloadsPlugin: Plugin.Object<void> = {
   inject: ['ui', 'scope', 'auth', 'router', 'actions', 'theme'],
   apply(ctx: Context) {
     ctx.ui.place('nav.menu', {
+      id: 'ctrl-cloud-env',
+      order: 20,
+      area: 'control',
+      component: (navProps) => <NavGroup navProps={navProps} label="云环境" icon={Cloud} />,
+    })
+    ctx.ui.place('nav.menu', {
       id: 'ctrl-workloads',
       order: 20,
       area: 'control',
+      parentId: 'ctrl-cloud-env',
       component: (navProps) => <NavGroup navProps={navProps} label="工作负载" icon={Workflow} />,
     })
     for (const [key, label] of WORKLOADS) {
@@ -50,6 +57,7 @@ export const workloadsPlugin: Plugin.Object<void> = {
       id: 'ctrl-network',
       order: 30,
       area: 'control',
+      parentId: 'ctrl-cloud-env',
       component: (navProps) => <NavGroup navProps={navProps} label="服务与发现" icon={Network} />,
     })
     for (const [key, label] of NETWORK_RESOURCES) {
@@ -67,6 +75,7 @@ export const workloadsPlugin: Plugin.Object<void> = {
       id: 'ctrl-pvc',
       order: 40,
       area: 'control',
+      parentId: 'ctrl-cloud-env',
       label: '存储声明',
       path: '/control/persistentvolumeclaims/list',
       component: (navProps) => (
@@ -77,6 +86,7 @@ export const workloadsPlugin: Plugin.Object<void> = {
       id: 'ctrl-config',
       order: 50,
       area: 'control',
+      parentId: 'ctrl-cloud-env',
       component: (navProps) => <NavGroup navProps={navProps} label="配置中心" icon={KeyRound} />,
     })
     for (const [key, label] of CONFIG_RESOURCES) {

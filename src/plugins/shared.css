@@ -7,17 +7,58 @@
 
 .shell-nav-group-label {
   display: flex;
+  width: 100%;
   align-items: center;
   gap: 7px;
   padding: 5px 10px 6px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
   color: var(--color-text-weak);
+  cursor: pointer;
   font-size: 11px;
   font-weight: 600;
+  text-align: left;
 }
 
 .shell-nav-group-label svg {
   width: 13px;
   height: 13px;
+  flex: none;
+}
+
+.shell-nav-group-label svg:last-child {
+  width: 14px;
+  height: 14px;
+  margin-left: auto;
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.shell-nav-group-label svg:last-child.open {
+  transform: rotate(180deg);
+}
+
+.shell-nav-group-label:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.shell-nav-group-label.active {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-deep);
+}
+
+.shell-nav-group[data-depth='0'] > .shell-nav-group-label {
+  padding-top: 8px;
+  padding-bottom: 8px;
+  color: var(--color-text);
+  font-size: 12px;
+}
+
+.shell-nav-group-children {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .console-panel {

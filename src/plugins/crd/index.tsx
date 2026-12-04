@@ -606,6 +606,7 @@ export const crdPlugin: Plugin.Object<void> = {
       id: 'ctrl-crd',
       order: 65,
       area: 'control',
+      parentId: 'ctrl-cloud-env',
       path: '/control/crd/Cluster',
       label: '自定义资源',
       component: (navProps) => <NavItem navProps={navProps} path="/control/crd/Cluster" label="自定义资源" icon={FileCode2} />,

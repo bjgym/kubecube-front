@@ -25,6 +25,8 @@ export interface NavMenuProps {
   current: string
   children?: ReactNode
   nested?: boolean
+  depth?: number
+  containsActive?: boolean
 }
 
 export interface PageProps {

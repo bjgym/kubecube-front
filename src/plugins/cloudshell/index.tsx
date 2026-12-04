@@ -241,6 +241,7 @@ export const cloudShellPlugin: Plugin.Object<void> = {
       id: 'ctrl-shell-action',
       order: 70,
       area: 'control',
+      parentId: 'ctrl-cloud-env',
       component: (navProps) => <NavActionItem navProps={navProps} ctx={ctx} action="shell" label="Cloud Shell" icon={TerminalSquare} />,
     })
     ctx.ui.place('floating', {

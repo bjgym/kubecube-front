@@ -102,3 +102,59 @@
 .agentenv-inline-error {
   margin: 8px 0;
 }
+
+.agentenv-model-editor {
+  display: grid;
+  gap: 8px;
+  overflow-x: auto;
+}
+
+.agentenv-model-grid {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(150px, 1fr) 120px 110px 120px 32px;
+  gap: 8px;
+  min-width: 780px;
+  align-items: start;
+}
+
+.agentenv-model-grid-header {
+  color: var(--color-text-tertiary);
+  font-size: 12px;
+}
+
+.agentenv-model-grid .ant-form-item {
+  margin-bottom: 0;
+}
+
+.agentenv-route-editor {
+  display: grid;
+  gap: 8px;
+  overflow-x: auto;
+}
+
+.agentenv-route-grid {
+  display: grid;
+  grid-template-columns: 120px 120px 170px minmax(220px, 1fr) 90px 32px;
+  gap: 8px;
+  min-width: 820px;
+  align-items: start;
+}
+
+.agentenv-route-grid-header {
+  color: var(--color-text-tertiary);
+  font-size: 12px;
+}
+
+.agentenv-route-grid .ant-form-item {
+  margin-bottom: 0;
+}
+
+@media (max-width: 900px) {
+  .agentenv-model-grid {
+    min-width: 760px;
+  }
+
+  .agentenv-route-grid {
+    min-width: 800px;
+  }
+}

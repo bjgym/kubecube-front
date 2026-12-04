@@ -3,7 +3,7 @@ import { Alert, Button, Checkbox, Form, Input, InputNumber, Modal, Popconfirm, S
 import { Eye, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
-import { errorMessage } from '../domain/helpers'
+import { errorMessage, llmProviderRouteLabel } from '../domain/helpers'
 import type { EnvironmentInstance, ResetEnvironmentPayload } from '../domain/types'
 import { EnvironmentInspector } from '../components/EnvironmentInspector'
 import { StateBlock } from '../components/StateBlock'
@@ -19,7 +19,8 @@ interface CreateEnvironmentForm {
   use_own_llm_key?: boolean
   env_overrides?: string
   llm_provider_id?: number
-  max_tokens?: number
+  llm_model?: string
+  llm_max_tokens?: number
 }
 
 export function EnvironmentsView({
@@ -46,6 +47,7 @@ export function EnvironmentsView({
   const [createForm] = Form.useForm<CreateEnvironmentForm>()
   const [resetForm] = Form.useForm<ResetEnvironmentPayload>()
   const selectedTemplateId = Form.useWatch('template_id', createForm)
+  const selectedProviderId = Form.useWatch('llm_provider_id', createForm)
 
   const environments = useQuery({
     queryKey: [
@@ -84,6 +86,7 @@ export function EnvironmentsView({
   })
 
   const selectedTemplate = templates.data?.items.find((item) => item.id === selectedTemplateId)
+  const selectedProvider = providers.data?.items.find((item) => item.id === selectedProviderId)
   useEffect(() => {
     const items = environments.data?.items
     if (!items) return
@@ -109,7 +112,7 @@ export function EnvironmentsView({
             return [line.slice(0, index).trim(), line.slice(index + 1).trim()]
           }),
       )
-      const created = await context.api.createEnvironment({
+      return context.api.createEnvironment({
         name: values.name.trim(),
         template_id: values.template_id,
         cluster: context.scope.cluster,
@@ -121,15 +124,11 @@ export function EnvironmentsView({
         git_branch: values.git_branch?.trim() || undefined,
         git_commit: values.git_commit?.trim() || undefined,
         use_own_llm_key: values.use_own_llm_key,
+        llm_provider_id: values.llm_provider_id,
+        llm_model: values.llm_model?.trim() || undefined,
+        llm_max_tokens: values.llm_max_tokens,
         env_overrides: overrides,
       })
-      if (values.llm_provider_id) {
-        await context.api.createEnvLLMKey(created.id, {
-          provider_id: values.llm_provider_id,
-          max_tokens: values.max_tokens,
-        })
-      }
-      return created
     },
     onSuccess: async (created) => {
       setCreateOpen(false)
@@ -347,17 +346,29 @@ export function EnvironmentsView({
               <Select
                 allowClear
                 loading={providers.isLoading}
-                placeholder="创建后签发环境虚拟 Key"
+                placeholder="启动前签发环境虚拟 Key 并配置 CLI"
                 options={(providers.data?.items ?? []).map((item) => ({
                   value: item.id,
-                  label: `${item.name} (${item.protocol})`,
+                  label: `${item.name} (${llmProviderRouteLabel(item)})`,
+                }))}
+                onChange={() => createForm.setFieldValue('llm_model', undefined)}
+              />
+            </Form.Item>
+            <Form.Item name="llm_model" label="运行模型">
+              <Select
+                allowClear
+                disabled={!selectedProvider}
+                placeholder={selectedProvider?.default_model || '使用 Provider 默认模型'}
+                options={(selectedProvider?.models ?? []).map((model) => ({
+                  value: model.id,
+                  label: `${model.display_name || model.id}${model.context_window ? ` · ${model.context_window} tokens` : ''}`,
                 }))}
               />
             </Form.Item>
             <Form.Item noStyle shouldUpdate={(prev, next) => prev.llm_provider_id !== next.llm_provider_id}>
               {({ getFieldValue }) =>
                 getFieldValue('llm_provider_id') ? (
-                  <Form.Item name="max_tokens" label="虚拟 Key Token 配额">
+                  <Form.Item name="llm_max_tokens" label="虚拟 Key Token 配额">
                     <InputNumber min={0} step={100000} className="w-full" />
                   </Form.Item>
                 ) : null

@@ -250,6 +250,39 @@ test('agentenv standalone exposes all six tabs', async ({ page }) => {
   }
 })
 
+test('cloud environment groups core menus and collapses independently', async ({ page }) => {
+  await installExtensionRoutes(page)
+  await login(page, `/control/deployments/list?${scope}`)
+  const sidebar = page.locator('.shell-sidebar')
+  const cloud = sidebar.getByRole('button', { name: '云环境', exact: true })
+  const childLabels = ['工作负载', '服务与发现', '存储声明', '配置中心', 'YAML 编排', '自定义资源', 'Cloud Shell']
+
+  await expect(cloud).toBeVisible()
+  await expect(sidebar.getByRole('button', { name: '智能体环境', exact: true })).toBeVisible()
+  for (const label of childLabels) await expect(sidebar.getByText(label, { exact: true })).toBeVisible()
+  const cloudPadding = await cloud.evaluate((element) => getComputedStyle(element).paddingLeft)
+  const agentenvPadding = await sidebar
+    .getByRole('button', { name: '智能体环境', exact: true })
+    .evaluate((element) => getComputedStyle(element).paddingLeft)
+  const workloadPadding = await sidebar
+    .getByRole('button', { name: '工作负载', exact: true })
+    .evaluate((element) => getComputedStyle(element).paddingLeft)
+  const pvcPadding = await sidebar
+    .getByRole('button', { name: '存储声明', exact: true })
+    .evaluate((element) => getComputedStyle(element).paddingLeft)
+  expect(cloudPadding).toBe(agentenvPadding)
+  expect(workloadPadding).toBe(pvcPadding)
+
+  await cloud.click()
+  for (const label of childLabels) await expect(sidebar.getByText(label, { exact: true })).toHaveCount(0)
+  await sidebar.getByRole('button', { name: '智能体环境', exact: true }).click()
+  await expect(cloud).toHaveAttribute('aria-expanded', 'false')
+  for (const label of childLabels) await expect(sidebar.getByText(label, { exact: true })).toHaveCount(0)
+
+  await cloud.click()
+  for (const label of childLabels) await expect(sidebar.getByText(label, { exact: true })).toBeVisible()
+})
+
 test('plugin console deactivates and restores a non-core plugin and runs a runtime ESM plugin', async ({ page }) => {
   await login(page, `/control/deployments/list?${scope}`)
   await page.getByRole('button', { name: '打开插件控制台', exact: true }).click()

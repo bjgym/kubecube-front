@@ -133,6 +133,7 @@ export const yamlPlugin: Plugin.Object<void> = {
       id: 'ctrl-yaml-action',
       order: 60,
       area: 'control',
+      parentId: 'ctrl-cloud-env',
       component: (navProps) => <NavActionItem navProps={navProps} ctx={ctx} action="yaml" label="YAML 编排" icon={FileCode2} />,
     })
     ctx.ui.place('floating', {
