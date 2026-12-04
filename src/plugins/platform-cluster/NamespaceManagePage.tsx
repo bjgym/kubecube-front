@@ -70,6 +70,7 @@ function quotaResource(cluster: string, namespace: string, tenant: string, proje
 export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   const queryClient = useQueryClient()
   const [keyword, setKeyword] = useState('')
+  const [selectedCluster, setSelectedCluster] = useState('')
   const [open, setOpen] = useState(false)
   const [form] = Form.useForm<SpaceForm>()
   const [formMode, setFormMode] = useState<'create' | 'onboard'>('create')
@@ -87,12 +88,15 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
     enabled: Boolean(control),
   })
   const spacesQuery = useQuery({
-    queryKey: ['managed-spaces'],
-    queryFn: () => clusterApi.subnamespaces({ pageNum: 1, pageSize: 10000 }),
+    queryKey: ['managed-spaces', selectedCluster],
+    queryFn: () => clusterApi.subnamespaces({ cluster: selectedCluster, pageNum: 1, pageSize: 10000 }),
+    enabled: Boolean(selectedCluster),
   })
   const tenants = tenantsQuery.data?.items || []
   const projects = projectsQuery.data?.items || []
-  const rows: SpaceRow[] = (spacesQuery.data?.items || []).map(spaceRow)
+  const rows: SpaceRow[] = (spacesQuery.data?.items || [])
+    .map(spaceRow)
+    .filter((row) => Boolean(selectedCluster) && row.cluster === selectedCluster)
   const filtered = rows.filter((row) =>
     `${row.cluster} ${row.namespace} ${row.tenant} ${row.project}`.toLowerCase().includes(keyword.trim().toLowerCase()),
   )
@@ -126,7 +130,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
     form.resetFields()
     form.setFieldsValue({
       mode,
-      cluster: row?.cluster || clusters[0]?.clusterName,
+      cluster: row?.cluster || selectedCluster || clusters[0]?.clusterName,
       namespace: row?.namespace,
       tenant: row?.tenant || tenants[0]?.metadata.name,
       project: row?.project || projects[0]?.metadata.name,
@@ -180,7 +184,12 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
         description="创建空间与 ResourceQuota，或将已有 Kubernetes Namespace 纳入项目治理。"
         actions={
           <>
-            <Button icon={<RefreshCw size={14} />} loading={spacesQuery.isFetching} onClick={() => void spacesQuery.refetch()}>
+            <Button
+              disabled={!selectedCluster}
+              icon={<RefreshCw size={14} />}
+              loading={spacesQuery.isFetching}
+              onClick={() => void spacesQuery.refetch()}
+            >
               刷新
             </Button>
             <Button icon={<Upload size={14} />} onClick={() => openCreate('onboard')}>
@@ -197,6 +206,17 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
       ) : null}
       <section className="console-panel">
         <div className="console-toolbar">
+          <Select
+            allowClear
+            className="w-56"
+            loading={clustersQuery.isLoading}
+            options={clusters.map((cluster) => ({ value: cluster.clusterName, label: clusterTitle(cluster) }))}
+            placeholder="选择集群"
+            showSearch
+            optionFilterProp="label"
+            value={selectedCluster || undefined}
+            onChange={(value) => setSelectedCluster(value || '')}
+          />
           <Input
             allowClear
             className="console-search"
@@ -212,6 +232,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
           loading={spacesQuery.isLoading}
           columns={columns}
           dataSource={filtered}
+          locale={{ emptyText: selectedCluster ? '暂无空间' : '请选择集群' }}
           scroll={{ x: 1050 }}
           pagination={{ pageSize: 10, hideOnSinglePage: true }}
         />

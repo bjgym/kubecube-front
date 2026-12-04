@@ -7,6 +7,7 @@ describe('spaceRow', () => {
     const space: Subnamespace = {
       namespace: 'space-e2e',
       cluster: 'pivot-cluster',
+      clusterName: '管控集群',
       tenant: 'tenant-e2e',
       project: 'proj-e2e',
       namespaceBody: {
