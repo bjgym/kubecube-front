@@ -1,7 +1,7 @@
 import type { ManagerRole, RoleIdentities } from '@/types/api'
 import { hasAnyRole, managerRoles } from './access'
 
-export type FeatureKey = 'monitoring' | 'logseer' | 'audit' | 'netmgmt' | 'agentenv'
+export type FeatureKey = 'monitoring' | 'logseer' | 'audit' | 'netmgmt' | 'agentenv' | 'mcp'
 
 export interface PagePolicy {
   roles?: ManagerRole[]
@@ -16,6 +16,7 @@ export interface FeatureAccess {
   audit: boolean
   netmgmt: boolean
   agentenv: boolean
+  mcp: boolean
 }
 
 /**
@@ -65,6 +66,11 @@ export const baselinePolicies: Array<PolicyEntry> = [
   // entry and the backend still filters with SSAR.
   { prefix: '/control/netmgmt', policy: { feature: 'netmgmt', requiresManager: true } },
   { prefix: '/control/agentenv', policy: { feature: 'agentenv' } },
+  // The MCP application centre. Manager-only for now: a reviewer may need the
+  // permissions and requests pages without being a platform/tenant/project
+  // administrator, but RoleIdentities cannot express that identity yet, so the
+  // guard stays the manager check until the backend exposes it.
+  { prefix: '/control/agent', policy: { feature: 'mcp', requiresManager: true } },
 ]
 
 export function policyForPath(path: string): PagePolicy {

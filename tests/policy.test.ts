@@ -6,7 +6,7 @@ const platform: RoleIdentities = { platformAdmin: true, tenantAdmin: false, proj
 const tenant: RoleIdentities = { platformAdmin: false, tenantAdmin: true, projectAdmin: false }
 const project: RoleIdentities = { platformAdmin: false, tenantAdmin: false, projectAdmin: true }
 const normal: RoleIdentities = {}
-const features = { monitoring: true, logseer: true, audit: true, netmgmt: true, agentenv: true }
+const features = { monitoring: true, logseer: true, audit: true, netmgmt: true, agentenv: true, mcp: true }
 
 describe('page policy', () => {
   it('keeps platform-only pages for platform administrators', () => {

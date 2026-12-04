@@ -18,6 +18,7 @@ const EMPTY_FEATURES: FeatureAccess = Object.freeze({
   audit: false,
   netmgmt: false,
   agentenv: false,
+  mcp: false,
 })
 
 export class FeatureService extends Service {
@@ -55,6 +56,10 @@ export class FeatureService extends Service {
 
   get agentenv(): boolean {
     return this.state.features.agentenv
+  }
+
+  get mcp(): boolean {
+    return this.state.features.mcp
   }
 
   get auditEnabled(): boolean {
@@ -119,6 +124,7 @@ export class FeatureService extends Service {
       audit: enabled(raw?.audit),
       netmgmt: enabled(raw?.netmgmt),
       agentenv: enabled(raw?.agentenv),
+      mcp: enabled(raw?.mcp),
     }
     let auditEnabled = false
     if (features.audit) {

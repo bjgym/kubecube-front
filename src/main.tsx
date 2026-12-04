@@ -16,6 +16,7 @@ import { ScopeService } from './shell/scope-service.ts'
 import { ThemeService } from './shell/theme-service.ts'
 import { UiService } from './shell/ui-service.ts'
 import { agentenvPlugin } from './plugins/agentenv/index.tsx'
+import { agentPlugin } from './plugins/agent/index.tsx'
 import { authPlugin } from './plugins/auth/index.tsx'
 import { auditPlugin } from './plugins/audit/index.tsx'
 import { consolePlugin } from './plugins/console.tsx'
@@ -46,6 +47,7 @@ export const MANIFEST: DeclaredPlugin[] = [
   { name: 'kubecube-monitoring', label: '监控告警', plugin: monitoringPlugin, feature: 'monitoring' },
   { name: 'kubecube-netmgmt', label: '网络管理', plugin: netmgmtPlugin, core: false, feature: 'netmgmt' },
   { name: 'kubecube-agentenv', label: '智能体环境', plugin: agentenvPlugin, core: false, feature: 'agentenv' },
+  { name: 'kubecube-agent', label: '智能体申请中心', plugin: agentPlugin, core: false, feature: 'mcp' },
   { name: 'kubecube-logseer', label: '日志中心', plugin: logseerPlugin, feature: 'logseer' },
   { name: 'kubecube-audit', label: '操作审计', plugin: auditPlugin, feature: 'audit' },
   { name: 'kubecube-crd', label: '自定义资源', plugin: crdPlugin },

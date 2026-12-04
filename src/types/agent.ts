@@ -1,0 +1,287 @@
+import type { KubeMetadata } from './api'
+
+/**
+ * The MCP application-centre types. They mirror the five app.kubecube.io
+ * objects the plan freezes in M0, so the console reads the same field names the
+ * API writes: `spec` is what a person asked for, `status` is what the
+ * controllers observed.
+ */
+
+export type AgentSessionMode = 'readonly' | 'sandbox'
+export type AgentSessionPhase = 'Pending' | 'Ready' | 'Expired' | 'Revoked'
+export type AgentPermissionPhase = 'Pending' | 'Active' | 'Expired' | 'Revoked'
+export type AgentPermissionEffect = 'Allow' | 'Deny'
+export type AgentPermissionSource = 'Baseline' | 'Manual' | 'Request'
+export type AgentPermissionRequestPhase = 'Pending' | 'Approved' | 'Rejected' | 'Expired' | 'Cancelled'
+export type AgentChangeRequestPhase = 'Pending' | 'Accepted' | 'Rejected' | 'Applied' | 'Cancelled'
+export type AgentEvidenceResult = 'passed' | 'failed' | 'not-run'
+export type AgentEnvironment = 'prod' | 'staging' | 'dev'
+export type AgentResourceGroupPhase = 'Pending' | 'Ready' | 'Degraded'
+
+/** One of the 19 tools a session may carry (§4.4). */
+export type AgentTool =
+  | 'list_group_resources'
+  | 'list_permissions'
+  | 'describe_group'
+  | 'request_permission'
+  | 'get_request'
+  | 'list_requests'
+  | 'await_request'
+  | 'cancel_request'
+  | 'get_resource'
+  | 'get_events'
+  | 'get_logs'
+  | 'render_member'
+  | 'validate_change'
+  | 'list_chart_versions'
+  | 'sandbox_apply'
+  | 'sandbox_rollback'
+  | 'run_smoke_test'
+  | 'destroy_sandbox'
+  | 'propose_change'
+
+/** The six group-reading tools an AgentPermission may narrow (§4.4 R 类). */
+export const agentReadTools: AgentTool[] = [
+  'get_resource',
+  'get_events',
+  'get_logs',
+  'render_member',
+  'validate_change',
+  'list_chart_versions',
+]
+
+export interface AgentObjectRef {
+  namespace: string
+  name: string
+  uid?: string
+}
+
+export interface AgentGroupRef {
+  name: string
+  uid: string
+  cluster: string
+  namespace: string
+}
+
+export interface AgentTargetObject {
+  namespace?: string
+  apiVersion?: string
+  kind?: string
+  name?: string
+}
+
+export interface AgentPermissionTarget {
+  kinds?: string[]
+  matchLabels?: Record<string, string>
+  matchAnnotations?: Record<string, string>
+  objects?: AgentTargetObject[]
+}
+
+export interface AgentPermissionResolved {
+  objects: number
+  namespaces: number
+  truncated: boolean
+  sample?: string[]
+}
+
+export interface AgentApprovalRecord {
+  user: string
+  at: string
+}
+
+export interface AgentMemberRef {
+  apiVersion: string
+  kind: string
+  name: string
+}
+
+export interface AgentGroupMemberSummary {
+  declared?: number
+  derived?: number
+  unlabelledWarnings?: number
+}
+
+export interface AgentCondition {
+  type: string
+  status: string
+  reason?: string
+  message?: string
+  lastTransitionTime?: string
+}
+
+export interface ResourceGroupSpec {
+  displayName?: string
+  description?: string
+  cluster: string
+  scope?: { allowedKinds?: string[]; deniedKinds?: string[] }
+  agent?: { defaultMode?: AgentSessionMode; maxSessionTTL?: string; sandboxQuotaCap?: Record<string, string> }
+}
+
+export interface ResourceGroupStatus {
+  phase?: AgentResourceGroupPhase
+  groupUID?: string
+  environment?: AgentEnvironment
+  members?: AgentGroupMemberSummary
+  conditions?: AgentCondition[]
+  observedGeneration?: number
+}
+
+export interface ResourceGroup {
+  apiVersion?: string
+  kind?: string
+  metadata: KubeMetadata
+  spec: ResourceGroupSpec
+  status?: ResourceGroupStatus
+  /** The human API does not list members in v1; the mock carries the declared
+   * ones so the detail page can render what the controller observed. */
+  members?: AgentMemberRef[]
+}
+
+export interface AgentSessionSpec {
+  owner: { user: string; client?: string }
+  groupRef: AgentGroupRef
+  mode?: AgentSessionMode
+  tools?: AgentTool[]
+  sandbox?: { ttl?: string; quotaCap?: Record<string, string> }
+}
+
+export interface AgentSessionStatus {
+  phase?: AgentSessionPhase
+  expiresAt?: string
+  sandboxNamespace?: string
+  sandboxNamespaceUID?: string
+  tokenJTI?: string
+  lastUsedAt?: string
+  actions?: number
+  conditions?: AgentCondition[]
+}
+
+export interface AgentSession {
+  apiVersion?: string
+  kind?: string
+  metadata: KubeMetadata
+  spec: AgentSessionSpec
+  status?: AgentSessionStatus
+}
+
+export interface AgentPermissionSpec {
+  cluster: string
+  groupRef?: AgentGroupRef
+  sessionRef?: AgentObjectRef
+  namespaces?: string[]
+  target?: AgentPermissionTarget
+  tools?: AgentTool[]
+  effect: AgentPermissionEffect
+  ttl?: string
+  source: AgentPermissionSource
+}
+
+export interface AgentPermissionStatus {
+  phase?: AgentPermissionPhase
+  resolved?: AgentPermissionResolved
+  absorbedBy?: string
+  absorbedCount?: number
+  conditions?: AgentCondition[]
+}
+
+export interface AgentPermission {
+  apiVersion?: string
+  kind?: string
+  metadata: KubeMetadata
+  spec: AgentPermissionSpec
+  status?: AgentPermissionStatus
+}
+
+export interface AgentPermissionRequestSpec {
+  sessionRef: AgentObjectRef
+  namespaces?: string[]
+  target?: AgentPermissionTarget
+  tools?: AgentTool[]
+  reason: string
+  ttl?: string
+  idempotencyKey?: string
+}
+
+export interface AgentPermissionRequestStatus {
+  phase?: AgentPermissionRequestPhase
+  requester?: string
+  approvals?: AgentApprovalRecord[]
+  requiredApprovers?: number
+  grantRef?: AgentObjectRef
+  message?: string
+}
+
+export interface AgentPermissionRequest {
+  apiVersion?: string
+  kind?: string
+  metadata: KubeMetadata
+  spec: AgentPermissionRequestSpec
+  status?: AgentPermissionRequestStatus
+  /** The detail endpoint carries the scope preview beside the object (§4.5). */
+  resolved?: AgentPermissionResolved
+}
+
+export interface AgentChangeSet {
+  namespace: string
+  configMapRef: string
+  digest: string
+  sandboxUID?: string
+}
+
+export interface AgentEvidence {
+  digest?: string
+  sandboxUID?: string
+  dryRun?: AgentEvidenceResult
+  policy?: AgentEvidenceResult
+  quota?: { delta?: Record<string, string>; remaining?: Record<string, string> }
+  smokeTest?: AgentEvidenceResult
+}
+
+export interface AgentChangeRequestSpec {
+  groupRef: AgentGroupRef
+  sessionRef: AgentObjectRef
+  summary?: string
+  changeSet: AgentChangeSet
+  evidence?: AgentEvidence
+  idempotencyKey?: string
+}
+
+export interface AgentChangeRequestStatus {
+  phase?: AgentChangeRequestPhase
+  requester?: string
+  approvals?: AgentApprovalRecord[]
+  requiredApprovers?: number
+  landedBy?: string
+  message?: string
+}
+
+export interface AgentChangeRequest {
+  apiVersion?: string
+  kind?: string
+  metadata: KubeMetadata
+  spec: AgentChangeRequestSpec
+  status?: AgentChangeRequestStatus
+}
+
+/**
+ * The unified receipt every asynchronous tool and every human approve/land call
+ * answers with (§4.4). A console shows the awaiting state from it rather than
+ * re-deriving one from the object.
+ */
+export interface AgentReceipt {
+  requestId: string
+  kind: 'PermissionRequest' | 'ChangeRequest' | 'SmokeTest' | string
+  phase: string
+  waitingOn?: string[]
+  nextAction?: 'await' | 'done' | string
+  expiresAt?: string
+  retryAfterSeconds?: number
+  message?: string
+  links?: { console?: string }
+}
+
+/** The platform's list shape for the agent API: a bare page cannot say if it is truncated. */
+export interface AgentList<T> {
+  items: T[]
+  total: number
+}

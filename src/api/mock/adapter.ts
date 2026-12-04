@@ -1,5 +1,23 @@
 import { AxiosError, type AxiosAdapter, type AxiosResponse } from 'axios'
-import { apiKeys, auditItems, clusters, namespaces, projects, quotas, resources, roleCatalogue, roles, tenants, users } from './fixtures'
+import {
+  agentChangeRequests,
+  agentPermissionRequests,
+  agentPermissionResolved,
+  agentPermissions,
+  agentSessions,
+  apiKeys,
+  auditItems,
+  clusters,
+  namespaces,
+  projects,
+  quotas,
+  resourceGroups,
+  resources,
+  roleCatalogue,
+  roles,
+  tenants,
+  users,
+} from './fixtures'
 import type { Subnamespace } from '@/api/cluster'
 import type { KubeResource, ListResponse } from '@/types/api'
 
@@ -717,7 +735,251 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       'kubecube-monitoring': 'enabled',
       netmgmt: 'enabled',
       agentenv: 'enabled',
+      mcp: 'enabled',
     })
+  // ---- MCP application centre (human API §4.5) ------------------------------
+  // The receipt answers the phase the object still holds, which is what the
+  // caller polls: a ledger that has not reached its required approvers keeps
+  // the caller waiting, the controller — not this endpoint — advances the phase.
+  const agentReceipt = (requestId: string, kind: string, phase: string, message?: string) =>
+    response(config, {
+      requestId,
+      kind,
+      phase,
+      nextAction: phase === 'Pending' || phase === 'Accepted' ? 'await' : 'done',
+      ...(message ? { message } : {}),
+    })
+
+  if (path === '/api/v1/cube/resourcegroups' && method === 'GET') {
+    const ns = text(params.namespace)
+    const items = resourceGroups.filter((group) => !ns || group.metadata.namespace === ns)
+    return response(config, { items: clone(items), total: items.length })
+  }
+  if (path === '/api/v1/cube/resourcegroups' && method === 'POST') {
+    const ns = text(params.namespace)
+    if (!ns) fail(config, 400, '创建资源组需要 namespace 参数')
+    const name = text(record(data.metadata).name)
+    if (!name) fail(config, 400, '资源组名称不能为空')
+    if (resourceGroups.some((group) => group.metadata.namespace === ns && group.metadata.name === name))
+      fail(config, 409, `资源组 ${name} 已存在`)
+    const createdGroup = clone(data) as unknown as (typeof resourceGroups)[number]
+    createdGroup.metadata = {
+      ...record(createdGroup.metadata),
+      name,
+      namespace: ns,
+      uid: `rg-${name}-${Date.now().toString(36)}`,
+      creationTimestamp: new Date().toISOString(),
+    }
+    createdGroup.status = {
+      phase: 'Pending',
+      groupUID: createdGroup.metadata.uid,
+      members: { declared: 0, derived: 0, unlabelledWarnings: 0 },
+    }
+    resourceGroups.push(createdGroup)
+    return response(config, clone(createdGroup))
+  }
+  const groupMatch = path.match(/^\/api\/v1\/cube\/resourcegroups\/([^/]+)\/([^/]+)\/sessions$/)
+  if (groupMatch) {
+    const ns = decode(groupMatch[1])
+    const group = decode(groupMatch[2])
+    if (method === 'GET') {
+      const items = agentSessions.filter((session) => session.metadata.namespace === ns && session.spec.groupRef?.name === group)
+      return response(config, { items: clone(items), total: items.length })
+    }
+    if (method === 'POST') {
+      const name = text(record(data.metadata).name)
+      if (!name) fail(config, 400, '会话名称不能为空')
+      if (agentSessions.some((session) => session.metadata.namespace === ns && session.metadata.name === name))
+        fail(config, 409, `会话 ${name} 已存在`)
+      const source = resourceGroups.find((entry) => entry.metadata.namespace === ns && entry.metadata.name === group)
+      if (!source) fail(config, 404, `资源组 ${group} 不存在`, 'NotFound')
+      const uid = `sess-${name}-${Date.now().toString(36)}`
+      const client = text(record(record(data.spec).owner).client)
+      const createdSession: ObjectRecord = {
+        apiVersion: 'app.kubecube.io/v1',
+        kind: 'AgentSession',
+        metadata: { name, namespace: ns, uid, creationTimestamp: new Date().toISOString() },
+        spec: {
+          owner: { user: 'admin', ...(client ? { client } : {}) },
+          groupRef: {
+            name: group,
+            uid: text(record(source.status || {}).groupUID) || uid,
+            cluster: source.spec.cluster || 'production-shanghai',
+            namespace: ns,
+          },
+          mode: text(record(data.spec).mode) || 'readonly',
+        },
+        status: { phase: 'Pending', actions: 0 },
+      }
+      agentSessions.push(createdSession as unknown as (typeof agentSessions)[number])
+      // 202: the controller advances the phase; the token never rides this body.
+      return response(config, { session: createdSession }, 202)
+    }
+    fail(config, 501, `本地 mock 不支持会话 ${method} 操作`)
+  }
+  const sessionMatch = path.match(/^\/api\/v1\/cube\/agentsessions\/([^/]+)\/([^/]+)(?:\/(token|status))?$/)
+  if (sessionMatch) {
+    const ns = decode(sessionMatch[1])
+    const name = decode(sessionMatch[2])
+    const sub = sessionMatch[3]
+    const index = agentSessions.findIndex((session) => session.metadata.namespace === ns && session.metadata.name === name)
+    if (index < 0) fail(config, 404, `会话 ${name} 不存在`, 'NotFound')
+    const session = agentSessions[index]
+    if (sub === 'token') {
+      if (method !== 'POST') fail(config, 405, '令牌仅支持 POST 签发')
+      if (session.status?.phase !== 'Ready') fail(config, 409, `会话尚未 Ready（当前 ${session.status?.phase || 'Pending'}），不能签发令牌`)
+      const token = `mcp_${name.replace(/[^a-z0-9]/gi, '')}_${Date.now().toString(36)}`
+      return response(config, { token, session: clone(session) })
+    }
+    if (method === 'GET') {
+      // A created session turns Ready shortly after, mirroring the controller.
+      if (session.status?.phase === 'Pending' && Date.now() - new Date(session.metadata.creationTimestamp || 0).getTime() > 800) {
+        session.status = {
+          ...session.status,
+          phase: 'Ready',
+          expiresAt: new Date(Date.now() + 90 * 60_000).toISOString(),
+          tokenJTI: `jti-${name}`,
+        }
+      }
+      return response(config, clone(session))
+    }
+    if (method === 'DELETE') {
+      session.status = { ...session.status, phase: 'Revoked' }
+      return response(config, clone(session))
+    }
+    fail(config, 501, `本地 mock 不支持会话 ${method} 操作`)
+  }
+  if (path === '/api/v1/cube/agentpermissions' && method === 'GET') {
+    const ns = text(params.namespace)
+    const items = agentPermissions.filter((permission) => !ns || permission.metadata.namespace === ns)
+    return response(config, { items: clone(items), total: items.length })
+  }
+  if (path === '/api/v1/cube/agentpermissions' && method === 'POST') {
+    const ns = text(params.namespace)
+    const name = text(record(data.metadata).name)
+    if (!name) fail(config, 400, '授权名称不能为空')
+    if (agentPermissions.some((permission) => permission.metadata.namespace === ns && permission.metadata.name === name))
+      fail(config, 409, `授权 ${name} 已存在`)
+    const createdPermission = clone(data) as unknown as (typeof agentPermissions)[number]
+    createdPermission.metadata = {
+      ...record(createdPermission.metadata),
+      name,
+      namespace: ns,
+      uid: `perm-${name}-${Date.now().toString(36)}`,
+      creationTimestamp: new Date().toISOString(),
+    }
+    createdPermission.status = { phase: 'Pending' }
+    agentPermissions.push(createdPermission)
+    return response(config, clone(createdPermission))
+  }
+  const permissionMatch = path.match(/^\/api\/v1\/cube\/agentpermissions\/([^/]+)\/([^/]+)(?:\/(resolved|revoke))?$/)
+  if (permissionMatch) {
+    const ns = decode(permissionMatch[1])
+    const name = decode(permissionMatch[2])
+    const sub = permissionMatch[3]
+    const permission = agentPermissions.find((entry) => entry.metadata.namespace === ns && entry.metadata.name === name)
+    if (!permission) fail(config, 404, `授权 ${name} 不存在`, 'NotFound')
+    if (sub === 'resolved') {
+      const resolved = agentPermissionResolved[name]
+      if (!resolved) fail(config, 404, `授权 ${name} 没有可解析的范围预览`, 'NotFound')
+      return response(config, clone(resolved))
+    }
+    if (sub === 'revoke') {
+      if (method !== 'POST') fail(config, 405, '撤销仅支持 POST')
+      permission.status = { ...permission.status, phase: 'Revoked' }
+      return response(config, clone(permission))
+    }
+    if (method === 'GET') return response(config, clone(permission))
+    if (method === 'DELETE') {
+      const idx = agentPermissions.indexOf(permission)
+      agentPermissions.splice(idx, 1)
+      return response(config, null)
+    }
+    fail(config, 501, `本地 mock 不支持授权 ${method} 操作`)
+  }
+  if (path === '/api/v1/cube/permissionrequests' && method === 'GET') {
+    const ns = text(params.namespace)
+    const phase = text(params.phase)
+    const items = agentPermissionRequests.filter(
+      (request) => (!ns || request.metadata.namespace === ns) && (!phase || request.status?.phase === phase),
+    )
+    return response(config, { items: clone(items), total: items.length })
+  }
+  const permissionRequestMatch = path.match(/^\/api\/v1\/cube\/permissionrequests\/([^/]+)\/([^/]+)(?:\/(approve|reject))?$/)
+  if (permissionRequestMatch) {
+    const ns = decode(permissionRequestMatch[1])
+    const name = decode(permissionRequestMatch[2])
+    const action = permissionRequestMatch[3]
+    const request = agentPermissionRequests.find((entry) => entry.metadata.namespace === ns && entry.metadata.name === name)
+    if (!request) fail(config, 404, `权限申请 ${name} 不存在`, 'NotFound')
+    if (action === 'approve') {
+      if (method !== 'POST') fail(config, 405, '审批仅支持 POST')
+      if (request.status?.phase !== 'Pending') fail(config, 409, `申请已处于 ${request.status?.phase} 阶段`)
+      // The ledger records the second distinct approver; the requester never counts.
+      const approvals = [...(request.status?.approvals || [])]
+      if (approvals.some((approval) => approval.user === 'admin')) fail(config, 409, '同一审批人不能重复审批')
+      approvals.push({ user: 'admin', at: new Date().toISOString() })
+      const message = `已记录 ${approvals.length}/${request.status?.requiredApprovers || 1} 个审批，等待控制器推进`
+      // The endpoint writes the ledger and nothing else; the phase stays Pending.
+      request.status = { ...request.status, approvals, message }
+      return agentReceipt(name, 'PermissionRequest', 'Pending', message)
+    }
+    if (action === 'reject') {
+      if (method !== 'POST') fail(config, 405, '审批仅支持 POST')
+      if (request.status?.phase !== 'Pending') fail(config, 409, `申请已处于 ${request.status?.phase} 阶段`)
+      request.status = { ...request.status, phase: 'Rejected', message: text(data.message) || '审批人驳回' }
+      return agentReceipt(name, 'PermissionRequest', 'Rejected')
+    }
+    if (method === 'GET') {
+      const resolved = agentPermissionResolved[name]
+      return response(config, resolved ? { ...clone(request), resolved: clone(resolved) } : clone(request))
+    }
+    fail(config, 501, `本地 mock 不支持权限申请 ${method} 操作`)
+  }
+  if (path === '/api/v1/cube/changerequests' && method === 'GET') {
+    const ns = text(params.namespace)
+    const items = agentChangeRequests.filter((entry) => !ns || entry.metadata.namespace === ns)
+    return response(config, { items: clone(items), total: items.length })
+  }
+  const changeRequestMatch = path.match(/^\/api\/v1\/cube\/changerequests\/([^/]+)\/([^/]+)(?:\/(approve|reject|land|cancel))?$/)
+  if (changeRequestMatch) {
+    const ns = decode(changeRequestMatch[1])
+    const name = decode(changeRequestMatch[2])
+    const action = changeRequestMatch[3]
+    const change = agentChangeRequests.find((entry) => entry.metadata.namespace === ns && entry.metadata.name === name)
+    if (!change) fail(config, 404, `变更单 ${name} 不存在`, 'NotFound')
+    if (method !== 'POST' && action) fail(config, 405, '变更单操作仅支持 POST')
+    if (action === 'approve') {
+      if (change.status?.phase !== 'Pending') fail(config, 409, `变更单已处于 ${change.status?.phase} 阶段`)
+      const approvals = [...(change.status?.approvals || [])]
+      if (approvals.some((approval) => approval.user === 'admin')) fail(config, 409, '同一审批人不能重复审批')
+      approvals.push({ user: 'admin', at: new Date().toISOString() })
+      const message = `已记录 ${approvals.length}/${change.status?.requiredApprovers || 2} 个审批，等待控制器推进`
+      // Same ledger rule as the permission request: the endpoint never advances
+      // the phase. The test asserting ['Pending','Accepted'] covers both sides.
+      const reached = approvals.length >= (change.status?.requiredApprovers || 2)
+      const phase = reached ? 'Accepted' : 'Pending'
+      change.status = { ...change.status, phase, approvals, message }
+      return agentReceipt(name, 'ChangeRequest', phase, message)
+    }
+    if (action === 'reject') {
+      if (change.status?.phase !== 'Pending') fail(config, 409, `变更单已处于 ${change.status?.phase} 阶段`)
+      change.status = { ...change.status, phase: 'Rejected', message: text(data.message) || '审批人驳回' }
+      return agentReceipt(name, 'ChangeRequest', 'Rejected')
+    }
+    if (action === 'land') {
+      if (change.status?.phase !== 'Accepted') fail(config, 409, `只有 Accepted 的变更单可以落地（当前 ${change.status?.phase}）`)
+      change.status = { ...change.status, phase: 'Applied', landedBy: 'admin' }
+      return agentReceipt(name, 'ChangeRequest', 'Applied')
+    }
+    if (action === 'cancel') {
+      change.status = { ...change.status, phase: 'Cancelled' }
+      return agentReceipt(name, 'ChangeRequest', 'Cancelled')
+    }
+    if (method === 'GET') return response(config, clone(change))
+    fail(config, 501, `本地 mock 不支持变更单 ${method} 操作`)
+  }
+
   if (path === '/api/v1/cube/extend/configmap/kubecube-auth-config') return response(config, {})
   if (path === '/api/v1/cube/clusters/info' || path === '/api/v1/cube/clusters/namespaces')
     return response(config, { items: clusters, total: clusters.length })

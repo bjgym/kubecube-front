@@ -1,0 +1,169 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Alert, Button, Modal, Popconfirm, Space, Table, Tag, Typography, message } from 'antd'
+import { KeyRound, RefreshCw, RotateCcw } from 'lucide-react'
+import { useState } from 'react'
+import type { AgentApi } from '@/api/agent'
+import type { AgentSession, ResourceGroup } from '@/types/agent'
+import { userFacingError } from '../../shared'
+import { formatDate, fromNow } from '@/utils/format'
+
+const phaseColor: Record<string, string> = { Ready: 'green', Pending: 'gold', Expired: 'default', Revoked: 'red' }
+const modeLabel: Record<string, string> = { readonly: '只读', sandbox: '沙箱' }
+
+/** 一次性令牌弹层：字符串只显示一次，之后对象上只有 jti。 */
+function TokenRevealDialog({ token, onClose }: { token: string; onClose: () => void }) {
+  return (
+    <Modal
+      title="会话令牌（仅显示一次）"
+      open
+      onOk={onClose}
+      onCancel={onClose}
+      okText="我已保存"
+      cancelText="关闭"
+      data-test="token-reveal"
+    >
+      <Alert
+        type="warning"
+        showIcon
+        className="mb-3"
+        title="关闭后无法再次查看该令牌"
+        description="请立即复制保存；平台只保留令牌的 jti 标识，不保存字符串本身。"
+      />
+      <Typography.Paragraph code copyable className="!mb-0 break-all">
+        {token}
+      </Typography.Paragraph>
+    </Modal>
+  )
+}
+
+/** 会话：资源组下的 AI 会话记录，Ready 后才能签发一次性令牌。 */
+export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGroup }) {
+  const queryClient = useQueryClient()
+  const [revealed, setRevealed] = useState<{ name: string; token: string } | null>(null)
+  const namespace = group.metadata.namespace || ''
+  const name = group.metadata.name
+
+  const sessions = useQuery({
+    queryKey: ['agent', 'sessions', namespace, name],
+    queryFn: () => api.listSessions(namespace, name),
+  })
+
+  const issueToken = useMutation({
+    mutationFn: (session: AgentSession) => api.issueSessionToken(namespace, session.metadata.name),
+    onSuccess: ({ token }, session) => {
+      setRevealed({ name: session.metadata.name, token })
+      void queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', namespace, name] })
+    },
+    onError: (error) => void message.error(userFacingError(error)),
+  })
+
+  const revoke = useMutation({
+    mutationFn: (session: AgentSession) => api.revokeSession(namespace, session.metadata.name),
+    onSuccess: () => {
+      void message.success('会话已撤销')
+      void queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', namespace, name] })
+    },
+    onError: (error) => void message.error(userFacingError(error)),
+  })
+
+  return (
+    <div>
+      <Space className="mb-3 w-full justify-between">
+        <Typography.Text type="secondary">
+          资源组 <Typography.Text code>{name}</Typography.Text> 下的会话；创建后的会话由控制器推进到 Ready，令牌只在 Ready 后签发一次。
+        </Typography.Text>
+        <Button icon={<RefreshCw size={14} />} onClick={() => void sessions.refetch()} loading={sessions.isFetching}>
+          刷新
+        </Button>
+      </Space>
+      {sessions.isError ? (
+        <Alert type="error" showIcon title="会话列表加载失败" description={userFacingError(sessions.error)} className="mb-3" />
+      ) : null}
+      <Table<AgentSession>
+        rowKey={(session) => session.metadata.uid || session.metadata.name}
+        loading={sessions.isLoading}
+        dataSource={sessions.data?.items}
+        pagination={false}
+        size="small"
+        locale={{ emptyText: '该资源组下暂无会话' }}
+        columns={[
+          { title: '会话', dataIndex: ['metadata', 'name'], width: 220 },
+          {
+            title: '模式',
+            key: 'mode',
+            width: 90,
+            render: (_, record) => (
+              <Tag color={record.spec.mode === 'sandbox' ? 'blue' : 'default'}>
+                {modeLabel[record.spec.mode || 'readonly'] || record.spec.mode}
+              </Tag>
+            ),
+          },
+          {
+            title: '发起方',
+            key: 'owner',
+            render: (_, record) => `${record.spec.owner?.user || '—'}${record.spec.owner?.client ? ` · ${record.spec.owner.client}` : ''}`,
+          },
+          {
+            title: '阶段',
+            key: 'phase',
+            width: 100,
+            render: (_, record) => <Tag color={phaseColor[record.status?.phase || 'Pending']}>{record.status?.phase || 'Pending'}</Tag>,
+          },
+          {
+            title: '沙箱',
+            key: 'sandbox',
+            render: (_, record) =>
+              record.status?.sandboxNamespace || (record.spec.mode === 'sandbox' ? record.spec.sandbox?.ttl || '—' : '—'),
+          },
+          {
+            title: '到期',
+            key: 'expires',
+            width: 160,
+            render: (_, record) => (record.status?.expiresAt ? fromNow(record.status.expiresAt) : '—'),
+          },
+          { title: '调用', dataIndex: ['status', 'actions'], width: 70 },
+          {
+            title: '最近使用',
+            key: 'lastUsed',
+            width: 150,
+            render: (_, record) => (record.status?.lastUsedAt ? fromNow(record.status.lastUsedAt) : '—'),
+          },
+          { title: '创建时间', key: 'created', width: 160, render: (_, record) => formatDate(record.metadata.creationTimestamp) },
+          {
+            title: '操作',
+            key: 'actions',
+            width: 190,
+            render: (_, record) => (
+              <Space>
+                <Button
+                  size="small"
+                  type="link"
+                  icon={<KeyRound size={13} />}
+                  data-test={`issue-token-${record.metadata.name}`}
+                  disabled={record.status?.phase !== 'Ready'}
+                  onClick={() => issueToken.mutate(record)}
+                >
+                  签发令牌
+                </Button>
+                {record.status?.phase !== 'Revoked' ? (
+                  <Popconfirm
+                    title={`撤销会话 ${record.metadata.name}？`}
+                    description="撤销后该会话的令牌立即失效。"
+                    okText="撤销"
+                    cancelText="取消"
+                    onConfirm={() => revoke.mutate(record)}
+                  >
+                    <Button size="small" type="link" danger icon={<RotateCcw size={13} />}>
+                      撤销
+                    </Button>
+                  </Popconfirm>
+                ) : null}
+              </Space>
+            ),
+          },
+        ]}
+      />
+      {revealed ? <TokenRevealDialog token={revealed.token} onClose={() => setRevealed(null)} /> : null}
+    </div>
+  )
+}
