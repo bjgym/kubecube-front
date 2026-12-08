@@ -1,0 +1,707 @@
+import { mkdir, writeFile } from 'node:fs/promises'
+import { expect, test, type Page } from '@playwright/test'
+
+const scope = 'tenant=digital-retail&project=online-business&cluster=production-shanghai&namespace=online-shop'
+const pageErrors = new WeakMap<Page, string[]>()
+
+const views = [
+  ['environments', '运行时实例', 'agentenv-environments-view'],
+  ['templates', '运行时模版', 'agentenv-env-templates-view'],
+  ['middleware-templates', '中间件模板', 'agentenv-middleware-templates-view'],
+  ['middleware-instances', '中间件实例', 'agentenv-middleware-instances-view'],
+  ['gateways', '网关与路由', 'agentenv-gateways-view'],
+  ['credentials', 'MCP 与模型凭据', 'agentenv-credentials-view'],
+  ['runs', 'E2E 执行记录', 'agentenv-runs-view'],
+] as const
+
+test.beforeEach(async ({ page }) => {
+  const errors: string[] = []
+  pageErrors.set(page, errors)
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.addInitScript(() => {
+    if (location.protocol.startsWith('http')) localStorage.setItem('kubecube-cordis.locale', 'zh-Hans')
+  })
+  await page.route('**/api/v1/agentenv/**', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [], total: 0 }) }),
+  )
+})
+
+test.afterEach(async ({ page }) => {
+  expect(pageErrors.get(page), 'the console must not throw an uncaught rendering or routing error').toEqual([])
+})
+
+async function login(page: Page, next: string) {
+  await page.goto(`/login?next=${encodeURIComponent(next)}`)
+  await page.getByPlaceholder('请输入账号').fill('admin')
+  await page.getByPlaceholder('请输入密码').fill('Admin@12345')
+  await page.getByRole('button', { name: /登\s*录/ }).click()
+  await expect(page).not.toHaveURL(/\/login/, { timeout: 20_000 })
+}
+
+async function screenshot(page: Page, name: string) {
+  await mkdir('artifacts', { recursive: true })
+  await page.screenshot({ path: `artifacts/${name}.png`, fullPage: true })
+}
+
+function expectScope(page: Page) {
+  const url = new URL(page.url())
+  expect(url.searchParams.get('tenant')).toBe('digital-retail')
+  expect(url.searchParams.get('project')).toBe('online-business')
+  expect(url.searchParams.get('cluster')).toBe('production-shanghai')
+  expect(url.searchParams.get('namespace')).toBe('online-shop')
+}
+
+test('agentenv submenus navigate all views and preserve workspace scope', async ({ page }) => {
+  await login(page, `/control/agentenv?${scope}`)
+  await expect(page.getByTestId('agentenv-console')).toBeVisible()
+  await expect(page.getByText('智能体环境控制台', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('集群 production-shanghai', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('空间 online-shop', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('租户 digital-retail', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('项目 online-business', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('同源 API', { exact: false })).toHaveCount(0)
+  expect(new URL(page.url()).pathname).toBe('/control/agentenv/environments')
+  expectScope(page)
+
+  const sidebar = page.locator('.shell-sidebar')
+  const parent = sidebar.getByRole('button', { name: '智能体环境', exact: true })
+  await expect(parent).toHaveAttribute('aria-expanded', 'false')
+  for (const [, label] of views) await expect(sidebar.getByRole('button', { name: label, exact: true })).toHaveCount(0)
+  await parent.click()
+  await expect(parent).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.locator('.agentenv-console .ant-segmented')).toHaveCount(0)
+
+  for (const [view, label, testId] of views) {
+    const item = sidebar.getByRole('button', { name: label, exact: true })
+    await item.click()
+    await expect(page.getByTestId(testId)).toBeVisible()
+    await expect(item).toHaveClass(/active/)
+    expect(new URL(page.url()).pathname).toBe(`/control/agentenv/${view}`)
+    expectScope(page)
+    await screenshot(page, `agentenv-submenu-${view}`)
+  }
+
+  await parent.click()
+  for (const [, label] of views) await expect(sidebar.getByRole('button', { name: label, exact: true })).toHaveCount(0)
+  await parent.click()
+  await expect(sidebar.getByRole('button', { name: '运行时实例', exact: true })).toBeVisible()
+
+  await page.goto(`/control/agentenv/middleware-instances?${scope}`)
+  await expect(page.getByTestId('agentenv-middleware-instances-view')).toBeVisible()
+  await expect(parent).toHaveAttribute('aria-expanded', 'false')
+  await parent.click()
+  await expect(sidebar.getByRole('button', { name: '中间件实例', exact: true })).toHaveClass(/active/)
+})
+
+test('agentenv deploys and retains a PostgreSQL middleware instance', async ({ page }) => {
+  const template = {
+    id: 7,
+    name: 'postgresql',
+    type: 'database',
+    version: '16',
+    defaults: {},
+    form_schema: [
+      { key: 'name', label: '实例名称', type: 'string' },
+      { key: 'namespace', label: '命名空间', type: 'string' },
+      { key: 'storage.size', label: '存储大小', type: 'string', default: '1Gi' },
+      { key: 'secrets.user', label: '数据库用户', type: 'string', default: 'postgres' },
+      { key: 'secrets.password', label: '数据库密码', type: 'secret', default: 'postgres-e2e-password' },
+    ],
+    manifest_tmpl: '',
+    description: 'PostgreSQL 16 数据库',
+    created_at: '2026-12-05T00:00:00Z',
+    updated_at: '2026-12-05T00:00:00Z',
+  }
+  let instance: Record<string, unknown> | null = null
+  let statusChecks = 0
+
+  await page.route('**/api/v1/agentenv/**', (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const path = url.pathname
+    const json = (data: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(data) })
+
+    if (request.method() === 'GET' && path.endsWith('/v1/middleware/templates')) {
+      return route.fulfill(json({ items: [template], total: 1 }))
+    }
+    if (request.method() === 'POST' && path.endsWith('/v1/middleware/templates/7/render')) {
+      return route.fulfill(
+        json({
+          manifest:
+            'apiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: postgresql-e2e-retained\nspec:\n  template:\n    spec:\n      containers:\n        - image: postgres:16-alpine',
+        }),
+      )
+    }
+    if (request.method() === 'POST' && path.endsWith('/v1/middleware/instances')) {
+      const payload = JSON.parse(request.postData() || '{}') as Record<string, unknown>
+      instance = {
+        id: 101,
+        name: payload.name,
+        tenant: payload.tenant,
+        project: payload.project,
+        cluster: payload.cluster,
+        namespace: payload.namespace,
+        template_id: 7,
+        template_name: 'postgresql',
+        spec: payload.spec,
+        status: 'running',
+        resource_refs: [
+          { version: 'v1', resource: 'services', name: 'postgresql-e2e-retained', namespace: payload.namespace },
+          { group: 'apps', version: 'v1', resource: 'statefulsets', name: 'postgresql-e2e-retained', namespace: payload.namespace },
+          { version: 'v1', resource: 'persistentvolumeclaims', name: 'data-postgresql-e2e-retained-0', namespace: payload.namespace },
+        ],
+        created_at: '2026-12-05T01:00:00Z',
+        updated_at: '2026-12-05T01:00:00Z',
+      }
+      return route.fulfill(json(instance, 201))
+    }
+    if (request.method() === 'GET' && path.endsWith('/v1/middleware/instances')) {
+      return route.fulfill(json({ items: instance ? [instance] : [], total: instance ? 1 : 0 }))
+    }
+    if (request.method() === 'GET' && path.endsWith('/v1/middleware/instances/101/status')) {
+      statusChecks += 1
+      return route.fulfill(
+        json({
+          instance_id: 101,
+          status: 'running',
+          checked: 3,
+          exist: 3,
+          live: true,
+          connection: {
+            namespace: 'online-shop',
+            service_name: 'postgresql-e2e-retained',
+            service_dns: 'postgresql-e2e-retained.online-shop.svc.cluster.local',
+            port: 5432,
+            database: 'postgres',
+            credential_keys: ['POSTGRES_USER', 'POSTGRES_PASSWORD'],
+            client_command: 'psql -h postgresql-e2e-retained.online-shop.svc.cluster.local -p 5432 -U postgres -d postgres',
+          },
+        }),
+      )
+    }
+    return route.fallback()
+  })
+
+  await login(page, `/control/agentenv/middleware-templates?${scope}`)
+  const sidebar = page.locator('.shell-sidebar')
+  const row = page.getByRole('row').filter({ hasText: 'postgresql' })
+  await expect(row).toBeVisible()
+  await row.getByRole('button', { name: '动态部署', exact: true }).click()
+
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('实例名称').fill('postgresql-e2e-retained')
+  await dialog.getByRole('button', { name: '预览 YAML', exact: true }).click()
+  await expect(dialog.getByText(/postgres:16-alpine/)).toBeVisible()
+  await screenshot(page, 'agentenv-postgresql-deploy')
+  await dialog.getByRole('button', { name: '立即部署', exact: true }).click()
+
+  await expect(page.getByTestId('agentenv-middleware-instances-view')).toBeVisible()
+  expect(new URL(page.url()).pathname).toBe('/control/agentenv/middleware-instances')
+  const instanceRow = page.getByRole('row').filter({ hasText: 'postgresql-e2e-retained' })
+  await expect(instanceRow).toContainText('running')
+  await screenshot(page, 'agentenv-postgresql-instances')
+
+  await instanceRow.getByRole('button', { name: '状态与连接', exact: true }).click()
+  const statusDialog = page.getByRole('dialog')
+  await expect(statusDialog.getByText('K8s 对象存活 (3/3)', { exact: true })).toBeVisible()
+  await expect(statusDialog.getByText(/postgresql-e2e-retained.online-shop.svc.cluster.local/)).toBeVisible()
+  await expect(statusDialog.getByText(/psql -h/)).toBeVisible()
+  await screenshot(page, 'agentenv-postgresql-status')
+  await statusDialog.screenshot({ path: 'artifacts/agentenv-postgresql-status-dialog.png' })
+  await page.keyboard.press('Escape')
+
+  await page.reload()
+  await expect(page.getByRole('row').filter({ hasText: 'postgresql-e2e-retained' })).toContainText('running')
+  const agentenv = sidebar.getByRole('button', { name: '智能体环境', exact: true })
+  await expect(agentenv).toHaveAttribute('aria-expanded', 'false')
+  await agentenv.click()
+  await expect(sidebar.getByRole('button', { name: '中间件实例', exact: true })).toHaveClass(/active/)
+  await screenshot(page, 'agentenv-postgresql-instance-retained')
+
+  expect(instance).not.toBeNull()
+  expect(statusChecks).toBe(1)
+  const retainedInstance = Object.fromEntries(Object.entries(instance ?? {}).filter(([key]) => key !== 'spec'))
+  await writeFile(
+    'artifacts/agentenv-postgresql-instance.json',
+    JSON.stringify(
+      {
+        mode: 'mock',
+        retained: true,
+        instance: retainedInstance,
+        verification: { live: true, checked: 3, exist: 3, statusChecks },
+      },
+      null,
+      2,
+    ),
+  )
+})
+
+test('agentenv creates Multica environment with an integration credential reference', async ({ page }) => {
+  const longNamespace = 'online-shop-with-a-very-long-namespace-for-ellipsis-verification'
+  const template = {
+    id: 11,
+    name: 'builtin-agent-runtime',
+    description: 'Agent runtime with Multica',
+    runtime_image: 'runtime:test',
+    runtime_resources: {},
+    agent_cli_config: {},
+    env_schema: [
+      { key: 'MULTICA_SERVER_URL', label: 'Multica Server URL', type: 'url', required: true, group: 'multica' },
+      { key: 'MULTICA_APP_URL', label: 'Multica App URL', type: 'url', group: 'multica' },
+      { key: 'MULTICA_TOKEN', label: 'Multica Token', type: 'secret', required: true, group: 'multica', credential_type: 'multica_token' },
+      { key: 'MULTICA_WORKSPACE_ID', label: 'Multica Workspace ID', type: 'string', group: 'multica' },
+      { key: 'MULTICA_PROFILE', label: 'Multica Profile', type: 'string', default: 'kube-local', group: 'multica' },
+      { key: 'MULTICA_CLI_VERSION', label: 'Multica CLI 版本', type: 'string', default: '0.14.0', group: 'multica' },
+    ],
+    browser_enabled: false,
+    middleware_presets: [],
+    git_config: { repo_url: '', branch: 'main' },
+    bootstrap_hooks: { bootstrap_script: 'multica login' },
+    network_policy_spec: { mode: 'standard' },
+    default_ttl_minutes: 240,
+  }
+  let credential: Record<string, unknown> | null = null
+  let createPayload: Record<string, unknown> | null = null
+  let environment: Record<string, unknown> | null = null
+
+  await page.route('**/api/v1/agentenv/**', (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    const json = (data: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(data) })
+    if (request.method() === 'GET' && path.endsWith('/v1/credentials')) {
+      return route.fulfill(json({ items: credential ? [credential] : [], total: credential ? 1 : 0 }))
+    }
+    if (request.method() === 'POST' && path.endsWith('/v1/credentials')) {
+      const payload = JSON.parse(request.postData() || '{}') as Record<string, unknown>
+      expect(payload.secret).toBe('mul-e2e-secret')
+      credential = {
+        id: 55,
+        name: payload.name,
+        scope: payload.scope,
+        tenant: payload.tenant,
+        type: payload.type,
+        description: payload.description,
+        created_at: '2026-12-05T01:00:00Z',
+        updated_at: '2026-12-05T01:00:00Z',
+      }
+      return route.fulfill(json(credential, 201))
+    }
+    if (request.method() === 'GET' && path.endsWith('/v1/env-templates')) {
+      return route.fulfill(
+        json({
+          items: [
+            template,
+            { ...template, id: 12, name: 'alternate-runtime', default_ttl_minutes: 720, env_schema: [], middleware_presets: [] },
+          ],
+          total: 2,
+        }),
+      )
+    }
+    if (request.method() === 'POST' && path.endsWith('/v1/environments')) {
+      createPayload = JSON.parse(request.postData() || '{}') as Record<string, unknown>
+      environment = {
+        id: 'env-multica-e2e',
+        name: createPayload.name,
+        template_id: 11,
+        cluster: 'production-shanghai',
+        namespace: createPayload.namespace,
+        isolation_mode: 'space_shared',
+        owner_user: 'admin',
+        status: 'running',
+        exposed_endpoints: [],
+        resource_refs: [],
+        expires_at: '2026-12-05T05:00:00Z',
+        created_at: '2026-12-05T01:00:00Z',
+        updated_at: '2026-12-05T01:00:00Z',
+      }
+      return route.fulfill(json(environment, 202))
+    }
+    if (request.method() === 'GET' && path.endsWith('/v1/environments')) {
+      return route.fulfill(json({ items: environment ? [environment] : [], total: environment ? 1 : 0 }))
+    }
+    return route.fallback()
+  })
+
+  await login(page, `/control/agentenv/credentials?${scope}`)
+  await page.getByRole('button', { name: '新增 Multica Token', exact: true }).click()
+  const credentialDialog = page.getByRole('dialog')
+  await credentialDialog.getByLabel('凭据名称').fill('multica-osc')
+  await credentialDialog.getByLabel('Multica Token', { exact: true }).fill('mul-e2e-secret')
+  await credentialDialog.getByLabel('说明').fill('E2E credential')
+  await credentialDialog.getByRole('button', { name: '创建凭据', exact: true }).click()
+  await expect(page.getByRole('row').filter({ hasText: 'multica-osc' })).toBeVisible()
+  await expect(credentialDialog).toBeHidden()
+  await screenshot(page, 'agentenv-multica-credential-retained')
+
+  const sidebar = page.locator('.shell-sidebar')
+  const agentenv = sidebar.getByRole('button', { name: '智能体环境', exact: true })
+  await expect(agentenv).toHaveAttribute('aria-expanded', 'false')
+  await agentenv.click()
+  await sidebar.getByRole('button', { name: '运行时实例', exact: true }).click()
+  await page.getByRole('button', { name: '新建环境', exact: true }).click()
+  const createDialog = page.getByRole('dialog')
+  await expect(createDialog).toContainText('创建运行时实例')
+  await expect(createDialog.getByLabel('TTL（分钟）', { exact: true })).toHaveValue('10080')
+  await createDialog.getByLabel('环境名称').fill('multica-credential-e2e')
+  await createDialog.getByLabel('目标命名空间').fill(longNamespace)
+  await createDialog.getByLabel('环境模板').click()
+  await page.getByText('builtin-agent-runtime (runtime:test)', { exact: true }).click()
+  await expect(createDialog.getByLabel('TTL（分钟）', { exact: true })).toHaveValue('240')
+  await expect(createDialog.getByLabel('Multica Server URL', { exact: true })).toBeVisible()
+  await expect(createDialog.getByTestId('agentenv-env-group-multica').getByRole('switch')).toHaveCount(0)
+  await expect(createDialog.getByTestId('agentenv-env-variables').getByText('环境变量', { exact: true })).toBeVisible()
+  const templateSummary = createDialog.locator('.agentenv-create-template-summary')
+  await expect(templateSummary).toHaveCSS('margin-bottom', '24px')
+  const summaryBounds = await templateSummary.boundingBox()
+  const variablesBounds = await createDialog.getByTestId('agentenv-env-variables').boundingBox()
+  expect(summaryBounds).not.toBeNull()
+  expect(variablesBounds).not.toBeNull()
+  expect(variablesBounds!.y - (summaryBounds!.y + summaryBounds!.height)).toBeCloseTo(24, 0)
+  await expect(page.locator('.ant-select-dropdown:visible')).toHaveCount(0)
+  await templateSummary.evaluate((element) => element.scrollIntoView({ block: 'start' }))
+  await screenshot(page, 'agentenv-create-runtime-spacing')
+
+  await createDialog.getByLabel('环境模板').click()
+  await page.getByText('alternate-runtime (runtime:test)', { exact: true }).click()
+  await expect(createDialog.getByLabel('TTL（分钟）', { exact: true })).toHaveValue('720')
+  await expect(createDialog.getByLabel('Multica Server URL', { exact: true })).toHaveCount(0)
+  await createDialog.getByLabel('环境模板').click()
+  await page.getByText('builtin-agent-runtime (runtime:test)', { exact: true }).click()
+  await expect(createDialog.getByLabel('TTL（分钟）', { exact: true })).toHaveValue('240')
+  await createDialog.getByLabel('TTL（分钟）', { exact: true }).fill('360')
+  await createDialog.getByLabel('Multica Server URL', { exact: true }).fill('http://127.0.0.1:8080')
+  await createDialog.getByLabel('Multica App URL', { exact: true }).fill('http://127.0.0.1:5173')
+  await createDialog.getByLabel('Multica Workspace ID', { exact: true }).fill('osc')
+  await expect(createDialog.getByLabel('Multica Profile', { exact: true })).toHaveValue('kube-local')
+  await createDialog.getByLabel('Multica Token', { exact: true }).click()
+  await page.getByText('multica-osc (tenant)', { exact: true }).click()
+  await expect(page.locator('.ant-select-dropdown:visible')).toHaveCount(0)
+  await screenshot(page, 'agentenv-multica-create-credential-ref')
+  await createDialog.getByRole('button', { name: '创建并编排', exact: true }).click()
+  const environmentRow = page.getByRole('row').filter({ hasText: 'multica-credential-e2e' })
+  await expect(environmentRow).toContainText('running')
+  await expect(createDialog).toBeHidden()
+  const namespaceCell = environmentRow.getByRole('cell').nth(1)
+  await expect(namespaceCell).toHaveCSS('white-space', 'nowrap')
+  await expect(namespaceCell).toHaveCSS('text-overflow', 'ellipsis')
+  await expect(namespaceCell).toHaveClass(/ant-table-cell-ellipsis/)
+  expect(await namespaceCell.evaluate((cell) => cell.scrollWidth > cell.clientWidth)).toBe(true)
+  await namespaceCell.hover()
+  await expect(namespaceCell).toHaveAttribute('title', longNamespace)
+  await screenshot(page, 'agentenv-multica-environment-retained')
+
+  expect(createPayload).not.toBeNull()
+  const payloadText = JSON.stringify(createPayload)
+  expect(payloadText).not.toContain('mul-e2e-secret')
+  expect(createPayload).toMatchObject({
+    ttl_minutes: 360,
+    env_groups: ['multica'],
+    env_credential_refs: { MULTICA_TOKEN: 55 },
+    env_overrides: {
+      MULTICA_SERVER_URL: 'http://127.0.0.1:8080',
+      MULTICA_APP_URL: 'http://127.0.0.1:5173',
+      MULTICA_WORKSPACE_ID: 'osc',
+      MULTICA_PROFILE: 'kube-local',
+      MULTICA_CLI_VERSION: '0.14.0',
+    },
+  })
+  await writeFile(
+    'artifacts/agentenv-multica-e2e.json',
+    JSON.stringify({ mode: 'mock', retained: true, credential, request: createPayload, plaintextTokenSent: false }, null, 2),
+  )
+})
+
+test('agentenv manages a templateless environment, dynamic middleware, sharing, and gateway PATs', async ({ page }) => {
+  const environmentPath = '/api/v1/agentenv/v1/environments/env-dynamic-e2e'
+  let createPayload: Record<string, unknown> | null = null
+  let environment: Record<string, unknown> | null = null
+  let bindings: Array<Record<string, unknown>> = []
+  let middlewareRows: Array<Record<string, unknown>> = []
+  let gatewayTokens: Array<Record<string, unknown>> = []
+  let sharingPayload: Record<string, unknown> | null = null
+  let sharedInstance: Record<string, unknown> = {
+    id: 301,
+    name: 'redis-shared',
+    tenant: 'digital-retail',
+    project: 'online-business',
+    cluster: 'production-shanghai',
+    namespace: 'online-shop',
+    template_id: 2,
+    template_name: 'redis',
+    spec: {},
+    status: 'running',
+    resource_refs: [],
+    shareable: false,
+    share_scope: 'tenant',
+    created_at: '2026-12-05T00:00:00Z',
+    updated_at: '2026-12-05T00:00:00Z',
+  }
+  const mysqlTemplate = {
+    id: 1,
+    name: 'mysql',
+    type: 'database',
+    version: '8',
+    description: 'MySQL 动态测试库',
+    defaults: {},
+    form_schema: [{ key: 'storage.size', label: '存储大小', type: 'string', default: '1Gi' }],
+  }
+
+  await page.route('**/api/v1/agentenv/**', (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    const json = (data: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(data) })
+
+    if (request.method() === 'GET' && path.endsWith('/v1/env-templates')) {
+      return route.fulfill(json({ items: [], total: 0 }))
+    }
+    if (request.method() === 'GET' && path.endsWith('/v1/middleware/templates')) {
+      return route.fulfill(json({ items: [{ ...mysqlTemplate, manifest_tmpl: '', created_at: '', updated_at: '' }], total: 1 }))
+    }
+    if (request.method() === 'GET' && path.endsWith('/v1/middleware/instances')) {
+      return route.fulfill(json({ items: [sharedInstance], total: 1 }))
+    }
+    if (request.method() === 'PATCH' && path.endsWith('/v1/middleware/instances/301/sharing')) {
+      sharingPayload = JSON.parse(request.postData() || '{}') as Record<string, unknown>
+      sharedInstance = { ...sharedInstance, ...sharingPayload }
+      return route.fulfill(json(sharedInstance))
+    }
+    if (request.method() === 'POST' && path.endsWith('/v1/environments')) {
+      createPayload = JSON.parse(request.postData() || '{}') as Record<string, unknown>
+      environment = {
+        id: 'env-dynamic-e2e',
+        name: createPayload.name,
+        tenant: 'digital-retail',
+        project: 'online-business',
+        cluster: 'production-shanghai',
+        namespace: createPayload.namespace,
+        isolation_mode: 'space_shared',
+        owner_user: 'admin',
+        status: 'running',
+        runtime_enabled: true,
+        exposed_endpoints: [],
+        resource_refs: [],
+        expires_at: '2026-12-12T00:00:00Z',
+        created_at: '2026-12-05T00:00:00Z',
+        updated_at: '2026-12-05T00:00:00Z',
+      }
+      return route.fulfill(json(environment, 202))
+    }
+    if (request.method() === 'GET' && path.endsWith('/v1/environments')) {
+      return route.fulfill(json({ items: environment ? [environment] : [], total: environment ? 1 : 0 }))
+    }
+    if (request.method() === 'GET' && path === `${environmentPath}/status`) {
+      return route.fulfill(
+        json({
+          environment: { ...(environment ?? {}), bindings },
+          runtime: { pod_name: 'dynamic-e2e-runtime', ready: true, envd_ok: true, cdp_ready: false },
+          middlewares: middlewareRows,
+        }),
+      )
+    }
+    if (request.method() === 'GET' && path === `${environmentPath}/middleware-catalog`) {
+      return route.fulfill(
+        json({
+          policy: {
+            enabled: true,
+            allowed_templates: [],
+            allow_shared_attach: true,
+            max_instances: 6,
+            max_cpu_millicores: 4000,
+            max_memory_mb: 8192,
+            allow_pod_self_mutate: true,
+          },
+          quota: {
+            used_instances: bindings.length,
+            max_instances: 6,
+            used_cpu_millicores: bindings.length * 500,
+            max_cpu_millicores: 4000,
+            used_memory_mb: bindings.length * 512,
+            max_memory_mb: 8192,
+          },
+          templates: [mysqlTemplate],
+          shared_instances: [
+            {
+              id: 301,
+              name: 'redis-shared',
+              template_name: 'redis',
+              template_type: 'cache',
+              namespace: 'online-shop',
+              share_scope: 'tenant',
+              share_description: '集成测试缓存',
+              status: 'running',
+            },
+          ],
+        }),
+      )
+    }
+    if (request.method() === 'POST' && path === `${environmentPath}/middlewares`) {
+      const payload = JSON.parse(request.postData() || '{}') as Record<string, unknown>
+      const alias = String(payload.alias || 'mysql')
+      const binding = {
+        id: 101,
+        env_id: 'env-dynamic-e2e',
+        instance_id: 202,
+        mode: 'dedicated',
+        alias,
+        injected_env_keys: [`AGENTENV_${alias.toUpperCase()}_HOST`],
+        origin: 'dynamic',
+        created_by: 'admin',
+        created_at: '2026-12-05T01:00:00Z',
+      }
+      bindings = [...bindings, binding]
+      middlewareRows = [
+        ...middlewareRows,
+        {
+          alias,
+          mode: 'dedicated',
+          instance_id: 202,
+          instance_name: 'mysql-dynamic-e2e',
+          template_name: 'mysql',
+          status: 'running',
+          live: true,
+        },
+      ]
+      return route.fulfill(
+        json(
+          {
+            binding,
+            info: {
+              alias,
+              mode: 'dedicated',
+              instance_id: 202,
+              instance_name: 'mysql-dynamic-e2e',
+              template: 'mysql',
+              host: 'mysql-dynamic-e2e',
+              port: 3306,
+            },
+            env_prefix: `AGENTENV_${alias.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_`,
+            env_keys: [`AGENTENV_${alias.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_HOST`],
+            source_cmd: 'source /workspace/.agentenv/middlewares.env',
+            ready: true,
+          },
+          201,
+        ),
+      )
+    }
+    if (request.method() === 'DELETE' && path.startsWith(`${environmentPath}/middlewares/`)) {
+      const alias = decodeURIComponent(path.slice(`${environmentPath}/middlewares/`.length))
+      bindings = bindings.filter((binding) => binding.alias !== alias)
+      middlewareRows = middlewareRows.filter((middleware) => middleware.alias !== alias)
+      return route.fulfill({ status: 204 })
+    }
+    if (request.method() === 'GET' && path.endsWith('/v1/mcp-gateway/tokens')) {
+      return route.fulfill(json({ items: gatewayTokens, total: gatewayTokens.length }))
+    }
+    if (request.method() === 'POST' && path.endsWith('/v1/mcp-gateway/tokens')) {
+      const payload = JSON.parse(request.postData() || '{}') as Record<string, unknown>
+      const listed = {
+        id: 'agt-e2e-1',
+        name: payload.name,
+        token_prefix: 'agw_e2e_prefix',
+        scope_type: payload.scope_type,
+        owner_user: 'admin',
+        tenant: payload.tenant,
+        project: payload.project,
+        allowed_tools: payload.allowed_tools,
+        status: 'active',
+        expires_at: '2026-12-06T00:00:00Z',
+        created_at: '2026-12-05T01:00:00Z',
+      }
+      gatewayTokens = [listed]
+      return route.fulfill(
+        json(
+          {
+            ...listed,
+            token: 'agw_e2e_plaintext_secret',
+            gateway_endpoint: '/api/v1/agentenv/mcp/gateway',
+            client_configs: {
+              claude: {
+                mcpServers: {
+                  agentenv: {
+                    type: 'http',
+                    url: '/api/v1/agentenv/mcp/gateway',
+                    headers: { Authorization: 'Bearer agw_e2e_plaintext_secret' },
+                  },
+                },
+              },
+              cursor: { mcpServers: { agentenv: { type: 'http', url: '/api/v1/agentenv/mcp/gateway' } } },
+              codex: '[mcp_servers.agentenv]\nurl = "/api/v1/agentenv/mcp/gateway"\n',
+            },
+          },
+          201,
+        ),
+      )
+    }
+    if (request.method() === 'DELETE' && path.endsWith('/v1/mcp-gateway/tokens/agt-e2e-1')) {
+      gatewayTokens = gatewayTokens.map((token) => ({ ...token, status: 'revoked', revoked_at: '2026-12-05T02:00:00Z' }))
+      return route.fulfill({ status: 204 })
+    }
+    return route.fallback()
+  })
+
+  await login(page, `/control/agentenv/environments?${scope}`)
+  await page.getByRole('button', { name: '新建环境', exact: true }).click()
+  const createDialog = page.getByRole('dialog')
+  await createDialog.getByLabel('环境名称').fill('dynamic-e2e')
+  await createDialog.getByLabel('环境模板').click()
+  await page.locator('.ant-select-dropdown:visible').getByText('不预设模板（空白动态环境）', { exact: true }).click()
+  await expect(createDialog.getByLabel('Runtime 镜像（可选）')).toHaveAttribute('placeholder', '留空使用内置 Agent Runtime 镜像')
+  await createDialog.getByRole('button', { name: '创建并编排', exact: true }).click()
+  const environmentRow = page.getByRole('row').filter({ hasText: 'dynamic-e2e' })
+  await expect(environmentRow).toContainText('running')
+  expect(createPayload).not.toBeNull()
+  expect(createPayload).not.toHaveProperty('template_id')
+
+  await environmentRow.getByRole('button', { name: '详情', exact: true }).click()
+  await page.getByText('动态中间件', { exact: true }).click()
+  await expect(page.getByText('实例数 0/6', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '添加中间件', exact: true }).click()
+  const attachDialog = page.getByRole('dialog').filter({ hasText: '添加动态中间件' })
+  await attachDialog.getByLabel('别名（可选）').fill('mysql-e2e')
+  await attachDialog.getByRole('button', { name: '创建并挂载', exact: true }).click()
+  await expect(attachDialog.getByText('中间件已就绪并完成热加载', { exact: true })).toBeVisible()
+  await expect(attachDialog.getByText('AGENTENV_MYSQL_E2E_', { exact: true })).toBeVisible()
+  await attachDialog.getByRole('button', { name: /完\s*成/ }).click()
+  await expect(page.getByText('实例数 1/6', { exact: true })).toBeVisible()
+  const bindingRow = page.getByRole('row').filter({ hasText: 'mysql-dynamic-e2e' })
+  await expect(bindingRow).toContainText('动态创建')
+  await expect(bindingRow).toContainText('AGENTENV_MYSQL_E2E_*')
+  await bindingRow.getByRole('button', { name: '卸载', exact: true }).click()
+  await page.getByRole('button', { name: '确认卸载', exact: true }).click()
+  await expect(page.getByText('实例数 0/6', { exact: true })).toBeVisible()
+  await expect(page.getByText('未绑定中间件', { exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  const sidebar = page.locator('.shell-sidebar')
+  const agentenv = sidebar.getByRole('button', { name: '智能体环境', exact: true })
+  await expect(agentenv).toHaveAttribute('aria-expanded', 'false')
+  await agentenv.click()
+  await sidebar.getByRole('button', { name: '中间件实例', exact: true }).click()
+  const sharedRow = page.getByRole('row').filter({ hasText: 'redis-shared' })
+  await sharedRow.getByRole('button', { name: '共享配置', exact: true }).click()
+  const sharingDialog = page.getByRole('dialog')
+  await sharingDialog.getByRole('switch').click()
+  await sharingDialog.getByLabel('用途说明').fill('给 CI 使用的共享缓存')
+  await sharingDialog.getByRole('button', { name: '保存共享配置', exact: true }).click()
+  await expect(sharedRow).toContainText('允许共享 (tenant)')
+  expect(sharingPayload).toMatchObject({ shareable: true, share_scope: 'tenant', share_description: '给 CI 使用的共享缓存' })
+
+  await sidebar.getByRole('button', { name: 'MCP 与模型凭据', exact: true }).click()
+  await page.getByRole('button', { name: '签发网关令牌', exact: true }).click()
+  const tokenDialog = page.getByRole('dialog')
+  await tokenDialog.getByLabel('令牌名称').fill('local-claude')
+  await tokenDialog.getByRole('button', { name: '确认签发', exact: true }).click()
+  const secretDialog = page.getByRole('dialog').filter({ hasText: 'MCP 网关令牌与客户端配置' })
+  await expect(secretDialog.getByLabel('网关令牌明文')).toHaveValue('agw_e2e_plaintext_secret')
+  await expect(secretDialog.getByLabel('Claude Code 配置')).toHaveValue(/mcpServers/)
+  await secretDialog.getByRole('tab', { name: 'Codex' }).click()
+  await expect(secretDialog.getByLabel('Codex 配置')).toHaveValue(/mcp_servers\.agentenv/)
+  await expect(secretDialog.getByText('/api/v1/agentenv/mcp/gateway', { exact: true }).first()).toBeVisible()
+  await secretDialog.getByRole('button', { name: '我已妥善保存', exact: true }).click()
+  const tokenRow = page.getByRole('row').filter({ hasText: 'local-claude' })
+  await expect(tokenRow).toContainText('active')
+  await tokenRow.getByRole('button', { name: /吊\s*销/ }).click()
+  await page.getByRole('button', { name: '确认吊销', exact: true }).click()
+  await expect(tokenRow).toContainText('revoked')
+  await screenshot(page, 'agentenv-dynamic-middleware-and-gateway-pat')
+})

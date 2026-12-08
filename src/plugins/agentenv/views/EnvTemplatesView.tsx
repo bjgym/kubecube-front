@@ -1,11 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag, message } from 'antd'
+import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tag, message } from 'antd'
 import { Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
 import { cloneEnvironmentTemplate, clonePreset, errorMessage, lines, llmProviderRouteLabel } from '../domain/helpers'
-import type { EnvironmentSQLScript, EnvironmentTemplate, MiddlewareInstance, MiddlewarePreset } from '../domain/types'
+import type {
+  DynamicMiddlewarePolicy,
+  EnvironmentSQLScript,
+  EnvironmentTemplate,
+  EnvironmentVariable,
+  MiddlewareInstance,
+  MiddlewarePreset,
+} from '../domain/types'
 import { StateBlock } from '../components/StateBlock'
+import { AgentEnvTable } from '../components/AgentEnvTable'
 
 interface PresetForm extends MiddlewarePreset {
   spec_json?: string
@@ -18,10 +26,12 @@ interface TemplateFormValues {
   runtime_class_name?: string
   workspace_pvc_name?: string
   runtime_resources_json?: string
+  env_schema: EnvironmentVariable[]
   browser_enabled: boolean
   enable_novnc: boolean
   shm_size?: string
   middleware_presets: PresetForm[]
+  dynamic_middleware_policy: DynamicMiddlewarePolicy
   git_config: {
     repo_url?: string
     branch?: string
@@ -44,6 +54,24 @@ interface TemplateFormValues {
   default_ttl_minutes: number
 }
 
+const defaultDynamicMiddlewarePolicy: DynamicMiddlewarePolicy = {
+  enabled: true,
+  allowed_templates: [],
+  allow_shared_attach: true,
+  max_instances: 6,
+  max_cpu_millicores: 4000,
+  max_memory_mb: 8192,
+  allow_pod_self_mutate: true,
+}
+
+function dynamicPolicyValues(policy?: DynamicMiddlewarePolicy): DynamicMiddlewarePolicy {
+  return {
+    ...defaultDynamicMiddlewarePolicy,
+    ...policy,
+    allowed_templates: [...(policy?.allowed_templates ?? [])],
+  }
+}
+
 function emptyTemplate(): EnvironmentTemplate {
   return {
     id: 0,
@@ -51,9 +79,11 @@ function emptyTemplate(): EnvironmentTemplate {
     runtime_image: 'docker.io/kubecube/agentenv-runtime-node-python:v0.1.0',
     runtime_resources: {},
     agent_cli_config: {},
+    env_schema: [],
     browser_enabled: true,
     browser_spec: { enable_novnc: true, shm_size: '1Gi' },
     middleware_presets: [],
+    dynamic_middleware_policy: dynamicPolicyValues(),
     git_config: { repo_url: '', branch: 'main' },
     bootstrap_hooks: {},
     network_policy_spec: { mode: 'standard' },
@@ -69,6 +99,7 @@ function formValues(template: EnvironmentTemplate): TemplateFormValues {
     runtime_class_name: template.runtime_class_name ?? '',
     workspace_pvc_name: template.workspace_pvc_name ?? '',
     runtime_resources_json: pretty(template.runtime_resources),
+    env_schema: (template.env_schema ?? []).map((item) => ({ ...item })),
     browser_enabled: template.browser_enabled,
     enable_novnc: Boolean(template.browser_spec?.enable_novnc),
     shm_size: typeof template.browser_spec?.shm_size === 'string' ? template.browser_spec.shm_size : '1Gi',
@@ -76,6 +107,7 @@ function formValues(template: EnvironmentTemplate): TemplateFormValues {
       ...clonePreset(preset),
       spec_json: pretty(preset.spec_override),
     })),
+    dynamic_middleware_policy: dynamicPolicyValues(template.dynamic_middleware_policy),
     git_config: { ...template.git_config },
     wait_tcp_targets: (template.bootstrap_hooks?.wait_tcp_targets ?? []).join('\n'),
     sql_scripts_json: pretty(template.bootstrap_hooks?.sql_scripts),
@@ -156,6 +188,11 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
     queryKey: ['agentenv', 'llm-providers'],
     queryFn: ({ signal }) => context.api.listLLMProviders({ signal }),
   })
+  const middlewareKits = useQuery({
+    queryKey: ['agentenv', 'middleware-templates', context.scope.cluster],
+    queryFn: ({ signal }) => context.api.listMiddlewareTemplates({ signal }),
+    enabled: editorOpen,
+  })
 
   const save = useMutation({
     mutationFn: async (values: TemplateFormValues) => {
@@ -180,6 +217,15 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
         runtime_class_name: values.runtime_class_name?.trim() || undefined,
         workspace_pvc_name: values.workspace_pvc_name?.trim() || undefined,
         runtime_resources: { ...base.runtime_resources, ...runtimeResources },
+        env_schema: (values.env_schema ?? []).map((item) => ({
+          ...item,
+          key: item.key.trim(),
+          label: item.label.trim(),
+          group: item.group?.trim() || undefined,
+          default: item.type === 'secret' ? undefined : item.default?.trim() || undefined,
+          credential_type: item.type === 'secret' ? item.credential_type || undefined : undefined,
+          required: Boolean(item.required),
+        })),
         browser_enabled: values.browser_enabled,
         browser_spec: {
           ...(base.browser_spec ?? {}),
@@ -187,6 +233,11 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
           shm_size: values.shm_size?.trim() || '1Gi',
         },
         middleware_presets: presets,
+        dynamic_middleware_policy: {
+          ...dynamicPolicyValues(base.dynamic_middleware_policy),
+          ...values.dynamic_middleware_policy,
+          allowed_templates: values.dynamic_middleware_policy.allowed_templates ?? [],
+        },
         git_config: { ...base.git_config, ...values.git_config, repo_url: values.git_config.repo_url?.trim() || '' },
         bootstrap_hooks: buildBootstrapHooks(base, values, sqlScripts),
         network_policy_spec: {
@@ -259,7 +310,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
         empty={!templates.isLoading && !templates.error && (templates.data?.items.length ?? 0) === 0}
         emptyText="暂无环境模板"
       >
-        <Table<EnvironmentTemplate>
+        <AgentEnvTable<EnvironmentTemplate>
           rowKey="id"
           size="small"
           dataSource={templates.data?.items ?? []}
@@ -428,6 +479,55 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
           </section>
 
           <section className="agentenv-section mb-3">
+            <h3 className="agentenv-section-title">实例环境变量</h3>
+            <Form.List name="env_schema">
+              {(fields, { add, remove }) => (
+                <>
+                  {fields.map((field) => (
+                    <div className="agentenv-section mb-2" key={field.key}>
+                      <div className="agentenv-grid agentenv-grid-2">
+                        <Form.Item name={[field.name, 'key']} label="变量名" rules={[{ required: true, message: '请输入变量名' }]}>
+                          <Input placeholder="MULTICA_SERVER_URL" />
+                        </Form.Item>
+                        <Form.Item name={[field.name, 'label']} label="显示名称" rules={[{ required: true, message: '请输入显示名称' }]}>
+                          <Input placeholder="Multica Server URL" />
+                        </Form.Item>
+                        <Form.Item name={[field.name, 'type']} label="类型" rules={[{ required: true }]}>
+                          <Select
+                            options={[
+                              { value: 'string', label: '字符串' },
+                              { value: 'url', label: 'HTTP(S) URL' },
+                              { value: 'secret', label: '密钥' },
+                            ]}
+                          />
+                        </Form.Item>
+                        <Form.Item name={[field.name, 'group']} label="参数组">
+                          <Input placeholder="multica，留空表示始终启用" />
+                        </Form.Item>
+                        <Form.Item name={[field.name, 'default']} label="非密默认值">
+                          <Input placeholder="密钥类型不能设置默认值" />
+                        </Form.Item>
+                        <Form.Item name={[field.name, 'credential_type']} label="凭据类型">
+                          <Select allowClear options={[{ value: 'multica_token', label: 'Multica Token' }]} />
+                        </Form.Item>
+                        <Form.Item name={[field.name, 'required']} label="组启用时必填" valuePropName="checked">
+                          <Switch />
+                        </Form.Item>
+                      </div>
+                      <Button danger size="small" onClick={() => remove(field.name)}>
+                        移除变量
+                      </Button>
+                    </div>
+                  ))}
+                  <Button size="small" icon={<Plus size={13} />} onClick={() => add({ type: 'string', required: false })}>
+                    添加环境变量
+                  </Button>
+                </>
+              )}
+            </Form.List>
+          </section>
+
+          <section className="agentenv-section mb-3">
             <h3 className="agentenv-section-title">中间件预设</h3>
             <Form.List name="middleware_presets">
               {(fields, { add, remove }) => (
@@ -486,6 +586,50 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                 </>
               )}
             </Form.List>
+          </section>
+
+          <section className="agentenv-section mb-3">
+            <h3 className="agentenv-section-title">动态中间件策略</h3>
+            <div className="agentenv-grid agentenv-grid-2">
+              <Form.Item name={['dynamic_middleware_policy', 'enabled']} label="允许运行时动态创建/挂载中间件" valuePropName="checked">
+                <Switch />
+              </Form.Item>
+              <Form.Item
+                name={['dynamic_middleware_policy', 'allow_pod_self_mutate']}
+                label="允许 Pod 内 Agent 自主变更"
+                valuePropName="checked"
+              >
+                <Switch />
+              </Form.Item>
+              <Form.Item name={['dynamic_middleware_policy', 'allow_shared_attach']} label="允许挂载共享实例" valuePropName="checked">
+                <Switch />
+              </Form.Item>
+              <Form.Item
+                name={['dynamic_middleware_policy', 'allowed_templates']}
+                label="允许的 Kit 模板白名单"
+                extra="留空表示允许全部中间件模板。"
+              >
+                <Select
+                  mode="multiple"
+                  allowClear
+                  loading={middlewareKits.isLoading}
+                  placeholder="全部模板"
+                  options={(middlewareKits.data?.items ?? []).map((item) => ({
+                    value: item.name,
+                    label: `${item.name} (${item.type} ${item.version})`,
+                  }))}
+                />
+              </Form.Item>
+              <Form.Item name={['dynamic_middleware_policy', 'max_instances']} label="最大中间件实例数">
+                <InputNumber min={1} max={100} className="w-full" />
+              </Form.Item>
+              <Form.Item name={['dynamic_middleware_policy', 'max_cpu_millicores']} label="CPU 配额（millicores）">
+                <InputNumber min={1} step={500} className="w-full" />
+              </Form.Item>
+              <Form.Item name={['dynamic_middleware_policy', 'max_memory_mb']} label="内存配额（MiB）">
+                <InputNumber min={1} step={1024} className="w-full" />
+              </Form.Item>
+            </div>
           </section>
 
           <section className="agentenv-section mb-3">

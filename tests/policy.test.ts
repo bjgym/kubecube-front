@@ -80,4 +80,10 @@ describe('page policy', () => {
     expect(canAccessPath('/control/agentenv', tenant, features, true)).toBe(true)
     expect(canAccessPath('/control/agentenv', normal, { ...features, agentenv: false }, true)).toBe(false)
   })
+
+  it('gates /control/baseline pages behind the agentenv feature toggle', () => {
+    expect(policyForPath('/control/baseline/projects')).toEqual({ feature: 'agentenv' })
+    expect(canAccessPath('/control/baseline/applications', normal, features, true)).toBe(true)
+    expect(canAccessPath('/control/baseline/environments', normal, { ...features, agentenv: false }, true)).toBe(false)
+  })
 })

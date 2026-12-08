@@ -13,8 +13,19 @@ export function cloneEnvironmentTemplate(template: EnvironmentTemplate): Environ
     ...template,
     runtime_resources: cloneValue(template.runtime_resources ?? {}),
     agent_cli_config: cloneValue(template.agent_cli_config ?? {}),
+    env_schema: (template.env_schema ?? []).map((item) => ({ ...item })),
     ...(template.browser_spec !== undefined ? { browser_spec: cloneValue(template.browser_spec) } : {}),
     middleware_presets: (template.middleware_presets ?? []).map((preset) => clonePreset(preset)),
+    ...(template.dynamic_middleware_policy !== undefined
+      ? {
+          dynamic_middleware_policy: {
+            ...template.dynamic_middleware_policy,
+            ...(template.dynamic_middleware_policy.allowed_templates !== undefined
+              ? { allowed_templates: [...template.dynamic_middleware_policy.allowed_templates] }
+              : {}),
+          },
+        }
+      : {}),
     git_config: { ...template.git_config },
     bootstrap_hooks: {
       ...template.bootstrap_hooks,

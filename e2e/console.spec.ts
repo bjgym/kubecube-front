@@ -106,7 +106,7 @@ test('login, redirect guard, History API shell geometry and logout', async ({ pa
   await expect(page.url()).not.toContain('#')
 })
 
-test('login rejects an external next target and protected routes redirect to login first', async ({ page }) => {
+test('login rejects an external next target and protected routes redirect to login first', async ({ page, baseURL }) => {
   const protectedPath = `/control/deployments/list?${scope}`
   await page.goto(protectedPath)
   await expect(page).toHaveURL(/\/login\?next=/)
@@ -124,7 +124,7 @@ test('login rejects an external next target and protected routes redirect to log
   await page.getByPlaceholder('请输入密码').fill('Admin@12345')
   await page.getByRole('button', { name: /登\s*录/ }).click()
   await expect(page).not.toHaveURL(/evil\.example\.com/)
-  expect(new URL(page.url()).host).toBe('127.0.0.1:4330')
+  expect(new URL(page.url()).host).toBe(new URL(baseURL ?? 'http://127.0.0.1:4330').host)
 })
 
 test('workspace overview and four-level ScopeBar switches use History API URLs', async ({ page }) => {
@@ -171,6 +171,9 @@ test('workloads list, create, detail, YAML editor, YAML composer and CRD pages',
   await expect(page.getByPlaceholder('例如 order-service')).toHaveValue('example-app')
 
   await page.goto(`/control/deployments/list?${scope}`)
+  const cloud = page.locator('.shell-sidebar').getByRole('button', { name: '云环境', exact: true })
+  await expect(cloud).toHaveAttribute('aria-expanded', 'false')
+  await cloud.click()
   await page.locator('.shell-sidebar').getByRole('button', { name: 'YAML 编排', exact: true }).click()
   await expect(page.getByRole('dialog').filter({ hasText: 'YAML 编排' })).toBeVisible()
   await expect(page.getByText('目标集群：production-shanghai', { exact: false })).toBeVisible()
@@ -230,24 +233,54 @@ test('netmgmt renders standalone and as the Cluster Detail network tab', async (
   await expect(page.getByText('集群 production-shanghai', { exact: true })).toBeVisible()
 })
 
-test('agentenv standalone exposes all six tabs', async ({ page }) => {
+test('agentenv restores a deleted environment', async ({ page }) => {
   await installExtensionRoutes(page)
-  await login(page, `/control/agentenv?${scope}`)
-  await expect(page.getByTestId('agentenv-console')).toBeVisible()
-  await expect(page.getByRole('heading', { name: '智能体环境控制台', exact: true })).toBeVisible()
-
-  const tabs: Array<[string, string]> = [
-    ['环境实例', 'agentenv-environments-view'],
-    ['环境模板', 'agentenv-env-templates-view'],
-    ['中间件中心', 'agentenv-middleware-view'],
-    ['网关与路由', 'agentenv-gateways-view'],
-    ['MCP 与模型凭据', 'agentenv-credentials-view'],
-    ['E2E 执行记录', 'agentenv-runs-view'],
-  ]
-  for (const [label, testId] of tabs) {
-    await page.getByText(label, { exact: true }).click()
-    await expect(page.getByTestId(testId)).toBeVisible()
+  const environment = {
+    id: 'env-deleted',
+    name: 'deleted-env',
+    template_id: 1,
+    cluster: 'production-shanghai',
+    namespace: 'online-shop',
+    isolation_mode: 'space_shared',
+    owner_user: 'admin',
+    status: 'deleted',
+    exposed_endpoints: [],
+    resource_refs: [],
+    expires_at: '2026-12-05T12:00:00Z',
+    created_at: '2026-12-05T08:00:00Z',
+    updated_at: '2026-12-05T09:00:00Z',
   }
+  let restored = false
+  await page.route('**/api/v1/agentenv/**', (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (request.method() === 'POST' && url.pathname.endsWith('/v1/environments/env-deleted/restore')) {
+      restored = true
+      return route.fulfill({
+        status: 202,
+        contentType: 'application/json',
+        body: JSON.stringify({ ...environment, status: 'seeding' }),
+      })
+    }
+    if (request.method() === 'GET' && url.pathname.endsWith('/v1/environments')) {
+      const items =
+        restored || url.searchParams.get('include_deleted') === 'true' ? [{ ...environment, status: restored ? 'seeding' : 'deleted' }] : []
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items, total: items.length }) })
+    }
+    return route.fallback()
+  })
+
+  await login(page, `/control/agentenv/environments?${scope}`)
+  await page.getByRole('checkbox', { name: '显示已删除', exact: true }).check()
+  const row = page.getByRole('row').filter({ hasText: 'deleted-env' })
+  await expect(row).toBeVisible()
+  await row.getByRole('button', { name: '恢复', exact: true }).click()
+  await page
+    .getByRole('tooltip')
+    .getByRole('button', { name: /恢\s*复/ })
+    .click()
+  await expect(row).toContainText('seeding')
+  await expect(row.getByRole('button', { name: /销\s*毁/ })).toBeVisible()
 })
 
 test('cloud environment groups core menus and collapses independently', async ({ page }) => {
@@ -258,12 +291,17 @@ test('cloud environment groups core menus and collapses independently', async ({
   const childLabels = ['工作负载', '服务与发现', '存储声明', '配置中心', 'YAML 编排', '自定义资源', 'Cloud Shell']
 
   await expect(cloud).toBeVisible()
-  await expect(sidebar.getByRole('button', { name: '智能体环境', exact: true })).toBeVisible()
+  await expect(cloud).toHaveAttribute('aria-expanded', 'false')
+  const agentenv = sidebar.getByRole('button', { name: '智能体环境', exact: true })
+  await expect(agentenv).toBeVisible()
+  await expect(agentenv).toHaveAttribute('aria-expanded', 'false')
+  for (const label of childLabels) await expect(sidebar.getByText(label, { exact: true })).toHaveCount(0)
+
+  await cloud.click()
+  await expect(cloud).toHaveAttribute('aria-expanded', 'true')
   for (const label of childLabels) await expect(sidebar.getByText(label, { exact: true })).toBeVisible()
   const cloudPadding = await cloud.evaluate((element) => getComputedStyle(element).paddingLeft)
-  const agentenvPadding = await sidebar
-    .getByRole('button', { name: '智能体环境', exact: true })
-    .evaluate((element) => getComputedStyle(element).paddingLeft)
+  const agentenvPadding = await agentenv.evaluate((element) => getComputedStyle(element).paddingLeft)
   const workloadPadding = await sidebar
     .getByRole('button', { name: '工作负载', exact: true })
     .evaluate((element) => getComputedStyle(element).paddingLeft)
@@ -275,7 +313,8 @@ test('cloud environment groups core menus and collapses independently', async ({
 
   await cloud.click()
   for (const label of childLabels) await expect(sidebar.getByText(label, { exact: true })).toHaveCount(0)
-  await sidebar.getByRole('button', { name: '智能体环境', exact: true }).click()
+  await agentenv.click()
+  await expect(agentenv).toHaveAttribute('aria-expanded', 'true')
   await expect(cloud).toHaveAttribute('aria-expanded', 'false')
   for (const label of childLabels) await expect(sidebar.getByText(label, { exact: true })).toHaveCount(0)
 

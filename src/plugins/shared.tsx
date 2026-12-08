@@ -73,7 +73,7 @@ export function NavGroup({
   label: string
   icon?: ComponentType<{ size?: number }>
 }) {
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(false)
   const contentId = useId()
   const hasChildren = Boolean(navProps.children)
   const depth = navProps.depth ?? 0

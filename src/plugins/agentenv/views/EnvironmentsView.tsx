@@ -1,16 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Checkbox, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Table, Tag, message } from 'antd'
+import { Alert, Button, Checkbox, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Tag, message } from 'antd'
 import { Eye, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage, llmProviderRouteLabel } from '../domain/helpers'
-import type { EnvironmentInstance, ResetEnvironmentPayload } from '../domain/types'
+import type { EnvironmentInstance, MiddlewarePreset, ResetEnvironmentPayload } from '../domain/types'
+import { AgentEnvTable } from '../components/AgentEnvTable'
 import { EnvironmentInspector } from '../components/EnvironmentInspector'
 import { StateBlock } from '../components/StateBlock'
 
 interface CreateEnvironmentForm {
   name: string
   template_id: number
+  runtime_image?: string
   namespace: string
   isolation_mode: 'space_shared' | 'dedicated_ns'
   ttl_minutes: number
@@ -21,6 +23,11 @@ interface CreateEnvironmentForm {
   llm_provider_id?: number
   llm_model?: string
   llm_max_tokens?: number
+  env_values?: Record<string, string>
+  env_secret_sources?: Record<string, 'credential' | 'manual'>
+  env_credential_refs?: Record<string, number>
+  middlewares?: MiddlewarePreset[]
+  replace_template_presets?: boolean
 }
 
 export function EnvironmentsView({
@@ -48,6 +55,7 @@ export function EnvironmentsView({
   const [resetForm] = Form.useForm<ResetEnvironmentPayload>()
   const selectedTemplateId = Form.useWatch('template_id', createForm)
   const selectedProviderId = Form.useWatch('llm_provider_id', createForm)
+  const selectedSecretSources = Form.useWatch('env_secret_sources', createForm) ?? {}
 
   const environments = useQuery({
     queryKey: [
@@ -84,9 +92,25 @@ export function EnvironmentsView({
     queryFn: ({ signal }) => context.api.listLLMProviders({ signal }),
     enabled: createOpen,
   })
+  const integrationCredentials = useQuery({
+    queryKey: ['agentenv', 'integration-credentials'],
+    queryFn: ({ signal }) => context.api.listIntegrationCredentials({ signal }),
+    enabled: createOpen,
+  })
+  const middlewareTemplates = useQuery({
+    queryKey: ['agentenv', 'middleware-templates', context.scope.cluster],
+    queryFn: ({ signal }) => context.api.listMiddlewareTemplates({ signal }),
+    enabled: createOpen,
+  })
+  const middlewareInstances = useQuery({
+    queryKey: ['agentenv', 'middleware-instances', context.scope.cluster],
+    queryFn: ({ signal }) => context.api.listMiddlewareInstances(context.scope.cluster, { signal }),
+    enabled: createOpen,
+  })
 
   const selectedTemplate = templates.data?.items.find((item) => item.id === selectedTemplateId)
   const selectedProvider = providers.data?.items.find((item) => item.id === selectedProviderId)
+  const variableGroups = [...new Set((selectedTemplate?.env_schema ?? []).map((item) => item.group).filter(Boolean))] as string[]
   useEffect(() => {
     const items = environments.data?.items
     if (!items) return
@@ -102,7 +126,7 @@ export function EnvironmentsView({
 
   const create = useMutation({
     mutationFn: async (values: CreateEnvironmentForm) => {
-      const overrides = Object.fromEntries(
+      const overrides: Record<string, string> = Object.fromEntries(
         (values.env_overrides ?? '')
           .split('\n')
           .map((line) => line.trim())
@@ -112,9 +136,22 @@ export function EnvironmentsView({
             return [line.slice(0, index).trim(), line.slice(index + 1).trim()]
           }),
       )
+      const template = templates.data?.items.find((item) => item.id === values.template_id)
+      const credentialRefs: Record<string, number> = {}
+      for (const variable of template?.env_schema ?? []) {
+        if (variable.type === 'secret' && variable.credential_type && values.env_secret_sources?.[variable.key] !== 'manual') {
+          const credentialID = values.env_credential_refs?.[variable.key]
+          if (credentialID) credentialRefs[variable.key] = credentialID
+          delete overrides[variable.key]
+          continue
+        }
+        const value = values.env_values?.[variable.key]?.trim()
+        if (value) overrides[variable.key] = value
+      }
       return context.api.createEnvironment({
         name: values.name.trim(),
-        template_id: values.template_id,
+        template_id: values.template_id || undefined,
+        runtime_image: values.template_id ? undefined : values.runtime_image?.trim() || undefined,
         cluster: context.scope.cluster,
         namespace: values.namespace.trim(),
         isolation_mode: values.isolation_mode,
@@ -128,6 +165,18 @@ export function EnvironmentsView({
         llm_model: values.llm_model?.trim() || undefined,
         llm_max_tokens: values.llm_max_tokens,
         env_overrides: overrides,
+        env_groups: [...new Set((template?.env_schema ?? []).map((item) => item.group).filter(Boolean))] as string[],
+        env_credential_refs: credentialRefs,
+        middlewares: values.middlewares?.length
+          ? values.middlewares.map((preset) => ({
+              alias: preset.alias.trim(),
+              mode: preset.mode,
+              template_name: preset.mode === 'dedicated' ? preset.template_name : undefined,
+              shared_instance_id: preset.mode === 'shared_attached' ? preset.shared_instance_id : undefined,
+              reset_hook: preset.reset_hook?.trim() || undefined,
+            }))
+          : undefined,
+        replace_template_presets: values.template_id ? Boolean(values.replace_template_presets) : undefined,
       })
     },
     onSuccess: async (created) => {
@@ -155,6 +204,16 @@ export function EnvironmentsView({
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'environments'] })
       void message.success('环境已销毁')
+    },
+    onError: (error) => void message.error(errorMessage(error)),
+  })
+  const restore = useMutation({
+    mutationFn: (id: string) => context.api.restoreEnvironment(id),
+    onSuccess: async (restored) => {
+      onSelectEnvironment(restored.id)
+      await queryClient.invalidateQueries({ queryKey: ['agentenv', 'environments'] })
+      await queryClient.invalidateQueries({ queryKey: ['agentenv', 'environment-status'] })
+      void message.success('环境已恢复并开始重新编排')
     },
     onError: (error) => void message.error(errorMessage(error)),
   })
@@ -198,7 +257,7 @@ export function EnvironmentsView({
         empty={!environments.isLoading && !environments.error && filtered.length === 0}
         emptyText="当前作用域暂无环境实例"
       >
-        <Table<EnvironmentInstance>
+        <AgentEnvTable<EnvironmentInstance>
           rowKey="id"
           size="small"
           dataSource={filtered}
@@ -244,33 +303,49 @@ export function EnvironmentsView({
                   <Button type="link" size="small" icon={<Eye size={13} />} onClick={() => setInspectTarget(row)}>
                     详情
                   </Button>
-                  <Button type="link" size="small" onClick={() => onOpenCredentials(row.id)}>
-                    凭据
-                  </Button>
-                  <Button type="link" size="small" onClick={() => onOpenRuns(row.id)}>
-                    E2E
-                  </Button>
-                  <Button
-                    type="link"
-                    size="small"
-                    icon={<RotateCcw size={13} />}
-                    disabled={row.status !== 'running'}
-                    onClick={() => setResetTarget(row)}
-                  >
-                    Reset
-                  </Button>
-                  <Popconfirm
-                    title={`销毁环境 ${row.name}？`}
-                    description="运行中的资源、中间件绑定和临时凭据会被清理。"
-                    okText="销毁"
-                    cancelText="取消"
-                    okButtonProps={{ danger: true }}
-                    onConfirm={() => remove.mutate(row.id)}
-                  >
-                    <Button type="link" danger size="small" icon={<Trash2 size={13} />} disabled={row.status === 'deleted'}>
-                      销毁
-                    </Button>
-                  </Popconfirm>
+                  {row.status === 'deleted' ? (
+                    <Popconfirm
+                      title={`恢复环境 ${row.name}？`}
+                      description="将按当前模板重新创建运行资源；未持久化的数据无法恢复。"
+                      okText="恢复"
+                      cancelText="取消"
+                      onConfirm={() => restore.mutate(row.id)}
+                    >
+                      <Button type="link" size="small" icon={<RotateCcw size={13} />}>
+                        恢复
+                      </Button>
+                    </Popconfirm>
+                  ) : (
+                    <>
+                      <Button type="link" size="small" onClick={() => onOpenCredentials(row.id)}>
+                        凭据
+                      </Button>
+                      <Button type="link" size="small" onClick={() => onOpenRuns(row.id)}>
+                        E2E
+                      </Button>
+                      <Button
+                        type="link"
+                        size="small"
+                        icon={<RotateCcw size={13} />}
+                        disabled={row.status !== 'running'}
+                        onClick={() => setResetTarget(row)}
+                      >
+                        Reset
+                      </Button>
+                      <Popconfirm
+                        title={`销毁环境 ${row.name}？`}
+                        description="运行中的资源、中间件绑定和临时凭据会被清理。"
+                        okText="销毁"
+                        cancelText="取消"
+                        okButtonProps={{ danger: true }}
+                        onConfirm={() => remove.mutate(row.id)}
+                      >
+                        <Button type="link" danger size="small" icon={<Trash2 size={13} />}>
+                          销毁
+                        </Button>
+                      </Popconfirm>
+                    </>
+                  )}
                 </Space>
               ),
             },
@@ -280,7 +355,7 @@ export function EnvironmentsView({
 
       <Modal
         open={createOpen}
-        title="创建基准环境"
+        title="创建运行时实例"
         width={680}
         destroyOnHidden
         okText="创建并编排"
@@ -297,10 +372,12 @@ export function EnvironmentsView({
           form={createForm}
           layout="vertical"
           initialValues={{
+            template_id: 0,
             namespace: context.scope.namespace || 'default',
             isolation_mode: 'space_shared',
-            ttl_minutes: 240,
+            ttl_minutes: 10080,
             use_own_llm_key: false,
+            replace_template_presets: false,
           }}
           onFinish={(values) => create.mutate(values)}
         >
@@ -308,17 +385,34 @@ export function EnvironmentsView({
             <Form.Item name="name" label="环境名称" rules={[{ required: true, message: '请输入环境名称' }]}>
               <Input placeholder="小写 DNS 标签，例如 checkout-e2e" />
             </Form.Item>
-            <Form.Item name="template_id" label="环境模板" rules={[{ required: true, message: '请选择环境模板' }]}>
+            <Form.Item name="template_id" label="环境模板">
               <Select
                 showSearch
                 loading={templates.isLoading}
                 optionFilterProp="label"
-                options={(templates.data?.items ?? []).map((item) => ({
-                  value: item.id,
-                  label: `${item.name} (${item.runtime_image})`,
-                }))}
+                onChange={(templateId) => {
+                  const template = templates.data?.items.find((item) => item.id === templateId)
+                  createForm.setFieldsValue({
+                    ttl_minutes: template?.default_ttl_minutes || 10080,
+                    env_values: {},
+                    env_secret_sources: {},
+                    env_credential_refs: {},
+                  })
+                }}
+                options={[
+                  { value: 0, label: '不预设模板（空白动态环境）' },
+                  ...(templates.data?.items ?? []).map((item) => ({
+                    value: item.id,
+                    label: `${item.name} (${item.runtime_image})`,
+                  })),
+                ]}
               />
             </Form.Item>
+            {selectedTemplateId === 0 ? (
+              <Form.Item name="runtime_image" label="Runtime 镜像（可选）">
+                <Input placeholder="留空使用内置 Agent Runtime 镜像" />
+              </Form.Item>
+            ) : null}
             <Form.Item name="namespace" label="目标命名空间" rules={[{ required: true, message: '请输入命名空间' }]}>
               <Input placeholder="Space 对应命名空间" />
             </Form.Item>
@@ -376,17 +470,177 @@ export function EnvironmentsView({
             </Form.Item>
           </div>
           {selectedTemplate ? (
-            <Alert
-              className="mb-3"
-              type="info"
-              showIcon
-              title={`模板绑定中间件：${selectedTemplate.middleware_presets.map((item) => `${item.alias}(${item.mode})`).join('、') || '无'}`}
-              description={`模板网络策略 ${selectedTemplate.network_policy_spec.mode}；Git ${selectedTemplate.git_config.repo_url || '未配置'}。`}
-            />
+            <div className="agentenv-create-template-summary">
+              <Alert
+                type="info"
+                showIcon
+                title={`模板绑定中间件：${selectedTemplate.middleware_presets.map((item) => `${item.alias}(${item.mode})`).join('、') || '无'}`}
+                description={`模板网络策略 ${selectedTemplate.network_policy_spec.mode}；Git ${selectedTemplate.git_config.repo_url || '未配置'}。`}
+              />
+            </div>
           ) : null}
-          <Form.Item name="env_overrides" label="附加环境变量">
-            <Input.TextArea rows={3} placeholder={'每行一条 KEY=VALUE，例如\nAPI_BASE_URL=http://example.local'} />
-          </Form.Item>
+          <div className="agentenv-env-variables" data-testid="agentenv-env-variables">
+            <h3 className="agentenv-section-title">环境变量</h3>
+            {(selectedTemplate?.env_schema ?? []).some((item) => !item.group) ? (
+              <section className="agentenv-section mb-3">
+                <h3 className="agentenv-section-title">实例参数</h3>
+                {(selectedTemplate?.env_schema ?? [])
+                  .filter((item) => !item.group)
+                  .map((variable) => (
+                    <Form.Item
+                      key={variable.key}
+                      name={['env_values', variable.key]}
+                      label={variable.label}
+                      initialValue={variable.default}
+                      rules={[{ required: variable.required, message: `请填写${variable.label}` }]}
+                    >
+                      {variable.type === 'secret' ? <Input.Password autoComplete="off" /> : <Input />}
+                    </Form.Item>
+                  ))}
+              </section>
+            ) : null}
+            {variableGroups.map((group) => {
+              const variables = (selectedTemplate?.env_schema ?? []).filter((item) => item.group === group)
+              return (
+                <section className="agentenv-section mb-3" key={group} data-testid={`agentenv-env-group-${group}`}>
+                  {variables.map((variable) => {
+                    if (variable.type !== 'secret' || !variable.credential_type) {
+                      return (
+                        <Form.Item
+                          key={variable.key}
+                          name={['env_values', variable.key]}
+                          label={variable.label}
+                          initialValue={variable.default}
+                          rules={[{ required: variable.required, message: `请填写${variable.label}` }]}
+                        >
+                          {variable.type === 'secret' ? <Input.Password autoComplete="off" /> : <Input />}
+                        </Form.Item>
+                      )
+                    }
+                    const source = selectedSecretSources[variable.key] ?? 'credential'
+                    const options = (integrationCredentials.data?.items ?? [])
+                      .filter(
+                        (item) =>
+                          item.type === variable.credential_type && (item.scope === 'platform' || item.tenant === context.scope.tenant),
+                      )
+                      .map((item) => ({ value: item.id, label: `${item.name} (${item.scope})` }))
+                    return (
+                      <div key={variable.key}>
+                        <Form.Item name={['env_secret_sources', variable.key]} label={`${variable.label}来源`} initialValue="credential">
+                          <Select
+                            options={[
+                              { value: 'credential', label: '从凭据中心选择' },
+                              { value: 'manual', label: '手工输入' },
+                            ]}
+                          />
+                        </Form.Item>
+                        {source === 'credential' ? (
+                          <Form.Item
+                            name={['env_credential_refs', variable.key]}
+                            label={variable.label}
+                            rules={[{ required: true, message: `请选择${variable.label}` }]}
+                          >
+                            <Select options={options} placeholder={options.length ? '选择集成凭据' : '请先在凭据中心创建 Multica Token'} />
+                          </Form.Item>
+                        ) : (
+                          <Form.Item
+                            name={['env_values', variable.key]}
+                            label={variable.label}
+                            rules={[{ required: variable.required, message: `请输入${variable.label}` }]}
+                          >
+                            <Input.Password autoComplete="off" />
+                          </Form.Item>
+                        )}
+                      </div>
+                    )
+                  })}
+                </section>
+              )
+            })}
+            <Form.Item name="env_overrides" label="附加环境变量">
+              <Input.TextArea rows={3} placeholder={'每行一条 KEY=VALUE，例如\nAPI_BASE_URL=http://example.local'} />
+            </Form.Item>
+          </div>
+          <section className="agentenv-section mt-3">
+            <h3 className="agentenv-section-title">初始动态中间件（可选）</h3>
+            {selectedTemplate ? (
+              <Form.Item name="replace_template_presets" valuePropName="checked">
+                <Checkbox>替换模板预设中间件（关闭时追加或按 Alias 覆盖）</Checkbox>
+              </Form.Item>
+            ) : null}
+            <Form.List name="middlewares">
+              {(fields, { add, remove }) => (
+                <>
+                  {fields.map((field) => (
+                    <div className="agentenv-section mb-2" key={field.key}>
+                      <div className="agentenv-grid agentenv-grid-2">
+                        <Form.Item name={[field.name, 'alias']} label="Alias" rules={[{ required: true, message: '请输入中间件 Alias' }]}>
+                          <Input placeholder="mysql / redis" />
+                        </Form.Item>
+                        <Form.Item name={[field.name, 'mode']} label="模式" rules={[{ required: true }]}>
+                          <Select
+                            options={[
+                              { value: 'dedicated', label: '新建独占实例' },
+                              { value: 'shared_attached', label: '挂载共享实例' },
+                            ]}
+                          />
+                        </Form.Item>
+                        <Form.Item noStyle shouldUpdate>
+                          {({ getFieldValue }) =>
+                            getFieldValue(['middlewares', field.name, 'mode']) === 'shared_attached' ? (
+                              <Form.Item
+                                name={[field.name, 'shared_instance_id']}
+                                label="共享实例"
+                                rules={[{ required: true, message: '请选择共享实例' }]}
+                              >
+                                <Select
+                                  options={(middlewareInstances.data?.items ?? [])
+                                    .filter((item) => item.shareable)
+                                    .map((item) => ({
+                                      value: item.id,
+                                      label: `#${item.id} ${item.name} (${item.share_scope || 'tenant'})`,
+                                    }))}
+                                />
+                              </Form.Item>
+                            ) : (
+                              <Form.Item
+                                name={[field.name, 'template_name']}
+                                label="中间件模板"
+                                rules={[{ required: true, message: '请选择中间件模板' }]}
+                              >
+                                <Select
+                                  showSearch
+                                  loading={middlewareTemplates.isLoading}
+                                  optionFilterProp="label"
+                                  options={(middlewareTemplates.data?.items ?? []).map((item) => ({
+                                    value: item.name,
+                                    label: `${item.name} (${item.type} ${item.version})`,
+                                  }))}
+                                />
+                              </Form.Item>
+                            )
+                          }
+                        </Form.Item>
+                        <Form.Item name={[field.name, 'reset_hook']} label="Reset Hook（可选）">
+                          <Input />
+                        </Form.Item>
+                      </div>
+                      <Button danger size="small" onClick={() => remove(field.name)}>
+                        移除中间件
+                      </Button>
+                    </div>
+                  ))}
+                  <Button
+                    size="small"
+                    icon={<Plus size={13} />}
+                    onClick={() => add({ alias: '', mode: 'dedicated', template_name: middlewareTemplates.data?.items[0]?.name })}
+                  >
+                    添加初始中间件
+                  </Button>
+                </>
+              )}
+            </Form.List>
+          </section>
         </Form>
       </Modal>
 

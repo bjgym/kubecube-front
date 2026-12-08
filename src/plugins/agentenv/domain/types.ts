@@ -50,6 +50,9 @@ export interface MiddlewareInstance {
   spec: Record<string, unknown>
   status: string
   resource_refs: ResourceRef[]
+  shareable?: boolean
+  share_scope?: 'tenant' | 'project' | 'cluster'
+  share_description?: string
   created_at: string
   updated_at: string
 }
@@ -150,9 +153,11 @@ export interface EnvironmentTemplate {
   workspace_pvc_name?: string
   runtime_resources: Record<string, unknown>
   agent_cli_config: Record<string, unknown>
+  env_schema: EnvironmentVariable[]
   browser_enabled: boolean
   browser_spec?: Record<string, unknown>
   middleware_presets: MiddlewarePreset[]
+  dynamic_middleware_policy?: DynamicMiddlewarePolicy
   git_config: EnvironmentGitConfig
   bootstrap_hooks: EnvironmentBootstrapHooks
   network_policy_spec: EnvironmentNetworkPolicy
@@ -162,14 +167,279 @@ export interface EnvironmentTemplate {
   updated_at?: string
 }
 
-export interface ExposedEndpoint {
+export interface DynamicMiddlewarePolicy {
+  enabled: boolean
+  allowed_templates?: string[]
+  allow_shared_attach: boolean
+  max_instances: number
+  max_cpu_millicores: number
+  max_memory_mb: number
+  allow_pod_self_mutate: boolean
+}
+
+export interface EnvironmentVariable {
+  key: string
+  label: string
+  type: 'string' | 'url' | 'secret'
+  required?: boolean
+  default?: string
+  group?: string
+  credential_type?: string
+}
+
+export interface IntegrationCredential {
+  id: number
+  name: string
+  scope: 'platform' | 'tenant'
+  tenant?: string
+  type: IntegrationCredentialType
+  description?: string
+  metadata?: Record<string, unknown>
+  created_at: string
+  updated_at: string
+}
+
+export type IntegrationCredentialType = 'multica_token' | 'git_https' | 'git_ssh' | 'container_registry'
+
+export interface CreateIntegrationCredentialPayload {
+  name: string
+  scope: 'platform' | 'tenant'
+  tenant?: string
+  type: IntegrationCredentialType
+  description?: string
+  metadata?: Record<string, unknown>
+  secret: string
+}
+
+export type ProjectType = 'java' | 'go' | 'node' | 'web_spa' | 'python' | 'dockerfile'
+
+export interface PipelineStageSpec {
   id: string
-  target_type: string
-  target: string
-  gateway_type: string
-  internal_host: string
-  addresses: string[]
+  name: string
+  kind: string
+  enabled: boolean
+  image?: string
+  params?: Record<string, unknown>
+  custom_script?: string
+  env?: Record<string, string>
+  timeout_sec?: number
+}
+
+export interface SpaProxyRule {
+  path_prefix: string
+  target_service: string
+  target_port: number
+}
+
+export interface ProjectDeploySpec {
+  container_port: number
+  command?: string[]
+  args?: string[]
+  readiness_path?: string
+  initial_delay_sec?: number
+  resources?: Record<string, unknown>
+  dockerfile_mode: 'auto' | 'repo' | 'inline' | string
+  dockerfile_path?: string
+  inline_dockerfile?: string
+  spa_api_proxy_rules?: SpaProxyRule[]
+}
+
+export interface ProjectRepo {
+  id: number
+  name: string
+  display_name?: string
+  tenant: string
+  project?: string
+  description?: string
+  repo_url: string
+  default_branch: string
+  subdir?: string
+  git_credential_id?: number
+  registry_cred_id?: number
+  project_type: ProjectType
+  stages: PipelineStageSpec[]
+  deploy_spec: ProjectDeploySpec
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
+export type ProjectRepoPayload = Omit<ProjectRepo, 'id' | 'created_by' | 'created_at' | 'updated_at'>
+
+export interface ProjectPreset {
+  type: ProjectType
+  display_name: string
+  description: string
+  stages: PipelineStageSpec[]
+  deploy_spec: ProjectDeploySpec
+}
+
+export interface ProjectDockerfilePreview {
+  project_id: number
+  dockerfile_mode: string
+  dockerfile: string
+  extra_files: Record<string, string>
+}
+
+export interface AppProjectItem {
+  project_id: number
+  service_name: string
+  default_branch?: string
+  replicas: number
+  deploy_order: number
+  port_override?: number
+  env_mappings?: Record<string, string>
+}
+
+export interface AppIngressRoute {
+  host_prefix?: string
+  path: string
+  service_name: string
+  port?: number
+}
+
+export interface CompanionRuntimeSpec {
+  default_enabled: boolean
+  template_id?: number
+  browser_enabled: boolean
+  llm_provider_id?: number
+  llm_model?: string
+}
+
+export interface ApplicationBlueprint {
+  id: number
+  name: string
+  display_name?: string
+  tenant: string
+  project?: string
+  description?: string
+  isolation_default: 'dedicated_ns' | 'space_shared' | string
+  default_ttl_minutes: number
+  projects: AppProjectItem[]
+  artifact_repository_template?: string
+  image_registry_template?: string
+  artifact_repository_instance_id?: number
+  image_registry_instance_id?: number
+  middleware_presets: MiddlewarePreset[]
+  bootstrap_hooks: EnvironmentBootstrapHooks
+  ingress_routes: AppIngressRoute[]
+  global_env?: Record<string, string>
+  companion_runtime: CompanionRuntimeSpec
+  dynamic_policy?: DynamicMiddlewarePolicy
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
+export type ApplicationBlueprintPayload = Omit<ApplicationBlueprint, 'id' | 'created_by' | 'created_at' | 'updated_at'>
+
+export interface AppEnvironmentService {
+  name: string
+  service_name: string
+  resource_name?: string
+  project_id: number
+  branch: string
   port: number
+  replicas: number
+  deploy_order: number
+  status: string
+  image_ref?: string
+  [key: string]: unknown
+}
+
+export interface PipelineRunStageStatus {
+  id: string
+  name?: string
+  kind?: string
+  service_name?: string
+  project_id?: number
+  branch?: string
+  status?: string
+  job_name?: string
+  image_ref?: string
+  error?: string
+  logs?: Record<string, string> | string
+  stages?: Array<Record<string, unknown>>
+  [key: string]: unknown
+}
+
+export interface PipelineRun {
+  id: string
+  env_id: string
+  app_id: number
+  project_id?: number
+  service_name?: string
+  scope: 'app_full' | 'service_single' | string
+  branch?: string
+  commit_sha?: string
+  image_ref?: string
+  trigger_source: string
+  trigger_actor: string
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | string
+  stages_status: PipelineRunStageStatus[]
+  k8s_job_name?: string
+  error_message?: string
+  started_at?: string | null
+  finished_at?: string | null
+  created_at: string
+}
+
+export interface PipelineRunLogs {
+  run_id: string
+  status: string
+  tail: number
+  logs: Record<string, string>
+  stages_status: PipelineRunStageStatus[]
+}
+
+export interface CreateAppEnvironmentPayload {
+  app_id: number
+  name: string
+  tenant?: string
+  project?: string
+  cluster: string
+  namespace: string
+  isolation_mode: 'dedicated_ns' | 'space_shared' | string
+  ttl_minutes?: number
+  branch_overrides?: Record<string, string>
+  selected_services?: string[]
+  enable_runtime?: boolean
+  gateway_type?: 'nodeport' | 'ingress'
+  ingress_host?: string
+  node_port?: number
+  env_overrides?: Record<string, string>
+}
+
+export interface CreateAppEnvironmentResult {
+  environment: EnvironmentInstance
+  run: PipelineRun
+}
+
+export interface BuiltinRegistryStatus {
+  default_mode: 'credential' | 'builtin' | string
+  builtin_enabled: boolean
+  ready: boolean
+  push_endpoint: string
+  pull_endpoint: string
+  node_port: number
+  namespace: string
+}
+
+export interface ExposedEndpoint {
+  id?: string
+  target_type?: string
+  target?: string
+  type?: string
+  gateway_type: string
+  internal_host?: string
+  addresses?: string[]
+  urls?: string[]
+  service_name?: string
+  resource_name?: string
+  host?: string
+  path?: string
+  port?: number
+  node_port?: number
 }
 
 export interface MiddlewareBinding {
@@ -180,12 +450,16 @@ export interface MiddlewareBinding {
   alias: string
   injected_env_keys: string[]
   reset_hook?: string
+  origin?: 'preset' | 'create_override' | 'dynamic'
+  created_by?: string
+  created_at?: string
 }
 
 export interface EnvironmentInstance {
   id: string
   name: string
-  template_id: number
+  template_id?: number
+  app_id?: number
   tenant?: string
   project?: string
   cluster: string
@@ -196,12 +470,96 @@ export interface EnvironmentInstance {
   status_message?: string
   runtime_pod_name?: string
   runtime_deployment_name?: string
+  env_key?: string
+  mode?: string
+  runtime_enabled?: boolean
+  dynamic_policy?: DynamicMiddlewarePolicy
+  app_services?: AppEnvironmentService[]
+  branch_overrides?: Record<string, string>
+  latest_pipeline_run_id?: string
   exposed_endpoints: ExposedEndpoint[]
   resource_refs: ResourceRef[]
   bindings?: MiddlewareBinding[]
   expires_at: string
   created_at: string
   updated_at: string
+}
+
+export interface MiddlewareCatalogTemplate {
+  id: number
+  name: string
+  type: string
+  version: string
+  description?: string
+  defaults: Record<string, unknown>
+  form_schema: FormField[]
+}
+
+export interface MiddlewareCatalogShared {
+  id: number
+  name: string
+  template_name: string
+  template_type: string
+  tenant?: string
+  project?: string
+  namespace: string
+  share_scope: 'tenant' | 'project' | 'cluster' | string
+  share_description?: string
+  status: string
+}
+
+export interface MiddlewareQuotaUsage {
+  used_instances: number
+  max_instances: number
+  used_cpu_millicores: number
+  max_cpu_millicores: number
+  used_memory_mb: number
+  max_memory_mb: number
+}
+
+export interface MiddlewareCatalog {
+  policy: DynamicMiddlewarePolicy
+  quota: MiddlewareQuotaUsage
+  templates: MiddlewareCatalogTemplate[]
+  shared_instances: MiddlewareCatalogShared[]
+}
+
+export interface DynamicMiddlewareAttachPayload {
+  alias?: string
+  mode?: 'dedicated' | 'shared_attached'
+  template_name?: string
+  shared_instance_id?: number
+  spec_override?: Record<string, unknown>
+  reset_hook?: string
+  wait_ready?: boolean
+  wait_timeout_sec?: number
+}
+
+export interface MiddlewareBindingInfo {
+  alias: string
+  mode: string
+  instance_id: number
+  instance_name: string
+  template: string
+  host: string
+  port: number
+  database?: string
+}
+
+export interface DynamicMiddlewareResult {
+  binding: MiddlewareBinding
+  info: MiddlewareBindingInfo
+  env_prefix: string
+  env_keys: string[]
+  source_cmd: string
+  ready: boolean
+  message?: string
+}
+
+export interface UpdateInstanceSharingPayload {
+  shareable: boolean
+  share_scope: 'tenant' | 'project' | 'cluster'
+  share_description?: string
 }
 
 export interface EnvironmentStatus {
@@ -236,6 +594,40 @@ export interface MCPSession {
   created_at: string
   token?: string
   mcp_endpoint?: string
+}
+
+export interface MCPGatewayToken {
+  id: string
+  name: string
+  token_prefix: string
+  scope_type: 'env' | 'user' | 'ci'
+  owner_user: string
+  tenant?: string
+  project?: string
+  env_id?: string
+  allowed_tools: string[]
+  status: string
+  expires_at?: string
+  revoked_at?: string
+  last_used_at?: string
+  created_at: string
+  token?: string
+  gateway_endpoint?: string
+  client_configs?: {
+    claude?: unknown
+    cursor?: unknown
+    codex?: string
+    [key: string]: unknown
+  }
+}
+
+export interface CreateMCPGatewayTokenPayload {
+  name: string
+  scope_type?: 'user' | 'ci'
+  tenant?: string
+  project?: string
+  ttl_minutes?: number
+  allowed_tools?: string[]
 }
 
 export interface LLMProvider {
@@ -335,7 +727,7 @@ export interface EnvironmentFilter {
 
 export interface CreateEnvironmentPayload {
   name: string
-  template_id: number
+  template_id?: number
   cluster: string
   namespace: string
   isolation_mode: string
@@ -349,6 +741,13 @@ export interface CreateEnvironmentPayload {
   llm_model?: string
   llm_max_tokens?: number
   env_overrides?: Record<string, string>
+  env_groups?: string[]
+  env_credential_refs?: Record<string, number>
+  runtime_image?: string
+  middlewares?: MiddlewarePreset[]
+  replace_template_presets?: boolean
+  dynamic_policy?: DynamicMiddlewarePolicy
+  env_key?: string
 }
 
 export interface ResetEnvironmentPayload {

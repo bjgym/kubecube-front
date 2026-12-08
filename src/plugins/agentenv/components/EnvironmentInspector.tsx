@@ -17,12 +17,15 @@ import {
 } from 'antd'
 import { Link2, PlugZap, RefreshCw, Unplug } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { FitAddon } from '@xterm/addon-fit'
+import type { Terminal } from '@xterm/xterm'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage } from '../domain/helpers'
 import type { EnvironmentInstance, EnvironmentStatus, ExposedEndpoint } from '../domain/types'
+import { DynamicMiddlewaresPanel } from './DynamicMiddlewaresPanel'
 import { StateBlock } from './StateBlock'
 
-type InspectorPanel = 'overview' | 'terminal' | 'novnc'
+type InspectorPanel = 'overview' | 'middlewares' | 'terminal' | 'novnc'
 interface ExposeFormValues {
   target_type: string
   target: string
@@ -53,7 +56,7 @@ export function EnvironmentInspector({
   })
   const template = useQuery({
     queryKey: ['agentenv', 'env-template', env?.template_id],
-    queryFn: ({ signal }) => context.api.getEnvTemplate(env!.template_id, { signal }),
+    queryFn: ({ signal }) => context.api.getEnvTemplate(env!.template_id!, { signal }),
     enabled: open && Boolean(env?.template_id),
   })
   const expose = useMutation({
@@ -104,6 +107,7 @@ export function EnvironmentInspector({
               value={panel}
               options={[
                 { label: '运行状态与网络', value: 'overview' },
+                { label: '动态中间件', value: 'middlewares' },
                 { label: 'PTY 终端', value: 'terminal' },
                 { label: 'noVNC 浏览器', value: 'novnc' },
               ]}
@@ -128,6 +132,9 @@ export function EnvironmentInspector({
                   unexpose.mutate(endpointId)
                 }}
               />
+            ) : null}
+            {panel === 'middlewares' ? (
+              <DynamicMiddlewaresPanel context={context} env={statusData.environment} statusData={statusData} />
             ) : null}
             {panel === 'terminal' ? <TerminalPanel api={context.api} envId={statusData.environment.id} active /> : null}
             {panel === 'novnc' ? (
@@ -310,8 +317,11 @@ function OverviewPanel({
                   danger
                   size="small"
                   loading={unexposeLoading}
+                  disabled={!row.id}
                   icon={<Unplug size={13} />}
-                  onClick={() => onUnexpose(row.id)}
+                  onClick={() => {
+                    if (row.id) onUnexpose(row.id)
+                  }}
                 >
                   撤销
                 </Button>
@@ -326,7 +336,8 @@ function OverviewPanel({
 
 export function TerminalPanel({ api, envId, active }: { api: AgentEnvContext['api']; envId: string; active: boolean }) {
   const containerRef = useRef<HTMLDivElement>(null)
-  const terminalRef = useRef<{ write: (data: string) => void; dispose: () => void } | null>(null)
+  const terminalRef = useRef<Terminal | null>(null)
+  const fitRef = useRef<FitAddon | null>(null)
   const socketRef = useRef<WebSocket | null>(null)
   const [ready, setReady] = useState(false)
   const [connected, setConnected] = useState(false)
@@ -352,6 +363,14 @@ export function TerminalPanel({ api, envId, active }: { api: AgentEnvContext['ap
         fit.fit()
         terminal.focus()
         terminalRef.current = terminal
+        fitRef.current = fit
+        const inputDisposable = terminal.onData((data) => {
+          const socket = socketRef.current
+          if (socket?.readyState === WebSocket.OPEN) socket.send(data)
+        })
+        const resizeDisposable = terminal.onResize(({ cols, rows }) => {
+          sendTerminalResize(socketRef.current, cols, rows)
+        })
         const resize = () => {
           try {
             fit.fit()
@@ -361,7 +380,12 @@ export function TerminalPanel({ api, envId, active }: { api: AgentEnvContext['ap
         }
         const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null
         observer?.observe(containerRef.current)
-        cleanupTerminal = () => observer?.disconnect()
+        cleanupTerminal = () => {
+          observer?.disconnect()
+          inputDisposable.dispose()
+          resizeDisposable.dispose()
+          fitRef.current = null
+        }
         setReady(true)
       })
       .catch((reason) => setError(errorMessage(reason)))
@@ -387,6 +411,13 @@ export function TerminalPanel({ api, envId, active }: { api: AgentEnvContext['ap
     const socket = new WebSocket(api.ptyWsUrl(envId))
     socket.binaryType = 'arraybuffer'
     socket.onopen = () => {
+      try {
+        fitRef.current?.fit()
+      } catch {
+        // The terminal may already be disposed during rapid drawer transitions.
+      }
+      const terminal = terminalRef.current
+      if (terminal) sendTerminalResize(socket, terminal.cols, terminal.rows)
       setConnected(true)
       terminalRef.current?.write('[connected]\r\n')
     }
@@ -398,7 +429,7 @@ export function TerminalPanel({ api, envId, active }: { api: AgentEnvContext['ap
       const tail = decoder.decode()
       if (tail) terminalRef.current?.write(tail)
       setConnected(false)
-      socketRef.current = null
+      if (socketRef.current === socket) socketRef.current = null
     }
     socket.onerror = () => setError('PTY WebSocket 连接失败')
     socketRef.current = socket
@@ -427,6 +458,11 @@ export function TerminalPanel({ api, envId, active }: { api: AgentEnvContext['ap
       <div ref={containerRef} className="agentenv-terminal" aria-label="PTY 终端" />
     </section>
   )
+}
+
+function sendTerminalResize(socket: WebSocket | null, cols: number, rows: number) {
+  if (socket?.readyState !== WebSocket.OPEN) return
+  socket.send(`\x01${JSON.stringify({ type: 'resize', cols, rows })}`)
 }
 
 export function NoVncPanel({ src, ready, active }: { src: string; ready: boolean; active: boolean }) {

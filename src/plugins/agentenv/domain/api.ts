@@ -1,9 +1,18 @@
 import type {
+  ApplicationBlueprint,
+  ApplicationBlueprintPayload,
   AuditLog,
+  BuiltinRegistryStatus,
+  CreateAppEnvironmentPayload,
+  CreateAppEnvironmentResult,
   CreateEnvironmentPayload,
+  CreateIntegrationCredentialPayload,
   CreateLLMKeyPayload,
+  CreateMCPGatewayTokenPayload,
   CreateMCPSessionPayload,
   CreateMiddlewareInstancePayload,
+  DynamicMiddlewareAttachPayload,
+  DynamicMiddlewareResult,
   E2ERun,
   EnvironmentFilter,
   EnvironmentInstance,
@@ -11,18 +20,28 @@ import type {
   EnvironmentTemplate,
   ExposeEnvironmentPayload,
   GatewayItem,
+  IntegrationCredential,
   LLMProvider,
   LLMProviderPayload,
   LLMVirtualKey,
   ListEnvelope,
   MCPSession,
+  MCPGatewayToken,
+  MiddlewareCatalog,
   MiddlewareInstance,
   MiddlewareInstanceStatus,
   MiddlewareTemplate,
   NetworkRouteItem,
+  PipelineRun,
+  PipelineRunLogs,
+  ProjectDockerfilePreview,
+  ProjectPreset,
+  ProjectRepo,
+  ProjectRepoPayload,
   ResetEnvironmentPayload,
   Setting,
   StartRunPayload,
+  UpdateInstanceSharingPayload,
 } from './types'
 
 export class ApiError extends Error {
@@ -135,12 +154,28 @@ export class AgentEnvApi {
     return this.request('GET', `/v1/environments/${encodeURIComponent(envId)}/status`, undefined, options)
   }
 
+  getEnvironmentMiddlewareCatalog(envId: string, options?: RequestOptions): Promise<MiddlewareCatalog> {
+    return this.request('GET', `/v1/environments/${encodeURIComponent(envId)}/middleware-catalog`, undefined, options)
+  }
+
+  attachEnvironmentMiddleware(envId: string, payload: DynamicMiddlewareAttachPayload): Promise<DynamicMiddlewareResult> {
+    return this.request('POST', `/v1/environments/${encodeURIComponent(envId)}/middlewares`, payload)
+  }
+
+  detachEnvironmentMiddleware(envId: string, alias: string): Promise<void> {
+    return this.request('DELETE', `/v1/environments/${encodeURIComponent(envId)}/middlewares/${encodeURIComponent(alias)}`)
+  }
+
   resetEnvironment(envId: string, payload: ResetEnvironmentPayload): Promise<EnvironmentInstance> {
     return this.request('POST', `/v1/environments/${encodeURIComponent(envId)}/reset`, payload)
   }
 
   deleteEnvironment(envId: string): Promise<void> {
     return this.request('DELETE', `/v1/environments/${encodeURIComponent(envId)}`)
+  }
+
+  restoreEnvironment(envId: string): Promise<EnvironmentInstance> {
+    return this.request('POST', `/v1/environments/${encodeURIComponent(envId)}/restore`)
   }
 
   exposeEnvironment(envId: string, payload: ExposeEnvironmentPayload): Promise<unknown> {
@@ -230,6 +265,10 @@ export class AgentEnvApi {
     return this.request('DELETE', `/v1/middleware/instances/${id}`)
   }
 
+  updateMiddlewareInstanceSharing(id: number, payload: UpdateInstanceSharingPayload): Promise<MiddlewareInstance> {
+    return this.request('PATCH', `/v1/middleware/instances/${id}/sharing`, payload)
+  }
+
   listGateways(options?: RequestOptions): Promise<ListEnvelope<GatewayItem>> {
     return this.request('GET', '/v1/gateways', undefined, options)
   }
@@ -294,8 +333,151 @@ export class AgentEnvApi {
     return this.request('DELETE', `/v1/environments/${encodeURIComponent(envId)}/mcp-sessions/${encodeURIComponent(sessionId)}`)
   }
 
+  listMCPGatewayTokens(scopeType?: string, options?: RequestOptions): Promise<ListEnvelope<MCPGatewayToken>> {
+    const query = toQueryString({ scope_type: scopeType })
+    return this.request('GET', `/v1/mcp-gateway/tokens${query}`, undefined, options)
+  }
+
+  createMCPGatewayToken(payload: CreateMCPGatewayTokenPayload): Promise<MCPGatewayToken> {
+    return this.request('POST', '/v1/mcp-gateway/tokens', payload)
+  }
+
+  revokeMCPGatewayToken(id: string): Promise<void> {
+    return this.request('DELETE', `/v1/mcp-gateway/tokens/${encodeURIComponent(id)}`)
+  }
+
   listLLMProviders(options?: RequestOptions): Promise<ListEnvelope<LLMProvider>> {
     return this.request('GET', '/v1/llm/providers', undefined, options)
+  }
+
+  listIntegrationCredentials(options?: RequestOptions): Promise<ListEnvelope<IntegrationCredential>> {
+    return this.request('GET', '/v1/credentials', undefined, options)
+  }
+
+  createIntegrationCredential(payload: CreateIntegrationCredentialPayload): Promise<IntegrationCredential> {
+    return this.request('POST', '/v1/credentials', payload)
+  }
+
+  deleteIntegrationCredential(id: number): Promise<void> {
+    return this.request('DELETE', `/v1/credentials/${id}`)
+  }
+
+  listProjectPresets(options?: RequestOptions): Promise<ListEnvelope<ProjectPreset>> {
+    return this.request('GET', '/v1/projects/presets', undefined, options)
+  }
+
+  listProjects(tenant?: string, project?: string, options?: RequestOptions): Promise<ListEnvelope<ProjectRepo>> {
+    const query = toQueryString({ tenant, project })
+    return this.request('GET', `/v1/projects${query}`, undefined, options)
+  }
+
+  getProject(id: number, options?: RequestOptions): Promise<ProjectRepo> {
+    return this.request('GET', `/v1/projects/${id}`, undefined, options)
+  }
+
+  createProject(payload: ProjectRepoPayload): Promise<ProjectRepo> {
+    return this.request('POST', '/v1/projects', payload)
+  }
+
+  updateProject(id: number, payload: ProjectRepoPayload): Promise<ProjectRepo> {
+    return this.request('PUT', `/v1/projects/${id}`, payload)
+  }
+
+  deleteProject(id: number): Promise<void> {
+    return this.request('DELETE', `/v1/projects/${id}`)
+  }
+
+  renderProjectDockerfile(id: number): Promise<ProjectDockerfilePreview> {
+    return this.request('POST', `/v1/projects/${id}/render-dockerfile`, {})
+  }
+
+  listApplications(tenant?: string, project?: string, options?: RequestOptions): Promise<ListEnvelope<ApplicationBlueprint>> {
+    const query = toQueryString({ tenant, project })
+    return this.request('GET', `/v1/applications${query}`, undefined, options)
+  }
+
+  getApplication(id: number, options?: RequestOptions): Promise<ApplicationBlueprint> {
+    return this.request('GET', `/v1/applications/${id}`, undefined, options)
+  }
+
+  createApplication(payload: ApplicationBlueprintPayload): Promise<ApplicationBlueprint> {
+    return this.request('POST', '/v1/applications', payload)
+  }
+
+  updateApplication(id: number, payload: ApplicationBlueprintPayload): Promise<ApplicationBlueprint> {
+    return this.request('PUT', `/v1/applications/${id}`, payload)
+  }
+
+  deleteApplication(id: number): Promise<void> {
+    return this.request('DELETE', `/v1/applications/${id}`)
+  }
+
+  listAppEnvironments(filter: EnvironmentFilter = {}, options?: RequestOptions): Promise<ListEnvelope<EnvironmentInstance>> {
+    const query = toQueryString({
+      cluster: filter.cluster,
+      namespace: filter.namespace,
+      tenant: filter.tenant,
+      project: filter.project,
+      owner: filter.owner,
+      include_deleted: filter.includeDeleted ? 'true' : undefined,
+    })
+    return this.request('GET', `/v1/app-environments${query}`, undefined, options)
+  }
+
+  getAppEnvironment(envId: string, options?: RequestOptions): Promise<EnvironmentInstance> {
+    return this.request('GET', `/v1/app-environments/${encodeURIComponent(envId)}`, undefined, options)
+  }
+
+  createAppEnvironment(payload: CreateAppEnvironmentPayload): Promise<CreateAppEnvironmentResult> {
+    return this.request('POST', '/v1/app-environments', payload)
+  }
+
+  deleteAppEnvironment(envId: string): Promise<void> {
+    return this.request('DELETE', `/v1/app-environments/${encodeURIComponent(envId)}`)
+  }
+
+  rebuildAppEnvironmentService(envId: string, serviceName: string, branch?: string): Promise<PipelineRun> {
+    return this.request('POST', `/v1/app-environments/${encodeURIComponent(envId)}/rebuild`, {
+      service_name: serviceName,
+      branch: branch?.trim() || undefined,
+    })
+  }
+
+  startAppEnvironmentRuntime(envId: string): Promise<EnvironmentInstance> {
+    return this.request('POST', `/v1/app-environments/${encodeURIComponent(envId)}/runtime/start`, {})
+  }
+
+  stopAppEnvironmentRuntime(envId: string): Promise<EnvironmentInstance> {
+    return this.request('POST', `/v1/app-environments/${encodeURIComponent(envId)}/runtime/stop`, {})
+  }
+
+  listPipelineRuns(filter: { envId?: string; appId?: number }, options?: RequestOptions): Promise<ListEnvelope<PipelineRun>> {
+    const query = toQueryString({
+      env_id: filter.envId,
+      app_id: filter.appId ? String(filter.appId) : undefined,
+    })
+    return this.request('GET', `/v1/pipeline-runs${query}`, undefined, options)
+  }
+
+  getPipelineRun(runId: string, options?: RequestOptions): Promise<PipelineRun> {
+    return this.request('GET', `/v1/pipeline-runs/${encodeURIComponent(runId)}`, undefined, options)
+  }
+
+  getPipelineRunLogs(runId: string, stage = '', tail = 200, options?: RequestOptions): Promise<PipelineRunLogs> {
+    const query = toQueryString({ stage, tail: String(tail) })
+    return this.request('GET', `/v1/pipeline-runs/${encodeURIComponent(runId)}/logs${query}`, undefined, options)
+  }
+
+  cancelPipelineRun(runId: string): Promise<PipelineRun> {
+    return this.request('POST', `/v1/pipeline-runs/${encodeURIComponent(runId)}/cancel`, {})
+  }
+
+  getRegistryStatus(options?: RequestOptions): Promise<BuiltinRegistryStatus> {
+    return this.request('GET', '/v1/registries/status', undefined, options)
+  }
+
+  enableBuiltinRegistry(): Promise<BuiltinRegistryStatus> {
+    return this.request('POST', '/v1/registries/builtin/enable', {})
   }
 
   getLLMProvider(id: number, options?: RequestOptions): Promise<LLMProvider> {

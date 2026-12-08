@@ -1,18 +1,33 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Segmented, Select, Space, Switch, Table, Tag, message } from 'antd'
+import { Alert, Button, Form, Input, Modal, Popconfirm, Select, Space, Switch, Tag, Tooltip, message } from 'antd'
 import { Eye, PackagePlus, RefreshCw, Rocket, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage } from '../domain/helpers'
-import type { FormField, MiddlewareConnectionInfo, MiddlewareInstance, MiddlewareInstanceStatus, MiddlewareTemplate } from '../domain/types'
+import type {
+  MiddlewareConnectionInfo,
+  MiddlewareInstance,
+  MiddlewareInstanceStatus,
+  MiddlewareTemplate,
+  UpdateInstanceSharingPayload,
+} from '../domain/types'
 import { JsonPreview } from '../components/JsonPreview'
 import { StateBlock } from '../components/StateBlock'
+import { AgentEnvTable } from '../components/AgentEnvTable'
+import { buildNestedSpec, DynamicField, middlewareSpecDefaults } from '../components/MiddlewareSpecFields'
 
 type MiddlewareTab = 'templates' | 'instances'
 
-export function MiddlewareView({ context }: { context: AgentEnvContext }) {
+export function MiddlewareTemplatesView({ context, onDeployed }: { context: AgentEnvContext; onDeployed: () => void }) {
+  return <MiddlewareView context={context} tab="templates" onDeployed={onDeployed} />
+}
+
+export function MiddlewareInstancesView({ context }: { context: AgentEnvContext }) {
+  return <MiddlewareView context={context} tab="instances" />
+}
+
+function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext; tab: MiddlewareTab; onDeployed?: () => void }) {
   const queryClient = useQueryClient()
-  const [tab, setTab] = useState<MiddlewareTab>('templates')
   const [selectedTemplate, setSelectedTemplate] = useState<MiddlewareTemplate | null>(null)
   const [preview, setPreview] = useState('')
   const [statusData, setStatusData] = useState<{
@@ -20,16 +35,19 @@ export function MiddlewareView({ context }: { context: AgentEnvContext }) {
     connection?: MiddlewareConnectionInfo
   } | null>(null)
   const [dialogError, setDialogError] = useState('')
+  const [sharingTarget, setSharingTarget] = useState<MiddlewareInstance | null>(null)
   const [deployForm] = Form.useForm<{ name: string; namespace: string; spec: Record<string, unknown> }>()
+  const [sharingForm] = Form.useForm<UpdateInstanceSharingPayload>()
 
   const templates = useQuery({
     queryKey: ['agentenv', 'middleware-templates', context.scope.cluster],
     queryFn: ({ signal }) => context.api.listMiddlewareTemplates({ signal }),
+    enabled: tab === 'templates',
   })
   const instances = useQuery({
     queryKey: ['agentenv', 'middleware-instances', context.scope.cluster],
     queryFn: ({ signal }) => context.api.listMiddlewareInstances(context.scope.cluster, { signal }),
-    enabled: Boolean(context.scope.cluster),
+    enabled: tab === 'instances' && Boolean(context.scope.cluster),
   })
   const seed = useMutation({
     mutationFn: () => context.api.seedMiddlewareTemplates(),
@@ -55,9 +73,9 @@ export function MiddlewareView({ context }: { context: AgentEnvContext }) {
       setSelectedTemplate(null)
       setPreview('')
       setDialogError('')
-      setTab('instances')
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'middleware-instances'] })
       void message.success('中间件实例已部署')
+      onDeployed?.()
     },
     onError: (error) => setDialogError(errorMessage(error)),
   })
@@ -77,6 +95,21 @@ export function MiddlewareView({ context }: { context: AgentEnvContext }) {
     },
     onError: (error) => void message.error(errorMessage(error)),
   })
+  const updateSharing = useMutation({
+    mutationFn: (values: UpdateInstanceSharingPayload) =>
+      context.api.updateMiddlewareInstanceSharing(sharingTarget!.id, {
+        shareable: values.shareable,
+        share_scope: values.share_scope,
+        share_description: values.share_description?.trim() || undefined,
+      }),
+    onSuccess: async () => {
+      setSharingTarget(null)
+      await queryClient.invalidateQueries({ queryKey: ['agentenv', 'middleware-instances'] })
+      await queryClient.invalidateQueries({ queryKey: ['agentenv', 'middleware-catalog'] })
+      void message.success('共享配置已更新')
+    },
+    onError: (error) => setDialogError(errorMessage(error)),
+  })
 
   const fields = useMemo(
     () => (selectedTemplate?.form_schema ?? []).filter((field) => field.key && field.key !== 'name' && field.key !== 'namespace'),
@@ -87,15 +120,10 @@ export function MiddlewareView({ context }: { context: AgentEnvContext }) {
     setSelectedTemplate(template)
     setPreview('')
     setDialogError('')
-    const defaults: Record<string, unknown> = {}
-    for (const field of template.form_schema ?? []) {
-      if (!field.key || field.key === 'name' || field.key === 'namespace') continue
-      defaults[field.key] = field.default !== undefined ? field.default : field.type === 'int' ? 0 : field.type === 'bool' ? false : ''
-    }
     deployForm.setFieldsValue({
       name: template.name,
       namespace: context.scope.namespace || 'default',
-      spec: defaults,
+      spec: middlewareSpecDefaults(template.form_schema ?? []),
     })
   }
 
@@ -125,23 +153,28 @@ export function MiddlewareView({ context }: { context: AgentEnvContext }) {
     }
   }
 
-  if (!context.scope.cluster) return <Alert type="info" showIcon title="选择集群后加载中间件中心。" />
+  const openSharing = (row: MiddlewareInstance) => {
+    setDialogError('')
+    sharingForm.setFieldsValue({
+      shareable: Boolean(row.shareable),
+      share_scope: row.share_scope ?? 'tenant',
+      share_description: row.share_description ?? '',
+    })
+    setSharingTarget(row)
+  }
+
+  if (!context.scope.cluster) return <Alert type="info" showIcon title="选择集群后加载中间件。" />
 
   return (
-    <section className="agentenv-view" data-testid="agentenv-middleware-view">
+    <section className="agentenv-view" data-testid={`agentenv-middleware-${tab}-view`}>
       <div className="agentenv-toolbar">
-        <Segmented
-          value={tab}
-          options={[
-            { label: `中间件模板（${templates.data?.items.length ?? 0}）`, value: 'templates' },
-            { label: `运行实例（${instances.data?.items.length ?? 0}）`, value: 'instances' },
-          ]}
-          onChange={(value) => setTab(value as MiddlewareTab)}
-        />
-        <Button className="ml-auto" icon={<PackagePlus size={14} />} loading={seed.isPending} onClick={() => seed.mutate()}>
-          导入内置套件
-        </Button>
+        {tab === 'templates' ? (
+          <Button className="ml-auto" icon={<PackagePlus size={14} />} loading={seed.isPending} onClick={() => seed.mutate()}>
+            导入内置套件
+          </Button>
+        ) : null}
         <Button
+          className={tab === 'instances' ? 'ml-auto' : undefined}
           icon={<RefreshCw size={14} />}
           loading={tab === 'templates' ? templates.isFetching : instances.isFetching}
           onClick={() => void (tab === 'templates' ? templates.refetch() : instances.refetch())}
@@ -150,8 +183,12 @@ export function MiddlewareView({ context }: { context: AgentEnvContext }) {
         </Button>
       </div>
 
-      {templates.error ? <Alert type="error" showIcon title="中间件模板加载失败" description={errorMessage(templates.error)} /> : null}
-      {instances.error ? <Alert type="error" showIcon title="中间件实例加载失败" description={errorMessage(instances.error)} /> : null}
+      {tab === 'templates' && templates.error ? (
+        <Alert type="error" showIcon title="中间件模板加载失败" description={errorMessage(templates.error)} />
+      ) : null}
+      {tab === 'instances' && instances.error ? (
+        <Alert type="error" showIcon title="中间件实例加载失败" description={errorMessage(instances.error)} />
+      ) : null}
 
       {tab === 'templates' ? (
         <StateBlock
@@ -159,7 +196,7 @@ export function MiddlewareView({ context }: { context: AgentEnvContext }) {
           empty={!templates.isLoading && !templates.error && (templates.data?.items.length ?? 0) === 0}
           emptyText="暂无中间件模板，请先导入内置套件"
         >
-          <Table<MiddlewareTemplate>
+          <AgentEnvTable<MiddlewareTemplate>
             rowKey="id"
             size="small"
             dataSource={templates.data?.items ?? []}
@@ -195,12 +232,12 @@ export function MiddlewareView({ context }: { context: AgentEnvContext }) {
           empty={!instances.isLoading && !instances.error && (instances.data?.items.length ?? 0) === 0}
           emptyText="暂无运行中的中间件实例"
         >
-          <Table<MiddlewareInstance>
+          <AgentEnvTable<MiddlewareInstance>
             rowKey="id"
             size="small"
             dataSource={instances.data?.items ?? []}
             pagination={{ pageSize: 20, hideOnSinglePage: true }}
-            scroll={{ x: 1030 }}
+            scroll={{ x: 1280 }}
             columns={[
               { title: '实例名称', dataIndex: 'name', minWidth: 180, fixed: 'left' },
               { title: '模板', dataIndex: 'template_name', width: 130 },
@@ -218,12 +255,28 @@ export function MiddlewareView({ context }: { context: AgentEnvContext }) {
                 render: (value: string) => <Tag color={value === 'running' ? 'success' : 'warning'}>{value}</Tag>,
               },
               {
+                title: '共享状态',
+                key: 'sharing',
+                width: 190,
+                render: (_value, row) =>
+                  row.shareable ? (
+                    <Tooltip title={row.share_description || undefined}>
+                      <Tag color="blue">允许共享 ({row.share_scope || 'tenant'})</Tag>
+                    </Tooltip>
+                  ) : (
+                    <Tag>私有</Tag>
+                  ),
+              },
+              {
                 title: '操作',
                 key: 'actions',
-                width: 270,
+                width: 370,
                 fixed: 'right',
                 render: (_value, row) => (
                   <Space size={0}>
+                    <Button type="link" size="small" onClick={() => openSharing(row)}>
+                      共享配置
+                    </Button>
                     <Button type="link" size="small" onClick={() => void showStatus(row)}>
                       状态与连接
                     </Button>
@@ -242,6 +295,37 @@ export function MiddlewareView({ context }: { context: AgentEnvContext }) {
           />
         </StateBlock>
       )}
+
+      <Modal
+        open={Boolean(sharingTarget)}
+        title={sharingTarget ? `共享配置：${sharingTarget.name}` : '共享配置'}
+        width="min(560px, 96vw)"
+        destroyOnHidden
+        okText="保存共享配置"
+        cancelText="取消"
+        confirmLoading={updateSharing.isPending}
+        onCancel={() => setSharingTarget(null)}
+        onOk={() => sharingForm.submit()}
+      >
+        {dialogError ? <Alert className="mb-3" type="error" showIcon title={dialogError} /> : null}
+        <Form form={sharingForm} layout="vertical" onFinish={(values) => updateSharing.mutate(values)}>
+          <Form.Item name="shareable" label="允许其他环境挂载" valuePropName="checked">
+            <Switch />
+          </Form.Item>
+          <Form.Item name="share_scope" label="共享范围" rules={[{ required: true, message: '请选择共享范围' }]}>
+            <Select
+              options={[
+                { value: 'tenant', label: '租户内' },
+                { value: 'project', label: '项目内' },
+                { value: 'cluster', label: '集群内（仅平台管理员）', disabled: !context.platformAdmin },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item name="share_description" label="用途说明" extra="给大模型展示的用途说明，帮助 Agent 选择合适的共享实例。">
+            <Input.TextArea rows={3} placeholder="例如：用于集成测试的共享 Redis 缓存" />
+          </Form.Item>
+        </Form>
+      </Modal>
 
       <Modal
         open={Boolean(selectedTemplate)}
@@ -316,40 +400,4 @@ export function MiddlewareView({ context }: { context: AgentEnvContext }) {
       </Modal>
     </section>
   )
-}
-
-function DynamicField({ field }: { field: FormField }) {
-  return (
-    <Form.Item
-      name={['spec', field.key]}
-      label={field.label || field.key}
-      rules={field.required ? [{ required: true, message: `请输入 ${field.label || field.key}` }] : undefined}
-      extra={field.help}
-    >
-      {field.type === 'int' ? (
-        <InputNumber className="w-full" />
-      ) : field.type === 'bool' ? (
-        <Switch />
-      ) : field.type === 'select' ? (
-        <Select options={(field.options ?? []).map((value) => ({ value, label: value }))} />
-      ) : (
-        <Input type={field.type === 'secret' ? 'password' : 'text'} />
-      )}
-    </Form.Item>
-  )
-}
-
-function buildNestedSpec(spec: Record<string, unknown>): Record<string, unknown> {
-  const output: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(spec)) {
-    if (!key.includes('.')) {
-      output[key] = value
-      continue
-    }
-    const [group, child] = key.split('.', 2)
-    const bucket = (output[group!] as Record<string, unknown> | undefined) ?? {}
-    bucket[child!] = value
-    output[group!] = bucket
-  }
-  return output
 }

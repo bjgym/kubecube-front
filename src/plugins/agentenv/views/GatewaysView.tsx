@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Table, Tag, message } from 'antd'
+import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Tag, message } from 'antd'
 import { Link2, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage } from '../domain/helpers'
 import type { GatewayItem, NetworkRouteItem } from '../domain/types'
 import { StateBlock } from '../components/StateBlock'
+import { AgentEnvTable } from '../components/AgentEnvTable'
 
 interface GatewayForm {
   name: string
@@ -205,7 +206,7 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
           emptyText="暂无网关"
           minHeight={160}
         >
-          <Table<GatewayItem>
+          <AgentEnvTable<GatewayItem>
             rowKey="id"
             size="small"
             dataSource={gateways.data?.items ?? []}
@@ -270,7 +271,7 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
           emptyText="暂无跨集群路由"
           minHeight={160}
         >
-          <Table<NetworkRouteItem>
+          <AgentEnvTable<NetworkRouteItem>
             rowKey="id"
             size="small"
             dataSource={routes.data?.items ?? []}

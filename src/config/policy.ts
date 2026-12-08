@@ -65,6 +65,7 @@ export const baselinePolicies: Array<PolicyEntry> = [
   // The standalone netmgmt entry is manager-only; ordinary tenant users keep no
   // entry and the backend still filters with SSAR.
   { prefix: '/control/netmgmt', policy: { feature: 'netmgmt', requiresManager: true } },
+  { prefix: '/control/baseline', policy: { feature: 'agentenv' } },
   { prefix: '/control/agentenv', policy: { feature: 'agentenv' } },
   // The MCP application centre. Manager-only for now: a reviewer may need the
   // permissions and requests pages without being a platform/tenant/project

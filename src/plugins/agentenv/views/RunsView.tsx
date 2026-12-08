@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Drawer, Form, Input, InputNumber, Modal, Select, Space, Table, Tag, message } from 'antd'
+import { Alert, Button, Drawer, Form, Input, InputNumber, Modal, Select, Space, Tag, message } from 'antd'
 import { Ban, Download, FileSearch, Play, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
@@ -7,6 +7,7 @@ import { errorMessage } from '../domain/helpers'
 import type { E2ERun, EnvironmentInstance } from '../domain/types'
 import { JsonPreview } from '../components/JsonPreview'
 import { StateBlock } from '../components/StateBlock'
+import { AgentEnvTable } from '../components/AgentEnvTable'
 
 interface RunForm {
   cli_name: string
@@ -142,7 +143,7 @@ export function RunsView({
         empty={!selectedEnvId || (!runs.isLoading && !runs.error && (runs.data?.items.length ?? 0) === 0)}
         emptyText={selectedEnvId ? '当前环境暂无 E2E 执行记录' : '请选择环境'}
       >
-        <Table<E2ERun>
+        <AgentEnvTable<E2ERun>
           rowKey="id"
           size="small"
           dataSource={runs.data?.items ?? []}

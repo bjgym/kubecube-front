@@ -3,14 +3,6 @@
   gap: 16px;
 }
 
-.agentenv-console-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
 .agentenv-view {
   display: grid;
   gap: 12px;
@@ -36,6 +28,65 @@
   margin: 0 0 10px;
   font-size: 14px;
   font-weight: 600;
+}
+
+.agentenv-create-template-summary {
+  margin-bottom: 24px;
+}
+
+.agentenv-env-variables > .agentenv-section-title {
+  margin-bottom: 12px;
+}
+
+.agentenv-table .ant-table-cell {
+  white-space: nowrap;
+}
+
+.agentenv-link-button {
+  display: grid;
+  gap: 2px;
+  max-width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.agentenv-link-button:hover strong {
+  color: var(--color-accent);
+}
+
+.agentenv-link-button span {
+  color: var(--color-text-sub);
+  font-size: 12px;
+}
+
+.agentenv-link-button strong,
+.agentenv-link-button span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agentenv-time-cell {
+  display: grid;
+  gap: 2px;
+  line-height: 1.35;
+}
+
+.agentenv-time-cell > span {
+  white-space: nowrap;
+}
+
+.agentenv-table .ant-table-cell-ellipsis .agentenv-link-button {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agentenv-grid {
@@ -156,5 +207,187 @@
 
   .agentenv-route-grid {
     min-width: 800px;
+  }
+}
+
+.agentenv-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.agentenv-preset-card {
+  display: grid;
+  gap: 6px;
+  min-height: 76px;
+  border: 1px solid var(--color-line-soft);
+  border-radius: 8px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  padding: 10px 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.agentenv-preset-card span {
+  font-weight: 600;
+}
+
+.agentenv-preset-card small {
+  color: var(--color-text-sub);
+  line-height: 1.45;
+}
+
+.agentenv-preset-card:hover,
+.agentenv-preset-card.is-selected {
+  border-color: var(--color-accent);
+}
+
+.agentenv-preset-card.is-selected {
+  background: var(--color-accent-soft);
+}
+
+.agentenv-stage-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.agentenv-stage-title > span:first-child {
+  color: var(--color-text-sub);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+}
+
+.agentenv-stage-title > :last-child {
+  margin-left: auto;
+}
+
+.agentenv-stage-grid {
+  display: grid;
+  grid-template-columns: minmax(130px, 0.8fr) minmax(150px, 1fr) 130px minmax(180px, 1.2fr) 110px 32px;
+  gap: 8px;
+  align-items: start;
+}
+
+.agentenv-stage-grid .ant-form-item {
+  margin-bottom: 0;
+}
+
+.agentenv-spa-proxy-grid {
+  display: grid;
+  grid-template-columns: minmax(110px, 0.7fr) minmax(150px, 1fr) 110px 32px;
+  gap: 8px;
+  align-items: start;
+}
+
+.agentenv-spa-proxy-grid .ant-form-item {
+  margin-bottom: 0;
+}
+
+.agentenv-blueprint-grid {
+  display: grid;
+  grid-template-columns: minmax(200px, 1.4fr) minmax(140px, 1fr) minmax(130px, 0.9fr) 90px 100px 100px 32px;
+  gap: 8px;
+  min-width: 980px;
+  align-items: start;
+}
+
+.agentenv-blueprint-grid .ant-form-item {
+  margin-bottom: 0;
+}
+
+.agentenv-blueprint-editor,
+.agentenv-middleware-editor,
+.agentenv-ingress-editor {
+  display: grid;
+  gap: 10px;
+  overflow-x: auto;
+}
+
+.agentenv-middleware-row {
+  display: grid;
+  grid-template-columns: 110px 130px 145px 180px 170px minmax(180px, 1fr) 32px;
+  gap: 8px;
+  min-width: 980px;
+  align-items: start;
+}
+
+.agentenv-middleware-row .ant-form-item {
+  margin-bottom: 0;
+}
+
+.agentenv-middleware-spec {
+  min-width: 180px;
+}
+
+.agentenv-ingress-row {
+  display: grid;
+  grid-template-columns: 150px 130px 170px 110px 32px;
+  gap: 8px;
+  min-width: 640px;
+  align-items: start;
+}
+
+.agentenv-ingress-row .ant-form-item {
+  margin-bottom: 0;
+}
+
+.agentenv-sql-row {
+  display: grid;
+  grid-template-columns: 160px minmax(320px, 1fr) 32px;
+  gap: 8px;
+  align-items: start;
+}
+
+.agentenv-sql-row .ant-form-item {
+  margin-bottom: 0;
+}
+
+.agentenv-branch-matrix {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
+}
+
+.agentenv-branch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.agentenv-endpoint-list {
+  display: grid;
+  gap: 6px;
+  word-break: break-all;
+}
+
+.agentenv-registry-status {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.agentenv-registry-status > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  word-break: break-all;
+}
+
+.agentenv-stage-timeline-item {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .agentenv-preset-grid,
+  .agentenv-branch-matrix,
+  .agentenv-registry-status {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
