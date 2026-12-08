@@ -3,7 +3,7 @@ import { Alert, Button, Divider, Input, Popover, Space, Switch, Tag, Typography,
 import { Puzzle, RefreshCw, ShieldCheck, Upload as UploadIcon } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react'
 import type { PluginStatus } from '@/shell/plugin-manager.ts'
-import type { RemotePlugin } from '@/shell/plugin-center.ts'
+import { PluginCenterUnavailableError, type RemotePlugin } from '@/shell/plugin-center.ts'
 import type { InstalledPlugin } from '@/shell/runtime-plugins.ts'
 import './console.css'
 
@@ -50,15 +50,18 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
   const [urlInput, setUrlInput] = useState('/dev-plugins/hello-kubecube.js')
   const [centerItems, setCenterItems] = useState<RemotePlugin[]>([])
   const [centerLoading, setCenterLoading] = useState(false)
+  const [centerUnavailable, setCenterUnavailable] = useState(false)
   const drag = useRef({ active: false, moved: false, pointerId: -1, startX: 0, startY: 0, left: 0, top: 0 })
 
   const refreshCenter = useCallback(async () => {
     setCenterLoading(true)
     setActionError('')
+    setCenterUnavailable(false)
     try {
       setCenterItems(await ctx.pluginCenter.list())
     } catch (error) {
-      setActionError(errorMessage(error))
+      if (error instanceof PluginCenterUnavailableError) setCenterUnavailable(true)
+      else setActionError(errorMessage(error))
     } finally {
       setCenterLoading(false)
     }
@@ -229,7 +232,7 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
                 return false
               }}
             >
-              <Button size="small" icon={<UploadIcon size={13} />} loading={busy === 'upload'}>
+              <Button size="small" icon={<UploadIcon size={13} />} loading={busy === 'upload'} disabled={centerUnavailable}>
                 上传 .js
               </Button>
             </Upload>
@@ -240,6 +243,8 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
         </div>
         {centerLoading ? (
           <Typography.Text type="secondary">正在加载插件中心…</Typography.Text>
+        ) : centerUnavailable ? (
+          <Typography.Text type="secondary">当前部署未提供插件中心，可通过 URL 直装运行时插件。</Typography.Text>
         ) : centerItems.length ? (
           centerItems.map((item) => {
             const installed = installedNames.has(item.name)
