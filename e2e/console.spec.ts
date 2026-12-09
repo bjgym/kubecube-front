@@ -343,6 +343,23 @@ test('plugin console deactivates and restores a non-core plugin and runs a runti
     'the reactivated plugin route must be restored',
   ).toBe(true)
 
+  const sidebar = page.locator('.shell-sidebar')
+  const baseline = sidebar.getByRole('button', { name: '基准环境', exact: true })
+  const agentenv = sidebar.getByRole('button', { name: '智能体环境', exact: true })
+  await expect(baseline).toBeVisible()
+  await expect(agentenv).toBeVisible()
+  const agentenvRow = panel.locator('.plugin-console-row').filter({ hasText: '智能体环境' })
+  await agentenvRow.getByRole('switch').click()
+  await expect(agentenv).toHaveCount(0)
+  await expect(baseline).toBeVisible()
+  await agentenvRow.getByRole('switch').click()
+  await expect(agentenv).toBeVisible()
+  await page.reload()
+  await expect(baseline).toBeVisible()
+  await expect(agentenv).toBeVisible()
+  await page.getByRole('button', { name: '打开插件控制台', exact: true }).click()
+  await expect(panel).toBeVisible()
+
   await page.getByLabel('运行时插件 URL').press('Enter')
   await expect(page.getByRole('button', { name: 'Hello KubeCube', exact: true })).toBeVisible()
   await expect(panel.getByTitle('hello-kubecube', { exact: true })).toBeVisible()

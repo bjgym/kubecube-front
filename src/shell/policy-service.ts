@@ -38,7 +38,14 @@ export class PolicyService extends Service {
   }
 
   policyForPath(path: string): PagePolicy {
-    return this.entries.find((entry) => path.startsWith(entry.prefix) && (!entry.match || entry.match.test(path)))?.policy ?? {}
+    let selected: PolicyEntry | undefined
+    // Dynamic plugins register in mount order; longest prefix must win so a
+    // later sibling such as /control/agent cannot shadow /control/agentenv.
+    for (const entry of this.entries) {
+      if (!path.startsWith(entry.prefix) || (entry.match && !entry.match.test(path))) continue
+      if (!selected || entry.prefix.length > selected.prefix.length) selected = entry
+    }
+    return selected?.policy ?? {}
   }
 
   canAccessPath(path: string): boolean {

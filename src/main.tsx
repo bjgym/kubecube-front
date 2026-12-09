@@ -19,6 +19,7 @@ import { agentenvPlugin } from './plugins/agentenv/index.tsx'
 import { agentPlugin } from './plugins/agent/index.tsx'
 import { authPlugin } from './plugins/auth/index.tsx'
 import { auditPlugin } from './plugins/audit/index.tsx'
+import { baselinePlugin } from './plugins/baseline/index.tsx'
 import { consolePlugin } from './plugins/console.tsx'
 import { cloudShellPlugin } from './plugins/cloudshell/index.tsx'
 import { crdPlugin } from './plugins/crd/index.tsx'
@@ -46,6 +47,7 @@ export const MANIFEST: DeclaredPlugin[] = [
   { name: 'kubecube-workloads', label: '资源控制台', plugin: workloadsPlugin, core: true },
   { name: 'kubecube-monitoring', label: '监控告警', plugin: monitoringPlugin, feature: 'monitoring' },
   { name: 'kubecube-netmgmt', label: '网络管理', plugin: netmgmtPlugin, core: false, feature: 'netmgmt' },
+  { name: 'kubecube-baseline', label: '基准环境', plugin: baselinePlugin, core: false, feature: 'agentenv' },
   { name: 'kubecube-agentenv', label: '智能体环境', plugin: agentenvPlugin, core: false, feature: 'agentenv' },
   { name: 'kubecube-agent', label: '智能体申请中心', plugin: agentPlugin, core: false, feature: 'mcp' },
   { name: 'kubecube-logseer', label: '日志中心', plugin: logseerPlugin, feature: 'logseer' },
