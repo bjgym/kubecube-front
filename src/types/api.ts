@@ -20,10 +20,20 @@ export interface RoleIdentities {
   platformAdmin?: boolean
   tenantAdmin?: boolean
   projectAdmin?: boolean
+  reviewer?: boolean
   [key: string]: unknown
 }
 
 export type ManagerRole = 'platformAdmin' | 'tenantAdmin' | 'projectAdmin'
+
+/**
+ * A role the page policy may name.
+ *
+ * A reviewer is deliberately not a manager role: it opens the request centre and
+ * nothing else, so widening `managerRoles` to include it would hand a reviewer the
+ * platform's administrator pages as a side effect.
+ */
+export type PageRole = ManagerRole | 'reviewer'
 
 export interface ClusterInfo {
   clusterName: string

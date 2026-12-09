@@ -1,6 +1,7 @@
 import { AxiosError, type AxiosAdapter, type AxiosResponse } from 'axios'
 import {
   agentChangeRequests,
+  agentPermissionRequestResolved,
   agentPermissionRequests,
   agentPermissionResolved,
   agentPermissions,
@@ -900,12 +901,23 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   if (path === '/api/v1/cube/permissionrequests' && method === 'GET') {
     const ns = text(params.namespace)
     const phase = text(params.phase)
-    const items = agentPermissionRequests.filter(
-      (request) => (!ns || request.metadata.namespace === ns) && (!phase || request.status?.phase === phase),
-    )
-    return response(config, { items: clone(items), total: items.length })
+    // The list answers one view per request, not the bare object: the backend
+    // derives "may this caller decide it?" from the scope a caller can grant, and
+    // the console must read that verdict rather than re-deriving it. The mock
+    // stands in for a tenant administrator, so every row in this namespace is
+    // theirs to decide; the platform administrator's read-only view is what the
+    // live acceptance run in the chart exercises.
+    const items = agentPermissionRequests
+      .filter((request) => (!ns || request.metadata.namespace === ns) && (!phase || request.status?.phase === phase))
+      .map((request) => ({
+        request: clone(request),
+        access: 'decide',
+        decidable: true,
+        tenant: 'online-shop-tenant',
+      }))
+    return response(config, { items, total: items.length })
   }
-  const permissionRequestMatch = path.match(/^\/api\/v1\/cube\/permissionrequests\/([^/]+)\/([^/]+)(?:\/(approve|reject))?$/)
+  const permissionRequestMatch = path.match(/^\/api\/v1\/cube\/permissionrequests\/([^/]+)\/([^/]+)(?:\/(approve|reject|resolved))?$/)
   if (permissionRequestMatch) {
     const ns = decode(permissionRequestMatch[1])
     const name = decode(permissionRequestMatch[2])
@@ -930,9 +942,18 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       request.status = { ...request.status, phase: 'Rejected', message: text(data.message) || '审批人驳回' }
       return agentReceipt(name, 'PermissionRequest', 'Rejected')
     }
+    if (path.endsWith('/resolved') && method === 'GET') {
+      const resolved = agentPermissionRequestResolved[name]
+      if (!resolved) fail(config, 404, `权限申请 ${name} 没有可解析的范围预览`, 'NotFound')
+      return response(config, clone(resolved))
+    }
     if (method === 'GET') {
-      const resolved = agentPermissionResolved[name]
-      return response(config, resolved ? { ...clone(request), resolved: clone(resolved) } : clone(request))
+      return response(config, {
+        request: clone(request),
+        access: 'decide',
+        decidable: true,
+        tenant: 'online-shop-tenant',
+      })
     }
     fail(config, 501, `本地 mock 不支持权限申请 ${method} 操作`)
   }

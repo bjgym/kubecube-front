@@ -1,5 +1,5 @@
 import { Context, Service } from '@deepseek-ai/cordis'
-import type { ManagerRole } from '@/types/api'
+import type { PageRole } from '@/types/api'
 import { baselinePolicies, type PagePolicy, type PolicyEntry } from '@/config/policy'
 import { hasAnyRole, managerRoles } from '@/config/access'
 
@@ -45,7 +45,7 @@ export class PolicyService extends Service {
     const policy = this.policyForPath(path)
     const identities = this.ctx.root.auth?.identities
     if (policy.requiresManager && !hasAnyRole(identities, managerRoles)) return false
-    if (policy.roles?.length && (!identities || !policy.roles.some((role: ManagerRole) => identities[role] === true))) {
+    if (policy.roles?.length && (!identities || !policy.roles.some((role: PageRole) => identities[role] === true))) {
       return false
     }
     const features = this.ctx.root.features

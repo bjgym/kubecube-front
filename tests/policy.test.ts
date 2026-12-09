@@ -6,6 +6,7 @@ const platform: RoleIdentities = { platformAdmin: true, tenantAdmin: false, proj
 const tenant: RoleIdentities = { platformAdmin: false, tenantAdmin: true, projectAdmin: false }
 const project: RoleIdentities = { platformAdmin: false, tenantAdmin: false, projectAdmin: true }
 const normal: RoleIdentities = {}
+const reviewer: RoleIdentities = { reviewer: true }
 const features = { monitoring: true, logseer: true, audit: true, netmgmt: true, agentenv: true, mcp: true }
 
 describe('page policy', () => {
@@ -79,6 +80,24 @@ describe('page policy', () => {
     expect(canAccessPath('/control/agentenv', normal, features, true)).toBe(true)
     expect(canAccessPath('/control/agentenv', tenant, features, true)).toBe(true)
     expect(canAccessPath('/control/agentenv', normal, { ...features, agentenv: false }, true)).toBe(false)
+  })
+
+  it('opens the agent centre to a reviewer without opening the administrator pages', () => {
+    // The reviewer decides permission requests; that page is theirs. The
+    // administrator pages are not, and a reviewer is not a manager, so the
+    // generic platform entry and the generic control manager entry stay shut.
+    expect(policyForPath('/control/agent')).toEqual({
+      feature: 'mcp',
+      roles: ['platformAdmin', 'tenantAdmin', 'projectAdmin', 'reviewer'],
+    })
+    expect(canAccessPath('/control/agent', reviewer, features, true)).toBe(true)
+    expect(canAccessPath('/control/agent', platform, features, true)).toBe(true)
+    expect(canAccessPath('/control/agent', tenant, features, true)).toBe(true)
+    expect(canAccessPath('/control/agent', normal, features, true)).toBe(false)
+    expect(canAccessPath('/control/agent', reviewer, { ...features, mcp: false }, true)).toBe(false)
+    expect(canAccessPath('/control/netmgmt', reviewer, features, true)).toBe(false)
+    expect(canAccessPath('/platform/tenant/tenant', reviewer, features, true)).toBe(false)
+    expect(canAccessPath('/platform/monitor/list', reviewer, features, true)).toBe(false)
   })
 
   it('gates /control/baseline pages behind the agentenv feature toggle', () => {

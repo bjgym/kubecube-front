@@ -826,6 +826,15 @@ export const agentPermissionResolved: Record<string, AgentPermissionResolved> = 
   'perm-shop-label': { objects: 4, namespaces: 1, truncated: false, sample: ['online-shop/shop-web'] },
 }
 
+export const agentPermissionRequestResolved: Record<string, AgentPermissionResolved> = {
+  'pr-3d91c4a0b7f18e22': {
+    objects: 6,
+    namespaces: 1,
+    truncated: false,
+    sample: ['shop-staging/Deployment/shop-web', 'shop-staging/ConfigMap/shop-config'],
+  },
+}
+
 export const agentPermissionRequests: AgentPermissionRequest[] = [
   {
     apiVersion: 'app.kubecube.io/v1',

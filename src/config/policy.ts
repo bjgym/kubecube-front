@@ -1,10 +1,10 @@
-import type { ManagerRole, RoleIdentities } from '@/types/api'
+import type { PageRole, RoleIdentities } from '@/types/api'
 import { hasAnyRole, managerRoles } from './access'
 
 export type FeatureKey = 'monitoring' | 'logseer' | 'audit' | 'netmgmt' | 'agentenv' | 'mcp'
 
 export interface PagePolicy {
-  roles?: ManagerRole[]
+  roles?: PageRole[]
   feature?: FeatureKey
   requireAuditEnabled?: boolean
   requiresManager?: boolean
@@ -67,11 +67,13 @@ export const baselinePolicies: Array<PolicyEntry> = [
   { prefix: '/control/netmgmt', policy: { feature: 'netmgmt', requiresManager: true } },
   { prefix: '/control/baseline', policy: { feature: 'agentenv' } },
   { prefix: '/control/agentenv', policy: { feature: 'agentenv' } },
-  // The MCP application centre. Manager-only for now: a reviewer may need the
-  // permissions and requests pages without being a platform/tenant/project
-  // administrator, but RoleIdentities cannot express that identity yet, so the
-  // guard stays the manager check until the backend exposes it.
-  { prefix: '/control/agent', policy: { feature: 'mcp', requiresManager: true } },
+  // The MCP application centre, open to the administrators and to the reviewer.
+  //
+  // A reviewer is somebody the platform bound to `reviewer` to decide permission
+  // requests, and they are often neither a tenant nor a project administrator.
+  // Naming the role here rather than reusing `requiresManager` is what lets them
+  // in without also letting them into every administrator page.
+  { prefix: '/control/agent', policy: { feature: 'mcp', roles: ['platformAdmin', 'tenantAdmin', 'projectAdmin', 'reviewer'] } },
 ]
 
 export function policyForPath(path: string): PagePolicy {

@@ -221,6 +221,26 @@ export interface AgentPermissionRequest {
   resolved?: AgentPermissionResolved
 }
 
+/** How the caller stands in relation to one request. */
+export type AgentRequestAccess = 'none' | 'readonly' | 'decide'
+
+/**
+ * One request as the caller sees it.
+ *
+ * The backend answers this rather than the bare object because the console must
+ * not re-derive "may I decide this?" from its own copy of the rule: the answer
+ * travels with the row, along with the tenant it belongs to and the reason a
+ * weaker answer was given (`why`). A read-only row renders no buttons; a
+ * decidable one does.
+ */
+export interface AgentPermissionRequestView {
+  request: AgentPermissionRequest
+  access: AgentRequestAccess
+  decidable: boolean
+  tenant?: string
+  why?: string
+}
+
 export interface AgentChangeSet {
   namespace: string
   configMapRef: string

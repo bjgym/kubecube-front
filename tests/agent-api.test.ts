@@ -64,20 +64,41 @@ describe('agent API contract', () => {
     expect(JSON.stringify(reloaded)).not.toContain(issued.token)
   })
 
-  it('records an approval on the ledger and answers a 202 receipt', async () => {
-    const detail = await agentApi.getPermissionRequest('online-shop', 'pr-3d91c4a0b7f18e22')
-    expect(detail.status?.phase).toBe('Pending')
-    expect(detail.status?.requiredApprovers).toBe(1)
-    expect(detail.resolved?.objects).toBe(6)
+  it('answers a request view with the verdict that travels beside the object', async () => {
+    // The verdict is the backend's, not the console's: the row carries the
+    // request, whether this caller may decide it, and the tenant it belongs to.
+    const list = await agentApi.listPermissionRequests()
+    const row = list.items.find((view) => view.request.metadata.name === 'pr-3d91c4a0b7f18e22')
+    expect(row?.request.status?.phase).toBe('Pending')
+    expect(row?.access).toBe('decide')
+    expect(row?.decidable).toBe(true)
+    expect(row?.tenant).toBeTruthy()
 
+    const detail = await agentApi.getPermissionRequest('online-shop', 'pr-3d91c4a0b7f18e22')
+    expect(detail.request.status?.phase).toBe('Pending')
+    expect(detail.request.status?.requiredApprovers).toBe(1)
+    expect(detail.decidable).toBe(true)
+  })
+
+  it('records an approval on the ledger and answers a 202 receipt', async () => {
     const receipt = await agentApi.approvePermissionRequest('online-shop', 'pr-3d91c4a0b7f18e22')
     expect(receipt.requestId).toBe('pr-3d91c4a0b7f18e22')
     expect(receipt.kind).toBe('PermissionRequest')
     expect(receipt.nextAction).toBe('await')
 
     const after = await agentApi.listPermissionRequests()
-    const updated = after.items.find((request) => request.metadata.name === 'pr-3d91c4a0b7f18e22')
-    expect(updated?.status?.approvals?.length).toBe(1)
+    const updated = after.items.find((view) => view.request.metadata.name === 'pr-3d91c4a0b7f18e22')
+    expect(updated?.request.status?.approvals?.length).toBe(1)
+  })
+
+  it('reads the request scope preview as a count and lines a reader can use', async () => {
+    const preview = await agentApi.resolvePermissionRequest('online-shop', 'pr-3d91c4a0b7f18e22')
+    expect(preview.objects).toBe(6)
+    expect(preview.namespaces).toBe(1)
+    // The backend's sample is a list of objects; the console shows lines. Both
+    // spellings must normalise to the same strings.
+    expect(preview.sample?.length).toBeGreaterThan(0)
+    expect(preview.sample?.[0]).toBe('shop-staging/Deployment/shop-web')
   })
 
   it('keeps change-request evidence bound to its change set and answers a receipt', async () => {

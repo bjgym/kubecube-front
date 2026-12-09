@@ -4,7 +4,7 @@ import type {
   AgentList,
   AgentMemberRef,
   AgentPermission,
-  AgentPermissionRequest,
+  AgentPermissionRequestView,
   AgentPermissionResolved,
   AgentReceipt,
   AgentSession,
@@ -27,6 +27,29 @@ const base = '/api/v1/cube'
 
 function recordOf(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
+}
+
+/**
+ * previewSample renders one preview sample as a line a person can read.
+ *
+ * The backend answers the sample as the objects themselves (namespace,
+ * apiVersion, kind, name), because a caller may want to link them; the console
+ * shows a line of text. Both spellings are accepted here so a backend that
+ * switches between them does not make every preview read "[object Object]".
+ */
+export function previewSample(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .map((entry) => {
+      if (typeof entry === 'string') return entry
+      const object = recordOf(entry)
+      const name = String(object.name || '')
+      if (!name) return ''
+      const where = String(object.namespace || '')
+      const kind = String(object.kind || '')
+      return [where, kind, name].filter(Boolean).join('/')
+    })
+    .filter(Boolean)
 }
 
 export function toAgentList<T>(payload: unknown): AgentList<T> {
@@ -225,16 +248,22 @@ export const agentApi = {
       objects: Math.max(0, Number(data.objects) || 0),
       namespaces: Math.max(0, Number(data.namespaces) || 0),
       truncated: Boolean(data.truncated),
-      sample: Array.isArray(data.sample) ? data.sample.map(String) : [],
+      sample: previewSample(data.sample),
     }
   },
 
   // Permission requests.
-  async listPermissionRequests(params: { namespace?: string; phase?: string } = {}): Promise<AgentList<AgentPermissionRequest>> {
-    return toAgentList<AgentPermissionRequest>(
-      // The review item is tenant/project-scoped, so a platform-only
-      // administrator gets a 403 here by design. TheRequests view explains that
-      // in place; the global interceptor must not also raise a toast for it.
+  /**
+   * The requests this caller has a relation to.
+   *
+   * It takes no namespace: the backend asks "what may this caller decide?" and
+   * answers with a per-row verdict, so a platform administrator who can see a
+   * tenant's queue without deciding it is a normal answer rather than a 403 that
+   * refuses the whole page. `namespace` stays available as a narrowing filter for
+   * a console that already knows where it is looking.
+   */
+  async listPermissionRequests(params: { namespace?: string; phase?: string } = {}): Promise<AgentList<AgentPermissionRequestView>> {
+    return toAgentList<AgentPermissionRequestView>(
       await request({
         url: `${base}/permissionrequests`,
         params: { ...(params.namespace ? { namespace: params.namespace } : {}), ...(params.phase ? { phase: params.phase } : {}) },
@@ -243,9 +272,24 @@ export const agentApi = {
     )
   },
   getPermissionRequest: (namespace: string, name: string) =>
-    request<AgentPermissionRequest>({
+    request<AgentPermissionRequestView>({
       url: `${base}/permissionrequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
+      silent: true,
     }),
+  /** The preview answers the count a reviewer reads; it is never the decision. */
+  async resolvePermissionRequest(namespace: string, name: string): Promise<AgentPermissionResolved> {
+    const payload = await request<unknown>({
+      url: `${base}/permissionrequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/resolved`,
+      silent: true,
+    })
+    const data = recordOf(payload)
+    return {
+      objects: Math.max(0, Number(data.objects) || 0),
+      namespaces: Math.max(0, Number(data.namespaces) || 0),
+      truncated: Boolean(data.truncated),
+      sample: previewSample(data.sample),
+    }
+  },
   approvePermissionRequest: (namespace: string, name: string) =>
     request<AgentReceipt>({
       url: `${base}/permissionrequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/approve`,

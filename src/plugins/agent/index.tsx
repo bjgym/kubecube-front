@@ -61,7 +61,7 @@ export const agentPlugin: Plugin.Object<void> = {
       area: 'control',
       label: '智能体申请中心',
       showScope: true,
-      policy: { feature: 'mcp', requiresManager: true },
+      policy: { feature: 'mcp', roles: ['platformAdmin', 'tenantAdmin', 'projectAdmin', 'reviewer'] },
       component: () => <AgentStandalonePage />,
     })
   },

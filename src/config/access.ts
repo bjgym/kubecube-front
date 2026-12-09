@@ -1,8 +1,8 @@
-import type { ManagerRole, RoleIdentities } from '@/types/api'
+import type { ManagerRole, PageRole, RoleIdentities } from '@/types/api'
 
 export const managerRoles: ManagerRole[] = ['platformAdmin', 'tenantAdmin', 'projectAdmin']
 
-export function hasAnyRole(identities: RoleIdentities | undefined, roles?: ManagerRole[]): boolean {
+export function hasAnyRole(identities: RoleIdentities | undefined, roles?: readonly PageRole[]): boolean {
   if (!roles?.length) return true
   return Boolean(identities && roles.some((role) => identities[role] === true))
 }
