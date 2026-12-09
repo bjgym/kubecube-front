@@ -1,14 +1,49 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
+import { Alert } from 'antd'
 import { ShieldCheck } from 'lucide-react'
 import { AgentConsole } from './AgentConsole'
 import { agentApi } from '@/api/agent'
+import { useScopeState } from '@/shell/scope-service'
 import { NavItem } from '../shared'
 
 export const AGENT_PATH = '/control/agent'
 
+// The application centre acts on one workspace: a resource group lives in a
+// namespace of a cluster, and the console must create and search them where the
+// operator is working. The previous version hard-coded a demo namespace and
+// cluster, which made every create fail on a real install; the scope service is
+// the single source for those two values (see the shell's ScopeService).
+function AgentStandalonePage() {
+  const scope = useScopeState()
+  if (!scope.cluster || !scope.namespace) {
+    return (
+      <Alert
+        type="warning"
+        showIcon
+        title="请先选择集群与命名空间"
+        description="智能体申请中心在所选工作空间内创建资源组与授权；请用页面顶部的范围选择器指定集群和命名空间。"
+      />
+    )
+  }
+  return (
+    <AgentConsole
+      api={agentApi}
+      scope={{
+        cluster: scope.cluster,
+        namespace: scope.namespace,
+        clusters: scope.clusters.map((cluster) => ({
+          value: cluster.clusterName,
+          label: cluster.clusterDisplayName || cluster.clusterName,
+        })),
+        namespaces: scope.namespaces.map((namespace) => namespace.metadata.name),
+      }}
+    />
+  )
+}
+
 export const agentPlugin: Plugin.Object<void> = {
   name: 'kubecube-agent',
-  inject: ['ui', 'router', 'policy'],
+  inject: ['ui', 'router', 'policy', 'scope'],
   apply(ctx: Context) {
     ctx.ui.place('nav.menu', {
       id: 'ctrl-agent',
@@ -25,8 +60,9 @@ export const agentPlugin: Plugin.Object<void> = {
       path: AGENT_PATH,
       area: 'control',
       label: '智能体申请中心',
+      showScope: true,
       policy: { feature: 'mcp', requiresManager: true },
-      component: () => <AgentConsole api={agentApi} />,
+      component: () => <AgentStandalonePage />,
     })
   },
 }

@@ -4,6 +4,7 @@ import { Plus, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import type { ResourceGroup } from '@/types/agent'
 import type { AgentApi } from '@/api/agent'
+import type { AgentScope } from '../AgentConsole'
 import { userFacingError } from '../../shared'
 import { formatDate } from '@/utils/format'
 
@@ -19,12 +20,23 @@ interface GroupForm {
 }
 
 /** 资源组：一个空间内被声明为 AI 会话作用范围的对象集合。 */
-export function ResourceGroupsView({ api, onOpenGroup }: { api: AgentApi; onOpenGroup: (group: ResourceGroup) => void }) {
+export function ResourceGroupsView({
+  api,
+  scope,
+  onOpenGroup,
+}: {
+  api: AgentApi
+  scope: AgentScope
+  onOpenGroup: (group: ResourceGroup) => void
+}) {
   const queryClient = useQueryClient()
   const [createOpen, setCreateOpen] = useState(false)
   const [form] = Form.useForm<GroupForm>()
 
-  const groups = useQuery({ queryKey: ['agent', 'groups'], queryFn: () => api.listResourceGroups() })
+  const groups = useQuery({
+    queryKey: ['agent', 'groups', scope.namespace],
+    queryFn: () => api.listResourceGroups(scope.namespace),
+  })
 
   const refresh = () => void groups.refetch()
 
@@ -32,11 +44,11 @@ export function ResourceGroupsView({ api, onOpenGroup }: { api: AgentApi; onOpen
     try {
       const values = await form.validateFields()
       await api.createResourceGroup({
-        namespace: 'online-shop',
+        namespace: scope.namespace,
         name: values.name,
         displayName: values.displayName,
         description: values.description,
-        cluster: values.cluster,
+        cluster: values.cluster || scope.cluster,
         defaultMode: values.defaultMode,
       })
       void message.success(`资源组 ${values.name} 已创建`)
@@ -143,9 +155,10 @@ export function ResourceGroupsView({ api, onOpenGroup }: { api: AgentApi; onOpen
           type="info"
           showIcon
           className="mb-3"
-          title="当前 mock 环境固定在 online-shop 空间创建；接入真实后端后，此处的空间来自当前工作台作用域。"
+          title="在当前工作空间创建"
+          description={`资源组将创建于 ${scope.cluster} / ${scope.namespace}；要换位置请先用页面顶部的范围选择器切换工作空间。`}
         />
-        <Form form={form} layout="vertical" initialValues={{ cluster: 'production-shanghai', defaultMode: 'readonly' }}>
+        <Form form={form} layout="vertical" initialValues={{ cluster: scope.cluster, defaultMode: 'readonly' }}>
           <Form.Item name="name" label="名称" rules={[{ required: true, message: '资源组名称不能为空' }]}>
             <Input placeholder="如 shop-web" />
           </Form.Item>
@@ -156,12 +169,7 @@ export function ResourceGroupsView({ api, onOpenGroup }: { api: AgentApi; onOpen
             <Input.TextArea rows={2} placeholder="这个资源组供什么会话使用" />
           </Form.Item>
           <Form.Item name="cluster" label="集群" rules={[{ required: true }]}>
-            <Select
-              options={[
-                { value: 'production-shanghai', label: '生产集群 · 上海' },
-                { value: 'staging-hangzhou', label: '预发集群 · 杭州' },
-              ]}
-            />
+            <Select options={scope.clusters} placeholder="选择集群" />
           </Form.Item>
           <Form.Item name="defaultMode" label="默认会话模式">
             <Select

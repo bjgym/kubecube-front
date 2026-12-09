@@ -4,6 +4,7 @@ import { CheckCircle2, RefreshCw, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import type { AgentPermissionRequest } from '@/types/agent'
+import { ApiError } from '@/api/http'
 import { userFacingError } from '../../shared'
 import { formatDate } from '@/utils/format'
 import { ResolvedPreview } from './PermissionsView'
@@ -119,7 +120,22 @@ export function RequestsView({ api }: { api: AgentApi }) {
         </Button>
       </Space>
       {requests.isError ? (
-        <Alert type="error" showIcon title="申请列表加载失败" description={userFacingError(requests.error)} className="mb-3" />
+        // A 403 here is the authorization model working, not a failure: the
+        // review item is granted at tenant and project level only, so a
+        // platform-only administrator legitimately cannot read a tenant's
+        // approval queue. Say that instead of repeating the server's raw
+        // "forbidden" text.
+        requests.error instanceof ApiError && requests.error.status === 403 ? (
+          <Alert
+            type="info"
+            showIcon
+            title="当前身份无权审批该租户的申请"
+            description="权限申请的审批落在租户或项目级：请切换到对应租户的工作空间，或以该租户的管理员身份登录后再查看。"
+            className="mb-3"
+          />
+        ) : (
+          <Alert type="error" showIcon title="申请列表加载失败" description={userFacingError(requests.error)} className="mb-3" />
+        )
       ) : null}
       {kind === 'change' ? (
         <Alert

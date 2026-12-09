@@ -232,9 +232,13 @@ export const agentApi = {
   // Permission requests.
   async listPermissionRequests(params: { namespace?: string; phase?: string } = {}): Promise<AgentList<AgentPermissionRequest>> {
     return toAgentList<AgentPermissionRequest>(
+      // The review item is tenant/project-scoped, so a platform-only
+      // administrator gets a 403 here by design. TheRequests view explains that
+      // in place; the global interceptor must not also raise a toast for it.
       await request({
         url: `${base}/permissionrequests`,
         params: { ...(params.namespace ? { namespace: params.namespace } : {}), ...(params.phase ? { phase: params.phase } : {}) },
+        silent: true,
       }),
     )
   },

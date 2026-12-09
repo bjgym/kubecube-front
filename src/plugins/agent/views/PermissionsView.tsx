@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Input, Modal, Popconfirm, Space, Table, Tag, Tooltip, Typography, message } from 'antd'
+import { Alert, Button, Input, Modal, Popconfirm, Select, Space, Table, Tag, Tooltip, Typography, message } from 'antd'
 import { Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import type { AgentPermission, AgentPermissionResolved } from '@/types/agent'
+import type { AgentScope } from '../AgentConsole'
 import { userFacingError } from '../../shared'
 import { formatDate } from '@/utils/format'
 
@@ -33,11 +34,12 @@ export function ResolvedPreview({ resolved }: { resolved: AgentPermissionResolve
   )
 }
 
-function CreatePermissionDialog({ api, open, onClose }: { api: AgentApi; open: boolean; onClose: () => void }) {
+function CreatePermissionDialog({ api, scope, open, onClose }: { api: AgentApi; scope: AgentScope; open: boolean; onClose: () => void }) {
   const queryClient = useQueryClient()
   const [submitting, setSubmitting] = useState(false)
   const [name, setName] = useState('')
-  const [namespaces, setNamespaces] = useState('online-shop')
+  const [namespaces, setNamespaces] = useState(scope.namespace)
+  const [cluster, setCluster] = useState(scope.cluster)
   const [tools, setTools] = useState('get_resource, get_events')
 
   const submit = async () => {
@@ -48,9 +50,9 @@ function CreatePermissionDialog({ api, open, onClose }: { api: AgentApi; open: b
     setSubmitting(true)
     try {
       await api.createAgentPermission({
-        namespace: 'online-shop',
+        namespace: scope.namespace,
         name: name.trim(),
-        cluster: 'production-shanghai',
+        cluster,
         namespaces: namespaces
           .split(/[,，]/)
           .map((entry) => entry.trim())
@@ -83,9 +85,16 @@ function CreatePermissionDialog({ api, open, onClose }: { api: AgentApi; open: b
       destroyOnHidden
       data-test="create-permission-modal"
     >
-      <Alert type="info" showIcon className="mb-3" title="mock 环境固定在生产集群；真实环境继承当前工作台作用域。" />
+      <Alert
+        type="info"
+        showIcon
+        className="mb-3"
+        title="在当前工作空间创建"
+        description={`授权挂在 ${scope.namespace}；覆盖范围由下面的命名空间与工具决定。`}
+      />
       <Space direction="vertical" className="w-full">
         <Input placeholder="名称，如 perm-shop-readonly" value={name} onChange={(event) => setName(event.target.value)} />
+        <Select value={cluster} onChange={setCluster} options={scope.clusters} placeholder="集群" data-test="permission-cluster" />
         <Input placeholder="命名空间，逗号分隔" value={namespaces} onChange={(event) => setNamespaces(event.target.value)} />
         <Input placeholder="工具，逗号分隔（留空 = 组内全部读工具）" value={tools} onChange={(event) => setTools(event.target.value)} />
       </Space>
@@ -94,7 +103,7 @@ function CreatePermissionDialog({ api, open, onClose }: { api: AgentApi; open: b
 }
 
 /** 授权：三类判定与吸收关系在这里可见，附范围预览。 */
-export function PermissionsView({ api }: { api: AgentApi }) {
+export function PermissionsView({ api, scope }: { api: AgentApi; scope: AgentScope }) {
   const queryClient = useQueryClient()
   const [createOpen, setCreateOpen] = useState(false)
   const [preview, setPreview] = useState<{ name: string; resolved: AgentPermissionResolved } | null>(null)
@@ -210,7 +219,7 @@ export function PermissionsView({ api }: { api: AgentApi }) {
           },
         ]}
       />
-      <CreatePermissionDialog api={api} open={createOpen} onClose={() => setCreateOpen(false)} />
+      <CreatePermissionDialog api={api} scope={scope} open={createOpen} onClose={() => setCreateOpen(false)} />
       <Modal
         title={`范围预览 · ${preview?.name || ''}`}
         open={Boolean(preview)}
