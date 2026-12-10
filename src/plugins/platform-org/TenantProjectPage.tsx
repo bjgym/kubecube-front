@@ -10,6 +10,7 @@ import { PageHeader } from '@/shell/components/PageHeader'
 import type { ClusterInfo, KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { record, userFacingError } from '../shared'
+import { deletionNoticedAt, namespaceHealthOf, rebuildPatch } from './namespace-health'
 
 type ManagementTab = 'tenant' | 'project'
 type ScopeKind = 'tenants' | 'projects'
@@ -120,6 +121,22 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
     },
   })
 
+  // rebuild answers the "missing namespace" decision: clearing the marker lets the
+  // controller build the namespace again on its next reconcile. The object's
+  // contents are not restored — a deleted namespace takes its contents with it —
+  // and the caller is told so before it confirms.
+  const rebuildMutation = useMutation({
+    mutationFn: (resource: KubeResource) =>
+      scopeApi.patch(control, tab === 'project' ? 'projects' : 'tenants', name(resource), rebuildPatch()),
+    onSuccess: async (_data, resource) => {
+      void message.success(`已请求重建 ${name(resource)} 的命名空间`)
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['governance-tenants'] }),
+        queryClient.invalidateQueries({ queryKey: ['governance-projects'] }),
+      ])
+    },
+  })
+
   const openCreate = (kind: ScopeKind) => {
     setScopeKind(kind)
     setEditing(undefined)
@@ -163,6 +180,79 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
         <Space size={0}>
           <Button type="link" size="small" onClick={() => openEdit(tab === 'project' ? 'projects' : 'tenants', resource)}>
             修改名称
+          </Button>
+          <Button
+            type="text"
+            size="small"
+            danger
+            icon={<Trash2 size={13} />}
+            aria-label={`删除 ${name(resource)}`}
+            onClick={() =>
+              Modal.confirm({
+                title: `删除${tab === 'project' ? '项目' : '租户'}`,
+                content: `删除“${name(resource)}”会同时移除关联的数据，确定继续吗？`,
+                okText: '确认删除',
+                okButtonProps: { danger: true },
+                cancelText: '取消',
+                onOk: () => deleteScopeMutation.mutateAsync(resource),
+              })
+            }
+          />
+        </Space>
+      ),
+    },
+  ]
+
+  // The objects whose own namespace was built and has since gone missing. They are
+  // not shown in the table above as ordinary rows: what a person has to do about
+  // them is a decision, not an edit, so they get their own section and their own
+  // two answers.
+  const waitingResources = currentTabResources.filter((resource) => namespaceHealthOf(resource) === 'missing')
+
+  const waitingColumns: TableColumnsType<KubeResource> = [
+    {
+      title: tab === 'tenant' ? '租户' : '项目',
+      key: 'name',
+      render: (_value, resource) => (
+        <span>
+          <strong className="block">{displayName(resource)}</strong>
+          <Typography.Text type="secondary">{name(resource)}</Typography.Text>
+        </span>
+      ),
+    },
+    {
+      title: tab === 'tenant' ? '命名空间' : '所属租户',
+      key: 'namespace',
+      render: (_value, resource) =>
+        tab === 'tenant' ? String(record(resource.spec).namespace || `kubecube-tenant-${name(resource)}`) : projectTenant(resource),
+    },
+    {
+      title: '发现时间',
+      key: 'noticed',
+      width: 180,
+      render: (_value, resource) => formatDate(deletionNoticedAt(resource)),
+    },
+    {
+      title: '处理',
+      key: 'resolve',
+      width: 200,
+      render: (_value, resource) => (
+        <Space size={0}>
+          <Button
+            type="link"
+            size="small"
+            loading={rebuildMutation.isPending}
+            onClick={() =>
+              Modal.confirm({
+                title: `重建 ${name(resource)} 的命名空间`,
+                content: '将重建一个空的命名空间并重新打上归属标签。原来命名空间里的资源已经随删除消失，无法恢复。',
+                okText: '确认重建',
+                cancelText: '取消',
+                onOk: () => rebuildMutation.mutateAsync(resource),
+              })
+            }
+          >
+            重建
           </Button>
           <Button
             type="text"
@@ -253,6 +343,21 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
           />
         </div>
       </section>
+
+      {waitingResources.length ? (
+        <section className="console-panel">
+          <div className="console-panel-body">
+            <Alert
+              type="warning"
+              showIcon
+              className="mb-3"
+              message="有命名空间被删除，等待处理"
+              description="这些租户或项目自身的命名空间曾被创建，现在已不存在。里面的内容随命名空间一起被删除且无法恢复；请选择重建一个空命名空间，或删除该租户/项目。"
+            />
+            <Table rowKey={name} columns={waitingColumns} dataSource={waitingResources} pagination={false} scroll={{ x: 900 }} />
+          </div>
+        </section>
+      ) : null}
 
       <Modal
         open={scopeOpen}
