@@ -152,7 +152,14 @@ export class FeatureService extends Service {
         auditEnabled = false
       }
     }
-    this.update({ features, auditEnabled, clusterOnboardMode: onboardMode(raw?.clusterOnboardMode), loaded: true, loading: false, error: null })
+    this.update({
+      features,
+      auditEnabled,
+      clusterOnboardMode: onboardMode(raw?.clusterOnboardMode),
+      loaded: true,
+      loading: false,
+      error: null,
+    })
     this.loadPromise = null
   }
 

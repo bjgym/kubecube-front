@@ -146,4 +146,3 @@ export function clusterActions(cluster: ClusterInfo): ClusterActions {
     removeGuidance: mode === 'push' || mode === 'register' ? mode : 'unknown',
   }
 }
-

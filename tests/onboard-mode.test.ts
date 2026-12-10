@@ -25,7 +25,9 @@ describe('onboard mode', () => {
   })
 
   it('falls back to the annotation a backend that predates the field already wrote', () => {
-    expect(clusterOnboardMode({ clusterName: 'c1', isMemberCluster: true, annotations: { 'cluster.kubecube.io/onboard-mode': 'push' } })).toBe('push')
+    expect(
+      clusterOnboardMode({ clusterName: 'c1', isMemberCluster: true, annotations: { 'cluster.kubecube.io/onboard-mode': 'push' } }),
+    ).toBe('push')
   })
 
   it('reports an unknown record as unknown rather than guessing one of the two', () => {
@@ -90,4 +92,3 @@ describe('cluster actions', () => {
     expect(clusterActions(member({ status: 'processing' })).canEdit).toBe(false)
   })
 })
-

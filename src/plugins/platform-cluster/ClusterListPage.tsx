@@ -75,7 +75,6 @@ export function encodeBase64(value: string): string {
   return btoa(binary)
 }
 
-
 /**
  * `hasPendingOnboarding` answers whether any row is still being wired up.
  *
@@ -197,7 +196,9 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
           <Button
             type="link"
             className="!h-auto !p-0"
-            onClick={() => void ctx.router.navigate(`/platform/cluster/${encodeURIComponent(cluster.clusterName)}/info${ctx.router.search}`)}
+            onClick={() =>
+              void ctx.router.navigate(`/platform/cluster/${encodeURIComponent(cluster.clusterName)}/info${ctx.router.search}`)
+            }
           >
             <span className="text-left">
               <strong className="block">{clusterTitle(cluster)}</strong>
@@ -269,13 +270,7 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
               >
                 编辑
               </Button>
-              <Button
-                type="link"
-                size="small"
-                danger
-                disabled={!actions.canRemove}
-                onClick={() => setRemoving(cluster)}
-              >
+              <Button type="link" size="small" danger disabled={!actions.canRemove} onClick={() => setRemoving(cluster)}>
                 移除
               </Button>
             </Space>
@@ -415,11 +410,7 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
         }}
         onOk={() => editForm.submit()}
       >
-        <Form
-          form={editForm}
-          layout="vertical"
-          onFinish={(values) => editing && editMutation.mutate({ cluster: editing, values })}
-        >
+        <Form form={editForm} layout="vertical" onFinish={(values) => editing && editMutation.mutate({ cluster: editing, values })}>
           <Form.Item name="clusterDisplayName" label="集群名称" extra="用于页面展示；留空则显示集群标识。">
             <Input maxLength={100} prefix={<Server size={13} />} />
           </Form.Item>
