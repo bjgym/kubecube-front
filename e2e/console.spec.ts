@@ -202,6 +202,7 @@ test('platform administration, audit, monitoring and log search pages render', a
     ['/platform/user/list', '用户管理'],
     ['/platform/role/platform', '角色管理'],
     ['/platform/tenant/tenant', '租户与项目'],
+    ['/platform/member', '成员管理'],
     ['/platform/cluster/list', '集群管理'],
     ['/platform/audit', '操作审计'],
     ['/platform/monitor/list', '组件监控'],
@@ -212,6 +213,19 @@ test('platform administration, audit, monitoring and log search pages render', a
     await page.goto(`${path}?${scope}`)
     await expect(page.getByRole('heading', { name: heading, exact: true }).first()).toBeVisible()
     expect(page.url()).not.toContain('#')
+    if (path === '/platform/tenant/tenant') {
+      await expect(page.getByRole('tab', { name: '成员管理', exact: true })).toHaveCount(0)
+      await expect(page.getByRole('tab', { name: '项目管理', exact: true })).toBeVisible()
+    }
+    if (path === '/platform/member') {
+      // The member page carries the full lifecycle: a row can have its role
+      // changed, its account disabled and its binding removed, and the account
+      // state it shows is the account's, not a per-scope flag.
+      await expect(page.getByRole('columnheader', { name: '账号状态', exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: '修改角色', exact: true }).first()).toBeVisible()
+      await expect(page.getByRole('button', { name: /禁用账号|启用账号/, exact: true }).first()).toBeVisible()
+      await expect(page.getByRole('button', { name: '移除成员', exact: true }).first()).toBeVisible()
+    }
   }
 
   await expect(page.getByRole('heading', { name: '日志查询', exact: true }).first()).toBeVisible()
@@ -388,4 +402,57 @@ test('mobile workspace remains inside the viewport and exposes the four scope le
   await expect(drawer.locator('.scope-drawer-field').filter({ hasText: '项目' })).toBeVisible()
   await expect(drawer.locator('.scope-drawer-field').filter({ hasText: '集群' })).toBeVisible()
   await expect(drawer.locator('.scope-drawer-field').filter({ hasText: '空间' })).toBeVisible()
+})
+
+test('member management can change a role, disable the account and remove the member', async ({ page }) => {
+  await login(page, `/platform/member?${scope}`)
+  await expect(page.getByRole('heading', { name: '成员管理', exact: true }).first()).toBeVisible()
+  await page.getByRole('combobox', { name: '成员范围' }).click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: '项目成员' }).first().click()
+  await expect(page.getByRole('columnheader', { name: '所属项目', exact: true })).toBeVisible()
+
+  // Add: the account becomes a member of the chosen project, and the dialog
+  // states the scope it will grant into.
+  await page.getByRole('button', { name: '添加成员', exact: true }).click()
+  const addDialog = page.getByRole('dialog', { name: '添加成员' })
+  await expect(addDialog.getByRole('textbox').first()).toHaveValue(/项目 /)
+  await addDialog.getByRole('combobox', { name: '成员账号' }).click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: 'li.na' }).first().click()
+  await addDialog.getByRole('combobox', { name: '角色' }).click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: 'project-viewer' }).first().click()
+  await addDialog.getByRole('button', { name: '确认添加', exact: true }).click()
+  await expect(page.getByText('成员添加成功')).toBeVisible()
+
+  // Change role: the backend has no verb that rewrites a binding, so the row is
+  // revoked and re-granted; the table must show the new role, not both.
+  await page.getByRole('button', { name: '修改角色', exact: true }).first().click()
+  const roleDialog = page.getByRole('dialog', { name: '修改成员角色' })
+  await expect(roleDialog.getByRole('textbox').nth(2)).toHaveValue('project-viewer')
+  await roleDialog.getByRole('combobox', { name: '新角色' }).click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: 'project-admin' }).first().click()
+  await roleDialog.getByRole('button', { name: '确认修改', exact: true }).click()
+  await expect(page.getByText('成员角色已修改')).toBeVisible()
+  await expect(page.locator('tr').filter({ hasText: 'li.na' }).first()).toContainText('project-admin')
+
+  // Disable: an account action, so the confirmation must say it reaches past
+  // this project before the page reports the account as disabled.
+  await page.getByRole('button', { name: '禁用账号', exact: true }).first().click()
+  const disableDialog = page.getByRole('dialog', { name: '禁用账号' })
+  await expect(disableDialog).toContainText('这不只影响项目')
+  await disableDialog.getByRole('button', { name: '确认禁用', exact: true }).click()
+  await expect(page.getByText(/已禁用/)).toBeVisible()
+  await expect(page.getByRole('button', { name: '启用账号', exact: true }).first()).toBeVisible()
+  await page.getByRole('button', { name: '启用账号', exact: true }).first().click()
+  await page.getByRole('dialog', { name: '启用账号' }).getByRole('button', { name: '确认启用', exact: true }).click()
+  await expect(page.getByText(/已启用/)).toBeVisible()
+
+  // Remove: the binding is deleted by the name the cluster holds, so the member
+  // actually disappears instead of the delete reporting success over a name
+  // that never existed.
+  await page.getByRole('button', { name: '移除成员', exact: true }).first().click()
+  await page.getByRole('button', { name: '确认移除', exact: true }).click()
+  await expect(page.getByText('成员已移除')).toBeVisible()
+  await expect(page.locator('tr').filter({ hasText: 'li.na' })).toHaveCount(0)
+
+  await screenshot(page, 'member-lifecycle')
 })

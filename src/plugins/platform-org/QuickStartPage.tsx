@@ -239,7 +239,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
     if (current.key === 'tenantQuota') return '/platform/quota'
     if (current.key === 'project') return '/platform/tenant/project'
     if (current.key === 'namespaceQuota') return '/platform/nsquota'
-    return '/platform/tenant/member'
+    return '/platform/member'
   }
 
   return (
@@ -462,7 +462,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
             下一步 <ChevronRight size={14} />
           </Button>
         ) : (
-          <Button type="primary" icon={<Check size={14} />} onClick={() => void ctx.router.navigate('/platform/tenant/member')}>
+          <Button type="primary" icon={<Check size={14} />} onClick={() => void ctx.router.navigate('/platform/member')}>
             查看成员
           </Button>
         )}

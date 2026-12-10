@@ -1,9 +1,10 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
-import { Building2, FolderKanban, KeyRound, Network, UserRound, UsersRound } from 'lucide-react'
+import { Building2, FolderKanban, KeyRound, UserCog, UserRound, UsersRound } from 'lucide-react'
 import { NavGroup, NavItem } from '../shared'
+import { MemberManagePage } from './MemberManagePage'
 import { RoleManagePage } from './RoleManagePage'
 import { QuickStartPage } from './QuickStartPage'
-import { TenantProjectMemberPage } from './TenantProjectMemberPage'
+import { TenantProjectPage } from './TenantProjectPage'
 import { UserListPage } from './UserListPage'
 
 export const platformOrgPlugin: Plugin.Object<void> = {
@@ -20,7 +21,7 @@ export const platformOrgPlugin: Plugin.Object<void> = {
       { id: 'plat-user', label: '用户管理', path: '/platform/user/list', icon: UserRound },
       { id: 'plat-role', label: '角色管理', path: '/platform/role/platform', icon: KeyRound },
       { id: 'plat-tenant', label: '租户与项目', path: '/platform/tenant/tenant', icon: Building2 },
-      { id: 'plat-member', label: '成员管理', path: '/platform/tenant/member', icon: Network },
+      { id: 'plat-member', label: '成员管理', path: '/platform/member', icon: UserCog },
       { id: 'plat-bootstrap', label: '快速向导', path: '/platform/bootstrap', icon: FolderKanban },
     ]
     for (const item of items) {
@@ -38,6 +39,7 @@ export const platformOrgPlugin: Plugin.Object<void> = {
     ctx.router.registerRedirect('/platform/user', '/platform/user/list')
     ctx.router.registerRedirect('/platform/role', '/platform/role/platform')
     ctx.router.registerRedirect('/platform/tenant', '/platform/tenant/tenant')
+    ctx.router.registerRedirect('/platform/tenant/member', '/platform/member')
 
     ctx.ui.place('page', {
       id: 'platform-home',
@@ -66,10 +68,26 @@ export const platformOrgPlugin: Plugin.Object<void> = {
     ctx.ui.place('page', {
       id: 'platform-tenant-manage',
       order: 12,
-      path: '/platform/tenant/:tab',
+      path: '/platform/tenant/tenant',
       area: 'platform',
       label: '租户与项目',
-      component: (props) => <TenantProjectMemberPage ctx={ctx} tab={props.params.tab} />,
+      component: () => <TenantProjectPage ctx={ctx} tab="tenant" />,
+    })
+    ctx.ui.place('page', {
+      id: 'platform-project-manage',
+      order: 12,
+      path: '/platform/tenant/project',
+      area: 'platform',
+      label: '租户与项目',
+      component: () => <TenantProjectPage ctx={ctx} tab="project" />,
+    })
+    ctx.ui.place('page', {
+      id: 'platform-member-manage',
+      order: 13,
+      path: '/platform/member',
+      area: 'platform',
+      label: '成员管理',
+      component: () => <MemberManagePage ctx={ctx} />,
     })
     ctx.ui.place('page', {
       id: 'platform-quick-start',
@@ -86,7 +104,8 @@ function PlatformHome({ ctx }: { ctx: Context }) {
   const links = [
     { title: '用户管理', description: '维护平台账号、状态与批量导入。', path: '/platform/user/list' },
     { title: '角色管理', description: '按平台、租户和项目层级配置权限。', path: '/platform/role/platform' },
-    { title: '租户与项目', description: '管理资源边界、成员和项目归属。', path: '/platform/tenant/tenant' },
+    { title: '租户与项目', description: '管理资源边界与项目归属。', path: '/platform/tenant/tenant' },
+    { title: '成员管理', description: '按租户或项目授予成员角色。', path: '/platform/member' },
     { title: '快速向导', description: '按步骤完成租户、配额、项目和成员配置。', path: '/platform/bootstrap' },
   ]
   return (

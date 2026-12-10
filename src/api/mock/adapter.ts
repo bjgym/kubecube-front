@@ -219,6 +219,50 @@ function removeScopeBindings(scopeType: string, scopeName: string) {
   )
 }
 
+/**
+ * scopeRoleBindings renders the RoleBindings the platform would materialize for
+ * one namespace.
+ *
+ * The console reads these back instead of assuming a name, so the mock has to
+ * answer with names the platform itself derives — the same shape the warden
+ * controller writes — or the delete path it exercises would be the one the
+ * console no longer takes.
+ */
+function scopeRoleBindings(namespace: string): KubeResource[] {
+  const bindings: KubeResource[] = []
+  users.forEach((user) => {
+    scopeBindings(user)
+      .filter((binding) => bindingNamespace(binding) === namespace && binding.role)
+      .forEach((binding) =>
+        bindings.push({
+          apiVersion: 'rbac.authorization.k8s.io/v1',
+          kind: 'RoleBinding',
+          metadata: {
+            name: bindingName(user, text(binding.role), namespace),
+            namespace,
+            labels: {
+              'kubecube.io/rbac': 'true',
+              'kubecube.io/tenant': text(
+                binding.scopeType === 'tenant'
+                  ? binding.scopeName
+                  : record(projects.find((item) => resourceName(item) === text(binding.scopeName))?.metadata.labels)['kubecube.io/tenant'],
+              ),
+              ...(binding.scopeType === 'project' ? { 'kubecube.io/project': text(binding.scopeName) } : {}),
+            },
+          },
+          roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: text(binding.role) },
+          subjects: [{ kind: 'User', name: resourceName(user) }],
+        }),
+      )
+  })
+  return bindings as KubeResource[]
+}
+
+/** bindingName mirrors the platform's derivation so reads and deletes agree. */
+function bindingName(user: KubeResource, role: string, namespace: string): string {
+  return `${resourceName(user)}-${role}-${namespace}`
+}
+
 function spaceView(resource: KubeResource): Subnamespace {
   const labels = record(resource.metadata.labels)
   const name = resourceName(resource)
@@ -502,9 +546,14 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       let removed = false
       users.forEach((user) => {
         const userName = resourceName(user)
-        if (name !== `${userName}-in-${namespace}`) return
+        // The console resolves the materialized binding name from the cluster
+        // before deleting, so the mock answers both that name and the older
+        // console-invented one: a delete that names either should remove the
+        // binding it identifies, not fail on a naming convention.
         const remaining = scopeBindings(user).filter((binding) => {
-          const matches = bindingNamespace(binding) === namespace
+          if (bindingNamespace(binding) !== namespace) return true
+          const role = text(binding.role)
+          const matches = name === bindingName(user, role, namespace) || name === `${userName}-in-${namespace}`
           if (matches) removed = true
           return !matches
         })
@@ -738,6 +787,17 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       agentenv: 'enabled',
       mcp: 'enabled',
     })
+
+  // The member page reads the RoleBindings a scope namespace holds, so that it
+  // names the object it deletes instead of deriving a name of its own.
+  const roleBindingList = path.match(
+    /^\/api\/v1\/cube\/proxy\/clusters\/([^/]+)\/apis\/rbac\.authorization\.k8s\.io\/v1\/namespaces\/([^/]+)\/rolebindings$/,
+  )
+  if (roleBindingList) {
+    if (method !== 'GET') fail(config, 501, '本地 mock 仅支持 GET 授权绑定列表')
+    const items = scopeRoleBindings(decode(roleBindingList[2]))
+    return response(config, { items, total: items.length })
+  }
   // ---- MCP application centre (human API §4.5) ------------------------------
   // The receipt answers the phase the object still holds, which is what the
   // caller polls: a ledger that has not reached its required approvers keeps

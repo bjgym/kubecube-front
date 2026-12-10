@@ -50,8 +50,12 @@ export const baselinePolicies: Array<PolicyEntry> = [
   { prefix: '/platform/cluster/', policy: { roles: ['platformAdmin'] } },
   { prefix: '/platform/bootstrap', policy: { roles: ['platformAdmin'] } },
   { prefix: '/platform/tenant/project', policy: { roles: ['platformAdmin', 'tenantAdmin', 'projectAdmin'] } },
+  // /platform/tenant/member is a redirect to /platform/member now, but the
+  // guard runs before that redirect commits. Keep its former audience here so
+  // a project administrator never sees a 403 flash on the way.
   { prefix: '/platform/tenant/member', policy: { roles: ['platformAdmin', 'tenantAdmin', 'projectAdmin'] } },
   { prefix: '/platform/tenant/', policy: { roles: ['platformAdmin', 'tenantAdmin'] } },
+  { prefix: '/platform/member', policy: { roles: ['platformAdmin', 'tenantAdmin', 'projectAdmin'] } },
   { prefix: '/platform/role/', policy: { roles: ['platformAdmin', 'tenantAdmin', 'projectAdmin'] } },
   { prefix: '/platform/nsquota', policy: { roles: ['platformAdmin', 'tenantAdmin', 'projectAdmin'] } },
   // Anything else under /platform is manager-only; the specific entries above

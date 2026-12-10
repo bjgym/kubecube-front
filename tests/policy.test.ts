@@ -21,6 +21,7 @@ describe('page policy', () => {
     expect(canAccessPath('/platform/tenant/tenant', tenant, features, true)).toBe(true)
     expect(canAccessPath('/platform/tenant/tenant', project, features, true)).toBe(false)
     expect(canAccessPath('/platform/tenant/project', project, features, true)).toBe(true)
+    expect(canAccessPath('/platform/member', project, features, true)).toBe(true)
     expect(canAccessPath('/platform/tenant/member', project, features, true)).toBe(true)
     expect(canAccessPath('/platform/role/platform', project, features, true)).toBe(true)
     expect(canAccessPath('/platform/nsquota', project, features, true)).toBe(true)
