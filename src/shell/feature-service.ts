@@ -3,10 +3,21 @@ import { createContext, useContext, useSyncExternalStore } from 'react'
 import { authApi } from '@/api/auth'
 import { auditApi } from '@/api/observability'
 import type { FeatureAccess } from '@/config/policy'
+import type { OnboardMode } from '@/types/api'
 
 export interface FeatureState {
   features: FeatureAccess
   auditEnabled: boolean
+  /**
+   * Which onboarding path this platform offers, from the chart's
+   * `clusterOnboardMode` key. It is not a component toggle: it is the same switch
+   * that decides whether cube installs its resources into a cluster at all, and
+   * the console needs it before it renders the dialog rather than after a refusal.
+   *
+   * An empty value is an older platform that does not advertise one, and the
+   * cluster page asks `/clusters/capabilities` instead.
+   */
+  clusterOnboardMode: OnboardMode
   loaded: boolean
   loading: boolean
   error: string | null
@@ -27,6 +38,7 @@ export class FeatureService extends Service {
   private state: FeatureState = Object.freeze({
     features: EMPTY_FEATURES,
     auditEnabled: false,
+    clusterOnboardMode: '' as OnboardMode,
     loaded: false,
     loading: false,
     error: null,
@@ -66,6 +78,10 @@ export class FeatureService extends Service {
     return this.state.auditEnabled
   }
 
+  get clusterOnboardMode(): OnboardMode {
+    return this.state.clusterOnboardMode
+  }
+
   get loaded(): boolean {
     return this.state.loaded
   }
@@ -93,6 +109,7 @@ export class FeatureService extends Service {
     this.state = Object.freeze({
       features: EMPTY_FEATURES,
       auditEnabled: false,
+      clusterOnboardMode: '' as OnboardMode,
       loaded: false,
       loading: false,
       error: null,
@@ -110,6 +127,7 @@ export class FeatureService extends Service {
       this.update({
         features: EMPTY_FEATURES,
         auditEnabled: false,
+        clusterOnboardMode: '' as OnboardMode,
         loaded: true,
         loading: false,
         error: error instanceof Error ? error.message : String(error),
@@ -134,7 +152,7 @@ export class FeatureService extends Service {
         auditEnabled = false
       }
     }
-    this.update({ features, auditEnabled, loaded: true, loading: false, error: null })
+    this.update({ features, auditEnabled, clusterOnboardMode: onboardMode(raw?.clusterOnboardMode), loaded: true, loading: false, error: null })
     this.loadPromise = null
   }
 
@@ -161,6 +179,21 @@ export function useFeatureState(): FeatureState {
 
 function enabled(value: string | undefined): boolean {
   return value === 'enabled' || value === 'true'
+}
+
+/**
+ * Reads the onboarding mode out of the feature map.
+ *
+ * The chart writes `push` or `register`; anything else — a missing key, a value
+ * from a later version, a typo in a values overlay — is reported as unknown rather
+ * than defaulted to one of them. The cluster page then asks the API, and only
+ * falls back to offering both paths when nothing answers.
+ */
+function onboardMode(value: string | undefined): OnboardMode {
+  const normalized = String(value ?? '')
+    .trim()
+    .toLowerCase()
+  return normalized === 'push' || normalized === 'register' ? normalized : ''
 }
 
 declare module '@deepseek-ai/cordis' {

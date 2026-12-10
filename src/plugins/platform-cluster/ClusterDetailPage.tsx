@@ -21,6 +21,14 @@ import {
   persistentVolumeDefinition,
   storageClassDefinition,
 } from './definitions'
+import {
+  clusterCredentialKind,
+  clusterOnboardMode,
+  clusterStatusLabel,
+  clusterStatusTone,
+  credentialLabel,
+  onboardPathLabel,
+} from './onboard-mode'
 
 const BUILTIN_TABS = [
   { key: 'info', label: '基本信息' },
@@ -170,9 +178,26 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
             {
               key: 'status',
               label: '状态',
-              children: <StatusBadge status={cluster.status}>{cluster.status || '未知'}</StatusBadge>,
+              children: (
+                <Space size={6} wrap>
+                  <StatusBadge status={clusterStatusTone(cluster)}>{clusterStatusLabel(cluster)}</StatusBadge>
+                  {cluster.statusReason ? <Typography.Text type="secondary">{cluster.statusReason}</Typography.Text> : null}
+                </Space>
+              ),
             },
             { key: 'role', label: '用途', children: cluster.isMemberCluster ? '业务集群' : '管控集群' },
+            // How the cluster got here and what the platform holds for it. These
+            // are the two facts a reader of this page most needs and the two the
+            // page did not answer before: a pushed cluster leaves the platform
+            // holding its administrator kubeconfig, a registered one leaves it
+            // holding a token that can be revoked.
+            { key: 'onboard', label: '接入方式', children: onboardPathLabel(clusterOnboardMode(cluster)) },
+            { key: 'credential', label: '平台持有凭据', children: credentialLabel(clusterCredentialKind(cluster)) },
+            {
+              key: 'writable',
+              label: '可部署工作负载',
+              children: cluster.isWritable === false ? '否' : cluster.isWritable === true ? '是' : '未记录',
+            },
             { key: 'network', label: '网络类型', children: String(record(cluster).networkType || '—') },
             { key: 'nodes', label: '节点 / 空间', children: `${cluster.nodeCount ?? '—'} / ${cluster.namespaceCount ?? '—'}` },
             { key: 'description', label: '描述', span: 2, children: cluster.clusterDescription || '—' },

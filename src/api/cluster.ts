@@ -1,5 +1,5 @@
 import { request } from './http'
-import type { ClusterInfo, ListResponse, NamespaceInfo } from '@/types/api'
+import type { ClusterInfo, ListResponse, NamespaceInfo, OnboardCapabilities, OnboardCommand } from '@/types/api'
 
 export interface Subnamespace {
   namespace: string
@@ -18,8 +18,43 @@ export const clusterApi = {
   resources: () => request<unknown>({ url: '/api/v1/cube/clusters/resources' }),
   subnamespaces: (params?: Record<string, unknown>) =>
     request<ListResponse<Subnamespace>>({ url: '/api/v1/cube/clusters/subnamespaces', params }),
-  add: (data: unknown) => request<ClusterInfo>({ url: '/api/v1/cube/clusters/add', method: 'POST', data }),
+  /**
+   * Which onboarding paths this platform offers. The list response carries the
+   * same fact per cluster, but the dialog has to know it before a cluster exists,
+   * and on a page where nothing is selected yet.
+   */
+  capabilities: () => request<OnboardCapabilities>({ url: '/api/v1/cube/clusters/capabilities', silent: true }),
+  add: (data: ClusterOnboardRequest) => request<{ message?: string }>({ url: '/api/v1/cube/clusters/add', method: 'POST', data }),
   onboardNamespace: (data: unknown) => request<void>({ url: '/api/v1/cube/clusters/nsquota/onboard', method: 'POST', data }),
+}
+
+/**
+ * The body of a push onboarding. `clusterDisplayName` is optional and becomes the
+ * `cluster.kubecube.io/cn-name` annotation; without it the cluster is listed under
+ * its identifier, which is what `makeMetadataInfo` falls back to.
+ *
+ * `kubeConfig` is base64 of the file's text, which is what the endpoint decodes.
+ */
+export interface ClusterOnboardRequest {
+  clusterName: string
+  clusterDisplayName?: string
+  description?: string
+  networkType?: string
+  harborAddr?: string
+  kubeConfig: string
+}
+
+export const clusterInstallApi = {
+  /**
+   * Issues the one command that adds a cluster.
+   *
+   * It is a POST and it carries the cluster name because the token is bound to it:
+   * one token onboards one cluster, so the console has to know the name before it
+   * can ask for a command. That is also why the dialog asks for the name first and
+   * the button stays disabled until it has one.
+   */
+  mintCommand: (clusterName: string) =>
+    request<OnboardCommand>({ url: '/api/v1/cube/install/token', method: 'POST', data: { clusterName } }),
 }
 
 export const namespaceApi = {

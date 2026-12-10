@@ -11,6 +11,8 @@ import type {
 const created = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString()
 
 export const clusters: ClusterInfo[] = [
+  // The control plane's own cluster. The platform did not onboard it, so it
+  // carries no onboard mode and the list must say so rather than guess.
   {
     clusterName: 'pivot-cluster',
     clusterDisplayName: '管控集群',
@@ -23,8 +25,13 @@ export const clusters: ClusterInfo[] = [
     nodeCount: 3,
     namespaceCount: 12,
     status: 'normal',
+    isWritable: true,
+    pushOnboardAvailable: true,
     annotations: { 'cluster.kubecube.io/cn-name': '管控集群' },
   },
+  // Both member paths are exercised: the pivot installed into this one and kept
+  // its administrator kubeconfig, so it is the one the console reports as `push`
+  // and as holding an admin credential.
   {
     clusterName: 'production-shanghai',
     clusterDisplayName: '生产集群 · 上海',
@@ -37,8 +44,18 @@ export const clusters: ClusterInfo[] = [
     nodeCount: 8,
     namespaceCount: 26,
     status: 'normal',
-    annotations: { 'cluster.kubecube.io/cn-name': '生产集群 · 上海' },
+    isWritable: true,
+    pushOnboardAvailable: true,
+    onboardMode: 'push',
+    credentialKind: 'admin',
+    networkType: 'cilium',
+    annotations: {
+      'cluster.kubecube.io/cn-name': '生产集群 · 上海',
+      'cluster.kubecube.io/onboard-mode': 'push',
+    },
   },
+  // This one registered itself and the installer replaced the admin kubeconfig
+  // with a ServiceAccount token, which is the credential the console reports.
   {
     clusterName: 'staging-hangzhou',
     clusterDisplayName: '预发集群 · 杭州',
@@ -51,9 +68,50 @@ export const clusters: ClusterInfo[] = [
     nodeCount: 3,
     namespaceCount: 9,
     status: 'normal',
-    annotations: { 'cluster.kubecube.io/cn-name': '预发集群 · 杭州' },
+    isWritable: true,
+    pushOnboardAvailable: true,
+    onboardMode: 'register',
+    credentialKind: 'serviceaccount',
+    networkType: 'calico',
+    annotations: {
+      'cluster.kubecube.io/cn-name': '预发集群 · 杭州',
+      'cluster.kubecube.io/onboard-mode': 'register',
+    },
+  },
+  // A member whose onboarding stopped: it never reported a heartbeat and the
+  // scout only writes `abnormal` over a state it already saw as `normal`, so the
+  // status stays `processing` forever. The list has to derive the stall from the
+  // creation time, and this fixture is what proves it does.
+  {
+    clusterName: 'edge-qingdao',
+    clusterDisplayName: '边缘集群 · 青岛',
+    clusterDescription: '接入中断的测试集群',
+    isMemberCluster: true,
+    nodeCount: 0,
+    namespaceCount: 0,
+    status: 'processing',
+    createTime: '2024-01-01T00:00:00Z',
+    isWritable: true,
+    pushOnboardAvailable: true,
+    onboardMode: 'push',
+    credentialKind: 'admin',
+    statusReason: 'waiting for a heartbeat from the member cluster',
+    annotations: { 'cluster.kubecube.io/cn-name': '边缘集群 · 青岛' },
   },
 ]
+
+// A cluster record written before the platform stamped its onboard mode. The
+// console reports it as unknown; this fixture is what keeps that path covered.
+export const legacyCluster: ClusterInfo = {
+  clusterName: 'legacy-member',
+  clusterDisplayName: '历史集群',
+  clusterDescription: '接入方式未记录的集群',
+  isMemberCluster: true,
+  nodeCount: 2,
+  namespaceCount: 4,
+  status: 'normal',
+  annotations: { 'cluster.kubecube.io/cn-name': '历史集群' },
+}
 
 const metadata = (name: string, namespace = 'online-shop', hoursAgo = 72) => ({
   name,

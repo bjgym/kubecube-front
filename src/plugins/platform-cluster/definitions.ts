@@ -39,3 +39,18 @@ export const clusterPodDefinition: ResourceDefinition = {
   version: 'v1',
   namespaced: false,
 }
+
+/**
+ * The Cluster object itself, for the edits the dedicated endpoints do not cover:
+ * the display name and description are annotations and spec fields, and the
+ * platform writes both through the cluster's own record rather than through a new
+ * endpoint. Editing goes through the pivot that owns the object, so `context.cluster`
+ * is the control cluster, not the cluster being edited.
+ */
+export const clusterDefinition: ResourceDefinition = {
+  plural: 'clusters',
+  kind: 'Cluster',
+  group: 'cluster.kubecube.io',
+  version: 'v1',
+  namespaced: false,
+}

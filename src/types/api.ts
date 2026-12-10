@@ -48,7 +48,41 @@ export interface ClusterInfo {
   namespaceCount?: number
   status?: 'normal' | 'abnormal' | 'processing' | 'deleting' | string
   annotations?: Record<string, string>
+  /** How this cluster joined the platform, from `cluster.kubecube.io/onboard-mode`. */
+  onboardMode?: OnboardMode
+  /** What kind of credential the pivot holds for this cluster. */
+  credentialKind?: CredentialKind
+  /** The platform's own explanation of the current status, when it has one. */
+  statusReason?: string
+  /** Whether this pivot can still onboard a cluster by pushing into it. */
+  pushOnboardAvailable?: boolean
+  networkType?: string
+  kubeApiServer?: string
+  harborAddr?: string
+  ingressDomainSuffix?: string
+  isWritable?: boolean
   [key: string]: unknown
+}
+
+/**
+ * How a cluster came to be one of this platform's.
+ *
+ * `push` is the platform installing its own resources into the cluster: it takes
+ * that cluster's administrator kubeconfig, and the pivot keeps it. `register` is
+ * the cluster's warden registering itself: the pivot keeps a ServiceAccount token
+ * minted inside the cluster, and nothing is pushed from this side. `` is a record
+ * written before the annotation existed, and the console reports it as unknown
+ * rather than guessing which credential it holds.
+ */
+export type OnboardMode = 'push' | 'register' | ''
+
+/** `admin` is the cluster's own administrator kubeconfig; `serviceaccount` is a revocable token. */
+export type CredentialKind = 'admin' | 'serviceaccount' | ''
+
+/** What `/api/v1/cube/clusters/capabilities` answers. */
+export interface OnboardCapabilities {
+  pushAvailable: boolean
+  defaultMode: OnboardMode
 }
 
 export interface NamespaceInfo {
@@ -93,4 +127,22 @@ export interface ApiErrorBody {
   message?: string
   reason?: string
   code?: number
+}
+
+/**
+ * A one-command onboarding, as the pivot issues it.
+ *
+ * `token` is shown once: the pivot keeps only its digest, so a console that loses
+ * it has to ask for another. `command` is the whole line the operator pastes, built
+ * by the pivot so the quoting is one implementation's problem rather than the
+ * console's — a cluster name with a quote in it and an address with a port both have
+ * to survive one round trip.
+ */
+export interface OnboardCommand {
+  token: string
+  clusterName: string
+  expiresAt: string
+  pivotApi: string
+  consoleOrigin: string
+  command: string
 }

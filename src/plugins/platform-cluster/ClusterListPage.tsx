@@ -1,16 +1,46 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, Modal, Select, Table, Tag, Typography, Upload as AntdUpload, message } from 'antd'
+import {
+  Alert,
+  Button,
+  Descriptions,
+  Form,
+  Input,
+  Modal,
+  Radio,
+  Select,
+  Space,
+  Table,
+  Tag,
+  Tooltip,
+  Typography,
+  Upload as AntdUpload,
+  message,
+} from 'antd'
 import type { TableColumnsType } from 'antd'
-import { Network, Plus, RefreshCw, Search, Server, Upload as UploadIcon } from 'lucide-react'
-import { useState } from 'react'
-import { clusterApi } from '@/api/cluster'
+import { CircleHelp, Copy, Globe, Network, Pencil, Plus, RefreshCw, Search, Server, ShieldCheck, Upload as UploadIcon } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { clusterApi, clusterInstallApi } from '@/api/cluster'
+import { resourceApi } from '@/api/resource'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { StatusBadge } from '@/shell/components/StatusBadge'
-import type { ClusterInfo } from '@/types/api'
+import { useFeatureState } from '@/shell/feature-service'
+import type { ClusterInfo, OnboardCommand } from '@/types/api'
 import { record, userFacingError } from '../shared'
+import { clusterDefinition } from './definitions'
+import {
+  clusterActions,
+  clusterCredentialKind,
+  clusterOnboardMode,
+  clusterStatusLabel,
+  clusterStatusTone,
+  credentialLabel,
+  onboardPathHint,
+  onboardPathLabel,
+  type OnboardPath,
+} from './onboard-mode'
 
-interface ClusterForm {
+interface PushForm {
   clusterDisplayName: string
   clusterName: string
   description?: string
@@ -18,35 +48,25 @@ interface ClusterForm {
   kubeConfig: string
 }
 
-function clusterTitle(cluster: ClusterInfo): string {
-  return cluster.clusterDisplayName || cluster.annotations?.['cluster.kubecube.io/cn-name'] || cluster.clusterName
+interface EditForm {
+  clusterDisplayName?: string
+  description?: string
+  networkType: string
 }
 
-function statusLabel(status?: string): string {
-  return (
-    ({ normal: '正常', abnormal: '异常', processing: '接入中', deleting: '删除中' } as Record<string, string>)[status || ''] ||
-    status ||
-    '未知'
-  )
+function clusterTitle(cluster: ClusterInfo): string {
+  return cluster.clusterDisplayName || cluster.annotations?.['cluster.kubecube.io/cn-name'] || cluster.clusterName
 }
 
 function networkType(cluster: ClusterInfo): string {
   return String(record(cluster).networkType || record(record(cluster.spec).network).type || '—')
 }
 
-function kubernetesVersion(cluster: ClusterInfo): string {
-  return String(record(cluster).kubernetesVersion || record(cluster).version || record(record(cluster.spec).version).kubernetes || '—')
-}
-
 function roleLabel(cluster: ClusterInfo): string {
   return cluster.isMemberCluster ? '业务集群' : '管控集群'
 }
 
-function harbor(cluster: ClusterInfo): string {
-  return String(record(cluster).harborAddress || record(record(cluster.spec).harbor).address || '—')
-}
-
-function encodeBase64(value: string): string {
+export function encodeBase64(value: string): string {
   const bytes = new TextEncoder().encode(value)
   let binary = ''
   bytes.forEach((byte) => {
@@ -55,87 +75,244 @@ function encodeBase64(value: string): string {
   return btoa(binary)
 }
 
+
+/**
+ * `hasPendingOnboarding` answers whether any row is still being wired up.
+ *
+ * `processing` is the state the platform reports between a cluster registering
+ * and its warden answering, and it is the only one worth polling for: `normal`
+ * is done and `abnormal` needs a person, so neither is going to change because
+ * the page waited.
+ */
+function hasPendingOnboarding(clusters: { items?: ClusterInfo[] } | ClusterInfo[] | undefined): boolean {
+  if (!clusters) return false
+  const items = Array.isArray(clusters) ? clusters : (clusters.items ?? [])
+  return items.some((cluster) => cluster.state === 'processing')
+}
+
 export function ClusterListPage({ ctx }: { ctx: Context }) {
   const queryClient = useQueryClient()
+  const features = useFeatureState()
   const [keyword, setKeyword] = useState('')
-  const [open, setOpen] = useState(false)
-  const [form] = Form.useForm<ClusterForm>()
-  const query = useQuery({ queryKey: ['platform-clusters'], queryFn: () => clusterApi.list(), placeholderData: keepPreviousData })
+  const [onboardOpen, setOnboardOpen] = useState(false)
+  const [path, setPath] = useState<OnboardPath>('push')
+  const [editing, setEditing] = useState<ClusterInfo>()
+  const [removing, setRemoving] = useState<ClusterInfo>()
+  const [registerName, setRegisterName] = useState('')
+  const [pushForm] = Form.useForm<PushForm>()
+  const [editForm] = Form.useForm<EditForm>()
+
+  const query = useQuery({
+    queryKey: ['platform-clusters'],
+    queryFn: () => clusterApi.list(),
+    placeholderData: keepPreviousData,
+    /**
+     * A cluster that has just been added is listed before it is reachable, so the
+     * list refreshes itself while any row is still on its way in.
+     *
+     * Without this the console is the last place to find out: the operator runs
+     * the command, the command succeeds, and the page they are looking at says
+     * "接入中" until they think to refresh — which reads as a command that did
+     * nothing. The polling stops by itself once nothing is pending, so an idle
+     * console asks for nothing.
+     */
+    refetchInterval: (q) => (hasPendingOnboarding(q.state.data) ? 5_000 : false),
+  })
+  /**
+   * The platform's own answer about which paths it offers.
+   *
+   * The feature map carries the same switch, but it is one of several facts the
+   * console reads from a ConfigMap, and a deployment whose chart predates the key
+   * would otherwise silently offer the path the backend refuses. The endpoint is
+   * the authority; the feature map is the fast path.
+   */
+  const capabilities = useQuery({ queryKey: ['cluster-onboard-capabilities'], queryFn: () => clusterApi.capabilities() })
+  const pushAvailable = capabilities.data?.pushAvailable ?? features.clusterOnboardMode !== 'register'
+  const defaultPath: OnboardPath =
+    features.clusterOnboardMode === 'register' || capabilities.data?.defaultMode === 'register' || !pushAvailable ? 'register' : 'push'
+
+  const openOnboard = () => {
+    setPath(defaultPath)
+    setRegisterName('')
+    pushForm.resetFields()
+    setOnboardOpen(true)
+  }
+
   const addMutation = useMutation({
-    mutationFn: (values: ClusterForm) =>
+    mutationFn: (values: PushForm) =>
       clusterApi.add({
-        clusterDisplayName: values.clusterDisplayName.trim(),
+        clusterDisplayName: values.clusterDisplayName?.trim() || undefined,
         clusterName: values.clusterName.trim(),
         description: values.description || '',
         networkType: values.networkType,
         kubeConfig: encodeBase64(values.kubeConfig),
       }),
     onSuccess: async () => {
-      void message.success('集群接入请求已提交')
-      setOpen(false)
-      form.resetFields()
+      void message.success('接入请求已提交，集群会先出现在列表中并处于“接入中”，平台随后开始安装成员侧组件。')
+      setOnboardOpen(false)
+      pushForm.resetFields()
       await queryClient.invalidateQueries({ queryKey: ['platform-clusters'] })
     },
   })
+
+  const editMutation = useMutation({
+    mutationFn: async ({ cluster, values }: { cluster: ClusterInfo; values: EditForm }) => {
+      const annotations = { ...(cluster.annotations || {}) }
+      // Clearing the name falls back to the identifier, which is what the list
+      // shows when the annotation is absent; an empty annotation would show as
+      // an empty name instead.
+      if (values.clusterDisplayName?.trim()) annotations['cluster.kubecube.io/cn-name'] = values.clusterDisplayName.trim()
+      else delete annotations['cluster.kubecube.io/cn-name']
+
+      await resourceApi.patch(
+        clusterDefinition,
+        { cluster: cluster.clusterName, name: cluster.clusterName },
+        { metadata: { annotations }, spec: { description: values.description || '', networkType: values.networkType } },
+        'merge',
+      )
+    },
+    onSuccess: async () => {
+      void message.success('集群信息已更新')
+      setEditing(undefined)
+      editForm.resetFields()
+      await queryClient.invalidateQueries({ queryKey: ['platform-clusters'] })
+      await queryClient.invalidateQueries({ queryKey: ['cluster-summary'] })
+    },
+  })
+
   const clusters = (query.data?.items || []).filter((cluster) =>
     `${cluster.clusterName} ${clusterTitle(cluster)} ${cluster.clusterDescription || ''}`
       .toLowerCase()
       .includes(keyword.trim().toLowerCase()),
   )
-  const columns: TableColumnsType<ClusterInfo> = [
-    {
-      title: '集群名称',
-      key: 'name',
-      minWidth: 200,
-      fixed: 'left',
-      render: (_value, cluster) => (
-        <Button
-          type="link"
-          className="!h-auto !p-0"
-          onClick={() => void ctx.router.navigate(`/platform/cluster/${encodeURIComponent(cluster.clusterName)}/info${ctx.router.search}`)}
-        >
-          <span className="text-left">
-            <strong className="block">{clusterTitle(cluster)}</strong>
-            <Typography.Text type="secondary">{cluster.clusterName}</Typography.Text>
-          </span>
-        </Button>
-      ),
-    },
-    {
-      title: '状态',
-      key: 'status',
-      width: 100,
-      render: (_value, cluster) => <StatusBadge status={cluster.status}>{statusLabel(cluster.status)}</StatusBadge>,
-    },
-    { title: '角色', key: 'role', width: 100, render: (_value, cluster) => <Tag>{roleLabel(cluster)}</Tag> },
-    { title: '版本', key: 'version', width: 130, render: (_value, cluster) => kubernetesVersion(cluster) },
-    { title: '网络', key: 'network', minWidth: 120, render: (_value, cluster) => networkType(cluster) },
-    { title: 'Harbor', key: 'harbor', minWidth: 180, render: (_value, cluster) => harbor(cluster) },
-    {
-      title: '节点 / 空间',
-      key: 'resources',
-      width: 130,
-      render: (_value, cluster) => `${cluster.nodeCount ?? '—'} / ${cluster.namespaceCount ?? '—'}`,
-    },
-  ]
+
+  const columns: TableColumnsType<ClusterInfo> = useMemo(
+    () => [
+      {
+        title: '集群名称',
+        key: 'name',
+        minWidth: 200,
+        fixed: 'left',
+        render: (_value, cluster) => (
+          <Button
+            type="link"
+            className="!h-auto !p-0"
+            onClick={() => void ctx.router.navigate(`/platform/cluster/${encodeURIComponent(cluster.clusterName)}/info${ctx.router.search}`)}
+          >
+            <span className="text-left">
+              <strong className="block">{clusterTitle(cluster)}</strong>
+              <Typography.Text type="secondary">{cluster.clusterName}</Typography.Text>
+            </span>
+          </Button>
+        ),
+      },
+      {
+        title: '状态',
+        key: 'status',
+        width: 118,
+        render: (_value, cluster) => (
+          <Tooltip title={cluster.statusReason || undefined}>
+            <span>
+              <StatusBadge status={clusterStatusTone(cluster)}>{clusterStatusLabel(cluster)}</StatusBadge>
+            </span>
+          </Tooltip>
+        ),
+      },
+      { title: '角色', key: 'role', width: 100, render: (_value, cluster) => <Tag>{roleLabel(cluster)}</Tag> },
+      {
+        title: '接入方式',
+        key: 'onboard',
+        width: 132,
+        render: (_value, cluster) => {
+          const mode = clusterOnboardMode(cluster)
+          const label = onboardPathLabel(mode)
+          return mode ? (
+            <Tooltip title={`平台持有凭据：${credentialLabel(clusterCredentialKind(cluster))}`}>
+              <Tag color={mode === 'register' ? 'green' : 'blue'}>{label}</Tag>
+            </Tooltip>
+          ) : (
+            <Tooltip title="这条记录写入时平台还没有记录接入方式，无法判断平台持有什么凭据。">
+              <Tag>{label}</Tag>
+            </Tooltip>
+          )
+        },
+      },
+      { title: '网络', key: 'network', minWidth: 110, render: (_value, cluster) => networkType(cluster) },
+      {
+        title: '节点 / 空间',
+        key: 'resources',
+        width: 118,
+        render: (_value, cluster) => `${cluster.nodeCount ?? '—'} / ${cluster.namespaceCount ?? '—'}`,
+      },
+      {
+        title: '操作',
+        key: 'actions',
+        width: 190,
+        fixed: 'right',
+        render: (_value, cluster) => {
+          const actions = clusterActions(cluster)
+          return (
+            <Space size={0}>
+              <Button
+                type="link"
+                size="small"
+                icon={<Pencil size={13} />}
+                disabled={!actions.canEdit}
+                onClick={() => {
+                  setEditing(cluster)
+                  editForm.setFieldsValue({
+                    clusterDisplayName: clusterTitle(cluster),
+                    description: cluster.clusterDescription || '',
+                    networkType: String(record(cluster).networkType || 'cilium'),
+                  })
+                }}
+              >
+                编辑
+              </Button>
+              <Button
+                type="link"
+                size="small"
+                danger
+                disabled={!actions.canRemove}
+                onClick={() => setRemoving(cluster)}
+              >
+                移除
+              </Button>
+            </Space>
+          )
+        },
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the renderers close over ctx and the two setters, which are stable
+    [ctx],
+  )
 
   return (
     <div>
       <PageHeader
         breadcrumbs={['平台治理', '资源管理']}
         title="集群管理"
-        description="查看已接入集群的状态、角色、版本与网络信息。"
+        description="查看已接入集群的状态、用途、接入方式与网络信息。"
         actions={
           <>
             <Button icon={<RefreshCw size={14} />} loading={query.isFetching} onClick={() => void query.refetch()}>
               刷新
             </Button>
-            <Button type="primary" icon={<Plus size={14} />} onClick={() => setOpen(true)}>
+            <Button type="primary" icon={<Plus size={14} />} onClick={openOnboard}>
               接入集群
             </Button>
           </>
         }
       />
+      {!pushAvailable ? (
+        <Alert
+          className="mb-3"
+          type="info"
+          showIcon
+          message="当前平台处于成员自注册模式"
+          description="平台不会把组件推送到集群中，因此接入集群需要在目标集群执行安装命令。"
+        />
+      ) : null}
       {query.isError ? (
         <Alert
           className="mb-3"
@@ -162,39 +339,90 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
           loading={query.isLoading}
           columns={columns}
           dataSource={clusters}
-          scroll={{ x: 1050 }}
+          scroll={{ x: 1030 }}
           pagination={{ pageSize: 10, hideOnSinglePage: true }}
           locale={{ emptyText: keyword ? '没有匹配的集群' : '暂无集群' }}
         />
       </section>
+
       <Modal
-        open={open}
+        open={onboardOpen}
         title="接入集群"
-        width="min(680px, 94vw)"
-        okText="提交接入"
+        width="min(700px, 94vw)"
+        okText={path === 'push' ? '提交接入' : '我已执行，刷新列表'}
         cancelText="取消"
         confirmLoading={addMutation.isPending}
         destroyOnHidden
-        onCancel={() => setOpen(false)}
-        onOk={() => form.submit()}
+        onCancel={() => setOnboardOpen(false)}
+        onOk={() => {
+          if (path === 'push') {
+            pushForm.submit()
+            return
+          }
+          void query.refetch()
+          setOnboardOpen(false)
+        }}
       >
-        <Alert className="mb-4" type="info" showIcon message="添加前请确认目标集群网络可达，并准备具有集群管理权限的 KubeConfig。" />
-        <Form form={form} layout="vertical" initialValues={{ networkType: 'cilium' }} onFinish={(values) => addMutation.mutate(values)}>
-          <div className="console-form-grid">
-            <Form.Item name="clusterDisplayName" label="集群名称" rules={[{ required: true, message: '请输入集群名称' }]}>
-              <Input maxLength={100} prefix={<Server size={13} />} />
-            </Form.Item>
-            <Form.Item
-              name="clusterName"
-              label="集群标识"
-              rules={[
-                { required: true, message: '请输入集群标识' },
-                { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '请使用小写字母、数字或中划线' },
-              ]}
-            >
-              <Input />
-            </Form.Item>
-          </div>
+        <Radio.Group
+          className="mb-4 w-full"
+          value={path}
+          onChange={(event) => setPath(event.target.value as OnboardPath)}
+          options={[
+            {
+              value: 'push',
+              disabled: !pushAvailable,
+              label: (
+                <span>
+                  {onboardPathLabel('push')}
+                  <Typography.Text type="secondary" className="block text-xs">
+                    {onboardPathHint('push')}
+                  </Typography.Text>
+                </span>
+              ),
+            },
+            {
+              value: 'register',
+              label: (
+                <span>
+                  {onboardPathLabel('register')}
+                  <Typography.Text type="secondary" className="block text-xs">
+                    {onboardPathHint('register')}
+                  </Typography.Text>
+                </span>
+              ),
+            },
+          ]}
+        />
+
+        {path === 'push' ? (
+          <PushOnboardForm form={pushForm} onSubmit={(values) => addMutation.mutate(values)} />
+        ) : (
+          <RegisterOnboardPanel clusterName={registerName} onClusterName={setRegisterName} />
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(editing)}
+        title="编辑集群"
+        width="min(560px, 94vw)"
+        okText="保存"
+        cancelText="取消"
+        confirmLoading={editMutation.isPending}
+        destroyOnHidden
+        onCancel={() => {
+          setEditing(undefined)
+          editForm.resetFields()
+        }}
+        onOk={() => editForm.submit()}
+      >
+        <Form
+          form={editForm}
+          layout="vertical"
+          onFinish={(values) => editing && editMutation.mutate({ cluster: editing, values })}
+        >
+          <Form.Item name="clusterDisplayName" label="集群名称" extra="用于页面展示；留空则显示集群标识。">
+            <Input maxLength={100} prefix={<Server size={13} />} />
+          </Form.Item>
           <Form.Item name="description" label="描述">
             <Input maxLength={128} showCount />
           </Form.Item>
@@ -205,26 +433,278 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
               prefix={<Network size={13} />}
             />
           </Form.Item>
-          <Form.Item name="kubeConfig" label="KubeConfig" rules={[{ required: true, message: '请输入 KubeConfig' }]}>
-            <Input.TextArea rows={8} className="!font-[var(--font-num)]" placeholder="粘贴 KubeConfig 内容" />
-          </Form.Item>
-          <AntdUpload
-            accept=".yaml,.yml,.conf,.config"
-            showUploadList={false}
-            beforeUpload={async (file) => {
-              try {
-                form.setFieldValue('kubeConfig', await file.text())
-                void message.success('KubeConfig 已读取')
-              } catch {
-                void message.error('配置文件读取失败')
-              }
-              return false
-            }}
-          >
-            <Button icon={<UploadIcon size={14} />}>选择配置文件</Button>
-          </AntdUpload>
         </Form>
+        <Typography.Text type="secondary" className="block text-xs">
+          接入方式与 KubeConfig 属于平台持有的凭据，不在此处修改；需要更换凭据时按对应方式重新接入。
+        </Typography.Text>
       </Modal>
+
+      <RemoveClusterModal cluster={removing} onClose={() => setRemoving(undefined)} />
     </div>
+  )
+}
+
+function PushOnboardForm({ form, onSubmit }: { form: ReturnType<typeof Form.useForm<PushForm>>[0]; onSubmit: (values: PushForm) => void }) {
+  return (
+    <>
+      <Alert
+        className="mb-4"
+        type="warning"
+        showIcon
+        message="平台会在目标集群中创建以下资源，需要该集群的管理员 KubeConfig"
+        description={
+          <ul className="ml-4 list-disc text-xs">
+            <li>KubeCube 的 CRD、命名空间与 ClusterRole/ClusterRoleBinding</li>
+            <li>warden 的 Secret、ConfigMap 与 Deployment</li>
+            <li>依赖安装 Job、warden Service 与校验 Webhook</li>
+          </ul>
+        }
+      />
+      <Form form={form} layout="vertical" initialValues={{ networkType: 'cilium' }} onFinish={onSubmit}>
+        <div className="console-form-grid">
+          <Form.Item name="clusterDisplayName" label="集群名称" extra="可留空，留空时显示集群标识。">
+            <Input maxLength={100} prefix={<Server size={13} />} />
+          </Form.Item>
+          <Form.Item
+            name="clusterName"
+            label="集群标识"
+            rules={[
+              { required: true, message: '请输入集群标识' },
+              { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '请使用小写字母、数字或中划线' },
+            ]}
+          >
+            <Input />
+          </Form.Item>
+        </div>
+        <Form.Item name="description" label="描述">
+          <Input maxLength={128} showCount />
+        </Form.Item>
+        <Form.Item name="networkType" label="网络类型" rules={[{ required: true, message: '请选择网络类型' }]}>
+          <Select
+            showSearch
+            options={['cilium', 'calico', 'flannel', 'kube-ovn'].map((value) => ({ label: value, value }))}
+            prefix={<Network size={13} />}
+          />
+        </Form.Item>
+        <Form.Item
+          name="kubeConfig"
+          label="KubeConfig"
+          rules={[{ required: true, message: '请输入 KubeConfig' }]}
+          extra="平台会保存这份凭据用于持续访问该集群，请确认它属于你愿意交由平台持有的账号。"
+        >
+          <Input.TextArea rows={8} className="!font-[var(--font-num)]" placeholder="粘贴 KubeConfig 内容" />
+        </Form.Item>
+        <AntdUpload
+          accept=".yaml,.yml,.conf,.config"
+          showUploadList={false}
+          beforeUpload={async (file) => {
+            if (file.size > 1024 * 1024) {
+              void message.warning('KubeConfig 文件不能超过 1 MiB')
+              return false
+            }
+            try {
+              form.setFieldValue('kubeConfig', await file.text())
+              void message.success('KubeConfig 已读取')
+            } catch {
+              void message.error('配置文件读取失败')
+            }
+            return false
+          }}
+        >
+          <Button icon={<UploadIcon size={14} />}>选择配置文件</Button>
+        </AntdUpload>
+      </Form>
+    </>
+  )
+}
+
+function RegisterOnboardPanel({ clusterName, onClusterName }: { clusterName: string; onClusterName: (value: string) => void }) {
+  const name = clusterName.trim()
+  // The issued command is stored with the name it was minted for rather than
+  // being cleared by an effect: the pivot bound that token to that one cluster
+  // name, so renaming the field must not leave a command on screen that would
+  // register something other than what the operator now sees. Deriving it at
+  // render time keeps the two from ever disagreeing.
+  const [issued, setIssued] = useState<{ forName: string; command: OnboardCommand }>()
+  const [pending, setPending] = useState(false)
+
+  const mint = async () => {
+    if (!name) return
+    setPending(true)
+    try {
+      setIssued({ forName: name, command: await clusterInstallApi.mintCommand(name) })
+    } catch (error) {
+      void message.error(error instanceof Error ? error.message : '生成接入命令失败')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  const copy = async () => {
+    if (!live) return
+    try {
+      await navigator.clipboard.writeText(live.command)
+      void message.success('接入命令已复制')
+    } catch {
+      void message.error('复制失败，请手动选择命令文本')
+    }
+  }
+
+  // Live only while the field still names the cluster the token was minted for.
+  const live = issued && issued.forName === name ? issued.command : undefined
+
+  return (
+    <>
+      <Alert
+        className="mb-4"
+        type="info"
+        showIcon
+        message="在目标集群执行接入命令，由该集群的 warden 主动注册"
+        description="平台不接受也不保存管理员凭据：注册时用的是一次性令牌，注册后平台只持有集群内创建的受限 ServiceAccount。"
+      />
+      <Form layout="vertical">
+        <Form.Item label="集群标识" extra="平台按它识别集群；令牌与它绑定，只对这一个集群有效。">
+          <Input
+            value={clusterName}
+            maxLength={100}
+            placeholder="例如 production-shanghai"
+            onChange={(event) => onClusterName(event.target.value)}
+            prefix={<Globe size={13} />}
+          />
+        </Form.Item>
+      </Form>
+
+      {live ? (
+        <>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <Typography.Text strong>接入命令</Typography.Text>
+            <div className="flex items-center gap-2">
+              <Button size="small" onClick={() => setIssued(undefined)}>
+                重新生成
+              </Button>
+              <Button size="small" type="primary" icon={<Copy size={13} />} onClick={() => void copy()}>
+                复制
+              </Button>
+            </div>
+          </div>
+          <pre className="mb-2 overflow-auto rounded border border-[var(--color-line-soft)] p-3 text-xs whitespace-pre-wrap break-all">
+            {live.command}
+          </pre>
+          <Alert
+            className="mb-4"
+            type="warning"
+            showIcon
+            message={`命令只显示这一次，${formatExpiry(live.expiresAt)}内有效，且只能使用一次`}
+            description="它携带的令牌平台只保存摘要。关闭本窗口后无法再取回，需要重新生成一条。"
+          />
+        </>
+      ) : (
+        <div className="mb-4">
+          <Button type="primary" loading={pending} disabled={!name} onClick={() => void mint()}>
+            生成接入命令
+          </Button>
+          {!name ? (
+            <Typography.Text type="secondary" className="ml-3 text-xs">
+              先填写集群标识
+            </Typography.Text>
+          ) : null}
+        </div>
+      )}
+
+      <Descriptions size="small" column={1} bordered items={prerequisites()} />
+    </>
+  )
+}
+
+/** `formatExpiry` renders the token's deadline in the operator's own clock. */
+function formatExpiry(at: string): string {
+  const when = new Date(at)
+  if (Number.isNaN(when.getTime())) return '有效期内'
+  const minutes = Math.max(1, Math.round((when.getTime() - Date.now()) / 60000))
+  return `${minutes} 分钟`
+}
+function prerequisites() {
+  return [
+    {
+      key: 'endpoint',
+      label: '成员集群 API 地址',
+      children: '不能是 127.0.0.1 或 localhost：注册会成功，但之后平台无法访问该集群。',
+    },
+    {
+      key: 'single-node',
+      label: '单节点集群',
+      children: '需要先移除控制面污点，否则该集群自己的 warden 无法调度。',
+    },
+    {
+      key: 'firewall',
+      label: '防火墙',
+      children: '目标集群的 6443 需要对管控集群放开，注册只走它 → 平台这一个方向。',
+    },
+    {
+      key: 'pivot',
+      label: '管控集群地址',
+      children: '命令中的 PIVOT_CUBE_HOST 必须可从目标集群访问；如平台不在当前页面所在主机，请替换为实际地址。',
+    },
+  ]
+}
+
+function RemoveClusterModal({ cluster, onClose }: { cluster?: ClusterInfo; onClose: () => void }) {
+  const guidance = cluster ? clusterActions(cluster).removeGuidance : 'unknown'
+  const steps =
+    guidance === 'push'
+      ? [
+          '先迁移或删除该集群中的业务工作负载，并确认数据已备份。',
+          '卸载该集群中的 warden（平台推送接入时由 KubeCube 安装）。',
+          '卸载完成后回到本页刷新，确认平台中的集群记录已移除。',
+        ]
+      : guidance === 'register'
+        ? [
+            '先迁移或删除该集群中的业务工作负载，并确认数据已备份。',
+            '在成员集群卸载成员侧 release：helm -n kubecube-system uninstall kubecube。',
+            '卸载完成后回到本页刷新，确认平台中的集群记录已移除。',
+          ]
+        : [
+            '这条记录写入时平台还没有记录接入方式，请先确认成员侧是如何安装的。',
+            '按对应方式卸载成员侧组件（平台推送的卸载 warden，自注册的卸载成员 release）。',
+            '卸载完成后回到本页刷新，确认平台中的集群记录已移除。',
+          ]
+
+  return (
+    <Modal open={Boolean(cluster)} title="移除集群记录" width="min(620px, 94vw)" footer={null} destroyOnHidden onCancel={onClose}>
+      <Alert title="页面不会删除集群本身，也不会伪造删除结果。" type="warning" showIcon className="mb-3" />
+      <Typography.Paragraph>
+        集群：<strong>{cluster ? cluster.clusterName : ''}</strong>
+        <Tag className="ml-2">{onboardPathLabel(cluster ? clusterOnboardMode(cluster) : '')}</Tag>
+      </Typography.Paragraph>
+      <ol className="ml-4 list-decimal text-sm">
+        {steps.map((step) => (
+          <li key={step} className="mb-1">
+            {step}
+          </li>
+        ))}
+      </ol>
+      {'push' === guidance ? (
+        <Alert
+          className="mt-3"
+          type="info"
+          showIcon
+          icon={<ShieldCheck size={14} />}
+          message="平台推送接入的集群记录删除后，是否清理成员侧命名空间取决于平台配置的保留策略。"
+        />
+      ) : null}
+      <Typography.Text type="secondary" className="mt-3 block text-xs">
+        <Tooltip title="删除记录是平台侧的最后一步；成员侧的卸载必须先在集群中完成。">
+          <span>
+            <CircleHelp size={12} className="mr-1 inline" />
+            顺序反了会留下一个仍然在运行、但平台不再管理的成员集群。
+          </span>
+        </Tooltip>
+      </Typography.Text>
+      <div className="mt-4 text-right">
+        <Button type="primary" onClick={onClose}>
+          我知道了
+        </Button>
+      </div>
+    </Modal>
   )
 }
