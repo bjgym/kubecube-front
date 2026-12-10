@@ -1,82 +1,210 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, InputNumber, Modal, Select, Table, Tag, Typography, message } from 'antd'
-import type { TableColumnsType } from 'antd'
-import { Plus, RefreshCw, Search, Upload } from 'lucide-react'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  Alert,
+  Button,
+  Dropdown,
+  Empty,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Select,
+  Space,
+  Spin,
+  Switch,
+  Table,
+  Tag,
+  Tooltip,
+  Typography,
+  message,
+} from 'antd'
+import type { MenuProps, TableColumnsType } from 'antd'
+import { Minus, MoreHorizontal, Plus, RefreshCw, Search, Upload } from 'lucide-react'
 import { useState } from 'react'
 import { clusterApi, namespaceApi } from '@/api/cluster'
+import { ApiError } from '@/api/http'
+import { resourceApi } from '@/api/resource'
 import { scopeApi } from '@/api/scope'
 import { PageHeader } from '@/shell/components/PageHeader'
+import { StatusBadge } from '@/shell/components/StatusBadge'
+import { useScopeState } from '@/shell/scope-service'
 import type { ClusterInfo, KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { record, userFacingError } from '../shared'
-import { spaceRow, type SpaceRow } from './space-row'
+import { namespaceDefinition } from './definitions'
+import {
+  PROTECTED_SPACE_LABELS,
+  SPACE_QUOTA_FIELDS,
+  emptySpaceQuota,
+  mapWithLimit,
+  spaceQuotaDefinition,
+  spaceQuotaFormFromHard,
+  spaceQuotaHard,
+  spaceQuotaName,
+  spaceQuotaResource,
+  spaceQuotaSummary,
+  type SpaceQuotaForm,
+} from './space-quota'
+import { SPACE_ACTION_LABELS, spaceActionStates, spaceLevelLabel, spaceRow, structural, type SpaceAction, type SpaceRow } from './space-row'
 
-interface SpaceForm {
+interface SpaceForm extends SpaceQuotaForm {
   mode: 'create' | 'onboard'
   cluster: string
   namespace: string
   tenant: string
   project: string
-  requestsCpu: number
-  limitsCpu: number
-  requestsMemory: number
-  limitsMemory: number
-  requestsStorage: number
 }
+
+interface MetaEntry {
+  key: string
+  value: string
+}
+
+const QUOTA_LIST_LIMIT = 4
+const PAGE_SIZE = 10
+// Selecting this means "no cluster filter": the backend lists every cluster when
+// the query names none. It is a value rather than an empty selection so that the
+// page can start on the control cluster and still offer the cross-cluster view.
+const ALL_CLUSTERS = '__all'
 
 function controlCluster(clusters: ClusterInfo[]): string {
   return clusters.find((cluster) => !cluster.isMemberCluster)?.clusterName || clusters[0]?.clusterName || ''
 }
 
 function clusterTitle(cluster: ClusterInfo): string {
-  return cluster.clusterDisplayName || cluster.clusterName
+  return cluster.clusterDisplayName || cluster.annotations?.['cluster.kubecube.io/cn-name'] || cluster.clusterName
 }
 
 function projectTenant(project: KubeResource): string {
   return String(project.metadata.labels?.['kubecube.io/tenant'] || record(project.spec).tenant || '')
 }
 
+// A space is created inside its project's namespace, which is the one directory
+// the project records. Deriving it here from the project name is the same default
+// the project controller applies, so a project that predates this field still
+// resolves to the namespace that actually holds its spaces.
 function projectNamespace(project: KubeResource | undefined): string {
   return String(record(project?.spec).namespace || `kubecube-project-${project?.metadata.name || ''}`)
 }
 
-function quotaResource(cluster: string, namespace: string, tenant: string, project: string, values: SpaceForm) {
-  return {
-    apiVersion: 'v1',
-    kind: 'ResourceQuota',
-    metadata: {
-      name: `${cluster}.${tenant}.${project}.${namespace}`,
-      namespace,
-      labels: {
-        'kubecube.io/quota': `${cluster}.${tenant}`,
-        'kubecube.io/cluster': cluster,
-        'kubecube.io/tenant': tenant,
-        'kubecube.io/project': project,
-      },
-    },
-    spec: {
-      hard: {
-        'requests.cpu': String(values.requestsCpu || 0),
-        'limits.cpu': String(values.limitsCpu || 0),
-        'requests.memory': `${values.requestsMemory || 0}Gi`,
-        'limits.memory': `${values.limitsMemory || 0}Gi`,
-        'requests.storage': `${values.requestsStorage || 0}Gi`,
-      },
-    },
+function nameOf(resource: KubeResource | undefined): string {
+  return resource?.metadata?.name || ''
+}
+
+function displayName(resource: KubeResource | undefined): string {
+  return String(record(resource?.spec).displayName || nameOf(resource))
+}
+
+function toEntries(value: Record<string, string> | undefined): MetaEntry[] {
+  return Object.entries(value || {}).map(([key, entryValue]) => ({ key, value: entryValue }))
+}
+
+function entriesToObject(entries: MetaEntry[]): Record<string, string> {
+  return Object.fromEntries(entries.map((entry) => [entry.key.trim(), entry.value]))
+}
+
+function validateEntries(entries: MetaEntry[], label: string): string {
+  if (entries.some((entry) => !entry.key.trim())) return `${label}的键不能为空`
+  if (new Set(entries.map((entry) => entry.key.trim())).size !== entries.length) return `${label}的键不能重复`
+  return ''
+}
+
+function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 404 || (error.data as { reason?: string } | undefined)?.reason === 'NotFound')
+}
+
+/**
+ * spaceQuotaOf finds a row's own quota in the cluster-wide list.
+ *
+ * The name is the authority: it is the one the create and onboard paths write.
+ * Falling back to the namespace-scoped path keeps a space whose quota was named
+ * differently — an older space, or one a kubectl user created — editable instead
+ * of showing it as unconfigured on a technicality.
+ */
+function spaceQuotaOf(row: SpaceRow, quotas: Array<KubeResource | undefined>): KubeResource | undefined {
+  const expected = spaceQuotaName(row.cluster, row.tenant, row.project, row.namespace)
+  return quotas.find((quota) => quota?.metadata.namespace === row.namespace && quota.metadata.name === expected)
+}
+
+/**
+ * loadSpaceQuota reads the quota a space is expected to hold, by its name.
+ *
+ * A space that has none answers 404, which is a fact about the space rather than
+ * a failure: onboarding may deliberately leave one out. Any other error is
+ * carried up so the list can say its quota column is incomplete instead of
+ * reporting every space as unconfigured.
+ */
+async function loadSpaceQuota(row: SpaceRow): Promise<KubeResource | undefined> {
+  const name = spaceQuotaName(row.cluster, row.tenant, row.project, row.namespace)
+  try {
+    return await resourceApi.get(spaceQuotaDefinition, { cluster: row.cluster, namespace: row.namespace, name })
+  } catch (error) {
+    if (isNotFound(error)) return undefined
+    throw error
   }
 }
 
 export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   const queryClient = useQueryClient()
+  const scope = useScopeState()
+
+  // The cluster filter starts unset on purpose and the query falls back to the
+  // cluster the workspace is already in, then to the control cluster: entering
+  // the page used to land on an empty table because no cluster was selected yet,
+  // which reads as the page being broken. The workspace's cluster is where the
+  // operator was last working, and the control cluster is where the platform's
+  // own tenancy lives.
+  const [clusterFilter, setClusterFilter] = useState('')
+  const [tenantFilter, setTenantFilter] = useState('')
+  const [manageFilter, setManageFilter] = useState('')
   const [keyword, setKeyword] = useState('')
-  const [selectedCluster, setSelectedCluster] = useState('')
-  const [open, setOpen] = useState(false)
-  const [form] = Form.useForm<SpaceForm>()
+
   const [formMode, setFormMode] = useState<'create' | 'onboard'>('create')
+  const [spaceOpen, setSpaceOpen] = useState(false)
+  const [spaceForm] = Form.useForm<SpaceForm>()
+  const [limited, setLimited] = useState(true)
+
+  const [quotaRow, setQuotaRow] = useState<SpaceRow>()
+  const [quotaOpen, setQuotaOpen] = useState(false)
+  const [quotaForm] = Form.useForm<SpaceQuotaForm>()
+  // The edit dialog decides whether the space is bounded at all, so that a space
+  // adopted without a quota can be given one and a bounded space can have it
+  // removed — the same two states onboarding offers.
+  const [quotaLimited, setQuotaLimited] = useState(true)
+
+  const [metadataRow, setMetadataRow] = useState<SpaceRow>()
+  const [metadataOpen, setMetadataOpen] = useState(false)
+  const [metadataDocument, setMetadataDocument] = useState<KubeResource>()
+  const [labels, setLabels] = useState<MetaEntry[]>([])
+  const [annotations, setAnnotations] = useState<MetaEntry[]>([])
+
+  const [deleteRow, setDeleteRow] = useState<SpaceRow>()
+  const [deleteConfirm, setDeleteConfirm] = useState('')
+
+  const [offboardRow, setOffboardRow] = useState<SpaceRow>()
+  const [offboardConfirm, setOffboardConfirm] = useState('')
+
+  // Every dialog keeps its own last failure, and the quota list's failure is kept
+  // apart from the quota dialog's: the list's says the column is incomplete, the
+  // dialog's says a save was refused. The Vue 3 page showed the refusal inside the
+  // dialog rather than closing over it, and an over-small quota or a name already
+  // taken is exactly the kind of error the operator has to read and correct there.
+  const [spaceError, setSpaceError] = useState('')
+  const [quotaSaveError, setQuotaSaveError] = useState('')
+  const [metadataError, setMetadataError] = useState('')
+  const [deleteError, setDeleteError] = useState('')
+  const [offboardError, setOffboardError] = useState('')
+
   const clustersQuery = useQuery({ queryKey: ['namespace-clusters'], queryFn: () => clusterApi.list({ prune: true }) })
   const clusters = clustersQuery.data?.items || []
   const control = controlCluster(clusters) || ctx.scope.controlCluster
+  // `clusterFilter` empty means "not chosen yet": the page lands on the control
+  // cluster's inventory, which is the useful default. `ALL_CLUSTERS` is the
+  // operator explicitly asking for every cluster, so it must not fall back.
+  const defaultCluster = scope.cluster || control
+  const activeCluster = clusterFilter === ALL_CLUSTERS ? '' : clusterFilter || defaultCluster
+
   const tenantsQuery = useQuery({
     queryKey: ['namespace-tenants', control],
     queryFn: () => scopeApi.list(control, 'tenants', { pageNum: 1, pageSize: 1000 }),
@@ -88,24 +216,138 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
     enabled: Boolean(control),
   })
   const spacesQuery = useQuery({
-    queryKey: ['managed-spaces', selectedCluster],
-    queryFn: () => clusterApi.subnamespaces({ cluster: selectedCluster, pageNum: 1, pageSize: 10000 }),
-    enabled: Boolean(selectedCluster),
+    queryKey: ['managed-spaces', activeCluster],
+    queryFn: () => clusterApi.subnamespaces({ cluster: activeCluster, pageNum: 1, pageSize: 10000 }),
+    enabled: Boolean(activeCluster),
+    placeholderData: keepPreviousData,
   })
+  const spaceRows: SpaceRow[] = (spacesQuery.data?.items || [])
+    .map(spaceRow)
+    .filter((row) => !activeCluster || row.cluster === activeCluster)
+  // The backend already answers "no quota" for a managed space that holds none,
+  // so only the rows it does not answer for are asked about. That keeps a page of
+  // spaces the platform created and bounded to zero extra requests.
+  // A structural namespace is not asked about at all: it is not a space, so "no
+  // quota" is its normal state rather than a gap to report.
+  const quotaTargets = spaceRows.filter((row) => !row.unmanaged && !row.quotaMissing && !structural(row))
+  // `resourcequotas` is namespaced, so there is no cluster-wide list to ask for:
+  // each space's quota is read in its own namespace. The requests are capped and
+  // memoised on the set of spaces, which is what keeps one page of rows behind a
+  // bounded number of calls instead of one per render.
+  const quotasQuery = useQuery({
+    queryKey: ['space-quotas', activeCluster, quotaTargets.map((row) => `${row.namespace}:${row.tenant}:${row.project}`).join('|')],
+    queryFn: () => mapWithLimit(quotaTargets, QUOTA_LIST_LIMIT, (row) => loadSpaceQuota(row)),
+    enabled: quotaTargets.length > 0,
+    placeholderData: keepPreviousData,
+  })
+
   const tenants = tenantsQuery.data?.items || []
   const projects = projectsQuery.data?.items || []
-  const rows: SpaceRow[] = (spacesQuery.data?.items || [])
-    .map(spaceRow)
-    .filter((row) => Boolean(selectedCluster) && row.cluster === selectedCluster)
-  const filtered = rows.filter((row) =>
-    `${row.cluster} ${row.namespace} ${row.tenant} ${row.project}`.toLowerCase().includes(keyword.trim().toLowerCase()),
+  const quotas = quotasQuery.data || []
+  const rows = spaceRows
+  const matching = rows.filter(
+    (row) =>
+      (!tenantFilter || row.tenant === tenantFilter) &&
+      (!manageFilter || (manageFilter === 'unmanaged') === row.unmanaged) &&
+      `${row.namespace} ${row.cluster} ${row.tenant} ${row.project}`.toLowerCase().includes(keyword.trim().toLowerCase()),
   )
-  const selectedTenant = Form.useWatch('tenant', form)
-  const tenantProjects = projects.filter((project) => projectTenant(project) === selectedTenant)
-  const saveMutation = useMutation({
+  // 空间和结构命名空间分开列：前者是工作负载待的地方，后者是树的中间层——
+  // 项目空间建在项目命名空间之下，两者的配额与生命周期也不同。混在一张表里，
+  // 运维会把「租户命名空间」当成一个可以部署的空间。
+  const spaces = matching.filter((row) => row.unmanaged || !structural(row))
+  const structuralRows = matching.filter((row) => !row.unmanaged && structural(row))
+
+  const quotaListError = quotasQuery.isError ? userFacingError(quotasQuery.error) : ''
+  const loadError =
+    spacesQuery.isError || clustersQuery.isError || tenantsQuery.isError || projectsQuery.isError
+      ? userFacingError(spacesQuery.error || clustersQuery.error || tenantsQuery.error || projectsQuery.error)
+      : ''
+
+  const invalidate = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['managed-spaces'] }),
+      queryClient.invalidateQueries({ queryKey: ['space-quotas'] }),
+    ])
+  }
+
+  const resetFilters = () => {
+    setClusterFilter('')
+    setTenantFilter('')
+    setManageFilter('')
+    setKeyword('')
+  }
+
+  const openSpace = (mode: 'create' | 'onboard', row?: SpaceRow) => {
+    const firstTenant = nameOf(tenants[0])
+    const projectForTenant = projects.filter((project) => projectTenant(project) === firstTenant)[0]
+    spaceForm.resetFields()
+    spaceForm.setFieldsValue({
+      mode,
+      // In the cross-cluster view there is no cluster to inherit, so the form
+      // falls back to the control cluster rather than offering every cluster as
+      // a place a space could be created in.
+      cluster: row?.cluster || activeCluster || defaultCluster,
+      namespace: row?.namespace || '',
+      tenant: row?.tenant || firstTenant,
+      project: row?.project || nameOf(projectForTenant),
+      ...emptySpaceQuota(),
+      requestsCpu: 1,
+      limitsCpu: 2,
+      requestsMemory: 2,
+      limitsMemory: 4,
+      requestsStorage: 10,
+    })
+    setLimited(true)
+    setSpaceError('')
+    setFormMode(mode)
+    setSpaceOpen(true)
+  }
+
+  // openQuota opens the edit dialog: the space's resource configuration, which
+  // may be a quota it already holds, a quota it does not, or none at all.
+  const openQuota = (row: SpaceRow) => {
+    const existing = spaceQuotaOf(row, quotas)
+    setQuotaRow(row)
+    quotaForm.setFieldsValue({ ...emptySpaceQuota(), ...spaceQuotaFormFromHard(record(existing?.spec).hard) })
+    setQuotaLimited(Boolean(existing))
+    setQuotaSaveError('')
+    setQuotaOpen(true)
+  }
+
+  const openOffboard = (row: SpaceRow) => {
+    setOffboardRow(row)
+    setOffboardConfirm('')
+    setOffboardError('')
+  }
+
+  const openMetadata = async (row: SpaceRow) => {
+    setMetadataRow(row)
+    setMetadataDocument(undefined)
+    setLabels([])
+    setAnnotations([])
+    setMetadataError('')
+    setMetadataOpen(true)
+    try {
+      const document = (await namespaceApi.get(row.cluster, row.namespace)) as unknown as KubeResource
+      setMetadataDocument(document)
+      setLabels(toEntries(document.metadata.labels))
+      setAnnotations(toEntries(document.metadata.annotations))
+    } catch (error) {
+      void message.error(`空间元信息读取失败：${userFacingError(error)}`)
+      setMetadataOpen(false)
+    }
+  }
+
+  const openDelete = (row: SpaceRow) => {
+    setDeleteRow(row)
+    setDeleteConfirm('')
+    setDeleteError('')
+  }
+
+  const saveSpaceMutation = useMutation({
     mutationFn: async (values: SpaceForm) => {
-      const project = projects.find((item) => item.metadata.name === values.project)
-      const payload = {
+      const project = projects.find((item) => nameOf(item) === values.project)
+      const payload: Record<string, unknown> = {
         cluster: values.cluster,
         space: {
           metadata: {
@@ -114,65 +356,277 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
             labels: { 'kubecube.io/tenant': values.tenant, 'kubecube.io/project': values.project },
           },
         },
-        resourceQuota: quotaResource(values.cluster, values.namespace.trim(), values.tenant, values.project, values),
+      }
+      // A space without a quota is a state both endpoints accept: an operator may
+      // not want to bound a namespace whose limits are managed elsewhere. Omitting
+      // the field says that; sending an empty quota would put the namespace under
+      // an admission check that admits nothing.
+      if (limited) {
+        payload.resourceQuota = spaceQuotaResource(values.cluster, values.namespace.trim(), values.tenant, values.project, values)
       }
       return values.mode === 'onboard' ? clusterApi.onboardNamespace(payload) : namespaceApi.createQuota(payload)
     },
     onSuccess: async (_result, values) => {
       void message.success(values.mode === 'onboard' ? '空间已纳管' : '空间已创建')
-      setOpen(false)
-      form.resetFields()
-      await queryClient.invalidateQueries({ queryKey: ['managed-spaces'] })
+      setSpaceOpen(false)
+      await invalidate()
     },
+    onError: (error) => setSpaceError(userFacingError(error)),
   })
-  const openCreate = (mode: 'create' | 'onboard', row?: SpaceRow) => {
-    setFormMode(mode)
-    form.resetFields()
-    form.setFieldsValue({
-      mode,
-      cluster: row?.cluster || selectedCluster || clusters[0]?.clusterName,
-      namespace: row?.namespace,
-      tenant: row?.tenant || tenants[0]?.metadata.name,
-      project: row?.project || projects[0]?.metadata.name,
-      requestsCpu: 1,
-      limitsCpu: 2,
-      requestsMemory: 2,
-      limitsMemory: 4,
-      requestsStorage: 10,
-    })
-    setOpen(true)
+
+  // saving quota: the four states an edit can reach.
+  //
+  //   - unlimited and no quota    → nothing to do
+  //   - unlimited and a quota     → the quota is removed, which is how a space
+  //                                 goes back to being unbounded
+  //   - limited and a quota       → the hard limits are merged in
+  //   - limited and no quota      → one is created, which is how a space adopted
+  //                                 without one gets bounded
+  //
+  // A removal and a create are separate requests from a patch because they are
+  // separate facts: the quota's name carries the space's project, and a project
+  // that changed underneath would otherwise rename the object mid-edit.
+  const saveQuotaMutation = useMutation({
+    mutationFn: async (values: SpaceQuotaForm) => {
+      if (!quotaRow) throw new Error('未选择空间')
+      const existing = spaceQuotaOf(quotaRow, quotas)
+
+      if (!quotaLimited) {
+        if (!existing) return undefined
+        try {
+          return await resourceApi.delete(spaceQuotaDefinition, {
+            cluster: quotaRow.cluster,
+            namespace: quotaRow.namespace,
+            name: existing.metadata.name,
+          })
+        } catch (error) {
+          if (isNotFound(error)) return undefined
+          throw error
+        }
+      }
+
+      if (existing) {
+        return resourceApi.patch(
+          spaceQuotaDefinition,
+          { cluster: quotaRow.cluster, namespace: quotaRow.namespace, name: existing.metadata.name },
+          { spec: { hard: spaceQuotaHard(values, 'edit') } },
+          'merge',
+        )
+      }
+      return resourceApi.create(
+        spaceQuotaDefinition,
+        { cluster: quotaRow.cluster, namespace: quotaRow.namespace },
+        spaceQuotaResource(quotaRow.cluster, quotaRow.namespace, quotaRow.tenant, quotaRow.project, values),
+      )
+    },
+    onSuccess: async () => {
+      void message.success(quotaLimited ? '空间配额已保存' : '已取消空间配额')
+      setQuotaOpen(false)
+      await invalidate()
+    },
+    onError: (error) => setQuotaSaveError(userFacingError(error)),
+  })
+
+  const saveMetadataMutation = useMutation({
+    mutationFn: async () => {
+      if (!metadataRow || !metadataDocument) throw new Error('空间元信息尚未加载')
+      const data = structuredClone(metadataDocument)
+      data.metadata.labels = entriesToObject(labels)
+      data.metadata.annotations = entriesToObject(annotations)
+      return namespaceApi.update(metadataRow.cluster, metadataRow.namespace, data)
+    },
+    onSuccess: async () => {
+      void message.success('空间元信息已更新')
+      setMetadataOpen(false)
+      await invalidate()
+    },
+    onError: (error) => setMetadataError(userFacingError(error)),
+  })
+
+  const deleteMutation = useMutation({
+    mutationFn: async (row: SpaceRow) => {
+      // The quota goes first so the namespace does not keep an admission check
+      // whose parent accounting has already been torn down. A quota that is not
+      // there is the state the delete is meant to reach, so a 404 is success.
+      const existing = spaceQuotaOf(row, quotas)
+      if (existing) {
+        try {
+          await resourceApi.delete(spaceQuotaDefinition, {
+            cluster: row.cluster,
+            namespace: row.namespace,
+            name: existing.metadata.name,
+          })
+        } catch (error) {
+          if (!isNotFound(error)) throw error
+        }
+      }
+      await resourceApi.delete(namespaceDefinition, { cluster: row.cluster, name: row.namespace })
+    },
+    onSuccess: async () => {
+      void message.success(`空间 ${deleteRow?.namespace || ''} 删除请求已完成`)
+      setDeleteRow(undefined)
+      setDeleteConfirm('')
+      await invalidate()
+    },
+    onError: (error) => setDeleteError(userFacingError(error)),
+  })
+
+  // Releasing a space is the inverse of onboarding: the backend removes the
+  // ownership labels, the bindings warden spread into the namespace and its
+  // ResourceQuota, and keeps everything the namespace holds. It asks for the same
+  // confirmation a delete does, because it removes the project's reach over data
+  // that stays where it is — the one difference being that nothing is destroyed.
+  const offboardMutation = useMutation({
+    mutationFn: async (row: SpaceRow) =>
+      clusterApi.offboardNamespace({ cluster: row.cluster, space: { metadata: { name: row.namespace } } }),
+    onSuccess: async (_result, row) => {
+      void message.success(`空间 ${row.namespace} 已取消纳管`)
+      setOffboardRow(undefined)
+      setOffboardConfirm('')
+      await invalidate()
+    },
+    onError: (error) => setOffboardError(userFacingError(error)),
+  })
+
+  // runAction dispatches a menu item. It sits after every dialog's opener so the
+  // menu itself does not need to know what each action opens.
+  const runAction = (action: SpaceAction, row: SpaceRow) => {
+    if (action === 'onboard') openSpace('onboard', row)
+    else if (action === 'offboard') openOffboard(row)
+    else if (action === 'edit') openQuota(row)
+    else if (action === 'metadata') void openMetadata(row)
+    else openDelete(row)
   }
+
+  const tenantFilterOptions = (tenantsQuery.data?.items || []).map((tenant) => ({
+    value: nameOf(tenant),
+    label: displayName(tenant),
+  }))
+  const selectedTenant = Form.useWatch('tenant', spaceForm)
+  const selectedProject = Form.useWatch('project', spaceForm)
+  const tenantProjects = projects.filter((project) => projectTenant(project) === selectedTenant)
+  const clusterOptions = clusters.map((cluster) => ({ value: cluster.clusterName, label: clusterTitle(cluster) }))
+  // The filter's first entry is the cross-cluster view; the form's Select must
+  // never offer it, because a space is always created in one cluster.
+  const clusterFilterOptions = [{ value: ALL_CLUSTERS, label: '全部集群' }, ...clusterOptions]
+
   const columns: TableColumnsType<SpaceRow> = [
-    { title: '空间', key: 'namespace', minWidth: 180, fixed: 'left', render: (_value, row) => <strong>{row.namespace}</strong> },
+    {
+      title: '空间',
+      key: 'namespace',
+      minWidth: 180,
+      fixed: 'left',
+      render: (_value, row) => (
+        <span>
+          <strong className="block">{row.namespace}</strong>
+          <Typography.Text type="secondary">{formatDate(row.creationTimestamp)}</Typography.Text>
+        </span>
+      ),
+    },
     {
       title: '集群',
       key: 'cluster',
       minWidth: 170,
-      render: (_value, row) =>
-        clusters.find((cluster) => cluster.clusterName === row.cluster)
-          ? clusterTitle(clusters.find((cluster) => cluster.clusterName === row.cluster)!)
-          : row.cluster,
+      render: (_value, row) => {
+        const cluster = clusters.find((item) => item.clusterName === row.cluster)
+        return (
+          <span>
+            <Button
+              type="link"
+              className="!h-auto !p-0"
+              onClick={() => void ctx.router.navigate(`/platform/cluster/${encodeURIComponent(row.cluster)}/info${ctx.router.search}`)}
+            >
+              {cluster ? clusterTitle(cluster) : row.clusterDisplayName || row.cluster}
+            </Button>
+            <Typography.Text type="secondary" className="block">
+              {row.cluster}
+            </Typography.Text>
+          </span>
+        )
+      },
     },
-    { title: '租户', key: 'tenant', width: 150, dataIndex: 'tenant' },
-    { title: '项目', key: 'project', width: 150, dataIndex: 'project' },
+    {
+      title: '层级',
+      key: 'level',
+      width: 110,
+      render: (_value, row) => <Tag>{row.unmanaged ? '未纳管' : spaceLevelLabel(row.level)}</Tag>,
+    },
     {
       title: '纳管状态',
       key: 'unmanaged',
       width: 110,
       render: (_value, row) => <Tag color={row.unmanaged ? 'gold' : 'green'}>{row.unmanaged ? '待纳管' : '已纳管'}</Tag>,
     },
-    { title: '状态', key: 'status', width: 100, render: (_value, row) => <Tag>{row.status}</Tag> },
-    { title: '创建时间', key: 'created', width: 170, render: (_value, row) => formatDate(row.creationTimestamp) },
+    { title: '租户', key: 'tenant', width: 140, dataIndex: 'tenant', render: (_value, row) => row.tenant || '—' },
+    { title: '项目', key: 'project', width: 140, dataIndex: 'project', render: (_value, row) => row.project || '—' },
+    { title: '状态', key: 'status', width: 100, render: (_value, row) => <StatusBadge status={row.status} /> },
+    {
+      title: '配额（已用 / 上限）',
+      key: 'quota',
+      minWidth: 230,
+      render: (_value, row) => {
+        if (row.unmanaged) return <Typography.Text type="secondary">未纳管</Typography.Text>
+        // A structural namespace holds no quota of its own by design; reporting it
+        // as "未配置" would read as a space somebody forgot to bound.
+        if (structural(row)) return <Typography.Text type="secondary">结构命名空间，不计配额</Typography.Text>
+        const summary = spaceQuotaSummary(spaceQuotaOf(row, quotas))
+        if (!summary.length) {
+          return <Typography.Text type="secondary">{quotaListError ? '配额读取失败' : '未配置'}</Typography.Text>
+        }
+        return (
+          <div className="space-quota-cell">
+            {summary.map((entry) => (
+              <span key={entry.key}>
+                <strong>{entry.label}</strong> {entry.value}
+              </span>
+            ))}
+          </div>
+        )
+      },
+    },
     {
       title: '操作',
       key: 'actions',
-      width: 110,
-      render: (_value, row) =>
-        row.unmanaged ? (
-          <Button type="link" size="small" onClick={() => openCreate('onboard', row)}>
-            纳管
-          </Button>
-        ) : null,
+      width: 150,
+      fixed: 'right',
+      render: (_value, row) => {
+        const states = spaceActionStates(row)
+        const items: MenuProps['items'] = states.map((state) => {
+          const label = SPACE_ACTION_LABELS[state.action]
+          return {
+            key: state.action,
+            danger: state.action === 'delete',
+            // A refused action stays on the menu, greyed and explaining itself on
+            // hover. Hiding it would make the menu shorter on some rows than on
+            // others and leave an operator guessing whether the action is missing
+            // or merely refused.
+            disabled: Boolean(state.reason),
+            // `title` repeats the reason as a native tooltip: antd's own tooltip
+            // needs a pointer over the label, which a disabled item makes
+            // unreliable, and the native attribute also reaches assistive
+            // technology without a hover.
+            title: state.reason || undefined,
+            label: (
+              <Tooltip title={state.reason} placement="left">
+                <span>{label}</span>
+              </Tooltip>
+            ),
+            onClick: state.reason ? undefined : () => runAction(state.action, row),
+          }
+        })
+        return (
+          <Space size={0}>
+            <Button type="link" size="small" onClick={() => void openMetadata(row)}>
+              元信息
+            </Button>
+            <Dropdown menu={{ items }} trigger={['click']} placement="bottomRight">
+              <Button type="text" size="small" aria-label={`${row.namespace} 更多操作`}>
+                <MoreHorizontal size={15} />
+              </Button>
+            </Dropdown>
+          </Space>
+        )
+      },
     },
   ]
 
@@ -181,83 +635,176 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
       <PageHeader
         breadcrumbs={['平台治理', '资源管理']}
         title="空间管理"
-        description="创建空间与 ResourceQuota，或将已有 Kubernetes Namespace 纳入项目治理。"
+        description="跨集群查看空间的归属、层级、资源配额与元信息，或把已有命名空间纳入项目治理。"
         actions={
           <>
             <Button
-              disabled={!selectedCluster}
               icon={<RefreshCw size={14} />}
-              loading={spacesQuery.isFetching}
-              onClick={() => void spacesQuery.refetch()}
+              loading={spacesQuery.isFetching || quotasQuery.isFetching || clustersQuery.isFetching}
+              onClick={() => void Promise.all([spacesQuery.refetch(), quotasQuery.refetch(), clustersQuery.refetch()])}
             >
               刷新
             </Button>
-            <Button icon={<Upload size={14} />} onClick={() => openCreate('onboard')}>
+            <Button icon={<Upload size={14} />} disabled={!control} onClick={() => openSpace('onboard')}>
               纳管空间
             </Button>
-            <Button type="primary" icon={<Plus size={14} />} onClick={() => openCreate('create')}>
+            <Button type="primary" icon={<Plus size={14} />} disabled={!control} onClick={() => openSpace('create')}>
               创建空间
             </Button>
           </>
         }
       />
-      {spacesQuery.isError || clustersQuery.isError ? (
-        <Alert className="mb-3" type="error" showIcon message={userFacingError(spacesQuery.error || clustersQuery.error)} />
+      {loadError ? (
+        <Alert
+          className="mb-3"
+          type="error"
+          showIcon
+          message="空间数据加载失败，当前仍显示上次成功加载的数据。"
+          description={loadError}
+          action={
+            <Button
+              size="small"
+              onClick={() => void Promise.all([clustersQuery.refetch(), spacesQuery.refetch(), projectsQuery.refetch()])}
+            >
+              重新加载
+            </Button>
+          }
+        />
+      ) : null}
+      {quotaListError ? (
+        <Alert
+          className="mb-3"
+          type="warning"
+          showIcon
+          message="空间配额读取失败，列表中的配额一列暂不完整。"
+          description={quotaListError}
+          action={
+            <Button size="small" onClick={() => void quotasQuery.refetch()}>
+              重试
+            </Button>
+          }
+        />
       ) : null}
       <section className="console-panel">
         <div className="console-toolbar">
-          <Select
-            allowClear
-            className="w-56"
-            loading={clustersQuery.isLoading}
-            options={clusters.map((cluster) => ({ value: cluster.clusterName, label: clusterTitle(cluster) }))}
-            placeholder="选择集群"
-            showSearch
-            optionFilterProp="label"
-            value={selectedCluster || undefined}
-            onChange={(value) => setSelectedCluster(value || '')}
-          />
-          <Input
-            allowClear
-            className="console-search"
-            prefix={<Search size={14} />}
-            placeholder="搜索空间、集群、租户或项目"
-            value={keyword}
-            onChange={(event) => setKeyword(event.target.value)}
-          />
-          <Typography.Text type="secondary">共 {filtered.length} 个空间</Typography.Text>
+          <div className="console-toolbar-left">
+            <Select
+              allowClear
+              className="w-56"
+              loading={clustersQuery.isLoading}
+              options={clusterFilterOptions}
+              placeholder="选择集群"
+              showSearch
+              optionFilterProp="label"
+              value={clusterFilter || defaultCluster || undefined}
+              onChange={(value) => setClusterFilter(value || '')}
+            />
+            <Select
+              allowClear
+              className="w-44"
+              options={tenantFilterOptions}
+              placeholder="全部租户"
+              showSearch
+              optionFilterProp="label"
+              value={tenantFilter || undefined}
+              onChange={(value) => setTenantFilter(value || '')}
+            />
+            <Select
+              allowClear
+              className="w-36"
+              options={[
+                { value: 'managed', label: '已纳管' },
+                { value: 'unmanaged', label: '未纳管' },
+              ]}
+              placeholder="全部纳管状态"
+              value={manageFilter || undefined}
+              onChange={(value) => setManageFilter(value || '')}
+            />
+            <Input
+              allowClear
+              className="console-search"
+              prefix={<Search size={14} />}
+              placeholder="搜索空间、租户或项目"
+              value={keyword}
+              onChange={(event) => setKeyword(event.target.value)}
+            />
+          </div>
+          <Typography.Text type="secondary">
+            共 {spaces.length} 个空间
+            {structuralRows.length ? `，另有 ${structuralRows.length} 个结构命名空间` : ''}
+          </Typography.Text>
         </div>
         <Table
           rowKey="key"
-          loading={spacesQuery.isLoading}
+          loading={spacesQuery.isLoading || quotasQuery.isLoading}
           columns={columns}
-          dataSource={filtered}
-          locale={{ emptyText: selectedCluster ? '暂无空间' : '请选择集群' }}
-          scroll={{ x: 1050 }}
-          pagination={{ pageSize: 10, hideOnSinglePage: true }}
+          dataSource={spaces}
+          scroll={{ x: 1330 }}
+          pagination={{ pageSize: PAGE_SIZE, hideOnSinglePage: true }}
+          locale={{
+            emptyText: spacesQuery.isError ? (
+              '空间加载失败，请检查连接后重试'
+            ) : matching.length ? (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的空间">
+                <Button onClick={resetFilters}>清空筛选</Button>
+              </Empty>
+            ) : (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={activeCluster ? '该集群暂无空间' : '暂无可纳管的空间'}>
+                <Button type="primary" onClick={() => openSpace('create')}>
+                  创建空间
+                </Button>
+              </Empty>
+            ),
+          }}
         />
+        {structuralRows.length ? (
+          <section className="console-panel-subsection">
+            <div className="space-structural-heading">
+              <Typography.Text strong>结构命名空间</Typography.Text>
+              <Typography.Text type="secondary" className="block !text-xs">
+                平台为租户与项目自动创建，是空间树的中间层。工作负载请放在空间里：
+                这些命名空间没有独立配额，其中的工作负载不会被租户账本统计，成员集群也会拒绝在此创建。
+              </Typography.Text>
+            </div>
+            <Table
+              rowKey="key"
+              columns={columns.filter((column) => column.key !== 'actions')}
+              dataSource={structuralRows}
+              scroll={{ x: 1080 }}
+              size="small"
+              pagination={false}
+            />
+          </section>
+        ) : null}
       </section>
+
       <Modal
-        open={open}
-        title={formMode === 'onboard' ? '纳管已有空间' : '创建空间'}
-        width="min(760px, 95vw)"
+        open={spaceOpen}
+        title={formMode === 'onboard' ? '纳管空间' : '创建空间'}
+        width="min(780px, 95vw)"
         okText={formMode === 'onboard' ? '确认纳管' : '创建空间'}
         cancelText="取消"
-        confirmLoading={saveMutation.isPending}
+        confirmLoading={saveSpaceMutation.isPending}
         destroyOnHidden
-        onCancel={() => setOpen(false)}
-        onOk={() => form.submit()}
+        onCancel={() => setSpaceOpen(false)}
+        onOk={() => spaceForm.submit()}
       >
         {formMode === 'onboard' ? (
-          <Alert className="mb-4" type="warning" showIcon message="纳管后，空间内已有资源将纳入所选项目的权限与配额管理。" />
+          <Alert
+            className="mb-4"
+            type="warning"
+            showIcon
+            message="纳管后，空间内已有资源将纳入所选项目的权限与配额管理；删除项目时该空间也可能被一并删除。"
+          />
         ) : null}
-        <Form form={form} layout="vertical" onFinish={(values) => saveMutation.mutate({ ...values, mode: formMode })}>
+        {spaceError ? <Alert className="mb-4" type="error" showIcon message={spaceError} /> : null}
+        <Form form={spaceForm} layout="vertical" onFinish={(values) => saveSpaceMutation.mutate({ ...values, mode: formMode })}>
           <Form.Item name="mode" hidden>
             <Input />
           </Form.Item>
           <div className="console-form-grid">
             <Form.Item name="cluster" label="集群" rules={[{ required: true, message: '请选择集群' }]}>
-              <Select showSearch options={clusters.map((cluster) => ({ label: clusterTitle(cluster), value: cluster.clusterName }))} />
+              <Select showSearch disabled={formMode === 'onboard'} options={clusterOptions} />
             </Form.Item>
             <Form.Item
               name="namespace"
@@ -267,41 +814,302 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
                 { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '空间名称格式不正确' },
               ]}
             >
-              <Input disabled={formMode === 'onboard'} />
+              <Input disabled={formMode === 'onboard'} placeholder="小写字母、数字或中划线" />
             </Form.Item>
             <Form.Item name="tenant" label="租户" rules={[{ required: true, message: '请选择租户' }]}>
               <Select
                 showSearch
-                options={tenants.map((tenant) => ({
-                  label: String(record(tenant.spec).displayName || tenant.metadata.name),
-                  value: tenant.metadata.name,
-                }))}
+                disabled={formMode === 'onboard'}
+                options={tenants.map((tenant) => ({ value: nameOf(tenant), label: displayName(tenant) }))}
               />
             </Form.Item>
             <Form.Item name="project" label="关联项目" rules={[{ required: true, message: '请选择项目' }]}>
               <Select
                 showSearch
-                options={tenantProjects.map((project) => ({
-                  label: String(record(project.spec).displayName || project.metadata.name),
-                  value: project.metadata.name,
-                }))}
+                disabled={formMode === 'onboard' || !selectedTenant}
+                options={tenantProjects.map((project) => ({ value: nameOf(project), label: displayName(project) }))}
+                onChange={() => {
+                  // The quota's name carries the project, so it is rebuilt when the
+                  // project changes rather than left pointing at the previous one.
+                  spaceForm.setFieldsValue({ project: spaceForm.getFieldValue('project') })
+                }}
               />
             </Form.Item>
           </div>
-          <div className="console-form-grid">
-            {[
-              ['requestsCpu', 'CPU Request'],
-              ['limitsCpu', 'CPU Limit'],
-              ['requestsMemory', '内存 Request（GiB）'],
-              ['limitsMemory', '内存 Limit（GiB）'],
-              ['requestsStorage', '存储 Request（GiB）'],
-            ].map(([key, label]) => (
-              <Form.Item key={key} name={key} label={label}>
-                <InputNumber min={0} precision={2} className="w-full" />
-              </Form.Item>
-            ))}
+          <div className="space-quota-heading">
+            <Typography.Text strong>初始资源配额</Typography.Text>
+            <Switch checked={limited} checkedChildren="设置配额" unCheckedChildren="不设配额" onChange={setLimited} />
           </div>
+          <Typography.Paragraph type="secondary" className="!mb-3 !text-xs">
+            CPU 单位为 Cores，内存和存储单位为 GiB；0 表示不设置该项限制。关闭“设置配额”时，空间不会创建 ResourceQuota。
+          </Typography.Paragraph>
+          {limited ? (
+            <div className="console-form-grid">
+              {SPACE_QUOTA_FIELDS.map((entry) => (
+                <Form.Item key={entry.field} name={entry.field} label={entry.label}>
+                  <InputNumber min={0} precision={entry.precision} className="w-full" />
+                </Form.Item>
+              ))}
+            </div>
+          ) : null}
+          {selectedProject ? (
+            <Typography.Text type="secondary">
+              项目命名空间：{projectNamespace(projects.find((item) => nameOf(item) === selectedProject))}
+            </Typography.Text>
+          ) : null}
         </Form>
+      </Modal>
+
+      <Modal
+        open={quotaOpen}
+        title="编辑空间"
+        width="min(720px, 95vw)"
+        okText="保存"
+        cancelText="取消"
+        confirmLoading={saveQuotaMutation.isPending}
+        destroyOnHidden
+        onCancel={() => setQuotaOpen(false)}
+        onOk={() => quotaForm.submit()}
+      >
+        {quotaRow ? (
+          <Typography.Paragraph className="space-dialog-target">
+            空间：<strong>{quotaRow.namespace}</strong>
+            <span>集群：{quotaRow.cluster}</span>
+          </Typography.Paragraph>
+        ) : null}
+        {quotaRow ? (
+          <Typography.Paragraph type="secondary" className="!mb-3 !text-xs">
+            归属：{quotaRow.tenant || '—'} / {quotaRow.project || '—'}。归属与层级由纳管关系决定，在元信息中也不能改写。
+          </Typography.Paragraph>
+        ) : null}
+        <div className="space-quota-heading">
+          <Typography.Text strong>资源配额</Typography.Text>
+          <Switch checked={quotaLimited} checkedChildren="设置配额" unCheckedChildren="不设配额" onChange={setQuotaLimited} />
+        </div>
+        <Alert
+          className="mb-4"
+          type={quotaLimited ? 'info' : 'warning'}
+          showIcon
+          message={
+            quotaLimited
+              ? quotaRow && spaceQuotaOf(quotaRow, quotas)
+                ? '正在编辑已存在的 ResourceQuota。'
+                : '该空间当前没有 ResourceQuota，保存时会真实创建。'
+              : quotaRow && spaceQuotaOf(quotaRow, quotas)
+                ? '保存后将删除该空间的 ResourceQuota，空间内的资源与数据不受影响。'
+                : '该空间当前没有 ResourceQuota，无需改动。'
+          }
+        />
+        {quotaLimited ? (
+          <>
+            <Typography.Paragraph type="secondary" className="!mb-3 !text-xs">
+              CPU 单位为 Cores，内存和存储单位为 GiB；设为 0 会移除对应配额项。Kubernetes 会校验新配额不得小于当前用量。
+            </Typography.Paragraph>
+            {quotaSaveError ? <Alert className="mb-4" type="error" showIcon message={quotaSaveError} /> : null}
+            <Form form={quotaForm} layout="vertical" onFinish={(values) => saveQuotaMutation.mutate(values)}>
+              <div className="console-form-grid">
+                {SPACE_QUOTA_FIELDS.map((entry) => (
+                  <Form.Item key={entry.field} name={entry.field} label={entry.label}>
+                    <InputNumber min={0} precision={entry.precision} className="w-full" />
+                  </Form.Item>
+                ))}
+              </div>
+            </Form>
+          </>
+        ) : (
+          <>
+            {quotaSaveError ? <Alert className="mb-4" type="error" showIcon message={quotaSaveError} /> : null}
+            <Form
+              form={quotaForm}
+              layout="vertical"
+              onFinish={() => saveQuotaMutation.mutate(quotaForm.getFieldsValue() as SpaceQuotaForm)}
+            />
+          </>
+        )}
+      </Modal>
+
+      <Modal
+        open={metadataOpen}
+        title="修改空间元信息"
+        width="min(820px, 95vw)"
+        okText="保存元信息"
+        cancelText="取消"
+        confirmLoading={saveMetadataMutation.isPending}
+        okButtonProps={{ disabled: !metadataDocument }}
+        destroyOnHidden
+        onCancel={() => setMetadataOpen(false)}
+        onOk={() => {
+          const validationError = validateEntries(labels, '标签') || validateEntries(annotations, '注解')
+          if (validationError) {
+            void message.error(validationError)
+            return
+          }
+          saveMetadataMutation.mutate()
+        }}
+      >
+        {metadataRow ? (
+          <Typography.Paragraph className="space-dialog-target">
+            空间：<strong>{metadataRow.namespace}</strong>
+            <span>集群：{metadataRow.cluster}</span>
+          </Typography.Paragraph>
+        ) : null}
+        {metadataError ? <Alert className="mb-4" type="error" showIcon message={metadataError} /> : null}
+        <Spin spinning={!metadataDocument} tip="正在读取空间元信息">
+          <section className="console-section">
+            <div className="space-metadata-heading">
+              <Typography.Text strong>标签</Typography.Text>
+              <Button size="small" icon={<Plus size={13} />} onClick={() => setLabels([...labels, { key: '', value: '' }])}>
+                添加标签
+              </Button>
+            </div>
+            {labels.map((entry, index) => (
+              <div className="console-key-value-row" key={`label-${index}`}>
+                <Input
+                  value={entry.key}
+                  placeholder="键"
+                  disabled={PROTECTED_SPACE_LABELS.has(entry.key)}
+                  onChange={(event) =>
+                    setLabels(labels.map((item, itemIndex) => (itemIndex === index ? { ...item, key: event.target.value } : item)))
+                  }
+                />
+                <Input
+                  value={entry.value}
+                  placeholder="值"
+                  onChange={(event) =>
+                    setLabels(labels.map((item, itemIndex) => (itemIndex === index ? { ...item, value: event.target.value } : item)))
+                  }
+                />
+                <Button
+                  type="text"
+                  danger
+                  aria-label="删除标签"
+                  icon={<Minus size={14} />}
+                  disabled={PROTECTED_SPACE_LABELS.has(entry.key)}
+                  onClick={() => setLabels(labels.filter((_item, itemIndex) => itemIndex !== index))}
+                />
+              </div>
+            ))}
+            {labels.length ? null : <Typography.Text type="secondary">暂无标签</Typography.Text>}
+            {labels.some((entry) => PROTECTED_SPACE_LABELS.has(entry.key)) ? (
+              <Typography.Text type="secondary" className="block !text-xs">
+                带有命名空间归属的标签由平台维护，不能在此修改。
+              </Typography.Text>
+            ) : null}
+          </section>
+          <section className="console-section">
+            <div className="space-metadata-heading">
+              <Typography.Text strong>注解</Typography.Text>
+              <Button size="small" icon={<Plus size={13} />} onClick={() => setAnnotations([...annotations, { key: '', value: '' }])}>
+                添加注解
+              </Button>
+            </div>
+            {annotations.map((entry, index) => (
+              <div className="console-key-value-row" key={`annotation-${index}`}>
+                <Input
+                  value={entry.key}
+                  placeholder="键"
+                  onChange={(event) =>
+                    setAnnotations(
+                      annotations.map((item, itemIndex) => (itemIndex === index ? { ...item, key: event.target.value } : item)),
+                    )
+                  }
+                />
+                <Input
+                  value={entry.value}
+                  placeholder="值"
+                  onChange={(event) =>
+                    setAnnotations(
+                      annotations.map((item, itemIndex) => (itemIndex === index ? { ...item, value: event.target.value } : item)),
+                    )
+                  }
+                />
+                <Button
+                  type="text"
+                  danger
+                  aria-label="删除注解"
+                  icon={<Minus size={14} />}
+                  onClick={() => setAnnotations(annotations.filter((_item, itemIndex) => itemIndex !== index))}
+                />
+              </div>
+            ))}
+            {annotations.length ? null : <Typography.Text type="secondary">暂无注解</Typography.Text>}
+          </section>
+        </Spin>
+      </Modal>
+
+      <Modal
+        open={Boolean(offboardRow)}
+        title="取消纳管"
+        width="min(540px, 94vw)"
+        okText="确认取消纳管"
+        cancelText="取消"
+        okButtonProps={{ danger: true, disabled: offboardConfirm !== offboardRow?.namespace }}
+        confirmLoading={offboardMutation.isPending}
+        destroyOnHidden
+        onCancel={() => {
+          setOffboardRow(undefined)
+          setOffboardConfirm('')
+          setOffboardError('')
+        }}
+        onOk={() => (offboardRow ? offboardMutation.mutate(offboardRow) : undefined)}
+      >
+        <Alert
+          type="warning"
+          showIcon
+          message={`取消纳管后，“${offboardRow?.namespace || ''}”将不再属于 ${offboardRow?.project || '该项目'}，项目成员将无法再访问其中的资源。`}
+        />
+        <Typography.Paragraph className="space-offboard-note">
+          空间中的资源与数据不会被删除，ResourceQuota 会被移除；需要时可重新纳管回项目。
+        </Typography.Paragraph>
+        {offboardError ? <Alert className="mt-4" type="error" showIcon message={offboardError} /> : null}
+        <div className="space-delete-confirm">
+          <Typography.Paragraph>
+            请输入空间名称 <strong>{offboardRow?.namespace}</strong> 以确认：
+          </Typography.Paragraph>
+          <Input
+            autoComplete="off"
+            placeholder="输入完整空间名称"
+            value={offboardConfirm}
+            onChange={(event) => setOffboardConfirm(event.target.value)}
+            onPressEnter={() => {
+              if (offboardRow && offboardConfirm === offboardRow.namespace) offboardMutation.mutate(offboardRow)
+            }}
+          />
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(deleteRow)}
+        title="删除空间"
+        width="min(540px, 94vw)"
+        okText="确认永久删除"
+        cancelText="取消"
+        okButtonProps={{ danger: true, disabled: deleteConfirm !== deleteRow?.namespace }}
+        confirmLoading={deleteMutation.isPending}
+        destroyOnHidden
+        onCancel={() => {
+          setDeleteRow(undefined)
+          setDeleteConfirm('')
+          setDeleteError('')
+        }}
+        onOk={() => (deleteRow ? deleteMutation.mutate(deleteRow) : undefined)}
+      >
+        <Alert type="error" showIcon message={`删除空间“${deleteRow?.namespace || ''}”将删除其中的全部资源，且无法撤销。`} />
+        {deleteError ? <Alert className="mt-4" type="error" showIcon message={deleteError} /> : null}
+        <div className="space-delete-confirm">
+          <Typography.Paragraph>
+            请输入空间名称 <strong>{deleteRow?.namespace}</strong> 以确认：
+          </Typography.Paragraph>
+          <Input
+            autoComplete="off"
+            placeholder="输入完整空间名称"
+            value={deleteConfirm}
+            onChange={(event) => setDeleteConfirm(event.target.value)}
+            onPressEnter={() => {
+              if (deleteRow && deleteConfirm === deleteRow.namespace) deleteMutation.mutate(deleteRow)
+            }}
+          />
+        </div>
       </Modal>
     </div>
   )

@@ -139,6 +139,58 @@
   margin-bottom: 8px;
 }
 
+.space-quota-cell {
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+}
+
+.space-quota-cell strong {
+  color: var(--color-text-weak);
+  font-weight: 500;
+}
+
+.space-quota-heading,
+.space-metadata-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 4px 0 10px;
+}
+
+/* 结构命名空间单列在空间表之下：它们是树的中层，不是可部署的空间。 */
+.console-panel-subsection {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-line);
+}
+
+.space-structural-heading {
+  margin: 0 0 8px;
+}
+
+.space-dialog-target {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px !important;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--color-lane);
+}
+
+.space-dialog-target span {
+  margin-left: auto;
+  color: var(--color-text-weak);
+}
+
+.space-delete-confirm {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+
 .console-form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

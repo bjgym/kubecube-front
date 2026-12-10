@@ -333,6 +333,61 @@ function saveSpace(body: ObjectRecord, onboard: boolean, config: MockConfig): Ku
   return namespace
 }
 
+// releaseSpace is the mock's 取消纳管. It mirrors the handler's order — bindings,
+// then the quota, then the labels — because the order is what makes a partial
+// failure leave a namespace that is still managed rather than one nobody owns but
+// the old project can still reach.
+//
+// The namespace's contents are left alone: a release changes who may reach it.
+function releaseSpace(body: ObjectRecord, config: MockConfig): null {
+  const cluster = text(body.cluster)
+  const spaceMetadata = record(record(record(body.space).metadata))
+  const name = text(spaceMetadata.name)
+  if (!cluster || !name) fail(config, 400, '取消纳管请求缺少集群或空间名称')
+
+  const index = namespaces.findIndex((item) => resourceName(item) === name && record(item).cluster === cluster)
+  if (index < 0) fail(config, 404, `空间 ${name} 不存在`, 'NotFound')
+
+  const namespace = namespaces[index]!
+  const labels = record(namespace.metadata.labels)
+  if (!labels['kubecube.io/namespace-owner']) fail(config, 400, `空间 ${name} 未纳管，无法取消纳管`)
+
+  // The bindings warden spread for the project's members go with the release:
+  // they are not re-derived once the namespace stops carrying a tenant and a
+  // project, so leaving them would keep the old project's reach in place.
+  const bindings = (resources.rolebindings ||= [])
+  resources.rolebindings = bindings.filter(
+    (binding) =>
+      !(
+        binding.metadata.namespace === name &&
+        record(binding.metadata.labels)['kubecube.io/rbac'] === 'true' &&
+        resourceName(binding).startsWith('gen-')
+      ),
+  )
+
+  resources.resourcequotas = quotaResources().filter((quota) => !(quota.metadata.namespace === name && record(quota).cluster === cluster))
+
+  const released: Record<string, string> = { ...(labels as Record<string, string>) }
+  for (const key of [
+    'kubecube.io/namespace-owner',
+    'kubecube.io/namespace-tenant',
+    'kubecube.io/namespace-level',
+    'kubecube.io/tenant',
+    'kubecube.io/project',
+  ]) {
+    delete released[key]
+  }
+
+  // The mock's inventory marks an unowned namespace the same way the backend
+  // does: by the absence of an owner, which spaceView reads. The flag is only a
+  // fixture convenience and is dropped so the released row takes the unmanaged
+  // path the console asks for.
+  const releasedNamespace = { ...record(namespace), unmanaged: true, metadata: { ...record(namespace.metadata), labels: released } }
+  namespaces[index] = touch(normalizeResource(releasedNamespace))
+
+  return null
+}
+
 function parseCsvLine(line: string, delimiter: string): string[] {
   const values: string[] = []
   let value = ''
@@ -741,6 +796,10 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   if (path === '/api/v1/cube/clusters/nsquota' || path === '/api/v1/cube/clusters/nsquota/onboard') {
     if (method !== 'POST') fail(config, 501, '本地 mock 仅支持 POST 创建或纳管空间')
     return response(config, saveSpace(data, path.endsWith('/onboard'), config))
+  }
+  if (path === '/api/v1/cube/clusters/nsquota/offboard') {
+    if (method !== 'POST') fail(config, 501, '本地 mock 仅支持 POST 取消纳管')
+    return response(config, releaseSpace(data, config))
   }
   const namespaceMatch = path.match(/^\/api\/v1\/cube\/proxy\/clusters\/([^/]+)\/api\/v1\/namespaces(?:\/([^/]+))?$/)
   if (namespaceMatch) {

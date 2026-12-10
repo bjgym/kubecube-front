@@ -1,19 +1,36 @@
+/**
+ * The three ownership levels the platform writes on a namespace, plus the empty
+ * value for a namespace nobody labels. `space` is the only level the console
+ * manages as a space proper: a tenant or a project namespace belongs to the
+ * tenant/project pages, and a sandbox belongs to an agent session.
+ */
+export type SpaceLevel = 'tenant' | 'project' | 'space' | 'sandbox' | ''
+
 import type { Subnamespace } from '@/api/cluster'
-import { namespaceProject, namespaceTenant } from '@/domain/tenancy'
+import { NAMESPACE_LEVEL_LABEL, namespaceProject, namespaceTenant } from '@/domain/tenancy'
 
 export interface SpaceRow {
   key: string
   cluster: string
+  /** The cluster's Chinese display name the backend resolves, when it sends one. */
+  clusterDisplayName?: string
   namespace: string
   tenant: string
   project: string
+  level: SpaceLevel
   status: string
   unmanaged: boolean
+  /** A managed space the backend reports as holding no ResourceQuota. */
+  quotaMissing: boolean
   creationTimestamp?: string
 }
 
 function record(value: unknown): Record<string, any> {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, any>) : {}
+}
+
+function levelValue(value: unknown): SpaceLevel {
+  return value === 'tenant' || value === 'project' || value === 'space' || value === 'sandbox' ? value : ''
 }
 
 export function spaceRow(space: Subnamespace): SpaceRow {
@@ -24,11 +41,102 @@ export function spaceRow(space: Subnamespace): SpaceRow {
   return {
     key: `${cluster}/${namespace}`,
     cluster,
+    clusterDisplayName: space.clusterName ? String(space.clusterName) : undefined,
     namespace,
     tenant: String(space.tenant || namespaceTenant(labels)),
     project: String(space.project || namespaceProject(labels)),
+    level: levelValue(labels[NAMESPACE_LEVEL_LABEL]),
     status: String(record(space.namespaceBody?.status).phase || 'Active'),
     unmanaged: Boolean(space.unmanaged),
+    quotaMissing: Boolean(space.quotaMissing),
     creationTimestamp: metadata.creationTimestamp,
   }
+}
+
+/**
+ * spaceLevelLabel names the level for the console. An unlabelled namespace is
+ * reported as a space because that is how the console has always treated a
+ * managed namespace that carries a project, and the level label is written on
+ * every namespace the platform creates today.
+ */
+export function spaceLevelLabel(level: SpaceLevel): string {
+  if (level === 'tenant') return '租户命名空间'
+  if (level === 'project') return '项目命名空间'
+  if (level === 'sandbox') return '沙箱'
+  return '空间'
+}
+
+/**
+ * structural reports whether this row is a namespace the platform owns as a tree
+ * node rather than as a space: a tenant's own namespace or a project's.
+ *
+ * They are the middle of the tree — a project's spaces are created under its
+ * namespace — so they are kept apart from the spaces in the inventory. A
+ * workload placed in one is admitted under no quota, which the member cluster's
+ * structural-workload webhook now refuses.
+ */
+export function structural(row: SpaceRow): boolean {
+  return row.level === 'tenant' || row.level === 'project'
+}
+
+/**
+ * spaceActions are the row actions the console offers, in the order they are
+ * shown. They are all present on every row: an action that cannot run is shown
+ * disabled with the reason, rather than omitted, so the set of things a space
+ * can have done to it reads the same everywhere and the missing ones explain
+ * themselves.
+ */
+export const SPACE_ACTIONS = ['onboard', 'offboard', 'edit', 'metadata', 'delete'] as const
+
+export type SpaceAction = (typeof SPACE_ACTIONS)[number]
+
+export interface SpaceActionState {
+  action: SpaceAction
+  /** Why the action cannot run, or '' when it can. */
+  reason: string
+}
+
+export const SPACE_ACTION_LABELS: Record<SpaceAction, string> = {
+  onboard: '纳管',
+  offboard: '取消纳管',
+  edit: '编辑',
+  metadata: '元信息',
+  delete: '删除',
+}
+
+/**
+ * spaceActionStates answers, for one row, whether each action can run and why
+ * not.
+ *
+ * The reasons are the backend's own refusals stated in advance. Onboarding
+ * refuses a namespace somebody already owns and releasing refuses one nobody
+ * owns. 空间管理 only edits or deletes a space proper: a tenant's or a project's
+ * namespace has a lifecycle its own page owns, and a sandbox belongs to the
+ * agent session that created it.
+ *
+ * A row whose level is empty is a namespace an older platform labelled without
+ * writing the level key. It is treated as a space, which is what the console has
+ * always done with a namespace carrying an owner and a project, and which keeps
+ * it from being stranded with no action at all.
+ */
+export function spaceActionStates(row: SpaceRow): SpaceActionState[] {
+  const owned = !row.unmanaged
+
+  // Why this row is not a space proper, or '' when it is one.
+  const levelReason = (): string => {
+    if (row.level === 'tenant') return '这是租户自身的命名空间，由租户页面管理'
+    if (row.level === 'project') return '这是项目自身的命名空间，由项目页面管理'
+    if (row.level === 'sandbox') return '这是会话沙箱命名空间，由创建它的会话管理'
+    return ''
+  }
+
+  return [
+    { action: 'onboard', reason: owned ? '该空间已纳管，无需重复纳管' : '' },
+    { action: 'offboard', reason: owned ? levelReason() : '该空间尚未纳管，没有可取消的纳管关系' },
+    { action: 'edit', reason: owned ? levelReason() : '该空间尚未纳管，纳管后才能配置资源' },
+    // Metadata is the one action every row keeps: labels and annotations are the
+    // namespace's own, and editing them changes neither who owns it nor what runs.
+    { action: 'metadata', reason: '' },
+    { action: 'delete', reason: owned ? levelReason() : '未纳管的命名空间不由空间管理删除，请先纳管或在集群中处理' },
+  ]
 }

@@ -8,6 +8,13 @@ export interface Subnamespace {
   project?: string
   tenant?: string
   unmanaged?: boolean
+  /**
+   * `quotaMissing` is set by the backend for a managed space that holds no
+   * ResourceQuota, which onboarding allows. The console reads it so a space
+   * without a quota is offered the action that creates one instead of one that
+   * patches a quota that is not there.
+   */
+  quotaMissing?: boolean
   namespaceBody: NamespaceInfo
 }
 
@@ -26,6 +33,12 @@ export const clusterApi = {
   capabilities: () => request<OnboardCapabilities>({ url: '/api/v1/cube/clusters/capabilities', silent: true }),
   add: (data: ClusterOnboardRequest) => request<{ message?: string }>({ url: '/api/v1/cube/clusters/add', method: 'POST', data }),
   onboardNamespace: (data: unknown) => request<void>({ url: '/api/v1/cube/clusters/nsquota/onboard', method: 'POST', data }),
+  /**
+   * Releases a space from its project: the ownership labels, the bindings warden
+   * spread into it and its ResourceQuota go, and everything the namespace holds
+   * stays. It is the inverse of `onboardNamespace` and takes the same body.
+   */
+  offboardNamespace: (data: unknown) => request<void>({ url: '/api/v1/cube/clusters/nsquota/offboard', method: 'POST', data }),
 }
 
 /**
