@@ -52,6 +52,52 @@ export function previewSample(value: unknown): string[] {
     .filter(Boolean)
 }
 
+/**
+ * permissionPreviewOf reads the two halves of a scope preview.
+ *
+ * One reader for both endpoints: an authorization and a request answer the same
+ * shape, and reading them through two copies of the mapping is how one of them
+ * ends up without a field the other has.
+ */
+function permissionPreviewOf(data: Record<string, unknown>): AgentPermissionResolved {
+  const count = (value: unknown): number => Math.max(0, Number(value) || 0)
+  const strings = (value: unknown): string[] | undefined => {
+    if (!Array.isArray(value)) return undefined
+    const list = value.map((entry) => String(entry)).filter(Boolean)
+    return list.length ? list : undefined
+  }
+  const pairs = (value: unknown): Record<string, string> | undefined => {
+    const input = recordOf(value)
+    const keys = Object.keys(input)
+    if (!keys.length) return undefined
+    return Object.fromEntries(keys.map((key) => [key, String(input[key])]))
+  }
+  const counts = (value: unknown): Record<string, number> | undefined => {
+    const input = recordOf(value)
+    const keys = Object.keys(input)
+    if (!keys.length) return undefined
+    return Object.fromEntries(keys.map((key) => [key, count(input[key])]))
+  }
+
+  return {
+    objects: count(data.objects),
+    members: count(data.members) || undefined,
+    namespaces: count(data.namespaces),
+    truncated: Boolean(data.truncated),
+    scanLimit: count(data.scanLimit) || undefined,
+    sample: previewSample(data.sample),
+    tools: strings(data.tools),
+    kinds: strings(data.kinds),
+    matchLabels: pairs(data.matchLabels),
+    matchAnnotations: pairs(data.matchAnnotations),
+    ttl: String(data.ttl || '') || undefined,
+    source: String(data.source || '') || undefined,
+    request: String(data.request || '') || undefined,
+    byKind: counts(data.byKind),
+    absorbedBy: String(data.absorbedBy || '') || undefined,
+  }
+}
+
 export function toAgentList<T>(payload: unknown): AgentList<T> {
   if (Array.isArray(payload)) return { items: payload as T[], total: payload.length }
   const data = recordOf(payload)
@@ -249,14 +295,7 @@ export const agentApi = {
       url: `${base}/agentpermissions/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/resolved`,
       silent: true,
     })
-    const data = recordOf(payload)
-    return {
-      objects: Math.max(0, Number(data.objects) || 0),
-      namespaces: Math.max(0, Number(data.namespaces) || 0),
-      truncated: Boolean(data.truncated),
-      sample: previewSample(data.sample),
-      absorbedBy: String(data.absorbedBy || '') || undefined,
-    }
+    return permissionPreviewOf(recordOf(payload))
   },
 
   // Permission requests.
@@ -289,13 +328,7 @@ export const agentApi = {
       url: `${base}/permissionrequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/resolved`,
       silent: true,
     })
-    const data = recordOf(payload)
-    return {
-      objects: Math.max(0, Number(data.objects) || 0),
-      namespaces: Math.max(0, Number(data.namespaces) || 0),
-      truncated: Boolean(data.truncated),
-      sample: previewSample(data.sample),
-    }
+    return permissionPreviewOf(recordOf(payload))
   },
   approvePermissionRequest: (namespace: string, name: string) =>
     request<AgentReceipt>({

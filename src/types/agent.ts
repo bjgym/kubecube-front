@@ -78,10 +78,27 @@ export interface AgentPermissionTarget {
 }
 
 export interface AgentPermissionResolved {
+  /** Objects a scoped authorization matches right now. Zero for a baseline. */
   objects: number
+  /** The group's member count: a baseline's reach is a member snapshot, not a
+   * live match, so it is reported apart from `objects`. */
+  members?: number
   namespaces: number
   truncated: boolean
+  /** Where the walk stopped when `truncated`, so the count reads as "at least". */
+  scanLimit?: number
   sample?: string[]
+  /** What the scope permits, stated as data rather than left to the reader. */
+  tools?: string[]
+  kinds?: string[]
+  matchLabels?: Record<string, string>
+  matchAnnotations?: Record<string, string>
+  ttl?: string
+  source?: string
+  /** The request an authorization was produced from, when one produced it. */
+  request?: string
+  /** The count split by kind, so a wide scope is visible as wide. */
+  byKind?: Record<string, number>
   /**
    * The wider authorization that already covers this scope, when one does.
    *

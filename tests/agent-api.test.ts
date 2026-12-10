@@ -108,6 +108,25 @@ describe('agent API contract', () => {
     expect(preview.absorbedBy).toBe('perm-shop-wide')
   })
 
+  it('reads both halves of a scope preview through one reader', async () => {
+    // The permission half is stated as data, not left to the console's own reading
+    // of the spec: "is this too wide?" is a question about the permission, and an
+    // object count alone cannot answer it. Both endpoints answer the same shape,
+    // and reading them through two copies of the mapping is how one of them ends
+    // up without a field the other has.
+    const authorization = await agentApi.resolveAgentPermission('online-shop', 'perm-shop-wide')
+    expect(authorization.tools).toEqual(['get_resource', 'get_events', 'get_logs'])
+    expect(authorization.kinds).toEqual(['apps/v1/Deployment', 'v1/ConfigMap'])
+    expect(authorization.matchLabels).toEqual({ app: 'shop-web' })
+    expect(authorization.byKind).toEqual({ Deployment: 9, ConfigMap: 3 })
+    expect(authorization.source).toBe('Manual')
+
+    const request = await agentApi.resolvePermissionRequest('online-shop', 'pr-3d91c4a0b7f18e22')
+    expect(request.tools).toEqual(['get_resource'])
+    expect(request.request).toBe('pr-3d91c4a0b7f18e22')
+    expect(request.source).toBe('Request')
+  })
+
   it('revokes and deletes an authorization whose phase was never written', async () => {
     // A Request-sourced authorization carries no status.phase until a lifecycle
     // pass stamps one. The console used to print a Pending it invented and to
