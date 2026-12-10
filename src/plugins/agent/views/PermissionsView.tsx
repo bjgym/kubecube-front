@@ -106,20 +106,33 @@ function CreatePermissionDialog({ api, scope, open, onClose }: { api: AgentApi; 
 export function PermissionsView({ api, scope }: { api: AgentApi; scope: AgentScope }) {
   const queryClient = useQueryClient()
   const [createOpen, setCreateOpen] = useState(false)
-  const [preview, setPreview] = useState<{ name: string; resolved: AgentPermissionResolved } | null>(null)
+  const [preview, setPreview] = useState<{ name: string; resolved?: AgentPermissionResolved; failure?: string } | null>(null)
 
   const permissions = useQuery({ queryKey: ['agent', 'permissions'], queryFn: () => api.listAgentPermissions() })
 
   const resolve = useMutation({
     mutationFn: (permission: AgentPermission) => api.resolveAgentPermission(permission.metadata.namespace || '', permission.metadata.name),
     onSuccess: (resolved, permission) => setPreview({ name: permission.metadata.name, resolved }),
-    onError: (error) => void message.error(userFacingError(error)),
+    // A preview the platform refuses still opens the dialog: the reason travels
+    // in it rather than flashing past as a toast, and an authorization nothing
+    // can preview is exactly the case where a reader needs the explanation to
+    // decide what to do with the row.
+    onError: (error, permission) => setPreview({ name: permission.metadata.name, failure: userFacingError(error) }),
   })
 
   const revoke = useMutation({
     mutationFn: (permission: AgentPermission) => api.revokeAgentPermission(permission.metadata.namespace || '', permission.metadata.name),
     onSuccess: () => {
       void message.success('授权已撤销')
+      void queryClient.invalidateQueries({ queryKey: ['agent', 'permissions'] })
+    },
+    onError: (error) => void message.error(userFacingError(error)),
+  })
+
+  const remove = useMutation({
+    mutationFn: (permission: AgentPermission) => api.deleteAgentPermission(permission.metadata.namespace || '', permission.metadata.name),
+    onSuccess: () => {
+      void message.success('授权记录已删除')
       void queryClient.invalidateQueries({ queryKey: ['agent', 'permissions'] })
     },
     onError: (error) => void message.error(userFacingError(error)),
@@ -160,7 +173,18 @@ export function PermissionsView({ api, scope }: { api: AgentApi; scope: AgentSco
             title: '阶段',
             key: 'phase',
             width: 100,
-            render: (_, record) => <Tag color={phaseColor[record.status?.phase || 'Pending']}>{record.status?.phase || 'Pending'}</Tag>,
+            render: (_, record) =>
+              record.status?.phase ? (
+                <Tag color={phaseColor[record.status.phase]}>{record.status.phase}</Tag>
+              ) : (
+                // An authorization whose phase was never written is not Pending:
+                // nothing decided it, and the decision side reads an empty phase as
+                // "in force". Inventing Pending here told an operator a grant was
+                // waiting to take effect while agents were already using it.
+                <Tooltip title="这条授权的阶段从未被写入；判定侧按「生效」处理，是否过期取决于它的 TTL">
+                  <Tag>未记录</Tag>
+                </Tooltip>
+              ),
           },
           {
             title: '范围',
@@ -201,7 +225,16 @@ export function PermissionsView({ api, scope }: { api: AgentApi; scope: AgentSco
                 <Button size="small" type="link" data-test={`resolve-${record.metadata.name}`} onClick={() => resolve.mutate(record)}>
                   范围预览
                 </Button>
-                {record.status?.phase === 'Active' ? (
+                {/*
+                  Revoke is offered to everything that has not already been dealt
+                  with. The old condition listed only Active, and it read a state
+                  this resource never records: a Request-sourced authorization has
+                  no phase at all, so its only reachable action was hidden forever
+                  while the API accepted the call. Stated as a negative — the same
+                  way the sessions table states it — a row nobody has retired keeps
+                  its way out.
+                */}
+                {record.status?.phase !== 'Revoked' ? (
                   <Popconfirm
                     title={`撤销授权 ${record.metadata.name}？`}
                     description="撤销后依赖它的会话立即失去对应判定。"
@@ -209,8 +242,28 @@ export function PermissionsView({ api, scope }: { api: AgentApi; scope: AgentSco
                     cancelText="取消"
                     onConfirm={() => revoke.mutate(record)}
                   >
-                    <Button size="small" type="link" danger icon={<Trash2 size={13} />}>
+                    <Button size="small" type="link" danger icon={<Trash2 size={13} />} data-test={`revoke-${record.metadata.name}`}>
                       撤销
+                    </Button>
+                  </Popconfirm>
+                ) : null}
+                {/*
+                  A retired record still sits in the table, and until now nothing in
+                  the console could remove it: the API route and the client method
+                  both existed with no caller. This is the way out for a row that is
+                  no longer anybody's, including one whose session was recreated and
+                  which therefore can never be previewed or used again.
+                */}
+                {record.status?.phase === 'Revoked' || record.status?.phase === 'Expired' ? (
+                  <Popconfirm
+                    title={`删除授权记录 ${record.metadata.name}？`}
+                    description="删除只移除这条记录；已经撤销或过期的授权不参与任何判定。"
+                    okText="删除"
+                    cancelText="取消"
+                    onConfirm={() => remove.mutate(record)}
+                  >
+                    <Button size="small" type="link" danger data-test={`delete-${record.metadata.name}`}>
+                      删除
                     </Button>
                   </Popconfirm>
                 ) : null}
@@ -228,7 +281,24 @@ export function PermissionsView({ api, scope }: { api: AgentApi; scope: AgentSco
         footer={null}
         data-test="resolved-modal"
       >
-        {preview ? <ResolvedPreview resolved={preview.resolved} /> : null}
+        {preview?.failure ? (
+          <Alert
+            type="error"
+            showIcon
+            data-test="resolved-error"
+            title="这条授权的范围无法预览"
+            description={
+              <>
+                <Typography.Paragraph className="!mb-1">{preview.failure}</Typography.Paragraph>
+                <Typography.Text type="secondary" className="text-xs">
+                  一条写于已删除并重建的会话的授权，无法再按当时的会话身份计算范围，也无法被任何会话使用；撤销后删除即可。
+                </Typography.Text>
+              </>
+            }
+          />
+        ) : preview?.resolved ? (
+          <ResolvedPreview resolved={preview.resolved} />
+        ) : null}
       </Modal>
     </div>
   )

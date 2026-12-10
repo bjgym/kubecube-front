@@ -101,6 +101,31 @@ describe('agent API contract', () => {
     expect(preview.sample?.[0]).toBe('shop-staging/Deployment/shop-web')
   })
 
+  it('carries the covering authorization in an authorization preview', async () => {
+    // The backend has always answered `absorbedBy`; the console used to drop it,
+    // which hid from a reviewer that a wider grant already covers this scope.
+    const preview = await agentApi.resolveAgentPermission('online-shop', 'perm-shop-label')
+    expect(preview.absorbedBy).toBe('perm-shop-wide')
+  })
+
+  it('revokes and deletes an authorization whose phase was never written', async () => {
+    // A Request-sourced authorization carries no status.phase until a lifecycle
+    // pass stamps one. The console used to print a Pending it invented and to
+    // hide every action behind `phase === 'Active'`, so a row like this had no
+    // way out; the API accepted both calls all along.
+    const listed = await agentApi.listAgentPermissions()
+    const row = listed.items.find((permission) => permission.metadata.name === 'perm-shop-request')
+    expect(row).toBeTruthy()
+    expect(row?.status?.phase).toBeUndefined()
+
+    const revoked = await agentApi.revokeAgentPermission('online-shop', 'perm-shop-request')
+    expect(revoked.status?.phase).toBe('Revoked')
+
+    await agentApi.deleteAgentPermission('online-shop', 'perm-shop-request')
+    const after = await agentApi.listAgentPermissions()
+    expect(after.items.map((permission) => permission.metadata.name)).not.toContain('perm-shop-request')
+  })
+
   it('keeps change-request evidence bound to its change set and answers a receipt', async () => {
     const detail = await agentApi.getChangeRequest('online-shop', 'cr-7a12c4e9d0b3')
     expect(detail.spec.changeSet.digest).toBe(detail.spec.evidence?.digest)

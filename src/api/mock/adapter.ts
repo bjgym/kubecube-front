@@ -890,6 +890,9 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       permission.status = { ...permission.status, phase: 'Revoked' }
       return response(config, clone(permission))
     }
+    // A record no lifecycle pass has stamped is still revocable: the platform's
+    // own handler refuses only a record that is already Revoked, and the console
+    // states its buttons the same way.
     if (method === 'GET') return response(config, clone(permission))
     if (method === 'DELETE') {
       const idx = agentPermissions.indexOf(permission)

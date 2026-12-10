@@ -813,6 +813,25 @@ export const agentPermissions: AgentPermission[] = [
     },
     status: { phase: 'Active', absorbedBy: 'perm-shop-wide', resolved: { objects: 4, namespaces: 1, truncated: false } },
   },
+  {
+    // An authorization produced by an approved request, before a lifecycle pass
+    // has written its phase. It carries no `status.phase` on purpose: that is what
+    // the platform produces today, and the table has to render it as "not
+    // recorded" rather than inventing a Pending the resource never holds.
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'AgentPermission',
+    metadata: { name: 'perm-shop-request', namespace: agentNamespace, uid: 'perm-shop-request-uid', creationTimestamp: created(30) },
+    spec: {
+      cluster: agentCluster,
+      groupRef: agentGroupRef,
+      namespaces: [agentNamespace],
+      target: { kinds: ['apps/v1/Deployment'] },
+      tools: ['get_resource', 'get_logs'],
+      effect: 'Allow',
+      ttl: '1h',
+      source: 'Request',
+    },
+  },
 ]
 
 /** What `GET .../resolved` answers, keyed by authorization name. */
@@ -823,7 +842,13 @@ export const agentPermissionResolved: Record<string, AgentPermissionResolved> = 
     truncated: false,
     sample: ['online-shop/shop-web', 'online-shop/shop-config', 'shop-staging/shop-web'],
   },
-  'perm-shop-label': { objects: 4, namespaces: 1, truncated: false, sample: ['online-shop/shop-web'] },
+  'perm-shop-label': { objects: 4, namespaces: 1, truncated: false, sample: ['online-shop/shop-web'], absorbedBy: 'perm-shop-wide' },
+  'perm-shop-request': {
+    objects: 2,
+    namespaces: 1,
+    truncated: false,
+    sample: ['online-shop/Deployment/shop-web', 'online-shop/Deployment/shop-config'],
+  },
 }
 
 export const agentPermissionRequestResolved: Record<string, AgentPermissionResolved> = {

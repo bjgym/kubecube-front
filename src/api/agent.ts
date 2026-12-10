@@ -240,8 +240,14 @@ export const agentApi = {
     }),
   /** The preview answers the count a reviewer reads; it is never the decision. */
   async resolveAgentPermission(namespace: string, name: string): Promise<AgentPermissionResolved> {
+    // A read, like the request-centre's: the view that asked owns the wording of
+    // the refusal. Without this the interceptor toasts and the caller toasts the
+    // same failure twice, and a refusal this specific ("this authorization was
+    // written for a session that has since been recreated") is not a one-line
+    // message a toast can carry.
     const payload = await request<unknown>({
       url: `${base}/agentpermissions/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/resolved`,
+      silent: true,
     })
     const data = recordOf(payload)
     return {
@@ -249,6 +255,7 @@ export const agentApi = {
       namespaces: Math.max(0, Number(data.namespaces) || 0),
       truncated: Boolean(data.truncated),
       sample: previewSample(data.sample),
+      absorbedBy: String(data.absorbedBy || '') || undefined,
     }
   },
 

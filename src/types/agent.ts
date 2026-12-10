@@ -82,6 +82,14 @@ export interface AgentPermissionResolved {
   namespaces: number
   truncated: boolean
   sample?: string[]
+  /**
+   * The wider authorization that already covers this scope, when one does.
+   *
+   * The backend has always answered it; the console dropped it, which left the
+   * reviewer deciding about a scope without seeing that a wider grant already
+   * covers it.
+   */
+  absorbedBy?: string
 }
 
 export interface AgentApprovalRecord {
