@@ -37,9 +37,26 @@ export type NamespaceHealth = 'present' | 'missing' | 'unknown'
  * controller a few seconds later. Reporting that as a problem would put a warning
  * on every freshly created tenant.
  */
-export function namespaceHealthOf(resource: unknown): NamespaceHealth {
+export function namespaceHealthOf(resource: unknown, namespaces?: ReadonlySet<string>): NamespaceHealth {
   const deleted = annotationsOf(resource)[NAMESPACE_DELETED_ANNOTATION]
   if (typeof deleted === 'string' && deleted !== '') return 'missing'
+
+  // The marker is the platform's own record, and it is the fast path — but it is
+  // written by the tenant/project controller, and a console that trusted it alone
+  // would go silent exactly when that controller had not run yet, was down, or
+  // was itself unable to write. `namespaces` is the cluster's actual namespace
+  // list; when the caller has it, the object's own `spec.namespace` is checked
+  // against it, so a namespace that is gone is reported from the cluster's state
+  // rather than from a marker somebody else was supposed to leave.
+  //
+  // The check needs the build record: an object whose namespace has never been
+  // built — a tenant created seconds ago — is absent from the list too, and
+  // calling that a loss would put a warning on every fresh tenant.
+  if (namespaces && hasBuiltNamespace(resource)) {
+    const namespace = declaredNamespaceOf(resource)
+    if (namespace && !namespaces.has(namespace)) return 'missing'
+  }
+
   return 'present'
 }
 
@@ -71,14 +88,49 @@ export function hasBuiltNamespace(resource: unknown): boolean {
 
 /**
  * rebuildPatch is the request body that answers "rebuild it": clearing the
- * deleted marker is what lets the controller build the namespace again.
+ * records is what lets the controller build the namespace again.
+ *
+ * Both are cleared, not just the deleted one. The controller treats either marker
+ * as "existed once, therefore wait" — that is what stops a loss it has not
+ * recorded yet from being rebuilt. Clearing only the deleted marker leaves the
+ * build record behind, the controller reads the same wait again, and it writes
+ * the deleted marker straight back: the console would say "已请求重建" and
+ * nothing would happen. This was observed on a live cluster before the two were
+ * cleared together.
  *
  * A JSON merge patch with an explicit `null` removes a key. An empty object or a
  * missing key would not: merge patch treats absence as "leave it alone", so the
  * marker would survive and the controller would keep waiting.
  */
 export function rebuildPatch(): { metadata: { annotations: Record<string, null> } } {
-  return { metadata: { annotations: { [NAMESPACE_DELETED_ANNOTATION]: null } } }
+  return {
+    metadata: {
+      annotations: {
+        [NAMESPACE_DELETED_ANNOTATION]: null,
+        [NAMESPACE_CREATED_ANNOTATION]: null,
+      },
+    },
+  }
+}
+
+/**
+ * declaredNamespaceOf reads the namespace the object says its tree is rooted at.
+ *
+ * `spec.namespace` is what the controller writes and what an operator reads in
+ * the console's own 命名空间 column; the prefix fallback covers an object created
+ * before that field was filled in, and matches what the column would show.
+ */
+export function declaredNamespaceOf(resource: unknown): string {
+  const declared = record(resource).spec?.namespace
+  if (typeof declared === 'string' && declared !== '') return declared
+  const name = record(record(resource).metadata).name
+  return typeof name === 'string' && name !== '' ? `${NAMESPACE_PREFIX_BY_KIND[String(record(resource).kind)] || ''}${name}` : ''
+}
+
+/** The prefix each kind's own namespace carries, for an object with no spec.namespace. */
+const NAMESPACE_PREFIX_BY_KIND: Record<string, string> = {
+  Tenant: 'kubecube-tenant-',
+  Project: 'kubecube-project-',
 }
 
 /** annotationsOf reads `metadata.annotations`, which is where they live. */

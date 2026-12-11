@@ -4,7 +4,7 @@ import { Alert, Button, Form, Input, Modal, Select, Space, Table, Tabs, Typograp
 import type { TableColumnsType } from 'antd'
 import { Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import { clusterApi } from '@/api/cluster'
+import { clusterApi, namespaceApi } from '@/api/cluster'
 import { scopeApi } from '@/api/scope'
 import { PageHeader } from '@/shell/components/PageHeader'
 import type { ClusterInfo, KubeResource } from '@/types/api'
@@ -53,6 +53,16 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
 
   const clustersQuery = useQuery({ queryKey: ['scope-control-clusters'], queryFn: () => clusterApi.list({ prune: true }) })
   const control = controlCluster(clustersQuery.data?.items || []) || ctx.scope.controlCluster
+  // The cluster's actual namespaces, for the one question the CR's annotations
+  // cannot answer on their own: whether the namespace an object says it owns is
+  // still there. It is one list per page, and it is what keeps the console from
+  // going silent when the controller has not written its marker yet.
+  const namespacesQuery = useQuery({
+    queryKey: ['governance-namespaces', control],
+    queryFn: () => namespaceApi.list(control),
+    enabled: Boolean(control),
+  })
+
   const tenantsQuery = useQuery({
     queryKey: ['governance-tenants', control],
     queryFn: () => scopeApi.list(control, 'tenants', { pageNum: 1, pageSize: 1000 }),
@@ -130,9 +140,13 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
       scopeApi.patch(control, tab === 'project' ? 'projects' : 'tenants', name(resource), rebuildPatch()),
     onSuccess: async (_data, resource) => {
       void message.success(`已请求重建 ${name(resource)} 的命名空间`)
+      // The namespace list is what decides the row stops waiting, so it is refetched
+      // too: the controller builds it a few seconds later, and invalidating it here
+      // is what lets the next poll show the row back in the ordinary table.
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['governance-tenants'] }),
         queryClient.invalidateQueries({ queryKey: ['governance-projects'] }),
+        queryClient.invalidateQueries({ queryKey: ['governance-namespaces'] }),
       ])
     },
   })
@@ -207,7 +221,14 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
   // not shown in the table above as ordinary rows: what a person has to do about
   // them is a decision, not an edit, so they get their own section and their own
   // two answers.
-  const waitingResources = currentTabResources.filter((resource) => namespaceHealthOf(resource) === 'missing')
+  //
+  // The list is passed in so the answer also comes from the cluster's state, not
+  // only from the marker a controller was supposed to leave: a namespace that is
+  // absent from that list and has a build record is gone, whoever noticed it.
+  const namespaces = new Set((namespacesQuery.data?.items || []).map((namespace) => String(namespace.metadata?.name || '')))
+  const waitingResources = currentTabResources.filter(
+    (resource) => namespaceHealthOf(resource, namespacesQuery.data ? namespaces : undefined) === 'missing',
+  )
 
   const waitingColumns: TableColumnsType<KubeResource> = [
     {
