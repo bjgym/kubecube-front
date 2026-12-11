@@ -61,6 +61,20 @@ export interface ClusterInfo {
   harborAddr?: string
   ingressDomainSuffix?: string
   isWritable?: boolean
+  /**
+   * What this cluster's own discovery answered, carried on the heartbeat and
+   * persisted by the pivot: the server version and the API surface it serves.
+   * A snapshot, not a promise — `collectedAt` says when, `source` says from
+   * where (`discovery` or `cached`), and a profile whose heartbeats stopped
+   * is exactly as stale as the state the heartbeats cover.
+   */
+  capabilityProfile?: {
+    serverVersion?: { major?: string; minor?: string; gitVersion?: string }
+    collectedAt?: string
+    source?: string
+  }
+  /** Facts about the profile a reader needs to trust it correctly. */
+  capabilityNotes?: string[]
   [key: string]: unknown
 }
 

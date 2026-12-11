@@ -5,6 +5,7 @@ import type { TableColumnsType } from 'antd'
 import { ExternalLink, FileCode2, Pencil, RefreshCw, ScrollText, TerminalSquare } from 'lucide-react'
 import { useState } from 'react'
 import { resourceApi, type ExternalAccessPort } from '@/api/resource'
+import { useResourceDefinition } from '@/api/resource-catalog'
 import { getResourceConfig, type ResourceConfig } from '@/config/resources'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { StatusBadge } from '@/shell/components/StatusBadge'
@@ -182,6 +183,9 @@ export function ResourceDetailPage({
   activeTab: ResourceConfig['tabs'][number]
 }) {
   const scope = useScopeState()
+  // Reads and writes here speak the version the scope's own cluster serves.
+  const clusterInfo = scope.clusters.find((c) => c.clusterName === scope.cluster)
+  const effectiveConfig = useResourceDefinition(config, clusterInfo)
   const queryClient = useQueryClient()
   const [yamlOpen, setYamlOpen] = useState(false)
   const [yamlContent, setYamlContent] = useState('')
@@ -196,7 +200,7 @@ export function ResourceDetailPage({
   const ready = scopeReady(scope, config)
   const detailQuery = useQuery({
     queryKey: ['resource-detail', config.key, scope.cluster, scope.namespace, name],
-    queryFn: () => resourceApi.get(config, context),
+    queryFn: () => resourceApi.get(effectiveConfig, context),
     enabled: ready,
   })
   const resource = detailQuery.data
@@ -303,7 +307,7 @@ export function ResourceDetailPage({
   })
 
   const saveYamlMutation = useMutation({
-    mutationFn: (content: string) => resourceApi.replace(config, context, fromYAML<KubeResource>(content)),
+    mutationFn: (content: string) => resourceApi.replace(effectiveConfig, context, fromYAML<KubeResource>(content)),
     onSuccess: async () => {
       void message.success('YAML 已保存并应用')
       setYamlOpen(false)
@@ -312,7 +316,7 @@ export function ResourceDetailPage({
   })
 
   const deleteMutation = useMutation({
-    mutationFn: () => resourceApi.delete(config, context),
+    mutationFn: () => resourceApi.delete(effectiveConfig, context),
     onSuccess: async () => {
       void message.success('资源已删除')
       await ctx.router.navigate(scopedPath(ctx, `/control/${config.key}/list`))

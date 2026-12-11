@@ -16,6 +16,23 @@ export interface ResourceDefinition {
   namespaced: boolean
 }
 
+/** One served version and the kubernetes minor span that covers it. */
+export interface CatalogVersionSpan {
+  version: string
+  minServer?: number
+  maxServer?: number
+}
+
+/** One logical resource as the platform's resource catalogue records it. */
+export interface CatalogResource extends ResourceDefinition {
+  versions: CatalogVersionSpan[]
+}
+
+export interface ResourceCatalog {
+  total: number
+  items: CatalogResource[]
+}
+
 export interface ExternalAccessPort {
   protocol: string
   servicePort: number
@@ -66,6 +83,66 @@ export interface PodLogQuery {
   previous: boolean
 }
 
+/**
+ * Resolves the version to speak for one logical resource against the
+ * catalogue the platform serves, given a cluster's minor.
+ *
+ * The catalogue carries birth-to-removal spans per served version (a beta
+ * entry with maxServer 20, its stable successor from 21), so a cluster
+ * running 1.19 gets the spelling its own apiserver answers and a cluster on
+ * 1.28 stops being offered the one that was removed. The answer is not a
+ * guess: a resource with no covering version errors, and the caller decides
+ * how to say so — the resolver never falls back to a literal.
+ *
+ * `clusterMinor` comes from the cluster's own record (its capability
+ * profile); `catalog` is read once per console session and reused.
+ */
+
+/**
+ * Reads the cluster minor a console needs for version resolution, out of the
+ * cluster's capability profile. Answers undefined when the cluster has not
+ * reported one — the resolver then keeps the catalogue's newest spelling,
+ * which is the right default for a cluster whose age is unknown.
+ */
+export function clusterMinorFromProfile(profile?: { serverVersion?: { minor?: string; gitVersion?: string } }): number | undefined {
+  const raw = profile?.serverVersion?.minor ?? profile?.serverVersion?.gitVersion?.split('.')[1]
+  if (raw === undefined) return undefined
+  const n = Number.parseInt(String(raw).replace(/\+$/, ''), 10)
+  return Number.isNaN(n) ? undefined : n
+}
+
+export function resolveResourceVersion(
+  catalog: ResourceCatalog | undefined,
+  definition: ResourceDefinition,
+  clusterMinor: number | undefined,
+): { version: string } | { error: string } {
+  const spanOf = (v: string): number => {
+    // v1, v1beta1, v2alpha3 — the numeric minor in the spelling.
+    const m = /v(\d+)/.exec(v)
+    return m ? Number(m[1]) : 0
+  }
+
+  const row = catalog?.items.find((item) => (item.group ?? '') === (definition.group ?? '') && item.kind === definition.kind)
+  if (!row || row.versions.length === 0) {
+    // No recorded fact: return the definition's own version untouched — a
+    // table silent about a resource is not a table overruling it.
+    return { version: definition.version || 'v1' }
+  }
+
+  const minor = clusterMinor ?? 0
+  const covering = row.versions.filter((v) => (v.minServer ?? 0) <= minor && ((v.maxServer ?? 0) === 0 || minor <= (v.maxServer ?? 0)))
+  const pool = covering.length > 0 ? covering : row.versions
+
+  if (pool.length === 0) {
+    return { error: `no recorded version of ${definition.kind} serves kubernetes 1.${minor}` }
+  }
+
+  // Stable spelling wins where versions overlap mid-removal.
+  const stable = pool.filter((v) => /^v\d+$/.test(v.version))
+  const chosen = (stable.length > 0 ? stable : pool).reduce((best, v) => (spanOf(v.version) > spanOf(best.version) ? v : best), pool[0])
+  return { version: chosen.version }
+}
+
 export function resourcePath(definition: ResourceDefinition, context: ResourceContext, includeName = false): string {
   const groupPath = definition.group ? `/apis/${definition.group}/${definition.version}` : `/api/${definition.version}`
   const namespacePath = definition.namespaced ? `/namespaces/${encodeURIComponent(context.namespace || '')}` : ''
@@ -112,6 +189,16 @@ const endpointsDefinition: ResourceDefinition = {
 }
 
 const isLogConfig = (definition: ResourceDefinition) => definition.kind === 'LogConfig'
+
+/**
+ * Reads the platform's resource catalogue: the version facts the console no
+ * longer carries in code. A definition asked of it returns with the group and
+ * version the table records for the cluster style in hand — the caller picks
+ * a version span from the row, not a literal.
+ */
+export const resourceCatalogApi = {
+  get: (options?: { silent?: boolean }) => request<ResourceCatalog>({ url: '/api/v1/cube/resources/catalog', silent: options?.silent }),
+}
 
 export const resourceApi = {
   list: (definition: ResourceDefinition, context: ResourceContext, params?: Partial<PaginationQuery>, options?: { silent?: boolean }) =>

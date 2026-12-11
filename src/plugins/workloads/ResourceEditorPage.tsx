@@ -4,6 +4,7 @@ import { Alert, Button, Divider, Input, InputNumber, Segmented, Select, Space, S
 import { FileCode2, Minus, Plus, Save } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { resourceApi } from '@/api/resource'
+import { useResourceDefinition } from '@/api/resource-catalog'
 import { defaultResourceYaml, getResourceConfig, type ResourceConfig } from '@/config/resources'
 import { buildBaseResource, newResourceFormBase, resourceFormBase } from '@/domain/resource-editor/shared'
 import type { ResourceFormBase } from '@/domain/resource-editor/types'
@@ -864,6 +865,10 @@ function ResourceEditorBody({
   updateImage?: boolean
 }) {
   const scope = useScopeState()
+  // The write targets the version the scope's own cluster serves — same
+  // doorway the list page reads through.
+  const clusterInfo = scope.clusters.find((c) => c.clusterName === scope.cluster)
+  const effectiveConfig = useResourceDefinition(config, clusterInfo)
   const queryClient = useQueryClient()
   const [mode, setMode] = useState<'guided' | 'yaml'>(GUIDED_KEYS.has(config.key) ? 'guided' : 'yaml')
   const [yamlContent, setYamlContent] = useState(() => toYAML(existing || defaultResourceYaml(config, scope.namespace)))
@@ -905,7 +910,9 @@ function ResourceEditorBody({
           : guidedResource || buildGuidedResource(config, guideState(config, existing, scope.namespace), existing)
       if (!resource.metadata?.name) throw new Error('资源必须包含 metadata.name')
       const target = resourceContext(scope, editing ? name || resource.metadata.name : resource.metadata.name)
-      const result = editing ? await resourceApi.replace(config, target, resource) : await resourceApi.create(config, target, resource)
+      const result = editing
+        ? await resourceApi.replace(effectiveConfig, target, resource)
+        : await resourceApi.create(effectiveConfig, target, resource)
       return { result, targetName: resource.metadata.name }
     },
     onSuccess: async ({ targetName }) => {
@@ -1060,11 +1067,13 @@ export function ResourceEditorPage({
   updateImage?: boolean
 }) {
   const scope = useScopeState()
+  const clusterInfo = scope.clusters.find((c) => c.clusterName === scope.cluster)
+  const effectiveConfig = useResourceDefinition(config, clusterInfo)
   const ready = scopeReady(scope, config)
   const editing = Boolean(name)
   const detailQuery = useQuery({
     queryKey: ['resource-editor', config.key, scope.cluster, scope.namespace, name],
-    queryFn: () => resourceApi.get(config, resourceContext(scope, name)),
+    queryFn: () => resourceApi.get(effectiveConfig, resourceContext(scope, name)),
     enabled: ready && editing,
   })
   if (editing && detailQuery.isLoading) {

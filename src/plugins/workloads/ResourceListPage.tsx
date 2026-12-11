@@ -5,6 +5,7 @@ import type { MenuProps, TableColumnsType } from 'antd'
 import { Box, FileCode2, MoreHorizontal, Plus, RefreshCw, Search, TerminalSquare } from 'lucide-react'
 import { useState } from 'react'
 import { resourceApi } from '@/api/resource'
+import { useResourceDefinition } from '@/api/resource-catalog'
 import { getResourceConfig, valueForColumn, type ResourceConfig } from '@/config/resources'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { StatusBadge } from '@/shell/components/StatusBadge'
@@ -20,6 +21,12 @@ const PAGE_SIZES = [10, 20, 50, 100]
 
 export function ResourceListPage({ ctx, config }: { ctx: Context; config: ResourceConfig }) {
   const scope = useScopeState()
+  // The definition speaks the version the scope's own cluster serves, read
+  // from the platform's resource catalogue rather than a literal baked at
+  // build time — a beta-spelled resource lands right on an old cluster and
+  // a removed one never gets asked of a new one.
+  const clusterInfo = scope.clusters.find((c) => c.clusterName === scope.cluster)
+  const effectiveConfig = useResourceDefinition(config, clusterInfo)
   const queryClient = useQueryClient()
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
@@ -40,7 +47,7 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
     queryKey,
     queryFn: () =>
       resourceApi.list(
-        config,
+        effectiveConfig,
         resourceContext(scope),
         {
           ...pagination,
@@ -106,7 +113,7 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
 
   const openYaml = async (resource: KubeResource) => {
     try {
-      const loaded = await resourceApi.get(config, resourceContext(scope, resource.metadata.name))
+      const loaded = await resourceApi.get(effectiveConfig, resourceContext(scope, resource.metadata.name))
       setYamlTarget(loaded)
       setYamlContent(toYAML(loaded))
       setYamlOpen(true)
@@ -124,7 +131,7 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
     if (!yamlTarget) return
     setYamlSaving(true)
     try {
-      await resourceApi.replace(config, resourceContext(scope, yamlTarget.metadata.name), fromYAML(yamlContent))
+      await resourceApi.replace(effectiveConfig, resourceContext(scope, yamlTarget.metadata.name), fromYAML(yamlContent))
       void message.success('YAML 已保存并应用')
       setYamlOpen(false)
       await queryClient.invalidateQueries({ queryKey: ['resource-list', config.key] })
