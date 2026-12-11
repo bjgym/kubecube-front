@@ -305,11 +305,13 @@ describe('baseline views', () => {
     fireEvent.click(screen.getByRole('button', { name: '一键创建' }))
     await screen.findByText('一键创建应用环境')
     expect(screen.getByLabelText(/portal-web/)).toBeTruthy()
-    expect(screen.getByText('NodePort 起始端口')).toBeTruthy()
-    fireEvent.click(screen.getByText('Ingress 域名'))
     expect(await screen.findByLabelText('访问域名')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('环境名称'), { target: { value: 'demo-preview' } })
+    await waitFor(() => expect(screen.getByDisplayValue('demo-preview.member-1')).toBeTruthy())
     fireEvent.click(screen.getByText('NodePort'))
     expect(await screen.findByLabelText('NodePort 起始端口')).toBeTruthy()
+    fireEvent.click(screen.getByText('Ingress 域名'))
+    expect(await screen.findByLabelText('访问域名')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /取.*消/ }))
 
     fireEvent.click(screen.getByText('mall-preview'))
@@ -319,6 +321,36 @@ describe('baseline views', () => {
     expect(await screen.findByText(/Enumerating objects done/)).toBeTruthy()
     expect((await screen.findAllByText('http://192.0.2.22:31001')).length).toBeGreaterThan(0)
     expect(screen.queryByText('http://192.0.2.21:31001')).toBeNull()
+  })
+
+  it('submits the edited mesh.com ingress host prefix', async () => {
+    const api = {
+      listApplications: vi.fn().mockResolvedValue({ items: [application], total: 1 }),
+      listAppEnvironments: vi.fn().mockResolvedValue({ items: [environment], total: 1 }),
+      createAppEnvironment: vi.fn().mockResolvedValue({ environment, run }),
+      getAppEnvironment: vi.fn().mockResolvedValue(environment),
+      listPipelineRuns: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+    }
+    render(withQueryClient(<AppEnvironmentsView context={contextWith(api)} />))
+
+    await screen.findByText('mall-preview')
+    fireEvent.click(await screen.findByRole('button', { name: '一键创建' }))
+    await screen.findByRole('dialog')
+    fireEvent.change(await screen.findByLabelText('环境名称'), { target: { value: 'demo-preview' } })
+    await waitFor(() => expect(screen.getByDisplayValue('demo-preview.member-1')).toBeTruthy())
+    fireEvent.change(screen.getByLabelText('访问域名'), { target: { value: 'demo.custom-cluster' } })
+    const form = screen.getByRole('dialog').querySelector('form')
+    expect(form).toBeTruthy()
+    fireEvent.submit(form!)
+
+    await waitFor(() =>
+      expect(api.createAppEnvironment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          gateway_type: 'ingress',
+          ingress_host: 'demo.custom-cluster.mesh.com',
+        }),
+      ),
+    )
   })
 
   it('creates Git and registry credentials and enables the built-in registry', async () => {

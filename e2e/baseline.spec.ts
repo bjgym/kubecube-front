@@ -250,8 +250,8 @@ test('baseline pages render and create an app environment from the service branc
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('环境名称').fill('mall-feature-preview')
   await dialog.getByLabel(/portal-web/).fill('feat/coupon')
-  await dialog.getByText('Ingress 域名').click()
-  await dialog.getByLabel('访问域名').fill('mall-feature-preview.preview.example.test')
+  await expect(dialog.getByLabel('访问域名')).toHaveValue('mall-feature-preview.production-shanghai')
+  await dialog.getByLabel('访问域名').fill('mall-feature.mall-prod')
   await dialog.getByRole('button', { name: '创建并启动流水线', exact: true }).click()
 
   await expect(page.getByTestId('baseline-environment-detail')).toBeVisible()
@@ -267,7 +267,7 @@ test('baseline pages render and create an app environment from the service branc
     isolation_mode: 'dedicated_ns',
     enable_runtime: false,
     gateway_type: 'ingress',
-    ingress_host: 'mall-feature-preview.preview.example.test',
+    ingress_host: 'mall-feature.mall-prod.mesh.com',
     branch_overrides: { 'portal-web': 'feat/coupon' },
   })
 })

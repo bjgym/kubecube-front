@@ -19,7 +19,7 @@ import {
   message,
 } from 'antd'
 import { CircleStop, Eye, FileText, Play, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
 import { endpointPrimaryUrl, pipelineRunStatusColor } from '../domain/baseline'
 import { errorMessage } from '../domain/helpers'
@@ -43,7 +43,7 @@ interface CreateAppEnvironmentForm {
   ttl_minutes: number
   enable_runtime: boolean
   gateway_type: 'nodeport' | 'ingress'
-  ingress_host?: string
+  ingress_host_prefix?: string
   node_port?: number
   branch_overrides?: Record<string, string>
 }
@@ -52,7 +52,33 @@ interface RebuildForm {
   branch?: string
 }
 
-const ingressHostPattern = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$/
+const MESH_INGRESS_SUFFIX = 'mesh.com'
+const dnsLabelPattern = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/
+
+function normalizeDnsLabel(value?: string, fallback = 'env'): string {
+  const label = (value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 63)
+    .replace(/-$/g, '')
+  return label || fallback
+}
+
+function defaultIngressHostPrefix(environmentName: string | undefined, cluster: string): string {
+  return `${normalizeDnsLabel(environmentName)}.${normalizeDnsLabel(cluster, 'cluster')}`
+}
+
+function ingressHostPrefixError(value?: string): string | null {
+  const prefix = value?.trim().toLowerCase() || ''
+  const labels = prefix.split('.')
+  if (labels.length !== 2 || labels.some((label) => !dnsLabelPattern.test(label))) {
+    return '访问域名只能填写 <environment-id>.<cluster-name>，mesh.com 后缀不可修改'
+  }
+  return null
+}
 
 function appName(apps: ApplicationBlueprint[] | undefined, appId?: number): string {
   const app = apps?.find((item) => item.id === appId)
@@ -74,6 +100,9 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
   const [dialogError, setDialogError] = useState('')
   const [createForm] = Form.useForm<CreateAppEnvironmentForm>()
   const selectedAppId = Form.useWatch('app_id', createForm)
+  const environmentName = Form.useWatch('name', createForm)
+  const gatewayType = Form.useWatch('gateway_type', createForm)
+  const ingressPrefixEdited = useRef(false)
 
   const applications = useQuery({
     queryKey: ['agentenv', 'baseline', 'applications', context.scope.tenant, context.scope.project],
@@ -108,12 +137,16 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
       isolation_mode: selectedApp.isolation_default === 'space_shared' ? 'space_shared' : 'dedicated_ns',
       ttl_minutes: selectedApp.default_ttl_minutes,
       enable_runtime: Boolean(selectedApp.companion_runtime?.default_enabled),
-      gateway_type: createForm.getFieldValue('gateway_type') || 'nodeport',
+      gateway_type: createForm.getFieldValue('gateway_type') || 'ingress',
       node_port: createForm.getFieldValue('node_port') || 31000,
-      ingress_host: createForm.getFieldValue('ingress_host') || '',
       branch_overrides: {},
     })
   }, [createForm, createOpen, selectedApp])
+
+  useEffect(() => {
+    if (!createOpen || gatewayType !== 'ingress' || ingressPrefixEdited.current) return
+    createForm.setFieldValue('ingress_host_prefix', defaultIngressHostPrefix(environmentName || selectedApp?.name, context.scope.cluster))
+  }, [context.scope.cluster, createForm, createOpen, environmentName, gatewayType, selectedApp?.name])
 
   const create = useMutation({
     mutationFn: (values: CreateAppEnvironmentForm) => {
@@ -133,7 +166,12 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
         ttl_minutes: values.ttl_minutes,
         enable_runtime: values.enable_runtime,
         gateway_type: values.gateway_type,
-        ingress_host: values.gateway_type === 'ingress' ? values.ingress_host?.trim().toLowerCase() : undefined,
+        ingress_host:
+          values.gateway_type === 'ingress'
+            ? `${String(values.ingress_host_prefix || '')
+                .trim()
+                .toLowerCase()}.${MESH_INGRESS_SUFFIX}`
+            : undefined,
         node_port: values.gateway_type === 'nodeport' ? values.node_port : undefined,
         branch_overrides: branchOverrides,
       }
@@ -172,6 +210,7 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
 
   const openCreate = () => {
     setDialogError('')
+    ingressPrefixEdited.current = false
     createForm.setFieldsValue({
       app_id: applications.data?.items[0]?.id,
       name: '',
@@ -179,8 +218,8 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
       isolation_mode: 'dedicated_ns',
       ttl_minutes: 240,
       enable_runtime: false,
-      gateway_type: 'nodeport',
-      ingress_host: '',
+      gateway_type: 'ingress',
+      ingress_host_prefix: '',
       node_port: 31000,
       branch_overrides: {},
     })
@@ -411,21 +450,26 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
                 {({ getFieldValue }) =>
                   getFieldValue('gateway_type') === 'ingress' ? (
                     <Form.Item
-                      name="ingress_host"
+                      name="ingress_host_prefix"
                       label="访问域名"
                       rules={[
                         { required: true, message: '请输入访问域名' },
                         {
                           validator: async (_rule, value?: string) => {
-                            const host = value?.trim().toLowerCase() || ''
-                            if (host && (host.length > 253 || !ingressHostPattern.test(host))) {
-                              throw new Error('请输入完整的小写 DNS 域名')
-                            }
+                            const error = ingressHostPrefixError(value)
+                            if (error) throw new Error(error)
                           },
                         },
                       ]}
                     >
-                      <Input className="agentenv-mono" placeholder="demo.preview.example.com" />
+                      <Input
+                        className="agentenv-mono"
+                        suffix={<span className="agentenv-mono">.{MESH_INGRESS_SUFFIX}</span>}
+                        placeholder={`demo.${normalizeDnsLabel(context.scope.cluster, 'cluster')}`}
+                        onChange={() => {
+                          ingressPrefixEdited.current = true
+                        }}
+                      />
                     </Form.Item>
                   ) : (
                     <Form.Item name="node_port" label="NodePort 起始端口" rules={[{ required: true, message: '请输入 NodePort 起始端口' }]}>
