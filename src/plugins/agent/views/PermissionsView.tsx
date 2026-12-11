@@ -12,6 +12,21 @@ const phaseColor: Record<string, string> = { Active: 'green', Pending: 'gold', E
 const sourceLabel: Record<string, string> = { Baseline: '基线', Manual: '人工', Request: '申请' }
 
 /**
+ * The annotation a revocation of a group's baseline is recorded on.
+ *
+ * The baseline's phase is derived - it answers "does any session still need
+ * this group" - so a person's revocation is kept beside it rather than in it.
+ * The console reads the decision, because the phase alone cannot tell a
+ * revocation somebody made from one the controller is about to recompute.
+ */
+const PAUSED_ANNOTATION = 'kubecube.io/agent-baseline-paused'
+
+const isBaseline = (permission: AgentPermission) =>
+  permission.spec.source === 'Baseline' || permission.metadata.labels?.['kubecube.io/agent-baseline'] === 'true'
+
+const isPaused = (permission: AgentPermission) => permission.metadata.annotations?.[PAUSED_ANNOTATION] === 'true'
+
+/**
  * 范围预览：审批人读的数量级与范围定义，不是决定本身。
  *
  * 三段分别回答三个问题，顺序也就是一个人问它们的顺序：
@@ -206,6 +221,15 @@ export function PermissionsView({ api, scope }: { api: AgentApi; scope: AgentSco
     onError: (error) => void message.error(userFacingError(error)),
   })
 
+  const restore = useMutation({
+    mutationFn: (permission: AgentPermission) => api.restoreAgentPermission(permission.metadata.namespace || '', permission.metadata.name),
+    onSuccess: () => {
+      void message.success('已恢复：只要组里还有会话，成员就重新可读')
+      void queryClient.invalidateQueries({ queryKey: ['agent', 'permissions'] })
+    },
+    onError: (error) => void message.error(userFacingError(error)),
+  })
+
   const remove = useMutation({
     mutationFn: (permission: AgentPermission) => api.deleteAgentPermission(permission.metadata.namespace || '', permission.metadata.name),
     onSuccess: () => {
@@ -251,7 +275,11 @@ export function PermissionsView({ api, scope }: { api: AgentApi; scope: AgentSco
             key: 'phase',
             width: 100,
             render: (_, record) =>
-              record.status?.phase ? (
+              isPaused(record) ? (
+                <Tooltip title="有人暂停了这个组对 AI 的读取。组里仍有会话，所以控制器会把阶段算成 Active；这条暂停记录才是那个决定。">
+                  <Tag color="red">已暂停</Tag>
+                </Tooltip>
+              ) : record.status?.phase ? (
                 <Tag color={phaseColor[record.status.phase]}>{record.status.phase}</Tag>
               ) : (
                 // An authorization whose phase was never written is not Pending:
@@ -303,15 +331,41 @@ export function PermissionsView({ api, scope }: { api: AgentApi; scope: AgentSco
                   范围预览
                 </Button>
                 {/*
-                  Revoke is offered to everything that has not already been dealt
-                  with. The old condition listed only Active, and it read a state
-                  this resource never records: a Request-sourced authorization has
-                  no phase at all, so its only reachable action was hidden forever
-                  while the API accepted the call. Stated as a negative — the same
-                  way the sessions table states it — a row nobody has retired keeps
-                  its way out.
+                  The baseline is a derived record, and its two actions are named
+                  for what they do rather than for the field they end up in.
+                  "Revoke" on a baseline was the whole problem: it answered 200
+                  and a green message, and the controller recomputed the phase
+                  back to Active on the next pass because the group still had a
+                  session. Pausing is the decision, restoring takes it back, and
+                  the row says which one is available.
                 */}
-                {record.status?.phase !== 'Revoked' ? (
+                {isBaseline(record) ? (
+                  isPaused(record) ? (
+                    <Popconfirm
+                      title={`恢复 ${record.metadata.name}？`}
+                      description="恢复后，只要组里还有会话，这个组的成员重新对 AI 可读。"
+                      okText="恢复"
+                      cancelText="取消"
+                      onConfirm={() => restore.mutate(record)}
+                    >
+                      <Button size="small" type="link" data-test={`restore-${record.metadata.name}`}>
+                        恢复
+                      </Button>
+                    </Popconfirm>
+                  ) : (
+                    <Popconfirm
+                      title={`暂停这个组的 AI 读取？`}
+                      description="暂停后这个组的所有会话都失去组成员的可读范围，直到有人恢复。这一条是控制器生成的，撤销的是一条决定而不是一个状态。"
+                      okText="暂停"
+                      cancelText="取消"
+                      onConfirm={() => revoke.mutate(record)}
+                    >
+                      <Button size="small" type="link" danger icon={<Trash2 size={13} />} data-test={`revoke-${record.metadata.name}`}>
+                        暂停
+                      </Button>
+                    </Popconfirm>
+                  )
+                ) : record.status?.phase !== 'Revoked' ? (
                   <Popconfirm
                     title={`撤销授权 ${record.metadata.name}？`}
                     description="撤销后依赖它的会话立即失去对应判定。"

@@ -284,6 +284,19 @@ export const agentApi = {
       url: `${base}/agentpermissions/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/revoke`,
       method: 'POST',
     }),
+  /**
+   * Take a pause off a group's baseline.
+   *
+   * Only the baseline can be paused, and only the baseline can be restored: a
+   * scoped authorization is retired by its own phase and by nothing else, so
+   * this route answers 400 for one. The phase is left to the controller, which
+   * derives it from whether any session still needs the group.
+   */
+  restoreAgentPermission: (namespace: string, name: string) =>
+    request<AgentPermission>({
+      url: `${base}/agentpermissions/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/restore`,
+      method: 'POST',
+    }),
   /** The preview answers the count a reviewer reads; it is never the decision. */
   async resolveAgentPermission(namespace: string, name: string): Promise<AgentPermissionResolved> {
     // A read, like the request-centre's: the view that asked owns the wording of

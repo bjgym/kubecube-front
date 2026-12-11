@@ -992,7 +992,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     agentPermissions.push(createdPermission)
     return response(config, clone(createdPermission))
   }
-  const permissionMatch = path.match(/^\/api\/v1\/cube\/agentpermissions\/([^/]+)\/([^/]+)(?:\/(resolved|revoke))?$/)
+  const permissionMatch = path.match(/^\/api\/v1\/cube\/agentpermissions\/([^/]+)\/([^/]+)(?:\/(resolved|revoke|restore))?$/)
   if (permissionMatch) {
     const ns = decode(permissionMatch[1])
     const name = decode(permissionMatch[2])
@@ -1006,7 +1006,26 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     }
     if (sub === 'revoke') {
       if (method !== 'POST') fail(config, 405, '撤销仅支持 POST')
+      // The baseline's phase is derived, so a revocation of it is recorded
+      // beside the phase rather than in it: the platform's controller reads
+      // that mark before it recomputes the field. The mock states the same
+      // shape, because a fixture that only moved the phase would let the
+      // console keep a button that cannot work on a real install.
+      if (permission.spec.source === 'Baseline') {
+        permission.metadata.annotations = {
+          ...(permission.metadata.annotations || {}),
+          'kubecube.io/agent-baseline-paused': 'true',
+        }
+      }
       permission.status = { ...permission.status, phase: 'Revoked' }
+      return response(config, clone(permission))
+    }
+    if (sub === 'restore') {
+      if (method !== 'POST') fail(config, 405, '恢复仅支持 POST')
+      if (permission.spec.source !== 'Baseline') fail(config, 400, '只有资源组的基线授权可以被暂停或恢复')
+      const annotations = { ...(permission.metadata.annotations || {}) }
+      delete annotations['kubecube.io/agent-baseline-paused']
+      permission.metadata.annotations = annotations
       return response(config, clone(permission))
     }
     // A record no lifecycle pass has stamped is still revocable: the platform's

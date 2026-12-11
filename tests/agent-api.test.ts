@@ -145,6 +145,26 @@ describe('agent API contract', () => {
     expect(after.items.map((permission) => permission.metadata.name)).not.toContain('perm-shop-request')
   })
 
+  it('records a pause on the baseline instead of pretending a phase will hold', async () => {
+    // The baseline's phase is derived from whether the group still has a
+    // session, so a revoked phase alone is recomputed back to Active on the
+    // next pass - which is what made the old button answer 200 and change
+    // nothing. The decision travels in the annotation, and the console reads it.
+    const listed = await agentApi.listAgentPermissions()
+    const baseline = listed.items.find((permission) => permission.spec.source === 'Baseline')
+    expect(baseline).toBeTruthy()
+
+    const paused = await agentApi.revokeAgentPermission(baseline?.metadata.namespace || '', baseline?.metadata.name || '')
+    expect(paused.status?.phase).toBe('Revoked')
+    expect(paused.metadata.annotations?.['kubecube.io/agent-baseline-paused']).toBe('true')
+
+    const restored = await agentApi.restoreAgentPermission(baseline?.metadata.namespace || '', baseline?.metadata.name || '')
+    expect(restored.metadata.annotations?.['kubecube.io/agent-baseline-paused']).toBeUndefined()
+    // The phase is left for the controller to recompute from the group, so a
+    // restore does not claim Active by itself.
+    expect(restored.status?.phase).toBe('Revoked')
+  })
+
   it('keeps change-request evidence bound to its change set and answers a receipt', async () => {
     const detail = await agentApi.getChangeRequest('online-shop', 'cr-7a12c4e9d0b3')
     expect(detail.spec.changeSet.digest).toBe(detail.spec.evidence?.digest)
