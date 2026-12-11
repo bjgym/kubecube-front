@@ -788,6 +788,20 @@ export const resourceGroups: ResourceGroup[] = [
   },
 ]
 
+/**
+ * The derived members of one group, keyed by group name: the objects the
+ * owner chain reached, and the owner each was reached through. The member
+ * list endpoint answers "why is this object in here" with this table; a count
+ * never could.
+ */
+export const agentDerivedMembers: Record<string, Array<{ apiVersion: string; kind: string; name: string; derivedFrom: string }>> = {
+  'shop-web': [
+    { apiVersion: 'apps/v1', kind: 'ReplicaSet', name: 'shop-web-7f9d4b86c5', derivedFrom: 'Deployment/shop-web' },
+    { apiVersion: 'v1', kind: 'Pod', name: 'shop-web-7f9d4b86c5-lhzz6', derivedFrom: 'ReplicaSet/shop-web-7f9d4b86c5' },
+    { apiVersion: 'v1', kind: 'Pod', name: 'shop-web-7f9d4b86c5-s2b75', derivedFrom: 'ReplicaSet/shop-web-7f9d4b86c5' },
+  ],
+}
+
 export const agentSessions: AgentSession[] = [
   {
     apiVersion: 'app.kubecube.io/v1',

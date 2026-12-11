@@ -6,6 +6,7 @@ import {
   agentPermissionResolved,
   agentPermissions,
   agentSessions,
+  agentDerivedMembers,
   apiKeys,
   auditItems,
   clusters,
@@ -897,6 +898,30 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     }
     resourceGroups.push(createdGroup)
     return response(config, clone(createdGroup))
+  }
+  // The member list answers "which objects" beside the counts the group's
+  // status carries. A declared row is one a person labelled; a derived row is
+  // one the owner chain reached, and it names that owner.
+  const groupMembersMatch = path.match(/^\/api\/v1\/cube\/resourcegroups\/([^/]+)\/([^/]+)\/members$/)
+  if (groupMembersMatch && method === 'GET') {
+    const group = resourceGroups.find(
+      (entry) => entry.metadata.namespace === decode(groupMembersMatch[1]) && entry.metadata.name === decode(groupMembersMatch[2]),
+    )
+    if (!group) fail(config, 404, '资源组不存在', 'NotFound')
+    const declared = (group.members || []).map((member) => ({ ...member, class: 'declared' as const }))
+    const derived = (agentDerivedMembers[decode(groupMembersMatch[2])] || []).map((member) => ({
+      ...member,
+      class: 'derived' as const,
+    }))
+    return response(config, {
+      group: group.metadata.name,
+      namespace: group.metadata.namespace,
+      groupUID: group.status?.groupUID,
+      declared,
+      derived,
+      conflicts: [],
+      counts: { declared: declared.length, derived: derived.length },
+    })
   }
   const groupMatch = path.match(/^\/api\/v1\/cube\/resourcegroups\/([^/]+)\/([^/]+)\/sessions$/)
   if (groupMatch) {

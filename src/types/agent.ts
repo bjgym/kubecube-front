@@ -120,6 +120,31 @@ export interface AgentMemberRef {
   name: string
 }
 
+/**
+ * One row of a group's member list (GET .../members).
+ *
+ * `derivedFrom` is the answer to "why is this object in here" for a row nobody
+ * declared: it names the owner the membership walk reached it through. A
+ * declared row leaves it empty — who brought that one in is a human act the
+ * list does not have to explain.
+ */
+export interface AgentMemberView extends AgentMemberRef {
+  class: 'declared' | 'derived'
+  namespace?: string
+  derivedFrom?: string
+}
+
+/** The member list a group answers with: the rows and the counts beside them. */
+export interface AgentMemberList {
+  group: string
+  namespace: string
+  groupUID: string
+  declared: AgentMemberView[]
+  derived: AgentMemberView[]
+  conflicts?: unknown[]
+  counts: { declared: number; derived: number }
+}
+
 export interface AgentGroupMemberSummary {
   declared?: number
   derived?: number

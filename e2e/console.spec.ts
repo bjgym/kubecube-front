@@ -233,6 +233,135 @@ test('platform administration, audit, monitoring and log search pages render', a
   await screenshot(page, 'platform-and-observability')
 })
 
+test('space management lands on a cluster and drives the row menu', async ({ page }) => {
+  await login(page, `/platform/nsquota?${scope}`)
+  await expect(page.getByRole('heading', { name: '空间管理', exact: true }).first()).toBeVisible()
+
+  // Entering the page must not land on an empty table: the cluster filter is
+  // resolved and the inventory of that cluster is already showing.
+  await expect(page.locator('.console-toolbar').getByText('生产集群 · 上海', { exact: true })).toBeVisible()
+  const managed = page.locator('tr').filter({ hasText: 'online-shop' }).first()
+  await expect(managed).toBeVisible()
+
+  // A managed space carries the quota the platform gave it, used and hard, and
+  // the cluster name links into the cluster's own page.
+  await expect(managed).toContainText('CPU')
+  await expect(managed).toContainText('8')
+  await expect(managed.getByRole('button', { name: '生产集群 · 上海', exact: true })).toBeVisible()
+
+  // Every row keeps 元信息 outside the menu; everything else lives in the three
+  // dots, on every row, so the set of actions reads the same everywhere.
+  await expect(managed.getByRole('button', { name: '元信息', exact: true })).toBeVisible()
+  await expect(managed.getByRole('button', { name: 'online-shop 更多操作', exact: true })).toBeVisible()
+  // The old inline buttons are gone from the row itself.
+  await expect(managed.getByRole('button', { name: '编辑配额', exact: true })).toHaveCount(0)
+  await expect(managed.getByRole('button', { name: '删除', exact: true })).toHaveCount(0)
+
+  // A managed space's menu offers both directions of the tenancy relationship.
+  await managed.getByRole('button', { name: 'online-shop 更多操作', exact: true }).click()
+  const menu = page.locator('.ant-dropdown:visible')
+  await expect(menu.getByRole('menuitem', { name: '取消纳管', exact: true })).toBeEnabled()
+  await expect(menu.getByRole('menuitem', { name: '编辑', exact: true })).toBeEnabled()
+  // 纳管 is present but refused, and says why.
+  const onboardItem = menu.getByRole('menuitem', { name: '纳管', exact: true })
+  await expect(onboardItem).toHaveAttribute('aria-disabled', 'true')
+  // The refused item explains itself rather than hiding: the reason is the
+  // item's title, so it reaches both a hovering pointer and assistive technology.
+  await expect(onboardItem).toHaveAttribute('title', /已纳管/)
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.ant-dropdown:visible')).toHaveCount(0)
+
+  // An unmanaged namespace is the mirror image: only adoption is offered, and
+  // the destructive actions are present but refused with their reason.
+  const unmanaged = page.locator('tr').filter({ hasText: 'legacy-import' }).first()
+  await expect(unmanaged).toBeVisible()
+  await unmanaged.getByRole('button', { name: 'legacy-import 更多操作', exact: true }).click()
+  const unmanagedMenu = page.locator('.ant-dropdown:visible')
+  await expect(unmanagedMenu.getByRole('menuitem', { name: '纳管', exact: true })).toBeEnabled()
+  for (const action of ['取消纳管', '编辑', '删除']) {
+    const item = unmanagedMenu.getByRole('menuitem', { name: action, exact: true })
+    await expect(item).toHaveAttribute('aria-disabled', 'true')
+  }
+  await expect(unmanagedMenu.getByRole('menuitem', { name: '删除', exact: true })).toHaveAttribute(
+    'title',
+    /未纳管的命名空间不由空间管理删除/,
+  )
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.ant-dropdown:visible')).toHaveCount(0)
+
+  // 编辑 is where the resource configuration lives now, and it can give a space
+  // a quota or take one away.
+  await managed.getByRole('button', { name: 'online-shop 更多操作', exact: true }).click()
+  await page.locator('.ant-dropdown:visible').getByRole('menuitem', { name: '编辑', exact: true }).click()
+  const editDialog = page.getByRole('dialog')
+  await expect(editDialog).toContainText('编辑空间')
+  // It opens on the quota the fixture wrote: 8 cores of CPU request.
+  await expect(editDialog.locator('.ant-input-number-input').first()).toHaveAttribute('aria-valuenow', '8')
+  await editDialog.locator('.ant-input-number-input').first().fill('9')
+  await editDialog.getByRole('button', { name: /保\s*存/ }).click()
+  await expect(page.getByText('空间配额已保存', { exact: true })).toBeVisible()
+  await expect(managed).toContainText('9')
+
+  // Taking the quota away is the other state the dialog offers, and it says what
+  // happens to the data — nothing.
+  await managed.getByRole('button', { name: 'online-shop 更多操作', exact: true }).click()
+  await page.locator('.ant-dropdown:visible').getByRole('menuitem', { name: '编辑', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('正在编辑已存在的 ResourceQuota')
+  await page.getByRole('dialog').getByRole('switch').click()
+  await expect(page.getByRole('dialog')).toContainText('保存后将删除该空间的 ResourceQuota，空间内的资源与数据不受影响。')
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: /保\s*存/ })
+    .click()
+  await expect(page.getByText('已取消空间配额', { exact: true })).toBeVisible()
+  await expect(managed).toContainText('未配置')
+
+  // 取消纳管 asks for the full name, because it takes the project's reach away.
+  await managed.getByRole('button', { name: 'online-shop 更多操作', exact: true }).click()
+  await page.locator('.ant-dropdown:visible').getByRole('menuitem', { name: '取消纳管', exact: true }).click()
+  const offboardDialog = page.getByRole('dialog')
+  await expect(offboardDialog).toContainText('取消纳管')
+  await expect(offboardDialog).toContainText('项目成员将无法再访问其中的资源')
+  const confirmOffboard = offboardDialog.getByRole('button', { name: '确认取消纳管', exact: true })
+  await expect(confirmOffboard).toBeDisabled()
+  await offboardDialog.getByPlaceholder('输入完整空间名称').fill('online-shop')
+  await expect(confirmOffboard).toBeEnabled()
+  await confirmOffboard.click()
+  await expect(page.getByText('空间 online-shop 已取消纳管', { exact: true })).toBeVisible()
+  // The row is unmanaged now, so the table offers it adoption rather than a
+  // second release.
+  const released = page.locator('tr').filter({ hasText: 'online-shop' }).first()
+  await expect(released).toContainText('待纳管')
+
+  // Metadata stays reachable on every row, and its ownership labels are locked.
+  await released.getByRole('button', { name: '元信息', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('修改空间元信息')
+  const labelKeys = page.getByRole('dialog').getByRole('textbox', { name: '键' })
+  await expect(labelKeys.first()).toBeEditable()
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: /^取\s*消$/ })
+    .click()
+
+  // Deleting is still the one irreversible action, and it still demands the name.
+  await page
+    .locator('tr')
+    .filter({ hasText: 'member-center' })
+    .first()
+    .getByRole('button', { name: 'member-center 更多操作', exact: true })
+    .click()
+  await page.locator('.ant-dropdown:visible').getByRole('menuitem', { name: '删除', exact: true }).click()
+  const deleteDialog = page.getByRole('dialog')
+  await expect(deleteDialog).toContainText('删除空间“member-center”将删除其中的全部资源')
+  const confirmDelete = deleteDialog.getByRole('button', { name: '确认永久删除', exact: true })
+  await expect(confirmDelete).toBeDisabled()
+  await deleteDialog.getByPlaceholder('输入完整空间名称').fill('member-center')
+  await expect(confirmDelete).toBeEnabled()
+  await deleteDialog.getByRole('button', { name: /^取\s*消$/ }).click()
+
+  await screenshot(page, 'space-management')
+})
+
 test('netmgmt renders standalone and as the Cluster Detail network tab', async ({ page }) => {
   await installExtensionRoutes(page)
   await login(page, `/control/netmgmt?${scope}`)
@@ -455,4 +584,108 @@ test('member management can change a role, disable the account and remove the me
   await expect(page.locator('tr').filter({ hasText: 'li.na' })).toHaveCount(0)
 
   await screenshot(page, 'member-lifecycle')
+})
+
+// The agent application centre's three human flows. These exist because the
+// React rewrite deleted the Vue tree's two agent e2e tests and the restore
+// commit brought back only the API client tests: nothing caught a page that
+// could no longer declare a member or create a session. Each test walks one
+// flow against the mock adapter, which mirrors the platform's real refusals.
+
+test('agent group page names the declared members and the derived ones', async ({ page }) => {
+  await login(page, `/control/agent?${scope}`)
+  // The centre renders its five views as one Segmented control. Ant Design
+  // hides the radio input itself (zero-size), so the click target is the
+  // wrapping label — the item ant-segmented renders for each option — and the
+  // radio role never becomes visible no matter how long it is waited for.
+  const tab = (name: string) => page.locator('.ant-segmented-item', { hasText: name })
+  await tab('资源组').click()
+
+  const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
+  await expect(row).toContainText('声明 2')
+  await row.locator('.ant-table-row-expand-icon').click()
+
+  const list = page.locator('[data-test="member-list"]')
+  await expect(list).toBeVisible()
+  // A declared row says who brought it in; a derived row names the owner it
+  // was reached through. Those are the two answers the counts cannot give.
+  // The declared Deployment row is keyed by kind/name, which is the stable way
+  // to name one row: a hasText filter on 'Deployment' also catches the
+  // ReplicaSet whose owner chain names it.
+  await expect(list.locator('tr[data-row-key="Deployment/shop-web"]')).toContainText('由人声明')
+  await expect(list.locator('tr').filter({ hasText: 'Pod' }).first()).toContainText('自动纳入')
+  await expect(list.locator('tr[data-row-key^="ReplicaSet/"]').first()).toContainText('Deployment/shop-web')
+
+  await screenshot(page, 'agent-members')
+})
+
+test('agent session flow creates a session and reveals its token once', async ({ page }) => {
+  await login(page, `/control/agent?${scope}`)
+  const tab = (name: string) => page.locator('.ant-segmented-item', { hasText: name })
+  // Sessions live under their group: selecting the group is what opens the
+  // sessions view with the group set — arriving at the tab alone answers
+  // "请先选择资源组" instead of a session list.
+  await tab('资源组').click()
+  await page.getByRole('button', { name: 'shop-web', exact: true }).click()
+  await expect(page.getByText('资源组', { exact: false }).first()).toBeVisible()
+
+  await page.getByRole('button', { name: '新建会话', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: /新建会话/ })
+  const name = `sess-e2e-${Date.now().toString(36)}`
+  await dialog.locator('[data-test="session-name"]').fill(name)
+  await dialog.getByRole('button', { name: '创 建', exact: true }).click()
+  await expect(page.getByText(`会话 ${name} 已创建`)).toBeVisible()
+  await expect(page.locator('tr').filter({ hasText: name }).first()).toContainText('Pending')
+
+  // A Ready fixture session is where the once-only token lives: reveal it,
+  // close it, and the string is gone from the page.
+  const readyRow = page.locator('tr').filter({ hasText: 'sess-audit-readonly' }).first()
+  await readyRow.getByRole('button', { name: '签发令牌' }).click()
+  // antd puts data-test on the modal's portal root, which has zero height of
+  // its own; Playwright's visibility model reads that root as hidden even
+  // though the dialog inside is fully rendered. The dialog itself is matched
+  // by the title only the reveal carries.
+  const reveal = page.locator('.ant-modal').filter({ hasText: '仅显示一次' })
+  await expect(reveal).toBeVisible()
+  const token = await reveal.locator('code').first().innerText()
+  expect(token.length).toBeGreaterThan(10)
+  await reveal.getByRole('button', { name: '我已保存', exact: true }).click()
+  await expect(page.locator('.ant-modal').filter({ hasText: '仅显示一次' })).toHaveCount(0)
+  await expect(page.getByText(token)).toHaveCount(0)
+
+  await screenshot(page, 'agent-sessions')
+})
+
+test('agent permission dialog binds a group and submits a scope the backend accepts', async ({ page }) => {
+  await login(page, `/control/agent?${scope}`)
+  await page.locator('.ant-segmented-item', { hasText: '授权' }).click()
+
+  await page.getByRole('button', { name: '新建授权', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '新建授权' })
+
+  // The backend refuses an authorization that names neither a session nor a
+  // group, so the dialog has to carry the group: this is the field whose
+  // absence made every real submit a 400.
+  await dialog.locator('[data-test="permission-group"]').click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: 'shop-web' }).first().click()
+
+  const name = `perm-e2e-${Date.now().toString(36)}`
+  await dialog.locator('input').first().fill(name)
+  await dialog.getByRole('button', { name: '创 建', exact: true }).click()
+  await expect(page.getByText(`授权 ${name} 已创建`)).toBeVisible()
+  await expect(page.locator('tr').filter({ hasText: name }).first()).toContainText('人工')
+
+  // The preview of the fixture baseline states its reach as members, not as
+  // "every kind": that copy was the reader-facing half of the same drift.
+  await page.getByRole('button', { name: '范围预览' }).first().click()
+  const preview = page.locator('[data-test="resolved-preview"]')
+  await expect(preview).toBeVisible()
+  await expect(preview).not.toContainText('全部命名空间类型')
+  // The preview modal renders no footer (footer={null}), so its only way out
+  // is the close icon in the header. antd labels it with aria-label="Close",
+  // but the accessible-name lookup inside getByRole('dialog') does not resolve
+  // it, while the class-scoped button does.
+  await page.locator('.ant-modal').filter({ hasText: '范围预览' }).locator('button.ant-modal-close').click()
+
+  await screenshot(page, 'agent-permissions')
 })

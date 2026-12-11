@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Modal, Popconfirm, Space, Table, Tag, Typography, message } from 'antd'
-import { KeyRound, RefreshCw, RotateCcw } from 'lucide-react'
+import { Alert, Button, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, Typography, message } from 'antd'
+import { KeyRound, Plus, RefreshCw, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import type { AgentSession, ResourceGroup } from '@/types/agent'
@@ -9,6 +9,11 @@ import { formatDate, fromNow } from '@/utils/format'
 
 const phaseColor: Record<string, string> = { Ready: 'green', Pending: 'gold', Expired: 'default', Revoked: 'red' }
 const modeLabel: Record<string, string> = { readonly: '只读', sandbox: '沙箱' }
+
+interface SessionForm {
+  name: string
+  mode: 'readonly' | 'sandbox'
+}
 
 /** 一次性令牌弹层：字符串只显示一次，之后对象上只有 jti。 */
 function TokenRevealDialog({ token, onClose }: { token: string; onClose: () => void }) {
@@ -40,6 +45,8 @@ function TokenRevealDialog({ token, onClose }: { token: string; onClose: () => v
 export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGroup }) {
   const queryClient = useQueryClient()
   const [revealed, setRevealed] = useState<{ name: string; token: string } | null>(null)
+  const [createOpen, setCreateOpen] = useState(false)
+  const [form] = Form.useForm<SessionForm>()
   const namespace = group.metadata.namespace || ''
   const name = group.metadata.name
 
@@ -66,15 +73,40 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
     onError: (error) => void message.error(userFacingError(error)),
   })
 
+  const create = useMutation({
+    mutationFn: (values: SessionForm) => api.createSession(namespace, name, { name: values.name.trim(), mode: values.mode }),
+    onSuccess: (session) => {
+      void message.success(`会话 ${session.metadata.name} 已创建，等待控制器推进到 Ready`)
+      setCreateOpen(false)
+      form.resetFields()
+      void queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', namespace, name] })
+    },
+    onError: (error) => void message.error(userFacingError(error)),
+  })
+
+  const submitCreate = async () => {
+    try {
+      const values = await form.validateFields()
+      create.mutate(values)
+    } catch {
+      // 表单校验失败由 Form 自身呈现；不需要额外提示。
+    }
+  }
+
   return (
     <div>
       <Space className="mb-3 w-full justify-between">
         <Typography.Text type="secondary">
           资源组 <Typography.Text code>{name}</Typography.Text> 下的会话；创建后的会话由控制器推进到 Ready，令牌只在 Ready 后签发一次。
         </Typography.Text>
-        <Button icon={<RefreshCw size={14} />} onClick={() => void sessions.refetch()} loading={sessions.isFetching}>
-          刷新
-        </Button>
+        <Space>
+          <Button icon={<RefreshCw size={14} />} onClick={() => void sessions.refetch()} loading={sessions.isFetching}>
+            刷新
+          </Button>
+          <Button type="primary" icon={<Plus size={14} />} data-test="create-session" onClick={() => setCreateOpen(true)}>
+            新建会话
+          </Button>
+        </Space>
       </Space>
       {sessions.isError ? (
         <Alert type="error" showIcon title="会话列表加载失败" description={userFacingError(sessions.error)} className="mb-3" />
@@ -164,6 +196,38 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
         ]}
       />
       {revealed ? <TokenRevealDialog token={revealed.token} onClose={() => setRevealed(null)} /> : null}
+      <Modal
+        title={`新建会话 · ${name}`}
+        open={createOpen}
+        onOk={submitCreate}
+        onCancel={() => setCreateOpen(false)}
+        okText="创建"
+        cancelText="取消"
+        confirmLoading={create.isPending}
+        destroyOnHidden
+        data-test="create-session-modal"
+      >
+        <Alert
+          type="info"
+          showIcon
+          className="mb-3"
+          title="创建回答 202，不携带令牌"
+          description="会话由控制器推进到 Ready；Ready 之后才能签发令牌，令牌只显示一次。"
+        />
+        <Form form={form} layout="vertical" initialValues={{ mode: group.spec.agent?.defaultMode || 'readonly' }}>
+          <Form.Item name="name" label="名称" rules={[{ required: true, message: '会话名称不能为空' }]}>
+            <Input placeholder="如 sess-readonly-1" data-test="session-name" />
+          </Form.Item>
+          <Form.Item name="mode" label="模式">
+            <Select
+              options={[
+                { value: 'readonly', label: '只读（readonly）：成员对象与日志、事件可读，无任何写路径' },
+                { value: 'sandbox', label: '沙箱（sandbox）：写入只落在会话自己的沙箱命名空间' },
+              ]}
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
     </div>
   )
 }

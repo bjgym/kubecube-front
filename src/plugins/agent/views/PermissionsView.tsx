@@ -133,10 +133,23 @@ function CreatePermissionDialog({ api, scope, open, onClose }: { api: AgentApi; 
   const [namespaces, setNamespaces] = useState(scope.namespace)
   const [cluster, setCluster] = useState(scope.cluster)
   const [tools, setTools] = useState('get_resource, get_events')
+  const [kinds, setKinds] = useState('')
+  const [labels, setLabels] = useState('')
+  const [group, setGroup] = useState<{ name: string; uid: string; cluster: string; namespace: string } | null>(null)
+
+  const groups = useQuery({
+    queryKey: ['agent', 'groups', scope.namespace, 'for-permission'],
+    queryFn: () => api.listResourceGroups(scope.namespace),
+    enabled: open,
+  })
 
   const submit = async () => {
     if (!name.trim()) {
       void message.error('授权名称不能为空')
+      return
+    }
+    if (!group) {
+      void message.error('授权必须绑定一个资源组：它会限定这批工具能读到哪里')
       return
     }
     setSubmitting(true)
@@ -145,10 +158,21 @@ function CreatePermissionDialog({ api, scope, open, onClose }: { api: AgentApi; 
         namespace: scope.namespace,
         name: name.trim(),
         cluster,
+        group,
         namespaces: namespaces
           .split(/[,，]/)
           .map((entry) => entry.trim())
           .filter(Boolean),
+        kinds: kinds
+          .split(/[,，]/)
+          .map((entry) => entry.trim())
+          .filter(Boolean),
+        matchLabels: Object.fromEntries(
+          labels
+            .split(/[,，\n]/)
+            .map((entry) => entry.split('=', 2).map((part) => part.trim()))
+            .filter((pair): pair is [string, string] => pair.length === 2 && pair[0] !== '' && pair[1] !== ''),
+        ),
         tools: tools
           .split(/[,，]/)
           .map((entry) => entry.trim())
@@ -182,13 +206,48 @@ function CreatePermissionDialog({ api, scope, open, onClose }: { api: AgentApi; 
         showIcon
         className="mb-3"
         title="在当前工作空间创建"
-        description={`授权挂在 ${scope.namespace}；覆盖范围由下面的命名空间与工具决定。`}
+        description={`授权挂在 ${scope.namespace}；工具是这批授权能做什么，资源组与命名空间决定它能读到哪。`}
       />
       <Space direction="vertical" className="w-full">
         <Input placeholder="名称，如 perm-shop-readonly" value={name} onChange={(event) => setName(event.target.value)} />
+        <Select
+          value={group?.name}
+          onChange={(groupName) => {
+            const found = groups.data?.items.find((entry) => entry.metadata.name === groupName)
+            if (found) {
+              setGroup({
+                name: found.metadata.name,
+                uid: String(found.metadata.uid || found.status?.groupUID || ''),
+                cluster: found.spec.cluster,
+                namespace: found.metadata.namespace || scope.namespace,
+              })
+            }
+          }}
+          options={(groups.data?.items || []).map((entry) => ({
+            value: entry.metadata.name,
+            label: `${entry.metadata.name}（${entry.spec.displayName || entry.metadata.namespace}）`,
+          }))}
+          placeholder="绑定资源组（工具只能读它和所列命名空间里的对象）"
+          data-test="permission-group"
+        />
         <Select value={cluster} onChange={setCluster} options={scope.clusters} placeholder="集群" data-test="permission-cluster" />
         <Input placeholder="命名空间，逗号分隔" value={namespaces} onChange={(event) => setNamespaces(event.target.value)} />
-        <Input placeholder="工具，逗号分隔（留空 = 组内全部读工具）" value={tools} onChange={(event) => setTools(event.target.value)} />
+        <Input
+          placeholder="对象类型，逗号分隔（留空 = 全部类型），如 apps/v1/Deployment"
+          value={kinds}
+          onChange={(event) => setKinds(event.target.value)}
+        />
+        <Input.TextArea
+          rows={2}
+          placeholder={'标签选择，每行或逗号分隔的 key=value（留空 = 不按标签筛）'}
+          value={labels}
+          onChange={(event) => setLabels(event.target.value)}
+        />
+        <Input
+          placeholder="工具，逗号分隔；可授权的六个：get_resource, get_events, get_logs, render_member, validate_change, list_chart_versions"
+          value={tools}
+          onChange={(event) => setTools(event.target.value)}
+        />
       </Space>
     </Modal>
   )

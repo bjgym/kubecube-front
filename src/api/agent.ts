@@ -3,6 +3,7 @@ import type {
   AgentChangeRequest,
   AgentList,
   AgentMemberRef,
+  AgentMemberList,
   AgentPermission,
   AgentPermissionRequestView,
   AgentPermissionResolved,
@@ -215,6 +216,18 @@ export const agentApi = {
       method: 'DELETE',
       params: { apiVersion },
     }),
+  /**
+   * The group's member list, by name: what a person declared and what the
+   * owner chain reached. The group's status carries counts; this answers
+   * "which objects", which is the question a count cannot.
+   */
+  async listMembers(namespace: string, group: string): Promise<AgentMemberList> {
+    const payload = await request<unknown>({
+      url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(group)}/members`,
+      silent: true,
+    })
+    return recordOf(payload) as unknown as AgentMemberList
+  },
 
   // Sessions and the one token each may carry.
   async listSessions(namespace: string, group: string): Promise<AgentList<AgentSession>> {

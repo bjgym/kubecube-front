@@ -11,6 +11,79 @@ import { formatDate } from '@/utils/format'
 const groupPhaseColor: Record<string, string> = { Ready: 'green', Pending: 'gold', Degraded: 'red' }
 const environmentLabel: Record<string, string> = { prod: '生产', staging: '预发', dev: '开发' }
 
+/**
+ * The member list one expanded row carries.
+ *
+ * It is fetched when the row opens, because most readers only ever need one
+ * group's membership and the answer walks the group's whole namespace. The two
+ * halves stay two lists: a declared row was brought in by a person, a derived
+ * row appeared because of its owner, and the table says which is which in the
+ * same words the plan uses — 声明成员 and 派生成员 are the platform's own
+ * vocabulary here, so the counts above and the rows below answer to each other.
+ */
+function MemberList({ api, group }: { api: AgentApi; group: ResourceGroup }) {
+  const namespace = group.metadata.namespace || ''
+  const members = useQuery({
+    queryKey: ['agent', 'members', namespace, group.metadata.name],
+    queryFn: () => api.listMembers(namespace, group.metadata.name),
+  })
+
+  if (members.isError) {
+    return <Alert type="error" showIcon title="成员清单读取失败" description={userFacingError(members.error)} />
+  }
+
+  const rows = [...(members.data?.declared || []), ...(members.data?.derived || [])]
+
+  return (
+    <div className="py-2" data-test="member-list">
+      {members.isLoading ? (
+        <Typography.Text type="secondary">正在读取成员清单…</Typography.Text>
+      ) : rows.length === 0 ? (
+        <Typography.Text type="secondary">
+          该组还没有成员。用「声明成员」把一个已有对象放进组里；它的下级对象会自动跟着进来。
+        </Typography.Text>
+      ) : (
+        <Table
+          rowKey={(row) => `${row.kind}/${row.name}`}
+          dataSource={rows}
+          pagination={false}
+          size="small"
+          columns={[
+            {
+              title: '来源',
+              key: 'class',
+              width: 110,
+              render: (_, row) => (row.class === 'declared' ? <Tag color="blue">由人声明</Tag> : <Tag color="default">自动纳入</Tag>),
+            },
+            {
+              title: '对象',
+              key: 'object',
+              render: (_, row) => (
+                <span>
+                  <Typography.Text code>{row.kind}</Typography.Text>
+                  <span className="ml-2">{row.name}</span>
+                </span>
+              ),
+            },
+            {
+              title: '纳入原因',
+              key: 'why',
+              render: (_, row) =>
+                row.class === 'declared' ? (
+                  <span className="text-gray-500">有人给它打上了本组的标签</span>
+                ) : (
+                  <span className="text-gray-500">
+                    它是 <Typography.Text code>{row.derivedFrom || '上级对象'}</Typography.Text> 的下级，随上级自动进入本组，无需声明
+                  </span>
+                ),
+            },
+          ]}
+        />
+      )}
+    </div>
+  )
+}
+
 interface GroupForm {
   name: string
   displayName?: string
@@ -84,7 +157,16 @@ export function ResourceGroupsView({
         pagination={false}
         size="small"
         locale={{ emptyText: '暂无资源组' }}
-        onRow={(record) => ({ onClick: () => onOpenGroup(record), style: { cursor: 'pointer' } })}
+        expandable={{
+          // The member list is the group's own fact, so it opens beside the
+          // group rather than replacing the row: a reader comparing groups
+          // keeps the table while reading one group's members. The row itself
+          // carries no click: the expand icon opens this list, and the group's
+          // name is the way into its sessions — one control, one job, so
+          // opening the list cannot throw the reader to another tab.
+          expandedRowRender: (record) => <MemberList api={api} group={record} />,
+          rowExpandable: () => true,
+        }}
         columns={[
           {
             title: '资源组',
