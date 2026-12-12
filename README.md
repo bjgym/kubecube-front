@@ -145,4 +145,4 @@ and verification contract.
 
 Copyright 2021 KubeCube Authors
 
-Licensed under the Apache License, Version 2.0. See [LICENSE](./LICENSE).
+Licensed under the Apache License, Version 2.0. See [LICENSE](https://github.com/kubecube-io/kubecube/blob/main/LICENSE).
