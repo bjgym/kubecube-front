@@ -362,6 +362,67 @@ test('space management lands on a cluster and drives the row menu', async ({ pag
   await screenshot(page, 'space-management')
 })
 
+test('the header adoption entry offers the namespaces nobody owns', async ({ page }) => {
+  await login(page, `/platform/nsquota?${scope}`)
+  await expect(page.getByRole('heading', { name: '空间管理', exact: true }).first()).toBeVisible()
+
+  // The header button used to open the row dialog with no row behind it: the
+  // cluster, the name, the tenant and the project were all read-only, the name
+  // was required and empty, so nobody — not even a platform administrator — could
+  // submit it. It now offers the namespaces this cluster holds and nobody owns.
+  await page.getByRole('button', { name: '纳管空间', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('纳管后，空间内已有资源将纳入所选项目的权限与配额管理')
+  await expect(dialog.getByText('待纳管命名空间', { exact: true })).toBeVisible()
+
+  const nameField = dialog.locator('.ant-form-item').filter({ hasText: '待纳管命名空间' })
+  await nameField.getByRole('combobox').click()
+  const dropdown = page.locator('.ant-select-dropdown:visible')
+  // antd renders each option twice: a hidden row carrying `role="option"` and
+  // `aria-label` for assistive technology, and the visible content node. The
+  // visible one is what a pointer clicks, so the assertion is on the content.
+  const option = dropdown.locator('.ant-select-item-option-content', { hasText: 'legacy-import' })
+  await expect(option).toHaveText('legacy-import')
+  // A namespace somebody already owns is not adoptable, so it is not on the list.
+  await expect(dropdown.locator('.ant-select-item-option-content', { hasText: 'online-shop' })).toHaveCount(0)
+  await option.click()
+
+  await dialog.getByRole('button', { name: '确认纳管', exact: true }).click()
+  await expect(page.getByText('空间已纳管', { exact: true })).toBeVisible()
+
+  // The row that was unmanaged is a space now: it carries the project and offers
+  // the release rather than a second adoption.
+  const adopted = page.locator('tr').filter({ hasText: 'legacy-import' }).first()
+  await expect(adopted).toContainText('已纳管')
+})
+
+test('a manager without platform administrator rights is told why adoption is refused', async ({ page }) => {
+  // The mock decides the caller's identities from this key, which is the one way
+  // the mock console can be somebody other than a platform administrator.
+  await page.addInitScript(() => {
+    localStorage.setItem('kubecube-mock-role', 'tenant')
+  })
+  await login(page, `/platform/nsquota?${scope}`)
+  await expect(page.getByRole('heading', { name: '空间管理', exact: true }).first()).toBeVisible()
+
+  // The dialog is never opened, so nothing is filled in and no request is made
+  // that the backend was always going to refuse.
+  const onboard = page.getByRole('button', { name: '纳管空间', exact: true })
+  await expect(onboard).toBeDisabled()
+  await expect(onboard).toHaveAttribute('title', /平台管理员/)
+  // Creating a space is still theirs: it is what the refusal points them at.
+  await expect(page.getByRole('button', { name: '创建空间', exact: true }).first()).toBeEnabled()
+
+  // The row menu states the same refusal in advance, on the action itself.
+  const unmanaged = page.locator('tr').filter({ hasText: 'legacy-import' }).first()
+  await unmanaged.getByRole('button', { name: 'legacy-import 更多操作', exact: true }).click()
+  const menu = page.locator('.ant-dropdown:visible')
+  const adoptItem = menu.getByRole('menuitem', { name: '纳管', exact: true })
+  await expect(adoptItem).toHaveAttribute('aria-disabled', 'true')
+  await expect(adoptItem).toHaveAttribute('title', /平台管理员/)
+  await page.keyboard.press('Escape')
+})
+
 test('netmgmt renders standalone and as the Cluster Detail network tab', async ({ page }) => {
   await installExtensionRoutes(page)
   await login(page, `/control/netmgmt?${scope}`)

@@ -14,11 +14,14 @@ import {
 } from '@/plugins/platform-cluster/space-quota'
 import {
   SPACE_ACTIONS,
+  adoptionIsAdministratorOnly,
+  releaseIsAdministratorOnly,
   spaceActionStates,
   spaceLevelLabel,
   spaceRow,
   structural,
   type SpaceRow,
+  type SpaceViewer,
 } from '@/plugins/platform-cluster/space-row'
 
 const form = (patch: Partial<SpaceQuotaForm> = {}): SpaceQuotaForm => ({ ...emptySpaceQuota(), ...patch })
@@ -263,7 +266,11 @@ describe('space level policy', () => {
 
 // Every row answers every action: the menu keeps a refused action visible and
 // greyed, so the reasons are part of the contract rather than a decoration.
-const reasons = (row: SpaceRow) => Object.fromEntries(spaceActionStates(row).map((state) => [state.action, state.reason]))
+const admin: SpaceViewer = { platformAdmin: true }
+const manager: SpaceViewer = { platformAdmin: false }
+
+const reasons = (row: SpaceRow, viewer: SpaceViewer = admin) =>
+  Object.fromEntries(spaceActionStates(row, viewer).map((state) => [state.action, state.reason]))
 
 describe('spaceActionStates', () => {
   const managed = spaceRow(space())
@@ -297,7 +304,7 @@ describe('spaceActionStates', () => {
 
   it('answers every action on every row', () => {
     for (const row of [managed, unmanaged, tenant, project, sandbox]) {
-      expect(spaceActionStates(row).map((state) => state.action)).toEqual([...SPACE_ACTIONS])
+      expect(spaceActionStates(row, admin).map((state) => state.action)).toEqual([...SPACE_ACTIONS])
     }
   })
 
@@ -347,5 +354,41 @@ describe('spaceActionStates', () => {
     for (const row of [managed, unmanaged, tenant, project, sandbox]) {
       expect(reasons(row).metadata).toBe('')
     }
+  })
+
+  // Adoption and release are platform-administrator operations on the backend.
+  // The menu states both refusals before the dialog is opened, so a manager
+  // reads which permission is missing rather than discovering it on submit.
+  it('tells a manager that adoption needs a platform administrator', () => {
+    expect(reasons(unmanaged, manager)).toMatchObject({
+      onboard: adoptionIsAdministratorOnly,
+      offboard: expect.stringContaining('尚未纳管'),
+      edit: expect.stringContaining('尚未纳管'),
+      metadata: '',
+      delete: expect.stringContaining('未纳管'),
+    })
+  })
+
+  it('tells a manager that releasing needs a platform administrator', () => {
+    expect(reasons(managed, manager)).toMatchObject({
+      onboard: expect.stringContaining('已纳管'),
+      offboard: releaseIsAdministratorOnly,
+      edit: '',
+      metadata: '',
+      delete: '',
+    })
+  })
+
+  // The ownership-level reasons come first for a tree node: "this page owns it"
+  // is a better answer than "you are not an administrator", because the same
+  // refusal reaches an administrator too.
+  it('still names the owning page for a tree node before the role', () => {
+    expect(reasons(tenant, manager).offboard).toContain('租户页面')
+    expect(reasons(project, manager).offboard).toContain('项目页面')
+  })
+
+  it('offers an administrator the same actions unchanged', () => {
+    expect(reasons(unmanaged, admin).onboard).toBe('')
+    expect(reasons(managed, admin).offboard).toBe('')
   })
 })

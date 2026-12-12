@@ -105,6 +105,28 @@ export const SPACE_ACTION_LABELS: Record<SpaceAction, string> = {
 }
 
 /**
+ * SpaceViewer is who is asking. It is only the platform-administrator bit
+ * because that is the one role the adoption endpoints check, and it is passed in
+ * rather than read from a service so this stays a pure function the tests can
+ * state every case of.
+ */
+export interface SpaceViewer {
+  platformAdmin: boolean
+}
+
+/**
+ * adoptionIsAdministratorOnly is the backend's rule stated once, for both the
+ * row menu and the page header.
+ *
+ * `onboardNamespace` and `offboardNamespace` refuse anyone who is not a platform
+ * administrator, because both change who may reach data that already exists.
+ * Creating a space does not, so it stays available to every manager.
+ */
+export const adoptionIsAdministratorOnly = '纳管已有命名空间需要平台管理员权限，请联系平台管理员；你也可以改为创建新空间'
+
+export const releaseIsAdministratorOnly = '取消纳管需要平台管理员权限，请联系平台管理员'
+
+/**
  * spaceActionStates answers, for one row, whether each action can run and why
  * not.
  *
@@ -114,12 +136,17 @@ export const SPACE_ACTION_LABELS: Record<SpaceAction, string> = {
  * namespace has a lifecycle its own page owns, and a sandbox belongs to the
  * agent session that created it.
  *
+ * A manager who is not a platform administrator is told so on the two actions
+ * the backend gates, instead of filling in a dialog and reading the refusal
+ * afterwards. The operation they can run — creating a new space — stays offered.
+ *
  * A row whose level is empty is a namespace an older platform labelled without
  * writing the level key. It is treated as a space, which is what the console has
  * always done with a namespace carrying an owner and a project, and which keeps
  * it from being stranded with no action at all.
  */
-export function spaceActionStates(row: SpaceRow): SpaceActionState[] {
+export function spaceActionStates(row: SpaceRow, viewer: SpaceViewer): SpaceActionState[] {
+  const admin = viewer.platformAdmin
   const owned = !row.unmanaged
 
   // Why this row is not a space proper, or '' when it is one.
@@ -131,8 +158,11 @@ export function spaceActionStates(row: SpaceRow): SpaceActionState[] {
   }
 
   return [
-    { action: 'onboard', reason: owned ? '该空间已纳管，无需重复纳管' : '' },
-    { action: 'offboard', reason: owned ? levelReason() : '该空间尚未纳管，没有可取消的纳管关系' },
+    { action: 'onboard', reason: owned ? '该空间已纳管，无需重复纳管' : admin ? '' : adoptionIsAdministratorOnly },
+    {
+      action: 'offboard',
+      reason: owned ? levelReason() || (admin ? '' : releaseIsAdministratorOnly) : '该空间尚未纳管，没有可取消的纳管关系',
+    },
     { action: 'edit', reason: owned ? levelReason() : '该空间尚未纳管，纳管后才能配置资源' },
     // Metadata is the one action every row keeps: labels and annotations are the
     // namespace's own, and editing them changes neither who owns it nor what runs.

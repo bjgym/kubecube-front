@@ -28,6 +28,7 @@ import { resourceApi } from '@/api/resource'
 import { scopeApi } from '@/api/scope'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { StatusBadge } from '@/shell/components/StatusBadge'
+import { useAuthState } from '@/shell/auth-service'
 import { useScopeState } from '@/shell/scope-service'
 import type { ClusterInfo, KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
@@ -46,7 +47,16 @@ import {
   spaceQuotaSummary,
   type SpaceQuotaForm,
 } from './space-quota'
-import { SPACE_ACTION_LABELS, spaceActionStates, spaceLevelLabel, spaceRow, structural, type SpaceAction, type SpaceRow } from './space-row'
+import {
+  SPACE_ACTION_LABELS,
+  adoptionIsAdministratorOnly,
+  spaceActionStates,
+  spaceLevelLabel,
+  spaceRow,
+  structural,
+  type SpaceAction,
+  type SpaceRow,
+} from './space-row'
 
 interface SpaceForm extends SpaceQuotaForm {
   mode: 'create' | 'onboard'
@@ -148,6 +158,11 @@ async function loadSpaceQuota(row: SpaceRow): Promise<KubeResource | undefined> 
 export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   const queryClient = useQueryClient()
   const scope = useScopeState()
+  // Adoption and release are platform-administrator operations on the backend;
+  // the page states that up front rather than letting a manager fill in a dialog
+  // and read the refusal afterwards.
+  const auth = useAuthState()
+  const platformAdmin = Boolean(auth.identities.platformAdmin)
 
   // The cluster filter starts unset on purpose and the query falls back to the
   // cluster the workspace is already in, then to the control cluster: entering
@@ -164,6 +179,12 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   const [spaceOpen, setSpaceOpen] = useState(false)
   const [spaceForm] = Form.useForm<SpaceForm>()
   const [limited, setLimited] = useState(true)
+  // Onboarding from a row names the cluster and the namespace already: the row
+  // is the namespace being adopted, and the operator picked it by clicking it.
+  // Opening the same dialog from the page header has no row behind it, so both
+  // fields are selections there. They are one flag rather than two because the
+  // two fields are pinned together or not at all.
+  const [spacePinned, setSpacePinned] = useState(false)
 
   const [quotaRow, setQuotaRow] = useState<SpaceRow>()
   const [quotaOpen, setQuotaOpen] = useState(false)
@@ -241,6 +262,22 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
     placeholderData: keepPreviousData,
   })
 
+  // The form's own cluster, which the header button leaves open to selection: the
+  // adoptable namespaces belong to that cluster, not to the one the table is
+  // filtered to.
+  const formCluster = Form.useWatch('cluster', spaceForm)
+  // Adoption picks a namespace that already exists and nobody owns. The backend
+  // only reports unowned ones to a platform administrator, which is why this
+  // dialog is reachable from that role alone; a manager sees the button refused
+  // with the reason instead of an empty list they could not have filled.
+  const adoptableQuery = useQuery({
+    queryKey: ['adoptable-namespaces', formCluster],
+    queryFn: () => clusterApi.subnamespaces({ cluster: formCluster, pageNum: 1, pageSize: 10000 }),
+    enabled: formMode === 'onboard' && !spacePinned && Boolean(formCluster),
+    placeholderData: keepPreviousData,
+  })
+  const adoptable = (adoptableQuery.data?.items || []).map(spaceRow).filter((row) => row.unmanaged && row.cluster === formCluster)
+
   const tenants = tenantsQuery.data?.items || []
   const projects = projectsQuery.data?.items || []
   const quotas = quotasQuery.data || []
@@ -288,6 +325,10 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
       // a place a space could be created in.
       cluster: row?.cluster || activeCluster || defaultCluster,
       namespace: row?.namespace || '',
+      // An unmanaged namespace has no tenant yet — that is what adoption decides —
+      // so the dialog starts on the first tenant as a convenience the operator is
+      // expected to change, exactly as the create dialog does. A row that does
+      // name one keeps it.
       tenant: row?.tenant || firstTenant,
       project: row?.project || nameOf(projectForTenant),
       ...emptySpaceQuota(),
@@ -300,6 +341,9 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
     setLimited(true)
     setSpaceError('')
     setFormMode(mode)
+    // A row names the cluster and the namespace it is about; the header button
+    // has no row, so both stay open for selection.
+    setSpacePinned(Boolean(row))
     setSpaceOpen(true)
   }
 
@@ -590,7 +634,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
       width: 150,
       fixed: 'right',
       render: (_value, row) => {
-        const states = spaceActionStates(row)
+        const states = spaceActionStates(row, { platformAdmin })
         const items: MenuProps['items'] = states.map((state) => {
           const label = SPACE_ACTION_LABELS[state.action]
           return {
@@ -645,9 +689,23 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
             >
               刷新
             </Button>
-            <Button icon={<Upload size={14} />} disabled={!control} onClick={() => openSpace('onboard')}>
-              纳管空间
-            </Button>
+            {/* The button stays in place and explains itself on hover rather
+                than disappearing, so a manager can tell "this is refused to me"
+                from "this deployment does not offer it". A disabled antd button
+                swallows the pointer events its own tooltip needs, hence the
+                wrapper span. */}
+            <Tooltip title={platformAdmin ? undefined : adoptionIsAdministratorOnly}>
+              <span>
+                <Button
+                  icon={<Upload size={14} />}
+                  disabled={!control || !platformAdmin}
+                  onClick={() => openSpace('onboard')}
+                  title={platformAdmin ? undefined : adoptionIsAdministratorOnly}
+                >
+                  纳管空间
+                </Button>
+              </span>
+            </Tooltip>
             <Button type="primary" icon={<Plus size={14} />} disabled={!control} onClick={() => openSpace('create')}>
               创建空间
             </Button>
@@ -804,29 +862,54 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
           </Form.Item>
           <div className="console-form-grid">
             <Form.Item name="cluster" label="集群" rules={[{ required: true, message: '请选择集群' }]}>
-              <Select showSearch disabled={formMode === 'onboard'} options={clusterOptions} />
+              <Select showSearch disabled={spacePinned} options={clusterOptions} />
             </Form.Item>
             <Form.Item
               name="namespace"
-              label="空间名称"
+              label={formMode === 'onboard' && !spacePinned ? '待纳管命名空间' : '空间名称'}
               rules={[
-                { required: true, message: '请输入空间名称' },
+                { required: true, message: formMode === 'onboard' && !spacePinned ? '请选择命名空间' : '请输入空间名称' },
                 { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '空间名称格式不正确' },
               ]}
             >
-              <Input disabled={formMode === 'onboard'} placeholder="小写字母、数字或中划线" />
+              {formMode === 'onboard' && !spacePinned ? (
+                // Adoption takes a namespace that already exists, so the dialog
+                // offers the ones this cluster holds and nobody owns rather than
+                // asking for a name to be typed. An empty list is a real answer:
+                // it is why the field can legitimately have nothing to select.
+                <Select
+                  showSearch
+                  allowClear
+                  loading={adoptableQuery.isLoading}
+                  options={adoptable.map((row) => ({ value: row.namespace, label: row.namespace }))}
+                  placeholder={adoptableQuery.isLoading ? '正在读取未纳管的命名空间' : '选择该集群下尚未纳管的命名空间'}
+                  notFoundContent={
+                    <Typography.Text type="secondary" className="text-xs">
+                      没有可纳管的未纳管命名空间；若该集群确实没有，可改为创建新空间
+                    </Typography.Text>
+                  }
+                />
+              ) : (
+                <Input disabled={spacePinned} placeholder="小写字母、数字或中划线" />
+              )}
             </Form.Item>
             <Form.Item name="tenant" label="租户" rules={[{ required: true, message: '请选择租户' }]}>
               <Select
                 showSearch
-                disabled={formMode === 'onboard'}
                 options={tenants.map((tenant) => ({ value: nameOf(tenant), label: displayName(tenant) }))}
+                onChange={() => {
+                  // The project has to sit inside the tenant that was just chosen:
+                  // an adopted namespace whose project names another tenant is
+                  // refused by the backend, so the dialog clears it here instead
+                  // of submitting a request it already knows is wrong.
+                  spaceForm.setFieldsValue({ project: '' })
+                }}
               />
             </Form.Item>
             <Form.Item name="project" label="关联项目" rules={[{ required: true, message: '请选择项目' }]}>
               <Select
                 showSearch
-                disabled={formMode === 'onboard' || !selectedTenant}
+                disabled={!selectedTenant}
                 options={tenantProjects.map((project) => ({ value: nameOf(project), label: displayName(project) }))}
                 onChange={() => {
                   // The quota's name carries the project, so it is rebuilt when the
