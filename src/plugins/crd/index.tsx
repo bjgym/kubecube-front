@@ -6,7 +6,7 @@ import { Boxes, FileCode2, MoreHorizontal, Plus, RefreshCw, Search } from 'lucid
 import { useState } from 'react'
 import { resourceApi, type ResourceDefinition } from '@/api/resource'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
+import { Field, FieldGrid, Panel, PanelBody, PanelToolbar, Section } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import type { PageProps } from '@/shell/ui-service'
 import type { KubeResource } from '@/types/api'
@@ -523,25 +523,23 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
       ) : null}
       {crd ? (
         <Panel className="mb-4">
-          <PanelBody className="console-panel-body">
-            <Typography.Title level={4} className="console-section-title">
-              定义信息
-            </Typography.Title>
-            <div className="console-form-grid">
-              {[
-                ['API 组', crd.spec?.group || '—'],
-                ['Kind', crd.spec?.names?.kind || '—'],
-                ['复数名称', crd.spec?.names?.plural || '—'],
-                ['作用域', crd.spec?.scope || '—'],
-                ['当前版本', version || '—'],
-                ['创建时间', formatDate(crd.metadata.creationTimestamp, true) || '—'],
-              ].map(([label, value]) => (
-                <label key={label} className="console-form-field">
-                  <span>{label}</span>
-                  <Typography.Text className="font-[var(--font-num)]">{value}</Typography.Text>
-                </label>
-              ))}
-            </div>
+          <PanelBody>
+            <Section title="定义信息">
+              <FieldGrid>
+                {[
+                  ['API 组', crd.spec?.group || '—'],
+                  ['Kind', crd.spec?.names?.kind || '—'],
+                  ['复数名称', crd.spec?.names?.plural || '—'],
+                  ['作用域', crd.spec?.scope || '—'],
+                  ['当前版本', version || '—'],
+                  ['创建时间', formatDate(crd.metadata.creationTimestamp, true) || '—'],
+                ].map(([label, value]) => (
+                  <Field key={label} label={label}>
+                    <Typography.Text className="font-mono">{value}</Typography.Text>
+                  </Field>
+                ))}
+              </FieldGrid>
+            </Section>
             <Typography.Title level={5} className="mt-4 mb-2">
               可用版本
             </Typography.Title>
@@ -698,6 +696,7 @@ export const crdPlugin: Plugin.Object<void> = {
       order: 50,
       path: '/control/crd/:level',
       area: 'control',
+      label: '自定义资源',
       showScope: true,
       component: (props: PageProps) => <CrdListPage ctx={ctx} level={props.params.level === 'Namespaced' ? 'Namespaced' : 'Cluster'} />,
     })
@@ -706,6 +705,7 @@ export const crdPlugin: Plugin.Object<void> = {
       order: 51,
       path: '/control/crd/:level/:name/:version',
       area: 'control',
+      label: '自定义资源详情',
       showScope: true,
       component: (props: PageProps) => <CrdInstancesPage ctx={ctx} name={props.params.name || ''} version={props.params.version || ''} />,
     })
