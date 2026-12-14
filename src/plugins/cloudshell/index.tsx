@@ -4,20 +4,19 @@ import { RefreshCw, TerminalSquare } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { webconsoleApi } from '@/api/observability'
 import { useScopeState } from '@/shell/scope-service'
+import { terminalTheme } from '@/shell/token-values.ts'
 import { createOverlayController, NavActionItem, record, useOverlay, userFacingError } from '../shared'
-
-/**
- * Reads a declared token role from the document at call time.
- *
- * xterm builds its theme from concrete colours — it paints a canvas and cannot
- * resolve a CSS variable — so the role has to be looked up once here rather
- * than written as a literal. The fallback keeps the terminal usable if the
- * stylesheet has not loaded yet.
- */
-function readRole(name: string, fallback: string): string {
-  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
-  return value || fallback
-}
+import {
+  SHELL_HEARTBEAT_MS,
+  SHELL_RETRY_DELAY_MS,
+  SHELL_STATUS_LABEL,
+  shellDisconnectedNotice,
+  shellExitFrame,
+  shellHeartbeatFrame,
+  shellRetry,
+  statusAfterReconnect,
+  type ShellStatus,
+} from './reconnect'
 
 interface ShellPayload {
   cluster?: string
@@ -36,7 +35,7 @@ interface SocketLike {
   onerror: ((event: Event) => void) | null
 }
 
-type Status = 'connecting' | 'connected' | 'error'
+type Status = ShellStatus
 type TerminalInstance = import('@xterm/xterm').Terminal
 type FitAddonInstance = import('@xterm/addon-fit').FitAddon
 
@@ -56,6 +55,9 @@ function CloudShellSession({
 }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const [status, setStatus] = useState<Status>('connecting')
+  // Set when the drawer is closed on purpose, so the socket's close handler
+  // does not schedule a reconnect for a session nobody is watching.
+  const closingRef = useRef(false)
   const [error, setError] = useState('')
   const [generation, setGeneration] = useState(0)
 
@@ -65,13 +67,21 @@ function CloudShellSession({
     let fitAddon: FitAddonInstance | undefined
     let socket: SocketLike | undefined
     let resizeObserver: ResizeObserver | undefined
+    let heartbeat: ReturnType<typeof setInterval> | undefined
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+    let retries = 0
     const cleanup = () => {
+      clearInterval(heartbeat)
+      heartbeat = undefined
+      clearTimeout(retryTimer)
+      retryTimer = undefined
       resizeObserver?.disconnect()
       resizeObserver = undefined
       if (socket) {
         const current = socket
         socket = undefined
         try {
+          if (current.readyState === 1) current.send(shellExitFrame())
           current.close()
         } catch {
           // The socket may already be closed.
@@ -83,6 +93,7 @@ function CloudShellSession({
     }
 
     const connect = async () => {
+      closingRef.current = false
       setStatus('connecting')
       setError('')
       try {
@@ -101,18 +112,9 @@ function CloudShellSession({
           fontSize: 13,
           lineHeight: 1.45,
           fontFamily: 'SFMono-Regular, Consolas, monospace',
-          theme: {
-            // The terminal palette is a fixed dark surface in both themes; it
-            // reads the terminal roles so the shell, this drawer and the
-            // agentenv PTY previews stay one terminal.
-            background: readRole('--color-terminal-bg', '#101828'),
-            foreground: readRole('--color-terminal-ink', '#e4e7ec'),
-            cursor: '#8490ff',
-            selectionBackground: '#344054',
-            green: '#6ce9a6',
-            yellow: '#fec84b',
-            blue: '#84adff',
-          },
+          // One terminal palette for the console: resolved from the terminal
+          // roles because xterm's colour parser cannot read a CSS variable.
+          theme: terminalTheme(),
         })
         fitAddon = new fitModule.FitAddon()
         terminal.loadAddon(fitAddon)
@@ -136,8 +138,14 @@ function CloudShellSession({
         socket = new SockJS(`/webconsole/api/sockjs?${encodeURIComponent(id)}`)
         socket.onopen = () => {
           if (cancelled) return
+          retries = 0
           setStatus('connected')
           socket?.send(JSON.stringify({ Op: 'bind', SessionID: id }))
+          clearInterval(heartbeat)
+          // The gateway expires an idle session; the console kept it alive.
+          heartbeat = setInterval(() => {
+            if (socket?.readyState === 1) socket.send(shellHeartbeatFrame())
+          }, SHELL_HEARTBEAT_MS)
         }
         socket.onmessage = (event) => {
           try {
@@ -149,10 +157,24 @@ function CloudShellSession({
           }
         }
         socket.onclose = () => {
-          if (!cancelled) setStatus('error')
+          if (cancelled) return
+          clearInterval(heartbeat)
+          const decision = shellRetry(closingRef.current, retries)
+          setStatus(decision.status)
+          if (decision.action === 'retry') {
+            retries = decision.attempt
+            retryTimer = setTimeout(() => {
+              if (cancelled) return
+              setStatus(statusAfterReconnect())
+              setGeneration((value) => value + 1)
+            }, SHELL_RETRY_DELAY_MS)
+            return
+          }
+          if (decision.status === 'error') terminal?.writeln(shellDisconnectedNotice())
         }
         socket.onerror = () => {
-          if (!cancelled) setStatus('error')
+          if (cancelled) return
+          setStatus(shellRetry(closingRef.current, retries).status)
         }
         terminal.onData((data) => {
           if (socket?.readyState === 1) socket.send(JSON.stringify({ Op: 'stdin', Data: data }))
@@ -183,14 +205,15 @@ function CloudShellSession({
           <Typography.Text type="secondary" className="!text-xs">
             {[session.cluster, session.namespace, session.pod, session.container].filter(Boolean).join(' / ')}
           </Typography.Text>
-          <Tag color={status === 'connected' ? 'green' : status === 'error' ? 'red' : 'gold'}>
-            {status === 'connected' ? '已连接' : status === 'error' ? '连接失败' : '连接中'}
-          </Tag>
+          <Tag color={status === 'connected' ? 'green' : status === 'error' ? 'red' : 'gold'}>{SHELL_STATUS_LABEL[status]}</Tag>
         </Space>
       }
       destroyOnHidden
       mask={{ closable: false }}
-      onClose={controller.close}
+      onClose={() => {
+        closingRef.current = true
+        controller.close()
+      }}
       extra={
         <Space>
           <Button
