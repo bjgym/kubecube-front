@@ -19,11 +19,14 @@ describe('jobPhase', () => {
   it('reads a Failed condition before falling back to succeeded', () => {
     expect(
       jobPhase(
-        resource({}, {
-          conditions: [{ type: 'Failed', status: 'True', reason: 'BackoffLimitExceeded' }],
-          succeeded: 0,
-          failed: 1,
-        }),
+        resource(
+          {},
+          {
+            conditions: [{ type: 'Failed', status: 'True', reason: 'BackoffLimitExceeded' }],
+            succeeded: 0,
+            failed: 1,
+          },
+        ),
       ),
     ).toBe('Failed')
   })
@@ -77,10 +80,7 @@ describe('workloadFacts', () => {
       'cronjobs',
     )
     expect(facts).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ key: 'schedule', value: '0 2 * * *' }),
-        expect.objectContaining({ key: 'last' }),
-      ]),
+      expect.arrayContaining([expect.objectContaining({ key: 'schedule', value: '0 2 * * *' }), expect.objectContaining({ key: 'last' })]),
     )
   })
 
