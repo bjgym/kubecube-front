@@ -1,5 +1,7 @@
 import { Alert, Descriptions, Space, Table, Tag, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
+import { StatusBadge } from '@/shell/components/feedback.tsx'
+import { Section } from '@/shell/components/primitives.tsx'
 import { writeBlockReasons } from '../domain/coverage'
 import { formatDigest, formatPorts, formatWorkload } from '../domain/format'
 import type { ConnectionChange, ExternalCIDRChange, ImpactResponse, IntraWorkloadChange } from '../domain/types'
@@ -58,10 +60,12 @@ export function ImpactPreview({ preview, stale }: { preview: ImpactResponse; sta
         <Tag>连通对差异 {preview.impact.added.length + preview.impact.removed.length + preview.impact.changed.length}</Tag>
         <Tag>同一工作负载内差异 {preview.impact.intraWorkload.length}</Tag>
         <Tag>外部 CIDR 差异 {externalRows.length}</Tag>
-        <Tag color={preview.admission.mutatingWebhookState === 'clear' ? 'green' : 'red'}>
+        <StatusBadge tone={preview.admission.mutatingWebhookState === 'clear' ? 'success' : 'danger'}>
           mutating webhook: {preview.admission.mutatingWebhookState}
-        </Tag>
-        <Tag color={preview.admission.writeGate === 'clear' ? 'green' : 'red'}>writeGate: {preview.admission.writeGate}</Tag>
+        </StatusBadge>
+        <StatusBadge tone={preview.admission.writeGate === 'clear' ? 'success' : 'danger'}>
+          writeGate: {preview.admission.writeGate}
+        </StatusBadge>
       </Space>
 
       <DiffSection title="新增允许的连通对" empty="无">
@@ -129,7 +133,7 @@ export function ImpactPreview({ preview, stale }: { preview: ImpactResponse; sta
               dataIndex: 'kind',
               width: 80,
               render: (kind: ExternalRow['kind']) => (
-                <Tag color={kind === '新增' ? 'green' : kind === '移除' ? 'red' : 'orange'}>{kind}</Tag>
+                <StatusBadge tone={kind === '新增' ? 'success' : kind === '移除' ? 'danger' : 'warning'}>{kind}</StatusBadge>
               ),
             },
             { title: '工作负载', key: 'workload', render: (_value, row) => formatWorkload(row.workload) },
@@ -152,13 +156,12 @@ export function ImpactPreview({ preview, stale }: { preview: ImpactResponse; sta
               title: 'hostNetwork',
               dataIndex: 'hostNetwork',
               width: 110,
-              render: (value: boolean) => (value ? <Tag color="red">是</Tag> : '否'),
+              render: (value: boolean) => (value ? <StatusBadge tone="danger">是</StatusBadge> : '否'),
             },
           ]}
         />
       </DiffSection>
-      <section>
-        <Typography.Title level={5}>摘要与目标身份</Typography.Title>
+      <Section title="摘要与目标身份">
         <Descriptions
           bordered
           size="small"
@@ -169,27 +172,21 @@ export function ImpactPreview({ preview, stale }: { preview: ImpactResponse; sta
             children: <span className="break-all">{formatDigest(row.value)}</span>,
           }))}
         />
-      </section>
-      <section className="grid gap-2">
-        <Typography.Title level={5}>预览对象</Typography.Title>
+      </Section>
+      <Section title="预览对象" className="grid gap-2">
         <JsonBlock title="提交对象 commitObject" value={preview.commitObject} />
         {preview.targetObject ? (
           <JsonBlock title="变更前对象 targetObject（请保存以便回滚）" value={preview.targetObject} />
         ) : (
           <Typography.Text type="secondary">创建操作没有变更前对象。</Typography.Text>
         )}
-      </section>
+      </Section>
     </section>
   )
 }
 
 function DiffSection({ title, empty, children }: { title: string; empty: string; children: ReactElementLike }) {
-  return (
-    <section>
-      <Typography.Title level={5}>{title}</Typography.Title>
-      {children || <Typography.Text type="secondary">{empty}</Typography.Text>}
-    </section>
-  )
+  return <Section title={title}>{children || <Typography.Text type="secondary">{empty}</Typography.Text>}</Section>
 }
 
 type ReactElementLike = React.ReactElement

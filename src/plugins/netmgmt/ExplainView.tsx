@@ -2,7 +2,10 @@ import { Alert, Button, Descriptions, Input, Select, Space, Tag, Typography } fr
 import { RefreshCw, Search } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
+import { StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
+import { Panel, PanelBody } from '@/shell/components/primitives.tsx'
 import { workloadQueryValue, type ApiClient, type ExplainQueryParams } from './domain/api'
+import { coverageTone } from './domain/coverage'
 import { formatWorkload } from './domain/format'
 import { classifyFailure } from './domain/reasons'
 import type { Coverage } from './domain/types'
@@ -70,13 +73,12 @@ export function ExplainView({
   const result = explanation.data
   const verdict = result?.verdict ?? 'unknown'
   const verdictLabel = verdict === 'allowed' ? '允许' : verdict === 'denied' ? '拒绝' : '未知'
-  const verdictColor = verdict === 'allowed' ? 'green' : verdict === 'denied' ? 'red' : 'orange'
-  const coverageColor = result?.clusterCoverage === 'complete' ? 'green' : result?.clusterCoverage === 'incomplete' ? 'orange' : 'red'
+  const verdictTone = verdict === 'allowed' ? 'success' : verdict === 'denied' ? 'danger' : 'warning'
 
   return (
     <section className="grid gap-3" data-testid="explain-view">
       <div className="flex flex-wrap items-center gap-2">
-        <Tag color="blue">工作负载连通性诊断</Tag>
+        <StatusBadge tone="info">工作负载连通性诊断</StatusBadge>
         <Typography.Text type="secondary">结论仅基于调用者可见的标准 NetworkPolicy，不对方向或具体规则做归属。</Typography.Text>
         <Button
           className="ml-auto"
@@ -90,38 +92,42 @@ export function ExplainView({
         </Button>
       </div>
       <Alert type="info" showIcon message="多副本结果不一致时返回未知；路径可跨命名空间，因此请求固定使用集群级解释。" />
-      <div className="grid gap-3 rounded border border-[var(--color-line-soft)] p-4">
-        <WorkloadFields
-          label="来源工作负载"
-          values={form}
-          side="from"
-          onChange={(patch) => setForm((current) => ({ ...current, ...patch }))}
-        />
-        <WorkloadFields
-          label="目标工作负载"
-          values={form}
-          side="to"
-          onChange={(patch) => setForm((current) => ({ ...current, ...patch }))}
-        />
-        <div className="grid gap-2 md:grid-cols-[minmax(180px,1fr)_110px_auto]">
-          <Input
-            value={form.port}
-            placeholder="端口（可选，留空表示全部）"
-            onChange={(event) => setForm((current) => ({ ...current, port: event.target.value }))}
-          />
-          <Select
-            value={form.protocol}
-            options={protocols.map((protocol) => ({ value: protocol, label: protocol }))}
-            onChange={(protocol) => setForm((current) => ({ ...current, protocol }))}
-          />
-          <Button type="primary" icon={<Search size={14} />} onClick={submit}>
-            诊断
-          </Button>
-        </div>
-        {validationErrors.map((validationError) => (
-          <Alert key={validationError} type="warning" showIcon message={validationError} />
-        ))}
-      </div>
+      <Panel>
+        <PanelBody>
+          <div className="grid gap-3">
+            <WorkloadFields
+              label="来源工作负载"
+              values={form}
+              side="from"
+              onChange={(patch) => setForm((current) => ({ ...current, ...patch }))}
+            />
+            <WorkloadFields
+              label="目标工作负载"
+              values={form}
+              side="to"
+              onChange={(patch) => setForm((current) => ({ ...current, ...patch }))}
+            />
+            <div className="grid gap-2 md:grid-cols-[minmax(180px,1fr)_110px_auto]">
+              <Input
+                value={form.port}
+                placeholder="端口（可选，留空表示全部）"
+                onChange={(event) => setForm((current) => ({ ...current, port: event.target.value }))}
+              />
+              <Select
+                value={form.protocol}
+                options={protocols.map((protocol) => ({ value: protocol, label: protocol }))}
+                onChange={(protocol) => setForm((current) => ({ ...current, protocol }))}
+              />
+              <Button type="primary" icon={<Search size={14} />} onClick={submit}>
+                诊断
+              </Button>
+            </div>
+            {validationErrors.map((validationError) => (
+              <Alert key={validationError} type="warning" showIcon message={validationError} />
+            ))}
+          </div>
+        </PanelBody>
+      </Panel>
 
       <StateBlock
         loading={explanation.isLoading}
@@ -135,7 +141,7 @@ export function ExplainView({
         {result ? (
           <div className="grid gap-3" data-testid="explain-result">
             <div className="flex flex-wrap items-center gap-2">
-              <Tag color={verdictColor} style={{ fontSize: 16, padding: '2px 10px' }}>
+              <Tag color={toneTagColor(verdictTone)} className="text-base">
                 {verdictLabel}
               </Tag>
               <Typography.Text strong>
@@ -145,14 +151,14 @@ export function ExplainView({
                 {result.protocol} {result.port || '全部端口'}
               </Typography.Text>
             </div>
-            <Typography.Paragraph className="!mb-0">{result.summary || '没有摘要'}</Typography.Paragraph>
+            <p className="m-0">{result.summary || '没有摘要'}</p>
             <Space size={[6, 6]} wrap>
               <Tag>
                 副本 {result.replicas.from} → {result.replicas.to}
               </Tag>
               <Tag>判断依据 {result.verdictBasis || '—'}</Tag>
               <Tag>置信度 {result.confidence || '—'}</Tag>
-              <Tag color={coverageColor}>集群覆盖 {result.clusterCoverage}</Tag>
+              <StatusBadge tone={coverageTone(result.clusterCoverage)}>集群覆盖 {result.clusterCoverage}</StatusBadge>
             </Space>
             <Descriptions
               bordered

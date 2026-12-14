@@ -13,6 +13,7 @@ import type {
 } from '../domain/types'
 import { JsonPreview } from '../components/JsonPreview'
 import { StateBlock } from '../components/StateBlock'
+import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { buildNestedSpec, DynamicField, middlewareSpecDefaults } from '../components/MiddlewareSpecFields'
 
@@ -166,8 +167,8 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
   if (!context.scope.cluster) return <Alert type="info" showIcon title="选择集群后加载中间件。" />
 
   return (
-    <section className="agentenv-view" data-testid={`agentenv-middleware-${tab}-view`}>
-      <div className="agentenv-toolbar">
+    <section className="grid min-w-0 gap-3" data-testid={`agentenv-middleware-${tab}-view`}>
+      <div className="flex flex-wrap items-center gap-2">
         {tab === 'templates' ? (
           <Button className="ml-auto" icon={<PackagePlus size={14} />} loading={seed.isPending} onClick={() => seed.mutate()}>
             导入内置套件
@@ -246,7 +247,7 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
                 title: '所属环境',
                 dataIndex: 'owner_env_id',
                 width: 150,
-                render: (value?: string) => <span className="agentenv-mono">{value || '共享实例'}</span>,
+                render: (value?: string) => <span className="font-mono">{value || '共享实例'}</span>,
               },
               {
                 title: '状态',
@@ -355,7 +356,7 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
           layout="vertical"
           onFinish={(values) => deploy.mutate({ ...values, spec: buildNestedSpec(values.spec ?? {}) })}
         >
-          <div className="agentenv-grid agentenv-grid-2">
+          <div className="grid gap-3 md:grid-cols-2">
             <Form.Item name="name" label="实例名称" rules={[{ required: true, message: '请输入实例名称' }]}>
               <Input placeholder="小写 DNS 名称" />
             </Form.Item>
@@ -368,10 +369,13 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
           ))}
         </Form>
         {preview ? (
-          <section className="agentenv-section mt-3">
-            <h3 className="agentenv-section-title">渲染后 YAML</h3>
-            <JsonPreview value={preview} />
-          </section>
+          <Panel className="mt-3">
+            <PanelBody>
+              <Section title="渲染后 YAML">
+                <JsonPreview value={preview} />
+              </Section>
+            </PanelBody>
+          </Panel>
         ) : null}
       </Modal>
 
@@ -384,7 +388,7 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
         onCancel={() => setStatusData(null)}
       >
         {statusData ? (
-          <div className="agentenv-view">
+          <div className="grid min-w-0 gap-3">
             <Alert
               type={statusData.status.live ? 'success' : 'error'}
               showIcon

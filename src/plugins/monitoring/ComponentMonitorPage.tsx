@@ -1,10 +1,12 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Card, Empty, Input, Select, Space, Statistic, Typography } from 'antd'
-import { Boxes, RefreshCw, Search } from 'lucide-react'
+import { Button, Input, Select, Statistic, Typography } from 'antd'
+import { RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
 import { monitorApi } from '@/api/observability'
 import { PageHeader } from '@/shell/components/PageHeader'
+import { EmptyState, ErrorState, LoadingState } from '@/shell/components/feedback.tsx'
+import { Panel, PanelBody, PanelToolbar, Section } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import type { KubeResource } from '@/types/api'
 import { record, userFacingError } from '../shared'
@@ -105,29 +107,43 @@ export function ComponentMonitorPage({ ctx }: { ctx: Context }) {
         }
       />
       {dashboardsQuery.isError || panelsQuery.isError ? (
-        <Alert className="mb-3" type="error" showIcon message={userFacingError(dashboardsQuery.error || panelsQuery.error)} />
+        <div className="mb-3">
+          <ErrorState
+            title="组件监控数据加载失败"
+            description={userFacingError(dashboardsQuery.error || panelsQuery.error)}
+            onRetry={() => void dashboardsQuery.refetch()}
+          />
+        </div>
       ) : null}
-      <section className="console-panel console-panel-body mb-4">
-        <Space wrap>
-          <Input
-            prefix={<Search size={14} />}
-            placeholder="搜索组件"
-            value={keyword}
-            onChange={(event) => setKeyword(event.target.value)}
-          />
-          <Select
-            className="min-w-[240px]"
-            value={active?.metadata.name}
-            placeholder="选择组件 Dashboard"
-            options={filtered.map((dashboard) => ({
-              label: String(record(dashboard.spec).title || dashboard.metadata.name),
-              value: dashboard.metadata.name,
-            }))}
-            onChange={setSelected}
-          />
-          <Typography.Text type="secondary">{filtered.length} 个 Dashboard</Typography.Text>
-        </Space>
-      </section>
+      <Panel className="mb-4">
+        <PanelToolbar
+          start={
+            <div className="w-[min(320px,48vw)]">
+              <Input
+                prefix={<Search size={14} />}
+                placeholder="搜索组件"
+                value={keyword}
+                onChange={(event) => setKeyword(event.target.value)}
+              />
+            </div>
+          }
+          end={
+            <>
+              <Select
+                className="min-w-[240px]"
+                value={active?.metadata.name}
+                placeholder="选择组件 Dashboard"
+                options={filtered.map((dashboard) => ({
+                  label: String(record(dashboard.spec).title || dashboard.metadata.name),
+                  value: dashboard.metadata.name,
+                }))}
+                onChange={setSelected}
+              />
+              <Typography.Text type="secondary">{filtered.length} 个 Dashboard</Typography.Text>
+            </>
+          }
+        />
+      </Panel>
       {active ? (
         <>
           <DashboardOverview dashboard={active} />
@@ -135,34 +151,36 @@ export function ComponentMonitorPage({ ctx }: { ctx: Context }) {
             {(panelsQuery.data?.metrics || []).map((metric) => {
               const formatted = formatMetric(metric.value, metric.unit)
               return (
-                <Card key={metric.key}>
-                  <Statistic title={metric.label} value={formatted.value} suffix={formatted.unit} loading={panelsQuery.isLoading} />
-                </Card>
+                <Panel key={metric.key}>
+                  <PanelBody>
+                    <Statistic title={metric.label} value={formatted.value} suffix={formatted.unit} loading={panelsQuery.isLoading} />
+                  </PanelBody>
+                </Panel>
               )
             })}
           </div>
           <div className="mt-4 grid gap-4 xl:grid-cols-2">
             {(panelsQuery.data?.charts || []).map(({ chart, state }) => (
-              <section key={chart.key} className="console-panel">
-                <div className="console-panel-body">
-                  <Typography.Title level={4} className="!mb-0 !text-[16px]">
-                    {chart.title}
-                  </Typography.Title>
-                  <Typography.Text type="secondary">{chart.description}</Typography.Text>
-                  {state.series.length ? (
-                    <EChart ctx={ctx} option={chartOption(chart, state)} ariaLabel={chart.title} />
-                  ) : (
-                    <Empty className="py-10" description="暂无监控数据" />
-                  )}
-                </div>
-              </section>
+              <Panel key={chart.key}>
+                <PanelBody>
+                  <Section title={chart.title} description={chart.description}>
+                    {state.series.length ? (
+                      <EChart ctx={ctx} option={chartOption(chart, state)} ariaLabel={chart.title} />
+                    ) : (
+                      <EmptyState text="暂无监控数据" minHeight={240} />
+                    )}
+                  </Section>
+                </PanelBody>
+              </Panel>
             ))}
           </div>
         </>
       ) : (
-        <div className="console-panel console-panel-body grid min-h-[260px] place-items-center">
-          <Empty image={<Boxes size={32} />} description={dashboardsQuery.isLoading ? '正在加载组件 Dashboard' : '暂无组件 Dashboard'} />
-        </div>
+        <Panel>
+          <PanelBody className="grid min-h-[260px] place-items-center">
+            {dashboardsQuery.isLoading ? <LoadingState text="正在加载组件 Dashboard" /> : <EmptyState text="暂无组件 Dashboard" />}
+          </PanelBody>
+        </Panel>
       )}
     </div>
   )
@@ -170,13 +188,17 @@ export function ComponentMonitorPage({ ctx }: { ctx: Context }) {
 
 function DashboardOverview({ dashboard }: { dashboard: KubeResource }) {
   return (
-    <section className="console-panel console-panel-body mb-4">
-      <Typography.Title level={3} className="!mb-1 !text-[18px]">
-        {String(record(dashboard.spec).title || dashboard.metadata.name)}
-      </Typography.Title>
-      <Typography.Paragraph type="secondary" className="!mb-0">
-        {String(record(dashboard.spec).description || 'KubeCube 组件监控 Dashboard')} · {dashboard.metadata.name}
-      </Typography.Paragraph>
-    </section>
+    <Panel className="mb-4">
+      <PanelBody>
+        {/* The dashboard's own title and description are one block, so they are
+            the section heading and its supporting line rather than two headings. */}
+        <Section
+          title={String(record(dashboard.spec).title || dashboard.metadata.name)}
+          description={`${String(record(dashboard.spec).description || 'KubeCube 组件监控 Dashboard')} · ${dashboard.metadata.name}`}
+        >
+          {null}
+        </Section>
+      </PanelBody>
+    </Panel>
   )
 }

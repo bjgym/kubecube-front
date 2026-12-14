@@ -1,7 +1,15 @@
-import { Alert, Empty, Spin } from 'antd'
 import type { ReactNode } from 'react'
+import { EmptyState, ErrorState, LoadingState } from '@/shell/components/feedback.tsx'
 import { errorMessage } from '../domain/helpers'
 
+/**
+ * Thin adapter over the shell feedback primitives.
+ *
+ * The plugin keeps one `StateBlock` call shape (`loading` / `error` / `empty` /
+ * `children`), but every branch delegates to `@/shell/components/feedback.tsx`,
+ * so a change to how the console says "loading", "nothing here" or "this failed"
+ * reaches this plugin instead of stopping at a private copy.
+ */
 export function StateBlock({
   loading,
   error,
@@ -17,23 +25,8 @@ export function StateBlock({
   minHeight?: number
   children?: ReactNode
 }) {
-  if (loading) {
-    return (
-      <div className="agentenv-state" style={{ minHeight }} role="status">
-        <Spin />
-        <span>正在加载</span>
-      </div>
-    )
-  }
-  if (error) {
-    return <Alert className="my-3" type="error" showIcon title="加载失败" description={errorMessage(error)} />
-  }
-  if (empty) {
-    return (
-      <div className="agentenv-state" style={{ minHeight }}>
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyText} />
-      </div>
-    )
-  }
+  if (loading) return <LoadingState minHeight={minHeight} />
+  if (error) return <ErrorState description={errorMessage(error)} />
+  if (empty) return <EmptyState text={emptyText} minHeight={minHeight} />
   return <div style={{ minHeight }}>{children}</div>
 }

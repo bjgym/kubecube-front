@@ -1,0 +1,41 @@
+import { describe, expect, it } from 'vitest'
+import { readToken, terminalTheme } from './token-values.ts'
+
+describe('readToken', () => {
+  it('returns the fallback when the role is not declared', () => {
+    // jsdom resolves no custom properties, so this is also the pre-stylesheet
+    // case: the terminal must stay usable rather than paint itself black.
+    expect(readToken('--color-terminal-bg', '#101828')).toBe('#101828')
+  })
+
+  it('returns a declared value when the document carries one', () => {
+    document.documentElement.style.setProperty('--probe-role', '#123456')
+    try {
+      expect(readToken('--probe-role', '#ffffff')).toBe('#123456')
+    } finally {
+      document.documentElement.style.removeProperty('--probe-role')
+    }
+  })
+})
+
+describe('terminalTheme', () => {
+  it('is a concrete palette, never a CSS variable', () => {
+    // xterm's colour parser accepts only `#rgb`/`#rrggbb`; handed a `var(...)`
+    // it returns undefined and silently falls back to black. This is the
+    // assertion that keeps a future reader from "simplifying" it back.
+    for (const value of Object.values(terminalTheme())) {
+      expect(value).not.toMatch(/var\(/)
+      expect(value).toMatch(/^(?:#[0-9a-fA-F]{3,8}|rgb)/)
+    }
+  })
+
+  it('carries the roles a terminal needs, and they are all resolvable', () => {
+    const theme = terminalTheme()
+    expect(Object.keys(theme).sort()).toEqual(
+      ['background', 'blue', 'cursor', 'foreground', 'green', 'selectionBackground', 'yellow'].sort(),
+    )
+    // No key may silently be empty: an empty colour is the same failure mode as
+    // an unparsed one.
+    for (const value of Object.values(theme)) expect(value.length).toBeGreaterThan(0)
+  })
+})

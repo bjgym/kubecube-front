@@ -24,6 +24,8 @@ import { errorMessage } from '../domain/helpers'
 import type { EnvironmentInstance, EnvironmentStatus, ExposedEndpoint } from '../domain/types'
 import { DynamicMiddlewaresPanel } from './DynamicMiddlewaresPanel'
 import { StateBlock } from './StateBlock'
+import { Panel, PanelBody, PanelToolbar, Section } from '@/shell/components/primitives.tsx'
+import { terminalTheme } from '@/shell/token-values.ts'
 
 type InspectorPanel = 'overview' | 'middlewares' | 'terminal' | 'novnc'
 interface ExposeFormValues {
@@ -101,7 +103,7 @@ export function EnvironmentInspector({
     >
       <StateBlock loading={status.isLoading} error={status.error} minHeight={260}>
         {statusData ? (
-          <div className="agentenv-view">
+          <div className="grid min-w-0 gap-3">
             <Segmented
               block
               value={panel}
@@ -171,165 +173,178 @@ function OverviewPanel({
   const runtime = status.runtime
   return (
     <>
-      <div className="agentenv-grid agentenv-grid-2">
-        <section className="agentenv-section">
-          <div className="agentenv-toolbar">
-            <h3 className="agentenv-section-title">Runtime 与 Browser Sidecar</h3>
-            <Button className="ml-auto" size="small" icon={<RefreshCw size={14} />} onClick={onRefresh}>
-              刷新
-            </Button>
-          </div>
-          <Space size={[6, 6]} wrap>
-            <Tag color={runtime.ready ? 'success' : 'warning'}>Pod {runtime.pod_name || '等待就绪'}</Tag>
-            <Tag color={runtime.envd_ok ? 'success' : 'default'}>envd {runtime.envd_ok ? '在线' : '未就绪'}</Tag>
-            <Tag color={runtime.cdp_ready ? 'success' : 'default'}>CDP {runtime.cdp_ready ? '就绪' : '未开启'}</Tag>
-          </Space>
-          {runtime.message ? (
-            <Typography.Paragraph type="secondary" className="!mb-0 !mt-3">
-              {runtime.message}
-            </Typography.Paragraph>
-          ) : null}
-        </section>
+      <div className="grid gap-3 md:grid-cols-2">
+        <Panel>
+          <PanelToolbar
+            start={<h3 className="m-0 text-base font-semibold text-ink">Runtime 与 Browser Sidecar</h3>}
+            end={
+              <Button size="small" icon={<RefreshCw size={14} />} onClick={onRefresh}>
+                刷新
+              </Button>
+            }
+          />
+          <PanelBody>
+            <Space size={[6, 6]} wrap>
+              <Tag color={runtime.ready ? 'success' : 'warning'}>Pod {runtime.pod_name || '等待就绪'}</Tag>
+              <Tag color={runtime.envd_ok ? 'success' : 'default'}>envd {runtime.envd_ok ? '在线' : '未就绪'}</Tag>
+              <Tag color={runtime.cdp_ready ? 'success' : 'default'}>CDP {runtime.cdp_ready ? '就绪' : '未开启'}</Tag>
+            </Space>
+            {runtime.message ? (
+              <Typography.Paragraph type="secondary" className="!mb-0 !mt-3">
+                {runtime.message}
+              </Typography.Paragraph>
+            ) : null}
+          </PanelBody>
+        </Panel>
 
-        <section className="agentenv-section">
-          <h3 className="agentenv-section-title">Git 工作区</h3>
-          {git?.repo_url ? (
-            <div className="grid gap-2 text-sm">
-              <span className="agentenv-mono break-all">{git.repo_url}</span>
-              <Space size={[6, 6]} wrap>
-                <Tag>{git.branch || '默认分支'}</Tag>
-                {git.commit ? <Tag>{git.commit}</Tag> : null}
-                {git.subdir ? <Tag>{git.subdir}</Tag> : null}
-              </Space>
-            </div>
-          ) : (
-            <Typography.Text type="secondary">模板未配置 Git 仓库</Typography.Text>
-          )}
-        </section>
+        <Panel>
+          <PanelBody>
+            <Section title="Git 工作区">
+              {git?.repo_url ? (
+                <div className="grid gap-2 text-sm">
+                  <span className="font-mono break-all">{git.repo_url}</span>
+                  <Space size={[6, 6]} wrap>
+                    <Tag>{git.branch || '默认分支'}</Tag>
+                    {git.commit ? <Tag>{git.commit}</Tag> : null}
+                    {git.subdir ? <Tag>{git.subdir}</Tag> : null}
+                  </Space>
+                </div>
+              ) : (
+                <Typography.Text type="secondary">模板未配置 Git 仓库</Typography.Text>
+              )}
+            </Section>
+          </PanelBody>
+        </Panel>
       </div>
 
-      <section className="agentenv-section">
-        <h3 className="agentenv-section-title">绑定中间件</h3>
-        <Table
-          size="small"
-          rowKey={(row) => `${row.instance_id}-${row.alias}`}
-          pagination={false}
-          dataSource={status.middlewares}
-          locale={{ emptyText: '未绑定中间件' }}
-          columns={[
-            { title: 'Alias', dataIndex: 'alias', width: 130 },
-            { title: '模式', dataIndex: 'mode', width: 150 },
-            { title: '实例', dataIndex: 'instance_name', minWidth: 160 },
-            { title: '模板', dataIndex: 'template_name', minWidth: 140 },
-            {
-              title: '探活',
-              dataIndex: 'live',
-              width: 90,
-              render: (live: boolean) => <Tag color={live ? 'success' : 'error'}>{live ? '存活' : '异常'}</Tag>,
-            },
-          ]}
-        />
-      </section>
+      <Panel>
+        <PanelBody>
+          <Section title="绑定中间件">
+            <Table
+              size="small"
+              rowKey={(row) => `${row.instance_id}-${row.alias}`}
+              pagination={false}
+              dataSource={status.middlewares}
+              locale={{ emptyText: '未绑定中间件' }}
+              columns={[
+                { title: 'Alias', dataIndex: 'alias', width: 130 },
+                { title: '模式', dataIndex: 'mode', width: 150 },
+                { title: '实例', dataIndex: 'instance_name', minWidth: 160 },
+                { title: '模板', dataIndex: 'template_name', minWidth: 140 },
+                {
+                  title: '探活',
+                  dataIndex: 'live',
+                  width: 90,
+                  render: (live: boolean) => <Tag color={live ? 'success' : 'error'}>{live ? '存活' : '异常'}</Tag>,
+                },
+              ]}
+            />
+          </Section>
+        </PanelBody>
+      </Panel>
 
-      <section className="agentenv-section">
-        <h3 className="agentenv-section-title">外部调试与预览端口</h3>
-        <Form
-          form={form}
-          layout="inline"
-          className="mb-3"
-          onFinish={onExpose}
-          initialValues={{ target_type: 'runtime_port', target: '5173', gateway_type: 'nodeport' }}
-        >
-          <Form.Item name="target_type" label="目标类型">
-            <Select
-              className="w-36"
-              options={[
-                { label: 'Runtime 端口', value: 'runtime_port' },
-                { label: '独占中间件', value: 'middleware' },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item name="target" label="端口或 Alias" rules={[{ required: true, message: '请输入端口或 Alias' }]}>
-            <Input className="w-44" placeholder="5173 或 mysql" />
-          </Form.Item>
-          <Form.Item name="gateway_type" label="网关">
-            <Select
-              className="w-28"
-              options={[
-                { label: 'NodePort', value: 'nodeport' },
-                { label: 'Ingress', value: 'ingress' },
-                { label: 'Proxy', value: 'proxy' },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item
-            noStyle
-            shouldUpdate={(prev, next) => prev.gateway_type !== next.gateway_type || prev.target_type !== next.target_type}
-          >
-            {({ getFieldValue }) =>
-              getFieldValue('gateway_type') === 'nodeport' ? (
-                <Form.Item name="node_port" label="NodePort">
-                  <InputNumber min={30000} max={32767} placeholder="自动分配" />
-                </Form.Item>
-              ) : null
-            }
-          </Form.Item>
-          <Form.Item noStyle shouldUpdate={(prev, next) => prev.gateway_type !== next.gateway_type}>
-            {({ getFieldValue }) =>
-              getFieldValue('gateway_type') === 'ingress' ? (
-                <Form.Item name="ingress_host" label="Ingress Host" rules={[{ required: true, message: '请输入 Ingress Host' }]}>
-                  <Input className="w-48" placeholder="preview.example.com" />
-                </Form.Item>
-              ) : null
-            }
-          </Form.Item>
-          <Form.Item>
-            <Button type="primary" htmlType="submit" icon={<Link2 size={14} />} loading={exposeLoading}>
-              开通端口
-            </Button>
-          </Form.Item>
-        </Form>
-        {exposeError ? <Alert type="error" showIcon title={exposeError} className="mb-3" /> : null}
-        <Table<ExposedEndpoint>
-          size="small"
-          rowKey="id"
-          pagination={false}
-          dataSource={status.environment.exposed_endpoints ?? []}
-          locale={{ emptyText: '暂无暴露端口' }}
-          columns={[
-            { title: 'ID', dataIndex: 'id', width: 130, render: (value: string) => <span className="agentenv-mono">{value}</span> },
-            { title: '目标', dataIndex: 'target', width: 140 },
-            { title: '网关', dataIndex: 'gateway_type', width: 100 },
-            { title: '内部地址', dataIndex: 'internal_host', minWidth: 180 },
-            {
-              title: '外部地址',
-              dataIndex: 'addresses',
-              minWidth: 220,
-              render: (addresses: string[]) => <span className="agentenv-mono">{addresses?.join(', ') || '-'}</span>,
-            },
-            {
-              title: '操作',
-              key: 'actions',
-              width: 100,
-              render: (_value, row) => (
-                <Button
-                  type="link"
-                  danger
-                  size="small"
-                  loading={unexposeLoading}
-                  disabled={!row.id}
-                  icon={<Unplug size={13} />}
-                  onClick={() => {
-                    if (row.id) onUnexpose(row.id)
-                  }}
-                >
-                  撤销
+      <Panel>
+        <PanelBody>
+          <Section title="外部调试与预览端口">
+            <Form
+              form={form}
+              layout="inline"
+              className="mb-3"
+              onFinish={onExpose}
+              initialValues={{ target_type: 'runtime_port', target: '5173', gateway_type: 'nodeport' }}
+            >
+              <Form.Item name="target_type" label="目标类型">
+                <Select
+                  className="w-36"
+                  options={[
+                    { label: 'Runtime 端口', value: 'runtime_port' },
+                    { label: '独占中间件', value: 'middleware' },
+                  ]}
+                />
+              </Form.Item>
+              <Form.Item name="target" label="端口或 Alias" rules={[{ required: true, message: '请输入端口或 Alias' }]}>
+                <Input className="w-44" placeholder="5173 或 mysql" />
+              </Form.Item>
+              <Form.Item name="gateway_type" label="网关">
+                <Select
+                  className="w-28"
+                  options={[
+                    { label: 'NodePort', value: 'nodeport' },
+                    { label: 'Ingress', value: 'ingress' },
+                    { label: 'Proxy', value: 'proxy' },
+                  ]}
+                />
+              </Form.Item>
+              <Form.Item
+                noStyle
+                shouldUpdate={(prev, next) => prev.gateway_type !== next.gateway_type || prev.target_type !== next.target_type}
+              >
+                {({ getFieldValue }) =>
+                  getFieldValue('gateway_type') === 'nodeport' ? (
+                    <Form.Item name="node_port" label="NodePort">
+                      <InputNumber min={30000} max={32767} placeholder="自动分配" />
+                    </Form.Item>
+                  ) : null
+                }
+              </Form.Item>
+              <Form.Item noStyle shouldUpdate={(prev, next) => prev.gateway_type !== next.gateway_type}>
+                {({ getFieldValue }) =>
+                  getFieldValue('gateway_type') === 'ingress' ? (
+                    <Form.Item name="ingress_host" label="Ingress Host" rules={[{ required: true, message: '请输入 Ingress Host' }]}>
+                      <Input className="w-48" placeholder="preview.example.com" />
+                    </Form.Item>
+                  ) : null
+                }
+              </Form.Item>
+              <Form.Item>
+                <Button type="primary" htmlType="submit" icon={<Link2 size={14} />} loading={exposeLoading}>
+                  开通端口
                 </Button>
-              ),
-            },
-          ]}
-        />
-      </section>
+              </Form.Item>
+            </Form>
+            {exposeError ? <Alert type="error" showIcon title={exposeError} className="mb-3" /> : null}
+            <Table<ExposedEndpoint>
+              size="small"
+              rowKey="id"
+              pagination={false}
+              dataSource={status.environment.exposed_endpoints ?? []}
+              locale={{ emptyText: '暂无暴露端口' }}
+              columns={[
+                { title: 'ID', dataIndex: 'id', width: 130, render: (value: string) => <span className="font-mono">{value}</span> },
+                { title: '目标', dataIndex: 'target', width: 140 },
+                { title: '网关', dataIndex: 'gateway_type', width: 100 },
+                { title: '内部地址', dataIndex: 'internal_host', minWidth: 180 },
+                {
+                  title: '外部地址',
+                  dataIndex: 'addresses',
+                  minWidth: 220,
+                  render: (addresses: string[]) => <span className="font-mono">{addresses?.join(', ') || '-'}</span>,
+                },
+                {
+                  title: '操作',
+                  key: 'actions',
+                  width: 100,
+                  render: (_value, row) => (
+                    <Button
+                      type="link"
+                      danger
+                      size="small"
+                      loading={unexposeLoading}
+                      disabled={!row.id}
+                      icon={<Unplug size={13} />}
+                      onClick={() => {
+                        if (row.id) onUnexpose(row.id)
+                      }}
+                    >
+                      撤销
+                    </Button>
+                  ),
+                },
+              ]}
+            />
+          </Section>
+        </PanelBody>
+      </Panel>
     </>
   )
 }
@@ -353,9 +368,12 @@ export function TerminalPanel({ api, envId, active }: { api: AgentEnvContext['ap
         const terminal = new Terminal({
           convertEol: true,
           cursorBlink: true,
-          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+          fontFamily: 'var(--font-num)',
           fontSize: 13,
-          theme: { background: '#111827', foreground: '#e5e7eb' },
+          // xterm's parser cannot read a CSS variable; the shared helper resolves
+          // the terminal roles to concrete values so this preview and CloudShell
+          // stay one terminal.
+          theme: terminalTheme(),
         })
         const fit = new FitAddon()
         terminal.loadAddon(fit)
@@ -442,8 +460,8 @@ export function TerminalPanel({ api, envId, active }: { api: AgentEnvContext['ap
   }
 
   return (
-    <section className="agentenv-view" data-testid="agentenv-terminal-panel">
-      <div className="agentenv-toolbar">
+    <section className="grid min-w-0 gap-3" data-testid="agentenv-terminal-panel">
+      <div className="flex flex-wrap items-center gap-2">
         <Typography.Text type="secondary">终端直接连接 envd /v1/pty，关闭抽屉或切换标签时会断开连接。</Typography.Text>
         <Space className="ml-auto">
           <Button size="small" type="primary" icon={<PlugZap size={14} />} disabled={!ready || connected} onClick={connect}>
@@ -477,7 +495,7 @@ export function NoVncPanel({ src, ready, active }: { src: string; ready: boolean
 
   if (!active) return null
   return (
-    <section className="agentenv-view" data-testid="agentenv-novnc-panel">
+    <section className="grid min-w-0 gap-3" data-testid="agentenv-novnc-panel">
       {!ready ? <Alert type="warning" showIcon title="Browser Sidecar 尚未就绪，noVNC 可能暂时无法连接。" /> : null}
       <iframe ref={frameRef} className="agentenv-novnc" title="Browser noVNC" src={src} allow="clipboard-read; clipboard-write" />
     </section>

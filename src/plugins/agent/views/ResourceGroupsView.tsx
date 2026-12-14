@@ -1,14 +1,17 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, Modal, Select, Space, Table, Tag, Typography, message } from 'antd'
+import { Alert, Button, Form, Input, Modal, Select, Table, Tag, Typography, message } from 'antd'
 import { Plus, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import type { ResourceGroup } from '@/types/agent'
 import type { AgentApi } from '@/api/agent'
 import type { AgentScope } from '../AgentConsole'
 import { userFacingError } from '../../shared'
+import type { Tone } from '@/shell/components/feedback.tsx'
+import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
+import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { formatDate } from '@/utils/format'
 
-const groupPhaseColor: Record<string, string> = { Ready: 'green', Pending: 'gold', Degraded: 'red' }
+const groupPhaseTone: Record<string, Tone> = { Ready: 'success', Pending: 'warning', Degraded: 'danger' }
 const environmentLabel: Record<string, string> = { prod: '生产', staging: '预发', dev: '开发' }
 
 /**
@@ -29,7 +32,7 @@ function MemberList({ api, group }: { api: AgentApi; group: ResourceGroup }) {
   })
 
   if (members.isError) {
-    return <Alert type="error" showIcon title="成员清单读取失败" description={userFacingError(members.error)} />
+    return <ErrorState title="成员清单读取失败" description={userFacingError(members.error)} />
   }
 
   const rows = [...(members.data?.declared || []), ...(members.data?.derived || [])]
@@ -70,9 +73,9 @@ function MemberList({ api, group }: { api: AgentApi; group: ResourceGroup }) {
               key: 'why',
               render: (_, row) =>
                 row.class === 'declared' ? (
-                  <span className="text-gray-500">有人给它打上了本组的标签</span>
+                  <span className="text-ink-weak">有人给它打上了本组的标签</span>
                 ) : (
-                  <span className="text-gray-500">
+                  <span className="text-ink-weak">
                     它是 <Typography.Text code>{row.derivedFrom || '上级对象'}</Typography.Text> 的下级，随上级自动进入本组，无需声明
                   </span>
                 ),
@@ -136,106 +139,113 @@ export function ResourceGroupsView({
 
   return (
     <div>
-      <Space className="mb-3 w-full justify-between">
-        <Typography.Text type="secondary">AI 会话只在资源组的授权范围内读取或沙箱验证；一个对象最多属于一个资源组。</Typography.Text>
-        <Space>
-          <Button icon={<RefreshCw size={14} />} onClick={refresh} loading={groups.isFetching}>
-            刷新
-          </Button>
-          <Button type="primary" icon={<Plus size={14} />} data-test="create-resource-group" onClick={() => setCreateOpen(true)}>
-            新建资源组
-          </Button>
-        </Space>
-      </Space>
       {groups.isError ? (
         <Alert type="error" showIcon title="资源组列表加载失败" description={userFacingError(groups.error)} className="mb-3" />
       ) : null}
-      <Table<ResourceGroup>
-        rowKey={(group) => group.metadata.uid || group.metadata.name}
-        loading={groups.isLoading}
-        dataSource={groups.data?.items}
-        pagination={false}
-        size="small"
-        locale={{ emptyText: '暂无资源组' }}
-        expandable={{
-          // The member list is the group's own fact, so it opens beside the
-          // group rather than replacing the row: a reader comparing groups
-          // keeps the table while reading one group's members. The row itself
-          // carries no click: the expand icon opens this list, and the group's
-          // name is the way into its sessions — one control, one job, so
-          // opening the list cannot throw the reader to another tab.
-          expandedRowRender: (record) => <MemberList api={api} group={record} />,
-          rowExpandable: () => true,
-        }}
-        columns={[
-          {
-            title: '资源组',
-            dataIndex: ['metadata', 'name'],
-            render: (_, record) => (
-              <div>
-                <Button
-                  type="link"
-                  size="small"
-                  className="!px-0"
-                  data-test={`group-${record.metadata.name}`}
-                  onClick={() => onOpenGroup(record)}
-                >
-                  {record.metadata.name}
-                </Button>
-                <div className="text-xs text-gray-500">{record.spec.displayName || record.spec.description || '—'}</div>
-              </div>
-            ),
-          },
-          {
-            title: '集群 / 命名空间',
-            key: 'location',
-            render: (_, record) => (
-              <span>
-                <Typography.Text code>{record.spec.cluster}</Typography.Text>
-                <span className="text-gray-500"> / {record.metadata.namespace}</span>
-              </span>
-            ),
-          },
-          {
-            title: '阶段',
-            key: 'phase',
-            width: 220,
-            render: (_, record) => {
-              // The condition is the reading, the phase is the summary: a
-              // "Pending" word reads like the Kubernetes kind, one that moves
-              // on its own, while a group's pending state ends only when
-              // someone declares a member. The ready condition's message says
-              // that, so the row does not leave the reader guessing.
-              const ready = record.status?.conditions?.find((condition) => condition.type === 'Ready')
-              const explanation =
-                ready && ready.status !== 'True' && ready.message ? ready.message : ready?.status === 'True' ? '成员已声明，清单可用' : ''
-              return (
+      <Panel>
+        <PanelToolbar
+          start={
+            <Typography.Text type="secondary">AI 会话只在资源组的授权范围内读取或沙箱验证；一个对象最多属于一个资源组。</Typography.Text>
+          }
+          end={
+            <>
+              <Button icon={<RefreshCw size={14} />} onClick={refresh} loading={groups.isFetching}>
+                刷新
+              </Button>
+              <Button type="primary" icon={<Plus size={14} />} data-test="create-resource-group" onClick={() => setCreateOpen(true)}>
+                新建资源组
+              </Button>
+            </>
+          }
+        />
+        <Table<ResourceGroup>
+          rowKey={(group) => group.metadata.uid || group.metadata.name}
+          loading={groups.isLoading}
+          dataSource={groups.data?.items}
+          pagination={false}
+          size="small"
+          locale={{ emptyText: '暂无资源组' }}
+          expandable={{
+            // The member list is the group's own fact, so it opens beside the
+            // group rather than replacing the row: a reader comparing groups
+            // keeps the table while reading one group's members. The row itself
+            // carries no click: the expand icon opens this list, and the group's
+            // name is the way into its sessions — one control, one job, so
+            // opening the list cannot throw the reader to another tab.
+            expandedRowRender: (record) => <MemberList api={api} group={record} />,
+            rowExpandable: () => true,
+          }}
+          columns={[
+            {
+              title: '资源组',
+              dataIndex: ['metadata', 'name'],
+              render: (_, record) => (
                 <div>
-                  <Tag color={groupPhaseColor[record.status?.phase || ''] || 'default'}>{record.status?.phase || 'Pending'}</Tag>
-                  {explanation ? <div className="mt-1 text-xs text-gray-500">{explanation}</div> : null}
+                  <Button
+                    type="link"
+                    size="small"
+                    className="!px-0"
+                    data-test={`group-${record.metadata.name}`}
+                    onClick={() => onOpenGroup(record)}
+                  >
+                    {record.metadata.name}
+                  </Button>
+                  <div className="text-xs text-ink-weak">{record.spec.displayName || record.spec.description || '—'}</div>
                 </div>
-              )
+              ),
             },
-          },
-          { title: '环境', key: 'env', width: 90, render: (_, record) => environmentLabel[record.status?.environment || ''] || '—' },
-          {
-            title: '成员',
-            key: 'members',
-            render: (_, record) => (
-              <span>
-                声明 {record.status?.members?.declared ?? 0}
-                <span className="text-gray-500"> · 派生 {record.status?.members?.derived ?? 0}</span>
-                {record.status?.members?.unlabelledWarnings ? (
-                  <Tag color="warning" className="ml-1">
-                    {record.status.members.unlabelledWarnings} 个标签丢失
-                  </Tag>
-                ) : null}
-              </span>
-            ),
-          },
-          { title: '创建时间', key: 'created', width: 170, render: (_, record) => formatDate(record.metadata.creationTimestamp) },
-        ]}
-      />
+            {
+              title: '集群 / 命名空间',
+              key: 'location',
+              render: (_, record) => (
+                <span>
+                  <Typography.Text code>{record.spec.cluster}</Typography.Text>
+                  <span className="text-ink-weak"> / {record.metadata.namespace}</span>
+                </span>
+              ),
+            },
+            {
+              title: '阶段',
+              key: 'phase',
+              width: 220,
+              render: (_, record) => {
+                // The condition is the reading, the phase is the summary: a
+                // "Pending" word reads like the Kubernetes kind, one that moves
+                // on its own, while a group's pending state ends only when
+                // someone declares a member. The ready condition's message says
+                // that, so the row does not leave the reader guessing.
+                const ready = record.status?.conditions?.find((condition) => condition.type === 'Ready')
+                const explanation =
+                  ready && ready.status !== 'True' && ready.message ? ready.message : ready?.status === 'True' ? '成员已声明，清单可用' : ''
+                const phase = record.status?.phase || 'Pending'
+                return (
+                  <div>
+                    <StatusBadge tone={groupPhaseTone[phase]}>{phase}</StatusBadge>
+                    {explanation ? <div className="mt-1 text-xs text-ink-weak">{explanation}</div> : null}
+                  </div>
+                )
+              },
+            },
+            { title: '环境', key: 'env', width: 90, render: (_, record) => environmentLabel[record.status?.environment || ''] || '—' },
+            {
+              title: '成员',
+              key: 'members',
+              render: (_, record) => (
+                <span>
+                  声明 {record.status?.members?.declared ?? 0}
+                  <span className="text-ink-weak"> · 派生 {record.status?.members?.derived ?? 0}</span>
+                  {record.status?.members?.unlabelledWarnings ? (
+                    <Tag color="warning" className="ml-1">
+                      {record.status.members.unlabelledWarnings} 个标签丢失
+                    </Tag>
+                  ) : null}
+                </span>
+              ),
+            },
+            { title: '创建时间', key: 'created', width: 170, render: (_, record) => formatDate(record.metadata.creationTimestamp) },
+          ]}
+        />
+      </Panel>
       <Modal
         title="新建资源组"
         open={createOpen}

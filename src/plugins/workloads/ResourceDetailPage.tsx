@@ -8,7 +8,8 @@ import { resourceApi, type ExternalAccessPort } from '@/api/resource'
 import { useResourceDefinition } from '@/api/resource-catalog'
 import { getResourceConfig, type ResourceConfig } from '@/config/resources'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { StatusBadge } from '@/shell/components/StatusBadge'
+import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
+import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import type { PageProps } from '@/shell/ui-service'
 import type { KubeResource } from '@/types/api'
@@ -119,10 +120,7 @@ function ContainerLinks({
 }) {
   if (!containers.length) return null
   return (
-    <section className="console-section">
-      <Typography.Title level={4} className="console-section-title">
-        容器
-      </Typography.Title>
+    <Section title="容器" className="mt-4">
       <Table
         size="small"
         pagination={false}
@@ -136,7 +134,7 @@ function ContainerLinks({
               config.key === 'pods' ? (
                 <Button
                   type="link"
-                  className="!px-0"
+                  styles={{ root: { paddingInline: 0 } }}
                   onClick={() =>
                     void ctx.router.navigate(
                       scopedPath(
@@ -167,7 +165,7 @@ function ContainerLinks({
           },
         ]}
       />
-    </section>
+    </Section>
   )
 }
 
@@ -405,7 +403,7 @@ export function ResourceDetailPage({
       render: (podName: string) => (
         <Button
           type="link"
-          className="!px-0"
+          styles={{ root: { paddingInline: 0 } }}
           onClick={() => void ctx.router.navigate(scopedPath(ctx, `/control/pods/${encodeURIComponent(podName)}/info`))}
         >
           {podName}
@@ -473,15 +471,9 @@ export function ResourceDetailPage({
       />
       {!ready ? <Alert className="mb-4" type="warning" showIcon message="请先选择集群和空间" /> : null}
       {detailQuery.isError ? (
-        <Alert
-          className="mb-4"
-          type="error"
-          showIcon
-          message="资源刷新失败，页面保留上次成功加载的数据。"
-          description={userFacingError(detailQuery.error)}
-        />
+        <ErrorState title="资源刷新失败，页面保留上次成功加载的数据。" description={userFacingError(detailQuery.error)} className="mb-4" />
       ) : null}
-      <section className="console-panel">
+      <Panel>
         <Tabs
           className="resource-detail-tabs"
           activeKey={config.tabs.includes(activeTab) ? activeTab : config.tabs[0]}
@@ -489,7 +481,7 @@ export function ResourceDetailPage({
             key: tab,
             label: TAB_LABELS[tab],
             children: (
-              <div className="console-panel-body">
+              <PanelBody>
                 {tab === 'info' ? (
                   <>
                     <Descriptions
@@ -505,10 +497,7 @@ export function ResourceDetailPage({
                         { key: 'status', label: '状态', children: status || '—' },
                       ]}
                     />
-                    <section className="console-section">
-                      <Typography.Title level={4} className="console-section-title">
-                        标签与注解
-                      </Typography.Title>
+                    <Section title="标签与注解" className="mt-4">
                       <Space wrap>
                         {Object.entries(resource?.metadata.labels || {}).map(([key, value]) => (
                           <Tag key={`label-${key}`}>
@@ -525,12 +514,9 @@ export function ResourceDetailPage({
                           <Typography.Text type="secondary">暂无标签与注解</Typography.Text>
                         ) : null}
                       </Space>
-                    </section>
+                    </Section>
                     {resource?.data ? (
-                      <section className="console-section">
-                        <Typography.Title level={4} className="console-section-title">
-                          数据
-                        </Typography.Title>
+                      <Section title="数据" className="mt-4">
                         <Table
                           size="small"
                           pagination={false}
@@ -542,20 +528,16 @@ export function ResourceDetailPage({
                           ]}
                           locale={{ emptyText: '暂无数据项' }}
                         />
-                      </section>
+                      </Section>
                     ) : null}
-                    <section className="console-section">
-                      <Typography.Title level={4} className="console-section-title">
-                        Spec 与 Status
-                      </Typography.Title>
-                      <pre className="console-code">{toYAML({ spec: resource?.spec, status: resource?.status })}</pre>
-                    </section>
+                    <Section title="Spec 与 Status" className="mt-4">
+                      <pre className="m-0 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line-soft bg-lane p-3 font-mono text-xs text-ink">
+                        {toYAML({ spec: resource?.spec, status: resource?.status })}
+                      </pre>
+                    </Section>
                     <ContainerLinks ctx={ctx} config={config} resource={resource!} containers={containerRows(resource)} />
                     {config.key === 'services' ? (
-                      <section className="console-section">
-                        <Typography.Title level={4} className="console-section-title">
-                          Endpoints 与关联 Pods
-                        </Typography.Title>
+                      <Section title="Endpoints 与关联 Pods" className="mt-4">
                         <Table
                           size="small"
                           pagination={false}
@@ -577,13 +559,10 @@ export function ResourceDetailPage({
                           columns={podColumns.slice(0, 4)}
                           locale={{ emptyText: '当前选择器没有匹配到 Pod' }}
                         />
-                      </section>
+                      </Section>
                     ) : null}
                     {config.key === 'persistentvolumeclaims' ? (
-                      <section className="console-section">
-                        <Typography.Title level={4} className="console-section-title">
-                          使用此 PVC 的 Pods
-                        </Typography.Title>
+                      <Section title="使用此 PVC 的 Pods" className="mt-4">
                         <Table
                           size="small"
                           pagination={false}
@@ -591,7 +570,7 @@ export function ResourceDetailPage({
                           dataSource={relatedPods}
                           columns={podColumns.slice(0, 4)}
                         />
-                      </section>
+                      </Section>
                     ) : null}
                   </>
                 ) : null}
@@ -665,30 +644,32 @@ export function ResourceDetailPage({
                 ) : null}
                 {tab === 'log' ? (
                   <>
-                    <div className="console-toolbar !border-0 !px-0">
-                      <div className="console-toolbar-left">
+                    <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2.5">
                         <Typography.Text strong>Pod</Typography.Text>
-                        <Select
-                          value={activePod?.metadata.name || ''}
-                          className="console-search"
-                          options={relatedPods.map((pod) => ({ label: pod.metadata.name, value: pod.metadata.name }))}
-                          onChange={(value) => {
-                            setSelectedPod(value)
-                            const pod = relatedPods.find((item) => item.metadata.name === value)
-                            setSelectedContainer(pod ? podContainers(pod)[0] || '' : '')
-                          }}
-                          placeholder="输入 Pod 名称"
-                        />
+                        <div className="w-[min(320px,48vw)]">
+                          <Select
+                            value={activePod?.metadata.name || ''}
+                            options={relatedPods.map((pod) => ({ label: pod.metadata.name, value: pod.metadata.name }))}
+                            onChange={(value) => {
+                              setSelectedPod(value)
+                              const pod = relatedPods.find((item) => item.metadata.name === value)
+                              setSelectedContainer(pod ? podContainers(pod)[0] || '' : '')
+                            }}
+                            placeholder="输入 Pod 名称"
+                          />
+                        </div>
                         <Typography.Text strong>容器</Typography.Text>
-                        <Select
-                          value={activeContainer}
-                          className="console-search"
-                          options={activeContainers.map((container) => ({ label: container, value: container }))}
-                          onChange={(value) => setSelectedContainer(value)}
-                          placeholder="输入容器名称"
-                        />
+                        <div className="w-[min(320px,48vw)]">
+                          <Select
+                            value={activeContainer}
+                            options={activeContainers.map((container) => ({ label: container, value: container }))}
+                            onChange={(value) => setSelectedContainer(value)}
+                            placeholder="输入容器名称"
+                          />
+                        </div>
                       </div>
-                      <div className="console-toolbar-right">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2.5">
                         <Space>
                           <Typography.Text type="secondary">上一实例</Typography.Text>
                           <Switch checked={previousLogs} onChange={setPreviousLogs} />
@@ -698,8 +679,12 @@ export function ResourceDetailPage({
                         </Space>
                       </div>
                     </div>
-                    {logsQuery.isError ? <Alert className="mb-3" type="error" showIcon message={userFacingError(logsQuery.error)} /> : null}
-                    <pre className="console-code resource-log-output">
+                    {logsQuery.isError ? (
+                      <div className="mb-3">
+                        <ErrorState title="日志加载失败" description={userFacingError(logsQuery.error)} />
+                      </div>
+                    ) : null}
+                    <pre className="m-0 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line-soft bg-lane p-3 font-mono text-xs text-ink">
                       {logsQuery.data ? formatPodLogs(logsQuery.data, true) : '暂无日志'}
                     </pre>
                   </>
@@ -710,7 +695,9 @@ export function ResourceDetailPage({
                       为 Service 端口映射外部访问端口。未启用外部访问的端口会移除已有映射。
                     </Typography.Paragraph>
                     {externalQuery.isError ? (
-                      <Alert className="mb-3" type="error" showIcon message={userFacingError(externalQuery.error)} />
+                      <div className="mb-3">
+                        <ErrorState title="外部访问读取失败" description={userFacingError(externalQuery.error)} />
+                      </div>
                     ) : null}
                     <Space className="mb-3">
                       <Button
@@ -777,7 +764,7 @@ export function ResourceDetailPage({
                     />
                   </>
                 ) : null}
-              </div>
+              </PanelBody>
             ),
           }))}
           onChange={(key) => {
@@ -788,7 +775,7 @@ export function ResourceDetailPage({
             goTab(key)
           }}
         />
-      </section>
+      </Panel>
       <YamlEditorModal
         ctx={ctx}
         open={yamlOpen}
@@ -851,7 +838,7 @@ export function ResourceDetailPage({
 
 export function WorkloadDetailContribution({ ctx, params }: { ctx: Context; params: PageProps['params'] }) {
   const config = getResourceConfig(params.workload || '')
-  if (!config) return <Alert type="error" showIcon message="未知资源类型" />
+  if (!config) return <ErrorState title="未知资源类型" />
   const tab = config.tabs.find((item) => item === params.tab) || config.tabs[0]
   return <ResourceDetailPage ctx={ctx} config={config} name={params.instance || ''} activeTab={tab} />
 }

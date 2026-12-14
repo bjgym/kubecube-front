@@ -7,6 +7,8 @@ import { userApi } from '@/api/auth'
 import { clusterApi, namespaceApi } from '@/api/cluster'
 import { scopeApi } from '@/api/scope'
 import { PageHeader } from '@/shell/components/PageHeader'
+import { ErrorState } from '@/shell/components/feedback.tsx'
+import { FieldGrid, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import type { KubeResource } from '@/types/api'
 import {
   mergeTenantQuotaHard,
@@ -266,215 +268,214 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
         }
       />
       {clustersQuery.isError || tenantsQuery.isError || projectsQuery.isError ? (
-        <Alert
-          className="mb-3"
-          type="error"
-          showIcon
-          message={userFacingError(clustersQuery.error || tenantsQuery.error || projectsQuery.error)}
-        />
+        <div className="mb-3">
+          <ErrorState
+            description={userFacingError(clustersQuery.error || tenantsQuery.error || projectsQuery.error)}
+            onRetry={() => void Promise.all([clustersQuery.refetch(), tenantsQuery.refetch(), projectsQuery.refetch()])}
+          />
+        </div>
       ) : null}
-      <section className="console-panel console-panel-body">
-        <Steps
-          current={active}
-          items={steps.map((step) => ({
-            title: step.title,
-            description: completed[step.key] ? '已完成' : step.description,
-            status: completed[step.key] ? 'finish' : undefined,
-          }))}
-          onChange={setActive}
-        />
-      </section>
-      <section className="console-panel mt-4">
-        <div className="console-panel-body">
-          <Typography.Title level={3} className="!mb-1 !text-[18px]">
-            {current.title}
-          </Typography.Title>
-          <Typography.Paragraph type="secondary">{current.description}</Typography.Paragraph>
-
-          {current.key === 'tenant' ? (
-            <Form form={tenantForm} layout="vertical" className="max-w-[680px]" onFinish={(values) => void createTenant(values)}>
-              <Form.Item name="displayName" label="租户名称" rules={[{ required: true, message: '请输入租户名称' }]}>
-                <Input maxLength={63} placeholder="例如：数字零售事业部" />
-              </Form.Item>
-              <Form.Item
-                name="name"
-                label="租户标识"
-                rules={[
-                  { required: true, message: '请输入租户标识' },
-                  { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '请使用小写字母、数字或中划线' },
-                ]}
-              >
-                <Input maxLength={63} placeholder="例如：digital-retail" />
-              </Form.Item>
-              <Button type="primary" htmlType="submit" disabled={!control}>
-                创建租户
-              </Button>
-            </Form>
-          ) : null}
-
-          {current.key === 'tenantQuota' ? (
-            <Form form={tenantQuotaForm} layout="vertical" onFinish={(values) => void saveTenantQuota(values)}>
-              <Space wrap className="mb-4">
-                <Select
-                  showSearch
-                  value={selectedTenantName}
-                  options={tenants.map((tenant) => ({ label: displayName(tenant), value: resourceName(tenant) }))}
-                  onChange={setSelectedTenant}
-                />
-                <Select
-                  showSearch
-                  value={currentCluster}
-                  placeholder="选择成员集群"
-                  options={memberClusters.map((cluster) => ({
-                    label: cluster.clusterDisplayName || cluster.clusterName,
-                    value: cluster.clusterName,
-                  }))}
-                  onChange={setSelectedCluster}
-                />
-              </Space>
-              {quotaQuery.isLoading ? (
-                <Typography.Text type="secondary" className="mb-3 block">
-                  正在读取该租户已有的配额…
-                </Typography.Text>
-              ) : null}
-              {quotaQuery.isError ? (
-                <Alert className="mb-3" type="error" showIcon message={`租户配额读取失败：${userFacingError(quotaQuery.error)}`} />
-              ) : null}
-              <div className="console-form-grid">
-                {TENANT_QUOTA_FIELDS.map((entry) => (
-                  <Form.Item key={entry.field} name={entry.field} label={entry.label} initialValue={0}>
-                    <InputNumber min={0} precision={entry.precision} className="w-full" />
-                  </Form.Item>
-                ))}
-              </div>
-              <Space>
-                <Button
-                  type="primary"
-                  htmlType="submit"
-                  loading={quotaQuery.isFetching}
-                  disabled={!selectedTenantName || !currentCluster || quotaQuery.isLoading}
-                >
-                  保存租户配额
-                </Button>
-                <Button disabled={!selectedTenantName || !currentCluster} onClick={() => void quotaQuery.refetch()}>
-                  重新读取
-                </Button>
-              </Space>
-            </Form>
-          ) : null}
-
-          {current.key === 'project' ? (
-            <Form form={projectForm} layout="vertical" onFinish={(values) => void createProject(values)}>
-              <Form.Item name="tenant" label="所属租户" rules={[{ required: true, message: '请选择租户' }]}>
-                <Select showSearch options={tenants.map((tenant) => ({ label: displayName(tenant), value: resourceName(tenant) }))} />
-              </Form.Item>
-              <div className="console-form-grid">
-                <Form.Item name="displayName" label="项目名称" rules={[{ required: true, message: '请输入项目名称' }]}>
-                  <Input maxLength={63} />
+      <Panel>
+        <PanelBody>
+          <Steps
+            current={active}
+            items={steps.map((step) => ({
+              title: step.title,
+              description: completed[step.key] ? '已完成' : step.description,
+              status: completed[step.key] ? 'finish' : undefined,
+            }))}
+            onChange={setActive}
+          />
+        </PanelBody>
+      </Panel>
+      <Panel className="mt-4">
+        <PanelBody>
+          <Section title={current.title} description={current.description}>
+            {current.key === 'tenant' ? (
+              <Form form={tenantForm} layout="vertical" className="max-w-[680px]" onFinish={(values) => void createTenant(values)}>
+                <Form.Item name="displayName" label="租户名称" rules={[{ required: true, message: '请输入租户名称' }]}>
+                  <Input maxLength={63} placeholder="例如：数字零售事业部" />
                 </Form.Item>
                 <Form.Item
                   name="name"
-                  label="项目标识"
+                  label="租户标识"
                   rules={[
-                    { required: true, message: '请输入项目标识' },
+                    { required: true, message: '请输入租户标识' },
                     { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '请使用小写字母、数字或中划线' },
                   ]}
                 >
-                  <Input maxLength={63} />
+                  <Input maxLength={63} placeholder="例如：digital-retail" />
                 </Form.Item>
-              </div>
-              <Form.Item name="description" label="项目描述">
-                <Input.TextArea rows={3} maxLength={128} showCount />
-              </Form.Item>
-              <Button type="primary" htmlType="submit" disabled={!tenants.length}>
-                创建项目
-              </Button>
-            </Form>
-          ) : null}
+                <Button type="primary" htmlType="submit" disabled={!control}>
+                  创建租户
+                </Button>
+              </Form>
+            ) : null}
 
-          {current.key === 'namespaceQuota' ? (
-            <Form form={namespaceForm} layout="vertical" onFinish={(values) => void createNamespace(values)}>
-              <div className="console-form-grid">
-                <Form.Item name="cluster" label="目标集群" rules={[{ required: true, message: '请选择目标集群' }]}>
+            {current.key === 'tenantQuota' ? (
+              <Form form={tenantQuotaForm} layout="vertical" onFinish={(values) => void saveTenantQuota(values)}>
+                <Space wrap className="mb-4">
                   <Select
                     showSearch
+                    value={selectedTenantName}
+                    options={tenants.map((tenant) => ({ label: displayName(tenant), value: resourceName(tenant) }))}
+                    onChange={setSelectedTenant}
+                  />
+                  <Select
+                    showSearch
+                    value={currentCluster}
+                    placeholder="选择成员集群"
                     options={memberClusters.map((cluster) => ({
                       label: cluster.clusterDisplayName || cluster.clusterName,
                       value: cluster.clusterName,
                     }))}
                     onChange={setSelectedCluster}
                   />
-                </Form.Item>
-                <Form.Item
-                  name="namespace"
-                  label="空间名称"
-                  rules={[
-                    { required: true, message: '请输入空间名称' },
-                    { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '请使用小写字母、数字或中划线' },
-                  ]}
-                >
-                  <Input maxLength={63} />
-                </Form.Item>
-                <Form.Item name="cpu" label="CPU Request（Cores）" initialValue={1}>
-                  <InputNumber min={0} className="w-full" />
-                </Form.Item>
-                <Form.Item name="memory" label="内存 Request（GiB）" initialValue={2}>
-                  <InputNumber min={0} className="w-full" />
-                </Form.Item>
-                <Form.Item name="storage" label="存储 Request（GiB）" initialValue={10}>
-                  <InputNumber min={0} className="w-full" />
-                </Form.Item>
-              </div>
-              <Space className="mb-4" wrap>
-                <Select
-                  value={selectedTenantName}
-                  options={tenants.map((tenant) => ({ label: displayName(tenant), value: resourceName(tenant) }))}
-                  onChange={setSelectedTenant}
-                />
-                <Select
-                  value={selectedProjectName}
-                  options={projectsInTenant.map((project) => ({ label: displayName(project), value: resourceName(project) }))}
-                  onChange={setSelectedProject}
-                />
-              </Space>
-              <Button type="primary" htmlType="submit" disabled={!selectedTenantName || !selectedProjectName || !memberClusters.length}>
-                创建空间与配额
-              </Button>
-            </Form>
-          ) : null}
+                </Space>
+                {quotaQuery.isLoading ? (
+                  <Typography.Text type="secondary" className="mb-3 block">
+                    正在读取该租户已有的配额…
+                  </Typography.Text>
+                ) : null}
+                {quotaQuery.isError ? (
+                  <Alert className="mb-3" type="error" showIcon message={`租户配额读取失败：${userFacingError(quotaQuery.error)}`} />
+                ) : null}
+                <FieldGrid>
+                  {TENANT_QUOTA_FIELDS.map((entry) => (
+                    <Form.Item key={entry.field} name={entry.field} label={entry.label} initialValue={0}>
+                      <InputNumber min={0} precision={entry.precision} className="w-full" />
+                    </Form.Item>
+                  ))}
+                </FieldGrid>
+                <Space>
+                  <Button
+                    type="primary"
+                    htmlType="submit"
+                    loading={quotaQuery.isFetching}
+                    disabled={!selectedTenantName || !currentCluster || quotaQuery.isLoading}
+                  >
+                    保存租户配额
+                  </Button>
+                  <Button disabled={!selectedTenantName || !currentCluster} onClick={() => void quotaQuery.refetch()}>
+                    重新读取
+                  </Button>
+                </Space>
+              </Form>
+            ) : null}
 
-          {current.key === 'member' ? (
-            <Form form={memberForm} layout="vertical" onFinish={(values) => void bindMember(values)}>
-              <Space wrap className="mb-4">
-                <Select
-                  value={selectedTenantName}
-                  options={tenants.map((tenant) => ({ label: displayName(tenant), value: resourceName(tenant) }))}
-                  onChange={setSelectedTenant}
-                />
-                <Select
-                  value={selectedProjectName}
-                  options={projectsInTenant.map((project) => ({ label: displayName(project), value: resourceName(project) }))}
-                  onChange={setSelectedProject}
-                />
-              </Space>
-              <div className="console-form-grid">
-                <Form.Item name="user" label="账号" rules={[{ required: true, message: '请选择账号' }]}>
+            {current.key === 'project' ? (
+              <Form form={projectForm} layout="vertical" onFinish={(values) => void createProject(values)}>
+                <Form.Item name="tenant" label="所属租户" rules={[{ required: true, message: '请选择租户' }]}>
+                  <Select showSearch options={tenants.map((tenant) => ({ label: displayName(tenant), value: resourceName(tenant) }))} />
+                </Form.Item>
+                <FieldGrid>
+                  <Form.Item name="displayName" label="项目名称" rules={[{ required: true, message: '请输入项目名称' }]}>
+                    <Input maxLength={63} />
+                  </Form.Item>
+                  <Form.Item
+                    name="name"
+                    label="项目标识"
+                    rules={[
+                      { required: true, message: '请输入项目标识' },
+                      { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '请使用小写字母、数字或中划线' },
+                    ]}
+                  >
+                    <Input maxLength={63} />
+                  </Form.Item>
+                </FieldGrid>
+                <Form.Item name="description" label="项目描述">
+                  <Input.TextArea rows={3} maxLength={128} showCount />
+                </Form.Item>
+                <Button type="primary" htmlType="submit" disabled={!tenants.length}>
+                  创建项目
+                </Button>
+              </Form>
+            ) : null}
+
+            {current.key === 'namespaceQuota' ? (
+              <Form form={namespaceForm} layout="vertical" onFinish={(values) => void createNamespace(values)}>
+                <FieldGrid>
+                  <Form.Item name="cluster" label="目标集群" rules={[{ required: true, message: '请选择目标集群' }]}>
+                    <Select
+                      showSearch
+                      options={memberClusters.map((cluster) => ({
+                        label: cluster.clusterDisplayName || cluster.clusterName,
+                        value: cluster.clusterName,
+                      }))}
+                      onChange={setSelectedCluster}
+                    />
+                  </Form.Item>
+                  <Form.Item
+                    name="namespace"
+                    label="空间名称"
+                    rules={[
+                      { required: true, message: '请输入空间名称' },
+                      { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '请使用小写字母、数字或中划线' },
+                    ]}
+                  >
+                    <Input maxLength={63} />
+                  </Form.Item>
+                  <Form.Item name="cpu" label="CPU Request（Cores）" initialValue={1}>
+                    <InputNumber min={0} className="w-full" />
+                  </Form.Item>
+                  <Form.Item name="memory" label="内存 Request（GiB）" initialValue={2}>
+                    <InputNumber min={0} className="w-full" />
+                  </Form.Item>
+                  <Form.Item name="storage" label="存储 Request（GiB）" initialValue={10}>
+                    <InputNumber min={0} className="w-full" />
+                  </Form.Item>
+                </FieldGrid>
+                <Space className="mb-4" wrap>
                   <Select
-                    showSearch
-                    options={users.map((user) => ({ label: `${displayName(user)} (${resourceName(user)})`, value: resourceName(user) }))}
+                    value={selectedTenantName}
+                    options={tenants.map((tenant) => ({ label: displayName(tenant), value: resourceName(tenant) }))}
+                    onChange={setSelectedTenant}
                   />
-                </Form.Item>
-                <Form.Item name="role" label="角色" rules={[{ required: true, message: '请选择角色' }]}>
-                  <Select showSearch options={roles.map((role) => ({ label: displayName(role), value: resourceName(role) }))} />
-                </Form.Item>
-              </div>
-              <Button type="primary" htmlType="submit" disabled={!selectedTenantName || !selectedProjectName}>
-                绑定项目成员
-              </Button>
-            </Form>
-          ) : null}
-        </div>
-      </section>
+                  <Select
+                    value={selectedProjectName}
+                    options={projectsInTenant.map((project) => ({ label: displayName(project), value: resourceName(project) }))}
+                    onChange={setSelectedProject}
+                  />
+                </Space>
+                <Button type="primary" htmlType="submit" disabled={!selectedTenantName || !selectedProjectName || !memberClusters.length}>
+                  创建空间与配额
+                </Button>
+              </Form>
+            ) : null}
+
+            {current.key === 'member' ? (
+              <Form form={memberForm} layout="vertical" onFinish={(values) => void bindMember(values)}>
+                <Space wrap className="mb-4">
+                  <Select
+                    value={selectedTenantName}
+                    options={tenants.map((tenant) => ({ label: displayName(tenant), value: resourceName(tenant) }))}
+                    onChange={setSelectedTenant}
+                  />
+                  <Select
+                    value={selectedProjectName}
+                    options={projectsInTenant.map((project) => ({ label: displayName(project), value: resourceName(project) }))}
+                    onChange={setSelectedProject}
+                  />
+                </Space>
+                <FieldGrid>
+                  <Form.Item name="user" label="账号" rules={[{ required: true, message: '请选择账号' }]}>
+                    <Select
+                      showSearch
+                      options={users.map((user) => ({ label: `${displayName(user)} (${resourceName(user)})`, value: resourceName(user) }))}
+                    />
+                  </Form.Item>
+                  <Form.Item name="role" label="角色" rules={[{ required: true, message: '请选择角色' }]}>
+                    <Select showSearch options={roles.map((role) => ({ label: displayName(role), value: resourceName(role) }))} />
+                  </Form.Item>
+                </FieldGrid>
+                <Button type="primary" htmlType="submit" disabled={!selectedTenantName || !selectedProjectName}>
+                  绑定项目成员
+                </Button>
+              </Form>
+            ) : null}
+          </Section>
+        </PanelBody>
+      </Panel>
       <footer className="mt-4 flex items-center justify-between gap-3">
         <Button icon={<ChevronLeft size={14} />} disabled={active === 0} onClick={() => setActive((value) => Math.max(0, value - 1))}>
           上一步

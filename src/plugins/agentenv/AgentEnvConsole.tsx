@@ -32,7 +32,7 @@ export function AgentEnvConsole({
 
   return (
     <AgentEnvContextStore.Provider value={context}>
-      <section className="agentenv-console" data-testid="agentenv-console">
+      <section className="grid gap-4" data-testid="agentenv-console">
         {!scope.cluster ? (
           <Alert
             type="warning"

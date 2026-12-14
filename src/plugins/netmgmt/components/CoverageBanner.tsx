@@ -1,22 +1,28 @@
 import { Alert, Button, Descriptions, Modal, Space, Table, Tag, Tooltip, Typography } from 'antd'
 import { Info } from 'lucide-react'
 import { useState } from 'react'
+import { StatusBadge, alertTypeOf, toneTagColor } from '@/shell/components/feedback.tsx'
+import { Section } from '@/shell/components/primitives.tsx'
 import {
   apiStateBlocksWrite,
   apiStateLabel,
   coverageFacts,
   coverageLabel,
   coverageSummary,
+  coverageTone,
   writeBlockReasons,
   type TagTone,
 } from '../domain/coverage'
 import type { Admission, Capabilities, Coverage } from '../domain/types'
 
-function tagColor(tone: TagTone): string {
-  if (tone === 'success') return 'green'
-  if (tone === 'warning') return 'orange'
-  if (tone === 'danger') return 'red'
-  return 'blue'
+/**
+ * The shell owns the tag palette. This file used to keep its own `TagTone` → antd colour
+ * literals (`green`/`orange`/`red`/`blue`), so a palette change reached whichever plugin
+ * happened to agree and missed the rest. It now only names the domain tone; the colour
+ * comes from `toneTagColor`.
+ */
+function tagColor(tone: TagTone): string | undefined {
+  return toneTagColor(tone)
 }
 
 export function CoverageBanner({
@@ -33,31 +39,33 @@ export function CoverageBanner({
   const [open, setOpen] = useState(false)
   const blocks = writeBlockReasons(coverage, admission ?? undefined)
   const blockingWarnings = coverage.engineWarnings.filter((warning) => warning.severity !== 'info').length
-  const alertType = coverage.status === 'complete' ? 'success' : coverage.status === 'incomplete' ? 'warning' : 'error'
+  const tone = coverageTone(coverage.status)
 
   return (
     <section data-testid="coverage-banner">
       <Alert
-        type={alertType}
+        type={alertTypeOf(tone)}
         showIcon
         title={title ?? coverageSummary(coverage)}
         description={coverage.unsupportedPolicyKinds.length > 0 && blocks.length > 0 ? blocks[0] : undefined}
       />
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
         <Space size={[6, 6]} wrap>
-          <Tag color={tagColor(coverage.status === 'complete' ? 'success' : coverage.status === 'incomplete' ? 'warning' : 'danger')}>
-            覆盖：{coverageLabel(coverage.status)}
-          </Tag>
+          <Tag color={tagColor(tone)}>覆盖：{coverageLabel(coverage.status)}</Tag>
           <Tag>{coverage.scope === 'cluster' ? '集群级分析' : '命名空间级分析'}</Tag>
-          <Tag color={coverage.writeEligible ? 'green' : 'orange'}>{coverage.writeEligible ? '可进入写入预览' : '只读（禁止写入）'}</Tag>
-          {coverage.pairScope !== 'cluster' ? <Tag color="orange">对端覆盖仅同命名空间</Tag> : null}
+          <StatusBadge tone={coverage.writeEligible ? 'success' : 'warning'}>
+            {coverage.writeEligible ? '可进入写入预览' : '只读（禁止写入）'}
+          </StatusBadge>
+          {coverage.pairScope !== 'cluster' ? <StatusBadge tone="warning">对端覆盖仅同命名空间</StatusBadge> : null}
           {coverage.unsupportedPolicyKinds.length > 0 ? (
-            <Tag color="red">未建模策略 {coverage.unsupportedPolicyKinds.length} 类</Tag>
+            <StatusBadge tone="danger">未建模策略 {coverage.unsupportedPolicyKinds.length} 类</StatusBadge>
           ) : null}
-          {coverage.missingInputs.length > 0 ? <Tag color="orange">缺失输入 {coverage.missingInputs.length} 项</Tag> : null}
-          {blockingWarnings > 0 ? <Tag color="red">阻断告警 {blockingWarnings} 项</Tag> : null}
-          <Tag color={coverage.policyProfile.state === 'verified' ? 'green' : 'orange'}>配置档 {coverage.policyProfile.state}</Tag>
-          {admission && admission.writeGate !== 'clear' ? <Tag color="red">准入门禁未通过</Tag> : null}
+          {coverage.missingInputs.length > 0 ? <StatusBadge tone="warning">缺失输入 {coverage.missingInputs.length} 项</StatusBadge> : null}
+          {blockingWarnings > 0 ? <StatusBadge tone="danger">阻断告警 {blockingWarnings} 项</StatusBadge> : null}
+          <StatusBadge tone={coverage.policyProfile.state === 'verified' ? 'success' : 'warning'}>
+            配置档 {coverage.policyProfile.state}
+          </StatusBadge>
+          {admission && admission.writeGate !== 'clear' ? <StatusBadge tone="danger">准入门禁未通过</StatusBadge> : null}
         </Space>
         <Tooltip title="查看服务端判定覆盖与写入资格的全部事实">
           <Button type="link" size="small" icon={<Info size={14} />} onClick={() => setOpen(true)}>
@@ -106,8 +114,7 @@ function CoverageDetailsDialog({
             children: fact.value,
           }))}
         />
-        <section>
-          <Typography.Title level={5}>不可写入的原因</Typography.Title>
+        <Section title="不可写入的原因">
           {blocks.length ? (
             <Alert
               type="warning"
@@ -123,20 +130,18 @@ function CoverageDetailsDialog({
           ) : (
             <Alert type="success" showIcon title="当前覆盖与准入门禁满足写入条件" />
           )}
-        </section>
+        </Section>
         {admission ? (
-          <section>
-            <Typography.Title level={5}>准入门禁</Typography.Title>
+          <Section title="准入门禁">
             <Space wrap>
-              <Tag color={admission.mutatingWebhookState === 'clear' ? 'green' : 'red'}>
+              <StatusBadge tone={admission.mutatingWebhookState === 'clear' ? 'success' : 'danger'}>
                 mutating webhook: {admission.mutatingWebhookState}
-              </Tag>
-              <Tag color={admission.writeGate === 'clear' ? 'green' : 'red'}>writeGate: {admission.writeGate}</Tag>
+              </StatusBadge>
+              <StatusBadge tone={admission.writeGate === 'clear' ? 'success' : 'danger'}>writeGate: {admission.writeGate}</StatusBadge>
             </Space>
-          </section>
+          </Section>
         ) : null}
-        <section>
-          <Typography.Title level={5}>策略配置档与证据</Typography.Title>
+        <Section title="策略配置档与证据">
           <Descriptions
             size="small"
             bordered
@@ -146,9 +151,8 @@ function CoverageDetailsDialog({
               { key: 'evidence', label: '证据', children: coverage.policyProfile.evidence.join('、') || '—' },
             ]}
           />
-        </section>
-        <section>
-          <Typography.Title level={5}>可选策略 API 状态</Typography.Title>
+        </Section>
+        <Section title="可选策略 API 状态">
           <Table
             rowKey="resource"
             size="small"
@@ -161,15 +165,14 @@ function CoverageDetailsDialog({
                 dataIndex: 'state',
                 width: 130,
                 render: (state: Coverage['apiStates'][number]['state']) => (
-                  <Tag color={apiStateBlocksWrite(state) ? 'red' : 'blue'}>{apiStateLabel(state)}</Tag>
+                  <StatusBadge tone={apiStateBlocksWrite(state) ? 'danger' : 'info'}>{apiStateLabel(state)}</StatusBadge>
                 ),
               },
               { title: '说明', dataIndex: 'detail' },
             ]}
           />
-        </section>
-        <section>
-          <Typography.Title level={5}>引擎告警</Typography.Title>
+        </Section>
+        <Section title="引擎告警">
           <Table
             rowKey="code"
             size="small"
@@ -181,14 +184,13 @@ function CoverageDetailsDialog({
                 title: '级别',
                 dataIndex: 'severity',
                 width: 120,
-                render: (severity: string) => <Tag color={severity === 'info' ? 'blue' : 'red'}>{severity}</Tag>,
+                render: (severity: string) => <StatusBadge tone={severity === 'info' ? 'info' : 'danger'}>{severity}</StatusBadge>,
               },
             ]}
           />
-        </section>
+        </Section>
         {capabilities ? (
-          <section>
-            <Typography.Title level={5}>实时能力检查（SSAR）</Typography.Title>
+          <Section title="实时能力检查（SSAR）">
             <Table
               rowKey={(row) => `${row.group}/${row.resource}/${row.verb}/${row.namespace ?? ''}/${row.name ?? ''}`}
               size="small"
@@ -202,13 +204,13 @@ function CoverageDetailsDialog({
                   dataIndex: 'state',
                   width: 90,
                   render: (state: string) => (
-                    <Tag color={state === 'allowed' ? 'green' : state === 'denied' ? 'red' : 'orange'}>{state}</Tag>
+                    <StatusBadge tone={state === 'allowed' ? 'success' : state === 'denied' ? 'danger' : 'warning'}>{state}</StatusBadge>
                   ),
                 },
                 { title: '说明', dataIndex: 'detail' },
               ]}
             />
-          </section>
+          </Section>
         ) : null}
       </Space>
     </Modal>

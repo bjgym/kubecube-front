@@ -1,12 +1,14 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography, message } from 'antd'
+import { Button, Form, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography, message } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { Pencil, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
 import { clusterApi } from '@/api/cluster'
 import { scopeApi } from '@/api/scope'
 import { PageHeader } from '@/shell/components/PageHeader'
+import { ErrorState } from '@/shell/components/feedback.tsx'
+import { FieldGrid, Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import type { ClusterInfo, KubeResource } from '@/types/api'
 import { record, userFacingError } from '../shared'
 
@@ -196,44 +198,50 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
         }
       />
       {quotasQuery.isError || clustersQuery.isError || tenantsQuery.isError ? (
-        <Alert
-          className="mb-3"
-          type="error"
-          showIcon
-          message={userFacingError(quotasQuery.error || clustersQuery.error || tenantsQuery.error)}
-        />
-      ) : null}
-      <section className="console-panel">
-        <div className="console-toolbar">
-          <Space wrap>
-            <Select
-              allowClear
-              value={tenantFilter || undefined}
-              placeholder="全部租户"
-              options={tenants.map((tenant) => ({
-                label: String(record(tenant.spec).displayName || tenant.metadata.name),
-                value: tenant.metadata.name,
-              }))}
-              onChange={(value) => setTenantFilter(value || '')}
-            />
-            <Select
-              allowClear
-              value={clusterFilter || undefined}
-              placeholder="全部集群"
-              options={clusters.map((cluster) => ({ label: clusterName(cluster), value: cluster.clusterName }))}
-              onChange={(value) => setClusterFilter(value || '')}
-            />
-            <Input
-              prefix={<Search size={14} />}
-              placeholder="搜索租户或集群"
-              value={keyword}
-              onChange={(event) => setKeyword(event.target.value)}
-            />
-          </Space>
-          <Typography.Text type="secondary">
-            {filtered.filter((row) => row.quota).length} / {filtered.length} 已配置
-          </Typography.Text>
+        <div className="mb-3">
+          <ErrorState
+            description={userFacingError(quotasQuery.error || clustersQuery.error || tenantsQuery.error)}
+            onRetry={() => void Promise.all([quotasQuery.refetch(), clustersQuery.refetch(), tenantsQuery.refetch()])}
+          />
         </div>
+      ) : null}
+      <Panel>
+        <PanelToolbar
+          start={
+            <Space wrap>
+              <Select
+                allowClear
+                value={tenantFilter || undefined}
+                placeholder="全部租户"
+                options={tenants.map((tenant) => ({
+                  label: String(record(tenant.spec).displayName || tenant.metadata.name),
+                  value: tenant.metadata.name,
+                }))}
+                onChange={(value) => setTenantFilter(value || '')}
+              />
+              <Select
+                allowClear
+                value={clusterFilter || undefined}
+                placeholder="全部集群"
+                options={clusters.map((cluster) => ({ label: clusterName(cluster), value: cluster.clusterName }))}
+                onChange={(value) => setClusterFilter(value || '')}
+              />
+              <div className="w-[min(320px,48vw)]">
+                <Input
+                  prefix={<Search size={14} />}
+                  placeholder="搜索租户或集群"
+                  value={keyword}
+                  onChange={(event) => setKeyword(event.target.value)}
+                />
+              </div>
+            </Space>
+          }
+          end={
+            <Typography.Text type="secondary">
+              {filtered.filter((row) => row.quota).length} / {filtered.length} 已配置
+            </Typography.Text>
+          }
+        />
         <Table
           rowKey="key"
           loading={quotasQuery.isLoading || tenantsQuery.isLoading}
@@ -242,7 +250,7 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
           scroll={{ x: 900 }}
           pagination={{ pageSize: 10, hideOnSinglePage: true }}
         />
-      </section>
+      </Panel>
       <Modal
         open={open}
         title={editing?.quota ? '调整租户配额' : '配置租户配额'}
@@ -260,7 +268,7 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
           </Typography.Paragraph>
         ) : null}
         <Form form={form} layout="vertical" onFinish={(values) => saveMutation.mutate(values)}>
-          <div className="console-form-grid">
+          <FieldGrid>
             {[
               ['requestsCpu', 'CPU Request（Cores）'],
               ['limitsCpu', 'CPU Limit（Cores）'],
@@ -274,7 +282,7 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
                 <InputNumber min={0} precision={key.includes('Gpu') ? 0 : 2} className="w-full" />
               </Form.Item>
             ))}
-          </div>
+          </FieldGrid>
         </Form>
       </Modal>
     </div>

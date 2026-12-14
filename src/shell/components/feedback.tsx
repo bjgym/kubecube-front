@@ -69,6 +69,7 @@ export function ErrorState({
   onRetry,
   retryable = true,
   minHeight,
+  className,
 }: {
   title?: ReactNode
   description?: ReactNode
@@ -77,9 +78,11 @@ export function ErrorState({
   onRetry?: () => void
   retryable?: boolean
   minHeight?: number
+  /** Positioning only — the alert owns its own colour and spacing. */
+  className?: string
 }) {
   return (
-    <div style={minHeight === undefined ? undefined : { minHeight }} className={cn(minHeight === undefined && 'py-3')}>
+    <div style={minHeight === undefined ? undefined : { minHeight }} className={cn(minHeight === undefined && 'py-3', className)}>
       <Alert
         type={alertTypeOf(tone)}
         showIcon

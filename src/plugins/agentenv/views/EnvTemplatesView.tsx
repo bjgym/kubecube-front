@@ -14,6 +14,7 @@ import type {
 } from '../domain/types'
 import { StateBlock } from '../components/StateBlock'
 import { AgentEnvTable } from '../components/AgentEnvTable'
+import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 
 interface PresetForm extends MiddlewarePreset {
   spec_json?: string
@@ -294,9 +295,9 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
   const sharedInstances: MiddlewareInstance[] = (instances.data?.items ?? []).filter((item) => !item.owner_env_id)
 
   return (
-    <section className="agentenv-view" data-testid="agentenv-env-templates-view">
-      <div className="agentenv-toolbar">
-        <span className="text-[var(--color-text-tertiary)]">定义 Runtime、Browser、Git、Bootstrap、网络策略和中间件绑定。</span>
+    <section className="grid min-w-0 gap-3" data-testid="agentenv-env-templates-view">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-ink-sub">定义 Runtime、Browser、Git、Bootstrap、网络策略和中间件绑定。</span>
         <Button className="ml-auto" icon={<RefreshCw size={14} />} loading={templates.isFetching} onClick={() => void templates.refetch()}>
           刷新
         </Button>
@@ -333,7 +334,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
               title: 'Runtime 镜像',
               dataIndex: 'runtime_image',
               minWidth: 260,
-              render: (value: string) => <span className="agentenv-mono">{value}</span>,
+              render: (value: string) => <span className="font-mono">{value}</span>,
             },
             {
               title: 'Browser',
@@ -398,7 +399,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
       >
         {formError ? <Alert className="mb-3" type="error" showIcon title={formError} /> : null}
         <Form form={form} layout="vertical" onFinish={(values) => save.mutate(values)}>
-          <div className="agentenv-grid agentenv-grid-2">
+          <div className="grid gap-3 md:grid-cols-2">
             <Form.Item name="name" label="模板名称" rules={[{ required: true, message: '请输入模板名称' }]}>
               <Input placeholder="例如 fullstack-node-mysql" />
             </Form.Item>
@@ -428,247 +429,269 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
             </Form.Item>
           </div>
 
-          <section className="agentenv-section mb-3">
-            <h3 className="agentenv-section-title">Browser Sidecar</h3>
-            <div className="agentenv-grid agentenv-grid-2">
-              <Form.Item name="browser_enabled" label="启用 Browser" valuePropName="checked">
-                <Switch />
-              </Form.Item>
-              <Form.Item name="enable_novnc" label="启用 noVNC">
-                <Switch />
-              </Form.Item>
-              <Form.Item name="shm_size" label="Browser 共享内存">
-                <Input placeholder="1Gi" />
-              </Form.Item>
-            </div>
-          </section>
+          <Panel className="mb-3">
+            <PanelBody>
+              <Section title="Browser Sidecar">
+                <div className="grid gap-3 md:grid-cols-2">
+                  <Form.Item name="browser_enabled" label="启用 Browser" valuePropName="checked">
+                    <Switch />
+                  </Form.Item>
+                  <Form.Item name="enable_novnc" label="启用 noVNC">
+                    <Switch />
+                  </Form.Item>
+                  <Form.Item name="shm_size" label="Browser 共享内存">
+                    <Input placeholder="1Gi" />
+                  </Form.Item>
+                </div>
+              </Section>
+            </PanelBody>
+          </Panel>
 
-          <section className="agentenv-section mb-3">
-            <h3 className="agentenv-section-title">Git 与 Bootstrap</h3>
-            <div className="agentenv-grid agentenv-grid-2">
-              <Form.Item name={['git_config', 'repo_url']} label="Git 仓库地址">
-                <Input placeholder="https://..." />
-              </Form.Item>
-              <Form.Item name={['git_config', 'branch']} label="分支">
-                <Input placeholder="main" />
-              </Form.Item>
-              <Form.Item name={['git_config', 'commit']} label="Commit">
-                <Input placeholder="可选" />
-              </Form.Item>
-              <Form.Item name={['git_config', 'subdir']} label="子目录">
-                <Input placeholder="可选" />
-              </Form.Item>
-              <Form.Item name={['git_config', 'auth_secret_name']} label="Git 凭据 Secret">
-                <Input placeholder="可选 Secret 名称" />
-              </Form.Item>
-              <Form.Item name="wait_tcp_targets" label="等待 TCP 目标">
-                <Input.TextArea rows={2} placeholder={'每行一个 host:port'} />
-              </Form.Item>
-            </div>
-            <Form.Item name="sql_scripts_json" label="SQL Seed 脚本（JSON 数组）">
-              <Input.TextArea rows={3} placeholder='[{"alias":"main","script":"SELECT 1"}]' />
-            </Form.Item>
-            <div className="agentenv-grid agentenv-grid-2">
-              <Form.Item name="bootstrap_script" label="Bootstrap 脚本">
-                <Input.TextArea rows={6} />
-              </Form.Item>
-              <Form.Item name="reset_script" label="Reset 脚本">
-                <Input.TextArea rows={6} />
-              </Form.Item>
-            </div>
-          </section>
+          <Panel className="mb-3">
+            <PanelBody>
+              <Section title="Git 与 Bootstrap">
+                <div className="grid gap-3 md:grid-cols-2">
+                  <Form.Item name={['git_config', 'repo_url']} label="Git 仓库地址">
+                    <Input placeholder="https://..." />
+                  </Form.Item>
+                  <Form.Item name={['git_config', 'branch']} label="分支">
+                    <Input placeholder="main" />
+                  </Form.Item>
+                  <Form.Item name={['git_config', 'commit']} label="Commit">
+                    <Input placeholder="可选" />
+                  </Form.Item>
+                  <Form.Item name={['git_config', 'subdir']} label="子目录">
+                    <Input placeholder="可选" />
+                  </Form.Item>
+                  <Form.Item name={['git_config', 'auth_secret_name']} label="Git 凭据 Secret">
+                    <Input placeholder="可选 Secret 名称" />
+                  </Form.Item>
+                  <Form.Item name="wait_tcp_targets" label="等待 TCP 目标">
+                    <Input.TextArea rows={2} placeholder={'每行一个 host:port'} />
+                  </Form.Item>
+                </div>
+                <Form.Item name="sql_scripts_json" label="SQL Seed 脚本（JSON 数组）">
+                  <Input.TextArea rows={3} placeholder='[{"alias":"main","script":"SELECT 1"}]' />
+                </Form.Item>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <Form.Item name="bootstrap_script" label="Bootstrap 脚本">
+                    <Input.TextArea rows={6} />
+                  </Form.Item>
+                  <Form.Item name="reset_script" label="Reset 脚本">
+                    <Input.TextArea rows={6} />
+                  </Form.Item>
+                </div>
+              </Section>
+            </PanelBody>
+          </Panel>
 
-          <section className="agentenv-section mb-3">
-            <h3 className="agentenv-section-title">实例环境变量</h3>
-            <Form.List name="env_schema">
-              {(fields, { add, remove }) => (
-                <>
-                  {fields.map((field) => (
-                    <div className="agentenv-section mb-2" key={field.key}>
-                      <div className="agentenv-grid agentenv-grid-2">
-                        <Form.Item name={[field.name, 'key']} label="变量名" rules={[{ required: true, message: '请输入变量名' }]}>
-                          <Input placeholder="MULTICA_SERVER_URL" />
-                        </Form.Item>
-                        <Form.Item name={[field.name, 'label']} label="显示名称" rules={[{ required: true, message: '请输入显示名称' }]}>
-                          <Input placeholder="Multica Server URL" />
-                        </Form.Item>
-                        <Form.Item name={[field.name, 'type']} label="类型" rules={[{ required: true }]}>
-                          <Select
-                            options={[
-                              { value: 'string', label: '字符串' },
-                              { value: 'url', label: 'HTTP(S) URL' },
-                              { value: 'secret', label: '密钥' },
-                            ]}
-                          />
-                        </Form.Item>
-                        <Form.Item name={[field.name, 'group']} label="参数组">
-                          <Input placeholder="multica，留空表示始终启用" />
-                        </Form.Item>
-                        <Form.Item name={[field.name, 'default']} label="非密默认值">
-                          <Input placeholder="密钥类型不能设置默认值" />
-                        </Form.Item>
-                        <Form.Item name={[field.name, 'credential_type']} label="凭据类型">
-                          <Select allowClear options={[{ value: 'multica_token', label: 'Multica Token' }]} />
-                        </Form.Item>
-                        <Form.Item name={[field.name, 'required']} label="组启用时必填" valuePropName="checked">
-                          <Switch />
-                        </Form.Item>
-                      </div>
-                      <Button danger size="small" onClick={() => remove(field.name)}>
-                        移除变量
+          <Panel className="mb-3">
+            <PanelBody>
+              <Section title="实例环境变量">
+                <Form.List name="env_schema">
+                  {(fields, { add, remove }) => (
+                    <>
+                      {fields.map((field) => (
+                        <div className="mb-2 rounded-md border border-line-soft bg-lane p-3" key={field.key}>
+                          <div className="grid gap-3 md:grid-cols-2">
+                            <Form.Item name={[field.name, 'key']} label="变量名" rules={[{ required: true, message: '请输入变量名' }]}>
+                              <Input placeholder="MULTICA_SERVER_URL" />
+                            </Form.Item>
+                            <Form.Item
+                              name={[field.name, 'label']}
+                              label="显示名称"
+                              rules={[{ required: true, message: '请输入显示名称' }]}
+                            >
+                              <Input placeholder="Multica Server URL" />
+                            </Form.Item>
+                            <Form.Item name={[field.name, 'type']} label="类型" rules={[{ required: true }]}>
+                              <Select
+                                options={[
+                                  { value: 'string', label: '字符串' },
+                                  { value: 'url', label: 'HTTP(S) URL' },
+                                  { value: 'secret', label: '密钥' },
+                                ]}
+                              />
+                            </Form.Item>
+                            <Form.Item name={[field.name, 'group']} label="参数组">
+                              <Input placeholder="multica，留空表示始终启用" />
+                            </Form.Item>
+                            <Form.Item name={[field.name, 'default']} label="非密默认值">
+                              <Input placeholder="密钥类型不能设置默认值" />
+                            </Form.Item>
+                            <Form.Item name={[field.name, 'credential_type']} label="凭据类型">
+                              <Select allowClear options={[{ value: 'multica_token', label: 'Multica Token' }]} />
+                            </Form.Item>
+                            <Form.Item name={[field.name, 'required']} label="组启用时必填" valuePropName="checked">
+                              <Switch />
+                            </Form.Item>
+                          </div>
+                          <Button danger size="small" onClick={() => remove(field.name)}>
+                            移除变量
+                          </Button>
+                        </div>
+                      ))}
+                      <Button size="small" icon={<Plus size={13} />} onClick={() => add({ type: 'string', required: false })}>
+                        添加环境变量
                       </Button>
-                    </div>
-                  ))}
-                  <Button size="small" icon={<Plus size={13} />} onClick={() => add({ type: 'string', required: false })}>
-                    添加环境变量
-                  </Button>
-                </>
-              )}
-            </Form.List>
-          </section>
+                    </>
+                  )}
+                </Form.List>
+              </Section>
+            </PanelBody>
+          </Panel>
 
-          <section className="agentenv-section mb-3">
-            <h3 className="agentenv-section-title">中间件预设</h3>
-            <Form.List name="middleware_presets">
-              {(fields, { add, remove }) => (
-                <>
-                  {fields.map((field) => (
-                    <div className="agentenv-section mb-2" key={field.key}>
-                      <div className="agentenv-grid agentenv-grid-2">
-                        <Form.Item name={[field.name, 'alias']} label="Alias" rules={[{ required: true, message: '请输入 Alias' }]}>
-                          <Input placeholder="mysql" />
-                        </Form.Item>
-                        <Form.Item name={[field.name, 'mode']} label="模式">
-                          <Select
-                            options={[
-                              { value: 'dedicated', label: 'dedicated 独占' },
-                              { value: 'shared_attached', label: 'shared_attached 共享' },
-                            ]}
-                          />
-                        </Form.Item>
-                        <Form.Item noStyle shouldUpdate>
-                          {({ getFieldValue }) =>
-                            getFieldValue(['middleware_presets', field.name, 'mode']) === 'shared_attached' ? (
-                              <Form.Item name={[field.name, 'shared_instance_id']} label="共享实例">
-                                <Select
-                                  options={sharedInstances.map((item) => ({
-                                    value: item.id,
-                                    label: `#${item.id} ${item.name} (${item.namespace})`,
-                                  }))}
-                                />
-                              </Form.Item>
-                            ) : (
-                              <Form.Item name={[field.name, 'template_name']} label="模板名称">
-                                <Input placeholder="mysql / redis" />
-                              </Form.Item>
-                            )
-                          }
-                        </Form.Item>
-                        <Form.Item name={[field.name, 'reset_hook']} label="Reset Hook">
-                          <Input placeholder="可选" />
-                        </Form.Item>
-                      </div>
-                      <Form.Item name={[field.name, 'spec_json']} label="Spec Override（JSON 对象）">
-                        <Input.TextArea rows={2} placeholder='{"node_port": 0}' />
-                      </Form.Item>
-                      <Button danger size="small" onClick={() => remove(field.name)}>
-                        移除预设
+          <Panel className="mb-3">
+            <PanelBody>
+              <Section title="中间件预设">
+                <Form.List name="middleware_presets">
+                  {(fields, { add, remove }) => (
+                    <>
+                      {fields.map((field) => (
+                        <div className="mb-2 rounded-md border border-line-soft bg-lane p-3" key={field.key}>
+                          <div className="grid gap-3 md:grid-cols-2">
+                            <Form.Item name={[field.name, 'alias']} label="Alias" rules={[{ required: true, message: '请输入 Alias' }]}>
+                              <Input placeholder="mysql" />
+                            </Form.Item>
+                            <Form.Item name={[field.name, 'mode']} label="模式">
+                              <Select
+                                options={[
+                                  { value: 'dedicated', label: 'dedicated 独占' },
+                                  { value: 'shared_attached', label: 'shared_attached 共享' },
+                                ]}
+                              />
+                            </Form.Item>
+                            <Form.Item noStyle shouldUpdate>
+                              {({ getFieldValue }) =>
+                                getFieldValue(['middleware_presets', field.name, 'mode']) === 'shared_attached' ? (
+                                  <Form.Item name={[field.name, 'shared_instance_id']} label="共享实例">
+                                    <Select
+                                      options={sharedInstances.map((item) => ({
+                                        value: item.id,
+                                        label: `#${item.id} ${item.name} (${item.namespace})`,
+                                      }))}
+                                    />
+                                  </Form.Item>
+                                ) : (
+                                  <Form.Item name={[field.name, 'template_name']} label="模板名称">
+                                    <Input placeholder="mysql / redis" />
+                                  </Form.Item>
+                                )
+                              }
+                            </Form.Item>
+                            <Form.Item name={[field.name, 'reset_hook']} label="Reset Hook">
+                              <Input placeholder="可选" />
+                            </Form.Item>
+                          </div>
+                          <Form.Item name={[field.name, 'spec_json']} label="Spec Override（JSON 对象）">
+                            <Input.TextArea rows={2} placeholder='{"node_port": 0}' />
+                          </Form.Item>
+                          <Button danger size="small" onClick={() => remove(field.name)}>
+                            移除预设
+                          </Button>
+                        </div>
+                      ))}
+                      <Button
+                        size="small"
+                        icon={<Plus size={13} />}
+                        onClick={() => add({ alias: 'mysql', mode: 'dedicated', template_name: 'mysql' })}
+                      >
+                        添加中间件预设
                       </Button>
-                    </div>
-                  ))}
-                  <Button
-                    size="small"
-                    icon={<Plus size={13} />}
-                    onClick={() => add({ alias: 'mysql', mode: 'dedicated', template_name: 'mysql' })}
+                    </>
+                  )}
+                </Form.List>
+              </Section>
+            </PanelBody>
+          </Panel>
+
+          <Panel className="mb-3">
+            <PanelBody>
+              <Section title="动态中间件策略">
+                <div className="grid gap-3 md:grid-cols-2">
+                  <Form.Item name={['dynamic_middleware_policy', 'enabled']} label="允许运行时动态创建/挂载中间件" valuePropName="checked">
+                    <Switch />
+                  </Form.Item>
+                  <Form.Item
+                    name={['dynamic_middleware_policy', 'allow_pod_self_mutate']}
+                    label="允许 Pod 内 Agent 自主变更"
+                    valuePropName="checked"
                   >
-                    添加中间件预设
-                  </Button>
-                </>
-              )}
-            </Form.List>
-          </section>
+                    <Switch />
+                  </Form.Item>
+                  <Form.Item name={['dynamic_middleware_policy', 'allow_shared_attach']} label="允许挂载共享实例" valuePropName="checked">
+                    <Switch />
+                  </Form.Item>
+                  <Form.Item
+                    name={['dynamic_middleware_policy', 'allowed_templates']}
+                    label="允许的 Kit 模板白名单"
+                    extra="留空表示允许全部中间件模板。"
+                  >
+                    <Select
+                      mode="multiple"
+                      allowClear
+                      loading={middlewareKits.isLoading}
+                      placeholder="全部模板"
+                      options={(middlewareKits.data?.items ?? []).map((item) => ({
+                        value: item.name,
+                        label: `${item.name} (${item.type} ${item.version})`,
+                      }))}
+                    />
+                  </Form.Item>
+                  <Form.Item name={['dynamic_middleware_policy', 'max_instances']} label="最大中间件实例数">
+                    <InputNumber min={1} max={100} className="w-full" />
+                  </Form.Item>
+                  <Form.Item name={['dynamic_middleware_policy', 'max_cpu_millicores']} label="CPU 配额（millicores）">
+                    <InputNumber min={1} step={500} className="w-full" />
+                  </Form.Item>
+                  <Form.Item name={['dynamic_middleware_policy', 'max_memory_mb']} label="内存配额（MiB）">
+                    <InputNumber min={1} step={1024} className="w-full" />
+                  </Form.Item>
+                </div>
+              </Section>
+            </PanelBody>
+          </Panel>
 
-          <section className="agentenv-section mb-3">
-            <h3 className="agentenv-section-title">动态中间件策略</h3>
-            <div className="agentenv-grid agentenv-grid-2">
-              <Form.Item name={['dynamic_middleware_policy', 'enabled']} label="允许运行时动态创建/挂载中间件" valuePropName="checked">
-                <Switch />
-              </Form.Item>
-              <Form.Item
-                name={['dynamic_middleware_policy', 'allow_pod_self_mutate']}
-                label="允许 Pod 内 Agent 自主变更"
-                valuePropName="checked"
-              >
-                <Switch />
-              </Form.Item>
-              <Form.Item name={['dynamic_middleware_policy', 'allow_shared_attach']} label="允许挂载共享实例" valuePropName="checked">
-                <Switch />
-              </Form.Item>
-              <Form.Item
-                name={['dynamic_middleware_policy', 'allowed_templates']}
-                label="允许的 Kit 模板白名单"
-                extra="留空表示允许全部中间件模板。"
-              >
-                <Select
-                  mode="multiple"
-                  allowClear
-                  loading={middlewareKits.isLoading}
-                  placeholder="全部模板"
-                  options={(middlewareKits.data?.items ?? []).map((item) => ({
-                    value: item.name,
-                    label: `${item.name} (${item.type} ${item.version})`,
-                  }))}
-                />
-              </Form.Item>
-              <Form.Item name={['dynamic_middleware_policy', 'max_instances']} label="最大中间件实例数">
-                <InputNumber min={1} max={100} className="w-full" />
-              </Form.Item>
-              <Form.Item name={['dynamic_middleware_policy', 'max_cpu_millicores']} label="CPU 配额（millicores）">
-                <InputNumber min={1} step={500} className="w-full" />
-              </Form.Item>
-              <Form.Item name={['dynamic_middleware_policy', 'max_memory_mb']} label="内存配额（MiB）">
-                <InputNumber min={1} step={1024} className="w-full" />
-              </Form.Item>
-            </div>
-          </section>
-
-          <section className="agentenv-section mb-3">
-            <h3 className="agentenv-section-title">网络策略与模型</h3>
-            <div className="agentenv-grid agentenv-grid-2">
-              <Form.Item name={['network_policy_spec', 'mode']} label="网络策略模式">
-                <Select
-                  options={[
-                    { value: 'standard', label: 'standard' },
-                    { value: 'strict_no_egress', label: 'strict_no_egress' },
-                  ]}
-                />
-              </Form.Item>
-              <Form.Item name="llm_provider_id" label="绑定 LLM Provider">
-                <Select
-                  allowClear
-                  options={(providers.data?.items ?? []).map((item) => ({
-                    value: item.id,
-                    label: `${item.name} (${llmProviderRouteLabel(item)})`,
-                  }))}
-                />
-              </Form.Item>
-              <Form.Item name={['network_policy_spec', 'denied_cidrs_text']} label="禁止访问 CIDR">
-                <Input.TextArea rows={2} placeholder="每行一个 CIDR" />
-              </Form.Item>
-              <Form.Item name={['network_policy_spec', 'allowed_egress_cidrs_text']} label="允许出站 CIDR">
-                <Input.TextArea rows={2} placeholder="每行一个 CIDR" />
-              </Form.Item>
-              <Form.Item name={['network_policy_spec', 'allowed_namespaces_text']} label="允许访问命名空间">
-                <Input.TextArea rows={2} placeholder="每行一个命名空间" />
-              </Form.Item>
-              <Form.Item name="allow_secret_override" label="允许用户自带模型密钥" valuePropName="checked">
-                <Switch />
-              </Form.Item>
-            </div>
-            <Form.Item name="runtime_resources_json" label="Runtime Resources（JSON 对象）">
-              <Input.TextArea rows={2} placeholder='{"requests":{"cpu":"500m","memory":"1Gi"}}' />
-            </Form.Item>
-          </section>
+          <Panel className="mb-3">
+            <PanelBody>
+              <Section title="网络策略与模型">
+                <div className="grid gap-3 md:grid-cols-2">
+                  <Form.Item name={['network_policy_spec', 'mode']} label="网络策略模式">
+                    <Select
+                      options={[
+                        { value: 'standard', label: 'standard' },
+                        { value: 'strict_no_egress', label: 'strict_no_egress' },
+                      ]}
+                    />
+                  </Form.Item>
+                  <Form.Item name="llm_provider_id" label="绑定 LLM Provider">
+                    <Select
+                      allowClear
+                      options={(providers.data?.items ?? []).map((item) => ({
+                        value: item.id,
+                        label: `${item.name} (${llmProviderRouteLabel(item)})`,
+                      }))}
+                    />
+                  </Form.Item>
+                  <Form.Item name={['network_policy_spec', 'denied_cidrs_text']} label="禁止访问 CIDR">
+                    <Input.TextArea rows={2} placeholder="每行一个 CIDR" />
+                  </Form.Item>
+                  <Form.Item name={['network_policy_spec', 'allowed_egress_cidrs_text']} label="允许出站 CIDR">
+                    <Input.TextArea rows={2} placeholder="每行一个 CIDR" />
+                  </Form.Item>
+                  <Form.Item name={['network_policy_spec', 'allowed_namespaces_text']} label="允许访问命名空间">
+                    <Input.TextArea rows={2} placeholder="每行一个命名空间" />
+                  </Form.Item>
+                  <Form.Item name="allow_secret_override" label="允许用户自带模型密钥" valuePropName="checked">
+                    <Switch />
+                  </Form.Item>
+                </div>
+                <Form.Item name="runtime_resources_json" label="Runtime Resources（JSON 对象）">
+                  <Input.TextArea rows={2} placeholder='{"requests":{"cpu":"500m","memory":"1Gi"}}' />
+                </Form.Item>
+              </Section>
+            </PanelBody>
+          </Panel>
         </Form>
       </Modal>
     </section>

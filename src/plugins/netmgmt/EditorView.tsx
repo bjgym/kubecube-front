@@ -2,6 +2,7 @@ import { Alert, Button, Checkbox, Input, Space, Tag, Typography } from 'antd'
 import { ArrowLeft, FlaskConical, Save, ShieldCheck } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
+import { Section } from '@/shell/components/primitives.tsx'
 import { previewFromError, writeResponseFromError, type ApiClient } from './domain/api'
 import { classifyFailure, type FailureInfo } from './domain/reasons'
 import { draftFromObject, draftToCandidate, emptyDraft, parseCandidateJson, validateDraft, type PolicyDraft } from './domain/policy-form'
@@ -289,11 +290,9 @@ function EditorSession({
           {mode === 'delete' ? (
             <>
               <Alert type="error" showIcon message="删除操作不可自动回滚：请先预览影响，确认后才会发出真实删除请求。" />
-              <section className="grid gap-2">
-                <Typography.Title level={5}>当前目标对象</Typography.Title>
-                <Typography.Text type="secondary">请保存该对象与摘要，删除后人工回滚需要它。</Typography.Text>
+              <Section title="当前目标对象" description="请保存该对象与摘要，删除后人工回滚需要它。">
                 <JsonBlock title="目标对象 targetObject" value={target?.object} open />
-              </section>
+              </Section>
               <Button
                 type="primary"
                 icon={<FlaskConical size={14} />}

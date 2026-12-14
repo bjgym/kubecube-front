@@ -23,7 +23,9 @@ import { useMemo, useState } from 'react'
 import { clusterApi, clusterInstallApi } from '@/api/cluster'
 import { resourceApi } from '@/api/resource'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { StatusBadge } from '@/shell/components/StatusBadge'
+import { ErrorState } from '@/shell/components/feedback.tsx'
+import { FieldGrid, Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
+import { StatusBadge } from '@/shell/components/feedback.tsx'
 import { useFeatureState } from '@/shell/feature-service'
 import type { ClusterInfo, OnboardCommand } from '@/types/api'
 import { record, userFacingError } from '../shared'
@@ -358,26 +360,29 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
         />
       ) : null}
       {query.isError ? (
-        <Alert
-          className="mb-3"
-          type="error"
-          showIcon
-          message="集群列表刷新失败，当前仍显示上次成功加载的数据。"
-          description={userFacingError(query.error)}
-        />
-      ) : null}
-      <section className="console-panel">
-        <div className="console-toolbar">
-          <Input
-            allowClear
-            className="console-search"
-            prefix={<Search size={14} />}
-            placeholder="搜索集群名称或标识"
-            value={keyword}
-            onChange={(event) => setKeyword(event.target.value)}
+        <div className="mb-3">
+          <ErrorState
+            title="集群列表刷新失败，当前仍显示上次成功加载的数据。"
+            description={userFacingError(query.error)}
+            onRetry={() => void query.refetch()}
           />
-          <Typography.Text type="secondary">共 {clusters.length} 个集群</Typography.Text>
         </div>
+      ) : null}
+      <Panel>
+        <PanelToolbar
+          start={
+            <div className="w-[min(320px,48vw)]">
+              <Input
+                allowClear
+                prefix={<Search size={14} />}
+                placeholder="搜索集群名称或标识"
+                value={keyword}
+                onChange={(event) => setKeyword(event.target.value)}
+              />
+            </div>
+          }
+          end={<Typography.Text type="secondary">共 {clusters.length} 个集群</Typography.Text>}
+        />
         <Table
           rowKey="clusterName"
           loading={query.isLoading}
@@ -387,7 +392,7 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
           pagination={{ pageSize: 10, hideOnSinglePage: true }}
           locale={{ emptyText: keyword ? '没有匹配的集群' : '暂无集群' }}
         />
-      </section>
+      </Panel>
 
       <Modal
         open={onboardOpen}
@@ -523,7 +528,7 @@ function NamespaceOnboardForm({ onSubmit }: { onSubmit: (values: NamespaceOnboar
         }
       />
       <Form form={form} layout="vertical" onFinish={onSubmit}>
-        <div className="console-form-grid">
+        <FieldGrid>
           <Form.Item
             name="clusterName"
             label="集群标识"
@@ -537,7 +542,7 @@ function NamespaceOnboardForm({ onSubmit }: { onSubmit: (values: NamespaceOnboar
           <Form.Item name="managedNamespace" label="命名空间" rules={[{ required: true, message: '请输入要接入的命名空间' }]}>
             <Input placeholder="你在该集群中拥有全部权限的命名空间" />
           </Form.Item>
-        </div>
+        </FieldGrid>
         <Form.Item name="clusterDisplayName" label="集群名称" extra="可留空，留空时显示集群标识。">
           <Input maxLength={100} prefix={<Server size={13} />} />
         </Form.Item>
@@ -550,7 +555,7 @@ function NamespaceOnboardForm({ onSubmit }: { onSubmit: (values: NamespaceOnboar
           rules={[{ required: true, message: '请输入 KubeConfig' }]}
           extra="平台会保存这份凭据用于访问该命名空间，请确认它属于你愿意交由平台持有的账号。"
         >
-          <Input.TextArea rows={8} className="!font-[var(--font-num)]" placeholder="粘贴 KubeConfig 内容" />
+          <Input.TextArea rows={8} className="font-mono" placeholder="粘贴 KubeConfig 内容" />
         </Form.Item>
       </Form>
     </>
@@ -574,7 +579,7 @@ function PushOnboardForm({ form, onSubmit }: { form: ReturnType<typeof Form.useF
         }
       />
       <Form form={form} layout="vertical" initialValues={{ networkType: 'cilium' }} onFinish={onSubmit}>
-        <div className="console-form-grid">
+        <FieldGrid>
           <Form.Item name="clusterDisplayName" label="集群名称" extra="可留空，留空时显示集群标识。">
             <Input maxLength={100} prefix={<Server size={13} />} />
           </Form.Item>
@@ -588,7 +593,7 @@ function PushOnboardForm({ form, onSubmit }: { form: ReturnType<typeof Form.useF
           >
             <Input />
           </Form.Item>
-        </div>
+        </FieldGrid>
         <Form.Item name="description" label="描述">
           <Input maxLength={128} showCount />
         </Form.Item>
@@ -605,7 +610,7 @@ function PushOnboardForm({ form, onSubmit }: { form: ReturnType<typeof Form.useF
           rules={[{ required: true, message: '请输入 KubeConfig' }]}
           extra="平台会保存这份凭据用于持续访问该集群，请确认它属于你愿意交由平台持有的账号。"
         >
-          <Input.TextArea rows={8} className="!font-[var(--font-num)]" placeholder="粘贴 KubeConfig 内容" />
+          <Input.TextArea rows={8} className="font-mono" placeholder="粘贴 KubeConfig 内容" />
         </Form.Item>
         <AntdUpload
           accept=".yaml,.yml,.conf,.config"
@@ -700,7 +705,7 @@ function RegisterOnboardPanel({ clusterName, onClusterName }: { clusterName: str
               </Button>
             </div>
           </div>
-          <pre className="mb-2 overflow-auto rounded border border-[var(--color-line-soft)] p-3 text-xs whitespace-pre-wrap break-all">
+          <pre className="mb-2 overflow-auto rounded-md border border-line-soft bg-lane p-3 font-mono text-xs whitespace-pre-wrap break-all">
             {live.command}
           </pre>
           <Alert

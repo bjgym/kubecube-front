@@ -5,11 +5,21 @@ import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import type { AgentPermissionRequest, AgentPermissionRequestView, AgentPermissionResolved } from '@/types/agent'
 import { ApiError } from '@/api/http'
+import type { Tone } from '@/shell/components/feedback.tsx'
+import { StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
+import { Panel, PanelToolbar, Section } from '@/shell/components/primitives.tsx'
 import { userFacingError } from '../../shared'
 import { formatDate } from '@/utils/format'
 import { ResolvedPreview } from './PermissionsView'
 
-const phaseColor: Record<string, string> = { Pending: 'gold', Approved: 'green', Rejected: 'red', Expired: 'default', Cancelled: 'default' }
+/** The request phases and the tone each one reads in. */
+const phaseTone: Record<string, Tone> = {
+  Pending: 'warning',
+  Approved: 'success',
+  Rejected: 'danger',
+  Expired: 'neutral',
+  Cancelled: 'neutral',
+}
 
 type Kind = 'permission' | 'change'
 type PhaseFilter = '' | 'Pending' | 'Approved' | 'Rejected'
@@ -52,12 +62,9 @@ function RequestDetail({ view, resolved }: { view: AgentPermissionRequestView; r
         <Alert type="info" showIcon className="mt-3" title="我不能审批这条申请" description={view.why} />
       ) : null}
       {resolved ? (
-        <>
-          <Typography.Title level={5} className="mt-4 !mb-2">
-            范围预览
-          </Typography.Title>
+        <Section title="范围预览" className="mt-4">
           <ResolvedPreview resolved={resolved} />
-        </>
+        </Section>
       ) : null}
       {view.decidable ? (
         <Alert
@@ -76,14 +83,14 @@ function RequestDetail({ view, resolved }: { view: AgentPermissionRequestView; r
 function AccessTag({ view }: { view: AgentPermissionRequestView }) {
   if (view.decidable) {
     return (
-      <Tag color="green" icon={<CheckCircle2 size={12} />}>
+      <Tag color={toneTagColor('success')} icon={<CheckCircle2 size={12} />}>
         可审批
       </Tag>
     )
   }
   if (view.access === 'readonly') {
     return (
-      <Tag color="blue" icon={<Eye size={12} />}>
+      <Tag color={toneTagColor('info')} icon={<Eye size={12} />}>
         只读可见
       </Tag>
     )
@@ -145,31 +152,6 @@ export function RequestsView({ api }: { api: AgentApi }) {
 
   return (
     <div>
-      <Space className="mb-3 w-full justify-between">
-        <Space>
-          <Segmented
-            value={kind}
-            onChange={(value) => setKind(value as Kind)}
-            options={[
-              { value: 'permission', label: '权限申请' },
-              { value: 'change', label: '变更单' },
-            ]}
-          />
-          <Segmented
-            value={phase}
-            onChange={(value) => setPhase(value as PhaseFilter)}
-            options={[
-              { value: '', label: '全部阶段' },
-              { value: 'Pending', label: '待审批' },
-              { value: 'Approved', label: '已通过' },
-              { value: 'Rejected', label: '已驳回' },
-            ]}
-          />
-        </Space>
-        <Button icon={<RefreshCw size={14} />} onClick={() => void requests.refetch()} loading={requests.isFetching}>
-          刷新
-        </Button>
-      </Space>
       {requests.isError ? (
         // The new list answers per row rather than refusing the page, so a 403
         // here means the caller cannot read permission requests at all. Say what
@@ -227,95 +209,127 @@ export function RequestsView({ api }: { api: AgentApi }) {
           description="变更单的审批进度与证据绑定在对象上，请切换到变更单页签查看详情与审批。"
         />
       ) : null}
-      <Table<AgentPermissionRequestView>
-        rowKey={(view) => view.request.metadata.uid || view.request.metadata.name}
-        loading={requests.isLoading}
-        dataSource={rows}
-        pagination={false}
-        size="small"
-        locale={{ emptyText: '暂无与当前身份相关的申请' }}
-        columns={[
-          { title: '申请', key: 'name', width: 220, render: (_, view) => view.request.metadata.name },
-          {
-            title: '发起会话',
-            key: 'session',
-            width: 200,
-            render: (_, view) => view.request.spec.sessionRef?.name || '—',
-          },
-          { title: '申请原因', key: 'reason', ellipsis: true, render: (_, view) => view.request.spec.reason || '—' },
-          {
-            title: '所属租户',
-            key: 'tenant',
-            width: 130,
-            render: (_, view) => (view.tenant ? <Typography.Text code>{view.tenant}</Typography.Text> : '—'),
-          },
-          {
-            title: '阶段',
-            key: 'phase',
-            width: 110,
-            render: (_, view) => (
-              <Tag color={phaseColor[view.request.status?.phase || 'Pending']}>{view.request.status?.phase || 'Pending'}</Tag>
-            ),
-          },
-          {
-            title: '审批进度',
-            key: 'approvals',
-            width: 100,
-            render: (_, view) => `${view.request.status?.approvals?.length || 0} / ${view.request.status?.requiredApprovers || 1}`,
-          },
-          {
-            title: '我的权限',
-            key: 'access',
-            width: 110,
-            render: (_, view) => <AccessTag view={view} />,
-          },
-          { title: '创建时间', key: 'created', width: 160, render: (_, view) => formatDate(view.request.metadata.creationTimestamp) },
-          {
-            title: '操作',
-            key: 'actions',
-            width: 190,
-            render: (_, view) => (
-              <Space>
-                <Button
-                  size="small"
-                  type="link"
-                  data-test={`open-permission-request-${view.request.metadata.name}`}
-                  onClick={() => setDetail(view)}
-                >
-                  详情
-                </Button>
-                {/* The buttons exist only where the backend said "decide": a
-                    read-only row is the platform administrator watching a
-                    tenant's queue, and a button there would be a promise the
-                    API refuses. */}
-                {view.decidable && view.request.status?.phase === 'Pending' ? (
-                  <>
-                    <Button
-                      size="small"
-                      type="link"
-                      icon={<CheckCircle2 size={13} />}
-                      data-test={`approve-request-${view.request.metadata.name}`}
-                      onClick={() => approve.mutate(view.request)}
-                    >
-                      同意
-                    </Button>
-                    <Button
-                      size="small"
-                      type="link"
-                      danger
-                      icon={<XCircle size={13} />}
-                      data-test={`reject-request-${view.request.metadata.name}`}
-                      onClick={() => reject.mutate(view.request)}
-                    >
-                      驳回
-                    </Button>
-                  </>
-                ) : null}
-              </Space>
-            ),
-          },
-        ]}
-      />
+      <Panel>
+        <PanelToolbar
+          start={
+            <>
+              <Segmented
+                value={kind}
+                onChange={(value) => setKind(value as Kind)}
+                options={[
+                  { value: 'permission', label: '权限申请' },
+                  { value: 'change', label: '变更单' },
+                ]}
+              />
+              <Segmented
+                value={phase}
+                onChange={(value) => setPhase(value as PhaseFilter)}
+                options={[
+                  { value: '', label: '全部阶段' },
+                  { value: 'Pending', label: '待审批' },
+                  { value: 'Approved', label: '已通过' },
+                  { value: 'Rejected', label: '已驳回' },
+                ]}
+              />
+            </>
+          }
+          end={
+            <Button icon={<RefreshCw size={14} />} onClick={() => void requests.refetch()} loading={requests.isFetching}>
+              刷新
+            </Button>
+          }
+        />
+        <Table<AgentPermissionRequestView>
+          rowKey={(view) => view.request.metadata.uid || view.request.metadata.name}
+          loading={requests.isLoading}
+          dataSource={rows}
+          pagination={false}
+          size="small"
+          locale={{ emptyText: '暂无与当前身份相关的申请' }}
+          columns={[
+            { title: '申请', key: 'name', width: 220, render: (_, view) => view.request.metadata.name },
+            {
+              title: '发起会话',
+              key: 'session',
+              width: 200,
+              render: (_, view) => view.request.spec.sessionRef?.name || '—',
+            },
+            { title: '申请原因', key: 'reason', ellipsis: true, render: (_, view) => view.request.spec.reason || '—' },
+            {
+              title: '所属租户',
+              key: 'tenant',
+              width: 130,
+              render: (_, view) => (view.tenant ? <Typography.Text code>{view.tenant}</Typography.Text> : '—'),
+            },
+            {
+              title: '阶段',
+              key: 'phase',
+              width: 110,
+              render: (_, view) => {
+                const status = view.request.status?.phase || 'Pending'
+                return <StatusBadge tone={phaseTone[status]}>{status}</StatusBadge>
+              },
+            },
+            {
+              title: '审批进度',
+              key: 'approvals',
+              width: 100,
+              render: (_, view) => `${view.request.status?.approvals?.length || 0} / ${view.request.status?.requiredApprovers || 1}`,
+            },
+            {
+              title: '我的权限',
+              key: 'access',
+              width: 110,
+              render: (_, view) => <AccessTag view={view} />,
+            },
+            { title: '创建时间', key: 'created', width: 160, render: (_, view) => formatDate(view.request.metadata.creationTimestamp) },
+            {
+              title: '操作',
+              key: 'actions',
+              width: 190,
+              render: (_, view) => (
+                <Space>
+                  <Button
+                    size="small"
+                    type="link"
+                    data-test={`open-permission-request-${view.request.metadata.name}`}
+                    onClick={() => setDetail(view)}
+                  >
+                    详情
+                  </Button>
+                  {/* The buttons exist only where the backend said "decide": a
+                      read-only row is the platform administrator watching a
+                      tenant's queue, and a button there would be a promise the
+                      API refuses. */}
+                  {view.decidable && view.request.status?.phase === 'Pending' ? (
+                    <>
+                      <Button
+                        size="small"
+                        type="link"
+                        icon={<CheckCircle2 size={13} />}
+                        data-test={`approve-request-${view.request.metadata.name}`}
+                        onClick={() => approve.mutate(view.request)}
+                      >
+                        同意
+                      </Button>
+                      <Button
+                        size="small"
+                        type="link"
+                        danger
+                        icon={<XCircle size={13} />}
+                        data-test={`reject-request-${view.request.metadata.name}`}
+                        onClick={() => reject.mutate(view.request)}
+                      >
+                        驳回
+                      </Button>
+                    </>
+                  ) : null}
+                </Space>
+              ),
+            },
+          ]}
+        />
+      </Panel>
       <Modal
         title={`权限申请 · ${detail?.request.metadata.name || ''}`}
         open={Boolean(detail)}

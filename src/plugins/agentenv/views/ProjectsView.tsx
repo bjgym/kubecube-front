@@ -17,6 +17,7 @@ import type {
 } from '../domain/types'
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { StateBlock } from '../components/StateBlock'
+import { Section } from '@/shell/components/primitives.tsx'
 
 interface StageForm extends PipelineStageSpec {
   source_index?: number
@@ -313,8 +314,8 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
   }
 
   return (
-    <section className="agentenv-view" data-testid="baseline-projects-view">
-      <div className="agentenv-toolbar">
+    <section className="grid min-w-0 gap-3" data-testid="baseline-projects-view">
+      <div className="flex flex-wrap items-center gap-2">
         <div>
           <Typography.Title level={4} className="!mb-1">
             项目库
@@ -354,7 +355,7 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
               render: (_value, row) => (
                 <button type="button" className="agentenv-link-button" onClick={() => openEdit(row)}>
                   <strong>{row.display_name || row.name}</strong>
-                  <span className="agentenv-mono">{row.name}</span>
+                  <span className="font-mono">{row.name}</span>
                 </button>
               ),
             },
@@ -369,7 +370,7 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
               dataIndex: 'repo_url',
               minWidth: 260,
               ellipsis: true,
-              render: (value: string) => <span className="agentenv-mono">{value}</span>,
+              render: (value: string) => <span className="font-mono">{value}</span>,
             },
             { title: '默认分支', dataIndex: 'default_branch', width: 130 },
             {
@@ -443,7 +444,7 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
           </Form.Item>
           {presets.error ? <Alert type="error" showIcon title="工程预制加载失败" description={errorMessage(presets.error)} /> : null}
 
-          <div className="agentenv-grid agentenv-grid-2">
+          <div className="grid gap-3 md:grid-cols-2">
             <Form.Item name="name" label="项目标识" rules={[{ required: true, message: '请输入项目标识' }]}>
               <Input placeholder="order-service" />
             </Form.Item>
@@ -459,11 +460,11 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
           </div>
 
           <Form.Item name="repo_url" label="Git 仓库地址" rules={[{ required: true, message: '请输入 Git 仓库地址' }]}>
-            <Input className="agentenv-mono" placeholder="https://git.example.com/group/repo.git" />
+            <Input className="font-mono" placeholder="https://git.example.com/group/repo.git" />
           </Form.Item>
-          <div className="agentenv-grid agentenv-grid-2">
+          <div className="grid gap-3 md:grid-cols-2">
             <Form.Item name="subdir" label="Monorepo 子目录">
-              <Input className="agentenv-mono" placeholder="services/order" />
+              <Input className="font-mono" placeholder="services/order" />
             </Form.Item>
             <Form.Item name="description" label="说明">
               <Input />
@@ -490,11 +491,7 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
             </Form.Item>
           </div>
 
-          <section className="agentenv-section">
-            <div className="agentenv-toolbar">
-              <h3 className="agentenv-section-title">流水线阶段</h3>
-              <Typography.Text type="secondary">可启停标准阶段，并插入自定义脚本节点。</Typography.Text>
-            </div>
+          <Section title="流水线阶段" description="可启停标准阶段，并插入自定义脚本节点。">
             <Form.List name="stages">
               {(fields, { add, remove }) => (
                 <div className="grid gap-3">
@@ -523,7 +520,7 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
                             <div className="grid gap-3">
                               <div className="agentenv-stage-grid">
                                 <Form.Item name={[field.name, 'id']} label="阶段 ID" rules={[{ required: true, message: '请输入阶段 ID' }]}>
-                                  <Input className="agentenv-mono" />
+                                  <Input className="font-mono" />
                                 </Form.Item>
                                 <Form.Item name={[field.name, 'name']} label="名称" rules={[{ required: true, message: '请输入阶段名称' }]}>
                                   <Input />
@@ -542,7 +539,7 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
                                   />
                                 </Form.Item>
                                 <Form.Item name={[field.name, 'image']} label="执行镜像">
-                                  <Input className="agentenv-mono" placeholder="留空使用工程类型默认镜像" />
+                                  <Input className="font-mono" placeholder="留空使用工程类型默认镜像" />
                                 </Form.Item>
                                 <Form.Item name={[field.name, 'timeout_sec']} label="超时（秒）">
                                   <InputNumber min={0} className="w-full" />
@@ -555,16 +552,16 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
                                   onClick={() => remove(field.name)}
                                 />
                               </div>
-                              <div className="agentenv-grid agentenv-grid-2">
+                              <div className="grid gap-3 md:grid-cols-2">
                                 <Form.Item name={[field.name, 'params_json']} label="结构化参数 JSON">
-                                  <Input.TextArea className="agentenv-mono" rows={4} />
+                                  <Input.TextArea className="font-mono" rows={4} />
                                 </Form.Item>
                                 <Form.Item name={[field.name, 'env_json']} label="环境变量 JSON">
-                                  <Input.TextArea className="agentenv-mono" rows={4} />
+                                  <Input.TextArea className="font-mono" rows={4} />
                                 </Form.Item>
                               </div>
                               <Form.Item name={[field.name, 'custom_script']} label="自定义 / 覆盖 Shell 脚本">
-                                <Input.TextArea className="agentenv-mono" rows={4} placeholder="留空使用阶段默认脚本" />
+                                <Input.TextArea className="font-mono" rows={4} placeholder="留空使用阶段默认脚本" />
                               </Form.Item>
                             </div>
                           ),
@@ -594,10 +591,10 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
                 </div>
               )}
             </Form.List>
-          </section>
+          </Section>
 
-          <section className="agentenv-section mt-3">
-            <div className="agentenv-grid agentenv-grid-2">
+          <Section className="mt-3">
+            <div className="grid gap-3 md:grid-cols-2">
               <Form.Item name={['deploy_spec', 'container_port']} label="容器端口">
                 <InputNumber min={1} max={65535} className="w-full" />
               </Form.Item>
@@ -614,11 +611,11 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
                 />
               </Form.Item>
               <Form.Item name={['deploy_spec', 'dockerfile_path']} label="Dockerfile 路径">
-                <Input className="agentenv-mono" placeholder="Dockerfile" />
+                <Input className="font-mono" placeholder="Dockerfile" />
               </Form.Item>
             </div>
             <Form.Item name={['deploy_spec', 'inline_dockerfile']} label="内联 Dockerfile">
-              <Input.TextArea className="agentenv-mono" rows={5} />
+              <Input.TextArea className="font-mono" rows={5} />
             </Form.Item>
             {projectType === 'web_spa' ? (
               <Form.Item label="Nginx API 反代规则">
@@ -661,13 +658,13 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
                 </Form.List>
               </Form.Item>
             ) : null}
-          </section>
+          </Section>
 
-          <section className="agentenv-section mt-3">
-            <div className="agentenv-toolbar">
-              <h3 className="agentenv-section-title">Dockerfile / Nginx 预览</h3>
+          <Section
+            className="mt-3"
+            title="Dockerfile / Nginx 预览"
+            extra={
               <Button
-                className="ml-auto"
                 size="small"
                 icon={<FileCode2 size={13} />}
                 loading={previewLoading}
@@ -675,16 +672,23 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
               >
                 刷新预览
               </Button>
-            </div>
-            <pre className="agentenv-code" data-testid="baseline-project-dockerfile-preview">
+            }
+          >
+            <pre
+              className="m-0 max-h-72 overflow-auto rounded-md border border-line-soft bg-lane p-3 font-mono text-xs whitespace-pre-wrap break-all"
+              data-testid="baseline-project-dockerfile-preview"
+            >
               {previewText || localDockerfilePreview(draft)}
             </pre>
             {projectType === 'web_spa' ? (
-              <pre className="agentenv-code mt-2" data-testid="baseline-project-nginx-preview">
+              <pre
+                className="mt-2 mb-0 max-h-72 overflow-auto rounded-md border border-line-soft bg-lane p-3 font-mono text-xs whitespace-pre-wrap break-all"
+                data-testid="baseline-project-nginx-preview"
+              >
                 {nginxProxyPreview(draft)}
               </pre>
             ) : null}
-          </section>
+          </Section>
         </Form>
       </Modal>
     </section>

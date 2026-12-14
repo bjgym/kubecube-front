@@ -52,8 +52,8 @@ describe('workload serialization', () => {
     expect(container.memoryLimit).toBe('')
     const built = buildContainer({ ...container, name: 'app', image: 'nginx:1.27' })
     expect(built).not.toHaveProperty('ports')
-    expect(built.resources.limits).toEqual({})
-    expect(built.resources.requests).toEqual({ cpu: '500m', memory: '512Mi' })
+    expect((built.resources as Record<string, unknown>).limits).toEqual({})
+    expect((built.resources as Record<string, unknown>).requests).toEqual({ cpu: '500m', memory: '512Mi' })
   })
 
   it('clears env, mounts, commands and probes that were removed from an edited container', () => {

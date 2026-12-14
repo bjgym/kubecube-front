@@ -1,18 +1,17 @@
 import { Alert, Descriptions, Space } from 'antd'
 import type { ReactNode } from 'react'
 import type { Operation, WriteResponse } from '../domain/types'
+import { alertTypeOf } from '@/shell/components/feedback.tsx'
 import { describeWriteOutcome, hasWriteResultIds } from '../domain/write-state'
 import { JsonBlock } from './JsonBlock'
 
 export function WriteResultPanel({ response, operation, actions }: { response: WriteResponse; operation: Operation; actions?: ReactNode }) {
   const outcome = describeWriteOutcome(response, operation)
   const hasIds = hasWriteResultIds(response)
-  const alertType =
-    outcome.tone === 'success' ? 'success' : outcome.tone === 'warning' ? 'warning' : outcome.tone === 'danger' ? 'error' : 'info'
 
   return (
     <section className="grid gap-4" data-testid="write-result">
-      <Alert type={alertType} showIcon message={outcome.title} description={outcome.message} />
+      <Alert type={alertTypeOf(outcome.tone)} showIcon message={outcome.title} description={outcome.message} />
       {outcome.mustVerify ? <Alert type="error" showIcon message="请先读取目标对象确认当前状态，不要重复提交写入请求。" /> : null}
       <Descriptions
         bordered

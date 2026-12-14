@@ -8,7 +8,8 @@ import { resourceApi } from '@/api/resource'
 import { useResourceDefinition } from '@/api/resource-catalog'
 import { getResourceConfig, valueForColumn, type ResourceConfig } from '@/config/resources'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { StatusBadge } from '@/shell/components/StatusBadge'
+import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
+import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import type { PageProps } from '@/shell/ui-service'
 import type { KubeResource, PaginationQuery } from '@/types/api'
@@ -260,11 +261,9 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
       sorter: column.sortable,
       render: (_value: unknown, row: KubeResource) =>
         column.prop === 'metadata.name' ? (
-          <Button type="link" className="!px-0" onClick={() => navigate(detailPath(row))}>
+          <Button type="link" styles={{ root: { paddingInline: 0 } }} onClick={() => navigate(detailPath(row))}>
             <Space size={7}>
-              <span className="console-name-icon">
-                <Box size={14} />
-              </span>
+              <Box size={14} />
               <strong>{row.metadata.name}</strong>
             </Space>
           </Button>
@@ -367,44 +366,43 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
         <Alert className="mb-4" type="warning" showIcon message={scope.cluster ? '请选择一个空间后再加载资源' : '请先选择集群和空间'} />
       ) : null}
       {listQuery.isError ? (
-        <Alert
-          className="mb-4"
-          type="error"
-          showIcon
-          message="资源刷新失败，当前仍显示上次成功加载的数据。"
-          description={userFacingError(listQuery.error)}
-        />
+        <ErrorState title="资源刷新失败，当前仍显示上次成功加载的数据。" description={userFacingError(listQuery.error)} className="mb-4" />
       ) : null}
-      <section className="console-panel">
-        <div className="console-toolbar">
-          <div className="console-toolbar-left">
-            <Input
-              allowClear
-              className="console-search"
-              prefix={<Search size={14} />}
-              placeholder="按名称搜索…"
-              value={searchInput}
-              onChange={(event) => setSearchInput(event.target.value)}
-              onPressEnter={() => {
-                setSearch(searchInput.trim())
-                setPagination((current) => ({ ...current, pageNum: 1 }))
-              }}
-            />
-            <Button
-              onClick={() => {
-                setSearch(searchInput.trim())
-                setPagination((current) => ({ ...current, pageNum: 1 }))
-              }}
-            >
-              搜索
-            </Button>
-            {search ? <Typography.Text type="secondary">筛选结果 {total} 项</Typography.Text> : null}
-          </div>
-          <div className="console-toolbar-right">
-            {!writeAllowed ? <Tag>只读权限</Tag> : null}
-            <Typography.Text type="secondary">共 {total} 项</Typography.Text>
-          </div>
-        </div>
+      <Panel>
+        <PanelToolbar
+          start={
+            <>
+              <div className="w-[min(320px,48vw)]">
+                <Input
+                  allowClear
+                  prefix={<Search size={14} />}
+                  placeholder="按名称搜索…"
+                  value={searchInput}
+                  onChange={(event) => setSearchInput(event.target.value)}
+                  onPressEnter={() => {
+                    setSearch(searchInput.trim())
+                    setPagination((current) => ({ ...current, pageNum: 1 }))
+                  }}
+                />
+              </div>
+              <Button
+                onClick={() => {
+                  setSearch(searchInput.trim())
+                  setPagination((current) => ({ ...current, pageNum: 1 }))
+                }}
+              >
+                搜索
+              </Button>
+              {search ? <Typography.Text type="secondary">筛选结果 {total} 项</Typography.Text> : null}
+            </>
+          }
+          end={
+            <>
+              {!writeAllowed ? <Tag>只读权限</Tag> : null}
+              <Typography.Text type="secondary">共 {total} 项</Typography.Text>
+            </>
+          }
+        />
         <Table<KubeResource>
           rowKey={(row) => row.metadata.uid || row.metadata.name}
           loading={listQuery.isLoading}
@@ -423,7 +421,7 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
             emptyText: listQuery.isError ? '资源加载失败，请检查连接后重试' : search ? '没有匹配的资源' : `暂无${config.shortTitle}`,
           }}
         />
-      </section>
+      </Panel>
 
       <YamlModal
         ctx={ctx}
@@ -458,9 +456,7 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
 export function WorkloadListContribution({ ctx, params }: { ctx: Context; params: PageProps['params'] }) {
   const config = getResourceConfig(params.workload || '')
   if (!config) {
-    return (
-      <Alert type="error" showIcon message="未知资源类型" description={`/control/${params.workload || ''}/list 没有对应的资源定义。`} />
-    )
+    return <ErrorState title="未知资源类型" description={`/control/${params.workload || ''}/list 没有对应的资源定义。`} />
   }
   return <ResourceListPage ctx={ctx} config={config} />
 }

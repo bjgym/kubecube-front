@@ -1,18 +1,39 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Descriptions, Modal, Popconfirm, Space, Table, Tag, Typography, message } from 'antd'
+import { Alert, Button, Descriptions, Modal, Popconfirm, Space, Table, Typography, message } from 'antd'
 import { Rocket, RefreshCw, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
+import type { Tone } from '@/shell/components/feedback.tsx'
+import { StatusBadge } from '@/shell/components/feedback.tsx'
+import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import type { AgentChangeRequest, AgentReceipt } from '@/types/agent'
 import { userFacingError } from '../../shared'
 import { formatDate } from '@/utils/format'
 
-const phaseColor: Record<string, string> = { Pending: 'gold', Accepted: 'green', Applied: 'blue', Rejected: 'red', Cancelled: 'default' }
-const evidenceColor: Record<string, string> = { passed: 'green', failed: 'red', 'not-run': 'default' }
+/**
+ * The change-request phase words and their tones, one per phase the API returns.
+ */
+const phaseTone: Record<string, Tone> = {
+  Pending: 'warning',
+  Accepted: 'success',
+  Applied: 'info',
+  Rejected: 'danger',
+  Cancelled: 'neutral',
+}
+
+/**
+ * Evidence is a three-way answer, not a Kubernetes status: `not-run` means the
+ * check never happened, which is neither a success nor a failure. It keeps its
+ * own tone so the row does not imply a verdict nobody reached.
+ */
+const evidenceTone: Record<string, Tone> = { passed: 'success', failed: 'danger', 'not-run': 'neutral' }
 const evidenceLabel: Record<string, string> = { passed: '通过', failed: '未通过', 'not-run': '未执行' }
 
 function ChangeRequestDetail({ change }: { change: AgentChangeRequest }) {
   const evidence = change.spec.evidence
+  const dryRun = evidence?.dryRun || 'not-run'
+  const policy = evidence?.policy || 'not-run'
+  const smokeTest = evidence?.smokeTest || 'not-run'
   return (
     <div data-test="change-detail">
       <Typography.Paragraph>{change.spec.summary || '（无摘要）'}</Typography.Paragraph>
@@ -26,17 +47,17 @@ function ChangeRequestDetail({ change }: { change: AgentChangeRequest }) {
           {
             key: 'dryrun',
             label: '干跑',
-            children: <Tag color={evidenceColor[evidence?.dryRun || 'not-run']}>{evidenceLabel[evidence?.dryRun || 'not-run']}</Tag>,
+            children: <StatusBadge tone={evidenceTone[dryRun]}>{evidenceLabel[dryRun]}</StatusBadge>,
           },
           {
             key: 'policy',
             label: '策略校验',
-            children: <Tag color={evidenceColor[evidence?.policy || 'not-run']}>{evidenceLabel[evidence?.policy || 'not-run']}</Tag>,
+            children: <StatusBadge tone={evidenceTone[policy]}>{evidenceLabel[policy]}</StatusBadge>,
           },
           {
             key: 'smoke',
             label: '冒烟测试',
-            children: <Tag color={evidenceColor[evidence?.smokeTest || 'not-run']}>{evidenceLabel[evidence?.smokeTest || 'not-run']}</Tag>,
+            children: <StatusBadge tone={evidenceTone[smokeTest]}>{evidenceLabel[smokeTest]}</StatusBadge>,
           },
           {
             key: 'quota',
@@ -94,87 +115,96 @@ export function ChangeRequestsView({ api }: { api: AgentApi }) {
 
   return (
     <div>
-      <Space className="mb-3 w-full justify-between">
-        <Typography.Text type="secondary">
-          沙箱里验证过的变更不会自动生效：两名审批人通过后才能落地生产，发起会话不计入审批人数。
-        </Typography.Text>
-        <Button icon={<RefreshCw size={14} />} onClick={() => void changes.refetch()} loading={changes.isFetching}>
-          刷新
-        </Button>
-      </Space>
       {changes.isError ? (
         <Alert type="error" showIcon title="变更单列表加载失败" description={userFacingError(changes.error)} className="mb-3" />
       ) : null}
-      <Table<AgentChangeRequest>
-        rowKey={(change) => change.metadata.uid || change.metadata.name}
-        loading={changes.isLoading}
-        dataSource={changes.data?.items}
-        pagination={false}
-        size="small"
-        locale={{ emptyText: '暂无变更单' }}
-        columns={[
-          { title: '变更单', dataIndex: ['metadata', 'name'], width: 200 },
-          { title: '摘要', key: 'summary', render: (_, record) => <span className="line-clamp-1">{record.spec.summary || '—'}</span> },
-          {
-            title: '阶段',
-            key: 'phase',
-            width: 110,
-            render: (_, record) => <Tag color={phaseColor[record.status?.phase || 'Pending']}>{record.status?.phase || 'Pending'}</Tag>,
-          },
-          {
-            title: '证据',
-            key: 'evidence',
-            render: (_, record) => {
-              const evidence = record.spec.evidence
-              if (!evidence) return <span className="text-gray-400">—</span>
-              return (
-                <Space size={4}>
-                  <Tag color={evidenceColor[evidence.dryRun || 'not-run']}>干跑</Tag>
-                  <Tag color={evidenceColor[evidence.policy || 'not-run']}>策略</Tag>
-                  <Tag color={evidenceColor[evidence.smokeTest || 'not-run']}>冒烟</Tag>
-                </Space>
-              )
+      <Panel>
+        <PanelToolbar
+          start={
+            <Typography.Text type="secondary">
+              沙箱里验证过的变更不会自动生效：两名审批人通过后才能落地生产，发起会话不计入审批人数。
+            </Typography.Text>
+          }
+          end={
+            <Button icon={<RefreshCw size={14} />} onClick={() => void changes.refetch()} loading={changes.isFetching}>
+              刷新
+            </Button>
+          }
+        />
+        <Table<AgentChangeRequest>
+          rowKey={(change) => change.metadata.uid || change.metadata.name}
+          loading={changes.isLoading}
+          dataSource={changes.data?.items}
+          pagination={false}
+          size="small"
+          locale={{ emptyText: '暂无变更单' }}
+          columns={[
+            { title: '变更单', dataIndex: ['metadata', 'name'], width: 200 },
+            { title: '摘要', key: 'summary', render: (_, record) => <span className="line-clamp-1">{record.spec.summary || '—'}</span> },
+            {
+              title: '阶段',
+              key: 'phase',
+              width: 110,
+              render: (_, record) => {
+                const phase = record.status?.phase || 'Pending'
+                return <StatusBadge tone={phaseTone[phase]}>{phase}</StatusBadge>
+              },
             },
-          },
-          {
-            title: '审批',
-            key: 'approvals',
-            width: 100,
-            render: (_, record) => `${record.status?.approvals?.length || 0} / ${record.status?.requiredApprovers || 2}`,
-          },
-          { title: '创建时间', key: 'created', width: 160, render: (_, record) => formatDate(record.metadata.creationTimestamp) },
-          {
-            title: '操作',
-            key: 'actions',
-            width: 230,
-            render: (_, record) => (
-              <Space>
-                <Button size="small" type="link" data-test={`detail-${record.metadata.name}`} onClick={() => setDetail(record)}>
-                  详情
-                </Button>
-                {record.status?.phase === 'Pending' ? (
-                  <Button size="small" type="link" data-test={`approve-${record.metadata.name}`} onClick={() => approve.mutate(record)}>
-                    审批
+            {
+              title: '证据',
+              key: 'evidence',
+              render: (_, record) => {
+                const evidence = record.spec.evidence
+                if (!evidence) return <span className="text-ink-sub">—</span>
+                return (
+                  <Space size={4}>
+                    <StatusBadge tone={evidenceTone[evidence.dryRun || 'not-run']}>干跑</StatusBadge>
+                    <StatusBadge tone={evidenceTone[evidence.policy || 'not-run']}>策略</StatusBadge>
+                    <StatusBadge tone={evidenceTone[evidence.smokeTest || 'not-run']}>冒烟</StatusBadge>
+                  </Space>
+                )
+              },
+            },
+            {
+              title: '审批',
+              key: 'approvals',
+              width: 100,
+              render: (_, record) => `${record.status?.approvals?.length || 0} / ${record.status?.requiredApprovers || 2}`,
+            },
+            { title: '创建时间', key: 'created', width: 160, render: (_, record) => formatDate(record.metadata.creationTimestamp) },
+            {
+              title: '操作',
+              key: 'actions',
+              width: 230,
+              render: (_, record) => (
+                <Space>
+                  <Button size="small" type="link" data-test={`detail-${record.metadata.name}`} onClick={() => setDetail(record)}>
+                    详情
                   </Button>
-                ) : null}
-                {record.status?.phase === 'Accepted' ? (
-                  <Popconfirm
-                    title={`落地变更单 ${record.metadata.name}？`}
-                    description="落地会把变更真正应用到生产集群。"
-                    okText="落地"
-                    cancelText="取消"
-                    onConfirm={() => land.mutate(record)}
-                  >
-                    <Button size="small" type="primary" danger icon={<Rocket size={13} />} data-test={`land-${record.metadata.name}`}>
-                      落地
+                  {record.status?.phase === 'Pending' ? (
+                    <Button size="small" type="link" data-test={`approve-${record.metadata.name}`} onClick={() => approve.mutate(record)}>
+                      审批
                     </Button>
-                  </Popconfirm>
-                ) : null}
-              </Space>
-            ),
-          },
-        ]}
-      />
+                  ) : null}
+                  {record.status?.phase === 'Accepted' ? (
+                    <Popconfirm
+                      title={`落地变更单 ${record.metadata.name}？`}
+                      description="落地会把变更真正应用到生产集群。"
+                      okText="落地"
+                      cancelText="取消"
+                      onConfirm={() => land.mutate(record)}
+                    >
+                      <Button size="small" type="primary" danger icon={<Rocket size={13} />} data-test={`land-${record.metadata.name}`}>
+                        落地
+                      </Button>
+                    </Popconfirm>
+                  ) : null}
+                </Space>
+              ),
+            },
+          ]}
+        />
+      </Panel>
       <Modal
         title={`变更单 · ${detail?.metadata.name || ''}`}
         open={Boolean(detail)}

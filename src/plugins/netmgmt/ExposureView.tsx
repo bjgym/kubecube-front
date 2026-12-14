@@ -2,6 +2,8 @@ import { Alert, Button, Segmented, Space, Table, Tag, Typography } from 'antd'
 import { RefreshCw, ShieldAlert } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
+import { StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
+import { Section } from '@/shell/components/primitives.tsx'
 import type { ApiClient, AnalysisQuery } from './domain/api'
 import { formatExposureEntry, formatWorkload } from './domain/format'
 import { classifyFailure } from './domain/reasons'
@@ -61,7 +63,7 @@ export function ExposureView({
           ]}
           onChange={(value) => setFilter(value as ExposureFilter)}
         />
-        <Tag color="blue">{readOnly ? '命名空间只读' : '集群暴露面分析'}</Tag>
+        <StatusBadge tone="info">{readOnly ? '命名空间只读' : '集群暴露面分析'}</StatusBadge>
         <Button
           className="ml-auto"
           size="small"
@@ -106,42 +108,40 @@ export function ExposureView({
         minHeight={300}
         onRetry={() => void exposure.refetch()}
       >
-        <div className="mb-2 flex items-center justify-between gap-3">
-          <Typography.Text strong>工作负载暴露面</Typography.Text>
-          <Typography.Text type="secondary">共 {visibleRows.length} 个工作负载</Typography.Text>
-        </div>
-        <Table<WorkloadExposure>
-          rowKey={(row) => `${row.workload.kind}/${row.workload.namespace}/${row.workload.name}`}
-          size="small"
-          pagination={{ pageSize: 20, hideOnSinglePage: true }}
-          dataSource={visibleRows}
-          scroll={{ x: 900 }}
-          columns={[
-            {
-              title: '工作负载',
-              key: 'workload',
-              minWidth: 220,
-              render: (_value, row) => (
-                <Space size={[4, 4]} wrap>
-                  <span>{formatWorkload(row.workload)}</span>
-                  {row.hostNetwork ? <Tag color="red">hostNetwork</Tag> : null}
-                </Space>
-              ),
-            },
-            {
-              title: '入站保护',
-              key: 'ingress',
-              minWidth: 260,
-              render: (_value, row) => <ExposureCell protected={row.ingressProtected} entries={row.ingressExposure} />,
-            },
-            {
-              title: '出站保护',
-              key: 'egress',
-              minWidth: 260,
-              render: (_value, row) => <ExposureCell protected={row.egressProtected} entries={row.egressExposure} />,
-            },
-          ]}
-        />
+        <Section title="工作负载暴露面" extra={<Typography.Text type="secondary">共 {visibleRows.length} 个工作负载</Typography.Text>}>
+          <Table<WorkloadExposure>
+            rowKey={(row) => `${row.workload.kind}/${row.workload.namespace}/${row.workload.name}`}
+            size="small"
+            pagination={{ pageSize: 20, hideOnSinglePage: true }}
+            dataSource={visibleRows}
+            scroll={{ x: 900 }}
+            columns={[
+              {
+                title: '工作负载',
+                key: 'workload',
+                minWidth: 220,
+                render: (_value, row) => (
+                  <Space size={[4, 4]} wrap>
+                    <span>{formatWorkload(row.workload)}</span>
+                    {row.hostNetwork ? <StatusBadge tone="danger">hostNetwork</StatusBadge> : null}
+                  </Space>
+                ),
+              },
+              {
+                title: '入站保护',
+                key: 'ingress',
+                minWidth: 260,
+                render: (_value, row) => <ExposureCell protected={row.ingressProtected} entries={row.ingressExposure} />,
+              },
+              {
+                title: '出站保护',
+                key: 'egress',
+                minWidth: 260,
+                render: (_value, row) => <ExposureCell protected={row.egressProtected} entries={row.egressExposure} />,
+              },
+            ]}
+          />
+        </Section>
       </StateBlock>
     </section>
   )
@@ -150,9 +150,9 @@ export function ExposureView({
 function ExposureCell({ protected: protectedDirection, entries }: { protected: boolean; entries: ExposureEntry[] }) {
   return (
     <Space size={[4, 4]} wrap>
-      <Tag color={protectedDirection ? 'green' : 'orange'}>{protectedDirection ? '已有策略' : '无保护'}</Tag>
+      <StatusBadge tone={protectedDirection ? 'success' : 'warning'}>{protectedDirection ? '已有策略' : '无保护'}</StatusBadge>
       {entries.map((entry) => (
-        <Tag key={formatExposureEntry(entry)} color={entry.entireCluster ? 'red' : 'volcano'}>
+        <Tag key={formatExposureEntry(entry)} color={toneTagColor(entry.entireCluster ? 'danger' : 'warning')}>
           {formatExposureEntry(entry)}
         </Tag>
       ))}

@@ -1,6 +1,23 @@
-import { Alert, Button, Empty, Spin } from 'antd'
 import type { ReactNode } from 'react'
+import { EmptyState, ErrorState, LoadingState, type Tone } from '@/shell/components/feedback.tsx'
 import { failureAlertType, type FailureInfo } from '../domain/reasons'
+
+/**
+ * The netmgmt read states: loading, failure, empty and content.
+ *
+ * This file used to be a near-copy of `agentenv/components/StateBlock.tsx` with its own
+ * colours and its own retry semantics, so a change to how loading looks reached one copy
+ * and not the other. It is now only an adapter: the shell primitives own the rendering,
+ * and this file maps the netmgmt failure classification onto a tone.
+ *
+ * `failureAlertType` stays the domain's severity decision; the shell owns the palette.
+ */
+function toneOf(kind: FailureInfo['kind']): Tone {
+  const alertType = failureAlertType(kind)
+  if (alertType === 'error') return 'danger'
+  if (alertType === 'warning') return 'warning'
+  return 'info'
+}
 
 export function StateBlock({
   loading,
@@ -22,38 +39,22 @@ export function StateBlock({
   children?: ReactNode
 }) {
   if (loading) {
-    return (
-      <div className="flex items-center justify-center gap-3" style={{ minHeight }} role="status">
-        <Spin />
-        <span className="text-[var(--color-text-tertiary)]">{loadingText}</span>
-      </div>
-    )
+    return <LoadingState text={loadingText} minHeight={minHeight} />
   }
   if (error) {
     return (
-      <div className="py-4" style={{ minHeight }}>
-        <Alert
-          type={failureAlertType(error.kind)}
-          showIcon
-          title={error.title}
-          description={error.message}
-          action={
-            error.retryable && onRetry ? (
-              <Button size="small" onClick={onRetry}>
-                重试
-              </Button>
-            ) : undefined
-          }
-        />
-      </div>
+      <ErrorState
+        title={error.title}
+        description={error.message}
+        tone={toneOf(error.kind)}
+        retryable={error.retryable}
+        onRetry={onRetry}
+        minHeight={minHeight}
+      />
     )
   }
   if (empty) {
-    return (
-      <div className="flex items-center justify-center" style={{ minHeight }}>
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyText} />
-      </div>
-    )
+    return <EmptyState text={emptyText} minHeight={minHeight} />
   }
   return <div style={{ minHeight }}>{children}</div>
 }

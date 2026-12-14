@@ -4,7 +4,6 @@ import {
   Alert,
   Button,
   Dropdown,
-  Empty,
   Form,
   Input,
   InputNumber,
@@ -27,7 +26,8 @@ import { ApiError } from '@/api/http'
 import { resourceApi } from '@/api/resource'
 import { scopeApi } from '@/api/scope'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { StatusBadge } from '@/shell/components/StatusBadge'
+import { EmptyState, StatusBadge } from '@/shell/components/feedback.tsx'
+import { FieldGrid, Panel, PanelBody, PanelToolbar, RowGrid, Section } from '@/shell/components/primitives.tsx'
 import { useAuthState } from '@/shell/auth-service'
 import { useScopeState } from '@/shell/scope-service'
 import type { ClusterInfo, KubeResource } from '@/types/api'
@@ -618,10 +618,10 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
           return <Typography.Text type="secondary">{quotaListError ? '配额读取失败' : '未配置'}</Typography.Text>
         }
         return (
-          <div className="space-quota-cell">
+          <div className="grid gap-1 text-xs">
             {summary.map((entry) => (
               <span key={entry.key}>
-                <strong>{entry.label}</strong> {entry.value}
+                <strong className="font-medium text-ink-weak">{entry.label}</strong> {entry.value}
               </span>
             ))}
           </div>
@@ -743,55 +743,60 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
           }
         />
       ) : null}
-      <section className="console-panel">
-        <div className="console-toolbar">
-          <div className="console-toolbar-left">
-            <Select
-              allowClear
-              className="w-56"
-              loading={clustersQuery.isLoading}
-              options={clusterFilterOptions}
-              placeholder="选择集群"
-              showSearch
-              optionFilterProp="label"
-              value={clusterFilter || defaultCluster || undefined}
-              onChange={(value) => setClusterFilter(value || '')}
-            />
-            <Select
-              allowClear
-              className="w-44"
-              options={tenantFilterOptions}
-              placeholder="全部租户"
-              showSearch
-              optionFilterProp="label"
-              value={tenantFilter || undefined}
-              onChange={(value) => setTenantFilter(value || '')}
-            />
-            <Select
-              allowClear
-              className="w-36"
-              options={[
-                { value: 'managed', label: '已纳管' },
-                { value: 'unmanaged', label: '未纳管' },
-              ]}
-              placeholder="全部纳管状态"
-              value={manageFilter || undefined}
-              onChange={(value) => setManageFilter(value || '')}
-            />
-            <Input
-              allowClear
-              className="console-search"
-              prefix={<Search size={14} />}
-              placeholder="搜索空间、租户或项目"
-              value={keyword}
-              onChange={(event) => setKeyword(event.target.value)}
-            />
-          </div>
-          <Typography.Text type="secondary">
-            共 {spaces.length} 个空间
-            {structuralRows.length ? `，另有 ${structuralRows.length} 个结构命名空间` : ''}
-          </Typography.Text>
-        </div>
+      <Panel>
+        <PanelToolbar
+          start={
+            <>
+              <Select
+                allowClear
+                className="w-56"
+                loading={clustersQuery.isLoading}
+                options={clusterFilterOptions}
+                placeholder="选择集群"
+                showSearch
+                optionFilterProp="label"
+                value={clusterFilter || defaultCluster || undefined}
+                onChange={(value) => setClusterFilter(value || '')}
+              />
+              <Select
+                allowClear
+                className="w-44"
+                options={tenantFilterOptions}
+                placeholder="全部租户"
+                showSearch
+                optionFilterProp="label"
+                value={tenantFilter || undefined}
+                onChange={(value) => setTenantFilter(value || '')}
+              />
+              <Select
+                allowClear
+                className="w-36"
+                options={[
+                  { value: 'managed', label: '已纳管' },
+                  { value: 'unmanaged', label: '未纳管' },
+                ]}
+                placeholder="全部纳管状态"
+                value={manageFilter || undefined}
+                onChange={(value) => setManageFilter(value || '')}
+              />
+              <div className="w-[min(320px,48vw)]">
+                <Input
+                  allowClear
+                  prefix={<Search size={14} />}
+                  placeholder="搜索空间、租户或项目"
+                  value={keyword}
+                  onChange={(event) => setKeyword(event.target.value)}
+                />
+              </div>
+            </>
+          }
+          end={
+            <Typography.Text type="secondary">
+              共 {spaces.length} 个空间
+              {structuralRows.length ? `，另有 ${structuralRows.length} 个结构命名空间` : ''}
+            </Typography.Text>
+          }
+        />
         <Table
           rowKey="key"
           loading={spacesQuery.isLoading || quotasQuery.isLoading}
@@ -803,38 +808,37 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
             emptyText: spacesQuery.isError ? (
               '空间加载失败，请检查连接后重试'
             ) : matching.length ? (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的空间">
-                <Button onClick={resetFilters}>清空筛选</Button>
-              </Empty>
+              <EmptyState text="没有匹配的空间" action={<Button onClick={resetFilters}>清空筛选</Button>} />
             ) : (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={activeCluster ? '该集群暂无空间' : '暂无可纳管的空间'}>
-                <Button type="primary" onClick={() => openSpace('create')}>
-                  创建空间
-                </Button>
-              </Empty>
+              <EmptyState
+                text={activeCluster ? '该集群暂无空间' : '暂无可纳管的空间'}
+                action={
+                  <Button type="primary" onClick={() => openSpace('create')}>
+                    创建空间
+                  </Button>
+                }
+              />
             ),
           }}
         />
         {structuralRows.length ? (
-          <section className="console-panel-subsection">
-            <div className="space-structural-heading">
-              <Typography.Text strong>结构命名空间</Typography.Text>
-              <Typography.Text type="secondary" className="block !text-xs">
-                平台为租户与项目自动创建，是空间树的中间层。工作负载请放在空间里：
-                这些命名空间没有独立配额，其中的工作负载不会被租户账本统计，成员集群也会拒绝在此创建。
-              </Typography.Text>
-            </div>
-            <Table
-              rowKey="key"
-              columns={columns.filter((column) => column.key !== 'actions')}
-              dataSource={structuralRows}
-              scroll={{ x: 1080 }}
-              size="small"
-              pagination={false}
-            />
-          </section>
+          <PanelBody className="mt-4 border-t border-line pt-3.5">
+            <Section
+              title="结构命名空间"
+              description="平台为租户与项目自动创建，是空间树的中间层。工作负载请放在空间里：这些命名空间没有独立配额，其中的工作负载不会被租户账本统计，成员集群也会拒绝在此创建。"
+            >
+              <Table
+                rowKey="key"
+                columns={columns.filter((column) => column.key !== 'actions')}
+                dataSource={structuralRows}
+                scroll={{ x: 1080 }}
+                size="small"
+                pagination={false}
+              />
+            </Section>
+          </PanelBody>
         ) : null}
-      </section>
+      </Panel>
 
       <Modal
         open={spaceOpen}
@@ -860,7 +864,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
           <Form.Item name="mode" hidden>
             <Input />
           </Form.Item>
-          <div className="console-form-grid">
+          <FieldGrid>
             <Form.Item name="cluster" label="集群" rules={[{ required: true, message: '请选择集群' }]}>
               <Select showSearch disabled={spacePinned} options={clusterOptions} />
             </Form.Item>
@@ -918,23 +922,22 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
                 }}
               />
             </Form.Item>
-          </div>
-          <div className="space-quota-heading">
-            <Typography.Text strong>初始资源配额</Typography.Text>
-            <Switch checked={limited} checkedChildren="设置配额" unCheckedChildren="不设配额" onChange={setLimited} />
-          </div>
-          <Typography.Paragraph type="secondary" className="!mb-3 !text-xs">
-            CPU 单位为 Cores，内存和存储单位为 GiB；0 表示不设置该项限制。关闭“设置配额”时，空间不会创建 ResourceQuota。
-          </Typography.Paragraph>
-          {limited ? (
-            <div className="console-form-grid">
-              {SPACE_QUOTA_FIELDS.map((entry) => (
-                <Form.Item key={entry.field} name={entry.field} label={entry.label}>
-                  <InputNumber min={0} precision={entry.precision} className="w-full" />
-                </Form.Item>
-              ))}
-            </div>
-          ) : null}
+          </FieldGrid>
+          <Section
+            title="初始资源配额"
+            extra={<Switch checked={limited} checkedChildren="设置配额" unCheckedChildren="不设配额" onChange={setLimited} />}
+            description="CPU 单位为 Cores，内存和存储单位为 GiB；0 表示不设置该项限制。关闭“设置配额”时，空间不会创建 ResourceQuota。"
+          >
+            {limited ? (
+              <FieldGrid>
+                {SPACE_QUOTA_FIELDS.map((entry) => (
+                  <Form.Item key={entry.field} name={entry.field} label={entry.label}>
+                    <InputNumber min={0} precision={entry.precision} className="w-full" />
+                  </Form.Item>
+                ))}
+              </FieldGrid>
+            ) : null}
+          </Section>
           {selectedProject ? (
             <Typography.Text type="secondary">
               项目命名空间：{projectNamespace(projects.find((item) => nameOf(item) === selectedProject))}
@@ -955,18 +958,18 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
         onOk={() => quotaForm.submit()}
       >
         {quotaRow ? (
-          <Typography.Paragraph className="space-dialog-target">
+          <div className="mb-4 flex items-center gap-3 rounded-md bg-lane px-3.5 py-2.5">
             空间：<strong>{quotaRow.namespace}</strong>
-            <span>集群：{quotaRow.cluster}</span>
-          </Typography.Paragraph>
+            <span className="ml-auto text-ink-weak">集群：{quotaRow.cluster}</span>
+          </div>
         ) : null}
         {quotaRow ? (
-          <Typography.Paragraph type="secondary" className="!mb-3 !text-xs">
+          <p className="mb-3 mt-0 text-xs text-ink-weak">
             归属：{quotaRow.tenant || '—'} / {quotaRow.project || '—'}。归属与层级由纳管关系决定，在元信息中也不能改写。
-          </Typography.Paragraph>
+          </p>
         ) : null}
-        <div className="space-quota-heading">
-          <Typography.Text strong>资源配额</Typography.Text>
+        <div className="mb-2.5 mt-1 flex flex-wrap items-center justify-between gap-3">
+          <h3 className="m-0 text-base font-semibold text-ink">资源配额</h3>
           <Switch checked={quotaLimited} checkedChildren="设置配额" unCheckedChildren="不设配额" onChange={setQuotaLimited} />
         </div>
         <Alert
@@ -985,18 +988,18 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
         />
         {quotaLimited ? (
           <>
-            <Typography.Paragraph type="secondary" className="!mb-3 !text-xs">
+            <p className="mb-3 mt-0 text-xs text-ink-weak">
               CPU 单位为 Cores，内存和存储单位为 GiB；设为 0 会移除对应配额项。Kubernetes 会校验新配额不得小于当前用量。
-            </Typography.Paragraph>
+            </p>
             {quotaSaveError ? <Alert className="mb-4" type="error" showIcon message={quotaSaveError} /> : null}
             <Form form={quotaForm} layout="vertical" onFinish={(values) => saveQuotaMutation.mutate(values)}>
-              <div className="console-form-grid">
+              <FieldGrid>
                 {SPACE_QUOTA_FIELDS.map((entry) => (
                   <Form.Item key={entry.field} name={entry.field} label={entry.label}>
                     <InputNumber min={0} precision={entry.precision} className="w-full" />
                   </Form.Item>
                 ))}
-              </div>
+              </FieldGrid>
             </Form>
           </>
         ) : (
@@ -1031,22 +1034,23 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
         }}
       >
         {metadataRow ? (
-          <Typography.Paragraph className="space-dialog-target">
+          <div className="mb-4 flex items-center gap-3 rounded-md bg-lane px-3.5 py-2.5">
             空间：<strong>{metadataRow.namespace}</strong>
-            <span>集群：{metadataRow.cluster}</span>
-          </Typography.Paragraph>
+            <span className="ml-auto text-ink-weak">集群：{metadataRow.cluster}</span>
+          </div>
         ) : null}
         {metadataError ? <Alert className="mb-4" type="error" showIcon message={metadataError} /> : null}
         <Spin spinning={!metadataDocument} tip="正在读取空间元信息">
-          <section className="console-section">
-            <div className="space-metadata-heading">
-              <Typography.Text strong>标签</Typography.Text>
+          <Section
+            title="标签"
+            extra={
               <Button size="small" icon={<Plus size={13} />} onClick={() => setLabels([...labels, { key: '', value: '' }])}>
                 添加标签
               </Button>
-            </div>
+            }
+          >
             {labels.map((entry, index) => (
-              <div className="console-key-value-row" key={`label-${index}`}>
+              <RowGrid key={`label-${index}`}>
                 <Input
                   value={entry.key}
                   placeholder="键"
@@ -1070,24 +1074,24 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
                   disabled={PROTECTED_SPACE_LABELS.has(entry.key)}
                   onClick={() => setLabels(labels.filter((_item, itemIndex) => itemIndex !== index))}
                 />
-              </div>
+              </RowGrid>
             ))}
             {labels.length ? null : <Typography.Text type="secondary">暂无标签</Typography.Text>}
             {labels.some((entry) => PROTECTED_SPACE_LABELS.has(entry.key)) ? (
-              <Typography.Text type="secondary" className="block !text-xs">
-                带有命名空间归属的标签由平台维护，不能在此修改。
-              </Typography.Text>
+              <span className="block text-xs text-ink-weak">带有命名空间归属的标签由平台维护，不能在此修改。</span>
             ) : null}
-          </section>
-          <section className="console-section">
-            <div className="space-metadata-heading">
-              <Typography.Text strong>注解</Typography.Text>
+          </Section>
+          <Section
+            className="mt-4"
+            title="注解"
+            extra={
               <Button size="small" icon={<Plus size={13} />} onClick={() => setAnnotations([...annotations, { key: '', value: '' }])}>
                 添加注解
               </Button>
-            </div>
+            }
+          >
             {annotations.map((entry, index) => (
-              <div className="console-key-value-row" key={`annotation-${index}`}>
+              <RowGrid key={`annotation-${index}`}>
                 <Input
                   value={entry.key}
                   placeholder="键"
@@ -1113,10 +1117,10 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
                   icon={<Minus size={14} />}
                   onClick={() => setAnnotations(annotations.filter((_item, itemIndex) => itemIndex !== index))}
                 />
-              </div>
+              </RowGrid>
             ))}
             {annotations.length ? null : <Typography.Text type="secondary">暂无注解</Typography.Text>}
-          </section>
+          </Section>
         </Spin>
       </Modal>
 
@@ -1141,14 +1145,12 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
           showIcon
           message={`取消纳管后，“${offboardRow?.namespace || ''}”将不再属于 ${offboardRow?.project || '该项目'}，项目成员将无法再访问其中的资源。`}
         />
-        <Typography.Paragraph className="space-offboard-note">
-          空间中的资源与数据不会被删除，ResourceQuota 会被移除；需要时可重新纳管回项目。
-        </Typography.Paragraph>
+        <p className="text-sm text-ink-weak">空间中的资源与数据不会被删除，ResourceQuota 会被移除；需要时可重新纳管回项目。</p>
         {offboardError ? <Alert className="mt-4" type="error" showIcon message={offboardError} /> : null}
-        <div className="space-delete-confirm">
-          <Typography.Paragraph>
+        <div className="mt-4 grid gap-2">
+          <p className="m-0">
             请输入空间名称 <strong>{offboardRow?.namespace}</strong> 以确认：
-          </Typography.Paragraph>
+          </p>
           <Input
             autoComplete="off"
             placeholder="输入完整空间名称"
@@ -1179,10 +1181,10 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
       >
         <Alert type="error" showIcon message={`删除空间“${deleteRow?.namespace || ''}”将删除其中的全部资源，且无法撤销。`} />
         {deleteError ? <Alert className="mt-4" type="error" showIcon message={deleteError} /> : null}
-        <div className="space-delete-confirm">
-          <Typography.Paragraph>
+        <div className="mt-4 grid gap-2">
+          <p className="m-0">
             请输入空间名称 <strong>{deleteRow?.namespace}</strong> 以确认：
-          </Typography.Paragraph>
+          </p>
           <Input
             autoComplete="off"
             placeholder="输入完整空间名称"

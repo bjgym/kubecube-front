@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography, message } from 'antd'
 import { Copy, Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { Section } from '@/shell/components/primitives.tsx'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage } from '../domain/helpers'
 import type { DynamicMiddlewareResult, EnvironmentInstance, EnvironmentStatus, MiddlewareBinding } from '../domain/types'
@@ -147,16 +148,15 @@ export function DynamicMiddlewaresPanel({
   }
 
   return (
-    <section className="agentenv-view" data-testid="agentenv-dynamic-middlewares-panel">
+    <section className="grid min-w-0 gap-3" data-testid="agentenv-dynamic-middlewares-panel">
       {!running ? <Alert type="info" showIcon title="环境未运行，启动环境后可查看目录并动态挂载中间件。" /> : null}
       {catalog.error ? <Alert type="error" showIcon title="动态中间件目录加载失败" description={errorMessage(catalog.error)} /> : null}
       {actionError && !attachOpen ? <Alert type="error" showIcon title={actionError} /> : null}
       {catalog.data ? (
-        <section className="agentenv-section">
-          <div className="agentenv-toolbar">
-            <h3 className="agentenv-section-title">动态中间件配额与策略</h3>
+        <Section
+          title="动态中间件配额与策略"
+          extra={
             <Button
-              className="ml-auto"
               type="primary"
               size="small"
               icon={<Plus size={13} />}
@@ -165,7 +165,8 @@ export function DynamicMiddlewaresPanel({
             >
               添加中间件
             </Button>
-          </div>
+          }
+        >
           <Space size={[6, 6]} wrap>
             <Tag>
               实例数 {catalog.data.quota.used_instances}/{catalog.data.quota.max_instances}
@@ -186,17 +187,18 @@ export function DynamicMiddlewaresPanel({
               共享挂载 {catalog.data.policy.allow_shared_attach ? '允许' : '禁止'}
             </Tag>
           </Space>
-        </section>
+        </Section>
       ) : null}
       {running && catalog.isLoading ? <Alert type="info" showIcon title="正在加载动态中间件目录与配额..." /> : null}
 
-      <section className="agentenv-section">
-        <div className="agentenv-toolbar">
-          <h3 className="agentenv-section-title">已绑定中间件</h3>
-          <Button className="ml-auto" size="small" icon={<Copy size={13} />} onClick={() => void copyHotReloadCommand()}>
+      <Section
+        title="已绑定中间件"
+        extra={
+          <Button size="small" icon={<Copy size={13} />} onClick={() => void copyHotReloadCommand()}>
             一键复制热加载命令
           </Button>
-        </div>
+        }
+      >
         <Alert
           className="mb-3"
           type="info"
@@ -246,7 +248,7 @@ export function DynamicMiddlewaresPanel({
               title: '注入环境变量前缀',
               key: 'env_prefix',
               minWidth: 230,
-              render: (_value, row) => <span className="agentenv-mono">{envPrefix(row.binding.alias)}</span>,
+              render: (_value, row) => <span className="font-mono">{envPrefix(row.binding.alias)}</span>,
             },
             {
               title: '操作',
@@ -270,7 +272,7 @@ export function DynamicMiddlewaresPanel({
             },
           ]}
         />
-      </section>
+      </Section>
 
       <Modal
         open={attachOpen}
@@ -306,7 +308,7 @@ export function DynamicMiddlewaresPanel({
           />
         ) : (
           <Form form={attachForm} layout="vertical" onFinish={(values) => attach.mutate(values)}>
-            <div className="agentenv-grid agentenv-grid-2">
+            <div className="grid gap-3 md:grid-cols-2">
               <Form.Item name="mode" label="挂载模式" rules={[{ required: true }]}>
                 <Select
                   options={[
@@ -354,7 +356,7 @@ export function DynamicMiddlewaresPanel({
             <Form.Item name="reset_hook" label="Reset Hook（可选）">
               <Input placeholder="环境 Reset 时执行的可选钩子" />
             </Form.Item>
-            <div className="agentenv-grid agentenv-grid-2">
+            <div className="grid gap-3 md:grid-cols-2">
               <Form.Item name="wait_ready" label="等待中间件就绪" valuePropName="checked">
                 <Switch />
               </Form.Item>

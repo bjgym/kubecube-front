@@ -1,5 +1,7 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Building2, FolderKanban, KeyRound, UserCog, UserRound, UsersRound } from 'lucide-react'
+import { PageHeader } from '@/shell/components/PageHeader'
+import { Panel } from '@/shell/components/primitives.tsx'
 import { NavGroup, NavItem } from '../shared'
 import { MemberManagePage } from './MemberManagePage'
 import { RoleManagePage } from './RoleManagePage'
@@ -110,21 +112,17 @@ function PlatformHome({ ctx }: { ctx: Context }) {
   ]
   return (
     <div>
-      <header className="mb-5">
-        <h2 className="m-0 text-[20px]">平台治理</h2>
-        <p className="mt-1 text-[var(--color-text-weak)]">选择要管理的组织能力，或使用快速向导完成首次配置。</p>
-      </header>
+      <PageHeader breadcrumbs={['平台治理']} title="平台治理" description="选择要管理的组织能力，或使用快速向导完成首次配置。" />
       <div className="grid gap-3 sm:grid-cols-2">
         {links.map((item) => (
-          <button
-            key={item.path}
-            type="button"
-            className="console-panel console-panel-body text-left transition hover:border-[var(--color-accent)]"
-            onClick={() => void ctx.router.navigate(item.path)}
-          >
-            <strong>{item.title}</strong>
-            <p className="mb-0 mt-2 text-[var(--color-text-weak)]">{item.description}</p>
-          </button>
+          <Panel key={item.path} className="transition hover:border-brand">
+            {/* The panel owns the surface; the card is still one button that
+                navigates, so the padding stays on the button, not on PanelBody. */}
+            <button type="button" className="block w-full px-5 py-4 text-left" onClick={() => void ctx.router.navigate(item.path)}>
+              <strong>{item.title}</strong>
+              <p className="mb-0 mt-2 text-ink-weak">{item.description}</p>
+            </button>
+          </Panel>
         ))}
       </div>
     </div>

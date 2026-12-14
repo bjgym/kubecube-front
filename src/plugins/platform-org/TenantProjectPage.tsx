@@ -7,6 +7,8 @@ import { useState } from 'react'
 import { clusterApi, namespaceApi } from '@/api/cluster'
 import { scopeApi } from '@/api/scope'
 import { PageHeader } from '@/shell/components/PageHeader'
+import { ErrorState } from '@/shell/components/feedback.tsx'
+import { Panel, PanelBody } from '@/shell/components/primitives.tsx'
 import type { ClusterInfo, KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { record, userFacingError } from '../shared'
@@ -315,9 +317,14 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
         }
       />
       {tenantsQuery.isError || projectsQuery.isError ? (
-        <Alert className="mb-3" type="error" showIcon message={userFacingError(tenantsQuery.error || projectsQuery.error)} />
+        <div className="mb-3">
+          <ErrorState
+            description={userFacingError(tenantsQuery.error || projectsQuery.error)}
+            onRetry={() => void Promise.all([tenantsQuery.refetch(), projectsQuery.refetch()])}
+          />
+        </div>
       ) : null}
-      <section className="console-panel">
+      <Panel>
         <Tabs
           activeKey={tab}
           onChange={(value) => void ctx.router.navigate(`/platform/tenant/${value}${ctx.router.search}`)}
@@ -326,7 +333,7 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
             { key: 'project', label: '项目管理' },
           ]}
         />
-        <div className="console-panel-body">
+        <PanelBody>
           {tab === 'project' ? (
             <Space className="mb-3" wrap>
               <Select
@@ -362,12 +369,12 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
             scroll={{ x: 900 }}
             pagination={{ pageSize: 10, hideOnSinglePage: true }}
           />
-        </div>
-      </section>
+        </PanelBody>
+      </Panel>
 
       {waitingResources.length ? (
-        <section className="console-panel">
-          <div className="console-panel-body">
+        <Panel className="mt-4">
+          <PanelBody>
             <Alert
               type="warning"
               showIcon
@@ -376,8 +383,8 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
               description="这些租户或项目自身的命名空间曾被创建，现在已不存在。里面的内容随命名空间一起被删除且无法恢复；请选择重建一个空命名空间，或删除该租户/项目。"
             />
             <Table rowKey={name} columns={waitingColumns} dataSource={waitingResources} pagination={false} scroll={{ x: 900 }} />
-          </div>
-        </section>
+          </PanelBody>
+        </Panel>
       ) : null}
 
       <Modal

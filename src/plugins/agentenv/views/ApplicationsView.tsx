@@ -18,6 +18,7 @@ import type {
 } from '../domain/types'
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { StateBlock } from '../components/StateBlock'
+import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 
 interface AppProjectForm extends Omit<AppProjectItem, 'env_mappings'> {
   env_mappings_json: string
@@ -263,8 +264,8 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
   }
 
   return (
-    <section className="agentenv-view" data-testid="baseline-applications-view">
-      <div className="agentenv-toolbar">
+    <section className="grid min-w-0 gap-3" data-testid="baseline-applications-view">
+      <div className="flex flex-wrap items-center gap-2">
         <div>
           <Typography.Title level={4} className="!mb-1">
             应用编排
@@ -306,7 +307,7 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
               render: (_value, row) => (
                 <button type="button" className="agentenv-link-button" onClick={() => openEdit(row)}>
                   <strong>{row.display_name || row.name}</strong>
-                  <span className="agentenv-mono">{row.name}</span>
+                  <span className="font-mono">{row.name}</span>
                 </button>
               ),
             },
@@ -381,7 +382,7 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
       >
         {dialogError ? <Alert className="mb-3" type="error" showIcon title={dialogError} /> : null}
         <Form form={form} layout="vertical" onFinish={(values) => save.mutate(values)}>
-          <div className="agentenv-grid agentenv-grid-2">
+          <div className="grid gap-3 md:grid-cols-2">
             <Form.Item name="name" label="应用标识" rules={[{ required: true, message: '请输入应用标识' }]}>
               <Input placeholder="mall-app" />
             </Form.Item>
@@ -404,247 +405,279 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
             <Input />
           </Form.Item>
 
-          <section className="agentenv-section">
-            <div className="agentenv-toolbar">
-              <h3 className="agentenv-section-title">多服务蓝图</h3>
-            </div>
-            <Form.List name="projects">
-              {(fields, { add, remove }) => (
-                <div className="agentenv-blueprint-editor">
-                  {fields.length ? (
-                    <div className="agentenv-blueprint-grid agentenv-model-grid-header">
-                      <span>项目</span>
-                      <span>Service 名</span>
-                      <span>默认分支</span>
-                      <span>副本</span>
-                      <span>启动批次</span>
-                      <span>端口覆盖</span>
-                      <span />
-                    </div>
-                  ) : null}
-                  {fields.map((field) => (
-                    <div key={field.key} className="grid gap-2">
-                      <div className="agentenv-blueprint-grid">
-                        <Form.Item name={[field.name, 'project_id']} rules={[{ required: true, message: '请选择项目' }]}>
-                          <Select
-                            showSearch
-                            optionFilterProp="label"
-                            loading={projects.isLoading}
-                            options={projectOptions}
-                            onChange={(projectId: number) => {
-                              const project = projects.data?.items.find((item) => item.id === projectId)
-                              if (!project) return
-                              const currentName = form.getFieldValue(['projects', field.name, 'service_name'])
-                              if (!currentName) form.setFieldValue(['projects', field.name, 'service_name'], project.name)
-                              form.setFieldValue(['projects', field.name, 'default_branch'], project.default_branch)
-                            }}
-                          />
-                        </Form.Item>
-                        <Form.Item name={[field.name, 'service_name']} rules={[{ required: true, message: '请输入 Service 名' }]}>
-                          <Input className="agentenv-mono" />
-                        </Form.Item>
-                        <Form.Item name={[field.name, 'default_branch']}>
-                          <Input placeholder="继承项目默认分支" />
-                        </Form.Item>
-                        <Form.Item name={[field.name, 'replicas']}>
-                          <InputNumber min={0} className="w-full" />
-                        </Form.Item>
-                        <Form.Item name={[field.name, 'deploy_order']}>
-                          <InputNumber min={0} step={10} className="w-full" />
-                        </Form.Item>
-                        <Form.Item name={[field.name, 'port_override']}>
-                          <InputNumber min={0} max={65535} className="w-full" />
-                        </Form.Item>
-                        <Button type="text" danger aria-label="删除服务" icon={<Trash2 size={14} />} onClick={() => remove(field.name)} />
-                      </div>
-                      <Form.Item name={[field.name, 'env_mappings_json']} label="环境变量映射 JSON">
-                        <Input.TextArea className="agentenv-mono" rows={3} placeholder='{"DATABASE_URL":"${AGENTENV_DB_URL}"}' />
-                      </Form.Item>
-                    </div>
-                  ))}
-                  <Button
-                    type="dashed"
-                    icon={<Workflow size={14} />}
-                    onClick={() => add({ replicas: 1, deploy_order: 10, port_override: 0, env_mappings_json: '{}' })}
-                  >
-                    添加服务
-                  </Button>
-                </div>
-              )}
-            </Form.List>
-          </section>
-
-          <section className="agentenv-section mt-3">
-            <h3 className="agentenv-section-title">流水线仓库</h3>
-            <div className="agentenv-grid agentenv-grid-2">
-              <Form.Item name="artifact_repository" label="制品库">
-                <Select
-                  allowClear
-                  showSearch
-                  optionFilterProp="label"
-                  loading={middlewareTemplates.isLoading}
-                  placeholder="选择模板或共享实例"
-                  options={repositoryOptions.artifact}
-                />
-              </Form.Item>
-              <Form.Item name="image_registry" label="镜像库">
-                <Select
-                  allowClear
-                  showSearch
-                  optionFilterProp="label"
-                  loading={middlewareTemplates.isLoading}
-                  placeholder="选择模板或共享实例"
-                  options={repositoryOptions.image}
-                />
-              </Form.Item>
-            </div>
-          </section>
-
-          <section className="agentenv-section mt-3">
-            <h3 className="agentenv-section-title">中间件预设</h3>
-            <Form.List name="middleware_presets">
-              {(fields, { add, remove }) => (
-                <div className="agentenv-middleware-editor">
-                  {fields.map((field) => (
-                    <div key={field.key} className="agentenv-middleware-row">
-                      <Form.Item name={[field.name, 'alias']} label="别名" rules={[{ required: true, message: '请输入别名' }]}>
-                        <Input placeholder="mysql" />
-                      </Form.Item>
-                      <Form.Item name={[field.name, 'mode']} label="模式">
-                        <Select
-                          options={[
-                            { value: 'dedicated', label: '每环境独立' },
-                            { value: 'shared_attached', label: '挂载共享实例' },
-                          ]}
-                        />
-                      </Form.Item>
-                      <Form.Item name={[field.name, 'template_name']} label="模板">
-                        <Select
-                          allowClear
-                          showSearch
-                          optionFilterProp="label"
-                          loading={middlewareTemplates.isLoading}
-                          options={(middlewareTemplates.data?.items ?? []).map((item: MiddlewareTemplate) => ({
-                            value: item.name,
-                            label: item.name,
-                          }))}
-                        />
-                      </Form.Item>
-                      <Form.Item name={[field.name, 'shared_instance_id']} label="共享实例">
-                        <Select
-                          allowClear
-                          showSearch
-                          optionFilterProp="label"
-                          loading={middlewareInstances.isLoading}
-                          options={(middlewareInstances.data?.items ?? []).map((item: MiddlewareInstance) => ({
-                            value: item.id,
-                            label: `${item.name} (${item.template_name || item.template_id})`,
-                          }))}
-                        />
-                      </Form.Item>
-                      <Form.Item name={[field.name, 'reset_hook']} label="重置钩子">
-                        <Input className="agentenv-mono" />
-                      </Form.Item>
-                      <Form.Item name={[field.name, 'spec_override_json']} label="规格覆盖 JSON" className="agentenv-middleware-spec">
-                        <Input.TextArea className="agentenv-mono" rows={2} />
-                      </Form.Item>
+          <Panel>
+            <PanelBody>
+              <Section title="多服务蓝图">
+                <Form.List name="projects">
+                  {(fields, { add, remove }) => (
+                    <div className="grid gap-2.5 overflow-x-auto">
+                      {fields.length ? (
+                        <div className="grid items-start gap-2 text-xs text-ink-sub [grid-template-columns:minmax(200px,1.4fr)_minmax(140px,1fr)_minmax(130px,0.9fr)_90px_100px_100px_32px] min-w-[980px]">
+                          <span>项目</span>
+                          <span>Service 名</span>
+                          <span>默认分支</span>
+                          <span>副本</span>
+                          <span>启动批次</span>
+                          <span>端口覆盖</span>
+                          <span />
+                        </div>
+                      ) : null}
+                      {fields.map((field) => (
+                        <div key={field.key} className="grid gap-2">
+                          <div className="grid items-start gap-2 [grid-template-columns:minmax(200px,1.4fr)_minmax(140px,1fr)_minmax(130px,0.9fr)_90px_100px_100px_32px] min-w-[980px]">
+                            <Form.Item name={[field.name, 'project_id']} rules={[{ required: true, message: '请选择项目' }]}>
+                              <Select
+                                showSearch
+                                optionFilterProp="label"
+                                loading={projects.isLoading}
+                                options={projectOptions}
+                                onChange={(projectId: number) => {
+                                  const project = projects.data?.items.find((item) => item.id === projectId)
+                                  if (!project) return
+                                  const currentName = form.getFieldValue(['projects', field.name, 'service_name'])
+                                  if (!currentName) form.setFieldValue(['projects', field.name, 'service_name'], project.name)
+                                  form.setFieldValue(['projects', field.name, 'default_branch'], project.default_branch)
+                                }}
+                              />
+                            </Form.Item>
+                            <Form.Item name={[field.name, 'service_name']} rules={[{ required: true, message: '请输入 Service 名' }]}>
+                              <Input className="font-mono" />
+                            </Form.Item>
+                            <Form.Item name={[field.name, 'default_branch']}>
+                              <Input placeholder="继承项目默认分支" />
+                            </Form.Item>
+                            <Form.Item name={[field.name, 'replicas']}>
+                              <InputNumber min={0} className="w-full" />
+                            </Form.Item>
+                            <Form.Item name={[field.name, 'deploy_order']}>
+                              <InputNumber min={0} step={10} className="w-full" />
+                            </Form.Item>
+                            <Form.Item name={[field.name, 'port_override']}>
+                              <InputNumber min={0} max={65535} className="w-full" />
+                            </Form.Item>
+                            <Button
+                              type="text"
+                              danger
+                              aria-label="删除服务"
+                              icon={<Trash2 size={14} />}
+                              onClick={() => remove(field.name)}
+                            />
+                          </div>
+                          <Form.Item name={[field.name, 'env_mappings_json']} label="环境变量映射 JSON">
+                            <Input.TextArea className="font-mono" rows={3} placeholder='{"DATABASE_URL":"${AGENTENV_DB_URL}"}' />
+                          </Form.Item>
+                        </div>
+                      ))}
                       <Button
-                        type="text"
-                        danger
-                        aria-label="删除中间件预设"
-                        icon={<Trash2 size={14} />}
-                        onClick={() => remove(field.name)}
-                      />
+                        type="dashed"
+                        icon={<Workflow size={14} />}
+                        onClick={() => add({ replicas: 1, deploy_order: 10, port_override: 0, env_mappings_json: '{}' })}
+                      >
+                        添加服务
+                      </Button>
                     </div>
-                  ))}
-                  <Button
-                    type="dashed"
-                    icon={<Plus size={14} />}
-                    onClick={() => add({ alias: '', mode: 'dedicated', spec_override_json: '{}' })}
-                  >
-                    添加中间件预设
-                  </Button>
-                </div>
-              )}
-            </Form.List>
+                  )}
+                </Form.List>
+              </Section>
+            </PanelBody>
+          </Panel>
 
-            <Form.List name="sql_scripts">
-              {(fields, { add, remove }) => (
-                <div className="grid gap-2 mt-3">
-                  {fields.map((field) => (
-                    <div key={field.key} className="agentenv-sql-row">
-                      <Form.Item name={[field.name, 'alias']} label="目标中间件别名">
-                        <Input placeholder="mysql" />
-                      </Form.Item>
-                      <Form.Item name={[field.name, 'script']} label="初始化 SQL">
-                        <Input.TextArea className="agentenv-mono" rows={3} />
-                      </Form.Item>
-                      <Button type="text" danger aria-label="删除 SQL" icon={<Trash2 size={14} />} onClick={() => remove(field.name)} />
+          <Panel className="mt-3">
+            <PanelBody>
+              <Section title="流水线仓库">
+                <div className="grid gap-3 md:grid-cols-2">
+                  <Form.Item name="artifact_repository" label="制品库">
+                    <Select
+                      allowClear
+                      showSearch
+                      optionFilterProp="label"
+                      loading={middlewareTemplates.isLoading}
+                      placeholder="选择模板或共享实例"
+                      options={repositoryOptions.artifact}
+                    />
+                  </Form.Item>
+                  <Form.Item name="image_registry" label="镜像库">
+                    <Select
+                      allowClear
+                      showSearch
+                      optionFilterProp="label"
+                      loading={middlewareTemplates.isLoading}
+                      placeholder="选择模板或共享实例"
+                      options={repositoryOptions.image}
+                    />
+                  </Form.Item>
+                </div>
+              </Section>
+            </PanelBody>
+          </Panel>
+
+          <Panel className="mt-3">
+            <PanelBody>
+              <Section title="中间件预设">
+                <Form.List name="middleware_presets">
+                  {(fields, { add, remove }) => (
+                    <div className="grid gap-2.5 overflow-x-auto">
+                      {fields.map((field) => (
+                        <div
+                          key={field.key}
+                          className="agentenv-editor-row grid items-start gap-2 [grid-template-columns:110px_130px_145px_180px_170px_minmax(180px,1fr)_32px] min-w-[980px]"
+                        >
+                          <Form.Item name={[field.name, 'alias']} label="别名" rules={[{ required: true, message: '请输入别名' }]}>
+                            <Input placeholder="mysql" />
+                          </Form.Item>
+                          <Form.Item name={[field.name, 'mode']} label="模式">
+                            <Select
+                              options={[
+                                { value: 'dedicated', label: '每环境独立' },
+                                { value: 'shared_attached', label: '挂载共享实例' },
+                              ]}
+                            />
+                          </Form.Item>
+                          <Form.Item name={[field.name, 'template_name']} label="模板">
+                            <Select
+                              allowClear
+                              showSearch
+                              optionFilterProp="label"
+                              loading={middlewareTemplates.isLoading}
+                              options={(middlewareTemplates.data?.items ?? []).map((item: MiddlewareTemplate) => ({
+                                value: item.name,
+                                label: item.name,
+                              }))}
+                            />
+                          </Form.Item>
+                          <Form.Item name={[field.name, 'shared_instance_id']} label="共享实例">
+                            <Select
+                              allowClear
+                              showSearch
+                              optionFilterProp="label"
+                              loading={middlewareInstances.isLoading}
+                              options={(middlewareInstances.data?.items ?? []).map((item: MiddlewareInstance) => ({
+                                value: item.id,
+                                label: `${item.name} (${item.template_name || item.template_id})`,
+                              }))}
+                            />
+                          </Form.Item>
+                          <Form.Item name={[field.name, 'reset_hook']} label="重置钩子">
+                            <Input className="font-mono" />
+                          </Form.Item>
+                          <Form.Item name={[field.name, 'spec_override_json']} label="规格覆盖 JSON" className="min-w-[180px]">
+                            <Input.TextArea className="font-mono" rows={2} />
+                          </Form.Item>
+                          <Button
+                            type="text"
+                            danger
+                            aria-label="删除中间件预设"
+                            icon={<Trash2 size={14} />}
+                            onClick={() => remove(field.name)}
+                          />
+                        </div>
+                      ))}
+                      <Button
+                        type="dashed"
+                        icon={<Plus size={14} />}
+                        onClick={() => add({ alias: '', mode: 'dedicated', spec_override_json: '{}' })}
+                      >
+                        添加中间件预设
+                      </Button>
                     </div>
-                  ))}
-                  <Button type="dashed" icon={<Plus size={14} />} onClick={() => add({ alias: '', script: '' })}>
-                    添加初始化 SQL
-                  </Button>
-                </div>
-              )}
-            </Form.List>
-            <Form.Item name="bootstrap_script" label="应用级 Seed / 初始化脚本" className="mt-3">
-              <Input.TextArea className="agentenv-mono" rows={3} placeholder="可选，中间件就绪后执行。" />
-            </Form.Item>
-          </section>
+                  )}
+                </Form.List>
 
-          <section className="agentenv-section mt-3">
-            <div className="agentenv-toolbar">
-              <h3 className="agentenv-section-title">统一入口</h3>
-            </div>
-            <Form.List name="ingress_routes">
-              {(fields, { add, remove }) => (
-                <div className="agentenv-ingress-editor">
-                  {fields.map((field) => (
-                    <div key={field.key} className="agentenv-ingress-row">
-                      <Form.Item name={[field.name, 'host_prefix']} label="Host 前缀">
-                        <Input placeholder="可留空" />
-                      </Form.Item>
-                      <Form.Item name={[field.name, 'path']} label="路径">
-                        <Input placeholder="/" />
-                      </Form.Item>
-                      <Form.Item name={[field.name, 'service_name']} label="服务">
-                        <Input className="agentenv-mono" placeholder="web" />
-                      </Form.Item>
-                      <Form.Item name={[field.name, 'port']} label="端口">
-                        <InputNumber min={1} max={65535} className="w-full" />
-                      </Form.Item>
-                      <Button type="text" danger aria-label="删除入口路由" icon={<Trash2 size={14} />} onClick={() => remove(field.name)} />
+                <Form.List name="sql_scripts">
+                  {(fields, { add, remove }) => (
+                    <div className="grid gap-2 mt-3">
+                      {fields.map((field) => (
+                        <div
+                          key={field.key}
+                          className="agentenv-editor-row grid items-start gap-2 [grid-template-columns:160px_minmax(320px,1fr)_32px]"
+                        >
+                          <Form.Item name={[field.name, 'alias']} label="目标中间件别名">
+                            <Input placeholder="mysql" />
+                          </Form.Item>
+                          <Form.Item name={[field.name, 'script']} label="初始化 SQL">
+                            <Input.TextArea className="font-mono" rows={3} />
+                          </Form.Item>
+                          <Button type="text" danger aria-label="删除 SQL" icon={<Trash2 size={14} />} onClick={() => remove(field.name)} />
+                        </div>
+                      ))}
+                      <Button type="dashed" icon={<Plus size={14} />} onClick={() => add({ alias: '', script: '' })}>
+                        添加初始化 SQL
+                      </Button>
                     </div>
-                  ))}
-                  <Button type="dashed" icon={<Plus size={14} />} onClick={() => add({ path: '/', service_name: '', port: 0 })}>
-                    添加入口路由
-                  </Button>
-                </div>
-              )}
-            </Form.List>
-          </section>
+                  )}
+                </Form.List>
+                <Form.Item name="bootstrap_script" label="应用级 Seed / 初始化脚本" className="mt-3">
+                  <Input.TextArea className="font-mono" rows={3} placeholder="可选，中间件就绪后执行。" />
+                </Form.Item>
+              </Section>
+            </PanelBody>
+          </Panel>
 
-          <section className="agentenv-section mt-3">
-            <h3 className="agentenv-section-title">伴生 AI 与全局变量</h3>
-            <div className="agentenv-grid agentenv-grid-2">
-              <Form.Item name={['companion_runtime', 'default_enabled']} label="默认开启伴生运行时" valuePropName="checked">
-                <Switch />
-              </Form.Item>
-              <Form.Item name={['companion_runtime', 'browser_enabled']} label="包含 noVNC 浏览器" valuePropName="checked">
-                <Switch />
-              </Form.Item>
-              <Form.Item name={['companion_runtime', 'template_id']} label="运行时模板 ID（可选）">
-                <InputNumber min={0} className="w-full" />
-              </Form.Item>
-              <Form.Item name={['companion_runtime', 'llm_model']} label="默认模型（可选）">
-                <Input placeholder="例如 claude-sonnet" />
-              </Form.Item>
-            </div>
-            <Form.Item name="global_env_json" label="全局环境变量 JSON">
-              <Input.TextArea className="agentenv-mono" rows={3} />
-            </Form.Item>
-          </section>
+          <Panel className="mt-3">
+            <PanelBody>
+              <Section title="统一入口">
+                <Form.List name="ingress_routes">
+                  {(fields, { add, remove }) => (
+                    <div className="grid gap-2.5 overflow-x-auto">
+                      {fields.map((field) => (
+                        <div
+                          key={field.key}
+                          className="agentenv-editor-row grid items-start gap-2 [grid-template-columns:150px_130px_170px_110px_32px] min-w-[640px]"
+                        >
+                          <Form.Item name={[field.name, 'host_prefix']} label="Host 前缀">
+                            <Input placeholder="可留空" />
+                          </Form.Item>
+                          <Form.Item name={[field.name, 'path']} label="路径">
+                            <Input placeholder="/" />
+                          </Form.Item>
+                          <Form.Item name={[field.name, 'service_name']} label="服务">
+                            <Input className="font-mono" placeholder="web" />
+                          </Form.Item>
+                          <Form.Item name={[field.name, 'port']} label="端口">
+                            <InputNumber min={1} max={65535} className="w-full" />
+                          </Form.Item>
+                          <Button
+                            type="text"
+                            danger
+                            aria-label="删除入口路由"
+                            icon={<Trash2 size={14} />}
+                            onClick={() => remove(field.name)}
+                          />
+                        </div>
+                      ))}
+                      <Button type="dashed" icon={<Plus size={14} />} onClick={() => add({ path: '/', service_name: '', port: 0 })}>
+                        添加入口路由
+                      </Button>
+                    </div>
+                  )}
+                </Form.List>
+              </Section>
+            </PanelBody>
+          </Panel>
+
+          <Panel className="mt-3">
+            <PanelBody>
+              <Section title="伴生 AI 与全局变量">
+                <div className="grid gap-3 md:grid-cols-2">
+                  <Form.Item name={['companion_runtime', 'default_enabled']} label="默认开启伴生运行时" valuePropName="checked">
+                    <Switch />
+                  </Form.Item>
+                  <Form.Item name={['companion_runtime', 'browser_enabled']} label="包含 noVNC 浏览器" valuePropName="checked">
+                    <Switch />
+                  </Form.Item>
+                  <Form.Item name={['companion_runtime', 'template_id']} label="运行时模板 ID（可选）">
+                    <InputNumber min={0} className="w-full" />
+                  </Form.Item>
+                  <Form.Item name={['companion_runtime', 'llm_model']} label="默认模型（可选）">
+                    <Input placeholder="例如 claude-sonnet" />
+                  </Form.Item>
+                </div>
+                <Form.Item name="global_env_json" label="全局环境变量 JSON">
+                  <Input.TextArea className="font-mono" rows={3} />
+                </Form.Item>
+              </Section>
+            </PanelBody>
+          </Panel>
         </Form>
       </Modal>
     </section>

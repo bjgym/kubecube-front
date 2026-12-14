@@ -1,47 +1,24 @@
-.agentenv-console {
-  display: grid;
-  gap: 16px;
-}
+/*
+ * The agentenv plugin's remaining stylesheet.
+ *
+ * Block layout, colour, radius and type now come from the shell contract:
+ * `@/shell/components/primitives.tsx` (`Panel`, `PanelBody`, `PanelToolbar`,
+ * `Section`) and the mapped utilities in `src/shell/tailwind.css`. What is left
+ * here is what a utility cannot express at a call site: antd descendant
+ * selectors (`.ant-table-cell`, `.ant-input`), `:hover`/`is-selected` states,
+ * and the multi-column editor grids whose template has to be written once per
+ * row shape. Every rule reads a declared token role and no literal.
+ */
 
-.agentenv-view {
-  display: grid;
-  gap: 12px;
-  min-width: 0;
-}
-
-.agentenv-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.agentenv-section {
-  min-width: 0;
-  border: 1px solid var(--color-line-soft);
-  border-radius: 8px;
-  background: var(--color-bg-container);
-  padding: 12px;
-}
-
-.agentenv-section-title {
-  margin: 0 0 10px;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.agentenv-create-template-summary {
-  margin-bottom: 24px;
-}
-
-.agentenv-env-variables > .agentenv-section-title {
-  margin-bottom: 12px;
-}
-
+/* `.agentenv-table` is a hook for antd's own table cells: `.ant-table-cell` is
+   unlayered, so a utility on the wrapper cannot reach it. */
 .agentenv-table .ant-table-cell {
   white-space: nowrap;
 }
 
+/* A table cell that opens a detail view. The child selectors and the `:hover`
+   state cannot be written as utilities, and the truncation contract depends on
+   both children sharing one ellipsis. */
 .agentenv-link-button {
   display: grid;
   gap: 2px;
@@ -60,7 +37,7 @@
 
 .agentenv-link-button span {
   color: var(--color-text-sub);
-  font-size: 12px;
+  font-size: var(--font-size-xs);
 }
 
 .agentenv-link-button strong,
@@ -68,16 +45,6 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agentenv-time-cell {
-  display: grid;
-  gap: 2px;
-  line-height: 1.35;
-}
-
-.agentenv-time-cell > span {
   white-space: nowrap;
 }
 
@@ -89,55 +56,16 @@
   white-space: nowrap;
 }
 
-.agentenv-grid {
-  display: grid;
-  gap: 12px;
-}
-
-.agentenv-grid-2 {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-@media (max-width: 900px) {
-  .agentenv-grid-2 {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.agentenv-state {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  color: var(--color-text-tertiary);
-}
-
-.agentenv-code {
-  max-height: 280px;
-  overflow: auto;
-  margin: 0;
-  padding: 10px;
-  border: 1px solid var(--color-line-soft);
-  border-radius: 6px;
-  background: var(--color-bg-layout);
-  color: var(--color-text);
-  font-size: 12px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.agentenv-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
+/* PTY and noVNC surfaces. A terminal stays dark in both themes and
+   `--color-terminal-bg` has no mapped utility, so this background has to stay
+   here; the surrounding box is part of the same surface. */
 .agentenv-terminal {
   height: min(48vh, 420px);
   min-height: 260px;
   overflow: hidden;
   border: 1px solid var(--color-line-soft);
-  border-radius: 6px;
-  background: #111827;
+  border-radius: var(--radius-md);
+  background: var(--color-terminal-bg);
   padding: 8px;
 }
 
@@ -146,70 +74,12 @@
   height: min(58vh, 620px);
   min-height: 320px;
   border: 1px solid var(--color-line-soft);
-  border-radius: 6px;
-  background: #111827;
+  border-radius: var(--radius-md);
+  background: var(--color-terminal-bg);
 }
 
-.agentenv-inline-error {
-  margin: 8px 0;
-}
-
-.agentenv-model-editor {
-  display: grid;
-  gap: 8px;
-  overflow-x: auto;
-}
-
-.agentenv-model-grid {
-  display: grid;
-  grid-template-columns: minmax(150px, 1fr) minmax(150px, 1fr) 120px 110px 120px 32px;
-  gap: 8px;
-  min-width: 780px;
-  align-items: start;
-}
-
-.agentenv-model-grid-header {
-  color: var(--color-text-tertiary);
-  font-size: 12px;
-}
-
-.agentenv-model-grid .ant-form-item {
-  margin-bottom: 0;
-}
-
-.agentenv-route-editor {
-  display: grid;
-  gap: 8px;
-  overflow-x: auto;
-}
-
-.agentenv-route-grid {
-  display: grid;
-  grid-template-columns: 120px 120px 170px minmax(220px, 1fr) 90px 32px;
-  gap: 8px;
-  min-width: 820px;
-  align-items: start;
-}
-
-.agentenv-route-grid-header {
-  color: var(--color-text-tertiary);
-  font-size: 12px;
-}
-
-.agentenv-route-grid .ant-form-item {
-  margin-bottom: 0;
-}
-
-@media (max-width: 900px) {
-  .agentenv-model-grid {
-    min-width: 760px;
-  }
-
-  .agentenv-route-grid {
-    min-width: 800px;
-  }
-}
-
+/* A selectable preset tile carries `:hover` and `is-selected` states plus child
+   element rules, none of which a caller's utility can express. */
 .agentenv-preset-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -221,7 +91,7 @@
   gap: 6px;
   min-height: 76px;
   border: 1px solid var(--color-line-soft);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--color-surface);
   color: var(--color-text);
   padding: 10px 12px;
@@ -247,6 +117,15 @@
   background: var(--color-accent-soft);
 }
 
+@media (max-width: 900px) {
+  .agentenv-preset-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A stage header: an ordinal in the numeric face, the stage name, and a switch
+   pushed to the far edge. The `> :first-child` and `> :last-child` rules are
+   child combinators over arbitrary antd children, so this stays CSS. */
 .agentenv-stage-title {
   display: flex;
   align-items: center;
@@ -256,138 +135,24 @@
 
 .agentenv-stage-title > span:first-child {
   color: var(--color-text-sub);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
+  font-family: var(--font-num);
+  font-size: var(--font-size-xs);
 }
 
 .agentenv-stage-title > :last-child {
   margin-left: auto;
 }
 
-.agentenv-stage-grid {
-  display: grid;
-  grid-template-columns: minmax(130px, 0.8fr) minmax(150px, 1fr) 130px minmax(180px, 1.2fr) 110px 32px;
-  gap: 8px;
-  align-items: start;
-}
-
-.agentenv-stage-grid .ant-form-item {
+/* antd `Form.Item` is unlayered and its bottom margin would beat a utility on
+   the row, so the compact editor rows zero it through one hook class. The rows'
+   own `grid-template-columns` are arbitrary utilities at the call site. */
+.agentenv-editor-row .ant-form-item {
   margin-bottom: 0;
 }
 
-.agentenv-spa-proxy-grid {
-  display: grid;
-  grid-template-columns: minmax(110px, 0.7fr) minmax(150px, 1fr) 110px 32px;
-  gap: 8px;
-  align-items: start;
-}
-
-.agentenv-spa-proxy-grid .ant-form-item {
-  margin-bottom: 0;
-}
-
-.agentenv-blueprint-grid {
-  display: grid;
-  grid-template-columns: minmax(200px, 1.4fr) minmax(140px, 1fr) minmax(130px, 0.9fr) 90px 100px 100px 32px;
-  gap: 8px;
-  min-width: 980px;
-  align-items: start;
-}
-
-.agentenv-blueprint-grid .ant-form-item {
-  margin-bottom: 0;
-}
-
-.agentenv-blueprint-editor,
-.agentenv-middleware-editor,
-.agentenv-ingress-editor {
-  display: grid;
-  gap: 10px;
-  overflow-x: auto;
-}
-
-.agentenv-middleware-row {
-  display: grid;
-  grid-template-columns: 110px 130px 145px 180px 170px minmax(180px, 1fr) 32px;
-  gap: 8px;
-  min-width: 980px;
-  align-items: start;
-}
-
-.agentenv-middleware-row .ant-form-item {
-  margin-bottom: 0;
-}
-
-.agentenv-middleware-spec {
-  min-width: 180px;
-}
-
-.agentenv-ingress-row {
-  display: grid;
-  grid-template-columns: 150px 130px 170px 110px 32px;
-  gap: 8px;
-  min-width: 640px;
-  align-items: start;
-}
-
-.agentenv-ingress-row .ant-form-item {
-  margin-bottom: 0;
-}
-
-.agentenv-sql-row {
-  display: grid;
-  grid-template-columns: 160px minmax(320px, 1fr) 32px;
-  gap: 8px;
-  align-items: start;
-}
-
-.agentenv-sql-row .ant-form-item {
-  margin-bottom: 0;
-}
-
-.agentenv-branch-matrix {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 12px;
-}
-
-.agentenv-branch-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.agentenv-endpoint-list {
-  display: grid;
-  gap: 6px;
-  word-break: break-all;
-}
-
-.agentenv-registry-status {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.agentenv-registry-status > div {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-  word-break: break-all;
-}
-
-.agentenv-stage-timeline-item {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
-}
-
-@media (max-width: 900px) {
-  .agentenv-preset-grid,
-  .agentenv-branch-matrix,
-  .agentenv-registry-status {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
+/* Code-shaped antd controls: repo URLs, JSON, Dockerfiles and tokens. The
+   `font-mono` utility lives in `@layer utilities` and loses to the unlayered
+   `.ant-input`, `.ant-input-affix-wrapper` and `.ant-tag` font-family rules, so
+   these controls keep one class that reads the same role `font-mono` maps.
+   Plain elements use `font-mono` directly. This class can go once the shell
+   seeds `fontFamilyCode` on those components. */

@@ -1,12 +1,14 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Descriptions, Form, Input, Modal, Table, Typography, message } from 'antd'
+import { Button, Descriptions, Form, Input, Modal, Table, Typography, message } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { FileCode2, Pencil, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import { resourceApi } from '@/api/resource'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { StatusBadge } from '@/shell/components/StatusBadge'
+import { ErrorState, LoadingState } from '@/shell/components/feedback.tsx'
+import { Panel, PanelBody, PanelToolbar, Section } from '@/shell/components/primitives.tsx'
+import { StatusBadge } from '@/shell/components/feedback.tsx'
 import type { KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { toYAML } from '@/utils/yaml'
@@ -136,7 +138,11 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
           </>
         }
       />
-      {nodeQuery.isError ? <Alert className="mb-3" type="error" showIcon message={userFacingError(nodeQuery.error)} /> : null}
+      {nodeQuery.isError ? (
+        <div className="mb-3">
+          <ErrorState description={userFacingError(nodeQuery.error)} onRetry={() => void nodeQuery.refetch()} />
+        </div>
+      ) : null}
       {node ? (
         <>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -155,14 +161,16 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
               },
               { label: '调度状态', value: record(node.spec).unschedulable ? '禁止调度' : '允许调度' },
             ].map((item) => (
-              <article key={item.label} className="console-panel console-panel-body">
-                <Typography.Text type="secondary">{item.label}</Typography.Text>
-                <strong className="mt-2 block text-[18px]">{item.value}</strong>
-              </article>
+              <Panel key={item.label}>
+                <PanelBody>
+                  <Typography.Text type="secondary">{item.label}</Typography.Text>
+                  <strong className="mt-2 block text-lg">{item.value}</strong>
+                </PanelBody>
+              </Panel>
             ))}
           </div>
-          <section className="console-panel mt-4">
-            <div className="console-panel-body">
+          <Panel className="mt-4">
+            <PanelBody>
               <Descriptions
                 bordered
                 size="small"
@@ -180,10 +188,7 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
                   { key: 'arch', label: '架构', children: String(record(record(node.status).nodeInfo).architecture || '—') },
                 ]}
               />
-              <div className="console-section">
-                <Typography.Title level={4} className="console-section-title">
-                  状态条件
-                </Typography.Title>
+              <Section title="状态条件" className="mt-4">
                 <Table
                   size="small"
                   pagination={false}
@@ -203,18 +208,22 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
                     { title: '时间', render: (_value, row) => formatDate(record(row).lastTransitionTime as string | undefined, true) },
                   ]}
                 />
-              </div>
-            </div>
-          </section>
-          <section className="console-panel mt-4">
-            <div className="console-toolbar">
-              <Typography.Title level={4} className="!mb-0 !text-[16px]">
-                节点上的 Pod
-              </Typography.Title>
-              <Button icon={<RefreshCw size={14} />} loading={podsQuery.isFetching} onClick={() => void podsQuery.refetch()}>
-                刷新
-              </Button>
-            </div>
+              </Section>
+            </PanelBody>
+          </Panel>
+          <Panel className="mt-4">
+            <PanelToolbar
+              start={
+                <Typography.Title level={4} className="!mb-0 !text-lg">
+                  节点上的 Pod
+                </Typography.Title>
+              }
+              end={
+                <Button icon={<RefreshCw size={14} />} loading={podsQuery.isFetching} onClick={() => void podsQuery.refetch()}>
+                  刷新
+                </Button>
+              }
+            />
             <Table
               rowKey={(pod) => `${pod.metadata.namespace}/${pod.metadata.name}`}
               loading={podsQuery.isLoading}
@@ -222,10 +231,10 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
               dataSource={podsQuery.data?.items || []}
               pagination={{ pageSize: 10, hideOnSinglePage: true }}
             />
-          </section>
+          </Panel>
         </>
       ) : nodeQuery.isLoading ? (
-        <Typography.Text type="secondary">正在加载节点信息…</Typography.Text>
+        <LoadingState text="正在加载节点信息" />
       ) : null}
 
       <Modal
@@ -240,10 +249,10 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
       >
         <Form form={form} layout="vertical" onFinish={(values) => updateMutation.mutate(values)}>
           <Form.Item name="labels" label="Labels（每行 key=value）">
-            <Input.TextArea rows={6} className="!font-[var(--font-num)]" />
+            <Input.TextArea rows={6} className="font-mono" />
           </Form.Item>
           <Form.Item name="taints" label="Taints（每行 key=value:effect）">
-            <Input.TextArea rows={5} className="!font-[var(--font-num)]" placeholder="dedicated=gpu:NoSchedule" />
+            <Input.TextArea rows={5} className="font-mono" placeholder="dedicated=gpu:NoSchedule" />
           </Form.Item>
         </Form>
       </Modal>

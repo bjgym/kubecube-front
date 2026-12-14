@@ -164,7 +164,18 @@ export function NavActionItem({
     >
       <Icon size={14} />
       <span>{label}</span>
-      {!available ? <Tag className="ml-auto">未启用</Tag> : null}
+      {/*
+        The spacing sits on a plain <span> rather than on the Tag itself: antd
+        injects `.ant-tag` unlayered, and its reset sets `margin: 0`, which
+        outranks the `ml-auto` utility inside `@layer utilities` no matter how
+        specific the selector is. A wrapper without antd's reset lets the utility
+        apply, and it is not a `!important`.
+      */}
+      {!available ? (
+        <span className="ml-auto">
+          <Tag>未启用</Tag>
+        </span>
+      ) : null}
     </button>
   )
 }
@@ -244,10 +255,10 @@ export function YamlEditorModal({
 
 export function ResourceTitle({ config, name, status }: { config: ResourceConfig; name: string; status?: string }) {
   return (
-    <div className="resource-title">
-      <div>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="grid gap-0.5">
         <strong>{name}</strong>
-        <span>{config.shortTitle}</span>
+        <span className="text-xs text-ink-sub">{config.shortTitle}</span>
       </div>
       {status ? <Tag>{status}</Tag> : null}
     </div>

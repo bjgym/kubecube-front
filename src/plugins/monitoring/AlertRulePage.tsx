@@ -7,6 +7,8 @@ import { useEffect, useState } from 'react'
 import { resourceApi, type ResourceDefinition } from '@/api/resource'
 import { clusterApi } from '@/api/cluster'
 import { PageHeader } from '@/shell/components/PageHeader'
+import { ErrorState } from '@/shell/components/feedback.tsx'
+import { Field, FieldGrid, Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import type { KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
@@ -56,8 +58,7 @@ function groups(resource: KubeResource): RuleGroup[] {
 function RuleKeyValueField({ label, rows, onChange }: { label: string; rows: RuleKeyValue[]; onChange: (rows: RuleKeyValue[]) => void }) {
   const text = rows.map((row) => `${row.key}=${row.value}`).join('\n')
   return (
-    <label className="console-form-field">
-      <span>{label}</span>
+    <Field label={label}>
       <Input.TextArea
         rows={3}
         value={text}
@@ -76,7 +77,7 @@ function RuleKeyValueField({ label, rows, onChange }: { label: string; rows: Rul
           )
         }
       />
-    </label>
+    </Field>
   )
 }
 
@@ -221,20 +222,33 @@ export function AlertRuleListPage({ ctx, platform }: { ctx: Context; platform: b
           </>
         }
       />
-      {rulesQuery.isError ? <Alert className="mb-3" type="error" showIcon message={userFacingError(rulesQuery.error)} /> : null}
-      <section className="console-panel">
-        <div className="console-toolbar">
-          <Input
-            className="console-search"
-            prefix={<Search size={14} />}
-            placeholder="搜索规则名称"
-            value={keyword}
-            onChange={(event) => setKeyword(event.target.value)}
+      {rulesQuery.isError ? (
+        <div className="mb-3">
+          <ErrorState
+            title="告警规则读取失败，当前仍显示上次成功加载的数据。"
+            description={userFacingError(rulesQuery.error)}
+            onRetry={() => void rulesQuery.refetch()}
           />
-          <Typography.Text type="secondary">
-            {rules.length} 个规则资源 · {rules.reduce((sum, rule) => sum + ruleCount(rule), 0)} 条规则
-          </Typography.Text>
         </div>
+      ) : null}
+      <Panel>
+        <PanelToolbar
+          start={
+            <div className="w-[min(320px,48vw)]">
+              <Input
+                prefix={<Search size={14} />}
+                placeholder="搜索规则名称"
+                value={keyword}
+                onChange={(event) => setKeyword(event.target.value)}
+              />
+            </div>
+          }
+          end={
+            <Typography.Text type="secondary">
+              {rules.length} 个规则资源 · {rules.reduce((sum, rule) => sum + ruleCount(rule), 0)} 条规则
+            </Typography.Text>
+          }
+        />
         <Table
           rowKey={(rule) => rule.metadata.uid || rule.metadata.name}
           loading={rulesQuery.isLoading}
@@ -244,7 +258,7 @@ export function AlertRuleListPage({ ctx, platform }: { ctx: Context; platform: b
           pagination={{ pageSize: 10, hideOnSinglePage: true }}
           locale={{ emptyText: keyword ? '没有匹配的告警规则' : '暂无告警规则' }}
         />
-      </section>
+      </Panel>
     </div>
   )
 }
@@ -334,16 +348,19 @@ export function AlertRuleEditorPage({
       {loaded.isError || saveMutation.isError ? (
         <Alert className="mb-3" type="error" showIcon message={userFacingError(loaded.error || saveMutation.error)} />
       ) : null}
-      <section className="console-panel console-panel-body mb-4">
-        <Typography.Text strong>规则资源名称</Typography.Text>
-        <Input
-          className="mt-2 max-w-[520px]"
-          value={name}
-          disabled={Boolean(instance)}
-          onChange={(event) => setName(event.target.value)}
-          placeholder="例如 platform-availability"
-        />
-      </section>
+      <Panel className="mb-4">
+        <PanelBody>
+          <Field label="规则资源名称">
+            <Input
+              className="max-w-[520px]"
+              value={name}
+              disabled={Boolean(instance)}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="例如 platform-availability"
+            />
+          </Field>
+        </PanelBody>
+      </Panel>
       {groupsValue.map((group) => (
         <Card
           key={group.id}
@@ -380,255 +397,244 @@ export function AlertRuleEditorPage({
           </Space>
           <div className="grid gap-3">
             {group.rules.map((rule) => (
-              <div key={rule.id} className="console-panel console-panel-body">
-                <div className="console-form-grid">
-                  <label className="console-form-field">
-                    <span>规则类型</span>
-                    <Select
-                      value={rule.kind}
-                      options={[
-                        { label: '告警规则', value: 'alert' },
-                        { label: '记录规则', value: 'record' },
-                      ]}
-                      onChange={(value: 'alert' | 'record') => updateRule(group.id, rule.id, { kind: value })}
-                    />
-                  </label>
-                  <label className="console-form-field">
-                    <span>{rule.kind === 'alert' ? '告警名称' : '指标名称'}</span>
-                    <Input value={rule.name} onChange={(event) => updateRule(group.id, rule.id, { name: event.target.value })} />
-                  </label>
-                  {rule.kind === 'alert' ? (
-                    <>
-                      <label className="console-form-field">
-                        <span>持续时间</span>
-                        <Input
-                          value={rule.duration}
-                          onChange={(event) => updateRule(group.id, rule.id, { duration: event.target.value })}
-                        />
-                      </label>
-                      <label className="console-form-field">
-                        <span>告警级别</span>
-                        <Select
-                          value={rule.severity}
-                          options={['info', 'warning', 'critical'].map((value) => ({ label: value, value }))}
-                          onChange={(value) => updateRule(group.id, rule.id, { severity: value })}
-                        />
-                      </label>
-                      <label className="console-form-field">
-                        <span>配置方式</span>
-                        <Segmented
-                          value={rule.mode}
-                          options={[
-                            { label: '普通模式', value: 'normal' },
-                            { label: 'PromQL', value: 'promql' },
-                          ]}
-                          onChange={(value: string | number) => updateRule(group.id, rule.id, { mode: value as 'normal' | 'promql' })}
-                        />
-                      </label>
-                    </>
-                  ) : null}
-                </div>
-                {rule.kind === 'alert' && rule.mode === 'normal' ? (
-                  <div className="mt-4 grid gap-3">
-                    <div className="console-form-grid">
-                      <label className="console-form-field">
-                        <span>维度</span>
-                        <Select
-                          value={rule.normal.dimension}
-                          options={normalDimensions}
-                          onChange={(value) => updateRule(group.id, rule.id, { normal: { ...rule.normal, dimension: value } })}
-                        />
-                      </label>
-                      <label className="console-form-field">
-                        <span>对象（逗号分隔）</span>
-                        <Input
-                          value={rule.normal.targets.join(', ')}
-                          onChange={(event) =>
-                            updateRule(group.id, rule.id, {
-                              normal: {
-                                ...rule.normal,
-                                targets: event.target.value
-                                  .split(',')
-                                  .map((item) => item.trim())
-                                  .filter(Boolean),
-                              },
-                            })
-                          }
-                        />
-                      </label>
-                      {rule.normal.dimension === 'workload' ? (
-                        <label className="console-form-field">
-                          <span>工作负载类型</span>
-                          <Select
-                            value={rule.normal.scope || 'deployment'}
-                            options={[
-                              { label: 'Deployment', value: 'deployment' },
-                              { label: 'StatefulSet', value: 'statefulset' },
-                            ]}
-                            onChange={(value) => updateRule(group.id, rule.id, { normal: { ...rule.normal, scope: value } })}
+              <Panel key={rule.id}>
+                <PanelBody>
+                  <FieldGrid>
+                    <Field label="规则类型">
+                      <Select
+                        value={rule.kind}
+                        options={[
+                          { label: '告警规则', value: 'alert' },
+                          { label: '记录规则', value: 'record' },
+                        ]}
+                        onChange={(value: 'alert' | 'record') => updateRule(group.id, rule.id, { kind: value })}
+                      />
+                    </Field>
+                    <Field label={rule.kind === 'alert' ? '告警名称' : '指标名称'}>
+                      <Input value={rule.name} onChange={(event) => updateRule(group.id, rule.id, { name: event.target.value })} />
+                    </Field>
+                    {rule.kind === 'alert' ? (
+                      <>
+                        <Field label="持续时间">
+                          <Input
+                            value={rule.duration}
+                            onChange={(event) => updateRule(group.id, rule.id, { duration: event.target.value })}
                           />
-                        </label>
-                      ) : null}
-                      <label className="console-form-field">
-                        <span>条件关系</span>
-                        <Segmented
-                          value={rule.normal.operation}
-                          options={[
-                            { label: '满足任意', value: 'or' },
-                            { label: '满足所有', value: 'and' },
-                          ]}
-                          onChange={(value: string | number) =>
-                            updateRule(group.id, rule.id, { normal: { ...rule.normal, operation: value as 'and' | 'or' } })
-                          }
-                        />
-                      </label>
-                    </div>
-                    {rule.normal.conditions.map((condition, index) => (
-                      <div className="grid grid-cols-[minmax(180px,1fr)_90px_minmax(100px,0.5fr)_36px] gap-2" key={index}>
-                        <Input
-                          value={condition.record}
-                          placeholder="指标 record"
-                          onChange={(event) =>
-                            updateRule(group.id, rule.id, {
-                              normal: {
-                                ...rule.normal,
-                                conditions: rule.normal.conditions.map((item, itemIndex) =>
-                                  itemIndex === index ? { ...item, record: event.target.value } : item,
-                                ),
-                              },
-                            })
-                          }
-                        />
-                        <Select
-                          value={condition.operator}
-                          options={normalOperators.map((value) => ({ label: value, value }))}
-                          onChange={(value) =>
-                            updateRule(group.id, rule.id, {
-                              normal: {
-                                ...rule.normal,
-                                conditions: rule.normal.conditions.map((item, itemIndex) =>
-                                  itemIndex === index ? { ...item, operator: value } : item,
-                                ),
-                              },
-                            })
-                          }
-                        />
-                        <Input
-                          value={condition.value}
-                          placeholder="阈值"
-                          onChange={(event) =>
-                            updateRule(group.id, rule.id, {
-                              normal: {
-                                ...rule.normal,
-                                conditions: rule.normal.conditions.map((item, itemIndex) =>
-                                  itemIndex === index ? { ...item, value: event.target.value } : item,
-                                ),
-                              },
-                            })
-                          }
-                        />
+                        </Field>
+                        <Field label="告警级别">
+                          <Select
+                            value={rule.severity}
+                            options={['info', 'warning', 'critical'].map((value) => ({ label: value, value }))}
+                            onChange={(value) => updateRule(group.id, rule.id, { severity: value })}
+                          />
+                        </Field>
+                        <Field label="配置方式">
+                          <Segmented
+                            value={rule.mode}
+                            options={[
+                              { label: '普通模式', value: 'normal' },
+                              { label: 'PromQL', value: 'promql' },
+                            ]}
+                            onChange={(value: string | number) => updateRule(group.id, rule.id, { mode: value as 'normal' | 'promql' })}
+                          />
+                        </Field>
+                      </>
+                    ) : null}
+                  </FieldGrid>
+                  {rule.kind === 'alert' && rule.mode === 'normal' ? (
+                    <div className="mt-4 grid gap-3">
+                      <FieldGrid>
+                        <Field label="维度">
+                          <Select
+                            value={rule.normal.dimension}
+                            options={normalDimensions}
+                            onChange={(value) => updateRule(group.id, rule.id, { normal: { ...rule.normal, dimension: value } })}
+                          />
+                        </Field>
+                        <Field label="对象（逗号分隔）">
+                          <Input
+                            value={rule.normal.targets.join(', ')}
+                            onChange={(event) =>
+                              updateRule(group.id, rule.id, {
+                                normal: {
+                                  ...rule.normal,
+                                  targets: event.target.value
+                                    .split(',')
+                                    .map((item) => item.trim())
+                                    .filter(Boolean),
+                                },
+                              })
+                            }
+                          />
+                        </Field>
+                        {rule.normal.dimension === 'workload' ? (
+                          <Field label="工作负载类型">
+                            <Select
+                              value={rule.normal.scope || 'deployment'}
+                              options={[
+                                { label: 'Deployment', value: 'deployment' },
+                                { label: 'StatefulSet', value: 'statefulset' },
+                              ]}
+                              onChange={(value) => updateRule(group.id, rule.id, { normal: { ...rule.normal, scope: value } })}
+                            />
+                          </Field>
+                        ) : null}
+                        <Field label="条件关系">
+                          <Segmented
+                            value={rule.normal.operation}
+                            options={[
+                              { label: '满足任意', value: 'or' },
+                              { label: '满足所有', value: 'and' },
+                            ]}
+                            onChange={(value: string | number) =>
+                              updateRule(group.id, rule.id, { normal: { ...rule.normal, operation: value as 'and' | 'or' } })
+                            }
+                          />
+                        </Field>
+                      </FieldGrid>
+                      {rule.normal.conditions.map((condition, index) => (
+                        <div className="grid grid-cols-[minmax(180px,1fr)_90px_minmax(100px,0.5fr)_36px] gap-2" key={index}>
+                          <Input
+                            value={condition.record}
+                            placeholder="指标 record"
+                            onChange={(event) =>
+                              updateRule(group.id, rule.id, {
+                                normal: {
+                                  ...rule.normal,
+                                  conditions: rule.normal.conditions.map((item, itemIndex) =>
+                                    itemIndex === index ? { ...item, record: event.target.value } : item,
+                                  ),
+                                },
+                              })
+                            }
+                          />
+                          <Select
+                            value={condition.operator}
+                            options={normalOperators.map((value) => ({ label: value, value }))}
+                            onChange={(value) =>
+                              updateRule(group.id, rule.id, {
+                                normal: {
+                                  ...rule.normal,
+                                  conditions: rule.normal.conditions.map((item, itemIndex) =>
+                                    itemIndex === index ? { ...item, operator: value } : item,
+                                  ),
+                                },
+                              })
+                            }
+                          />
+                          <Input
+                            value={condition.value}
+                            placeholder="阈值"
+                            onChange={(event) =>
+                              updateRule(group.id, rule.id, {
+                                normal: {
+                                  ...rule.normal,
+                                  conditions: rule.normal.conditions.map((item, itemIndex) =>
+                                    itemIndex === index ? { ...item, value: event.target.value } : item,
+                                  ),
+                                },
+                              })
+                            }
+                          />
+                          <Button
+                            type="text"
+                            danger
+                            disabled={rule.normal.conditions.length === 1}
+                            onClick={() =>
+                              updateRule(group.id, rule.id, {
+                                normal: {
+                                  ...rule.normal,
+                                  conditions: rule.normal.conditions.filter((_item, itemIndex) => itemIndex !== index),
+                                },
+                              })
+                            }
+                          >
+                            ×
+                          </Button>
+                        </div>
+                      ))}
+                      <Space>
                         <Button
-                          type="text"
-                          danger
-                          disabled={rule.normal.conditions.length === 1}
+                          icon={<Plus size={13} />}
                           onClick={() =>
                             updateRule(group.id, rule.id, {
-                              normal: {
-                                ...rule.normal,
-                                conditions: rule.normal.conditions.filter((_item, itemIndex) => itemIndex !== index),
-                              },
+                              normal: { ...rule.normal, conditions: [...rule.normal.conditions, { record: '', operator: '>', value: '' }] },
                             })
                           }
                         >
-                          ×
+                          添加条件
                         </Button>
-                      </div>
-                    ))}
-                    <Space>
-                      <Button
-                        icon={<Plus size={13} />}
-                        onClick={() =>
-                          updateRule(group.id, rule.id, {
-                            normal: { ...rule.normal, conditions: [...rule.normal.conditions, { record: '', operator: '>', value: '' }] },
-                          })
-                        }
-                      >
-                        添加条件
-                      </Button>
-                      <Typography.Text type="secondary">{normalRuleExpression(rule.normal) || '尚未生成表达式'}</Typography.Text>
-                    </Space>
-                  </div>
-                ) : (
-                  <label className="console-form-field mt-4">
-                    <span>PromQL 表达式</span>
-                    <Input.TextArea
-                      rows={4}
-                      value={rule.expr}
-                      className="!font-[var(--font-num)]"
-                      onChange={(event) => updateRule(group.id, rule.id, { expr: event.target.value })}
-                    />
-                  </label>
-                )}
-                {rule.kind === 'alert' ? (
-                  <>
-                    <div className="console-form-grid mt-4">
-                      <label className="console-form-field">
-                        <span>摘要 summary</span>
-                        <Input
-                          value={rule.summary}
-                          placeholder="例如 {{ $labels.instance }} CPU 过高"
-                          onChange={(event) => updateRule(group.id, rule.id, { summary: event.target.value })}
-                        />
-                      </label>
-                      <label className="console-form-field">
-                        <span>Runbook URL</span>
-                        <Input
-                          value={rule.runbookUrl}
-                          placeholder="https://…"
-                          onChange={(event) => updateRule(group.id, rule.id, { runbookUrl: event.target.value })}
-                        />
-                      </label>
+                        <Typography.Text type="secondary">{normalRuleExpression(rule.normal) || '尚未生成表达式'}</Typography.Text>
+                      </Space>
                     </div>
-                    <label className="console-form-field">
-                      <span>描述 description</span>
+                  ) : (
+                    <Field label="PromQL 表达式" className="mt-4">
                       <Input.TextArea
-                        rows={2}
-                        value={rule.description}
-                        onChange={(event) => updateRule(group.id, rule.id, { description: event.target.value })}
+                        rows={4}
+                        value={rule.expr}
+                        className="!font-[var(--font-num)]"
+                        onChange={(event) => updateRule(group.id, rule.id, { expr: event.target.value })}
                       />
-                    </label>
-                  </>
-                ) : null}
-                <div className="console-form-grid mt-4">
-                  <RuleKeyValueField
-                    label="额外 Labels（每行 key=value）"
-                    rows={rule.labels}
-                    onChange={(labels) => updateRule(group.id, rule.id, { labels })}
-                  />
-                  <RuleKeyValueField
-                    label="额外 Annotations（每行 key=value）"
-                    rows={rule.annotations}
-                    onChange={(annotations) => updateRule(group.id, rule.id, { annotations })}
-                  />
-                </div>
-                <div className="mt-3 flex justify-end">
-                  <Button
-                    type="text"
-                    danger
-                    disabled={group.rules.length === 1}
-                    icon={<Trash2 size={13} />}
-                    onClick={() =>
-                      setGroupsValue((current) =>
-                        current.map((item) =>
-                          item.id === group.id ? { ...item, rules: item.rules.filter((entry) => entry.id !== rule.id) } : item,
-                        ),
-                      )
-                    }
-                  >
-                    移除规则
-                  </Button>
-                </div>
-              </div>
+                    </Field>
+                  )}
+                  {rule.kind === 'alert' ? (
+                    <>
+                      <FieldGrid className="mt-4">
+                        <Field label="摘要 summary">
+                          <Input
+                            value={rule.summary}
+                            placeholder="例如 {{ $labels.instance }} CPU 过高"
+                            onChange={(event) => updateRule(group.id, rule.id, { summary: event.target.value })}
+                          />
+                        </Field>
+                        <Field label="Runbook URL">
+                          <Input
+                            value={rule.runbookUrl}
+                            placeholder="https://…"
+                            onChange={(event) => updateRule(group.id, rule.id, { runbookUrl: event.target.value })}
+                          />
+                        </Field>
+                      </FieldGrid>
+                      <Field label="描述 description">
+                        <Input.TextArea
+                          rows={2}
+                          value={rule.description}
+                          onChange={(event) => updateRule(group.id, rule.id, { description: event.target.value })}
+                        />
+                      </Field>
+                    </>
+                  ) : null}
+                  <FieldGrid className="mt-4">
+                    <RuleKeyValueField
+                      label="额外 Labels（每行 key=value）"
+                      rows={rule.labels}
+                      onChange={(labels) => updateRule(group.id, rule.id, { labels })}
+                    />
+                    <RuleKeyValueField
+                      label="额外 Annotations（每行 key=value）"
+                      rows={rule.annotations}
+                      onChange={(annotations) => updateRule(group.id, rule.id, { annotations })}
+                    />
+                  </FieldGrid>
+                  <div className="mt-3 flex justify-end">
+                    <Button
+                      type="text"
+                      danger
+                      disabled={group.rules.length === 1}
+                      icon={<Trash2 size={13} />}
+                      onClick={() =>
+                        setGroupsValue((current) =>
+                          current.map((item) =>
+                            item.id === group.id ? { ...item, rules: item.rules.filter((entry) => entry.id !== rule.id) } : item,
+                          ),
+                        )
+                      }
+                    >
+                      移除规则
+                    </Button>
+                  </div>
+                </PanelBody>
+              </Panel>
             ))}
           </div>
           <Button

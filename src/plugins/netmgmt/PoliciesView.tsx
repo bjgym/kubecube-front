@@ -2,6 +2,8 @@ import { Alert, Button, Input, Modal, Select, Space, Table, Tag, Typography } fr
 import { Eye, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
+import { StatusBadge } from '@/shell/components/feedback.tsx'
+import { Section } from '@/shell/components/primitives.tsx'
 import type { ApiClient } from './domain/api'
 import { formatPolicySelector } from './domain/format'
 import { classifyFailure } from './domain/reasons'
@@ -51,7 +53,7 @@ export function PoliciesView({
       <div className="flex flex-wrap items-center gap-2">
         <Typography.Text strong>命名空间</Typography.Text>
         {fixedNamespace ? (
-          <Tag color="blue">{fixedNamespace}</Tag>
+          <StatusBadge tone="info">{fixedNamespace}</StatusBadge>
         ) : namespaceError ? (
           <Input
             className="w-64"
@@ -70,7 +72,7 @@ export function PoliciesView({
             onChange={(value) => setSelectedNamespace(value)}
           />
         )}
-        {readOnly ? <Tag color="blue">命名空间只读</Tag> : <Tag color="green">集群写入预览</Tag>}
+        {readOnly ? <StatusBadge tone="info">命名空间只读</StatusBadge> : <StatusBadge tone="success">集群写入预览</StatusBadge>}
         <Button
           className="ml-auto"
           size="small"
@@ -112,82 +114,80 @@ export function PoliciesView({
         minHeight={280}
         onRetry={() => void policies.refetch()}
       >
-        <div className="mb-2 flex items-center justify-between gap-3">
-          <Typography.Text strong>NetworkPolicy</Typography.Text>
-          <Typography.Text type="secondary">共 {policies.data?.length ?? 0} 条</Typography.Text>
-        </div>
-        <Table<PolicyListItem>
-          rowKey={(row) => `${row.namespace}/${row.name}`}
-          size="small"
-          pagination={{ pageSize: 20, hideOnSinglePage: true }}
-          dataSource={policies.data ?? []}
-          scroll={{ x: 900 }}
-          columns={[
-            { title: '名称', dataIndex: 'name', minWidth: 220 },
-            {
-              title: '规则摘要',
-              key: 'summary',
-              minWidth: 300,
-              render: (_value, row) => (
-                <div>
-                  <Typography.Text>{formatPolicySelector(row.ruleSummary)}</Typography.Text>
-                  <Typography.Text type="secondary" className="mt-1 block text-xs">
-                    入站 {row.ruleSummary.ingressRuleCount} 条 · 出站 {row.ruleSummary.egressRuleCount} 条
-                  </Typography.Text>
-                </div>
-              ),
-            },
-            {
-              title: '策略类型',
-              key: 'types',
-              width: 160,
-              render: (_value, row) =>
-                row.ruleSummary.policyTypes.length ? (
-                  <Space size={[4, 4]} wrap>
-                    {row.ruleSummary.policyTypes.map((type) => (
-                      <Tag key={type}>{type}</Tag>
-                    ))}
-                  </Space>
-                ) : (
-                  <Typography.Text type="secondary">未声明</Typography.Text>
+        <Section title="NetworkPolicy" extra={<Typography.Text type="secondary">共 {policies.data?.length ?? 0} 条</Typography.Text>}>
+          <Table<PolicyListItem>
+            rowKey={(row) => `${row.namespace}/${row.name}`}
+            size="small"
+            pagination={{ pageSize: 20, hideOnSinglePage: true }}
+            dataSource={policies.data ?? []}
+            scroll={{ x: 900 }}
+            columns={[
+              { title: '名称', dataIndex: 'name', minWidth: 220 },
+              {
+                title: '规则摘要',
+                key: 'summary',
+                minWidth: 300,
+                render: (_value, row) => (
+                  <div>
+                    <Typography.Text>{formatPolicySelector(row.ruleSummary)}</Typography.Text>
+                    <Typography.Text type="secondary" className="mt-1 block text-xs">
+                      入站 {row.ruleSummary.ingressRuleCount} 条 · 出站 {row.ruleSummary.egressRuleCount} 条
+                    </Typography.Text>
+                  </div>
                 ),
-            },
-            { title: '版本', dataIndex: 'resourceVersion', width: 110 },
-            {
-              title: '操作',
-              key: 'actions',
-              width: readOnly ? 110 : 260,
-              fixed: 'right',
-              render: (_value, row) => (
-                <Space size={0}>
-                  <Button type="link" size="small" icon={<Eye size={13} />} onClick={() => setInspect(row)}>
-                    查看规则
-                  </Button>
-                  {readOnly ? null : (
-                    <>
-                      <Button
-                        type="link"
-                        size="small"
-                        onClick={() => onOpenEditor?.({ mode: 'update', namespace: row.namespace, name: row.name, listItem: row })}
-                      >
-                        编辑并预览
-                      </Button>
-                      <Button
-                        type="link"
-                        danger
-                        size="small"
-                        icon={<Trash2 size={13} />}
-                        onClick={() => onOpenEditor?.({ mode: 'delete', namespace: row.namespace, name: row.name, listItem: row })}
-                      >
-                        删除并预览
-                      </Button>
-                    </>
-                  )}
-                </Space>
-              ),
-            },
-          ]}
-        />
+              },
+              {
+                title: '策略类型',
+                key: 'types',
+                width: 160,
+                render: (_value, row) =>
+                  row.ruleSummary.policyTypes.length ? (
+                    <Space size={[4, 4]} wrap>
+                      {row.ruleSummary.policyTypes.map((type) => (
+                        <Tag key={type}>{type}</Tag>
+                      ))}
+                    </Space>
+                  ) : (
+                    <Typography.Text type="secondary">未声明</Typography.Text>
+                  ),
+              },
+              { title: '版本', dataIndex: 'resourceVersion', width: 110 },
+              {
+                title: '操作',
+                key: 'actions',
+                width: readOnly ? 110 : 260,
+                fixed: 'right',
+                render: (_value, row) => (
+                  <Space size={0}>
+                    <Button type="link" size="small" icon={<Eye size={13} />} onClick={() => setInspect(row)}>
+                      查看规则
+                    </Button>
+                    {readOnly ? null : (
+                      <>
+                        <Button
+                          type="link"
+                          size="small"
+                          onClick={() => onOpenEditor?.({ mode: 'update', namespace: row.namespace, name: row.name, listItem: row })}
+                        >
+                          编辑并预览
+                        </Button>
+                        <Button
+                          type="link"
+                          danger
+                          size="small"
+                          icon={<Trash2 size={13} />}
+                          onClick={() => onOpenEditor?.({ mode: 'delete', namespace: row.namespace, name: row.name, listItem: row })}
+                        >
+                          删除并预览
+                        </Button>
+                      </>
+                    )}
+                  </Space>
+                ),
+              },
+            ]}
+          />
+        </Section>
       </StateBlock>
 
       <Modal

@@ -1,11 +1,13 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Checkbox, Empty, Form, Input, Modal, Segmented, Space, Table, Tag, Typography, message } from 'antd'
+import { Alert, Button, Checkbox, Form, Input, Modal, Segmented, Space, Table, Tag, Typography, message } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { userApi } from '@/api/auth'
 import { PageHeader } from '@/shell/components/PageHeader'
+import { EmptyState } from '@/shell/components/feedback.tsx'
+import { Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
 import type { KubeResource } from '@/types/api'
 import { record, userFacingError } from '../shared'
 import { belongsToIdentity, roleBuiltIn } from '@/domain/role-scope'
@@ -219,11 +221,11 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
         onChange={(value) => void ctx.router.navigate(`/platform/role/${String(value)}${ctx.router.search}`)}
       />
       <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
-        <section className="console-panel">
-          <div className="console-toolbar">
-            <Input.Search allowClear placeholder="搜索角色" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
-            <Button icon={<RefreshCw size={14} />} loading={rolesQuery.isFetching} onClick={() => void rolesQuery.refetch()} />
-          </div>
+        <Panel>
+          <PanelToolbar
+            start={<Input.Search allowClear placeholder="搜索角色" value={keyword} onChange={(event) => setKeyword(event.target.value)} />}
+            end={<Button icon={<RefreshCw size={14} />} loading={rolesQuery.isFetching} onClick={() => void rolesQuery.refetch()} />}
+          />
           <div className="max-h-[620px] overflow-auto p-2">
             {visibleRoles.length ? (
               visibleRoles.map((role) => {
@@ -233,7 +235,7 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                     key={roleName(role)}
                     type="button"
                     className={`flex w-full items-start justify-between gap-3 rounded-md px-3 py-3 text-left ${
-                      active ? 'bg-[var(--color-accent-soft)]' : 'hover:bg-[var(--color-hover)]'
+                      active ? 'bg-brand-soft' : 'hover:bg-hover'
                     }`}
                     onClick={() => setSelected(roleName(role))}
                   >
@@ -246,53 +248,57 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                 )
               })
             ) : (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无角色" />
+              <EmptyState text="暂无角色" />
             )}
           </div>
-        </section>
-        <section className="console-panel">
+        </Panel>
+        <Panel>
           {selectedRole ? (
             <>
-              <div className="console-toolbar">
-                <div>
-                  <Typography.Title level={4} className="!mb-0 !text-[16px]">
-                    {String(record(selectedRole.spec).displayName || roleName(selectedRole))}
-                  </Typography.Title>
-                  <Typography.Text type="secondary">
-                    {roleBuiltIn(selectedRole, detail) ? '内置角色只读' : `${detail?.holders || 0} 个绑定主体`}
-                  </Typography.Text>
-                </div>
-                <Space>
-                  {!roleBuiltIn(selectedRole, detail) ? (
+              <PanelToolbar
+                start={
+                  <div>
+                    <Typography.Title level={4} className="!mb-0 !text-lg">
+                      {String(record(selectedRole.spec).displayName || roleName(selectedRole))}
+                    </Typography.Title>
+                    <Typography.Text type="secondary">
+                      {roleBuiltIn(selectedRole, detail) ? '内置角色只读' : `${detail?.holders || 0} 个绑定主体`}
+                    </Typography.Text>
+                  </div>
+                }
+                end={
+                  <Space>
+                    {!roleBuiltIn(selectedRole, detail) ? (
+                      <Button
+                        danger
+                        icon={<Trash2 size={14} />}
+                        disabled={!detail || detail.holders > 0}
+                        loading={deleteMutation.isPending}
+                        onClick={() => {
+                          Modal.confirm({
+                            title: '删除角色',
+                            content: `确定删除角色“${roleName(selectedRole)}”吗？`,
+                            okText: '确认删除',
+                            okButtonProps: { danger: true },
+                            cancelText: '取消',
+                            onOk: () => deleteMutation.mutateAsync(roleName(selectedRole)),
+                          })
+                        }}
+                      >
+                        删除
+                      </Button>
+                    ) : null}
                     <Button
-                      danger
-                      icon={<Trash2 size={14} />}
-                      disabled={!detail || detail.holders > 0}
-                      loading={deleteMutation.isPending}
-                      onClick={() => {
-                        Modal.confirm({
-                          title: '删除角色',
-                          content: `确定删除角色“${roleName(selectedRole)}”吗？`,
-                          okText: '确认删除',
-                          okButtonProps: { danger: true },
-                          cancelText: '取消',
-                          onOk: () => deleteMutation.mutateAsync(roleName(selectedRole)),
-                        })
-                      }}
+                      type="primary"
+                      disabled={!detail || roleBuiltIn(selectedRole, detail)}
+                      loading={saveMutation.isPending}
+                      onClick={() => saveMutation.mutate()}
                     >
-                      删除
+                      保存权限
                     </Button>
-                  ) : null}
-                  <Button
-                    type="primary"
-                    disabled={!detail || roleBuiltIn(selectedRole, detail)}
-                    loading={saveMutation.isPending}
-                    onClick={() => saveMutation.mutate()}
-                  >
-                    保存权限
-                  </Button>
-                </Space>
-              </div>
+                  </Space>
+                }
+              />
               <Table
                 rowKey="name"
                 loading={detailQuery.isLoading || catalogueQuery.isLoading}
@@ -303,11 +309,11 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
               />
             </>
           ) : (
-            <div className="p-8">
-              <Empty description="请选择角色" />
-            </div>
+            <PanelBody className="p-8">
+              <EmptyState text="请选择角色" />
+            </PanelBody>
           )}
-        </section>
+        </Panel>
       </div>
 
       <Modal

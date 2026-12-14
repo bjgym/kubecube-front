@@ -1,13 +1,14 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Alert, Button, Card, Col, Row, Space, Statistic, Table, Typography } from 'antd'
+import { Alert, Button, Col, Row, Statistic, Table, Typography } from 'antd'
 import { ArrowRight, Boxes, Building2, FolderKanban, Layers3, RefreshCw } from 'lucide-react'
 import type { TableColumnsType } from 'antd'
 import { clusterApi, namespaceApi } from '@/api/cluster.ts'
 import { scopeApi } from '@/api/scope.ts'
 import { namespaceLabelSelector, namespaceProject, namespaceTenant, workspaceNamespace } from '@/domain/tenancy'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
-import { StatusBadge } from '@/shell/components/StatusBadge.tsx'
+import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
+import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { useAuthState } from '@/shell/auth-service.ts'
 import { useScopeState, type ScopeState } from '@/shell/scope-service.ts'
 import type { ClusterInfo, KubeResource, NamespaceInfo } from '@/types/api'
@@ -158,45 +159,47 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
         }
       />
       {query.isError ? (
-        <Alert
-          className="mb-4"
-          type="error"
-          showIcon
-          message="空间总览刷新失败，当前仍显示上次成功加载的数据。"
-          description={query.error instanceof Error ? query.error.message : String(query.error)}
-        />
+        <div className="mb-4">
+          <ErrorState
+            title="空间总览刷新失败，当前仍显示上次成功加载的数据。"
+            description={query.error instanceof Error ? query.error.message : String(query.error)}
+            onRetry={() => void query.refetch()}
+          />
+        </div>
       ) : null}
       {data?.error ? <Alert className="mb-4" type="warning" showIcon message={data.error} /> : null}
       <Row gutter={[12, 12]} className="mb-5">
         <Col xs={24} sm={12} xl={6}>
-          <Card>
-            <Statistic title="当前租户" value={resourceLabel(currentTenant)} prefix={<Building2 size={16} />} />
-            <Typography.Text type="secondary">{quotaSummary(data?.quotas || [], scope.tenant)}</Typography.Text>
-          </Card>
+          <Panel>
+            <PanelBody>
+              <Statistic title="当前租户" value={resourceLabel(currentTenant)} prefix={<Building2 size={16} />} />
+              <Typography.Text type="secondary">{quotaSummary(data?.quotas || [], scope.tenant)}</Typography.Text>
+            </PanelBody>
+          </Panel>
         </Col>
         <Col xs={24} sm={12} xl={6}>
-          <Card>
-            <Statistic title="当前项目" value={resourceLabel(currentProject)} prefix={<FolderKanban size={16} />} />
-          </Card>
+          <Panel>
+            <PanelBody>
+              <Statistic title="当前项目" value={resourceLabel(currentProject)} prefix={<FolderKanban size={16} />} />
+            </PanelBody>
+          </Panel>
         </Col>
         <Col xs={24} sm={12} xl={6}>
-          <Card>
-            <Statistic title="可见集群" value={data?.clusters.length || 0} prefix={<Layers3 size={16} />} loading={query.isLoading} />
-          </Card>
+          <Panel>
+            <PanelBody>
+              <Statistic title="可见集群" value={data?.clusters.length || 0} prefix={<Layers3 size={16} />} loading={query.isLoading} />
+            </PanelBody>
+          </Panel>
         </Col>
         <Col xs={24} sm={12} xl={6}>
-          <Card>
-            <Statistic title="可见空间" value={namespaces.length} prefix={<Boxes size={16} />} loading={query.isLoading} />
-          </Card>
+          <Panel>
+            <PanelBody>
+              <Statistic title="可见空间" value={namespaces.length} prefix={<Boxes size={16} />} loading={query.isLoading} />
+            </PanelBody>
+          </Panel>
         </Col>
       </Row>
-      <section>
-        <Space className="mb-3 w-full items-center justify-between">
-          <Typography.Title level={4} className="!mb-0 !text-base">
-            可见空间
-          </Typography.Title>
-          <Typography.Text type="secondary">{namespaces.length} 个空间</Typography.Text>
-        </Space>
+      <Section title="可见空间" extra={<Typography.Text type="secondary">{namespaces.length} 个空间</Typography.Text>}>
         <Table
           rowKey={(row) => `${row.cluster}/${row.metadata.name}`}
           loading={query.isLoading}
@@ -205,7 +208,7 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
           scroll={{ x: 760 }}
           pagination={{ pageSize: 10, hideOnSinglePage: true }}
         />
-      </section>
+      </Section>
     </div>
   )
 }

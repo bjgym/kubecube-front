@@ -1,12 +1,14 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Typography, message } from 'antd'
+import { Button, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Typography, message } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { Bell, Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { clusterApi } from '@/api/cluster'
 import { resourceApi } from '@/api/resource'
 import { PageHeader } from '@/shell/components/PageHeader'
+import { ErrorState } from '@/shell/components/feedback.tsx'
+import { FieldGrid, Panel, PanelBody, PanelToolbar, Section } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import type { KubeResource } from '@/types/api'
 import {
@@ -207,21 +209,34 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
           </>
         }
       />
-      {configsQuery.isError ? <Alert className="mb-3" type="error" showIcon message={userFacingError(configsQuery.error)} /> : null}
-      <section className="console-panel">
-        <div className="console-toolbar">
-          <Input
-            className="console-search"
-            prefix={<Search size={14} />}
-            placeholder="搜索配置名称"
-            value={keyword}
-            onChange={(event) => setKeyword(event.target.value)}
+      {configsQuery.isError ? (
+        <div className="mb-3">
+          <ErrorState
+            title="告警配置读取失败"
+            description={userFacingError(configsQuery.error)}
+            onRetry={() => void configsQuery.refetch()}
           />
-          <Space>
-            <Bell size={14} />
-            <Typography.Text type="secondary">{configs.length} 个告警配置</Typography.Text>
-          </Space>
         </div>
+      ) : null}
+      <Panel>
+        <PanelToolbar
+          start={
+            <div className="w-[min(320px,48vw)]">
+              <Input
+                prefix={<Search size={14} />}
+                placeholder="搜索配置名称"
+                value={keyword}
+                onChange={(event) => setKeyword(event.target.value)}
+              />
+            </div>
+          }
+          end={
+            <>
+              <Bell size={14} />
+              <Typography.Text type="secondary">{configs.length} 个告警配置</Typography.Text>
+            </>
+          }
+        />
         <Table
           rowKey={(item) => item.metadata.uid || item.metadata.name}
           loading={configsQuery.isLoading}
@@ -231,7 +246,7 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
           pagination={{ pageSize: 10, hideOnSinglePage: true }}
           locale={{ emptyText: keyword ? '没有匹配的告警配置' : '暂无告警配置' }}
         />
-      </section>
+      </Panel>
       <Modal
         open={open}
         title={editing ? '编辑告警配置' : '新增告警配置'}
@@ -244,7 +259,7 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
         onOk={() => form.submit()}
       >
         <Form form={form} layout="vertical" onFinish={(values) => saveMutation.mutate(values)}>
-          <div className="console-form-grid">
+          <FieldGrid>
             <Form.Item
               name="name"
               label="配置名称"
@@ -261,124 +276,131 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
             <Form.Item name="routeReceiver" label="默认路由接收人" rules={[{ required: true, message: '请选择路由接收人' }]}>
               <Input />
             </Form.Item>
-          </div>
-          <div className="console-panel console-panel-body mb-3">
-            <Typography.Text strong>路由分组</Typography.Text>
-            <div className="console-form-grid mt-3">
-              <Form.Item name={['route', 'groupBy']} label="分组键 groupBy（逗号分隔）">
-                <Select mode="tags" placeholder="alertname, namesapce" />
-              </Form.Item>
-              <Form.Item name={['route', 'matchers']} label="匹配条件 matchers（每行一个）">
-                <Select mode="tags" placeholder="kubecube_io_owner=platform" />
-              </Form.Item>
-              <Form.Item name={['route', 'groupWait']} label="首次等待 groupWait">
-                <Input placeholder="30s" />
-              </Form.Item>
-              <Form.Item name={['route', 'groupInterval']} label="分组间隔 groupInterval">
-                <Input placeholder="5m" />
-              </Form.Item>
-              <Form.Item name={['route', 'repeatInterval']} label="重复间隔 repeatInterval">
-                <Input placeholder="4h" />
-              </Form.Item>
-            </div>
-          </div>
+          </FieldGrid>
+          <Panel className="mb-3">
+            <PanelBody>
+              <Section title="路由分组">
+                <FieldGrid>
+                  <Form.Item name={['route', 'groupBy']} label="分组键 groupBy（逗号分隔）">
+                    <Select mode="tags" placeholder="alertname, namesapce" />
+                  </Form.Item>
+                  <Form.Item name={['route', 'matchers']} label="匹配条件 matchers（每行一个）">
+                    <Select mode="tags" placeholder="kubecube_io_owner=platform" />
+                  </Form.Item>
+                  <Form.Item name={['route', 'groupWait']} label="首次等待 groupWait">
+                    <Input placeholder="30s" />
+                  </Form.Item>
+                  <Form.Item name={['route', 'groupInterval']} label="分组间隔 groupInterval">
+                    <Input placeholder="5m" />
+                  </Form.Item>
+                  <Form.Item name={['route', 'repeatInterval']} label="重复间隔 repeatInterval">
+                    <Input placeholder="4h" />
+                  </Form.Item>
+                </FieldGrid>
+              </Section>
+            </PanelBody>
+          </Panel>
           <Form.List name="channels">
             {(fields, { add, remove }) => (
               <Space orientation="vertical" className="w-full">
                 {fields.map((field, index) => (
-                  <div key={field.key} className="console-panel console-panel-body">
-                    <div className="mb-3 flex items-center justify-between">
-                      <Typography.Text strong>通知渠道 {index + 1}</Typography.Text>
-                      <Button type="text" danger icon={<Trash2 size={13} />} onClick={() => remove(field.name)}>
-                        移除
-                      </Button>
-                    </div>
-                    <div className="console-form-grid">
-                      <Form.Item name={[field.name, 'type']} label="渠道类型">
-                        <Select
-                          options={[
-                            { label: '企业微信', value: 'wechat' },
-                            { label: '邮件', value: 'email' },
-                            { label: 'Webhook', value: 'webhook' },
-                          ]}
-                        />
-                      </Form.Item>
-                      <Form.Item name={[field.name, 'sendResolved']} label="发送恢复通知" valuePropName="checked">
-                        <Switch />
-                      </Form.Item>
-                      <Form.Item noStyle shouldUpdate>
-                        {() => {
-                          const channel = form.getFieldValue(['channels', field.name]) as AlertReceiverForm | undefined
-                          const type = channel?.type || 'webhook'
-                          if (type === 'wechat')
+                  <Panel key={field.key}>
+                    <PanelToolbar
+                      start={<Typography.Text strong>通知渠道 {index + 1}</Typography.Text>}
+                      end={
+                        <Button type="text" danger icon={<Trash2 size={13} />} onClick={() => remove(field.name)}>
+                          移除
+                        </Button>
+                      }
+                    />
+                    <PanelBody>
+                      <FieldGrid>
+                        <Form.Item name={[field.name, 'type']} label="渠道类型">
+                          <Select
+                            options={[
+                              { label: '企业微信', value: 'wechat' },
+                              { label: '邮件', value: 'email' },
+                              { label: 'Webhook', value: 'webhook' },
+                            ]}
+                          />
+                        </Form.Item>
+                        <Form.Item name={[field.name, 'sendResolved']} label="发送恢复通知" valuePropName="checked">
+                          <Switch />
+                        </Form.Item>
+                        <Form.Item noStyle shouldUpdate>
+                          {() => {
+                            const channel = form.getFieldValue(['channels', field.name]) as AlertReceiverForm | undefined
+                            const type = channel?.type || 'webhook'
+                            if (type === 'wechat')
+                              return (
+                                <>
+                                  <Form.Item name={[field.name, 'toUser']} label="企业微信成员（toUser）">
+                                    <Input placeholder="多个成员用 | 分隔" />
+                                  </Form.Item>
+                                  <Form.Item name={[field.name, 'toParty']} label="部门（toParty）">
+                                    <Input />
+                                  </Form.Item>
+                                  <Form.Item name={[field.name, 'toTag']} label="标签（toTag）">
+                                    <Input />
+                                  </Form.Item>
+                                  <Form.Item name={[field.name, 'apiURL']} label="API URL">
+                                    <Input placeholder="https://qyapi.weixin.qq.com" />
+                                  </Form.Item>
+                                  <Form.Item name={[field.name, 'corpID']} label="CorpID">
+                                    <Input />
+                                  </Form.Item>
+                                  <Form.Item name={[field.name, 'agentID']} label="AgentID">
+                                    <Input />
+                                  </Form.Item>
+                                  <Form.Item name={[field.name, 'secretName']} label="凭据 Secret 名称（apiSecret）">
+                                    <Input placeholder="留空则直接使用上面的字段" />
+                                  </Form.Item>
+                                  <Form.Item name={[field.name, 'secretKey']} label="凭据 Secret 键">
+                                    <Input />
+                                  </Form.Item>
+                                </>
+                              )
+                            if (type === 'email')
+                              return (
+                                <>
+                                  <Form.Item name={[field.name, 'to']} label="收件人（to）">
+                                    <Input placeholder="ops@example.com" />
+                                  </Form.Item>
+                                  <Form.Item name={[field.name, 'from']} label="发件人（from）">
+                                    <Input placeholder="alert@example.com" />
+                                  </Form.Item>
+                                  <Form.Item name={[field.name, 'smarthost']} label="SMTP 服务器（smarthost）">
+                                    <Input placeholder="smtp.example.com:465" />
+                                  </Form.Item>
+                                  <Form.Item name={[field.name, 'authUsername']} label="SMTP 用户名">
+                                    <Input />
+                                  </Form.Item>
+                                  <Form.Item name={[field.name, 'authPassword']} label="SMTP 密码">
+                                    <Input.Password />
+                                  </Form.Item>
+                                  <Form.Item name={[field.name, 'secretName']} label="凭据 Secret 名称（authSecret）">
+                                    <Input placeholder="留空则直接使用上面的字段" />
+                                  </Form.Item>
+                                  <Form.Item name={[field.name, 'secretKey']} label="凭据 Secret 键">
+                                    <Input />
+                                  </Form.Item>
+                                </>
+                              )
                             return (
                               <>
-                                <Form.Item name={[field.name, 'toUser']} label="企业微信成员（toUser）">
-                                  <Input placeholder="多个成员用 | 分隔" />
+                                <Form.Item name={[field.name, 'url']} label="Webhook URL" className="col-span-full">
+                                  <Input placeholder="https://hooks.example.com/alert" />
                                 </Form.Item>
-                                <Form.Item name={[field.name, 'toParty']} label="部门（toParty）">
-                                  <Input />
-                                </Form.Item>
-                                <Form.Item name={[field.name, 'toTag']} label="标签（toTag）">
-                                  <Input />
-                                </Form.Item>
-                                <Form.Item name={[field.name, 'apiURL']} label="API URL">
-                                  <Input placeholder="https://qyapi.weixin.qq.com" />
-                                </Form.Item>
-                                <Form.Item name={[field.name, 'corpID']} label="CorpID">
-                                  <Input />
-                                </Form.Item>
-                                <Form.Item name={[field.name, 'agentID']} label="AgentID">
-                                  <Input />
-                                </Form.Item>
-                                <Form.Item name={[field.name, 'secretName']} label="凭据 Secret 名称（apiSecret）">
-                                  <Input placeholder="留空则直接使用上面的字段" />
-                                </Form.Item>
-                                <Form.Item name={[field.name, 'secretKey']} label="凭据 Secret 键">
-                                  <Input />
+                                <Form.Item name={[field.name, 'maxAlerts']} label="最大告警数">
+                                  <InputNumber min={0} className="w-full" />
                                 </Form.Item>
                               </>
                             )
-                          if (type === 'email')
-                            return (
-                              <>
-                                <Form.Item name={[field.name, 'to']} label="收件人（to）">
-                                  <Input placeholder="ops@example.com" />
-                                </Form.Item>
-                                <Form.Item name={[field.name, 'from']} label="发件人（from）">
-                                  <Input placeholder="alert@example.com" />
-                                </Form.Item>
-                                <Form.Item name={[field.name, 'smarthost']} label="SMTP 服务器（smarthost）">
-                                  <Input placeholder="smtp.example.com:465" />
-                                </Form.Item>
-                                <Form.Item name={[field.name, 'authUsername']} label="SMTP 用户名">
-                                  <Input />
-                                </Form.Item>
-                                <Form.Item name={[field.name, 'authPassword']} label="SMTP 密码">
-                                  <Input.Password />
-                                </Form.Item>
-                                <Form.Item name={[field.name, 'secretName']} label="凭据 Secret 名称（authSecret）">
-                                  <Input placeholder="留空则直接使用上面的字段" />
-                                </Form.Item>
-                                <Form.Item name={[field.name, 'secretKey']} label="凭据 Secret 键">
-                                  <Input />
-                                </Form.Item>
-                              </>
-                            )
-                          return (
-                            <>
-                              <Form.Item name={[field.name, 'url']} label="Webhook URL" className="console-form-field-full">
-                                <Input placeholder="https://hooks.example.com/alert" />
-                              </Form.Item>
-                              <Form.Item name={[field.name, 'maxAlerts']} label="最大告警数">
-                                <InputNumber min={0} className="w-full" />
-                              </Form.Item>
-                            </>
-                          )
-                        }}
-                      </Form.Item>
-                    </div>
-                  </div>
+                          }}
+                        </Form.Item>
+                      </FieldGrid>
+                    </PanelBody>
+                  </Panel>
                 ))}
                 <Button type="dashed" icon={<Plus size={13} />} onClick={() => add(newAlertReceiver('webhook'))}>
                   添加通知渠道

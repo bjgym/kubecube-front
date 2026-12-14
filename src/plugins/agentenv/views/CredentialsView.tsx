@@ -18,6 +18,7 @@ import type {
   MCPGatewayToken,
 } from '../domain/types'
 import { StateBlock } from '../components/StateBlock'
+import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { AgentEnvTable } from '../components/AgentEnvTable'
 
 interface ProviderRouteForm {
@@ -557,8 +558,8 @@ export function CredentialsView({
   if (!context.scope.cluster) return <Alert type="info" showIcon title="选择集群后管理模型与 MCP 凭据。" />
 
   return (
-    <section className="agentenv-view" data-testid="agentenv-credentials-view">
-      <div className="agentenv-toolbar">
+    <section className="grid min-w-0 gap-3" data-testid="agentenv-credentials-view">
+      <div className="flex flex-wrap items-center gap-2">
         <Typography.Text strong>目标环境</Typography.Text>
         <Select
           className="w-80"
@@ -610,385 +611,437 @@ export function CredentialsView({
         <Alert type="error" showIcon title="MCP 网关令牌加载失败" description={errorMessage(gatewayTokens.error)} />
       ) : null}
 
-      <section className="agentenv-section">
-        <div className="agentenv-toolbar">
-          <h3 className="agentenv-section-title">集成凭据</h3>
-          <Space className="ml-auto" size={4} wrap>
-            <Button type="primary" size="small" icon={<Plus size={13} />} onClick={() => openIntegration('multica_token')}>
-              新增 Multica Token
-            </Button>
-            <Button size="small" icon={<GitBranch size={13} />} onClick={() => openIntegration('git_https')}>
-              新增 Git HTTPS
-            </Button>
-            <Button size="small" icon={<GitBranch size={13} />} onClick={() => openIntegration('git_ssh')}>
-              新增 Git SSH
-            </Button>
-            <Button size="small" icon={<Box size={13} />} onClick={() => openIntegration('container_registry')}>
-              新增镜像仓
-            </Button>
-          </Space>
-        </div>
-        <StateBlock
-          loading={integrationCredentials.isLoading}
-          empty={
-            !integrationCredentials.isLoading && !integrationCredentials.error && (integrationCredentials.data?.items.length ?? 0) === 0
-          }
-          emptyText="暂无集成凭据"
-          minHeight={140}
-        >
-          <AgentEnvTable<IntegrationCredential>
-            rowKey="id"
-            size="small"
-            pagination={false}
-            dataSource={integrationCredentials.data?.items ?? []}
-            columns={[
-              { title: '名称', dataIndex: 'name' },
-              { title: '类型', dataIndex: 'type', render: (value: string) => <Tag>{value}</Tag> },
-              { title: '作用域', dataIndex: 'scope', width: 100 },
-              { title: '租户', dataIndex: 'tenant', render: (value: string) => value || '-' },
-              { title: '说明', dataIndex: 'description', render: (value: string) => value || '-' },
-              {
-                title: '操作',
-                key: 'actions',
-                width: 90,
-                render: (_value, row) => (
-                  <Popconfirm
-                    title={`删除集成凭据 ${row.name}？`}
-                    okText="删除"
-                    cancelText="取消"
-                    onConfirm={() => removeIntegration.mutate(row.id)}
-                  >
-                    <Button type="link" danger size="small" icon={<Trash2 size={13} />}>
-                      删除
-                    </Button>
-                  </Popconfirm>
-                ),
-              },
-            ]}
-          />
-        </StateBlock>
-      </section>
-
-      <section className="agentenv-section">
-        <div className="agentenv-toolbar">
-          <h3 className="agentenv-section-title">内置镜像仓库</h3>
-          <Tag color={registryStatus.data?.ready ? 'success' : registryStatus.data?.builtin_enabled ? 'warning' : 'default'}>
-            {registryStatus.data?.ready ? 'Ready' : registryStatus.data?.builtin_enabled ? '启用中' : '未启用'}
-          </Tag>
-          {context.platformAdmin ? (
-            <Button
-              className="ml-auto"
-              type="primary"
-              size="small"
-              icon={<ShieldCheck size={13} />}
-              loading={enableBuiltinRegistry.isPending}
-              disabled={Boolean(registryStatus.data?.ready)}
-              onClick={() => enableBuiltinRegistry.mutate()}
+      <Panel>
+        <PanelBody>
+          <Section
+            title="集成凭据"
+            extra={
+              <>
+                <Space className="ml-auto" size={4} wrap>
+                  <Button type="primary" size="small" icon={<Plus size={13} />} onClick={() => openIntegration('multica_token')}>
+                    新增 Multica Token
+                  </Button>
+                  <Button size="small" icon={<GitBranch size={13} />} onClick={() => openIntegration('git_https')}>
+                    新增 Git HTTPS
+                  </Button>
+                  <Button size="small" icon={<GitBranch size={13} />} onClick={() => openIntegration('git_ssh')}>
+                    新增 Git SSH
+                  </Button>
+                  <Button size="small" icon={<Box size={13} />} onClick={() => openIntegration('container_registry')}>
+                    新增镜像仓
+                  </Button>
+                </Space>
+              </>
+            }
+          >
+            <StateBlock
+              loading={integrationCredentials.isLoading}
+              empty={
+                !integrationCredentials.isLoading && !integrationCredentials.error && (integrationCredentials.data?.items.length ?? 0) === 0
+              }
+              emptyText="暂无集成凭据"
+              minHeight={140}
             >
-              一键启用内置镜像仓
-            </Button>
-          ) : null}
-        </div>
-        {registryStatus.error ? (
-          <Alert type="error" showIcon title="镜像仓状态加载失败" description={errorMessage(registryStatus.error)} />
-        ) : null}
-        {registryStatus.data ? (
-          <div className="agentenv-registry-status">
-            <div>
-              <Typography.Text type="secondary">默认模式</Typography.Text>
-              <div>{registryStatus.data.default_mode}</div>
-            </div>
-            <div>
-              <Typography.Text type="secondary">构建推送地址</Typography.Text>
-              <div className="agentenv-mono">{registryStatus.data.push_endpoint}</div>
-            </div>
-            <div>
-              <Typography.Text type="secondary">节点拉取地址</Typography.Text>
-              <div className="agentenv-mono">{registryStatus.data.pull_endpoint}</div>
-            </div>
-            <div>
-              <Typography.Text type="secondary">命名空间 / NodePort</Typography.Text>
-              <div className="agentenv-mono">
-                {registryStatus.data.namespace} / {registryStatus.data.node_port}
-              </div>
-            </div>
-          </div>
-        ) : (
-          <Typography.Text type="secondary">暂无可用镜像仓状态。</Typography.Text>
-        )}
-      </section>
+              <AgentEnvTable<IntegrationCredential>
+                rowKey="id"
+                size="small"
+                pagination={false}
+                dataSource={integrationCredentials.data?.items ?? []}
+                columns={[
+                  { title: '名称', dataIndex: 'name' },
+                  { title: '类型', dataIndex: 'type', render: (value: string) => <Tag>{value}</Tag> },
+                  { title: '作用域', dataIndex: 'scope', width: 100 },
+                  { title: '租户', dataIndex: 'tenant', render: (value: string) => value || '-' },
+                  { title: '说明', dataIndex: 'description', render: (value: string) => value || '-' },
+                  {
+                    title: '操作',
+                    key: 'actions',
+                    width: 90,
+                    render: (_value, row) => (
+                      <Popconfirm
+                        title={`删除集成凭据 ${row.name}？`}
+                        okText="删除"
+                        cancelText="取消"
+                        onConfirm={() => removeIntegration.mutate(row.id)}
+                      >
+                        <Button type="link" danger size="small" icon={<Trash2 size={13} />}>
+                          删除
+                        </Button>
+                      </Popconfirm>
+                    ),
+                  },
+                ]}
+              />
+            </StateBlock>
+          </Section>
+        </PanelBody>
+      </Panel>
 
-      <section className="agentenv-section">
-        <div className="agentenv-toolbar">
-          <h3 className="agentenv-section-title">MCP 网关访问令牌（PAT）</h3>
-          <Button className="ml-auto" type="primary" size="small" icon={<ShieldCheck size={13} />} onClick={openGatewayToken}>
-            签发网关令牌
-          </Button>
-        </div>
-        <Typography.Paragraph type="secondary">
-          供本地 Claude Code、Cursor、Codex、Antigravity 和 CI 流水线访问跨环境 MCP 网关。
-        </Typography.Paragraph>
-        <StateBlock
-          loading={gatewayTokens.isLoading}
-          empty={!gatewayTokens.isLoading && !gatewayTokens.error && (gatewayTokens.data?.items.length ?? 0) === 0}
-          emptyText="暂无 MCP 网关访问令牌"
-          minHeight={140}
-        >
-          <AgentEnvTable<MCPGatewayToken>
-            rowKey="id"
-            size="small"
-            pagination={false}
-            dataSource={gatewayTokens.data?.items ?? []}
-            scroll={{ x: 1120 }}
-            columns={[
-              { title: '名称', dataIndex: 'name', width: 160, fixed: 'left' },
-              {
-                title: '前缀 token_prefix',
-                dataIndex: 'token_prefix',
-                width: 140,
-                render: (value: string) => <span className="agentenv-mono">{value}</span>,
-              },
-              {
-                title: '作用域',
-                dataIndex: 'scope_type',
-                width: 120,
-                render: (value: MCPGatewayToken['scope_type']) => (
-                  <Tag>{value === 'ci' ? 'CI 流水线' : value === 'env' ? '环境' : '个人 Agent'}</Tag>
-                ),
-              },
-              {
-                title: '租户/项目',
-                key: 'tenant_project',
-                minWidth: 180,
-                render: (_value, row) => [row.tenant, row.project].filter(Boolean).join(' / ') || '-',
-              },
-              {
-                title: '状态',
-                dataIndex: 'status',
-                width: 100,
-                render: (value: string) => (
-                  <Tag color={value === 'active' ? 'success' : value === 'expired' ? 'warning' : 'default'}>{value}</Tag>
-                ),
-              },
-              { title: '过期时间', dataIndex: 'expires_at', width: 190, render: (value?: string) => value || '永不过期' },
-              { title: '最近使用', dataIndex: 'last_used_at', width: 190, render: (value?: string) => value || '-' },
-              {
-                title: '操作',
-                key: 'actions',
-                width: 90,
-                fixed: 'right',
-                render: (_value, row) => (
-                  <Popconfirm
-                    title={`吊销网关令牌 ${row.name}？`}
-                    description="吊销后使用该令牌的 Agent 与 CI 将立即无法访问网关。"
-                    okText="确认吊销"
-                    cancelText="取消"
-                    onConfirm={() => revokeGatewayToken.mutate(row.id)}
+      <Panel>
+        <PanelBody>
+          <Section
+            title="内置镜像仓库"
+            extra={
+              <>
+                <Tag color={registryStatus.data?.ready ? 'success' : registryStatus.data?.builtin_enabled ? 'warning' : 'default'}>
+                  {registryStatus.data?.ready ? 'Ready' : registryStatus.data?.builtin_enabled ? '启用中' : '未启用'}
+                </Tag>
+                {context.platformAdmin ? (
+                  <Button
+                    className="ml-auto"
+                    type="primary"
+                    size="small"
+                    icon={<ShieldCheck size={13} />}
+                    loading={enableBuiltinRegistry.isPending}
+                    disabled={Boolean(registryStatus.data?.ready)}
+                    onClick={() => enableBuiltinRegistry.mutate()}
                   >
-                    <Button type="link" danger size="small" disabled={row.status !== 'active'}>
-                      吊销
-                    </Button>
-                  </Popconfirm>
-                ),
-              },
-            ]}
-          />
-        </StateBlock>
-      </section>
-
-      <section className="agentenv-section">
-        <div className="agentenv-toolbar">
-          <h3 className="agentenv-section-title">上游 LLM Provider</h3>
-          <Button className="ml-auto" type="primary" size="small" icon={<Plus size={13} />} onClick={() => openProvider()}>
-            新增 Provider
-          </Button>
-        </div>
-        <StateBlock
-          loading={providers.isLoading}
-          empty={!providers.isLoading && !providers.error && (providers.data?.items.length ?? 0) === 0}
-          emptyText="暂无 LLM Provider"
-          minHeight={140}
-        >
-          <AgentEnvTable<LLMProvider>
-            rowKey="id"
-            size="small"
-            dataSource={providers.data?.items ?? []}
-            pagination={false}
-            scroll={{ x: 940 }}
-            columns={[
-              { title: '名称', dataIndex: 'name', width: 150 },
-              {
-                title: '客户端协议',
-                key: 'client_protocols',
-                width: 170,
-                render: (_value, row) => <span className="agentenv-mono">{llmProviderRouteLabel(row)}</span>,
-              },
-              {
-                title: '默认上游格式',
-                dataIndex: 'wire_api',
-                width: 160,
-                render: (value: LLMWireAPI) => wireAPILabel(value),
-              },
-              { title: '作用域', dataIndex: 'scope', width: 100 },
-              {
-                title: 'Base URL',
-                dataIndex: 'base_url',
-                minWidth: 240,
-                render: (value: string) => <span className="agentenv-mono">{value}</span>,
-              },
-              {
-                title: '默认模型',
-                key: 'default_model',
-                minWidth: 180,
-                render: (_value, row) => (
-                  <div>
-                    <div className="agentenv-mono">{row.default_model || row.allowed_models[0] || '未设置'}</div>
-                    <Typography.Text type="secondary">共 {row.models?.length || row.allowed_models.length} 个模型</Typography.Text>
+                    一键启用内置镜像仓
+                  </Button>
+                ) : null}
+              </>
+            }
+          >
+            {registryStatus.error ? (
+              <Alert type="error" showIcon title="镜像仓状态加载失败" description={errorMessage(registryStatus.error)} />
+            ) : null}
+            {registryStatus.data ? (
+              <div className="agentenv-registry-status">
+                <div>
+                  <Typography.Text type="secondary">默认模式</Typography.Text>
+                  <div>{registryStatus.data.default_mode}</div>
+                </div>
+                <div>
+                  <Typography.Text type="secondary">构建推送地址</Typography.Text>
+                  <div className="font-mono">{registryStatus.data.push_endpoint}</div>
+                </div>
+                <div>
+                  <Typography.Text type="secondary">节点拉取地址</Typography.Text>
+                  <div className="font-mono">{registryStatus.data.pull_endpoint}</div>
+                </div>
+                <div>
+                  <Typography.Text type="secondary">命名空间 / NodePort</Typography.Text>
+                  <div className="font-mono">
+                    {registryStatus.data.namespace} / {registryStatus.data.node_port}
                   </div>
-                ),
-              },
-              {
-                title: '状态',
-                dataIndex: 'enabled',
-                width: 90,
-                render: (value: boolean) => <Tag color={value ? 'success' : 'default'}>{value ? '启用' : '停用'}</Tag>,
-              },
-              {
-                title: '操作',
-                key: 'actions',
-                width: 160,
-                fixed: 'right',
-                render: (_value, row) => (
-                  <Space size={0}>
-                    <Button type="link" size="small" icon={<Pencil size={13} />} onClick={() => openProvider(row)}>
-                      编辑
-                    </Button>
-                    <Popconfirm
-                      title={`删除 Provider ${row.name}？`}
-                      okText="删除"
-                      cancelText="取消"
-                      onConfirm={() => removeProvider.mutate(row.id)}
-                    >
-                      <Button type="link" danger size="small" icon={<Trash2 size={13} />}>
-                        删除
-                      </Button>
-                    </Popconfirm>
-                  </Space>
-                ),
-              },
-            ]}
-          />
-        </StateBlock>
-      </section>
+                </div>
+              </div>
+            ) : (
+              <Typography.Text type="secondary">暂无可用镜像仓状态。</Typography.Text>
+            )}
+          </Section>
+        </PanelBody>
+      </Panel>
 
-      <div className="agentenv-grid agentenv-grid-2">
-        <section className="agentenv-section">
-          <div className="agentenv-toolbar">
-            <h3 className="agentenv-section-title">单环境 MCP 会话 Token</h3>
-            <Button
-              className="ml-auto"
-              type="primary"
-              size="small"
-              icon={<ShieldCheck size={13} />}
-              disabled={!selectedEnvId}
-              onClick={openMCP}
-            >
-              签发 MCP Token
-            </Button>
-          </div>
-          <StateBlock
-            loading={sessions.isLoading}
-            empty={!sessions.isLoading && (sessions.data?.items.length ?? 0) === 0}
-            emptyText="暂无 MCP 会话"
-            minHeight={160}
+      <Panel>
+        <PanelBody>
+          <Section
+            title="MCP 网关访问令牌（PAT）"
+            extra={
+              <>
+                <Button className="ml-auto" type="primary" size="small" icon={<ShieldCheck size={13} />} onClick={openGatewayToken}>
+                  签发网关令牌
+                </Button>
+              </>
+            }
           >
-            <AgentEnvTable<MCPSession>
-              rowKey="id"
-              size="small"
-              pagination={false}
-              dataSource={sessions.data?.items ?? []}
-              columns={[
-                { title: '客户端', dataIndex: 'client_name', width: 120 },
-                {
-                  title: '工具白名单',
-                  dataIndex: 'allowed_tools',
-                  minWidth: 150,
-                  render: (tools: string[]) => (tools.length ? tools.join(', ') : '全部 22 工具'),
-                },
-                { title: '状态', dataIndex: 'status', width: 85 },
-                {
-                  title: '操作',
-                  key: 'actions',
-                  width: 80,
-                  render: (_value, row) => (
-                    <Button
-                      type="link"
-                      danger
-                      size="small"
-                      disabled={row.status !== 'active'}
-                      loading={revokeMCP.isPending}
-                      onClick={() => revokeMCP.mutate(row.id)}
-                    >
-                      吊销
-                    </Button>
-                  ),
-                },
-              ]}
-            />
-          </StateBlock>
-        </section>
+            <Typography.Paragraph type="secondary">
+              供本地 Claude Code、Cursor、Codex、Antigravity 和 CI 流水线访问跨环境 MCP 网关。
+            </Typography.Paragraph>
+            <StateBlock
+              loading={gatewayTokens.isLoading}
+              empty={!gatewayTokens.isLoading && !gatewayTokens.error && (gatewayTokens.data?.items.length ?? 0) === 0}
+              emptyText="暂无 MCP 网关访问令牌"
+              minHeight={140}
+            >
+              <AgentEnvTable<MCPGatewayToken>
+                rowKey="id"
+                size="small"
+                pagination={false}
+                dataSource={gatewayTokens.data?.items ?? []}
+                scroll={{ x: 1120 }}
+                columns={[
+                  { title: '名称', dataIndex: 'name', width: 160, fixed: 'left' },
+                  {
+                    title: '前缀 token_prefix',
+                    dataIndex: 'token_prefix',
+                    width: 140,
+                    render: (value: string) => <span className="font-mono">{value}</span>,
+                  },
+                  {
+                    title: '作用域',
+                    dataIndex: 'scope_type',
+                    width: 120,
+                    render: (value: MCPGatewayToken['scope_type']) => (
+                      <Tag>{value === 'ci' ? 'CI 流水线' : value === 'env' ? '环境' : '个人 Agent'}</Tag>
+                    ),
+                  },
+                  {
+                    title: '租户/项目',
+                    key: 'tenant_project',
+                    minWidth: 180,
+                    render: (_value, row) => [row.tenant, row.project].filter(Boolean).join(' / ') || '-',
+                  },
+                  {
+                    title: '状态',
+                    dataIndex: 'status',
+                    width: 100,
+                    render: (value: string) => (
+                      <Tag color={value === 'active' ? 'success' : value === 'expired' ? 'warning' : 'default'}>{value}</Tag>
+                    ),
+                  },
+                  { title: '过期时间', dataIndex: 'expires_at', width: 190, render: (value?: string) => value || '永不过期' },
+                  { title: '最近使用', dataIndex: 'last_used_at', width: 190, render: (value?: string) => value || '-' },
+                  {
+                    title: '操作',
+                    key: 'actions',
+                    width: 90,
+                    fixed: 'right',
+                    render: (_value, row) => (
+                      <Popconfirm
+                        title={`吊销网关令牌 ${row.name}？`}
+                        description="吊销后使用该令牌的 Agent 与 CI 将立即无法访问网关。"
+                        okText="确认吊销"
+                        cancelText="取消"
+                        onConfirm={() => revokeGatewayToken.mutate(row.id)}
+                      >
+                        <Button type="link" danger size="small" disabled={row.status !== 'active'}>
+                          吊销
+                        </Button>
+                      </Popconfirm>
+                    ),
+                  },
+                ]}
+              />
+            </StateBlock>
+          </Section>
+        </PanelBody>
+      </Panel>
 
-        <section className="agentenv-section">
-          <div className="agentenv-toolbar">
-            <h3 className="agentenv-section-title">环境虚拟 LLM Key</h3>
-            <Button
-              className="ml-auto"
-              type="primary"
-              size="small"
-              icon={<KeyRound size={13} />}
-              disabled={!selectedEnvId || !providers.data?.items.length}
-              onClick={openKey}
-            >
-              签发虚拟 Key
-            </Button>
-          </div>
-          <StateBlock
-            loading={keys.isLoading}
-            empty={!keys.isLoading && (keys.data?.items.length ?? 0) === 0}
-            emptyText="暂无虚拟 Key"
-            minHeight={160}
+      <Panel>
+        <PanelBody>
+          <Section
+            title="上游 LLM Provider"
+            extra={
+              <>
+                <Button className="ml-auto" type="primary" size="small" icon={<Plus size={13} />} onClick={() => openProvider()}>
+                  新增 Provider
+                </Button>
+              </>
+            }
           >
-            <AgentEnvTable<LLMVirtualKey>
-              rowKey="id"
-              size="small"
-              pagination={false}
-              dataSource={keys.data?.items ?? []}
-              columns={[
-                { title: 'Key ID', dataIndex: 'id', width: 140, render: (value: string) => <span className="agentenv-mono">{value}</span> },
-                { title: 'Provider', dataIndex: 'provider_id', width: 90 },
-                { title: '用量', key: 'usage', width: 130, render: (_value, row) => `${row.used_tokens} / ${row.max_tokens || '不限'}` },
-                { title: '状态', dataIndex: 'status', width: 85 },
-                {
-                  title: '操作',
-                  key: 'actions',
-                  width: 80,
-                  render: (_value, row) => (
-                    <Button
-                      type="link"
-                      danger
-                      size="small"
-                      disabled={row.status !== 'active'}
-                      loading={revokeKey.isPending}
-                      onClick={() => revokeKey.mutate(row.id)}
-                    >
-                      吊销
-                    </Button>
-                  ),
-                },
-              ]}
-            />
-          </StateBlock>
-        </section>
+            <StateBlock
+              loading={providers.isLoading}
+              empty={!providers.isLoading && !providers.error && (providers.data?.items.length ?? 0) === 0}
+              emptyText="暂无 LLM Provider"
+              minHeight={140}
+            >
+              <AgentEnvTable<LLMProvider>
+                rowKey="id"
+                size="small"
+                dataSource={providers.data?.items ?? []}
+                pagination={false}
+                scroll={{ x: 940 }}
+                columns={[
+                  { title: '名称', dataIndex: 'name', width: 150 },
+                  {
+                    title: '客户端协议',
+                    key: 'client_protocols',
+                    width: 170,
+                    render: (_value, row) => <span className="font-mono">{llmProviderRouteLabel(row)}</span>,
+                  },
+                  {
+                    title: '默认上游格式',
+                    dataIndex: 'wire_api',
+                    width: 160,
+                    render: (value: LLMWireAPI) => wireAPILabel(value),
+                  },
+                  { title: '作用域', dataIndex: 'scope', width: 100 },
+                  {
+                    title: 'Base URL',
+                    dataIndex: 'base_url',
+                    minWidth: 240,
+                    render: (value: string) => <span className="font-mono">{value}</span>,
+                  },
+                  {
+                    title: '默认模型',
+                    key: 'default_model',
+                    minWidth: 180,
+                    render: (_value, row) => (
+                      <div>
+                        <div className="font-mono">{row.default_model || row.allowed_models[0] || '未设置'}</div>
+                        <Typography.Text type="secondary">共 {row.models?.length || row.allowed_models.length} 个模型</Typography.Text>
+                      </div>
+                    ),
+                  },
+                  {
+                    title: '状态',
+                    dataIndex: 'enabled',
+                    width: 90,
+                    render: (value: boolean) => <Tag color={value ? 'success' : 'default'}>{value ? '启用' : '停用'}</Tag>,
+                  },
+                  {
+                    title: '操作',
+                    key: 'actions',
+                    width: 160,
+                    fixed: 'right',
+                    render: (_value, row) => (
+                      <Space size={0}>
+                        <Button type="link" size="small" icon={<Pencil size={13} />} onClick={() => openProvider(row)}>
+                          编辑
+                        </Button>
+                        <Popconfirm
+                          title={`删除 Provider ${row.name}？`}
+                          okText="删除"
+                          cancelText="取消"
+                          onConfirm={() => removeProvider.mutate(row.id)}
+                        >
+                          <Button type="link" danger size="small" icon={<Trash2 size={13} />}>
+                            删除
+                          </Button>
+                        </Popconfirm>
+                      </Space>
+                    ),
+                  },
+                ]}
+              />
+            </StateBlock>
+          </Section>
+        </PanelBody>
+      </Panel>
+
+      <div className="grid gap-3 md:grid-cols-2">
+        <Panel>
+          <PanelBody>
+            <Section
+              title="单环境 MCP 会话 Token"
+              extra={
+                <>
+                  <Button
+                    className="ml-auto"
+                    type="primary"
+                    size="small"
+                    icon={<ShieldCheck size={13} />}
+                    disabled={!selectedEnvId}
+                    onClick={openMCP}
+                  >
+                    签发 MCP Token
+                  </Button>
+                </>
+              }
+            >
+              <StateBlock
+                loading={sessions.isLoading}
+                empty={!sessions.isLoading && (sessions.data?.items.length ?? 0) === 0}
+                emptyText="暂无 MCP 会话"
+                minHeight={160}
+              >
+                <AgentEnvTable<MCPSession>
+                  rowKey="id"
+                  size="small"
+                  pagination={false}
+                  dataSource={sessions.data?.items ?? []}
+                  columns={[
+                    { title: '客户端', dataIndex: 'client_name', width: 120 },
+                    {
+                      title: '工具白名单',
+                      dataIndex: 'allowed_tools',
+                      minWidth: 150,
+                      render: (tools: string[]) => (tools.length ? tools.join(', ') : '全部 22 工具'),
+                    },
+                    { title: '状态', dataIndex: 'status', width: 85 },
+                    {
+                      title: '操作',
+                      key: 'actions',
+                      width: 80,
+                      render: (_value, row) => (
+                        <Button
+                          type="link"
+                          danger
+                          size="small"
+                          disabled={row.status !== 'active'}
+                          loading={revokeMCP.isPending}
+                          onClick={() => revokeMCP.mutate(row.id)}
+                        >
+                          吊销
+                        </Button>
+                      ),
+                    },
+                  ]}
+                />
+              </StateBlock>
+            </Section>
+          </PanelBody>
+        </Panel>
+
+        <Panel>
+          <PanelBody>
+            <Section
+              title="环境虚拟 LLM Key"
+              extra={
+                <>
+                  <Button
+                    className="ml-auto"
+                    type="primary"
+                    size="small"
+                    icon={<KeyRound size={13} />}
+                    disabled={!selectedEnvId || !providers.data?.items.length}
+                    onClick={openKey}
+                  >
+                    签发虚拟 Key
+                  </Button>
+                </>
+              }
+            >
+              <StateBlock
+                loading={keys.isLoading}
+                empty={!keys.isLoading && (keys.data?.items.length ?? 0) === 0}
+                emptyText="暂无虚拟 Key"
+                minHeight={160}
+              >
+                <AgentEnvTable<LLMVirtualKey>
+                  rowKey="id"
+                  size="small"
+                  pagination={false}
+                  dataSource={keys.data?.items ?? []}
+                  columns={[
+                    {
+                      title: 'Key ID',
+                      dataIndex: 'id',
+                      width: 140,
+                      render: (value: string) => <span className="font-mono">{value}</span>,
+                    },
+                    { title: 'Provider', dataIndex: 'provider_id', width: 90 },
+                    {
+                      title: '用量',
+                      key: 'usage',
+                      width: 130,
+                      render: (_value, row) => `${row.used_tokens} / ${row.max_tokens || '不限'}`,
+                    },
+                    { title: '状态', dataIndex: 'status', width: 85 },
+                    {
+                      title: '操作',
+                      key: 'actions',
+                      width: 80,
+                      render: (_value, row) => (
+                        <Button
+                          type="link"
+                          danger
+                          size="small"
+                          disabled={row.status !== 'active'}
+                          loading={revokeKey.isPending}
+                          onClick={() => revokeKey.mutate(row.id)}
+                        >
+                          吊销
+                        </Button>
+                      ),
+                    },
+                  ]}
+                />
+              </StateBlock>
+            </Section>
+          </PanelBody>
+        </Panel>
       </div>
 
       <Modal
@@ -1039,7 +1092,7 @@ export function CredentialsView({
           {integrationType === 'git_https' ? (
             <>
               <Form.Item name="host" label="Git Host（可选）">
-                <Input className="agentenv-mono" placeholder="git.example.com" />
+                <Input className="font-mono" placeholder="git.example.com" />
               </Form.Item>
               <Form.Item name="username" label="用户名" rules={[{ required: true, message: '请输入用户名' }]}>
                 <Input autoComplete="off" />
@@ -1052,25 +1105,25 @@ export function CredentialsView({
           {integrationType === 'git_ssh' ? (
             <>
               <Form.Item name="host" label="Git Host（可选）">
-                <Input className="agentenv-mono" placeholder="git.example.com" />
+                <Input className="font-mono" placeholder="git.example.com" />
               </Form.Item>
               <Form.Item name="private_key" label="SSH 私钥" rules={[{ required: true, message: '请输入 SSH 私钥' }]}>
-                <Input.TextArea className="agentenv-mono" rows={6} autoComplete="off" />
+                <Input.TextArea className="font-mono" rows={6} autoComplete="off" />
               </Form.Item>
               <Form.Item name="known_hosts" label="known_hosts（可选）">
-                <Input.TextArea className="agentenv-mono" rows={3} />
+                <Input.TextArea className="font-mono" rows={3} />
               </Form.Item>
             </>
           ) : null}
           {integrationType === 'container_registry' ? (
             <>
               <Form.Item name="server" label="Registry 地址" rules={[{ required: true, message: '请输入 Registry 地址' }]}>
-                <Input className="agentenv-mono" placeholder="harbor.example.com" />
+                <Input className="font-mono" placeholder="harbor.example.com" />
               </Form.Item>
               <Form.Item name="namespace" label="项目前缀 / Namespace" rules={[{ required: true, message: '请输入项目前缀' }]}>
-                <Input className="agentenv-mono" placeholder="shop" />
+                <Input className="font-mono" placeholder="shop" />
               </Form.Item>
-              <div className="agentenv-grid agentenv-grid-2">
+              <div className="grid gap-3 md:grid-cols-2">
                 <Form.Item name="username" label="用户名" rules={[{ required: true, message: '请输入用户名' }]}>
                   <Input autoComplete="off" />
                 </Form.Item>
@@ -1106,7 +1159,7 @@ export function CredentialsView({
       >
         {dialogError ? <Alert className="mb-3" type="error" showIcon title={dialogError} /> : null}
         <Form form={providerForm} layout="vertical" onFinish={(values) => saveProvider.mutate(values)}>
-          <div className="agentenv-grid agentenv-grid-2">
+          <div className="grid gap-3 md:grid-cols-2">
             <Form.Item name="name" label="名称" rules={[{ required: true, message: '请输入名称' }]}>
               <Input />
             </Form.Item>
@@ -1187,7 +1240,7 @@ export function CredentialsView({
                         <Select options={wireAPIOptions} />
                       </Form.Item>
                       <Form.Item name={[field.name, 'base_url']}>
-                        <Input className="agentenv-mono" placeholder="默认 Base URL" />
+                        <Input className="font-mono" placeholder="默认 Base URL" />
                       </Form.Item>
                       <Form.Item name={[field.name, 'enabled']}>
                         <Select
@@ -1240,7 +1293,7 @@ export function CredentialsView({
                         <Input placeholder="例如 GLM-5.4" />
                       </Form.Item>
                       <Form.Item name={[field.name, 'id']} rules={[{ required: true, message: '请输入实际模型 ID' }]}>
-                        <Input className="agentenv-mono" placeholder="GLM-5.4" />
+                        <Input className="font-mono" placeholder="GLM-5.4" />
                       </Form.Item>
                       <Form.Item name={[field.name, 'context_window']}>
                         <InputNumber min={0} step={1024} className="w-full" placeholder="128000" />
@@ -1323,7 +1376,7 @@ export function CredentialsView({
               ]}
             />
           </Form.Item>
-          <div className="agentenv-grid agentenv-grid-2">
+          <div className="grid gap-3 md:grid-cols-2">
             <Form.Item
               name="tenant"
               label="租户"
@@ -1358,13 +1411,13 @@ export function CredentialsView({
         onCancel={() => setIssuedGatewayToken(null)}
       >
         {issuedGatewayToken ? (
-          <div className="agentenv-view">
+          <div className="grid min-w-0 gap-3">
             <Alert type="warning" showIcon title="令牌明文仅显示这一次，请立即复制并妥善保存。" />
             <div>
               <Typography.Text strong>网关令牌</Typography.Text>
               <Input.TextArea
                 aria-label="网关令牌明文"
-                className="agentenv-mono mt-2"
+                className="mt-2 font-mono"
                 value={issuedGatewayToken.token ?? ''}
                 autoSize={{ minRows: 2, maxRows: 4 }}
                 readOnly
@@ -1397,7 +1450,7 @@ export function CredentialsView({
                     <div>
                       <Input.TextArea
                         aria-label={`${label} 配置`}
-                        className="agentenv-mono"
+                        className="font-mono"
                         value={value}
                         autoSize={{ minRows: 9, maxRows: 18 }}
                         readOnly
@@ -1486,7 +1539,7 @@ export function CredentialsView({
         onCancel={() => setIssued(null)}
       >
         <Alert type="warning" showIcon title="请立即复制保存，关闭后将无法再次查看明文凭据。" className="mb-3" />
-        <Input.TextArea className="agentenv-mono" value={issued?.value} autoSize={{ minRows: 8, maxRows: 20 }} readOnly />
+        <Input.TextArea className="font-mono" value={issued?.value} autoSize={{ minRows: 8, maxRows: 20 }} readOnly />
         <div className="mt-3 flex justify-end">
           <Space>
             <Button icon={<Copy size={14} />} onClick={() => void copySecret()}>

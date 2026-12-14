@@ -1,7 +1,9 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { Button, Segmented, Space, Tag, Typography } from 'antd'
+import { Button, Segmented } from 'antd'
 import { Network, RefreshCw } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
+import { Section } from '@/shell/components/primitives.tsx'
+import { StatusBadge } from '@/shell/components/feedback.tsx'
 import { createApi, type ApiClient } from './domain/api'
 import { normalizeCoverage } from './domain/normalize'
 import type { Coverage } from './domain/types'
@@ -51,101 +53,106 @@ export function NetmgmtConsole({ ctx, cluster, namespace }: { ctx?: Context; clu
   }, [])
 
   return (
-    <section className="grid gap-3" data-testid="netmgmt-console">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <Space size={[8, 6]} wrap>
-            <Typography.Title level={4} className="!mb-0">
-              <Network size={18} /> 网络管理
-            </Typography.Title>
-            <Tag color="blue">集群 {cluster}</Tag>
-            {readOnly ? <Tag color="orange">命名空间 {namespace} · 只读</Tag> : <Tag color="green">集群作用域</Tag>}
-          </Space>
-          <Typography.Text type="secondary" className="mt-1 block">
-            网络策略只读分析与变更预览；派生结果不代表真实流量。
-          </Typography.Text>
+    <Section
+      className="grid gap-3"
+      title={
+        <span className="flex items-center gap-2">
+          <Network size={18} /> 网络管理
+        </span>
+      }
+      description="网络策略只读分析与变更预览；派生结果不代表真实流量。"
+      extra={
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusBadge tone="info">集群 {cluster}</StatusBadge>
+          {readOnly ? (
+            <StatusBadge tone="warning">命名空间 {namespace} · 只读</StatusBadge>
+          ) : (
+            <StatusBadge tone="success">集群作用域</StatusBadge>
+          )}
+          <Button
+            size="small"
+            icon={<RefreshCw size={14} />}
+            onClick={() => {
+              setCoverageState(null)
+              setRefreshToken((value) => value + 1)
+            }}
+          >
+            刷新
+          </Button>
         </div>
-        <Button
-          size="small"
-          icon={<RefreshCw size={14} />}
-          onClick={() => {
-            setCoverageState(null)
-            setRefreshToken((value) => value + 1)
+      }
+    >
+      <div data-testid="netmgmt-console" className="grid gap-3">
+        <CoverageBanner
+          coverage={coverage ?? awaitingCoverage}
+          title={coverage ? undefined : '当前视图尚未形成覆盖检查结果；请在选择分析视图后查看服务端覆盖事实。'}
+        />
+
+        <Segmented
+          value={view}
+          options={views.map((item) => ({ label: item.label, value: item.value }))}
+          onChange={(value) => {
+            setView(value as ConsoleView)
           }}
-        >
-          刷新
-        </Button>
+        />
+
+        {view === 'graph' ? (
+          <GraphView
+            key={`graph-${scopeKey}-${refreshToken}`}
+            api={api}
+            cluster={cluster}
+            namespace={namespace}
+            readOnly={readOnly}
+            onCoverage={reportCoverage}
+          />
+        ) : null}
+        {view === 'exposure' ? (
+          <ExposureView
+            key={`exposure-${scopeKey}-${refreshToken}`}
+            api={api}
+            cluster={cluster}
+            namespace={namespace}
+            readOnly={readOnly}
+            onCoverage={reportCoverage}
+          />
+        ) : null}
+        {view === 'explain' ? (
+          <ExplainView
+            key={`explain-${scopeKey}-${refreshToken}`}
+            api={api}
+            cluster={cluster}
+            namespace={namespace}
+            onCoverage={reportCoverage}
+          />
+        ) : null}
+        {view === 'policies' ? (
+          <PoliciesView
+            key={`policies-${scopeKey}-${refreshToken}`}
+            api={api}
+            cluster={cluster}
+            namespace={namespace}
+            readOnly={readOnly}
+            onOpenEditor={openEditor}
+          />
+        ) : null}
+        {view === 'editor' && !readOnly ? (
+          <EditorView
+            key={`editor-${scopeKey}-${launch?.mode ?? ''}-${launch?.name ?? ''}-${refreshToken}`}
+            api={api}
+            cluster={cluster}
+            launch={launch}
+            readOnly={readOnly}
+            onCoverage={reportCoverage}
+            onBack={() => {
+              setLaunch(null)
+              setView('policies')
+            }}
+          />
+        ) : null}
+        {view === 'calico' ? (
+          <CalicoView key={`calico-${scopeKey}-${refreshToken}`} api={api} cluster={cluster} onCoverage={reportCoverage} />
+        ) : null}
       </div>
-
-      <CoverageBanner
-        coverage={coverage ?? awaitingCoverage}
-        title={coverage ? undefined : '当前视图尚未形成覆盖检查结果；请在选择分析视图后查看服务端覆盖事实。'}
-      />
-
-      <Segmented
-        value={view}
-        options={views.map((item) => ({ label: item.label, value: item.value }))}
-        onChange={(value) => {
-          setView(value as ConsoleView)
-        }}
-      />
-
-      {view === 'graph' ? (
-        <GraphView
-          key={`graph-${scopeKey}-${refreshToken}`}
-          api={api}
-          cluster={cluster}
-          namespace={namespace}
-          readOnly={readOnly}
-          onCoverage={reportCoverage}
-        />
-      ) : null}
-      {view === 'exposure' ? (
-        <ExposureView
-          key={`exposure-${scopeKey}-${refreshToken}`}
-          api={api}
-          cluster={cluster}
-          namespace={namespace}
-          readOnly={readOnly}
-          onCoverage={reportCoverage}
-        />
-      ) : null}
-      {view === 'explain' ? (
-        <ExplainView
-          key={`explain-${scopeKey}-${refreshToken}`}
-          api={api}
-          cluster={cluster}
-          namespace={namespace}
-          onCoverage={reportCoverage}
-        />
-      ) : null}
-      {view === 'policies' ? (
-        <PoliciesView
-          key={`policies-${scopeKey}-${refreshToken}`}
-          api={api}
-          cluster={cluster}
-          namespace={namespace}
-          readOnly={readOnly}
-          onOpenEditor={openEditor}
-        />
-      ) : null}
-      {view === 'editor' && !readOnly ? (
-        <EditorView
-          key={`editor-${scopeKey}-${launch?.mode ?? ''}-${launch?.name ?? ''}-${refreshToken}`}
-          api={api}
-          cluster={cluster}
-          launch={launch}
-          readOnly={readOnly}
-          onCoverage={reportCoverage}
-          onBack={() => {
-            setLaunch(null)
-            setView('policies')
-          }}
-        />
-      ) : null}
-      {view === 'calico' ? (
-        <CalicoView key={`calico-${scopeKey}-${refreshToken}`} api={api} cluster={cluster} onCoverage={reportCoverage} />
-      ) : null}
-    </section>
+    </Section>
   )
 }

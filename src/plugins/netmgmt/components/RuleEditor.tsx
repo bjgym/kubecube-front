@@ -1,5 +1,6 @@
 import { Button, Input, Select, Space, Typography } from 'antd'
 import { Plus, X } from 'lucide-react'
+import { Panel, PanelBody, RowGrid } from '@/shell/components/primitives.tsx'
 import { emptyPeer, emptyPort, type PeerType, type PortDraft, type RuleDirection, type RuleDraft } from '../domain/policy-form'
 import { KeyValueEditor } from './KeyValueEditor'
 
@@ -33,76 +34,78 @@ export function RuleEditor({
 
   return (
     <div className="grid gap-4">
-      <section className="grid gap-2">
+      <div className="grid gap-2">
         <Typography.Text strong>{peerLabel}</Typography.Text>
         {rule.peers.map((peer, index) => (
-          <div key={index} className="rounded border border-[var(--color-line-soft)] p-3">
-            <div className="flex items-start gap-2">
-              <Select
-                size="small"
-                value={peer.type}
-                options={peerTypes}
-                disabled={disabled}
-                className="min-w-32"
-                onChange={(type: PeerType) =>
-                  updatePeer(index, {
-                    ...emptyPeer(type),
-                    namespaceLabels: peer.namespaceLabels,
-                    podLabels: peer.podLabels,
-                    cidr: peer.cidr,
-                    except: peer.except,
-                  })
-                }
-              />
-              <div className="min-w-0 flex-1">
-                {peer.type === 'namespace' ? (
-                  <KeyValueEditor
-                    entries={peer.namespaceLabels}
-                    onChange={(namespaceLabels) => updatePeer(index, { namespaceLabels })}
-                    disabled={disabled}
-                    keyPlaceholder="命名空间标签键"
-                    addLabel="添加命名空间标签"
-                  />
-                ) : peer.type === 'pod' ? (
-                  <KeyValueEditor
-                    entries={peer.podLabels}
-                    onChange={(podLabels) => updatePeer(index, { podLabels })}
-                    disabled={disabled}
-                    keyPlaceholder="Pod 标签键"
-                    addLabel="添加 Pod 标签"
-                  />
-                ) : peer.type === 'ipblock' ? (
-                  <Space.Compact className="w-full">
-                    <Input
-                      size="small"
-                      value={peer.cidr}
-                      placeholder="CIDR，例如 10.0.0.0/8"
+          <Panel key={index}>
+            <PanelBody>
+              <div className="flex items-start gap-2">
+                <Select
+                  size="small"
+                  value={peer.type}
+                  options={peerTypes}
+                  disabled={disabled}
+                  className="min-w-32"
+                  onChange={(type: PeerType) =>
+                    updatePeer(index, {
+                      ...emptyPeer(type),
+                      namespaceLabels: peer.namespaceLabels,
+                      podLabels: peer.podLabels,
+                      cidr: peer.cidr,
+                      except: peer.except,
+                    })
+                  }
+                />
+                <div className="min-w-0 flex-1">
+                  {peer.type === 'namespace' ? (
+                    <KeyValueEditor
+                      entries={peer.namespaceLabels}
+                      onChange={(namespaceLabels) => updatePeer(index, { namespaceLabels })}
                       disabled={disabled}
-                      onChange={(event) => updatePeer(index, { cidr: event.target.value })}
+                      keyPlaceholder="命名空间标签键"
+                      addLabel="添加命名空间标签"
                     />
-                    <Input
-                      size="small"
-                      value={peer.except}
-                      placeholder="except 段（逗号分隔，可选）"
+                  ) : peer.type === 'pod' ? (
+                    <KeyValueEditor
+                      entries={peer.podLabels}
+                      onChange={(podLabels) => updatePeer(index, { podLabels })}
                       disabled={disabled}
-                      onChange={(event) => updatePeer(index, { except: event.target.value })}
+                      keyPlaceholder="Pod 标签键"
+                      addLabel="添加 Pod 标签"
                     />
-                  </Space.Compact>
-                ) : (
-                  <Typography.Text type="secondary">允许{peerLabel}为全部对象</Typography.Text>
-                )}
+                  ) : peer.type === 'ipblock' ? (
+                    <Space.Compact className="w-full">
+                      <Input
+                        size="small"
+                        value={peer.cidr}
+                        placeholder="CIDR，例如 10.0.0.0/8"
+                        disabled={disabled}
+                        onChange={(event) => updatePeer(index, { cidr: event.target.value })}
+                      />
+                      <Input
+                        size="small"
+                        value={peer.except}
+                        placeholder="except 段（逗号分隔，可选）"
+                        disabled={disabled}
+                        onChange={(event) => updatePeer(index, { except: event.target.value })}
+                      />
+                    </Space.Compact>
+                  ) : (
+                    <Typography.Text type="secondary">允许{peerLabel}为全部对象</Typography.Text>
+                  )}
+                </div>
+                <Button
+                  size="small"
+                  type="text"
+                  danger
+                  icon={<X size={14} />}
+                  disabled={disabled}
+                  aria-label={`移除${peerLabel}`}
+                  onClick={() => onChange({ ...rule, peers: rule.peers.filter((_item, current) => current !== index) })}
+                />
               </div>
-              <Button
-                size="small"
-                type="text"
-                danger
-                icon={<X size={14} />}
-                disabled={disabled}
-                aria-label={`移除${peerLabel}`}
-                onClick={() => onChange({ ...rule, peers: rule.peers.filter((_item, current) => current !== index) })}
-              />
-            </div>
-          </div>
+            </PanelBody>
+          </Panel>
         ))}
         <Button
           size="small"
@@ -112,12 +115,12 @@ export function RuleEditor({
         >
           添加{peerLabel}
         </Button>
-      </section>
+      </div>
 
-      <section className="grid gap-2">
+      <div className="grid gap-2">
         <Typography.Text strong>端口（不添加表示全部端口）</Typography.Text>
         {rule.ports.map((port, index) => (
-          <div key={index} className="flex items-center gap-2">
+          <RowGrid key={index}>
             <Select
               size="small"
               value={port.protocol}
@@ -149,7 +152,7 @@ export function RuleEditor({
               aria-label="移除端口"
               onClick={() => onChange({ ...rule, ports: rule.ports.filter((_item, current) => current !== index) })}
             />
-          </div>
+          </RowGrid>
         ))}
         <Button
           size="small"
@@ -159,7 +162,7 @@ export function RuleEditor({
         >
           添加端口
         </Button>
-      </section>
+      </div>
     </div>
   )
 }

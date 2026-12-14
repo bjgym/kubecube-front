@@ -3,12 +3,20 @@ import { Alert, Button, Descriptions, Input, Modal, Popconfirm, Select, Space, T
 import { Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
+import type { Tone } from '@/shell/components/feedback.tsx'
+import { StatusBadge } from '@/shell/components/feedback.tsx'
+import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import type { AgentPermission, AgentPermissionResolved } from '@/types/agent'
 import type { AgentScope } from '../AgentConsole'
 import { userFacingError } from '../../shared'
 import { formatDate } from '@/utils/format'
 
-const phaseColor: Record<string, string> = { Active: 'green', Pending: 'gold', Expired: 'default', Revoked: 'red' }
+/**
+ * An authorization's phase words and the tone each one reads in. `Revoked` and
+ * `Expired` are both over, but only `Revoked` was a decision, so they keep
+ * different tones.
+ */
+const phaseTone: Record<string, Tone> = { Active: 'success', Pending: 'warning', Expired: 'neutral', Revoked: 'danger' }
 const sourceLabel: Record<string, string> = { Baseline: '基线', Manual: '人工', Request: '申请' }
 
 /**
@@ -300,168 +308,172 @@ export function PermissionsView({ api, scope }: { api: AgentApi; scope: AgentSco
 
   return (
     <div>
-      <Space className="mb-3 w-full justify-between">
-        <Typography.Text type="secondary">更宽的授权会吸收同键更窄的授权；被吸收的授权保留在列表里并标注吸收方。</Typography.Text>
-        <Space>
-          <Button icon={<RefreshCw size={14} />} onClick={() => void permissions.refetch()} loading={permissions.isFetching}>
-            刷新
-          </Button>
-          <Button type="primary" icon={<Plus size={14} />} data-test="create-permission" onClick={() => setCreateOpen(true)}>
-            新建授权
-          </Button>
-        </Space>
-      </Space>
       {permissions.isError ? (
         <Alert type="error" showIcon title="授权列表加载失败" description={userFacingError(permissions.error)} className="mb-3" />
       ) : null}
-      <Table<AgentPermission>
-        rowKey={(permission) => permission.metadata.uid || permission.metadata.name}
-        loading={permissions.isLoading}
-        dataSource={permissions.data?.items}
-        pagination={false}
-        size="small"
-        locale={{ emptyText: '暂无授权' }}
-        columns={[
-          { title: '授权', dataIndex: ['metadata', 'name'], width: 220 },
-          {
-            title: '来源',
-            key: 'source',
-            width: 90,
-            render: (_, record) => <Tag>{sourceLabel[record.spec.source] || record.spec.source}</Tag>,
-          },
-          {
-            title: '阶段',
-            key: 'phase',
-            width: 100,
-            render: (_, record) =>
-              isPaused(record) ? (
-                <Tooltip title="有人暂停了这个组对 AI 的读取。组里仍有会话，所以控制器会把阶段算成 Active；这条暂停记录才是那个决定。">
-                  <Tag color="red">已暂停</Tag>
-                </Tooltip>
-              ) : record.status?.phase ? (
-                <Tag color={phaseColor[record.status.phase]}>{record.status.phase}</Tag>
-              ) : (
-                // An authorization whose phase was never written is not Pending:
-                // nothing decided it, and the decision side reads an empty phase as
-                // "in force". Inventing Pending here told an operator a grant was
-                // waiting to take effect while agents were already using it.
-                <Tooltip title="这条授权的阶段从未被写入；判定侧按「生效」处理，是否过期取决于它的 TTL">
-                  <Tag>未记录</Tag>
-                </Tooltip>
-              ),
-          },
-          {
-            title: '范围',
-            key: 'scope',
-            render: (_, record) => (
-              <span>
-                {(record.spec.namespaces || []).join('、') || '—'}
-                <span className="text-gray-500">
-                  {' '}
-                  · {(record.spec.target?.kinds || []).length || '全部'} 类
-                  {(record.spec.tools || []).length ? ` · ${(record.spec.tools || []).length} 工具` : ' · 全部读工具'}
+      <Panel>
+        <PanelToolbar
+          start={<Typography.Text type="secondary">更宽的授权会吸收同键更窄的授权；被吸收的授权保留在列表里并标注吸收方。</Typography.Text>}
+          end={
+            <>
+              <Button icon={<RefreshCw size={14} />} onClick={() => void permissions.refetch()} loading={permissions.isFetching}>
+                刷新
+              </Button>
+              <Button type="primary" icon={<Plus size={14} />} data-test="create-permission" onClick={() => setCreateOpen(true)}>
+                新建授权
+              </Button>
+            </>
+          }
+        />
+        <Table<AgentPermission>
+          rowKey={(permission) => permission.metadata.uid || permission.metadata.name}
+          loading={permissions.isLoading}
+          dataSource={permissions.data?.items}
+          pagination={false}
+          size="small"
+          locale={{ emptyText: '暂无授权' }}
+          columns={[
+            { title: '授权', dataIndex: ['metadata', 'name'], width: 220 },
+            {
+              title: '来源',
+              key: 'source',
+              width: 90,
+              render: (_, record) => <Tag>{sourceLabel[record.spec.source] || record.spec.source}</Tag>,
+            },
+            {
+              title: '阶段',
+              key: 'phase',
+              width: 100,
+              render: (_, record) =>
+                isPaused(record) ? (
+                  <Tooltip title="有人暂停了这个组对 AI 的读取。组里仍有会话，所以控制器会把阶段算成 Active；这条暂停记录才是那个决定。">
+                    <StatusBadge tone="danger">已暂停</StatusBadge>
+                  </Tooltip>
+                ) : record.status?.phase ? (
+                  <StatusBadge tone={phaseTone[record.status.phase]}>{record.status.phase}</StatusBadge>
+                ) : (
+                  // An authorization whose phase was never written is not Pending:
+                  // nothing decided it, and the decision side reads an empty phase as
+                  // "in force". Inventing Pending here told an operator a grant was
+                  // waiting to take effect while agents were already using it.
+                  <Tooltip title="这条授权的阶段从未被写入；判定侧按「生效」处理，是否过期取决于它的 TTL">
+                    <StatusBadge tone="neutral">未记录</StatusBadge>
+                  </Tooltip>
+                ),
+            },
+            {
+              title: '范围',
+              key: 'scope',
+              render: (_, record) => (
+                <span>
+                  {(record.spec.namespaces || []).join('、') || '—'}
+                  <span className="text-ink-weak">
+                    {' '}
+                    · {(record.spec.target?.kinds || []).length || '全部'} 类
+                    {(record.spec.tools || []).length ? ` · ${(record.spec.tools || []).length} 工具` : ' · 全部读工具'}
+                  </span>
                 </span>
-              </span>
-            ),
-          },
-          {
-            title: '吸收',
-            key: 'absorb',
-            width: 160,
-            render: (_, record) =>
-              record.status?.absorbedBy ? (
-                <Tooltip title={`本授权的范围被 ${record.status.absorbedBy} 完全覆盖，判定由吸收方作出`}>
-                  <Tag color="purple">被 {record.status.absorbedBy} 吸收</Tag>
-                </Tooltip>
-              ) : record.status?.absorbedCount ? (
-                <Tag color="purple">吸收 {record.status.absorbedCount} 条</Tag>
-              ) : (
-                <span className="text-gray-400">—</span>
               ),
-          },
-          { title: '创建时间', key: 'created', width: 160, render: (_, record) => formatDate(record.metadata.creationTimestamp) },
-          {
-            title: '操作',
-            key: 'actions',
-            width: 210,
-            render: (_, record) => (
-              <Space>
-                <Button size="small" type="link" data-test={`resolve-${record.metadata.name}`} onClick={() => resolve.mutate(record)}>
-                  范围预览
-                </Button>
-                {/*
-                  The baseline is a derived record, and its two actions are named
-                  for what they do rather than for the field they end up in.
-                  "Revoke" on a baseline was the whole problem: it answered 200
-                  and a green message, and the controller recomputed the phase
-                  back to Active on the next pass because the group still had a
-                  session. Pausing is the decision, restoring takes it back, and
-                  the row says which one is available.
-                */}
-                {isBaseline(record) ? (
-                  isPaused(record) ? (
+            },
+            {
+              title: '吸收',
+              key: 'absorb',
+              width: 160,
+              render: (_, record) =>
+                record.status?.absorbedBy ? (
+                  <Tooltip title={`本授权的范围被 ${record.status.absorbedBy} 完全覆盖，判定由吸收方作出`}>
+                    <Tag color="purple">被 {record.status.absorbedBy} 吸收</Tag>
+                  </Tooltip>
+                ) : record.status?.absorbedCount ? (
+                  <Tag color="purple">吸收 {record.status.absorbedCount} 条</Tag>
+                ) : (
+                  <span className="text-ink-sub">—</span>
+                ),
+            },
+            { title: '创建时间', key: 'created', width: 160, render: (_, record) => formatDate(record.metadata.creationTimestamp) },
+            {
+              title: '操作',
+              key: 'actions',
+              width: 210,
+              render: (_, record) => (
+                <Space>
+                  <Button size="small" type="link" data-test={`resolve-${record.metadata.name}`} onClick={() => resolve.mutate(record)}>
+                    范围预览
+                  </Button>
+                  {/*
+                    The baseline is a derived record, and its two actions are named
+                    for what they do rather than for the field they end up in.
+                    "Revoke" on a baseline was the whole problem: it answered 200
+                    and a green message, and the controller recomputed the phase
+                    back to Active on the next pass because the group still had a
+                    session. Pausing is the decision, restoring takes it back, and
+                    the row says which one is available.
+                  */}
+                  {isBaseline(record) ? (
+                    isPaused(record) ? (
+                      <Popconfirm
+                        title={`恢复 ${record.metadata.name}？`}
+                        description="恢复后，只要组里还有会话，这个组的成员重新对 AI 可读。"
+                        okText="恢复"
+                        cancelText="取消"
+                        onConfirm={() => restore.mutate(record)}
+                      >
+                        <Button size="small" type="link" data-test={`restore-${record.metadata.name}`}>
+                          恢复
+                        </Button>
+                      </Popconfirm>
+                    ) : (
+                      <Popconfirm
+                        title={`暂停这个组的 AI 读取？`}
+                        description="暂停后这个组的所有会话都失去组成员的可读范围，直到有人恢复。这一条是控制器生成的，撤销的是一条决定而不是一个状态。"
+                        okText="暂停"
+                        cancelText="取消"
+                        onConfirm={() => revoke.mutate(record)}
+                      >
+                        <Button size="small" type="link" danger icon={<Trash2 size={13} />} data-test={`revoke-${record.metadata.name}`}>
+                          暂停
+                        </Button>
+                      </Popconfirm>
+                    )
+                  ) : record.status?.phase !== 'Revoked' ? (
                     <Popconfirm
-                      title={`恢复 ${record.metadata.name}？`}
-                      description="恢复后，只要组里还有会话，这个组的成员重新对 AI 可读。"
-                      okText="恢复"
-                      cancelText="取消"
-                      onConfirm={() => restore.mutate(record)}
-                    >
-                      <Button size="small" type="link" data-test={`restore-${record.metadata.name}`}>
-                        恢复
-                      </Button>
-                    </Popconfirm>
-                  ) : (
-                    <Popconfirm
-                      title={`暂停这个组的 AI 读取？`}
-                      description="暂停后这个组的所有会话都失去组成员的可读范围，直到有人恢复。这一条是控制器生成的，撤销的是一条决定而不是一个状态。"
-                      okText="暂停"
+                      title={`撤销授权 ${record.metadata.name}？`}
+                      description="撤销后依赖它的会话立即失去对应判定。"
+                      okText="撤销"
                       cancelText="取消"
                       onConfirm={() => revoke.mutate(record)}
                     >
                       <Button size="small" type="link" danger icon={<Trash2 size={13} />} data-test={`revoke-${record.metadata.name}`}>
-                        暂停
+                        撤销
                       </Button>
                     </Popconfirm>
-                  )
-                ) : record.status?.phase !== 'Revoked' ? (
-                  <Popconfirm
-                    title={`撤销授权 ${record.metadata.name}？`}
-                    description="撤销后依赖它的会话立即失去对应判定。"
-                    okText="撤销"
-                    cancelText="取消"
-                    onConfirm={() => revoke.mutate(record)}
-                  >
-                    <Button size="small" type="link" danger icon={<Trash2 size={13} />} data-test={`revoke-${record.metadata.name}`}>
-                      撤销
-                    </Button>
-                  </Popconfirm>
-                ) : null}
-                {/*
-                  A retired record still sits in the table, and until now nothing in
-                  the console could remove it: the API route and the client method
-                  both existed with no caller. This is the way out for a row that is
-                  no longer anybody's, including one whose session was recreated and
-                  which therefore can never be previewed or used again.
-                */}
-                {record.status?.phase === 'Revoked' || record.status?.phase === 'Expired' ? (
-                  <Popconfirm
-                    title={`删除授权记录 ${record.metadata.name}？`}
-                    description="删除只移除这条记录；已经撤销或过期的授权不参与任何判定。"
-                    okText="删除"
-                    cancelText="取消"
-                    onConfirm={() => remove.mutate(record)}
-                  >
-                    <Button size="small" type="link" danger data-test={`delete-${record.metadata.name}`}>
-                      删除
-                    </Button>
-                  </Popconfirm>
-                ) : null}
-              </Space>
-            ),
-          },
-        ]}
-      />
+                  ) : null}
+                  {/*
+                    A retired record still sits in the table, and until now nothing in
+                    the console could remove it: the API route and the client method
+                    both existed with no caller. This is the way out for a row that is
+                    no longer anybody's, including one whose session was recreated and
+                    which therefore can never be previewed or used again.
+                  */}
+                  {record.status?.phase === 'Revoked' || record.status?.phase === 'Expired' ? (
+                    <Popconfirm
+                      title={`删除授权记录 ${record.metadata.name}？`}
+                      description="删除只移除这条记录；已经撤销或过期的授权不参与任何判定。"
+                      okText="删除"
+                      cancelText="取消"
+                      onConfirm={() => remove.mutate(record)}
+                    >
+                      <Button size="small" type="link" danger data-test={`delete-${record.metadata.name}`}>
+                        删除
+                      </Button>
+                    </Popconfirm>
+                  ) : null}
+                </Space>
+              ),
+            },
+          ]}
+        />
+      </Panel>
       <CreatePermissionDialog api={api} scope={scope} open={createOpen} onClose={() => setCreateOpen(false)} />
       <Modal
         title={`范围预览 · ${preview?.name || ''}`}

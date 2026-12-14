@@ -3,11 +3,19 @@ import { Alert, Button, Form, Input, Modal, Popconfirm, Select, Space, Table, Ta
 import { KeyRound, Plus, RefreshCw, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
+import type { Tone } from '@/shell/components/feedback.tsx'
+import { StatusBadge } from '@/shell/components/feedback.tsx'
+import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import type { AgentSession, ResourceGroup } from '@/types/agent'
 import { userFacingError } from '../../shared'
 import { formatDate, fromNow } from '@/utils/format'
 
-const phaseColor: Record<string, string> = { Ready: 'green', Pending: 'gold', Expired: 'default', Revoked: 'red' }
+/**
+ * The lifecycle words a session can be in. `Readonly` and `sandbox` are modes, not
+ * statuses; the phases are the platform's own, so the classification stays here
+ * while the colour comes from the shell's tone palette.
+ */
+const phaseTone: Record<string, Tone> = { Ready: 'success', Pending: 'warning', Expired: 'neutral', Revoked: 'danger' }
 const modeLabel: Record<string, string> = { readonly: '只读', sandbox: '沙箱' }
 
 interface SessionForm {
@@ -95,106 +103,117 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
 
   return (
     <div>
-      <Space className="mb-3 w-full justify-between">
-        <Typography.Text type="secondary">
-          资源组 <Typography.Text code>{name}</Typography.Text> 下的会话；创建后的会话由控制器推进到 Ready，令牌只在 Ready 后签发一次。
-        </Typography.Text>
-        <Space>
-          <Button icon={<RefreshCw size={14} />} onClick={() => void sessions.refetch()} loading={sessions.isFetching}>
-            刷新
-          </Button>
-          <Button type="primary" icon={<Plus size={14} />} data-test="create-session" onClick={() => setCreateOpen(true)}>
-            新建会话
-          </Button>
-        </Space>
-      </Space>
       {sessions.isError ? (
         <Alert type="error" showIcon title="会话列表加载失败" description={userFacingError(sessions.error)} className="mb-3" />
       ) : null}
-      <Table<AgentSession>
-        rowKey={(session) => session.metadata.uid || session.metadata.name}
-        loading={sessions.isLoading}
-        dataSource={sessions.data?.items}
-        pagination={false}
-        size="small"
-        locale={{ emptyText: '该资源组下暂无会话' }}
-        columns={[
-          { title: '会话', dataIndex: ['metadata', 'name'], width: 220 },
-          {
-            title: '模式',
-            key: 'mode',
-            width: 90,
-            render: (_, record) => (
-              <Tag color={record.spec.mode === 'sandbox' ? 'blue' : 'default'}>
-                {modeLabel[record.spec.mode || 'readonly'] || record.spec.mode}
-              </Tag>
-            ),
-          },
-          {
-            title: '发起方',
-            key: 'owner',
-            render: (_, record) => `${record.spec.owner?.user || '—'}${record.spec.owner?.client ? ` · ${record.spec.owner.client}` : ''}`,
-          },
-          {
-            title: '阶段',
-            key: 'phase',
-            width: 100,
-            render: (_, record) => <Tag color={phaseColor[record.status?.phase || 'Pending']}>{record.status?.phase || 'Pending'}</Tag>,
-          },
-          {
-            title: '沙箱',
-            key: 'sandbox',
-            render: (_, record) =>
-              record.status?.sandboxNamespace || (record.spec.mode === 'sandbox' ? record.spec.sandbox?.ttl || '—' : '—'),
-          },
-          {
-            title: '到期',
-            key: 'expires',
-            width: 160,
-            render: (_, record) => (record.status?.expiresAt ? fromNow(record.status.expiresAt) : '—'),
-          },
-          { title: '调用', dataIndex: ['status', 'actions'], width: 70 },
-          {
-            title: '最近使用',
-            key: 'lastUsed',
-            width: 150,
-            render: (_, record) => (record.status?.lastUsedAt ? fromNow(record.status.lastUsedAt) : '—'),
-          },
-          { title: '创建时间', key: 'created', width: 160, render: (_, record) => formatDate(record.metadata.creationTimestamp) },
-          {
-            title: '操作',
-            key: 'actions',
-            width: 190,
-            render: (_, record) => (
-              <Space>
-                <Button
-                  size="small"
-                  type="link"
-                  icon={<KeyRound size={13} />}
-                  data-test={`issue-token-${record.metadata.name}`}
-                  disabled={record.status?.phase !== 'Ready'}
-                  onClick={() => issueToken.mutate(record)}
-                >
-                  签发令牌
-                </Button>
-                {record.status?.phase !== 'Revoked' ? (
-                  <Popconfirm
-                    title={`撤销会话 ${record.metadata.name}？`}
-                    description="撤销后该会话的令牌立即失效。"
-                    okText="撤销"
-                    cancelText="取消"
-                    onConfirm={() => revoke.mutate(record)}
+      <Panel>
+        <PanelToolbar
+          start={
+            <Typography.Text type="secondary">
+              资源组 <Typography.Text code>{name}</Typography.Text>
+              下的会话；创建后的会话由控制器推进到 Ready，令牌只在 Ready 后签发一次。
+            </Typography.Text>
+          }
+          end={
+            <>
+              <Button icon={<RefreshCw size={14} />} onClick={() => void sessions.refetch()} loading={sessions.isFetching}>
+                刷新
+              </Button>
+              <Button type="primary" icon={<Plus size={14} />} data-test="create-session" onClick={() => setCreateOpen(true)}>
+                新建会话
+              </Button>
+            </>
+          }
+        />
+        <Table<AgentSession>
+          rowKey={(session) => session.metadata.uid || session.metadata.name}
+          loading={sessions.isLoading}
+          dataSource={sessions.data?.items}
+          pagination={false}
+          size="small"
+          locale={{ emptyText: '该资源组下暂无会话' }}
+          columns={[
+            { title: '会话', dataIndex: ['metadata', 'name'], width: 220 },
+            {
+              title: '模式',
+              key: 'mode',
+              width: 90,
+              render: (_, record) => (
+                <Tag color={record.spec.mode === 'sandbox' ? 'blue' : 'default'}>
+                  {modeLabel[record.spec.mode || 'readonly'] || record.spec.mode}
+                </Tag>
+              ),
+            },
+            {
+              title: '发起方',
+              key: 'owner',
+              render: (_, record) =>
+                `${record.spec.owner?.user || '—'}${record.spec.owner?.client ? ` · ${record.spec.owner.client}` : ''}`,
+            },
+            {
+              title: '阶段',
+              key: 'phase',
+              width: 100,
+              render: (_, record) => {
+                const phase = record.status?.phase || 'Pending'
+                return <StatusBadge status={phase} tone={phaseTone[phase]} />
+              },
+            },
+            {
+              title: '沙箱',
+              key: 'sandbox',
+              render: (_, record) =>
+                record.status?.sandboxNamespace || (record.spec.mode === 'sandbox' ? record.spec.sandbox?.ttl || '—' : '—'),
+            },
+            {
+              title: '到期',
+              key: 'expires',
+              width: 160,
+              render: (_, record) => (record.status?.expiresAt ? fromNow(record.status.expiresAt) : '—'),
+            },
+            { title: '调用', dataIndex: ['status', 'actions'], width: 70 },
+            {
+              title: '最近使用',
+              key: 'lastUsed',
+              width: 150,
+              render: (_, record) => (record.status?.lastUsedAt ? fromNow(record.status.lastUsedAt) : '—'),
+            },
+            { title: '创建时间', key: 'created', width: 160, render: (_, record) => formatDate(record.metadata.creationTimestamp) },
+            {
+              title: '操作',
+              key: 'actions',
+              width: 190,
+              render: (_, record) => (
+                <Space>
+                  <Button
+                    size="small"
+                    type="link"
+                    icon={<KeyRound size={13} />}
+                    data-test={`issue-token-${record.metadata.name}`}
+                    disabled={record.status?.phase !== 'Ready'}
+                    onClick={() => issueToken.mutate(record)}
                   >
-                    <Button size="small" type="link" danger icon={<RotateCcw size={13} />}>
-                      撤销
-                    </Button>
-                  </Popconfirm>
-                ) : null}
-              </Space>
-            ),
-          },
-        ]}
-      />
+                    签发令牌
+                  </Button>
+                  {record.status?.phase !== 'Revoked' ? (
+                    <Popconfirm
+                      title={`撤销会话 ${record.metadata.name}？`}
+                      description="撤销后该会话的令牌立即失效。"
+                      okText="撤销"
+                      cancelText="取消"
+                      onConfirm={() => revoke.mutate(record)}
+                    >
+                      <Button size="small" type="link" danger icon={<RotateCcw size={13} />}>
+                        撤销
+                      </Button>
+                    </Popconfirm>
+                  ) : null}
+                </Space>
+              ),
+            },
+          ]}
+        />
+      </Panel>
       {revealed ? <TokenRevealDialog token={revealed.token} onClose={() => setRevealed(null)} /> : null}
       <Modal
         title={`新建会话 · ${name}`}

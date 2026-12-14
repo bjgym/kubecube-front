@@ -1,10 +1,11 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Descriptions, Space, Table, Tag, Typography, message } from 'antd'
+import { Button, Descriptions, Space, Table, Tag, Typography, message } from 'antd'
 import { RefreshCw, ScrollText, TerminalSquare } from 'lucide-react'
 import { resourceApi } from '@/api/resource'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { StatusBadge } from '@/shell/components/StatusBadge'
+import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
+import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import type { KubeResource } from '@/types/api'
 import { asText, formatDate } from '@/utils/format'
@@ -148,11 +149,13 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
           </>
         }
       />
-      {podQuery.isError ? <Alert className="mb-4" type="error" showIcon message={userFacingError(podQuery.error)} /> : null}
-      <section className="console-panel">
-        <div className="console-panel-body">
+      {podQuery.isError ? (
+        <ErrorState title="容器配置加载失败" description={userFacingError(podQuery.error)} className="mb-4" />
+      ) : null}
+      <Panel>
+        <PanelBody>
           <Space className="mb-3" wrap>
-            <Typography.Title level={4} className="!mb-0">
+            <Typography.Title level={4} styles={{ root: { marginBottom: 0 } }}>
               容器配置
             </Typography.Title>
             <Tag>{asText(container?.image)}</Tag>
@@ -181,20 +184,14 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
               },
             ]}
           />
-          <section className="console-section">
-            <Typography.Title level={4} className="console-section-title">
-              启动命令
-            </Typography.Title>
-            <pre className="console-code">
+          <Section title="启动命令" className="mt-4">
+            <pre className="m-0 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line-soft bg-lane p-3 font-mono text-xs text-ink">
               {Array.isArray(container?.command) && container.command.length
                 ? `command: ${container.command.join(' ')}${Array.isArray(container?.args) && container.args.length ? `\nargs: ${container.args.join(' ')}` : ''}`
                 : '使用镜像默认 Entrypoint / Cmd'}
             </pre>
-          </section>
-          <section className="console-section">
-            <Typography.Title level={4} className="console-section-title">
-              环境变量
-            </Typography.Title>
+          </Section>
+          <Section title="环境变量" className="mt-4">
             <Table<Record<string, any>>
               size="small"
               pagination={false}
@@ -206,11 +203,8 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
               ]}
               locale={{ emptyText: '未配置环境变量' }}
             />
-          </section>
-          <section className="console-section">
-            <Typography.Title level={4} className="console-section-title">
-              挂载卷
-            </Typography.Title>
+          </Section>
+          <Section title="挂载卷" className="mt-4">
             <Table<{ name: string; mountPath: string; source: string; readOnly: string }>
               size="small"
               pagination={false}
@@ -224,11 +218,8 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
               ]}
               locale={{ emptyText: '未挂载存储卷' }}
             />
-          </section>
-          <section className="console-section">
-            <Typography.Title level={4} className="console-section-title">
-              健康探针
-            </Typography.Title>
+          </Section>
+          <Section title="健康探针" className="mt-4">
             <Table<{ type: string; method: string; target: string; timing: string }>
               size="small"
               pagination={false}
@@ -242,29 +233,37 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
               ]}
               locale={{ emptyText: '未配置探针' }}
             />
-          </section>
-          <section className="console-section">
-            <Space className="mb-3">
-              <Typography.Title level={4} className="!mb-0">
-                容器日志
-              </Typography.Title>
-              <Button size="small" onClick={() => void copyLogs()}>
-                复制日志
-              </Button>
-              <Button
-                size="small"
-                icon={<ScrollText size={13} />}
-                loading={logsQuery.isFetching}
-                onClick={() => queryClient.invalidateQueries({ queryKey: ['container-logs'] }).then(() => logsQuery.refetch())}
-              >
-                刷新
-              </Button>
-            </Space>
-            {logsQuery.isError ? <Alert className="mb-3" type="error" showIcon message={userFacingError(logsQuery.error)} /> : null}
-            <pre className="console-code resource-log-output">{logsQuery.data ? formatPodLogs(logsQuery.data, true) : '暂无日志'}</pre>
-          </section>
-        </div>
-      </section>
+          </Section>
+          <Section
+            title="容器日志"
+            className="mt-4"
+            extra={
+              <>
+                <Button size="small" onClick={() => void copyLogs()}>
+                  复制日志
+                </Button>
+                <Button
+                  size="small"
+                  icon={<ScrollText size={13} />}
+                  loading={logsQuery.isFetching}
+                  onClick={() => queryClient.invalidateQueries({ queryKey: ['container-logs'] }).then(() => logsQuery.refetch())}
+                >
+                  刷新
+                </Button>
+              </>
+            }
+          >
+            {logsQuery.isError ? (
+              <div className="mb-3">
+                <ErrorState title="日志加载失败" description={userFacingError(logsQuery.error)} />
+              </div>
+            ) : null}
+            <pre className="m-0 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line-soft bg-lane p-3 font-mono text-xs text-ink">
+              {logsQuery.data ? formatPodLogs(logsQuery.data, true) : '暂无日志'}
+            </pre>
+          </Section>
+        </PanelBody>
+      </Panel>
     </div>
   )
 }

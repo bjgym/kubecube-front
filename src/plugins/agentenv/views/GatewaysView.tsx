@@ -6,6 +6,7 @@ import type { AgentEnvContext } from '../domain/context'
 import { errorMessage } from '../domain/helpers'
 import type { GatewayItem, NetworkRouteItem } from '../domain/types'
 import { StateBlock } from '../components/StateBlock'
+import { Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { AgentEnvTable } from '../components/AgentEnvTable'
 
 interface GatewayForm {
@@ -188,135 +189,147 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
   }
 
   return (
-    <section className="agentenv-view" data-testid="agentenv-gateways-view">
-      <section className="agentenv-section">
-        <div className="agentenv-toolbar">
-          <h3 className="agentenv-section-title">socat 跨集群网关</h3>
-          <Button className="ml-auto" icon={<RefreshCw size={14} />} loading={gateways.isFetching} onClick={() => void gateways.refetch()}>
-            刷新
-          </Button>
-          <Button type="primary" icon={<Plus size={14} />} onClick={openGateway}>
-            新建网关
-          </Button>
-        </div>
-        {gateways.error ? <Alert type="error" showIcon title="网关加载失败" description={errorMessage(gateways.error)} /> : null}
-        <StateBlock
-          loading={gateways.isLoading}
-          empty={!gateways.isLoading && !gateways.error && (gateways.data?.items.length ?? 0) === 0}
-          emptyText="暂无网关"
-          minHeight={160}
-        >
-          <AgentEnvTable<GatewayItem>
-            rowKey="id"
-            size="small"
-            dataSource={gateways.data?.items ?? []}
-            pagination={false}
-            scroll={{ x: 900 }}
-            columns={[
-              { title: 'ID', dataIndex: 'id', width: 70 },
-              { title: '网关名', dataIndex: 'name', minWidth: 150 },
-              { title: '类型', dataIndex: 'type', width: 100 },
-              { title: '方向', dataIndex: 'direction', width: 120 },
-              {
-                title: '源服务与端口',
-                key: 'target',
-                minWidth: 240,
-                render: (_value, row) => <span className="agentenv-mono">{formatGatewayTarget(row)}</span>,
-              },
-              {
-                title: '操作',
-                key: 'actions',
-                width: 220,
-                fixed: 'right',
-                render: (_value, row) => (
-                  <Space size={0}>
-                    <Button type="link" size="small" loading={deploy.isPending} onClick={() => deploy.mutate(row)}>
-                      部署
-                    </Button>
-                    <Button type="link" size="small" loading={undeploy.isPending} onClick={() => undeploy.mutate(row)}>
-                      下线
-                    </Button>
-                    <Popconfirm
-                      title={`删除网关 ${row.name}？`}
-                      okText="删除"
-                      cancelText="取消"
-                      onConfirm={() => removeGateway.mutate(row.id)}
-                    >
-                      <Button type="link" danger size="small" icon={<Trash2 size={13} />}>
-                        删除
+    <section className="grid min-w-0 gap-3" data-testid="agentenv-gateways-view">
+      <Panel>
+        <PanelToolbar
+          start={<h3 className="m-0 text-base font-semibold text-ink">socat 跨集群网关</h3>}
+          end={
+            <>
+              <Button icon={<RefreshCw size={14} />} loading={gateways.isFetching} onClick={() => void gateways.refetch()}>
+                刷新
+              </Button>
+              <Button type="primary" icon={<Plus size={14} />} onClick={openGateway}>
+                新建网关
+              </Button>
+            </>
+          }
+        />
+        <PanelBody>
+          {gateways.error ? <Alert type="error" showIcon title="网关加载失败" description={errorMessage(gateways.error)} /> : null}
+          <StateBlock
+            loading={gateways.isLoading}
+            empty={!gateways.isLoading && !gateways.error && (gateways.data?.items.length ?? 0) === 0}
+            emptyText="暂无网关"
+            minHeight={160}
+          >
+            <AgentEnvTable<GatewayItem>
+              rowKey="id"
+              size="small"
+              dataSource={gateways.data?.items ?? []}
+              pagination={false}
+              scroll={{ x: 900 }}
+              columns={[
+                { title: 'ID', dataIndex: 'id', width: 70 },
+                { title: '网关名', dataIndex: 'name', minWidth: 150 },
+                { title: '类型', dataIndex: 'type', width: 100 },
+                { title: '方向', dataIndex: 'direction', width: 120 },
+                {
+                  title: '源服务与端口',
+                  key: 'target',
+                  minWidth: 240,
+                  render: (_value, row) => <span className="font-mono">{formatGatewayTarget(row)}</span>,
+                },
+                {
+                  title: '操作',
+                  key: 'actions',
+                  width: 220,
+                  fixed: 'right',
+                  render: (_value, row) => (
+                    <Space size={0}>
+                      <Button type="link" size="small" loading={deploy.isPending} onClick={() => deploy.mutate(row)}>
+                        部署
                       </Button>
-                    </Popconfirm>
-                  </Space>
-                ),
-              },
-            ]}
-          />
-        </StateBlock>
-      </section>
+                      <Button type="link" size="small" loading={undeploy.isPending} onClick={() => undeploy.mutate(row)}>
+                        下线
+                      </Button>
+                      <Popconfirm
+                        title={`删除网关 ${row.name}？`}
+                        okText="删除"
+                        cancelText="取消"
+                        onConfirm={() => removeGateway.mutate(row.id)}
+                      >
+                        <Button type="link" danger size="small" icon={<Trash2 size={13} />}>
+                          删除
+                        </Button>
+                      </Popconfirm>
+                    </Space>
+                  ),
+                },
+              ]}
+            />
+          </StateBlock>
+        </PanelBody>
+      </Panel>
 
-      <section className="agentenv-section">
-        <div className="agentenv-toolbar">
-          <h3 className="agentenv-section-title">跨集群网络路由</h3>
-          <Button className="ml-auto" icon={<RefreshCw size={14} />} loading={routes.isFetching} onClick={() => void routes.refetch()}>
-            刷新
-          </Button>
-          <Button type="primary" icon={<Link2 size={14} />} onClick={openRoute}>
-            新建路由
-          </Button>
-        </div>
-        {routes.error ? <Alert type="error" showIcon title="网络路由加载失败" description={errorMessage(routes.error)} /> : null}
-        <StateBlock
-          loading={routes.isLoading}
-          empty={!routes.isLoading && !routes.error && (routes.data?.items.length ?? 0) === 0}
-          emptyText="暂无跨集群路由"
-          minHeight={160}
-        >
-          <AgentEnvTable<NetworkRouteItem>
-            rowKey="id"
-            size="small"
-            dataSource={routes.data?.items ?? []}
-            pagination={false}
-            scroll={{ x: 1000 }}
-            columns={[
-              { title: '路由 ID', dataIndex: 'id', width: 85 },
-              { title: '网关 ID', dataIndex: 'gateway_id', width: 85 },
-              { title: '实例 ID', dataIndex: 'instance_id', width: 85 },
-              { title: '目标集群', dataIndex: 'service_cluster', width: 140 },
-              { title: '方向', dataIndex: 'direction', width: 120 },
-              { title: '端点', dataIndex: 'endpoint', minWidth: 200 },
-              {
-                title: '状态',
-                dataIndex: 'status',
-                width: 100,
-                render: (value: string) => <Tag color={value === 'active' ? 'success' : 'warning'}>{value}</Tag>,
-              },
-              {
-                title: '操作',
-                key: 'actions',
-                width: 160,
-                fixed: 'right',
-                render: (_value, row) => (
-                  <Space size={0}>
-                    <Button type="link" size="small" loading={activate.isPending} onClick={() => activate.mutate(row.id)}>
-                      激活
-                    </Button>
-                    <Popconfirm
-                      title={`删除路由 #${row.id}？`}
-                      okText="删除"
-                      cancelText="取消"
-                      onConfirm={() => removeRoute.mutate(row.id)}
-                    >
-                      <Button type="link" danger size="small">
-                        删除
+      <Panel>
+        <PanelToolbar
+          start={<h3 className="m-0 text-base font-semibold text-ink">跨集群网络路由</h3>}
+          end={
+            <>
+              <Button icon={<RefreshCw size={14} />} loading={routes.isFetching} onClick={() => void routes.refetch()}>
+                刷新
+              </Button>
+              <Button type="primary" icon={<Link2 size={14} />} onClick={openRoute}>
+                新建路由
+              </Button>
+            </>
+          }
+        />
+        <PanelBody>
+          {routes.error ? <Alert type="error" showIcon title="网络路由加载失败" description={errorMessage(routes.error)} /> : null}
+          <StateBlock
+            loading={routes.isLoading}
+            empty={!routes.isLoading && !routes.error && (routes.data?.items.length ?? 0) === 0}
+            emptyText="暂无跨集群路由"
+            minHeight={160}
+          >
+            <AgentEnvTable<NetworkRouteItem>
+              rowKey="id"
+              size="small"
+              dataSource={routes.data?.items ?? []}
+              pagination={false}
+              scroll={{ x: 1000 }}
+              columns={[
+                { title: '路由 ID', dataIndex: 'id', width: 85 },
+                { title: '网关 ID', dataIndex: 'gateway_id', width: 85 },
+                { title: '实例 ID', dataIndex: 'instance_id', width: 85 },
+                { title: '目标集群', dataIndex: 'service_cluster', width: 140 },
+                { title: '方向', dataIndex: 'direction', width: 120 },
+                { title: '端点', dataIndex: 'endpoint', minWidth: 200 },
+                {
+                  title: '状态',
+                  dataIndex: 'status',
+                  width: 100,
+                  render: (value: string) => <Tag color={value === 'active' ? 'success' : 'warning'}>{value}</Tag>,
+                },
+                {
+                  title: '操作',
+                  key: 'actions',
+                  width: 160,
+                  fixed: 'right',
+                  render: (_value, row) => (
+                    <Space size={0}>
+                      <Button type="link" size="small" loading={activate.isPending} onClick={() => activate.mutate(row.id)}>
+                        激活
                       </Button>
-                    </Popconfirm>
-                  </Space>
-                ),
-              },
-            ]}
-          />
-        </StateBlock>
-      </section>
+                      <Popconfirm
+                        title={`删除路由 #${row.id}？`}
+                        okText="删除"
+                        cancelText="取消"
+                        onConfirm={() => removeRoute.mutate(row.id)}
+                      >
+                        <Button type="link" danger size="small">
+                          删除
+                        </Button>
+                      </Popconfirm>
+                    </Space>
+                  ),
+                },
+              ]}
+            />
+          </StateBlock>
+        </PanelBody>
+      </Panel>
 
       <Modal
         open={gatewayOpen}
@@ -343,7 +356,7 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
             createGateway.mutate(values)
           }}
         >
-          <div className="agentenv-grid agentenv-grid-2">
+          <div className="grid gap-3 md:grid-cols-2">
             <Form.Item name="name" label="网关名称" rules={[{ required: true, message: '请输入网关名称' }]}>
               <Input placeholder="小写 DNS 名称" />
             </Form.Item>
@@ -427,7 +440,7 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
               }))}
             />
           </Form.Item>
-          <div className="agentenv-grid agentenv-grid-2">
+          <div className="grid gap-3 md:grid-cols-2">
             <Form.Item name="service_cluster" label="目标集群" rules={[{ required: true, message: '请输入目标集群' }]}>
               <Input />
             </Form.Item>

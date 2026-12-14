@@ -9,7 +9,8 @@ import { clusterApi } from '@/api/cluster'
 import { resourceApi, type ResourceDefinition } from '@/api/resource'
 import { scopeApi } from '@/api/scope'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { StatusBadge } from '@/shell/components/StatusBadge'
+import { StatusBadge } from '@/shell/components/feedback.tsx'
+import { Panel, PanelBody } from '@/shell/components/primitives.tsx'
 import type { ClusterInfo, KubeResource } from '@/types/api'
 import { userFacingError } from '../shared'
 import {
@@ -374,77 +375,79 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
       {rolesQuery.isError ? (
         <Alert className="mb-3" type="warning" showIcon message="角色选项加载失败，保留已有选项；成员列表不受影响。" />
       ) : null}
-      <section className="console-panel console-panel-body">
-        <Space className="mb-3" wrap>
-          <Select
-            aria-label="成员范围"
-            value={memberScope}
-            options={[
-              { label: '租户成员', value: 'tenant' },
-              { label: '项目成员', value: 'project' },
-            ]}
-            onChange={(value) => {
-              setMemberScope(value)
-              setRoleFilter('')
+      <Panel>
+        <PanelBody>
+          <Space className="mb-3" wrap>
+            <Select
+              aria-label="成员范围"
+              value={memberScope}
+              options={[
+                { label: '租户成员', value: 'tenant' },
+                { label: '项目成员', value: 'project' },
+              ]}
+              onChange={(value) => {
+                setMemberScope(value)
+                setRoleFilter('')
+              }}
+            />
+            {memberScope === 'tenant' ? (
+              <Select
+                showSearch
+                disabled={noSelectableScope}
+                aria-label="成员所属租户"
+                value={name(currentTenant) || undefined}
+                placeholder={noSelectableScope ? '无' : '选择租户'}
+                optionFilterProp="label"
+                options={tenants.map((tenant) => ({ label: displayName(tenant), value: name(tenant) }))}
+                onChange={setSelectedTenant}
+              />
+            ) : (
+              <Select
+                showSearch
+                disabled={noSelectableScope}
+                aria-label="成员所属项目"
+                value={name(currentProject) || undefined}
+                placeholder={noSelectableScope ? '无' : '选择项目'}
+                optionFilterProp="label"
+                options={sortedProjects.map((project) => ({ label: displayName(project), value: name(project) }))}
+                onChange={setSelectedProject}
+              />
+            )}
+            <Select
+              aria-label="按角色筛选"
+              value={roleFilter || undefined}
+              placeholder="全部角色"
+              allowClear
+              optionFilterProp="label"
+              options={memberRoleOptions.map((role) => ({ label: role, value: role }))}
+              onChange={(value) => setRoleFilter(value || '')}
+            />
+            <Input
+              prefix={<Search size={14} />}
+              placeholder="搜索成员账号或角色"
+              value={keyword}
+              onChange={(event) => setKeyword(event.target.value)}
+            />
+          </Space>
+          <Table
+            rowKey="id"
+            loading={usersQuery.isLoading || rolesQuery.isLoading}
+            columns={columns}
+            dataSource={visibleRows}
+            pagination={false}
+            scroll={{ x: 960 }}
+            locale={{
+              emptyText: noSelectableScope
+                ? memberScope === 'project'
+                  ? '暂无项目，请先在“租户与项目”中创建项目'
+                  : '暂无租户，请先在“租户与项目”中创建租户'
+                : keyword || roleFilter
+                  ? '没有符合筛选条件的成员，请调整角色或关键字'
+                  : `当前${scopeLabel}暂无成员，可点击“添加成员”授权第一个账号`,
             }}
           />
-          {memberScope === 'tenant' ? (
-            <Select
-              showSearch
-              disabled={noSelectableScope}
-              aria-label="成员所属租户"
-              value={name(currentTenant) || undefined}
-              placeholder={noSelectableScope ? '无' : '选择租户'}
-              optionFilterProp="label"
-              options={tenants.map((tenant) => ({ label: displayName(tenant), value: name(tenant) }))}
-              onChange={setSelectedTenant}
-            />
-          ) : (
-            <Select
-              showSearch
-              disabled={noSelectableScope}
-              aria-label="成员所属项目"
-              value={name(currentProject) || undefined}
-              placeholder={noSelectableScope ? '无' : '选择项目'}
-              optionFilterProp="label"
-              options={sortedProjects.map((project) => ({ label: displayName(project), value: name(project) }))}
-              onChange={setSelectedProject}
-            />
-          )}
-          <Select
-            aria-label="按角色筛选"
-            value={roleFilter || undefined}
-            placeholder="全部角色"
-            allowClear
-            optionFilterProp="label"
-            options={memberRoleOptions.map((role) => ({ label: role, value: role }))}
-            onChange={(value) => setRoleFilter(value || '')}
-          />
-          <Input
-            prefix={<Search size={14} />}
-            placeholder="搜索成员账号或角色"
-            value={keyword}
-            onChange={(event) => setKeyword(event.target.value)}
-          />
-        </Space>
-        <Table
-          rowKey="id"
-          loading={usersQuery.isLoading || rolesQuery.isLoading}
-          columns={columns}
-          dataSource={visibleRows}
-          pagination={false}
-          scroll={{ x: 960 }}
-          locale={{
-            emptyText: noSelectableScope
-              ? memberScope === 'project'
-                ? '暂无项目，请先在“租户与项目”中创建项目'
-                : '暂无租户，请先在“租户与项目”中创建租户'
-              : keyword || roleFilter
-                ? '没有符合筛选条件的成员，请调整角色或关键字'
-                : `当前${scopeLabel}暂无成员，可点击“添加成员”授权第一个账号`,
-          }}
-        />
-      </section>
+        </PanelBody>
+      </Panel>
 
       <Modal
         open={memberOpen}

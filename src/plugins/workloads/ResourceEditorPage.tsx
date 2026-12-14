@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Divider, Input, InputNumber, Segmented, Select, Space, Spin, Tag, Typography, message } from 'antd'
+import { Alert, Button, Divider, Input, InputNumber, Segmented, Select, Space, Tag, Typography, message } from 'antd'
 import { FileCode2, Minus, Plus, Save } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { resourceApi } from '@/api/resource'
@@ -15,6 +15,8 @@ import { containerToForm, newContainer, podFormFromSpec, type ContainerForm, typ
 import { buildWorkloadSpec, isWorkloadKey } from '@/domain/workload-spec'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { MonacoYamlEditor } from '@/shell/components/MonacoYamlEditor'
+import { ErrorState, LoadingState } from '@/shell/components/feedback.tsx'
+import { Field, FieldGrid, Panel, PanelBody, PanelToolbar, RowGrid, Section } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import type { PageProps } from '@/shell/ui-service'
 import type { KubeResource } from '@/types/api'
@@ -211,7 +213,7 @@ function KeyValueEditor({
   return (
     <>
       {rows.map((row, index) => (
-        <div className="console-key-value-row" key={index}>
+        <RowGrid className="mb-2" key={index}>
           <Input
             value={row.key}
             placeholder={keyPlaceholder}
@@ -233,21 +235,12 @@ function KeyValueEditor({
             aria-label="删除"
             onClick={() => onChange(rows.filter((_item, itemIndex) => itemIndex !== index))}
           />
-        </div>
+        </RowGrid>
       ))}
       <Button icon={<Plus size={14} />} onClick={() => onChange([...rows, { key: '', value: '' }])}>
         添加
       </Button>
     </>
-  )
-}
-
-function Field({ label, children, full = false }: { label: string; children: React.ReactNode; full?: boolean }) {
-  return (
-    <label className={`console-form-field${full ? ' console-form-field-full' : ''}`}>
-      <span>{label}</span>
-      {children}
-    </label>
   )
 }
 
@@ -271,7 +264,7 @@ function GuidedResourceEditor({
   const patch = (next: Partial<GuideState>) => setState((current) => ({ ...current, ...next }))
 
   return (
-    <div className="console-form-grid">
+    <FieldGrid>
       <Field label="资源名称">
         <Input
           value={state.base.name}
@@ -304,8 +297,8 @@ function GuidedResourceEditor({
 
       {['deployments', 'statefulsets', 'daemonsets', 'cronjobs', 'jobs'].includes(config.key) ? (
         <>
-          <Divider className="!my-2 console-form-field-full" />
-          <div className="console-form-field-full">
+          <Divider className="col-span-full" size="small" />
+          <div className="col-span-full">
             <Space className="mb-3">
               <Typography.Text strong>容器</Typography.Text>
               <Button
@@ -324,7 +317,7 @@ function GuidedResourceEditor({
               </Button>
             </Space>
             {state.containers.map((container, index) => (
-              <div className="console-inline-row" key={index}>
+              <RowGrid className="mb-2" key={index}>
                 <Input
                   value={container.name}
                   placeholder="容器名称"
@@ -386,7 +379,7 @@ function GuidedResourceEditor({
                   disabled={state.containers.length === 1}
                   onClick={() => patch({ containers: state.containers.filter((_item, itemIndex) => itemIndex !== index) })}
                 />
-              </div>
+              </RowGrid>
             ))}
             <Typography.Text type="secondary">高级探针、环境变量、存储与调度配置请切换 YAML 编辑。</Typography.Text>
           </div>
@@ -395,7 +388,7 @@ function GuidedResourceEditor({
 
       {config.key === 'services' && state.service ? (
         <>
-          <Divider className="!my-2 console-form-field-full" />
+          <Divider className="col-span-full" size="small" />
           <Field label="服务类型">
             <Select
               value={state.service.serviceType}
@@ -420,7 +413,7 @@ function GuidedResourceEditor({
           </Field>
           <Field label="服务端口" full>
             {state.service.servicePorts.map((portValue, index) => (
-              <div className="console-inline-row" key={index}>
+              <RowGrid className="mb-2" key={index}>
                 <Input
                   value={portValue.name}
                   placeholder="http"
@@ -492,7 +485,7 @@ function GuidedResourceEditor({
                     })
                   }
                 />
-              </div>
+              </RowGrid>
             ))}
             <Button
               icon={<Plus size={14} />}
@@ -513,7 +506,7 @@ function GuidedResourceEditor({
 
       {config.key === 'secrets' && state.secret ? (
         <>
-          <Divider className="!my-2 console-form-field-full" />
+          <Divider className="col-span-full" size="small" />
           <Field label="Secret 类型">
             <Select
               value={state.secret.secretType}
@@ -590,14 +583,14 @@ function GuidedResourceEditor({
 
       {config.key === 'ingresses' ? (
         <>
-          <Divider className="!my-2 console-form-field-full" />
+          <Divider className="col-span-full" size="small" />
           <Field label="Ingress Class">
             <Input
               value={state.ingress.className}
               onChange={(event) => patch({ ingress: { ...state.ingress, className: event.target.value } })}
             />
           </Field>
-          <div className="console-form-field-full">
+          <div className="col-span-full">
             <Space className="mb-3">
               <Typography.Text strong>规则</Typography.Text>
               <Button
@@ -618,8 +611,8 @@ function GuidedResourceEditor({
               </Button>
             </Space>
             {state.ingress.rules.map((rule, ruleIndex) => (
-              <div className="console-panel-body !p-3 mb-2" key={ruleIndex}>
-                <div className="console-inline-row">
+              <div className="mb-2 p-3" key={ruleIndex}>
+                <RowGrid className="mb-2">
                   <Input
                     value={rule.host}
                     placeholder="域名"
@@ -645,9 +638,9 @@ function GuidedResourceEditor({
                   >
                     删除域名
                   </Button>
-                </div>
+                </RowGrid>
                 {rule.paths.map((pathValue, pathIndex) => (
-                  <div className="console-inline-row" key={pathIndex}>
+                  <RowGrid className="mb-2" key={pathIndex}>
                     <Input
                       value={pathValue.path}
                       onChange={(event) =>
@@ -749,7 +742,7 @@ function GuidedResourceEditor({
                         })
                       }
                     />
-                  </div>
+                  </RowGrid>
                 ))}
                 <Button
                   size="small"
@@ -774,7 +767,7 @@ function GuidedResourceEditor({
           </div>
           <Field label="TLS 证书" full>
             {state.ingress.tls.map((tls, index) => (
-              <div className="console-inline-row" key={index}>
+              <RowGrid className="mb-2" key={index}>
                 <Input
                   value={tls.hosts}
                   placeholder="域名列表，逗号分隔"
@@ -811,7 +804,7 @@ function GuidedResourceEditor({
                     patch({ ingress: { ...state.ingress, tls: state.ingress.tls.filter((_item, itemIndex) => itemIndex !== index) } })
                   }
                 />
-              </div>
+              </RowGrid>
             ))}
             <Button
               icon={<Plus size={14} />}
@@ -825,7 +818,7 @@ function GuidedResourceEditor({
 
       {config.key === 'persistentvolumeclaims' ? (
         <>
-          <Divider className="!my-2 console-form-field-full" />
+          <Divider className="col-span-full" size="small" />
           <Field label="存储容量">
             <Input value={state.pvc.storage} onChange={(event) => patch({ pvc: { ...state.pvc, storage: event.target.value } })} />
           </Field>
@@ -844,7 +837,7 @@ function GuidedResourceEditor({
           </Field>
         </>
       ) : null}
-    </div>
+    </FieldGrid>
   )
 }
 
@@ -971,55 +964,58 @@ function ResourceEditorBody({
       {error ? <Alert className="mb-4" type="error" showIcon message={error} /> : null}
 
       {updateImage ? (
-        <section className="console-panel">
-          <div className="console-panel-body">
-            <Typography.Title level={4} className="console-section-title">
-              容器镜像
-            </Typography.Title>
-            {images.map((image, index) => (
-              <div className="console-inline-row" key={image.name || index}>
-                <Input value={image.name} disabled />
-                <Input
-                  value={image.image}
-                  placeholder="registry/project/image:tag"
-                  onChange={(event) =>
-                    setImages((current) =>
-                      current.map((item, itemIndex) => (itemIndex === index ? { ...item, image: event.target.value } : item)),
-                    )
-                  }
-                />
-              </div>
-            ))}
-            {!images.length ? <Typography.Text type="secondary">当前工作负载未发现可更新的容器。</Typography.Text> : null}
-          </div>
-        </section>
+        <Panel>
+          <PanelBody>
+            <Section title="容器镜像">
+              {images.map((image, index) => (
+                <RowGrid className="mb-2" key={image.name || index}>
+                  <Input value={image.name} disabled />
+                  <Input
+                    value={image.image}
+                    placeholder="registry/project/image:tag"
+                    onChange={(event) =>
+                      setImages((current) =>
+                        current.map((item, itemIndex) => (itemIndex === index ? { ...item, image: event.target.value } : item)),
+                      )
+                    }
+                  />
+                </RowGrid>
+              ))}
+              {!images.length ? <Typography.Text type="secondary">当前工作负载未发现可更新的容器。</Typography.Text> : null}
+            </Section>
+          </PanelBody>
+        </Panel>
       ) : (
         <>
-          <div className="console-panel mb-4">
-            <div className="console-toolbar">
-              <div>
-                <Typography.Text strong>配置方式</Typography.Text>
-                <Typography.Paragraph type="secondary" className="!mb-0">
-                  常用字段使用表单，高级字段切换 YAML 编辑。
-                </Typography.Paragraph>
-              </div>
-              <Segmented
-                value={mode}
-                options={[
-                  { label: '表单配置', value: 'guided', disabled: !GUIDED_KEYS.has(config.key) },
-                  { label: 'YAML 编辑', value: 'yaml' },
-                ]}
-                onChange={(value) => {
-                  const next = value as 'guided' | 'yaml'
-                  if (next === 'yaml' && mode === 'guided' && guidedResource) setYamlContent(toYAML(guidedResource))
-                  setMode(next)
-                }}
-              />
-            </div>
-          </div>
+          <Panel className="mb-4">
+            <PanelToolbar
+              start={
+                <div className="grid gap-1">
+                  <Typography.Text strong>配置方式</Typography.Text>
+                  <Typography.Paragraph type="secondary" styles={{ root: { marginBottom: 0 } }}>
+                    常用字段使用表单，高级字段切换 YAML 编辑。
+                  </Typography.Paragraph>
+                </div>
+              }
+              end={
+                  <Segmented
+                    value={mode}
+                    options={[
+                      { label: '表单配置', value: 'guided', disabled: !GUIDED_KEYS.has(config.key) },
+                      { label: 'YAML 编辑', value: 'yaml' },
+                    ]}
+                    onChange={(value) => {
+                      const next = value as 'guided' | 'yaml'
+                      if (next === 'yaml' && mode === 'guided' && guidedResource) setYamlContent(toYAML(guidedResource))
+                      setMode(next)
+                    }}
+                  />
+              }
+            />
+          </Panel>
           {mode === 'guided' ? (
-            <section className="console-panel">
-              <div className="console-panel-body">
+            <Panel>
+              <PanelBody>
                 <GuidedResourceEditor
                   key={`${config.key}-${existing?.metadata.uid || 'new'}`}
                   config={config}
@@ -1027,11 +1023,11 @@ function ResourceEditorBody({
                   namespace={scope.namespace}
                   onChange={setGuidedResource}
                 />
-              </div>
-            </section>
+              </PanelBody>
+            </Panel>
           ) : (
-            <section className="console-panel">
-              <div className="console-panel-body">
+            <Panel>
+              <PanelBody>
                 <Space className="mb-3">
                   <Tag icon={<FileCode2 size={12} />}>YAML</Tag>
                   <Typography.Text type="secondary">支持 Kubernetes 完整对象结构。</Typography.Text>
@@ -1043,8 +1039,8 @@ function ResourceEditorBody({
                   height="min(64vh, 680px)"
                   ariaLabel={`${title} YAML`}
                 />
-              </div>
-            </section>
+              </PanelBody>
+            </Panel>
           )}
         </>
       )}
@@ -1075,13 +1071,13 @@ export function ResourceEditorPage({
   })
   if (editing && detailQuery.isLoading) {
     return (
-      <div className="grid min-h-40 place-items-center">
-        <Spin />
+      <div className="min-h-40">
+        <LoadingState text="正在加载资源…" />
       </div>
     )
   }
   if (detailQuery.isError) {
-    return <Alert type="error" showIcon message="资源加载失败" description={userFacingError(detailQuery.error)} />
+    return <ErrorState title="资源加载失败" description={userFacingError(detailQuery.error)} />
   }
   return (
     <ResourceEditorBody
@@ -1105,6 +1101,6 @@ export function WorkloadEditorContribution({
   updateImage?: boolean
 }) {
   const config = getResourceConfig(params.workload || '')
-  if (!config) return <Alert type="error" showIcon message="未知资源类型" />
+  if (!config) return <ErrorState title="未知资源类型" />
   return <ResourceEditorPage ctx={ctx} config={config} name={params.instance} updateImage={updateImage} />
 }

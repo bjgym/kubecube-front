@@ -8,6 +8,7 @@ import type { E2ERun, EnvironmentInstance } from '../domain/types'
 import { JsonPreview } from '../components/JsonPreview'
 import { StateBlock } from '../components/StateBlock'
 import { AgentEnvTable } from '../components/AgentEnvTable'
+import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 
 interface RunForm {
   cli_name: string
@@ -106,8 +107,8 @@ export function RunsView({
   if (!context.scope.cluster) return <Alert type="info" showIcon title="选择集群后查看 E2E 执行记录。" />
 
   return (
-    <section className="agentenv-view" data-testid="agentenv-runs-view">
-      <div className="agentenv-toolbar">
+    <section className="grid min-w-0 gap-3" data-testid="agentenv-runs-view">
+      <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">目标环境</span>
         <Select
           className="w-80"
@@ -155,7 +156,7 @@ export function RunsView({
               dataIndex: 'id',
               width: 150,
               fixed: 'left',
-              render: (value: string) => <span className="agentenv-mono">{value}</span>,
+              render: (value: string) => <span className="font-mono">{value}</span>,
             },
             { title: 'CLI', dataIndex: 'cli_name', width: 90 },
             { title: '任务指令 / 提示词', dataIndex: 'prompt_or_command', minWidth: 260, ellipsis: true },
@@ -208,7 +209,7 @@ export function RunsView({
       >
         {dialogError ? <Alert className="mb-3" type="error" showIcon title={dialogError} /> : null}
         <Form form={form} layout="vertical" onFinish={(values) => start.mutate(values)}>
-          <div className="agentenv-grid agentenv-grid-2">
+          <div className="grid gap-3 md:grid-cols-2">
             <Form.Item name="cli_name" label="Agent CLI">
               <Select options={[{ value: 'claude' }, { value: 'codex' }, { value: 'gemini' }, { value: 'opencode' }]} />
             </Form.Item>
@@ -242,49 +243,51 @@ export function RunsView({
 
 function RunDetail({ context, run, onRefresh }: { context: AgentEnvContext; run: E2ERun; onRefresh: () => void }) {
   return (
-    <div className="agentenv-view">
-      <div className="agentenv-toolbar">
+    <div className="grid min-w-0 gap-3">
+      <div className="flex flex-wrap items-center gap-2">
         <Tag color={runStatusColor(run.status)}>{run.status}</Tag>
-        <span className="agentenv-mono">Exit Code: {run.exit_code ?? '-'}</span>
+        <span className="font-mono">Exit Code: {run.exit_code ?? '-'}</span>
         <Button className="ml-auto" size="small" icon={<RefreshCw size={13} />} onClick={onRefresh}>
           刷新
         </Button>
       </div>
-      <section className="agentenv-section">
-        <h3 className="agentenv-section-title">执行日志</h3>
-        <JsonPreview value={run.log_summary || '暂无日志输出'} />
-      </section>
-      <section className="agentenv-section">
-        <h3 className="agentenv-section-title">测试产物</h3>
-        {run.artifacts.length === 0 ? (
-          <Alert type="info" showIcon title="暂无产物" />
-        ) : (
-          <div className="grid gap-3">
-            {run.artifacts.map((artifact) => {
-              const url = context.api.artifactUrl(run.env_id, run.id, artifact.name)
-              return (
-                <div key={artifact.name} className="grid gap-2">
-                  <div className="agentenv-toolbar">
-                    <span className="agentenv-mono">
-                      {artifact.name} ({artifact.size} B)
-                    </span>
-                    <Button className="ml-auto" type="link" size="small" icon={<Download size={13} />} href={url} target="_blank">
-                      下载产物
-                    </Button>
-                  </div>
-                  {/\.(png|jpg|jpeg|webp)$/i.test(artifact.name) ? (
-                    <img
-                      src={url}
-                      alt={artifact.name}
-                      className="max-h-96 max-w-full rounded border border-[var(--color-line-soft)] object-contain"
-                    />
-                  ) : null}
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </section>
+      <Panel>
+        <PanelBody>
+          <Section title="执行日志">
+            <JsonPreview value={run.log_summary || '暂无日志输出'} />
+          </Section>
+        </PanelBody>
+      </Panel>
+      <Panel>
+        <PanelBody>
+          <Section title="测试产物">
+            {run.artifacts.length === 0 ? (
+              <Alert type="info" showIcon title="暂无产物" />
+            ) : (
+              <div className="grid gap-3">
+                {run.artifacts.map((artifact) => {
+                  const url = context.api.artifactUrl(run.env_id, run.id, artifact.name)
+                  return (
+                    <div key={artifact.name} className="grid gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono">
+                          {artifact.name} ({artifact.size} B)
+                        </span>
+                        <Button className="ml-auto" type="link" size="small" icon={<Download size={13} />} href={url} target="_blank">
+                          下载产物
+                        </Button>
+                      </div>
+                      {/\.(png|jpg|jpeg|webp)$/i.test(artifact.name) ? (
+                        <img src={url} alt={artifact.name} className="max-h-96 max-w-full rounded-md border border-line-soft object-contain" />
+                      ) : null}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </Section>
+        </PanelBody>
+      </Panel>
     </div>
   )
 }

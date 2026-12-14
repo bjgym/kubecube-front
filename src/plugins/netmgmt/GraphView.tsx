@@ -2,6 +2,8 @@ import { Alert, Button, Descriptions, Segmented, Select, Space, Table, Tag, Typo
 import { RefreshCw } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
+import { StatusBadge } from '@/shell/components/feedback.tsx'
+import { Panel, Section } from '@/shell/components/primitives.tsx'
 import type { ApiClient, AnalysisQuery } from './domain/api'
 import { formatPorts, formatWorkload } from './domain/format'
 import { buildGraphOption, graphStats, nodeId } from './domain/graph-option'
@@ -75,7 +77,7 @@ export function GraphView({
             }}
           />
         ) : (
-          <Tag color="blue">命名空间级分析 · 只读</Tag>
+          <StatusBadge tone="info">命名空间级分析 · 只读</StatusBadge>
         )}
         {!readOnly ? (
           <Select
@@ -94,7 +96,7 @@ export function GraphView({
             }}
           />
         ) : (
-          <Tag>{fixedNamespace}</Tag>
+          <StatusBadge>{fixedNamespace}</StatusBadge>
         )}
         <Typography.Text type="secondary">集群级分析是唯一可用于写入预览的作用域，可能较慢。</Typography.Text>
         <Button
@@ -127,11 +129,11 @@ export function GraphView({
               <Tag>工作负载 {stats.nodeCount}</Tag>
               <Tag>允许边 {stats.edgeCount}</Tag>
               <Tag>命名空间 {stats.namespaceCount}</Tag>
-              {stats.deniedCount > 0 ? <Tag color="orange">已选择但拒绝 {stats.deniedCount}</Tag> : null}
-              <Tag color="orange">派生结果，未观测真实流量</Tag>
+              {stats.deniedCount > 0 ? <StatusBadge tone="warning">已选择但拒绝 {stats.deniedCount}</StatusBadge> : null}
+              <StatusBadge tone="warning">派生结果，未观测真实流量</StatusBadge>
             </Space>
             {option ? (
-              <div className="rounded border border-[var(--color-line-soft)]">
+              <Panel>
                 <EChart
                   option={option}
                   ariaLabel="派生连通图"
@@ -162,7 +164,7 @@ export function GraphView({
                     setSelectedEdge(null)
                   }}
                 />
-              </div>
+              </Panel>
             ) : null}
             {selectedNode ? (
               <Descriptions
@@ -177,7 +179,7 @@ export function GraphView({
                   {
                     key: 'hostNetwork',
                     label: 'hostNetwork',
-                    children: selectedNode.hostNetwork ? <Tag color="red">是</Tag> : '否',
+                    children: selectedNode.hostNetwork ? <StatusBadge tone="danger">是</StatusBadge> : '否',
                   },
                 ]}
               />
@@ -197,8 +199,7 @@ export function GraphView({
               />
             ) : null}
             {denied.length ? (
-              <section>
-                <Typography.Title level={5}>已选择但被拒绝的连通对</Typography.Title>
+              <Section title="已选择但被拒绝的连通对">
                 <Table<WorkloadPair>
                   rowKey={(row) => `${formatWorkload(row.src)}-${formatWorkload(row.dst)}`}
                   size="small"
@@ -209,7 +210,7 @@ export function GraphView({
                     { title: '目标', key: 'dst', render: (_value, row) => formatWorkload(row.dst) },
                   ]}
                 />
-              </section>
+              </Section>
             ) : null}
           </div>
         ) : null}

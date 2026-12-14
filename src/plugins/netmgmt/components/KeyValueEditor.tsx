@@ -1,7 +1,13 @@
 import { Button, Input, Space } from 'antd'
 import { Plus, X } from 'lucide-react'
+import { RowGrid } from '@/shell/components/primitives.tsx'
 import type { LabelEntry } from '../domain/policy-form'
 
+/**
+ * A local key/value editor. The row layout comes from the shell `RowGrid` primitive, so
+ * a key/value row here, in the workloads resource editor and in any future editor share
+ * one column definition instead of each writing its own `flex items-center gap-2`.
+ */
 export function KeyValueEditor({
   entries,
   onChange,
@@ -24,7 +30,7 @@ export function KeyValueEditor({
   return (
     <div className="grid gap-2">
       {entries.map((entry, index) => (
-        <div key={`${index}-${entry.key}`} className="flex items-center gap-2">
+        <RowGrid key={`${index}-${entry.key}`}>
           <Input
             size="small"
             value={entry.key}
@@ -48,7 +54,7 @@ export function KeyValueEditor({
             aria-label={`移除${addLabel}`}
             onClick={() => onChange(entries.filter((_item, current) => current !== index))}
           />
-        </div>
+        </RowGrid>
       ))}
       <Space>
         <Button size="small" icon={<Plus size={14} />} disabled={disabled} onClick={() => onChange([...entries, { key: '', value: '' }])}>

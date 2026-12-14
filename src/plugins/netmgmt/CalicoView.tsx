@@ -2,6 +2,8 @@ import { Alert, Button, Descriptions, Table, Tag, Typography } from 'antd'
 import { RefreshCw } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
+import { StatusBadge } from '@/shell/components/feedback.tsx'
+import { Section } from '@/shell/components/primitives.tsx'
 import type { ApiClient } from './domain/api'
 import { apiStateLabel } from './domain/coverage'
 import { classifyFailure } from './domain/reasons'
@@ -47,7 +49,9 @@ export function CalicoView({ api, cluster, onCoverage }: { api: ApiClient; clust
     <section className="grid gap-4" data-testid="calico-view">
       <div className="flex flex-wrap items-center gap-2">
         <Typography.Text strong>非标准 CNI / 策略检测</Typography.Text>
-        <Tag color={detected.length ? 'red' : 'green'}>{detected.length ? `检测到 ${detected.length} 类` : '未检测到'}</Tag>
+        <StatusBadge tone={detected.length ? 'danger' : 'success'}>
+          {detected.length ? `检测到 ${detected.length} 类` : '未检测到'}
+        </StatusBadge>
         <Button
           className="ml-auto"
           size="small"
@@ -80,7 +84,9 @@ export function CalicoView({ api, cluster, onCoverage }: { api: ApiClient; clust
             key: 'admission',
             label: '写入准入',
             children: coverage ? (
-              <Tag color={coverage.writeEligible ? 'green' : 'orange'}>{coverage.writeEligible ? '可进入预览复核' : '准入阻断 / 只读'}</Tag>
+              <StatusBadge tone={coverage.writeEligible ? 'success' : 'warning'}>
+                {coverage.writeEligible ? '可进入预览复核' : '准入阻断 / 只读'}
+              </StatusBadge>
             ) : (
               '等待覆盖检查'
             ),
@@ -99,8 +105,7 @@ export function CalicoView({ api, cluster, onCoverage }: { api: ApiClient; clust
       />
 
       {capabilities.data ? (
-        <section>
-          <Typography.Title level={5}>API 检测状态</Typography.Title>
+        <Section title="API 检测状态">
           <Table
             rowKey="resource"
             size="small"
@@ -117,7 +122,7 @@ export function CalicoView({ api, cluster, onCoverage }: { api: ApiClient; clust
               { title: '说明', dataIndex: 'detail' },
             ]}
           />
-        </section>
+        </Section>
       ) : capabilities.error ? (
         <Alert type="warning" showIcon message={classifyFailure(capabilities.error).message} />
       ) : null}
@@ -155,13 +160,11 @@ function PolicyList({
 }) {
   const stateLabel = list?.resourceState === 'present' ? '资源存在' : list?.resourceState === 'absent' ? 'CRD 未安装' : '状态未知'
   return (
-    <section className="grid gap-2">
-      <div className="flex items-center justify-between gap-3">
-        <Typography.Title level={5} className="!mb-0">
-          {title}
-        </Typography.Title>
-        <Tag color={list?.resourceState === 'unknown' ? 'orange' : 'blue'}>{stateLabel}</Tag>
-      </div>
+    <Section
+      title={title}
+      extra={<StatusBadge tone={list?.resourceState === 'unknown' ? 'warning' : 'info'}>{stateLabel}</StatusBadge>}
+      className="grid gap-2"
+    >
       <StateBlock
         loading={loading}
         error={error ? classifyFailure(error) : null}
@@ -190,6 +193,6 @@ function PolicyList({
           />
         )}
       </StateBlock>
-    </section>
+    </Section>
   )
 }

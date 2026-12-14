@@ -8,7 +8,9 @@ import { clusterApi } from '@/api/cluster'
 import { monitorApi } from '@/api/observability'
 import { resourceApi } from '@/api/resource'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { StatusBadge } from '@/shell/components/StatusBadge'
+import { ErrorState, LoadingState } from '@/shell/components/feedback.tsx'
+import { Panel, PanelBody } from '@/shell/components/primitives.tsx'
+import { StatusBadge } from '@/shell/components/feedback.tsx'
 import { Contribution, useSlot } from '@/shell/slot'
 import type { KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
@@ -230,7 +232,7 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
           ]}
         />
       ) : summaryQuery.isLoading ? (
-        <Typography.Text type="secondary">正在加载集群信息…</Typography.Text>
+        <LoadingState text="正在加载集群信息" />
       ) : (
         <Alert type="warning" showIcon message="集群摘要不可用" />
       )
@@ -273,8 +275,12 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
           </>
         }
       />
-      {summaryQuery.isError ? <Alert className="mb-3" type="error" showIcon message={userFacingError(summaryQuery.error)} /> : null}
-      <section className="console-panel">
+      {summaryQuery.isError ? (
+        <div className="mb-3">
+          <ErrorState description={userFacingError(summaryQuery.error)} onRetry={() => void summaryQuery.refetch()} />
+        </div>
+      ) : null}
+      <Panel>
         <Tabs
           activeKey={dynamic || BUILTIN_TABS.some((tab) => tab.key === activeTab) ? activeTab : 'info'}
           items={tabs}
@@ -282,7 +288,7 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
             void ctx.router.navigate(`/platform/cluster/${encodeURIComponent(clusterName)}/${encodeURIComponent(key)}${ctx.router.search}`)
           }
         />
-      </section>
+      </Panel>
       <YamlEditorModal ctx={ctx} open={yamlOpen} title={yamlTitle} value={yamlContent} readOnly onCancel={() => setYamlOpen(false)} />
     </div>
   )
@@ -318,13 +324,15 @@ function ClusterMonitor({ cluster, label }: { cluster: string; label: string }) 
             ? `${(Number(metric?.value || 0) * 100).toFixed(1)}%`
             : `${Number(metric?.value || 0).toLocaleString()} ${definition.unit}`
         return (
-          <article key={definition.label} className="rounded-lg border border-[var(--color-line-soft)] p-4">
-            <Typography.Text type="secondary">{definition.label}</Typography.Text>
-            <strong className="mt-2 block text-[26px]">{query.isLoading ? '…' : display}</strong>
-            <Typography.Text type="secondary" className="break-all">
-              {definition.query}
-            </Typography.Text>
-          </article>
+          <Panel key={definition.label}>
+            <PanelBody>
+              <Typography.Text type="secondary">{definition.label}</Typography.Text>
+              <strong className="mt-2 block text-xl">{query.isLoading ? '…' : display}</strong>
+              <Typography.Text type="secondary" className="break-all">
+                {definition.query}
+              </Typography.Text>
+            </PanelBody>
+          </Panel>
         )
       })}
     </div>
@@ -485,7 +493,11 @@ function ClusterResourceTable({
             ]
   return (
     <>
-      {query.isError ? <Alert className="mb-3" type="error" showIcon message={userFacingError(query.error)} /> : null}
+      {query.isError ? (
+        <div className="mb-3">
+          <ErrorState description={userFacingError(query.error)} onRetry={() => void query.refetch()} />
+        </div>
+      ) : null}
       <Space className="mb-3">
         <Server size={14} />
         <Typography.Text type="secondary">

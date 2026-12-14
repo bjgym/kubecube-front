@@ -34,6 +34,7 @@ import type {
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { StateBlock } from '../components/StateBlock'
 import { JsonPreview } from '../components/JsonPreview'
+import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 
 interface CreateAppEnvironmentForm {
   app_id: number
@@ -227,8 +228,8 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
   }
 
   return (
-    <section className="agentenv-view" data-testid="baseline-environments-view">
-      <div className="agentenv-toolbar">
+    <section className="grid min-w-0 gap-3" data-testid="baseline-environments-view">
+      <div className="flex flex-wrap items-center gap-2">
         <div>
           <Typography.Title level={4} className="!mb-1">
             应用环境
@@ -273,7 +274,7 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
               render: (_value, row) => (
                 <button type="button" className="agentenv-link-button" onClick={() => setDetailEnvId(row.id)}>
                   <strong>{row.name}</strong>
-                  <span className="agentenv-mono">{row.id}</span>
+                  <span className="font-mono">{row.id}</span>
                 </button>
               ),
             },
@@ -299,7 +300,7 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
                 return (
                   <Space size={[4, 4]} wrap>
                     {services.map((service) => (
-                      <Tag key={service.service_name || service.name} className="agentenv-mono">
+                      <Tag key={service.service_name || service.name} className="font-mono">
                         {service.service_name || service.name}@{service.branch || 'main'}
                       </Tag>
                     ))}
@@ -317,7 +318,7 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
                 const url = entry ? endpointPrimaryUrl(entry, window.location.hostname) : ''
                 if (!url) return '-'
                 return (
-                  <Typography.Link href={url} target="_blank" title={url} className="agentenv-mono">
+                  <Typography.Link href={url} target="_blank" title={url} className="font-mono">
                     {url.replace(/^https?:\/\//, '')}
                   </Typography.Link>
                 )
@@ -339,7 +340,7 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
               render: (value?: string) => {
                 const [date, time] = environmentTimeParts(value)
                 return (
-                  <span className="agentenv-time-cell agentenv-mono">
+                  <span className="grid gap-0.5 font-mono leading-snug">
                     <span>{date}</span>
                     {time ? <span>{time}</span> : null}
                   </span>
@@ -411,12 +412,12 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
               }))}
             />
           </Form.Item>
-          <div className="agentenv-grid agentenv-grid-2">
+          <div className="grid gap-3 md:grid-cols-2">
             <Form.Item name="name" label="环境名称" rules={[{ required: true, message: '请输入环境名称' }]}>
               <Input placeholder="mall-app-feat-coupon" />
             </Form.Item>
             <Form.Item name="namespace" label="目标命名空间" rules={[{ required: true, message: '请输入命名空间' }]}>
-              <Input className="agentenv-mono" />
+              <Input className="font-mono" />
             </Form.Item>
             <Form.Item name="isolation_mode" label="空间隔离">
               <Select
@@ -434,57 +435,63 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
             </Form.Item>
           </div>
 
-          <section className="agentenv-section">
-            <h3 className="agentenv-section-title">统一入口</h3>
-            <div className="agentenv-grid agentenv-grid-2">
-              <Form.Item name="gateway_type" label="开通方式">
-                <Segmented
-                  block
-                  options={[
-                    { value: 'nodeport', label: 'NodePort' },
-                    { value: 'ingress', label: 'Ingress 域名' },
-                  ]}
-                />
-              </Form.Item>
-              <Form.Item noStyle shouldUpdate={(previous, current) => previous.gateway_type !== current.gateway_type}>
-                {({ getFieldValue }) =>
-                  getFieldValue('gateway_type') === 'ingress' ? (
-                    <Form.Item
-                      name="ingress_host_prefix"
-                      label="访问域名"
-                      rules={[
-                        { required: true, message: '请输入访问域名' },
-                        {
-                          validator: async (_rule, value?: string) => {
-                            const error = ingressHostPrefixError(value)
-                            if (error) throw new Error(error)
-                          },
-                        },
+          <Panel>
+            <PanelBody>
+              <Section title="统一入口">
+                <div className="grid gap-3 md:grid-cols-2">
+                  <Form.Item name="gateway_type" label="开通方式">
+                    <Segmented
+                      block
+                      options={[
+                        { value: 'nodeport', label: 'NodePort' },
+                        { value: 'ingress', label: 'Ingress 域名' },
                       ]}
-                    >
-                      <Input
-                        className="agentenv-mono"
-                        suffix={<span className="agentenv-mono">.{MESH_INGRESS_SUFFIX}</span>}
-                        placeholder={`demo.${normalizeDnsLabel(context.scope.cluster, 'cluster')}`}
-                        onChange={() => {
-                          ingressPrefixEdited.current = true
-                        }}
-                      />
-                    </Form.Item>
-                  ) : (
-                    <Form.Item name="node_port" label="NodePort 起始端口" rules={[{ required: true, message: '请输入 NodePort 起始端口' }]}>
-                      <InputNumber min={30000} max={32767} className="w-full" />
-                    </Form.Item>
-                  )
-                }
-              </Form.Item>
-            </div>
-          </section>
+                    />
+                  </Form.Item>
+                  <Form.Item noStyle shouldUpdate={(previous, current) => previous.gateway_type !== current.gateway_type}>
+                    {({ getFieldValue }) =>
+                      getFieldValue('gateway_type') === 'ingress' ? (
+                        <Form.Item
+                          name="ingress_host_prefix"
+                          label="访问域名"
+                          rules={[
+                            { required: true, message: '请输入访问域名' },
+                            {
+                              validator: async (_rule, value?: string) => {
+                                const error = ingressHostPrefixError(value)
+                                if (error) throw new Error(error)
+                              },
+                            },
+                          ]}
+                        >
+                          <Input
+                            className="font-mono"
+                            suffix={<span className="font-mono">.{MESH_INGRESS_SUFFIX}</span>}
+                            placeholder={`demo.${normalizeDnsLabel(context.scope.cluster, 'cluster')}`}
+                            onChange={() => {
+                              ingressPrefixEdited.current = true
+                            }}
+                          />
+                        </Form.Item>
+                      ) : (
+                        <Form.Item
+                          name="node_port"
+                          label="NodePort 起始端口"
+                          rules={[{ required: true, message: '请输入 NodePort 起始端口' }]}
+                        >
+                          <InputNumber min={30000} max={32767} className="w-full" />
+                        </Form.Item>
+                      )
+                    }
+                  </Form.Item>
+                </div>
+              </Section>
+            </PanelBody>
+          </Panel>
 
           {selectedApp ? (
-            <section className="agentenv-section">
-              <h3 className="agentenv-section-title">服务分支覆盖</h3>
-              <div className="agentenv-branch-matrix">
+            <Section title="服务分支覆盖">
+              <div className="grid gap-x-3 [grid-template-columns:repeat(2,minmax(0,1fr))] max-[900px]:[grid-template-columns:minmax(0,1fr)]">
                 {selectedApp.projects.map((service) => {
                   const defaultBranch = service.default_branch || '-'
                   return (
@@ -493,7 +500,7 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
                       name={['branch_overrides', service.service_name]}
                       label={
                         <span className="agentenv-branch-label">
-                          <span className="agentenv-mono">{service.service_name}</span>
+                          <span className="font-mono">{service.service_name}</span>
                           <Tag>{defaultBranch}</Tag>
                         </span>
                       }
@@ -503,7 +510,7 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
                   )
                 })}
               </div>
-            </section>
+            </Section>
           ) : null}
         </Form>
       </Modal>
@@ -588,8 +595,8 @@ function AppEnvironmentDetail({
   const env = detail.data
 
   return (
-    <div className="agentenv-view" data-testid="baseline-environment-detail">
-      <div className="agentenv-toolbar">
+    <div className="grid min-w-0 gap-3" data-testid="baseline-environment-detail">
+      <div className="flex flex-wrap items-center gap-2">
         <div>
           <Typography.Title level={4} className="!mb-1">
             {env.name}
@@ -597,8 +604,8 @@ function AppEnvironmentDetail({
           <Space size={[6, 6]} wrap>
             <Tag color={pipelineRunStatusColor(env.status)}>{env.status}</Tag>
             <Tag>{appName(applications, env.app_id)}</Tag>
-            <Tag className="agentenv-mono">{env.cluster}</Tag>
-            <Tag className="agentenv-mono">{env.namespace}</Tag>
+            <Tag className="font-mono">{env.cluster}</Tag>
+            <Tag className="font-mono">{env.namespace}</Tag>
           </Space>
         </div>
         <Button
@@ -625,166 +632,177 @@ function AppEnvironmentDetail({
         </Popconfirm>
       </div>
 
-      <section className="agentenv-section">
-        <div className="agentenv-toolbar">
-          <h3 className="agentenv-section-title">统一入口</h3>
-        </div>
-        {(env.exposed_endpoints ?? []).length === 0 ? (
-          <Typography.Text type="secondary">流水线完成后显示 Ingress 或 NodePort 地址。</Typography.Text>
-        ) : (
-          <Table<ExposedEndpoint>
-            rowKey={(row) => row.id || `${row.service_name || row.target || 'entry'}:${row.path || '/'}:${row.node_port || row.port || 0}`}
-            size="small"
-            pagination={false}
-            dataSource={env.exposed_endpoints}
-            columns={[
-              {
-                title: '服务',
-                dataIndex: 'service_name',
-                width: 150,
-                render: (value: string | undefined, row) => value || row.target || row.type || '-',
-              },
-              { title: '网关', dataIndex: 'gateway_type', width: 100 },
-              {
-                title: '路径',
-                dataIndex: 'path',
-                width: 100,
-                render: (value?: string) => <span className="agentenv-mono">{value || '/'}</span>,
-              },
-              {
-                title: '端口',
-                dataIndex: 'node_port',
-                width: 90,
-                render: (value: number | undefined, row) => value || row.port || '-',
-              },
-              {
-                title: '访问地址',
-                key: 'urls',
-                width: 260,
-                render: (_value, row) => {
-                  const url = endpointPrimaryUrl(row, window.location.hostname)
-                  if (!url) return <Typography.Text type="secondary">-</Typography.Text>
-                  return (
-                    <Typography.Link href={url} target="_blank" className="agentenv-mono">
-                      {url}
-                    </Typography.Link>
-                  )
+      <Panel>
+        <PanelBody>
+          <Section title="统一入口">
+            {(env.exposed_endpoints ?? []).length === 0 ? (
+              <Typography.Text type="secondary">流水线完成后显示 Ingress 或 NodePort 地址。</Typography.Text>
+            ) : (
+              <Table<ExposedEndpoint>
+                rowKey={(row) =>
+                  row.id || `${row.service_name || row.target || 'entry'}:${row.path || '/'}:${row.node_port || row.port || 0}`
+                }
+                size="small"
+                pagination={false}
+                dataSource={env.exposed_endpoints}
+                columns={[
+                  {
+                    title: '服务',
+                    dataIndex: 'service_name',
+                    width: 150,
+                    render: (value: string | undefined, row) => value || row.target || row.type || '-',
+                  },
+                  { title: '网关', dataIndex: 'gateway_type', width: 100 },
+                  {
+                    title: '路径',
+                    dataIndex: 'path',
+                    width: 100,
+                    render: (value?: string) => <span className="font-mono">{value || '/'}</span>,
+                  },
+                  {
+                    title: '端口',
+                    dataIndex: 'node_port',
+                    width: 90,
+                    render: (value: number | undefined, row) => value || row.port || '-',
+                  },
+                  {
+                    title: '访问地址',
+                    key: 'urls',
+                    width: 260,
+                    render: (_value, row) => {
+                      const url = endpointPrimaryUrl(row, window.location.hostname)
+                      if (!url) return <Typography.Text type="secondary">-</Typography.Text>
+                      return (
+                        <Typography.Link href={url} target="_blank" className="font-mono">
+                          {url}
+                        </Typography.Link>
+                      )
+                    },
+                  },
+                ]}
+              />
+            )}
+          </Section>
+        </PanelBody>
+      </Panel>
+
+      <Panel>
+        <PanelBody>
+          <Section
+            title="业务服务拓扑"
+            extra={<Tag>{env.branch_overrides && Object.keys(env.branch_overrides).length ? '含分支覆盖' : '默认分支'}</Tag>}
+          >
+            <Table<AppEnvironmentService>
+              rowKey={(row) => row.service_name || row.name}
+              size="small"
+              pagination={false}
+              dataSource={(env.app_services ?? []) as AppEnvironmentService[]}
+              scroll={{ x: 960 }}
+              columns={[
+                { title: 'Service', dataIndex: 'service_name', width: 160, render: (value: string, row) => value || row.name },
+                {
+                  title: '分支',
+                  dataIndex: 'branch',
+                  width: 150,
+                  render: (value: string) => <span className="font-mono">{value || '-'}</span>,
                 },
-              },
-            ]}
-          />
-        )}
-      </section>
-
-      <section className="agentenv-section">
-        <div className="agentenv-toolbar">
-          <h3 className="agentenv-section-title">业务服务拓扑</h3>
-          <Tag>{env.branch_overrides && Object.keys(env.branch_overrides).length ? '含分支覆盖' : '默认分支'}</Tag>
-        </div>
-        <Table<AppEnvironmentService>
-          rowKey={(row) => row.service_name || row.name}
-          size="small"
-          pagination={false}
-          dataSource={(env.app_services ?? []) as AppEnvironmentService[]}
-          scroll={{ x: 960 }}
-          columns={[
-            { title: 'Service', dataIndex: 'service_name', width: 160, render: (value: string, row) => value || row.name },
-            {
-              title: '分支',
-              dataIndex: 'branch',
-              width: 150,
-              render: (value: string) => <span className="agentenv-mono">{value || '-'}</span>,
-            },
-            { title: '端口', dataIndex: 'port', width: 80 },
-            { title: '副本', dataIndex: 'replicas', width: 80 },
-            { title: '启动批次', dataIndex: 'deploy_order', width: 100 },
-            {
-              title: '状态',
-              dataIndex: 'status',
-              width: 100,
-              render: (value: string) => <Tag color={pipelineRunStatusColor(value)}>{value}</Tag>,
-            },
-            {
-              title: '镜像',
-              dataIndex: 'image_ref',
-              minWidth: 230,
-              ellipsis: true,
-              render: (value?: string) => <span className="agentenv-mono">{value || '-'}</span>,
-            },
-            {
-              title: '操作',
-              key: 'actions',
-              width: 120,
-              fixed: 'right',
-              render: (_value, row) => (
-                <Button type="link" size="small" icon={<RotateCcw size={13} />} onClick={() => openRebuild(row)}>
-                  单服务重跑
-                </Button>
-              ),
-            },
-          ]}
-        />
-      </section>
-
-      <section className="agentenv-section">
-        <div className="agentenv-toolbar">
-          <h3 className="agentenv-section-title">流水线阶段时间线</h3>
-          <Select
-            className="w-80"
-            value={effectiveRunId || undefined}
-            placeholder="选择流水线记录"
-            loading={runs.isLoading}
-            options={(runs.data?.items ?? []).map((run) => ({
-              value: run.id,
-              label: `${run.id} (${run.scope} / ${run.status})`,
-            }))}
-            onChange={setRunId}
-          />
-        </div>
-        {runs.error ? <Alert type="error" showIcon title="流水线记录加载失败" description={errorMessage(runs.error)} /> : null}
-        {selectedRun ? (
-          <>
-            <div className="agentenv-toolbar mb-3">
-              <Tag color={pipelineRunStatusColor(selectedRun.status)}>{selectedRun.status}</Tag>
-              <Typography.Text type="secondary">
-                {selectedRun.trigger_source} · {selectedRun.trigger_actor} · {selectedRun.started_at || selectedRun.created_at}
-              </Typography.Text>
-              {selectedRun.error_message ? <Typography.Text type="danger">{selectedRun.error_message}</Typography.Text> : null}
-            </div>
-            <Timeline
-              items={(selectedRun.stages_status ?? []).map((stage) => ({
-                color: pipelineRunStatusColor(stage.status),
-                content: (
-                  <div className="agentenv-stage-timeline-item">
-                    <div>
-                      <Typography.Text strong>{stage.name || stage.service_name || stage.id}</Typography.Text>
-                      <div className="agentenv-mono">{stage.id}</div>
-                      {stage.branch ? <Tag className="agentenv-mono">{stage.branch}</Tag> : null}
-                      {stage.error ? <Typography.Text type="danger">{stage.error}</Typography.Text> : null}
-                    </div>
-                    <div className="agentenv-toolbar">
-                      <Tag color={pipelineRunStatusColor(stage.status)}>{stage.status || 'queued'}</Tag>
-                      <Button
-                        type="link"
-                        size="small"
-                        icon={<FileText size={13} />}
-                        onClick={() => {
-                          setLogRunId(selectedRun.id)
-                          setLogStage(stage.id)
-                        }}
-                      >
-                        查看日志
-                      </Button>
-                    </div>
-                  </div>
-                ),
-              }))}
+                { title: '端口', dataIndex: 'port', width: 80 },
+                { title: '副本', dataIndex: 'replicas', width: 80 },
+                { title: '启动批次', dataIndex: 'deploy_order', width: 100 },
+                {
+                  title: '状态',
+                  dataIndex: 'status',
+                  width: 100,
+                  render: (value: string) => <Tag color={pipelineRunStatusColor(value)}>{value}</Tag>,
+                },
+                {
+                  title: '镜像',
+                  dataIndex: 'image_ref',
+                  minWidth: 230,
+                  ellipsis: true,
+                  render: (value?: string) => <span className="font-mono">{value || '-'}</span>,
+                },
+                {
+                  title: '操作',
+                  key: 'actions',
+                  width: 120,
+                  fixed: 'right',
+                  render: (_value, row) => (
+                    <Button type="link" size="small" icon={<RotateCcw size={13} />} onClick={() => openRebuild(row)}>
+                      单服务重跑
+                    </Button>
+                  ),
+                },
+              ]}
             />
-          </>
-        ) : (
-          <Typography.Text type="secondary">暂无流水线记录。</Typography.Text>
-        )}
-      </section>
+          </Section>
+        </PanelBody>
+      </Panel>
+
+      <Panel>
+        <PanelBody>
+          <Section
+            title="流水线阶段时间线"
+            extra={
+              <Select
+                className="w-80"
+                value={effectiveRunId || undefined}
+                placeholder="选择流水线记录"
+                loading={runs.isLoading}
+                options={(runs.data?.items ?? []).map((run) => ({
+                  value: run.id,
+                  label: `${run.id} (${run.scope} / ${run.status})`,
+                }))}
+                onChange={setRunId}
+              />
+            }
+          >
+            {runs.error ? <Alert type="error" showIcon title="流水线记录加载失败" description={errorMessage(runs.error)} /> : null}
+            {selectedRun ? (
+              <>
+                <div className="mb-3 flex flex-wrap items-center gap-2">
+                  <Tag color={pipelineRunStatusColor(selectedRun.status)}>{selectedRun.status}</Tag>
+                  <Typography.Text type="secondary">
+                    {selectedRun.trigger_source} · {selectedRun.trigger_actor} · {selectedRun.started_at || selectedRun.created_at}
+                  </Typography.Text>
+                  {selectedRun.error_message ? <Typography.Text type="danger">{selectedRun.error_message}</Typography.Text> : null}
+                </div>
+                <Timeline
+                  items={(selectedRun.stages_status ?? []).map((stage) => ({
+                    color: pipelineRunStatusColor(stage.status),
+                    content: (
+                      <div className="agentenv-stage-timeline-item">
+                        <div>
+                          <Typography.Text strong>{stage.name || stage.service_name || stage.id}</Typography.Text>
+                          <div className="font-mono">{stage.id}</div>
+                          {stage.branch ? <Tag className="font-mono">{stage.branch}</Tag> : null}
+                          {stage.error ? <Typography.Text type="danger">{stage.error}</Typography.Text> : null}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Tag color={pipelineRunStatusColor(stage.status)}>{stage.status || 'queued'}</Tag>
+                          <Button
+                            type="link"
+                            size="small"
+                            icon={<FileText size={13} />}
+                            onClick={() => {
+                              setLogRunId(selectedRun.id)
+                              setLogStage(stage.id)
+                            }}
+                          >
+                            查看日志
+                          </Button>
+                        </div>
+                      </div>
+                    ),
+                  }))}
+                />
+              </>
+            ) : (
+              <Typography.Text type="secondary">暂无流水线记录。</Typography.Text>
+            )}
+          </Section>
+        </PanelBody>
+      </Panel>
 
       <Modal
         open={Boolean(rebuildService)}
@@ -799,7 +817,7 @@ function AppEnvironmentDetail({
       >
         <Form form={rebuildForm} layout="vertical" onFinish={(values) => rebuild.mutate(values)}>
           <Form.Item name="branch" label="分支 / Tag / Commit">
-            <Input className="agentenv-mono" placeholder="留空沿用当前服务分支" />
+            <Input className="font-mono" placeholder="留空沿用当前服务分支" />
           </Form.Item>
           <Alert type="info" showIcon title="数据库与中间件测试数据会保留" description="仅重新构建并滚动更新当前服务 Deployment。" />
         </Form>
@@ -844,8 +862,8 @@ function PipelineLogViewer({
     queryFn: ({ signal }) => context.api.getPipelineRunLogs(runId, stage, 300, { signal }),
   })
   return (
-    <div className="agentenv-view">
-      <div className="agentenv-toolbar">
+    <div className="grid min-w-0 gap-3">
+      <div className="flex flex-wrap items-center gap-2">
         <Select
           className="w-full"
           value={stage || undefined}
@@ -862,10 +880,9 @@ function PipelineLogViewer({
         {logs.data ? (
           Object.keys(logs.data.logs).length > 0 ? (
             Object.entries(logs.data.logs).map(([stageId, text]) => (
-              <section key={stageId}>
-                <h4 className="agentenv-section-title">{stageId}</h4>
+              <Section key={stageId} title={stageId}>
                 <JsonPreview value={text} />
-              </section>
+              </Section>
             ))
           ) : (
             <Alert type="info" showIcon title="当前阶段暂无日志" description="阶段开始后，构建容器日志会显示在这里。" />

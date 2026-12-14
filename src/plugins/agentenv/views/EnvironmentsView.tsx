@@ -8,6 +8,7 @@ import type { EnvironmentInstance, MiddlewarePreset, ResetEnvironmentPayload } f
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { EnvironmentInspector } from '../components/EnvironmentInspector'
 import { StateBlock } from '../components/StateBlock'
+import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 
 interface CreateEnvironmentForm {
   name: string
@@ -223,8 +224,8 @@ export function EnvironmentsView({
   }
 
   return (
-    <section className="agentenv-view" data-testid="agentenv-environments-view">
-      <div className="agentenv-toolbar">
+    <section className="grid min-w-0 gap-3" data-testid="agentenv-environments-view">
+      <div className="flex flex-wrap items-center gap-2">
         <Input
           allowClear
           className="w-64"
@@ -273,7 +274,7 @@ export function EnvironmentsView({
               render: (_value, row) => (
                 <button type="button" className="agentenv-link-button" onClick={() => setInspectTarget(row)}>
                   <strong>{row.name}</strong>
-                  <span className="agentenv-mono">{row.id}</span>
+                  <span className="font-mono">{row.id}</span>
                 </button>
               ),
             },
@@ -381,7 +382,7 @@ export function EnvironmentsView({
           }}
           onFinish={(values) => create.mutate(values)}
         >
-          <div className="agentenv-grid agentenv-grid-2">
+          <div className="grid gap-3 md:grid-cols-2">
             <Form.Item name="name" label="环境名称" rules={[{ required: true, message: '请输入环境名称' }]}>
               <Input placeholder="小写 DNS 标签，例如 checkout-e2e" />
             </Form.Item>
@@ -480,167 +481,181 @@ export function EnvironmentsView({
             </div>
           ) : null}
           <div className="agentenv-env-variables" data-testid="agentenv-env-variables">
-            <h3 className="agentenv-section-title">环境变量</h3>
-            {(selectedTemplate?.env_schema ?? []).some((item) => !item.group) ? (
-              <section className="agentenv-section mb-3">
-                <h3 className="agentenv-section-title">实例参数</h3>
-                {(selectedTemplate?.env_schema ?? [])
-                  .filter((item) => !item.group)
-                  .map((variable) => (
-                    <Form.Item
-                      key={variable.key}
-                      name={['env_values', variable.key]}
-                      label={variable.label}
-                      initialValue={variable.default}
-                      rules={[{ required: variable.required, message: `请填写${variable.label}` }]}
-                    >
-                      {variable.type === 'secret' ? <Input.Password autoComplete="off" /> : <Input />}
-                    </Form.Item>
-                  ))}
-              </section>
-            ) : null}
-            {variableGroups.map((group) => {
-              const variables = (selectedTemplate?.env_schema ?? []).filter((item) => item.group === group)
-              return (
-                <section className="agentenv-section mb-3" key={group} data-testid={`agentenv-env-group-${group}`}>
-                  {variables.map((variable) => {
-                    if (variable.type !== 'secret' || !variable.credential_type) {
-                      return (
-                        <Form.Item
-                          key={variable.key}
-                          name={['env_values', variable.key]}
-                          label={variable.label}
-                          initialValue={variable.default}
-                          rules={[{ required: variable.required, message: `请填写${variable.label}` }]}
-                        >
-                          {variable.type === 'secret' ? <Input.Password autoComplete="off" /> : <Input />}
-                        </Form.Item>
-                      )
-                    }
-                    const source = selectedSecretSources[variable.key] ?? 'credential'
-                    const options = (integrationCredentials.data?.items ?? [])
-                      .filter(
-                        (item) =>
-                          item.type === variable.credential_type && (item.scope === 'platform' || item.tenant === context.scope.tenant),
-                      )
-                      .map((item) => ({ value: item.id, label: `${item.name} (${item.scope})` }))
-                    return (
-                      <div key={variable.key}>
-                        <Form.Item name={['env_secret_sources', variable.key]} label={`${variable.label}来源`} initialValue="credential">
-                          <Select
-                            options={[
-                              { value: 'credential', label: '从凭据中心选择' },
-                              { value: 'manual', label: '手工输入' },
-                            ]}
-                          />
-                        </Form.Item>
-                        {source === 'credential' ? (
+            <Section title="环境变量">
+              {(selectedTemplate?.env_schema ?? []).some((item) => !item.group) ? (
+                <Section className="mb-3" title="实例参数">
+                  {(selectedTemplate?.env_schema ?? [])
+                    .filter((item) => !item.group)
+                    .map((variable) => (
+                      <Form.Item
+                        key={variable.key}
+                        name={['env_values', variable.key]}
+                        label={variable.label}
+                        initialValue={variable.default}
+                        rules={[{ required: variable.required, message: `请填写${variable.label}` }]}
+                      >
+                        {variable.type === 'secret' ? <Input.Password autoComplete="off" /> : <Input />}
+                      </Form.Item>
+                    ))}
+                </Section>
+              ) : null}
+              {variableGroups.map((group) => {
+                const variables = (selectedTemplate?.env_schema ?? []).filter((item) => item.group === group)
+                return (
+                  <div
+                    className="mb-3 rounded-md border border-line-soft bg-lane p-3"
+                    key={group}
+                    data-testid={`agentenv-env-group-${group}`}
+                  >
+                    {variables.map((variable) => {
+                      if (variable.type !== 'secret' || !variable.credential_type) {
+                        return (
                           <Form.Item
-                            name={['env_credential_refs', variable.key]}
-                            label={variable.label}
-                            rules={[{ required: true, message: `请选择${variable.label}` }]}
-                          >
-                            <Select options={options} placeholder={options.length ? '选择集成凭据' : '请先在凭据中心创建 Multica Token'} />
-                          </Form.Item>
-                        ) : (
-                          <Form.Item
+                            key={variable.key}
                             name={['env_values', variable.key]}
                             label={variable.label}
-                            rules={[{ required: variable.required, message: `请输入${variable.label}` }]}
+                            initialValue={variable.default}
+                            rules={[{ required: variable.required, message: `请填写${variable.label}` }]}
                           >
-                            <Input.Password autoComplete="off" />
+                            {variable.type === 'secret' ? <Input.Password autoComplete="off" /> : <Input />}
                           </Form.Item>
-                        )}
-                      </div>
-                    )
-                  })}
-                </section>
-              )
-            })}
-            <Form.Item name="env_overrides" label="附加环境变量">
-              <Input.TextArea rows={3} placeholder={'每行一条 KEY=VALUE，例如\nAPI_BASE_URL=http://example.local'} />
-            </Form.Item>
-          </div>
-          <section className="agentenv-section mt-3">
-            <h3 className="agentenv-section-title">初始动态中间件（可选）</h3>
-            {selectedTemplate ? (
-              <Form.Item name="replace_template_presets" valuePropName="checked">
-                <Checkbox>替换模板预设中间件（关闭时追加或按 Alias 覆盖）</Checkbox>
+                        )
+                      }
+                      const source = selectedSecretSources[variable.key] ?? 'credential'
+                      const options = (integrationCredentials.data?.items ?? [])
+                        .filter(
+                          (item) =>
+                            item.type === variable.credential_type && (item.scope === 'platform' || item.tenant === context.scope.tenant),
+                        )
+                        .map((item) => ({ value: item.id, label: `${item.name} (${item.scope})` }))
+                      return (
+                        <div key={variable.key}>
+                          <Form.Item name={['env_secret_sources', variable.key]} label={`${variable.label}来源`} initialValue="credential">
+                            <Select
+                              options={[
+                                { value: 'credential', label: '从凭据中心选择' },
+                                { value: 'manual', label: '手工输入' },
+                              ]}
+                            />
+                          </Form.Item>
+                          {source === 'credential' ? (
+                            <Form.Item
+                              name={['env_credential_refs', variable.key]}
+                              label={variable.label}
+                              rules={[{ required: true, message: `请选择${variable.label}` }]}
+                            >
+                              <Select
+                                options={options}
+                                placeholder={options.length ? '选择集成凭据' : '请先在凭据中心创建 Multica Token'}
+                              />
+                            </Form.Item>
+                          ) : (
+                            <Form.Item
+                              name={['env_values', variable.key]}
+                              label={variable.label}
+                              rules={[{ required: variable.required, message: `请输入${variable.label}` }]}
+                            >
+                              <Input.Password autoComplete="off" />
+                            </Form.Item>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )
+              })}
+              <Form.Item name="env_overrides" label="附加环境变量">
+                <Input.TextArea rows={3} placeholder={'每行一条 KEY=VALUE，例如\nAPI_BASE_URL=http://example.local'} />
               </Form.Item>
-            ) : null}
-            <Form.List name="middlewares">
-              {(fields, { add, remove }) => (
-                <>
-                  {fields.map((field) => (
-                    <div className="agentenv-section mb-2" key={field.key}>
-                      <div className="agentenv-grid agentenv-grid-2">
-                        <Form.Item name={[field.name, 'alias']} label="Alias" rules={[{ required: true, message: '请输入中间件 Alias' }]}>
-                          <Input placeholder="mysql / redis" />
-                        </Form.Item>
-                        <Form.Item name={[field.name, 'mode']} label="模式" rules={[{ required: true }]}>
-                          <Select
-                            options={[
-                              { value: 'dedicated', label: '新建独占实例' },
-                              { value: 'shared_attached', label: '挂载共享实例' },
-                            ]}
-                          />
-                        </Form.Item>
-                        <Form.Item noStyle shouldUpdate>
-                          {({ getFieldValue }) =>
-                            getFieldValue(['middlewares', field.name, 'mode']) === 'shared_attached' ? (
-                              <Form.Item
-                                name={[field.name, 'shared_instance_id']}
-                                label="共享实例"
-                                rules={[{ required: true, message: '请选择共享实例' }]}
-                              >
-                                <Select
-                                  options={(middlewareInstances.data?.items ?? [])
-                                    .filter((item) => item.shareable)
-                                    .map((item) => ({
-                                      value: item.id,
-                                      label: `#${item.id} ${item.name} (${item.share_scope || 'tenant'})`,
-                                    }))}
-                                />
-                              </Form.Item>
-                            ) : (
-                              <Form.Item
-                                name={[field.name, 'template_name']}
-                                label="中间件模板"
-                                rules={[{ required: true, message: '请选择中间件模板' }]}
-                              >
-                                <Select
-                                  showSearch
-                                  loading={middlewareTemplates.isLoading}
-                                  optionFilterProp="label"
-                                  options={(middlewareTemplates.data?.items ?? []).map((item) => ({
-                                    value: item.name,
-                                    label: `${item.name} (${item.type} ${item.version})`,
-                                  }))}
-                                />
-                              </Form.Item>
-                            )
-                          }
-                        </Form.Item>
-                        <Form.Item name={[field.name, 'reset_hook']} label="Reset Hook（可选）">
-                          <Input />
-                        </Form.Item>
-                      </div>
-                      <Button danger size="small" onClick={() => remove(field.name)}>
-                        移除中间件
+            </Section>
+          </div>
+          <Panel className="mt-3">
+            <PanelBody>
+              <Section title="初始动态中间件（可选）">
+                {selectedTemplate ? (
+                  <Form.Item name="replace_template_presets" valuePropName="checked">
+                    <Checkbox>替换模板预设中间件（关闭时追加或按 Alias 覆盖）</Checkbox>
+                  </Form.Item>
+                ) : null}
+                <Form.List name="middlewares">
+                  {(fields, { add, remove }) => (
+                    <>
+                      {fields.map((field) => (
+                        <div className="mb-2 rounded-md border border-line-soft bg-lane p-3" key={field.key}>
+                          <div className="grid gap-3 md:grid-cols-2">
+                            <Form.Item
+                              name={[field.name, 'alias']}
+                              label="Alias"
+                              rules={[{ required: true, message: '请输入中间件 Alias' }]}
+                            >
+                              <Input placeholder="mysql / redis" />
+                            </Form.Item>
+                            <Form.Item name={[field.name, 'mode']} label="模式" rules={[{ required: true }]}>
+                              <Select
+                                options={[
+                                  { value: 'dedicated', label: '新建独占实例' },
+                                  { value: 'shared_attached', label: '挂载共享实例' },
+                                ]}
+                              />
+                            </Form.Item>
+                            <Form.Item noStyle shouldUpdate>
+                              {({ getFieldValue }) =>
+                                getFieldValue(['middlewares', field.name, 'mode']) === 'shared_attached' ? (
+                                  <Form.Item
+                                    name={[field.name, 'shared_instance_id']}
+                                    label="共享实例"
+                                    rules={[{ required: true, message: '请选择共享实例' }]}
+                                  >
+                                    <Select
+                                      options={(middlewareInstances.data?.items ?? [])
+                                        .filter((item) => item.shareable)
+                                        .map((item) => ({
+                                          value: item.id,
+                                          label: `#${item.id} ${item.name} (${item.share_scope || 'tenant'})`,
+                                        }))}
+                                    />
+                                  </Form.Item>
+                                ) : (
+                                  <Form.Item
+                                    name={[field.name, 'template_name']}
+                                    label="中间件模板"
+                                    rules={[{ required: true, message: '请选择中间件模板' }]}
+                                  >
+                                    <Select
+                                      showSearch
+                                      loading={middlewareTemplates.isLoading}
+                                      optionFilterProp="label"
+                                      options={(middlewareTemplates.data?.items ?? []).map((item) => ({
+                                        value: item.name,
+                                        label: `${item.name} (${item.type} ${item.version})`,
+                                      }))}
+                                    />
+                                  </Form.Item>
+                                )
+                              }
+                            </Form.Item>
+                            <Form.Item name={[field.name, 'reset_hook']} label="Reset Hook（可选）">
+                              <Input />
+                            </Form.Item>
+                          </div>
+                          <Button danger size="small" onClick={() => remove(field.name)}>
+                            移除中间件
+                          </Button>
+                        </div>
+                      ))}
+                      <Button
+                        size="small"
+                        icon={<Plus size={13} />}
+                        onClick={() => add({ alias: '', mode: 'dedicated', template_name: middlewareTemplates.data?.items[0]?.name })}
+                      >
+                        添加初始中间件
                       </Button>
-                    </div>
-                  ))}
-                  <Button
-                    size="small"
-                    icon={<Plus size={13} />}
-                    onClick={() => add({ alias: '', mode: 'dedicated', template_name: middlewareTemplates.data?.items[0]?.name })}
-                  >
-                    添加初始中间件
-                  </Button>
-                </>
-              )}
-            </Form.List>
-          </section>
+                    </>
+                  )}
+                </Form.List>
+              </Section>
+            </PanelBody>
+          </Panel>
         </Form>
       </Modal>
 

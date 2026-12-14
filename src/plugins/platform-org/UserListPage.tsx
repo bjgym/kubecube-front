@@ -6,7 +6,8 @@ import { Download, MoreHorizontal, Plus, RefreshCw, Search, Upload as UploadIcon
 import { useState } from 'react'
 import { userApi } from '@/api/auth'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { StatusBadge } from '@/shell/components/feedback.tsx'
+import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
+import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import type { KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { record, userFacingError } from '../shared'
@@ -179,7 +180,7 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
       fixed: 'left',
       render: (_value, user) => (
         <Space>
-          <span className="grid h-8 w-8 place-items-center rounded-md bg-[var(--color-accent-soft)] text-[var(--color-accent-deep)]">
+          <span className="grid h-8 w-8 place-items-center rounded-md bg-brand-soft text-brand-deep">
             {userField(user, 'displayName').slice(0, 1) || <UserRound size={14} />}
           </span>
           <span>
@@ -258,45 +259,50 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
         }
       />
       {usersQuery.isError ? (
-        <Alert
-          className="mb-3"
-          type="error"
-          showIcon
-          message="用户列表刷新失败，当前仍显示上次成功加载的数据。"
-          description={userFacingError(usersQuery.error)}
-        />
-      ) : null}
-      <section className="console-panel">
-        <div className="console-toolbar">
-          <Space wrap>
-            <Input
-              allowClear
-              className="console-search"
-              prefix={<Search size={14} />}
-              placeholder="搜索登录账号"
-              value={searchInput}
-              onChange={(event) => setSearchInput(event.target.value)}
-              onPressEnter={() => {
-                setSearch(searchInput.trim())
-                setPagination((current) => ({ ...current, pageNum: 1 }))
-              }}
-            />
-            <Button
-              onClick={() => {
-                setSearch(searchInput.trim())
-                setPagination((current) => ({ ...current, pageNum: 1 }))
-              }}
-            >
-              搜索
-            </Button>
-          </Space>
-          <Space>
-            <Typography.Text type="secondary">共 {total} 个账号</Typography.Text>
-            <Button icon={<RefreshCw size={14} />} loading={usersQuery.isFetching} onClick={() => void usersQuery.refetch()}>
-              刷新
-            </Button>
-          </Space>
+        <div className="mb-3">
+          <ErrorState
+            title="用户列表刷新失败，当前仍显示上次成功加载的数据。"
+            description={userFacingError(usersQuery.error)}
+            onRetry={() => void usersQuery.refetch()}
+          />
         </div>
+      ) : null}
+      <Panel>
+        <PanelToolbar
+          start={
+            <>
+              <div className="w-[min(320px,48vw)]">
+                <Input
+                  allowClear
+                  prefix={<Search size={14} />}
+                  placeholder="搜索登录账号"
+                  value={searchInput}
+                  onChange={(event) => setSearchInput(event.target.value)}
+                  onPressEnter={() => {
+                    setSearch(searchInput.trim())
+                    setPagination((current) => ({ ...current, pageNum: 1 }))
+                  }}
+                />
+              </div>
+              <Button
+                onClick={() => {
+                  setSearch(searchInput.trim())
+                  setPagination((current) => ({ ...current, pageNum: 1 }))
+                }}
+              >
+                搜索
+              </Button>
+            </>
+          }
+          end={
+            <>
+              <Typography.Text type="secondary">共 {total} 个账号</Typography.Text>
+              <Button icon={<RefreshCw size={14} />} loading={usersQuery.isFetching} onClick={() => void usersQuery.refetch()}>
+                刷新
+              </Button>
+            </>
+          }
+        />
         <Table
           rowKey={(user) => userName(user)}
           loading={usersQuery.isLoading}
@@ -312,7 +318,7 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
           }}
           locale={{ emptyText: search ? '没有匹配的用户' : '暂无用户' }}
         />
-      </section>
+      </Panel>
 
       <Modal
         open={formOpen}
@@ -485,7 +491,7 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
             message={`导入完成：成功 ${importResult.successCount} 条，失败 ${importResult.failedCount} 条`}
             description={
               importResult.failedMessageList.length ? (
-                <ul className="console-list">
+                <ul className="m-0 list-disc pl-5 text-xs leading-relaxed text-ink-weak">
                   {importResult.failedMessageList.map((item) => (
                     <li key={item}>{item}</li>
                   ))}
