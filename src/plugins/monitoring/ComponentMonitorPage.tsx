@@ -20,6 +20,7 @@ import {
 } from '@/domain/dashboard/prometheus'
 import { chartOption, formatMetric } from '@/domain/dashboard/charts'
 import { EChart } from './EChart'
+import { DashboardPanels } from './DashboardPanels'
 
 interface DashboardResponse {
   items?: KubeResource[]
@@ -147,6 +148,31 @@ export function ComponentMonitorPage({ ctx }: { ctx: Context }) {
       {active ? (
         <>
           <DashboardOverview dashboard={active} />
+          {/*
+            The component's own Dashboard CR is the panel source: the Vue page
+            read it and drew whatever rows and panels it declared, and the React
+            page queries built-in PromQL instead. Both are shown -- the CR's
+            panels first, the built-in metrics as the fallback below -- so a
+            platform that ships a component dashboard sees it.
+          */}
+          <DashboardPanels
+            ctx={ctx}
+            contextKind="component"
+            cluster={targetCluster}
+            namespace="kubecube-monitoring"
+            component={active.metadata.name}
+            rangeMinutes={60}
+            refreshMs={60_000}
+            contextValues={{
+              tenant: '',
+              project: '',
+              cluster: targetCluster,
+              namespace: 'kubecube-monitoring',
+              instance: active.metadata.name,
+              workload: '',
+              node: '',
+            }}
+          />
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
             {(panelsQuery.data?.metrics || []).map((metric) => {
               const formatted = formatMetric(metric.value, metric.unit)
