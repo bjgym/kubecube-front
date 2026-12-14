@@ -1,5 +1,5 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
-import { Alert, Button, Input, Space, Tag, Typography, message } from 'antd'
+import { Alert, Button, Space, Tag, Typography, message } from 'antd'
 import { CloudDownload, FileCode2, Link, TerminalSquare } from 'lucide-react'
 import { useState } from 'react'
 import { userApi } from '@/api/auth'
@@ -7,6 +7,7 @@ import { PageHeader } from '@/shell/components/PageHeader'
 import { FieldGrid, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import { NavItem, userFacingError } from '../shared'
+import { copyText, INSTALL_PATHS, quickCommands } from '@/domain/quick-commands'
 
 function decodeBase64(value: string): string {
   const binary = atob(value.replace(/\s/g, ''))
@@ -71,6 +72,13 @@ function ToolsPage({ ctx }: { ctx: Context }) {
     } finally {
       setDownloading(false)
     }
+  }
+
+  const copy = async (value: string, what: string) => {
+    // `navigator.clipboard` is unavailable outside a secure context; a failure
+    // used to look like a success because nothing caught the rejection.
+    if (await copyText(value)) void message.success(`${what}已复制`)
+    else void message.error('复制失败，请手动选择并复制')
   }
 
   const trigger = (action: 'yaml' | 'shell') => {
@@ -146,13 +154,44 @@ function ToolsPage({ ctx }: { ctx: Context }) {
 
       <Panel className="mt-4">
         <PanelBody>
+          <Section title="安装 kubectl">
+            <div className="grid gap-3 lg:grid-cols-3">
+              {INSTALL_PATHS.map((entry) => (
+                <div key={entry.platform} className="rounded-md border border-line-soft bg-lane p-3">
+                  <div className="mb-2 flex items-center justify-between">
+                    <Typography.Text strong>{entry.platform}</Typography.Text>
+                    <Button
+                      type="text"
+                      size="small"
+                      aria-label={`复制 ${entry.platform} 安装命令`}
+                      onClick={() => void copy(entry.command, `${entry.platform} 安装命令`)}
+                    >
+                      复制
+                    </Button>
+                  </div>
+                  <pre className="m-0 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-ink">{entry.command}</pre>
+                  {entry.note ? (
+                    <Typography.Text type="secondary" className="mt-2 block text-xs">
+                      {entry.note}
+                    </Typography.Text>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          </Section>
+        </PanelBody>
+      </Panel>
+
+      <Panel className="mt-4">
+        <PanelBody>
           <Section title="配置 kubectl">
             <ol className="m-0 list-decimal pl-5 text-xs leading-relaxed text-ink-weak">
               <li>
                 安装 kubectl，并执行 <code>kubectl version --client</code> 验证版本。
               </li>
               <li>
-                备份已有的 <code>~/.kube/config</code>。
+                备份已有的 <code>~/.kube/config</code>；如果已在使用其他集群，可把新配置另存为独立文件，用 <code>--kubeconfig</code>{' '}
+                指定，避免覆盖原有上下文。
               </li>
               <li>
                 将下载文件重命名为 <code>config</code> 并移动到 <code>~/.kube/config</code>。
@@ -161,23 +200,35 @@ function ToolsPage({ ctx }: { ctx: Context }) {
                 执行 <code>kubectl config view</code> 确认当前上下文。
               </li>
             </ol>
-            <div className="mt-4">
-              <Typography.Text strong>安装命令</Typography.Text>
-              <pre className="mt-2 mb-0 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line-soft bg-lane p-3 font-mono text-xs text-ink">{`Windows: winget install -e --id Kubernetes.kubectl\nmacOS:   brew install kubectl\nLinux:   参考 https://kubernetes.io/zh-cn/docs/tasks/tools/`}</pre>
-            </div>
-            <div className="mt-4">
-              <Space className="w-full">
-                <Input readOnly value={`kubectl get pods -n ${scope.namespace || 'default'}`} />
-                <Button
-                  onClick={() =>
-                    navigator.clipboard
-                      .writeText(`kubectl get pods -n ${scope.namespace || 'default'}`)
-                      .then(() => message.success('命令已复制'))
-                  }
-                >
-                  复制
-                </Button>
-              </Space>
+          </Section>
+        </PanelBody>
+      </Panel>
+
+      <Panel className="mt-4">
+        <PanelBody>
+          <Section title="常用命令速查" description="点击复制；示例空间已按当前工作空间填充">
+            <div className="grid gap-3 lg:grid-cols-2">
+              {quickCommands(scope.namespace).map((entry) => (
+                <div key={entry.id} className="rounded-md border border-line-soft p-3">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <Typography.Text strong>{entry.title}</Typography.Text>
+                    <Button
+                      type="text"
+                      size="small"
+                      aria-label={`复制${entry.title}命令`}
+                      onClick={() => void copy(entry.command, `${entry.title}命令`)}
+                    >
+                      复制
+                    </Button>
+                  </div>
+                  <pre className="m-0 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line-soft bg-lane p-2 font-mono text-xs text-ink">
+                    {entry.command}
+                  </pre>
+                  <Typography.Text type="secondary" className="mt-2 block text-xs">
+                    {entry.description}
+                  </Typography.Text>
+                </div>
+              ))}
             </div>
           </Section>
         </PanelBody>
