@@ -48,6 +48,14 @@ interface PushForm {
   kubeConfig: string
 }
 
+interface NamespaceOnboardForm {
+  clusterName: string
+  clusterDisplayName?: string
+  description?: string
+  managedNamespace: string
+  kubeConfig: string
+}
+
 interface EditForm {
   clusterDisplayName?: string
   description?: string
@@ -63,7 +71,11 @@ function networkType(cluster: ClusterInfo): string {
 }
 
 function roleLabel(cluster: ClusterInfo): string {
-  return cluster.isMemberCluster ? '业务集群' : '管控集群'
+  if (!cluster.isMemberCluster) return '管控集群'
+  // The grain is part of the role a reader needs: a namespace-grain member is
+  // a different thing from a managed cluster, and the tag is where the list
+  // says so.
+  return cluster.accessScope === 'namespace' ? '业务集群（命名空间级）' : '业务集群'
 }
 
 export function encodeBase64(value: string): string {
@@ -100,6 +112,7 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
   const [registerName, setRegisterName] = useState('')
   const [pushForm] = Form.useForm<PushForm>()
   const [editForm] = Form.useForm<EditForm>()
+  const [namespaceForm] = Form.useForm<NamespaceOnboardForm>()
 
   const query = useQuery({
     queryKey: ['platform-clusters'],
@@ -150,6 +163,26 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
       void message.success('接入请求已提交，集群会先出现在列表中并处于“接入中”，平台随后开始安装成员侧组件。')
       setOnboardOpen(false)
       pushForm.resetFields()
+      await queryClient.invalidateQueries({ queryKey: ['platform-clusters'] })
+    },
+  })
+
+  // Namespace-grain onboarding: the backend dry-runs the install set with the
+  // submitted credential before accepting, so a failure here names the missing
+  // verbs instead of the controller's silent Forbidden loop.
+  const namespaceMutation = useMutation({
+    mutationFn: (values: NamespaceOnboardForm) =>
+      clusterApi.addNamespaceGrain({
+        clusterName: values.clusterName.trim(),
+        clusterDisplayName: values.clusterDisplayName?.trim() || undefined,
+        description: values.description || '',
+        managedNamespace: values.managedNamespace.trim(),
+        kubeConfig: encodeBase64(values.kubeConfig),
+      }),
+    onSuccess: async () => {
+      void message.success('命名空间接入请求已提交；平台会先用该凭据验证并部署命名空间内的 agent，列表里会显示验证层级。')
+      setOnboardOpen(false)
+      namespaceForm.resetFields()
       await queryClient.invalidateQueries({ queryKey: ['platform-clusters'] })
     },
   })
@@ -344,14 +377,18 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
         open={onboardOpen}
         title="接入集群"
         width="min(700px, 94vw)"
-        okText={path === 'push' ? '提交接入' : '我已执行，刷新列表'}
+        okText={path === 'push' ? '提交接入' : path === 'namespace' ? '提交接入' : '我已执行，刷新列表'}
         cancelText="取消"
-        confirmLoading={addMutation.isPending}
+        confirmLoading={path === 'namespace' ? namespaceMutation.isPending : addMutation.isPending}
         destroyOnHidden
         onCancel={() => setOnboardOpen(false)}
         onOk={() => {
           if (path === 'push') {
             pushForm.submit()
+            return
+          }
+          if (path === 'namespace') {
+            namespaceForm.submit()
             return
           }
           void query.refetch()
@@ -386,10 +423,23 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
                 </span>
               ),
             },
+            {
+              value: 'namespace',
+              label: (
+                <span>
+                  {onboardPathLabel('namespace')}
+                  <Typography.Text type="secondary" className="block text-xs">
+                    {onboardPathHint('namespace')}
+                  </Typography.Text>
+                </span>
+              ),
+            },
           ]}
         />
 
-        {path === 'push' ? (
+        {path === 'namespace' ? (
+          <NamespaceOnboardForm onSubmit={(values) => namespaceMutation.mutate(values)} />
+        ) : path === 'push' ? (
           <PushOnboardForm form={pushForm} onSubmit={(values) => addMutation.mutate(values)} />
         ) : (
           <RegisterOnboardPanel clusterName={registerName} onClusterName={setRegisterName} />
@@ -432,6 +482,62 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
 
       <RemoveClusterModal cluster={removing} onClose={() => setRemoving(undefined)} />
     </div>
+  )
+}
+
+// NamespaceOnboardForm is the namespace-grain path: one namespace of a cluster
+// the platform does not manage. The credential only needs full rights inside
+// that namespace — the backend proves it with a dry-run before accepting, and
+// refuses with the missing verbs if the credential is short.
+function NamespaceOnboardForm({ onSubmit }: { onSubmit: (values: NamespaceOnboardForm) => void }) {
+  const [form] = Form.useForm<NamespaceOnboardForm>()
+  return (
+    <>
+      <Alert
+        className="mb-4"
+        type="info"
+        showIcon
+        message="只接入你的命名空间"
+        description={
+          <ul className="ml-4 list-disc text-xs">
+            <li>平台只管理这一个命名空间，不管理集群的其余部分</li>
+            <li>凭据只需该命名空间内的权限（Role 级即可），提交时平台会用它试创建校验</li>
+            <li>集群级功能（节点、CR 同步、Webhook 治理）不适用于这种接入</li>
+          </ul>
+        }
+      />
+      <Form form={form} layout="vertical" onFinish={onSubmit}>
+        <div className="console-form-grid">
+          <Form.Item
+            name="clusterName"
+            label="集群标识"
+            rules={[
+              { required: true, message: '请输入集群标识' },
+              { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '请使用小写字母、数字或中划线' },
+            ]}
+          >
+            <Input prefix={<Server size={13} />} />
+          </Form.Item>
+          <Form.Item name="managedNamespace" label="命名空间" rules={[{ required: true, message: '请输入要接入的命名空间' }]}>
+            <Input placeholder="你在该集群中拥有全部权限的命名空间" />
+          </Form.Item>
+        </div>
+        <Form.Item name="clusterDisplayName" label="集群名称" extra="可留空，留空时显示集群标识。">
+          <Input maxLength={100} prefix={<Server size={13} />} />
+        </Form.Item>
+        <Form.Item name="description" label="描述">
+          <Input maxLength={128} showCount />
+        </Form.Item>
+        <Form.Item
+          name="kubeConfig"
+          label="KubeConfig"
+          rules={[{ required: true, message: '请输入 KubeConfig' }]}
+          extra="平台会保存这份凭据用于访问该命名空间，请确认它属于你愿意交由平台持有的账号。"
+        >
+          <Input.TextArea rows={8} className="!font-[var(--font-num)]" placeholder="粘贴 KubeConfig 内容" />
+        </Form.Item>
+      </Form>
+    </>
   )
 }
 

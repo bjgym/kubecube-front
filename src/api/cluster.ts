@@ -1,5 +1,5 @@
 import { request } from './http'
-import type { ClusterInfo, ListResponse, NamespaceInfo, OnboardCapabilities, OnboardCommand } from '@/types/api'
+import type { ClusterInfo, ListResponse, NamespaceOnboardRequest, NamespaceInfo, OnboardCapabilities, OnboardCommand } from '@/types/api'
 
 export interface Subnamespace {
   namespace: string
@@ -32,6 +32,18 @@ export const clusterApi = {
    */
   capabilities: () => request<OnboardCapabilities>({ url: '/api/v1/cube/clusters/capabilities', silent: true }),
   add: (data: ClusterOnboardRequest) => request<{ message?: string }>({ url: '/api/v1/cube/clusters/add', method: 'POST', data }),
+  /**
+   * Onboards one namespace of a cluster the platform does not manage. The
+   * backend dry-runs the install set with the submitted credential before it
+   * accepts, so a refusal here names the missing verbs — not the controller's
+   * silent Forbidden loop.
+   */
+  addNamespaceGrain: (data: NamespaceOnboardRequest) =>
+    request<{ message?: string }>({
+      url: '/api/v1/cube/clusters/add',
+      method: 'POST',
+      data: { ...data, accessScope: 'namespace' },
+    }),
   onboardNamespace: (data: unknown) => request<void>({ url: '/api/v1/cube/clusters/nsquota/onboard', method: 'POST', data }),
   /**
    * Releases a space from its project: the ownership labels, the bindings warden

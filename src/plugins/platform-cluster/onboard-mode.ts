@@ -1,16 +1,18 @@
 import type { ClusterInfo, CredentialKind, OnboardCapabilities, OnboardMode } from '@/types/api'
 
-/** The two paths a cluster can take into the platform. */
-export type OnboardPath = 'push' | 'register'
+/** The paths a cluster can take into the platform. */
+export type OnboardPath = 'push' | 'register' | 'namespace'
 
 const MODE_LABEL: Record<OnboardPath, string> = {
   push: '平台推送',
   register: '成员自注册',
+  namespace: '命名空间接入',
 }
 
 const MODE_HINT: Record<OnboardPath, string> = {
   push: '平台把 warden 等组件安装进目标集群，需要该集群的管理员 KubeConfig',
   register: '在目标集群执行安装命令，由该集群的 warden 主动注册，平台不收管理员凭据',
+  namespace: '只接入你的一个命名空间：凭据只需该命名空间内的权限，平台不管理其余部分',
 }
 
 const CREDENTIAL_LABEL: Record<Exclude<CredentialKind, ''>, string> = {
@@ -31,13 +33,18 @@ export function onboardPath(value: OnboardMode | undefined): OnboardPath | '' {
   return value === 'push' || value === 'register' ? value : ''
 }
 
-export function onboardPathLabel(value: OnboardMode | undefined): string {
-  const path = onboardPath(value)
+export function onboardPathLabel(value: OnboardMode | OnboardPath | undefined): string {
+  const path = value === 'namespace' ? value : onboardPath(value)
   return path ? MODE_LABEL[path] : '未记录'
 }
 
 export function onboardPathHint(path: OnboardPath): string {
   return MODE_HINT[path]
+}
+
+/** The grain a record carries: a namespace-grain member owns one namespace only. */
+export function clusterAccessScope(cluster: ClusterInfo | undefined): 'cluster' | 'namespace' {
+  return cluster?.accessScope === 'namespace' ? 'namespace' : 'cluster'
 }
 
 export function credentialLabel(kind: CredentialKind | undefined): string {

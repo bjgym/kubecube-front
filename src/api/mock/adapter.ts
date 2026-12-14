@@ -1180,6 +1180,14 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   }
 
   if (path === '/api/v1/cube/extend/configmap/kubecube-auth-config') return response(config, {})
+  if (path === '/api/v1/cube/clusters/capabilities')
+    return response(config, { pushAvailable: true, defaultMode: 'push', namespaceGrainAvailable: true })
+  if (path === '/api/v1/cube/clusters/add' && method === 'POST') {
+    // The real backend dry-runs the install set with the submitted credential
+    // before it accepts; the mock mirrors the accept so the dialog's success
+    // path is exercisable offline.
+    return response(config, { message: 'success' })
+  }
   if (path === '/api/v1/cube/clusters/info' || path === '/api/v1/cube/clusters/namespaces')
     return response(config, { items: clusters, total: clusters.length })
   if (path === '/api/v2/logseer/extends/logconfigs') {

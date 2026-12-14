@@ -185,7 +185,33 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
                 </Space>
               ),
             },
-            { key: 'role', label: '用途', children: cluster.isMemberCluster ? '业务集群' : '管控集群' },
+            {
+              key: 'role',
+              label: '用途',
+              children: cluster.isMemberCluster
+                ? cluster.accessScope === 'namespace'
+                  ? '业务集群（命名空间级）'
+                  : '业务集群'
+                : '管控集群',
+            },
+            // The grain's managed namespace and verification level are the two
+            // facts a namespace-grain reader needs; both stay empty for
+            // cluster-grain members, whose verification is the state machine.
+            ...(cluster.accessScope === 'namespace'
+              ? [
+                  { key: 'managedNs', label: '管辖命名空间', children: cluster.managedNamespace || '—' },
+                  {
+                    key: 'verified',
+                    label: '验证层级',
+                    children:
+                      cluster.verifiedLevel === 'operational'
+                        ? 'operational（agent 已部署并上报）'
+                        : cluster.verifiedLevel === 'observed'
+                          ? 'observed（凭据可读，无 agent）'
+                          : 'recorded（已记录，未验证）',
+                  },
+                ]
+              : []),
             // How the cluster got here and what the platform holds for it. These
             // are the two facts a reader of this page most needs and the two the
             // page did not answer before: a pushed cluster leaves the platform

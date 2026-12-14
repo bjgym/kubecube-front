@@ -98,6 +98,25 @@ export const clusters: ClusterInfo[] = [
     statusReason: 'waiting for a heartbeat from the member cluster',
     annotations: { 'cluster.kubecube.io/cn-name': '边缘集群 · 青岛' },
   },
+  // A namespace-grain member: the platform owns one namespace of a cluster it
+  // does not manage. Its grain and verification level are the facts the list's
+  // role tag and the detail page render; node aggregates are absent by design.
+  {
+    clusterName: 'vendor-suzhou',
+    clusterDisplayName: '供应商环境 · 苏州',
+    clusterDescription: '只接入供应商集群的一个命名空间',
+    isMemberCluster: true,
+    namespaceCount: 1,
+    status: 'normal',
+    isWritable: true,
+    accessScope: 'namespace',
+    managedNamespace: 'vendor-prod',
+    verifiedLevel: 'observed',
+    onboardMode: 'push',
+    credentialKind: 'serviceaccount',
+    statusReason: 'cluster(vendor-suzhou) is observed',
+    annotations: { 'cluster.kubecube.io/cn-name': '供应商环境 · 苏州' },
+  },
 ]
 
 // A cluster record written before the platform stamped its onboard mode. The

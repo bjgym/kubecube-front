@@ -75,8 +75,26 @@ export interface ClusterInfo {
   }
   /** Facts about the profile a reader needs to trust it correctly. */
   capabilityNotes?: string[]
+  /**
+   * The membership grain. `cluster` (and the empty value every record
+   * predating the field carries) owns the whole cluster; `namespace` owns
+   * exactly one namespace of a cluster the platform does not manage.
+   */
+  accessScope?: AccessScope
+  /** The one namespace a namespace-grain member owns. */
+  managedNamespace?: string
+  /**
+   * How far capability verification has gone for a namespace-grain member:
+   * `recorded` lists it, `observed` proves the credential's reads, and
+   * `operational` means the ns-mode agent is deployed and reporting. Empty
+   * for cluster-grain members.
+   */
+  verifiedLevel?: 'recorded' | 'observed' | 'operational' | ''
   [key: string]: unknown
 }
+
+/** What a membership owns. `` is the historical default (cluster scope). */
+export type AccessScope = 'cluster' | 'namespace' | ''
 
 /**
  * How a cluster came to be one of this platform's.
@@ -97,6 +115,18 @@ export type CredentialKind = 'admin' | 'serviceaccount' | ''
 export interface OnboardCapabilities {
   pushAvailable: boolean
   defaultMode: OnboardMode
+  /** Whether this pivot accepts namespace-grain members. Always true; the preflight verifies each credential. */
+  namespaceGrainAvailable: boolean
+}
+
+/** The body of a namespace-grain onboarding: one namespace of a cluster the platform does not manage. */
+export interface NamespaceOnboardRequest {
+  clusterName: string
+  clusterDisplayName?: string
+  description?: string
+  managedNamespace: string
+  /** base64 of the kubeconfig text, which must hold full rights inside the managed namespace. */
+  kubeConfig: string
 }
 
 export interface NamespaceInfo {
