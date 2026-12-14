@@ -6,6 +6,8 @@ import { FileCode2, RefreshCw, Server } from 'lucide-react'
 import { useState } from 'react'
 import { clusterApi } from '@/api/cluster'
 import { monitorApi } from '@/api/observability'
+import { instantValue } from '@/domain/dashboard/prometheus'
+import { formatMetricValue } from '@/domain/monitor-metric'
 import { resourceApi } from '@/api/resource'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState, LoadingState } from '@/shell/components/feedback.tsx'
@@ -308,21 +310,26 @@ function ClusterMonitor({ cluster, label }: { cluster: string; label: string }) 
     queryKey: ['cluster-monitor-overview', cluster],
     queryFn: async () => {
       const responses = await Promise.all(queries.map((item) => monitorApi.query({ query: item.query, time: Date.now() / 1000 })))
-      return queries.map((item, index) => ({
-        ...item,
-        value: Number(record(record(record(record(responses[index]).data).result?.[0]).value)[1] || 0),
-      }))
+      // A failed or empty Prometheus response is *no data*, not zero: showing
+      // "0 个节点" and "0.0% 空闲" for a reachable cluster reads as a healthy
+      // empty cluster and hides that monitoring is broken.
+      return queries.map((item, index) => ({ ...item, value: instantValue(responses[index]) }))
     },
     refetchInterval: 30_000,
+    retry: 1,
   })
+  if (query.isError) {
+    return (
+      <div className="mb-3">
+        <ErrorState description={userFacingError(query.error)} onRetry={() => void query.refetch()} />
+      </div>
+    )
+  }
   return (
     <div className="grid gap-3 md:grid-cols-3">
       {queries.map((definition, index) => {
         const metric = query.data?.[index]
-        const display =
-          definition.unit === '%'
-            ? `${(Number(metric?.value || 0) * 100).toFixed(1)}%`
-            : `${Number(metric?.value || 0).toLocaleString()} ${definition.unit}`
+        const display = formatMetricValue(metric?.value, definition.unit, definition.unit === '%')
         return (
           <Panel key={definition.label}>
             <PanelBody>
