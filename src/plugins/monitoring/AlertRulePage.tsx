@@ -13,6 +13,7 @@ import { useScopeState } from '@/shell/scope-service'
 import type { KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { normalDimensions, normalOperators, normalRuleExpression } from '@/domain/alert-rule'
+import { alertNamespace, alertNamespaceHint, projectNamespaceOf } from '@/domain/alert-namespace'
 import {
   blankGroup,
   blankRule,
@@ -107,7 +108,11 @@ export function AlertRuleListPage({ ctx, platform }: { ctx: Context; platform: b
   const clustersQuery = useQuery({ queryKey: ['alert-clusters'], queryFn: () => clusterApi.list({ prune: true }), enabled: platform })
   const clusters = clustersQuery.data?.items || []
   const targetCluster = cluster || (platform ? platformControlCluster : scope.cluster)
-  const namespace = platform ? 'kubecube-monitoring' : scope.namespace
+  // A rule belongs to the project, not to the space being viewed: reading it
+  // from the selected space showed an empty list from one space and the rules
+  // from another, in the same project.
+  const project = scope.projects.find((item) => item.metadata.name === scope.project)
+  const namespace = alertNamespace({ platform, projectNamespace: projectNamespaceOf(project), namespace: scope.namespace })
   const rulesQuery = useQuery({
     queryKey: ['prometheus-rules', targetCluster, namespace],
     queryFn: () =>
@@ -196,7 +201,7 @@ export function AlertRuleListPage({ ctx, platform }: { ctx: Context; platform: b
       <PageHeader
         breadcrumbs={platform ? ['平台治理', '告警管理'] : ['资源控制台', '告警管理']}
         title={platform ? '全局告警规则' : '告警规则'}
-        description={`管理 ${namespace || '当前空间'} 中的 PrometheusRule。`}
+        description={alertNamespaceHint(namespace || '当前空间', platform)}
         actions={
           <>
             {platform ? (
@@ -277,7 +282,11 @@ export function AlertRuleEditorPage({
   const scope = useScopeState()
   const [name, setName] = useState(instance || '')
   const [groupsValue, setGroupsValue] = useState<EditableGroup[]>([blankGroup()])
-  const namespace = platform ? 'kubecube-monitoring' : scope.namespace
+  // A rule belongs to the project, not to the space being viewed: reading it
+  // from the selected space showed an empty list from one space and the rules
+  // from another, in the same project.
+  const project = scope.projects.find((item) => item.metadata.name === scope.project)
+  const namespace = alertNamespace({ platform, projectNamespace: projectNamespaceOf(project), namespace: scope.namespace })
   const cluster = platform ? clusterName || '' : scope.cluster
   const loaded = useQuery({
     queryKey: ['prometheus-rule', cluster, namespace, instance],

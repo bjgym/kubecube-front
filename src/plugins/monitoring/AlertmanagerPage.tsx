@@ -6,6 +6,7 @@ import { Bell, Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { clusterApi } from '@/api/cluster'
 import { resourceApi } from '@/api/resource'
+import { alertNamespace, alertNamespaceHint, projectNamespaceOf } from '@/domain/alert-namespace'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState } from '@/shell/components/feedback.tsx'
 import { FieldGrid, Panel, PanelBody, PanelToolbar, Section } from '@/shell/components/primitives.tsx'
@@ -46,7 +47,11 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
   const clusters = clustersQuery.data?.items || []
   const platformControlCluster = scope.clusters.find((item) => !item.isMemberCluster)?.clusterName || ''
   const targetCluster = cluster || (platform ? platformControlCluster : scope.cluster)
-  const namespace = platform ? 'kubecube-monitoring' : scope.namespace
+  // A rule belongs to the project, not to the space being viewed: reading it
+  // from the selected space showed an empty list from one space and the rules
+  // from another, in the same project.
+  const project = scope.projects.find((item) => item.metadata.name === scope.project)
+  const namespace = alertNamespace({ platform, projectNamespace: projectNamespaceOf(project), namespace: scope.namespace })
   const configsQuery = useQuery({
     queryKey: ['alertmanager-configs', targetCluster, namespace],
     queryFn: () =>
@@ -189,7 +194,7 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
       <PageHeader
         breadcrumbs={platform ? ['平台治理', '告警管理'] : ['资源控制台', '告警管理']}
         title={platform ? '全局告警配置' : '告警策略组'}
-        description={`管理 ${namespace || '当前空间'} 中的 AlertmanagerConfig 路由与接收人。`}
+        description={`${alertNamespaceHint(namespace || '当前空间', platform)} 管理其中的 AlertmanagerConfig 路由与接收人。`}
         actions={
           <>
             {platform ? (
