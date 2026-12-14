@@ -1,6 +1,21 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Descriptions, InputNumber, Modal, Space, Select, Switch, Table, Tabs, Tag, Typography, message } from 'antd'
+import {
+  Alert,
+  Button,
+  Descriptions,
+  InputNumber,
+  Modal,
+  Segmented,
+  Space,
+  Select,
+  Switch,
+  Table,
+  Tabs,
+  Tag,
+  Typography,
+  message,
+} from 'antd'
 import type { TableColumnsType } from 'antd'
 import { ExternalLink, FileCode2, Pencil, RefreshCw, ScrollText, TerminalSquare } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -11,6 +26,15 @@ import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { CodeBlock, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { containerDetailPath } from '@/domain/container-route'
+import {
+  EVENT_REFRESH_INTERVALS,
+  EVENT_TYPES,
+  eventFieldSelector,
+  eventInScope,
+  eventRowKey,
+  filterEventType,
+  type EventScope,
+} from '@/domain/event-scope'
 import {
   configFacts,
   ingressFacts,
@@ -212,6 +236,12 @@ export function ResourceDetailPage({
   const [previousLogs, setPreviousLogs] = useState(false)
   const [externalEdits, setExternalEdits] = useState<Record<string, ExternalPortEdit>>({})
   const [externalSaving, setExternalSaving] = useState(false)
+  // The event tab could show the resource's own events or its Pods', narrow to
+  // one Pod, and filter to Warning; the rewrite sent one fixed selector.
+  const [eventScope, setEventScope] = useState<EventScope>('resource')
+  const [eventPod, setEventPod] = useState('')
+  const [eventType, setEventType] = useState('')
+  const [eventRefreshMs, setEventRefreshMs] = useState(0)
 
   const context = resourceContext(scope, name)
   const ready = scopeReady(scope, config)
@@ -332,8 +362,15 @@ export function ResourceDetailPage({
     }
   }
 
+  const eventSelector = eventFieldSelector({
+    scope: eventScope,
+    name,
+    kind: resource?.kind || config.kind,
+    pod: eventPod,
+  })
   const eventsQuery = useQuery({
-    queryKey: ['resource-events', scope.cluster, scope.namespace, name, resource?.kind],
+    queryKey: ['resource-events', scope.cluster, scope.namespace, name, resource?.kind, eventScope, eventPod],
+    refetchInterval: eventRefreshMs || false,
     queryFn: async () => {
       const response = await resourceApi.list(
         eventDefinition,
@@ -341,16 +378,19 @@ export function ResourceDetailPage({
         {
           pageNum: 1,
           pageSize: 300,
-          fieldSelector: `involvedObject.name=${name},involvedObject.kind=${resource?.kind || config.kind}`,
+          fieldSelector: eventSelector,
           sortName: 'lastTimestamp',
           sortOrder: 'desc',
           sortFunc: 'time',
         },
         { silent: true },
       )
+      // The proxy may ignore the field selector, so the rows are filtered again
+      // against the same scope the request asked for.
+      const podNames = relatedPods.map((pod) => pod.metadata.name)
       return (response.items || [])
         .map((item) => item as EventResource)
-        .filter((event) => event.involvedObject?.name === name && event.involvedObject?.kind === (resource?.kind || config.kind))
+        .filter((event) => eventInScope(event, { scope: eventScope, name, kind: resource?.kind || config.kind, pod: eventPod }, podNames))
         .sort(
           (left, right) =>
             Date.parse(String(right.lastTimestamp || right.metadata.creationTimestamp || '')) -
@@ -706,26 +746,64 @@ export function ResourceDetailPage({
                   />
                 ) : null}
                 {tab === 'event' ? (
-                  <Table<EventResource>
-                    loading={eventsQuery.isLoading}
-                    rowKey={(event) => event.metadata.uid || event.metadata.name}
-                    dataSource={eventRows}
-                    pagination={{ pageSize: 20, hideOnSinglePage: true }}
-                    columns={[
-                      {
-                        title: '时间',
-                        render: (_value, event) => formatDate(event.lastTimestamp || event.metadata.creationTimestamp, true),
-                      },
-                      {
-                        title: '类型',
-                        render: (_value, event) => <Tag color={event.type === 'Warning' ? 'red' : 'blue'}>{event.type || 'Normal'}</Tag>,
-                      },
-                      { title: '原因', dataIndex: 'reason' },
-                      { title: '消息', dataIndex: 'message', ellipsis: true },
-                      { title: '次数', dataIndex: 'count', width: 80 },
-                    ]}
-                    locale={{ emptyText: '暂无事件' }}
-                  />
+                  <>
+                    <div className="mb-3 flex flex-wrap items-center gap-2">
+                      <Segmented
+                        value={eventScope}
+                        options={[
+                          { value: 'resource', label: '当前资源' },
+                          { value: 'pods', label: `关联 Pod（${relatedPods.length}）` },
+                        ]}
+                        onChange={(value) => {
+                          setEventScope(value as EventScope)
+                          setEventPod('')
+                        }}
+                      />
+                      {eventScope === 'pods' ? (
+                        <Select
+                          className="min-w-[200px]"
+                          allowClear
+                          value={eventPod || undefined}
+                          placeholder="全部关联 Pod"
+                          options={relatedPods.map((pod) => ({ value: pod.metadata.name, label: pod.metadata.name }))}
+                          onChange={(value) => setEventPod(value || '')}
+                        />
+                      ) : null}
+                      <Select
+                        className="w-[140px]"
+                        value={eventType}
+                        options={EVENT_TYPES.map((entry) => ({ value: entry.value, label: entry.label }))}
+                        onChange={setEventType}
+                      />
+                      <Select
+                        className="w-[130px]"
+                        value={eventRefreshMs}
+                        options={EVENT_REFRESH_INTERVALS.map((entry) => ({ value: entry.value, label: entry.label }))}
+                        onChange={setEventRefreshMs}
+                      />
+                    </div>
+                    <Table<EventResource>
+                      loading={eventsQuery.isLoading}
+                      rowKey={(event) => eventRowKey(event)}
+
+                      pagination={{ pageSize: 20, hideOnSinglePage: true }}
+                      columns={[
+                        {
+                          title: '时间',
+                          render: (_value, event) => formatDate(event.lastTimestamp || event.metadata.creationTimestamp, true),
+                        },
+                        {
+                          title: '类型',
+                          render: (_value, event) => <Tag color={event.type === 'Warning' ? 'red' : 'blue'}>{event.type || 'Normal'}</Tag>,
+                        },
+                        { title: '原因', dataIndex: 'reason' },
+                        { title: '消息', dataIndex: 'message', ellipsis: true },
+                        { title: '次数', dataIndex: 'count', width: 80 },
+                      ]}
+                      locale={{ emptyText: '暂无事件' }}
+                      dataSource={filterEventType(eventRows, eventType)}
+                    />
+                  </>
                 ) : null}
                 {tab === 'condition' ? (
                   <Table<Record<string, any>>
