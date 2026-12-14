@@ -33,7 +33,11 @@ import {
   eventInScope,
   eventRowKey,
   filterEventType,
+  filterJobs,
+  deleteJobMessage,
+  JOB_STATES,
   type EventScope,
+  type JobState,
 } from '@/domain/event-scope'
 import {
   configFacts,
@@ -242,6 +246,10 @@ export function ResourceDetailPage({
   const [eventPod, setEventPod] = useState('')
   const [eventType, setEventType] = useState('')
   const [eventRefreshMs, setEventRefreshMs] = useState(0)
+  // A CronJob that has produced two hundred tasks is a wall of rows; the
+  // failures are the ones an operator is looking for.
+  const [jobStateFilter, setJobStateFilter] = useState<JobState>('all')
+  const [jobPods, setJobPods] = useState<KubeResource | null>(null)
 
   const context = resourceContext(scope, name)
   const ready = scopeReady(scope, config)
@@ -361,6 +369,30 @@ export function ResourceDetailPage({
       setLogBusy(false)
     }
   }
+
+  const jobPodsQuery = useQuery({
+    queryKey: ['resource-job-pods', scope.cluster, scope.namespace, jobPods?.metadata.name, jobPods?.metadata.uid],
+    queryFn: async () => {
+      const response = await resourceApi.list(
+        podDefinition,
+        resourceContext(scope),
+        { pageNum: 1, pageSize: 200, fieldSelector: `involvedObject.name=${jobPods?.metadata.name}` },
+        { silent: true },
+      )
+      // The Pod list API filters by `selector`/`fieldSelector`; a Job's Pods
+      // are found by the owner reference, which the client can check exactly.
+      const ownerUid = String(jobPods?.metadata.uid || '')
+      return (response.items || []).filter((pod) => ownedBy(pod, new Set([ownerUid])))
+    },
+    enabled: Boolean(jobPods),
+  })
+  const deleteJobMutation = useMutation({
+    mutationFn: (job: KubeResource) => resourceApi.delete(jobDefinition, resourceContext(scope, job.metadata.name)),
+    onSuccess: async (_result, job) => {
+      void message.success(`任务 ${job.metadata.name} 已删除`)
+      await queryClient.invalidateQueries({ queryKey: ['resource-related-jobs', config.key] })
+    },
+  })
 
   const eventSelector = eventFieldSelector({
     scope: eventScope,
@@ -725,25 +757,68 @@ export function ResourceDetailPage({
                   />
                 ) : null}
                 {tab === 'jobs' ? (
-                  <Table
-                    loading={jobsQuery.isLoading}
-                    rowKey={(job) => job.metadata.uid || job.metadata.name}
-                    dataSource={jobsQuery.data || []}
-                    columns={[
-                      { title: '任务名称', render: (_value, job) => job.metadata.name },
-                      {
-                        title: '完成 / 目标',
-                        render: (_value, job) => `${asText(record(job.status).succeeded)} / ${asText(record(job.spec).completions)}`,
-                      },
-                      {
-                        title: '状态',
-                        render: (_value, job) => <StatusBadge status={jobPhase(job)} />,
-                      },
-                      { title: '创建时间', render: (_value, job) => formatDate(job.metadata.creationTimestamp) },
-                    ]}
-                    pagination={false}
-                    locale={{ emptyText: '暂无关联任务' }}
-                  />
+                  <>
+                    <div className="mb-3 flex flex-wrap items-center gap-2">
+                      <Select
+                        className="w-[150px]"
+                        value={jobStateFilter}
+                        options={JOB_STATES.map((entry) => ({ value: entry.value, label: entry.label }))}
+                        onChange={(value) => setJobStateFilter(value as JobState)}
+                      />
+                      <Typography.Text type="secondary">
+                        共 {filterJobs(jobsQuery.data || [], jobStateFilter, (job) => jobPhase(job)).length} 个任务
+                      </Typography.Text>
+                    </div>
+                    <Table
+                      loading={jobsQuery.isLoading}
+                      rowKey={(job) => job.metadata.uid || job.metadata.name}
+                      dataSource={filterJobs(jobsQuery.data || [], jobStateFilter, (job) => jobPhase(job))}
+                      columns={[
+                        { title: '任务名称', render: (_value, job) => job.metadata.name },
+                        {
+                          title: '完成 / 目标',
+                          render: (_value, job) => `${asText(record(job.status).succeeded)} / ${asText(record(job.spec).completions)}`,
+                        },
+                        {
+                          title: '状态',
+                          render: (_value, job) => <StatusBadge status={jobPhase(job)} />,
+                        },
+                        { title: '创建时间', render: (_value, job) => formatDate(job.metadata.creationTimestamp) },
+                        {
+                          title: '操作',
+                          align: 'right',
+                          width: 160,
+                          render: (_value, job) => (
+                            <Space size={2}>
+                              <Button type="link" size="small" onClick={() => setJobPods(job)}>
+                                Pods
+                              </Button>
+                              {writeAllowed ? (
+                                <Button
+                                  type="link"
+                                  size="small"
+                                  danger
+                                  onClick={() =>
+                                    Modal.confirm({
+                                      title: '删除任务',
+                                      content: deleteJobMessage(job.metadata.name),
+                                      okText: '确认删除',
+                                      okButtonProps: { danger: true },
+                                      onOk: () => deleteJobMutation.mutateAsync(job),
+                                    })
+                                  }
+                                >
+                                  删除
+                                </Button>
+                              ) : null}
+                            </Space>
+                          ),
+                        },
+                      ]}
+                      pagination={false}
+                      locale={{ emptyText: '暂无关联任务' }}
+                    />
+                  </>
                 ) : null}
                 {tab === 'event' ? (
                   <>
@@ -1007,6 +1082,43 @@ export function ResourceDetailPage({
           }}
         />
       </Panel>
+      <Modal
+        open={Boolean(jobPods)}
+        title={`任务 ${jobPods?.metadata.name || ''} 的 Pods`}
+        footer={null}
+        width="min(820px, 96vw)"
+        onCancel={() => setJobPods(null)}
+      >
+        <Table<KubeResource>
+          size="small"
+          rowKey={(pod) => pod.metadata.uid || pod.metadata.name}
+          loading={jobPodsQuery.isLoading}
+          dataSource={jobPodsQuery.data || []}
+          pagination={false}
+          columns={[
+            {
+              title: 'Pod 名称',
+              render: (_value, pod) => (
+                <Button
+                  type="link"
+                  styles={{ root: { paddingInline: 0 } }}
+                  onClick={() => {
+                    setJobPods(null)
+                    void ctx.router.navigate(scopedPath(ctx, `/control/pods/${encodeURIComponent(pod.metadata.name)}/info`))
+                  }}
+                >
+                  {pod.metadata.name}
+                </Button>
+              ),
+            },
+            { title: '状态', render: (_value, pod) => <StatusBadge status={asText(record(pod.status).phase)} /> },
+            { title: '节点', render: (_value, pod) => asText(record(pod.spec).nodeName) },
+            { title: '创建时间', render: (_value, pod) => formatDate(pod.metadata.creationTimestamp) },
+          ]}
+          locale={{ emptyText: '该任务还没有 Pod' }}
+        />
+      </Modal>
+
       <YamlEditorModal
         ctx={ctx}
         open={yamlOpen}

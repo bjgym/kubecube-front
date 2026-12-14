@@ -82,3 +82,40 @@ export const EVENT_REFRESH_INTERVALS = [
 export function eventRowKey(event: { metadata?: { uid?: string; name?: string } }): string {
   return event.metadata?.uid || event.metadata?.name || ''
 }
+
+/**
+ * The CronJob task list.
+ *
+ * The Vue page let an operator filter the tasks a CronJob produced (all /
+ * completed / running / failed), drill from a task into the Pods it ran, and
+ * delete one task's history. The React page lists the tasks with no filter and
+ * no per-row action, so a CronJob that has produced two hundred tasks is a wall
+ * of rows with no way to see the failures.
+ */
+
+export type JobState = 'all' | 'completed' | 'running' | 'failed'
+
+export const JOB_STATES: Array<{ value: JobState; label: string }> = [
+  { value: 'all', label: '全部任务' },
+  { value: 'completed', label: '已完成' },
+  { value: 'running', label: '执行中' },
+  { value: 'failed', label: '失败' },
+]
+
+/** Which bucket a task falls into, from the phase `jobPhase` reads. */
+export function jobState(phase: string | undefined): Exclude<JobState, 'all'> {
+  if (phase === 'Complete') return 'completed'
+  if (phase === 'Failed') return 'failed'
+  return 'running'
+}
+
+/** Keeps the tasks in the requested bucket; `all` keeps everything. */
+export function filterJobs<T extends Record<string, unknown>>(jobs: T[], state: JobState, phaseOf: (job: T) => string | undefined): T[] {
+  if (state === 'all') return jobs
+  return jobs.filter((job) => jobState(phaseOf(job)) === state)
+}
+
+/** The confirmation a task deletion asks, which deletes history rather than work. */
+export function deleteJobMessage(jobName: string): string {
+  return `删除任务 ${jobName} 会同时删除它产生的 Pod 与执行记录，无法恢复；CronJob 仍会按计划创建下一次任务。确定删除吗？`
+}

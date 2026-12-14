@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { EVENT_REFRESH_INTERVALS, EVENT_TYPES, eventFieldSelector, eventInScope, eventRowKey, filterEventType } from '@/domain/event-scope'
+import {
+  EVENT_REFRESH_INTERVALS,
+  EVENT_TYPES,
+  JOB_STATES,
+  deleteJobMessage,
+  eventFieldSelector,
+  eventInScope,
+  eventRowKey,
+  filterEventType,
+  filterJobs,
+  jobState,
+} from '@/domain/event-scope'
 
 const deploymentEvents = [
   { involvedObject: { name: 'shop-web', kind: 'Deployment' }, type: 'Normal' },
@@ -68,5 +79,36 @@ describe('event row key', () => {
     expect(eventRowKey({ metadata: { uid: 'uid-1', name: 'shop-web.17a' } })).toBe('uid-1')
     expect(eventRowKey({ metadata: { name: 'shop-web.17a' } })).toBe('shop-web.17a')
     expect(eventRowKey({})).toBe('')
+  })
+})
+
+describe('CronJob tasks', () => {
+  const jobs = [
+    { name: 'shop-web-29100000', phase: 'Complete' },
+    { name: 'shop-web-29100001', phase: 'Running' },
+    { name: 'shop-web-29100002', phase: 'Failed' },
+  ]
+
+  it('reads the phase into the three buckets', () => {
+    expect(jobState('Complete')).toBe('completed')
+    expect(jobState('Failed')).toBe('failed')
+    expect(jobState('Running')).toBe('running')
+    expect(jobState(undefined)).toBe('running')
+  })
+
+  it('filters the task list, keeping everything for 全部任务', () => {
+    expect(filterJobs(jobs, 'all', (job) => job.phase)).toHaveLength(3)
+    expect(filterJobs(jobs, 'failed', (job) => job.phase).map((job) => job.name)).toEqual(['shop-web-29100002'])
+    expect(filterJobs(jobs, 'completed', (job) => job.phase)).toHaveLength(1)
+  })
+
+  it('offers the four filter options', () => {
+    expect(JOB_STATES.map((entry) => entry.value)).toEqual(['all', 'completed', 'running', 'failed'])
+  })
+
+  it('says a task deletion removes history, not the schedule', () => {
+    const message = deleteJobMessage('shop-web-29100002')
+    expect(message).toContain('shop-web-29100002')
+    expect(message).toContain('按计划创建下一次任务')
   })
 })
