@@ -167,6 +167,17 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
     },
   })
 
+  // A manual retry re-runs the takeover with the same record. The controller
+  // retries unreachable clusters by itself; this covers the states outside
+  // that loop — a deploy that failed on an authorization answer.
+  const retryMutation = useMutation({
+    mutationFn: (name: string) => clusterApi.retry(name),
+    onSuccess: async () => {
+      void message.success('已发起重试，平台将重新执行接入流程；状态会在几秒内刷新。')
+      await queryClient.invalidateQueries({ queryKey: ['platform-clusters'] })
+    },
+  })
+
   // Namespace-grain onboarding: the backend dry-runs the install set with the
   // submitted credential before accepting, so a failure here names the missing
   // verbs instead of the controller's silent Forbidden loop.
@@ -303,6 +314,11 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
               >
                 编辑
               </Button>
+              {actions.canRetry ? (
+                <Button type="link" size="small" onClick={() => retryMutation.mutate(cluster.clusterName)}>
+                  重试接入
+                </Button>
+              ) : null}
               <Button type="link" size="small" danger disabled={!actions.canRemove} onClick={() => setRemoving(cluster)}>
                 移除
               </Button>
@@ -746,6 +762,19 @@ function prerequisites() {
 }
 
 function RemoveClusterModal({ cluster, onClose }: { cluster?: ClusterInfo; onClose: () => void }) {
+  const queryClient = useQueryClient()
+  // The confirm input's value is keyed by the opened cluster: remounting the
+  // Input on a new cluster resets the typed name without an effect.
+  const [confirmName, setConfirmName] = useState('')
+  const removeMutation = useMutation({
+    mutationFn: (name: string) => clusterApi.remove(name),
+    onSuccess: async () => {
+      void message.success('集群记录已移除；若成员侧组件尚未卸载，请按上方步骤在集群中清理。')
+      setConfirmName('')
+      onClose()
+      await queryClient.invalidateQueries({ queryKey: ['platform-clusters'] })
+    },
+  })
   const guidance = cluster ? clusterActions(cluster).removeGuidance : 'unknown'
   const steps =
     guidance === 'push'
@@ -797,10 +826,31 @@ function RemoveClusterModal({ cluster, onClose }: { cluster?: ClusterInfo; onClo
           </span>
         </Tooltip>
       </Typography.Text>
-      <div className="mt-4 text-right">
-        <Button type="primary" onClick={onClose}>
-          我知道了
-        </Button>
+      <div className="mt-4">
+        <Form layout="vertical">
+          <Form.Item
+            label={
+              <span className="text-xs">
+                输入 <Typography.Text code>{cluster?.clusterName || ''}</Typography.Text> 以确认移除平台记录
+              </span>
+            }
+            className="mb-2"
+          >
+            <Input value={confirmName} onChange={(event) => setConfirmName(event.target.value)} placeholder={cluster?.clusterName || ''} />
+          </Form.Item>
+        </Form>
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose}>取消</Button>
+          <Button
+            type="primary"
+            danger
+            disabled={confirmName !== cluster?.clusterName || removeMutation.isPending}
+            loading={removeMutation.isPending}
+            onClick={() => cluster && removeMutation.mutate(cluster.clusterName)}
+          >
+            移除平台记录
+          </Button>
+        </div>
       </div>
     </Modal>
   )

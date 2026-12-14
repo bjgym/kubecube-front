@@ -1182,10 +1182,29 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   if (path === '/api/v1/cube/extend/configmap/kubecube-auth-config') return response(config, {})
   if (path === '/api/v1/cube/clusters/capabilities')
     return response(config, { pushAvailable: true, defaultMode: 'push', namespaceGrainAvailable: true })
+  if (path === '/api/v1/cube/clusters/capabilities' && method === 'GET')
+    return response(config, { pushAvailable: true, defaultMode: 'push', namespaceGrainAvailable: true })
   if (path === '/api/v1/cube/clusters/add' && method === 'POST') {
     // The real backend dry-runs the install set with the submitted credential
     // before it accepts; the mock mirrors the accept so the dialog's success
     // path is exercisable offline.
+    return response(config, { message: 'success' })
+  }
+  const clusterRetry = path.match(/^\/api\/v1\/cube\/clusters\/([^/]+)\/retry$/)
+  if (clusterRetry && method === 'POST') {
+    const item = clusters.find((c) => c.clusterName === decode(clusterRetry[1]))
+    if (!item) fail(config, 404, `集群 ${decode(clusterRetry[1])} 不存在`)
+    item.status = 'processing'
+    item.statusReason = 'manual retry requested; re-running the takeover'
+    return response(config, { message: 'success' })
+  }
+  const clusterRemove = path.match(/^\/api\/v1\/cube\/clusters\/([^/]+)$/)
+  if (clusterRemove && method === 'DELETE') {
+    const name = decode(clusterRemove[1])
+    const idx = clusters.findIndex((c) => c.clusterName === name)
+    if (idx < 0) fail(config, 404, `集群 ${name} 不存在`)
+    if (clusters[idx].clusterName === 'pivot-cluster') fail(config, 400, '管控集群的记录不能移除')
+    clusters.splice(idx, 1)
     return response(config, { message: 'success' })
   }
   if (path === '/api/v1/cube/clusters/info' || path === '/api/v1/cube/clusters/namespaces')

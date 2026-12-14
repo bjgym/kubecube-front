@@ -141,15 +141,21 @@ export interface ClusterActions {
   canRemove: boolean
   canEdit: boolean
   removeGuidance: 'push' | 'register' | 'unknown'
+  /** A retry applies to the failed/stalled states, not to a healthy cluster. */
+  canRetry: boolean
 }
 
 export function clusterActions(cluster: ClusterInfo): ClusterActions {
   const mode = onboardPath(clusterOnboardMode(cluster))
   const busy = cluster.status === 'processing' || cluster.status === 'deleting'
   const removable = cluster.isMemberCluster && !busy
+  // Retryable: the failed states plus a stalled takeover. A healthy cluster
+  // has nothing to retry, and a deleting one is answered server-side.
+  const canRetry = cluster.isMemberCluster && (cluster.status === 'abnormal' || cluster.status === 'processing')
   return {
     canRemove: removable,
     canEdit: !busy,
     removeGuidance: mode === 'push' || mode === 'register' ? mode : 'unknown',
+    canRetry,
   }
 }

@@ -44,6 +44,23 @@ export const clusterApi = {
       method: 'POST',
       data: { ...data, accessScope: 'namespace' },
     }),
+  /**
+   * Manually retries a member's takeover. The controller retries unreachable
+   * clusters on its own; this is for the states outside that loop — a deploy
+   * that failed on an authorization answer, where re-running with the same
+   * record is what the operator wants after fixing the credential.
+   */
+  retry: (clusterName: string) =>
+    request<{ message?: string }>({ url: `/api/v1/cube/clusters/${encodeURIComponent(clusterName)}/retry`, method: 'POST' }),
+  /**
+   * Removes the cluster record from the platform. The record's finalizer
+   * carries the member-side teardown; a stuck record (a member that went dark,
+   * a deploy that never finished) releases as soon as that cleanup can run.
+   * This is the platform-side step the 移除集群记录 dialog described but could
+   * not perform.
+   */
+  remove: (clusterName: string) =>
+    request<{ message?: string }>({ url: `/api/v1/cube/clusters/${encodeURIComponent(clusterName)}`, method: 'DELETE' }),
   onboardNamespace: (data: unknown) => request<void>({ url: '/api/v1/cube/clusters/nsquota/onboard', method: 'POST', data }),
   /**
    * Releases a space from its project: the ownership labels, the bindings warden
