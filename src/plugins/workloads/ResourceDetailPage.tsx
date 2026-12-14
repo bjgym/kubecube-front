@@ -27,6 +27,7 @@ import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { CodeBlock, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { containerDetailPath } from '@/domain/container-route'
 import { podContainerRows, podHasRestartLoop } from '@/domain/pod-containers'
+import { filterPodsByRevision, revisionLabel, revisionRows } from '@/domain/deployment-revisions'
 import {
   EVENT_REFRESH_INTERVALS,
   EVENT_TYPES,
@@ -271,24 +272,31 @@ export function ResourceDetailPage({
   const relatedPodsQuery = useQuery({
     queryKey: ['resource-related-pods', config.key, scope.cluster, scope.namespace, name],
     queryFn: async () => {
-      if (!resource) return []
+      if (!resource) return { pods: [], replicaSets: [] as KubeResource[] }
       if (config.key === 'persistentvolumeclaims') {
-        return (await resourceApi.pvcPods(scope.cluster, scope.namespace, name)).pods || []
+        return { pods: (await resourceApi.pvcPods(scope.cluster, scope.namespace, name)).pods || [], replicaSets: [] as KubeResource[] }
       }
-      if (config.key === 'pods') return [resource]
+      if (config.key === 'pods') return { pods: [resource], replicaSets: [] as KubeResource[] }
       const pods =
         (await resourceApi.list(podDefinition, resourceContext(scope), { pageNum: 1, pageSize: 500 }, { silent: true })).items || []
       if (config.key === 'deployments') {
         const sets =
           (await resourceApi.list(replicaSetDefinition, resourceContext(scope), { pageNum: 1, pageSize: 500 }, { silent: true })).items ||
           []
-        return associatedPods(resource, config, pods, sets)
+        // The ReplicaSets come back with the Pods: a Deployment's revision
+        // history is its ReplicaSets, and the Pods are attached to it.
+        return { pods: associatedPods(resource, config, pods, sets), replicaSets: sets }
       }
-      return associatedPods(resource, config, pods, [])
+      return { pods: associatedPods(resource, config, pods, []), replicaSets: [] as KubeResource[] }
     },
     enabled: ready && Boolean(resource),
   })
-  const relatedPods = relatedPodsQuery.data || []
+  const relatedPods = relatedPodsQuery.data?.pods || []
+  const revisionCandidates =
+    config.key === 'deployments' && resource ? revisionRows(resource, relatedPodsQuery.data?.replicaSets || [], relatedPods) : []
+  const currentVersion = revisionCandidates.find((row) => row.state === 'current')?.revision ?? 'all'
+  const [revisionFilter, setRevisionFilter] = useState<number | 'all'>('all')
+  const shownPods = filterPodsByRevision(relatedPods, revisionCandidates, revisionFilter)
 
   const jobsQuery = useQuery({
     queryKey: ['resource-related-jobs', scope.cluster, scope.namespace, name, resource?.metadata.uid],
@@ -854,14 +862,38 @@ export function ResourceDetailPage({
                   </>
                 ) : null}
                 {tab === 'pod' ? (
-                  <Table<KubeResource>
-                    loading={relatedPodsQuery.isLoading}
-                    rowKey={(pod) => pod.metadata.uid || pod.metadata.name}
-                    dataSource={relatedPods}
-                    columns={podColumns}
-                    pagination={{ pageSize: 20, hideOnSinglePage: true }}
-                    locale={{ emptyText: '暂无关联 Pods' }}
-                  />
+                  <>
+                    {revisionCandidates.length ? (
+                      <div className="mb-3 flex flex-wrap items-center gap-2">
+                        <Typography.Text type="secondary">版本</Typography.Text>
+                        <Select
+                          className="min-w-[180px]"
+                          value={revisionFilter}
+                          options={[
+                            { value: 'all' as const, label: `全部版本（${relatedPods.length} 个 Pod）` },
+                            ...revisionCandidates.map((row) => ({
+                              value: row.revision,
+                              label: `${revisionLabel(row)}（${row.pods.length} 个 Pod · 期望 ${row.desired ?? 0} / 可用 ${row.available ?? 0}）`,
+                            })),
+                          ]}
+                          onChange={(value) => setRevisionFilter(value as number | 'all')}
+                        />
+                        {currentVersion !== 'all' ? (
+                          <Button size="small" onClick={() => setRevisionFilter(currentVersion)}>
+                            只看当前版本 r{currentVersion}
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    <Table<KubeResource>
+                      loading={relatedPodsQuery.isLoading}
+                      rowKey={(pod) => pod.metadata.uid || pod.metadata.name}
+                      dataSource={shownPods}
+                      columns={podColumns}
+                      pagination={{ pageSize: 20, hideOnSinglePage: true }}
+                      locale={{ emptyText: revisionFilter === 'all' ? '暂无关联 Pods' : '该版本没有存活的 Pod' }}
+                    />
+                  </>
                 ) : null}
                 {tab === 'jobs' ? (
                   <>
