@@ -137,6 +137,25 @@ function AppContent({ ctx, auth }: { ctx: Context; auth: AuthState }) {
   }, [page?.label, router.path])
 
   if (auth.sessionStatus === 'unknown' && (auth.loading || auth.user)) {
+    // A failed identity read left the session `unknown` forever, so the gate
+    // showed a spinner with no way forward. `shell.retry` already existed and
+    // had no caller; this is the one place it belongs.
+    if (auth.user && !auth.loading && auth.error) {
+      return (
+        <div className="shell-session-gate" role="alert">
+          <Result
+            status="warning"
+            title={t('shell.identity_failed_title')}
+            subTitle={auth.error}
+            extra={
+              <Button type="primary" onClick={() => void ctx.auth.initialize().catch(() => {})}>
+                {t('shell.retry')}
+              </Button>
+            }
+          />
+        </div>
+      )
+    }
     return (
       <div className="shell-session-gate" role="status">
         <Spin size="large" />

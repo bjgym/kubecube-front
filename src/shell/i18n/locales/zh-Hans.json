@@ -19,7 +19,8 @@
     "forbidden_title": "无权访问",
     "forbidden_description": "当前账号或部署能力无法访问此页面。",
     "back_home": "返回首页",
-    "retry": "重试"
+    "retry": "重试",
+    "identity_failed_title": "身份信息加载失败"
   },
   "header": {
     "account_menu": "账号菜单",

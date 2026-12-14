@@ -19,7 +19,8 @@
     "forbidden_title": "Access denied",
     "forbidden_description": "This account or deployment cannot access this page.",
     "back_home": "Back to home",
-    "retry": "Retry"
+    "retry": "Retry",
+    "identity_failed_title": "Could not load your identity"
   },
   "header": {
     "account_menu": "Account menu",
