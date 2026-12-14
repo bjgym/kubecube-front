@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Descriptions, InputNumber, Modal, Space, Select, Switch, Table, Tabs, Tag, Typography, message } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { ExternalLink, FileCode2, Pencil, RefreshCw, ScrollText, TerminalSquare } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { resourceApi, type ExternalAccessPort } from '@/api/resource'
 import { useResourceDefinition } from '@/api/resource-catalog'
 import { getResourceConfig, type ResourceConfig } from '@/config/resources'
@@ -25,7 +25,7 @@ import { useScopeState } from '@/shell/scope-service'
 import type { PageProps } from '@/shell/ui-service'
 import type { KubeResource } from '@/types/api'
 import { asText, formatDate } from '@/utils/format'
-import { formatPodLogs, podLogQuery } from '@/utils/pod-log'
+import { formatPodLogs, mergeNewerLogs, mergeOlderLogs, newerPodLogQuery, olderPodLogQuery, podLogQuery } from '@/utils/pod-log'
 import { fromYAML, toYAML, validateYAML } from '@/utils/yaml'
 import {
   eventDefinition,
@@ -202,6 +202,12 @@ export function ResourceDetailPage({
   const [yamlSaving, setYamlSaving] = useState(false)
   const [selectedPod, setSelectedPod] = useState('')
   const [selectedContainer, setSelectedContainer] = useState('')
+  const [logState, setLogState] = useState<{ key: string; lines: Array<{ timestamp: string; content: string }> }>({
+    key: '',
+    lines: [],
+  })
+  const [logBusy, setLogBusy] = useState(false)
+  const [logFollow, setLogFollow] = useState(false)
   const [previousLogs, setPreviousLogs] = useState(false)
   const [externalEdits, setExternalEdits] = useState<Record<string, ExternalPortEdit>>({})
   const [externalSaving, setExternalSaving] = useState(false)
@@ -271,6 +277,59 @@ export function ResourceDetailPage({
       resourceApi.podLogs(scope.cluster, scope.namespace, activePod!.metadata.name, podLogQuery(activeContainer, 500, previousLogs)),
     enabled: ready && Boolean(activePod?.metadata.name && activeContainer),
   })
+
+  // Logs follow in near-real time when the operator asks for it; the Vue panel
+  // polled every three seconds and this one only refreshed on a click.
+  useEffect(() => {
+    if (!logFollow || !activePod?.metadata.name || !activeContainer) return
+    const handle = setInterval(() => void logsQuery.refetch(), 3000)
+    return () => clearInterval(handle)
+  }, [logFollow, activePod?.metadata.name, activeContainer, logsQuery])
+
+  // The loaded lines are the first page, plus whatever "加载更早/加载更新"
+  // appended. The key names the query they belong to, so switching container
+  // starts from that container's own tail without a resetting effect.
+  const linesKey = `${activePod?.metadata.name || ''}:${activeContainer}:${previousLogs}`
+  const seeded = logsQuery.data?.logs || []
+  const lines = logState.lines.length && logState.key === linesKey ? logState.lines : seeded
+
+  const loadOlder = async () => {
+    const selection = logsQuery.data?.selection
+    if (!selection || !activePod || !activeContainer) return
+    setLogBusy(true)
+    try {
+      const older = await resourceApi.podLogs(
+        scope.cluster,
+        scope.namespace,
+        activePod.metadata.name,
+        olderPodLogQuery(activeContainer, selection, 500, previousLogs),
+      )
+      setLogState(() => ({ key: linesKey, lines: mergeOlderLogs(lines, older.logs || []) }))
+    } catch (error) {
+      void message.error(userFacingError(error))
+    } finally {
+      setLogBusy(false)
+    }
+  }
+
+  const loadNewer = async () => {
+    const selection = logsQuery.data?.selection
+    if (!selection || !activePod || !activeContainer) return
+    setLogBusy(true)
+    try {
+      const newer = await resourceApi.podLogs(
+        scope.cluster,
+        scope.namespace,
+        activePod.metadata.name,
+        newerPodLogQuery(activeContainer, selection, 500, previousLogs),
+      )
+      setLogState(() => ({ key: linesKey, lines: mergeNewerLogs(lines, newer.logs || []) }))
+    } catch (error) {
+      void message.error(userFacingError(error))
+    } finally {
+      setLogBusy(false)
+    }
+  }
 
   const eventsQuery = useQuery({
     queryKey: ['resource-events', scope.cluster, scope.namespace, name, resource?.kind],
@@ -710,9 +769,32 @@ export function ResourceDetailPage({
                         </div>
                       </div>
                       <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-                        <Space>
+                        <Space wrap>
                           <Typography.Text type="secondary">上一实例</Typography.Text>
                           <Switch checked={previousLogs} onChange={setPreviousLogs} />
+                          <Typography.Text type="secondary">自动跟随</Typography.Text>
+                          <Switch checked={logFollow} onChange={setLogFollow} />
+                          <Button loading={logBusy} onClick={() => void loadOlder()}>
+                            加载更早
+                          </Button>
+                          <Button loading={logBusy} onClick={() => void loadNewer()}>
+                            加载更新
+                          </Button>
+                          <Button
+                            icon={<TerminalSquare size={14} />}
+                            disabled={!ctx.actions.has('shell') || !activePod || !activeContainer}
+                            onClick={() => {
+                              if (!activePod) return
+                              void ctx.actions.invoke('shell', {
+                                cluster: scope.cluster,
+                                namespace: scope.namespace,
+                                pod: activePod.metadata.name,
+                                container: activeContainer,
+                              })
+                            }}
+                          >
+                            容器终端
+                          </Button>
                           <Button icon={<RefreshCw size={14} />} loading={logsQuery.isFetching} onClick={() => void logsQuery.refetch()}>
                             刷新
                           </Button>
@@ -724,7 +806,16 @@ export function ResourceDetailPage({
                         <ErrorState title="日志加载失败" description={userFacingError(logsQuery.error)} />
                       </div>
                     ) : null}
-                    <CodeBlock>{logsQuery.data ? formatPodLogs(logsQuery.data, true) : '暂无日志'}</CodeBlock>
+                    <Typography.Text type="secondary" className="mb-2 block">
+                      已加载 {lines.length} 行{logsQuery.data?.info?.truncated ? '（后端日志已被截断）' : ''}
+                    </Typography.Text>
+                    <CodeBlock>
+                      {lines.length
+                        ? lines.map((line) => (line.timestamp ? `${line.timestamp} ${line.content}` : line.content)).join('\n')
+                        : logsQuery.data
+                          ? formatPodLogs(logsQuery.data, true)
+                          : '暂无日志'}
+                    </CodeBlock>
                   </>
                 ) : null}
                 {tab === 'extrnal' ? (
