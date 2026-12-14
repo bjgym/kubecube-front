@@ -78,6 +78,12 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
   const [pagination, setPagination] = useState({ pageNum: 1, pageSize: 10 })
+  // The Vue list sorted on the server; the rewrite sent one fixed order, so the
+  // column headers did nothing and a second page could contradict the first.
+  const [sort, setSort] = useState<{ sortName: string; sortOrder: 'asc' | 'desc' }>({
+    sortName: 'metadata.creationTimestamp',
+    sortOrder: 'desc',
+  })
   const [yamlOpen, setYamlOpen] = useState(false)
   const [yamlReadOnly, setYamlReadOnly] = useState(false)
   const [yamlTitle, setYamlTitle] = useState('')
@@ -85,7 +91,7 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
   const [yamlSaving, setYamlSaving] = useState(false)
 
   const listQuery = useQuery({
-    queryKey: ['crd-list', scope.cluster, level, search, pagination.pageNum, pagination.pageSize],
+    queryKey: ['crd-list', scope.cluster, level, search, pagination.pageNum, pagination.pageSize, sort],
     queryFn: () =>
       resourceApi.list(
         crdDefinition,
@@ -93,9 +99,8 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
         {
           ...pagination,
           selector: [`spec.scope=${level}`, search ? `metadata.name~${search}` : ''].filter(Boolean).join(','),
-          sortName: 'metadata.creationTimestamp',
-          sortOrder: 'desc',
-          sortFunc: 'time',
+          ...sort,
+          sortFunc: sort.sortName === 'metadata.creationTimestamp' ? 'time' : undefined,
         },
         { silent: true },
       ),
@@ -165,6 +170,7 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
     {
       title: '名称',
       minWidth: 260,
+      sorter: true,
       render: (_value, crd) => (
         <Button type="link" className="!px-0" onClick={() => openInstances(crd, preferredVersion(crd))}>
           <Space>
@@ -179,7 +185,7 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
         </Button>
       ),
     },
-    { title: 'API 组', render: (_value, crd) => <code>{crd.spec?.group || '—'}</code>, ellipsis: true },
+    { title: 'API 组', sorter: true, render: (_value, crd) => <code>{crd.spec?.group || '—'}</code>, ellipsis: true },
     {
       title: '版本',
       minWidth: 220,
@@ -199,7 +205,13 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
       width: 130,
       render: (_value, crd) => <Tag color={crd.spec?.scope === 'Cluster' ? 'gold' : 'green'}>{crd.spec?.scope || 'Unknown'}</Tag>,
     },
-    { title: '创建时间', width: 176, render: (_value, crd) => formatDate(crd.metadata.creationTimestamp) },
+    {
+      title: '创建时间',
+      width: 176,
+      sorter: true,
+      defaultSortOrder: 'descend' as const,
+      render: (_value, crd) => formatDate(crd.metadata.creationTimestamp),
+    },
     {
       title: '操作',
       fixed: 'right',
@@ -285,6 +297,17 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
           dataSource={rows}
           columns={columns}
           scroll={{ x: 980 }}
+          onChange={(_pagination, _filters, sorter) => {
+            const active = Array.isArray(sorter) ? sorter[0] : sorter
+            const field = active?.field
+            // A sorter without an onChange reorders the page it is looking at
+            // and the next page disagrees with it; the order goes to the API.
+            setSort({
+              sortName: field ? String(field) : 'metadata.creationTimestamp',
+              sortOrder: active?.order === 'ascend' ? 'asc' : 'desc',
+            })
+            setPagination((current) => ({ ...current, pageNum: 1 }))
+          }}
           pagination={{
             current: pagination.pageNum,
             pageSize: pagination.pageSize,
@@ -345,6 +368,10 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
   const [yamlContent, setYamlContent] = useState('')
   const [yamlSaving, setYamlSaving] = useState(false)
   const [pagination, setPagination] = useState({ pageNum: 1, pageSize: 10 })
+  const [sort, setSort] = useState<{ sortName: string; sortOrder: 'asc' | 'desc' }>({
+    sortName: 'metadata.creationTimestamp',
+    sortOrder: 'desc',
+  })
 
   const crdQuery = useQuery({
     queryKey: ['crd-detail', scope.cluster, name],
@@ -355,16 +382,15 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
   const definition = instanceDefinition(crd, version)
   const ready = Boolean(scope.cluster && definition && (!definition.namespaced || scope.namespace))
   const instanceQuery = useQuery({
-    queryKey: ['crd-instances', scope.cluster, scope.namespace, name, version, pagination.pageNum, pagination.pageSize],
+    queryKey: ['crd-instances', scope.cluster, scope.namespace, name, version, pagination.pageNum, pagination.pageSize, sort],
     queryFn: () =>
       resourceApi.list(
         definition!,
         resourceContext(scope),
         {
           ...pagination,
-          sortName: 'metadata.creationTimestamp',
-          sortOrder: 'desc',
-          sortFunc: 'time',
+          ...sort,
+          sortFunc: sort.sortName === 'metadata.creationTimestamp' ? 'time' : undefined,
         },
         { silent: true },
       ),
@@ -573,9 +599,19 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
           rowKey={(resource) => resource.metadata.uid || resource.metadata.name}
           loading={instanceQuery.isLoading}
           dataSource={rows}
+          onChange={(_pagination, _filters, sorter) => {
+            const active = Array.isArray(sorter) ? sorter[0] : sorter
+            const field = active?.field
+            setSort({
+              sortName: field ? String(field) : 'metadata.creationTimestamp',
+              sortOrder: active?.order === 'ascend' ? 'asc' : 'desc',
+            })
+            setPagination((current) => ({ ...current, pageNum: 1 }))
+          }}
           columns={[
             {
               title: '名称',
+              sorter: true,
               render: (_value, resource) => (
                 <Space>
                   <Boxes size={14} />
