@@ -7,6 +7,7 @@ import { useState } from 'react'
 import { clusterApi } from '@/api/cluster'
 import { scopeApi } from '@/api/scope'
 import { quantityForForm, quantityFromForm } from '@/domain/kube-quantity'
+import { quotaTight, quotaUsageRows } from '@/domain/quota-usage'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState } from '@/shell/components/feedback.tsx'
 import { FieldGrid, Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
@@ -180,6 +181,37 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
       render: (_value, row) => <Tag color={row.quota ? 'green' : 'default'}>{row.quota ? '已配置' : '未配置'}</Tag>,
     },
     { title: '配额摘要', key: 'summary', minWidth: 300, render: (_value, row) => quotaSummary(row.quota) },
+    {
+      title: '用量',
+      key: 'usage',
+      minWidth: 300,
+      // The hard limits alone cannot answer "is this tenant about to run out",
+      // which is the reason an operator opens this page.
+      render: (_value, row) => {
+        const usage = quotaUsageRows(row.quota)
+        if (!usage.length) {
+          return <Typography.Text type="secondary">{row.quota ? '控制器还没有写入用量' : '未配置配额'}</Typography.Text>
+        }
+        const tight = usage.filter((entry) => quotaTight(entry))
+        return (
+          <div className="grid gap-1">
+            {usage.map((entry) => (
+              <span key={entry.key}>
+                <Typography.Text type="secondary">{entry.label}：</Typography.Text>
+                <Typography.Text className="font-[var(--font-num)]" type={quotaTight(entry) ? 'danger' : undefined}>
+                  {entry.text}
+                </Typography.Text>
+              </span>
+            ))}
+            {tight.length ? (
+              <Typography.Text type="danger" className="text-xs">
+                {tight.map((entry) => entry.label).join('、')} 已接近上限，再扩容前先调整配额。
+              </Typography.Text>
+            ) : null}
+          </div>
+        )
+      },
+    },
     {
       title: '操作',
       key: 'actions',
