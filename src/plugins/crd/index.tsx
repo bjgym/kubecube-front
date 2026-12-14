@@ -10,6 +10,7 @@ import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import type { PageProps } from '@/shell/ui-service'
 import type { KubeResource } from '@/types/api'
+import { instanceContext, instanceNamespace } from '@/domain/crd-instance'
 import { formatDate } from '@/utils/format'
 import { fromYAML, toYAML, validateYAML } from '@/utils/yaml'
 import { crdDefinition, NavItem, resourceContext, scopedPath, userFacingError, YamlEditorModal } from '../shared'
@@ -373,17 +374,31 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
   const total = instanceQuery.data?.total ?? rows.length
 
   const createMutation = useMutation({
-    mutationFn: (content: string) =>
-      resourceApi.create(definition!, resourceContext(scope, fromYAML<KubeResource>(content).metadata?.name), fromYAML(content)),
-    onSuccess: async () => {
-      void message.success('自定义资源创建成功')
+    mutationFn: (content: string) => {
+      // The document's own namespace is where the object goes; the scope is only
+      // the fallback when the YAML does not name one.
+      const resource = fromYAML<KubeResource>(content)
+      const namespace = instanceNamespace(resource, Boolean(definition!.namespaced), scope)
+      return resourceApi.create(definition!, instanceContext(scope.cluster, namespace, resource.metadata?.name), resource)
+    },
+    onSuccess: async (_result, content) => {
+      const created = fromYAML<KubeResource>(content)
+      const namespace = instanceNamespace(created, Boolean(definition!.namespaced), scope)
+      // The list is the selected space's; an instance the YAML put somewhere
+      // else would otherwise be created and then not appear.
+      void message.success(
+        namespace && namespace !== scope.namespace ? `自定义资源创建成功，已写入空间 ${namespace}` : '自定义资源创建成功',
+      )
       setYamlOpen(false)
       await queryClient.invalidateQueries({ queryKey: ['crd-instances'] })
     },
   })
   const replaceMutation = useMutation({
-    mutationFn: ({ content, resourceName }: { content: string; resourceName: string }) =>
-      resourceApi.replace(definition!, resourceContext(scope, resourceName), fromYAML(content)),
+    mutationFn: ({ content, resourceName }: { content: string; resourceName: string }) => {
+      const resource = fromYAML<KubeResource>(content)
+      const namespace = instanceNamespace(resource, Boolean(definition!.namespaced), scope) || scope.namespace
+      return resourceApi.replace(definition!, instanceContext(scope.cluster, namespace, resourceName), resource)
+    },
     onSuccess: async () => {
       void message.success('YAML 已保存并应用')
       setYamlOpen(false)
