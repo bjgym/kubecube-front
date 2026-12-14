@@ -11,7 +11,8 @@ import type { ResourceFormBase } from '@/domain/resource-editor/types'
 import { secretFormAdapter, type SecretForm } from '@/domain/resource-editor/adapters/secret'
 import { serviceFormAdapter, type ServiceForm } from '@/domain/resource-editor/adapters/service'
 import { mergeIngressSpec, type IngressRuleForm, type IngressTlsForm } from '@/domain/ingress'
-import { buildContainer, containerToForm, newContainer, type ContainerForm } from '@/domain/workload'
+import { containerToForm, newContainer, podFormFromSpec, type ContainerForm, type WorkloadPodForm } from '@/domain/workload'
+import { buildWorkloadSpec, isWorkloadKey } from '@/domain/workload-spec'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { MonacoYamlEditor } from '@/shell/components/MonacoYamlEditor'
 import { useScopeState } from '@/shell/scope-service'
@@ -38,6 +39,7 @@ interface GuideState {
   replicas: number
   schedule: string
   containers: ContainerForm[]
+  pod: WorkloadPodForm
   service?: ServiceForm
   secret?: SecretForm
   data: Array<{ key: string; value: string }>
@@ -107,6 +109,16 @@ function guideState(config: ResourceConfig, existing: KubeResource | undefined, 
     replicas: Number(spec.replicas ?? 1),
     schedule: String(spec.schedule || '0 2 * * *'),
     containers,
+    // The Pod-level form starts from what the object already holds: it is
+    // shown only once the wizard grows the controls, and until then the
+    // builder simply carries the stored values through untouched.
+    pod: podFormFromSpec(
+      record(record(record(record(spec.jobTemplate).spec).template).spec).containers
+        ? record(record(spec.jobTemplate).spec).template?.spec
+        : podSpec,
+      spec,
+      config.key,
+    ),
     service: serviceForm,
     secret: secretForm,
     data: existing?.data
@@ -142,36 +154,21 @@ function buildGuidedResource(config: ResourceConfig, state: GuideState, existing
     return secretFormAdapter.buildResource(syncBase(state.secret, state.base), existing)
   }
   const base = buildBaseResource(config, state.base, existing)
-  if (['deployments', 'statefulsets', 'daemonsets', 'cronjobs', 'jobs'].includes(config.key)) {
-    const podContainers = state.containers
-      .filter((container) => container.kind === 'normal')
-      .map((container, index) => buildContainer(container, record(record(record(record(base.spec).template).spec).containers?.[index])))
-    const initContainers = state.containers.filter((container) => container.kind === 'init').map((container) => buildContainer(container))
-    const template = {
-      metadata: { labels: { app: state.base.name } },
-      spec: {
-        ...record(record(record(record(base.spec).template).spec)),
-        containers: podContainers,
-        ...(initContainers.length ? { initContainers } : {}),
-      },
-    }
-    if (config.key === 'cronjobs') {
-      base.spec = {
-        ...record(base.spec),
-        schedule: state.schedule,
-        jobTemplate: {
-          ...record(record(base.spec).jobTemplate),
-          spec: { ...record(record(record(base.spec).jobTemplate).spec), template },
-        },
-      }
-    } else {
-      base.spec = {
-        ...record(base.spec),
-        ...(config.key === 'deployments' || config.key === 'statefulsets' ? { replicas: state.replicas } : {}),
-        ...(config.key === 'deployments' || config.key === 'statefulsets' ? { selector: { matchLabels: { app: state.base.name } } } : {}),
-        template,
-      }
-    }
+  if (isWorkloadKey(config.key)) {
+    // The workload kinds share one builder with the domain layer, where the
+    // rules the editor has to keep are testable: a stored selector is never
+    // rewritten, the Pod template's annotations and Pod-level fields survive,
+    // and a Job gets the restart policy its Pod template requires.
+    base.spec = buildWorkloadSpec({
+      key: config.key,
+      name: state.base.name,
+      replicas: state.replicas,
+      schedule: state.schedule,
+      containers: state.containers,
+      pod: state.pod,
+      existingSpec: record(existing?.spec),
+      existing,
+    })
   } else if (config.key === 'configmaps') {
     base.data = Object.fromEntries(state.data.filter((item) => item.key).map((item) => [item.key, item.value]))
   } else if (config.key === 'ingresses') {
