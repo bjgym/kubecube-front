@@ -239,7 +239,7 @@ test('space management lands on a cluster and drives the row menu', async ({ pag
 
   // Entering the page must not land on an empty table: the cluster filter is
   // resolved and the inventory of that cluster is already showing.
-  await expect(page.locator('.console-toolbar').getByText('生产集群 · 上海', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('space-list-toolbar').getByText('生产集群 · 上海', { exact: true })).toBeVisible()
   const managed = page.locator('tr').filter({ hasText: 'online-shop' }).first()
   await expect(managed).toBeVisible()
 

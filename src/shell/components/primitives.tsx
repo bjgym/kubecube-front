@@ -40,9 +40,14 @@ export function PanelBody({ className, children }: { className?: string; childre
  * groups wrap independently so a narrow viewport stacks them instead of
  * overlapping.
  */
-export function PanelToolbar({ className, start, end }: { className?: string; start?: ReactNode; end?: ReactNode }) {
+export function PanelToolbar({
+  className,
+  start,
+  end,
+  ...rest
+}: { className?: string; start?: ReactNode; end?: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
   return (
-    <div className={cn('flex flex-wrap items-center justify-between gap-3 border-b border-line-soft px-4 py-3', className)}>
+    <div className={cn('flex flex-wrap items-center justify-between gap-3 border-b border-line-soft px-4 py-3', className)} {...rest}>
       {start ? <div className="flex min-w-0 flex-wrap items-center gap-2.5">{start}</div> : null}
       {end ? <div className="flex min-w-0 flex-wrap items-center gap-2.5">{end}</div> : null}
     </div>

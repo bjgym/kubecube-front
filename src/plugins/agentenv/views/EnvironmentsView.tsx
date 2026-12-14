@@ -471,7 +471,7 @@ export function EnvironmentsView({
             </Form.Item>
           </div>
           {selectedTemplate ? (
-            <div className="agentenv-create-template-summary">
+            <div className="mb-6" data-testid="agentenv-create-template-summary">
               <Alert
                 type="info"
                 showIcon

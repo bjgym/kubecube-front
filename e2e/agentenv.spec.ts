@@ -69,7 +69,7 @@ test('agentenv submenus navigate all views and preserve workspace scope', async 
   for (const [, label] of views) await expect(sidebar.getByRole('button', { name: label, exact: true })).toHaveCount(0)
   await parent.click()
   await expect(parent).toHaveAttribute('aria-expanded', 'true')
-  await expect(page.locator('.agentenv-console .ant-segmented')).toHaveCount(0)
+  await expect(page.getByTestId('agentenv-console').locator('.ant-segmented')).toHaveCount(0)
 
   for (const [view, label, testId] of views) {
     const item = sidebar.getByRole('button', { name: label, exact: true })
@@ -350,7 +350,7 @@ test('agentenv creates Multica environment with an integration credential refere
   await expect(createDialog.getByLabel('Multica Server URL', { exact: true })).toBeVisible()
   await expect(createDialog.getByTestId('agentenv-env-group-multica').getByRole('switch')).toHaveCount(0)
   await expect(createDialog.getByTestId('agentenv-env-variables').getByText('环境变量', { exact: true })).toBeVisible()
-  const templateSummary = createDialog.locator('.agentenv-create-template-summary')
+  const templateSummary = createDialog.getByTestId('agentenv-create-template-summary')
   await expect(templateSummary).toHaveCSS('margin-bottom', '24px')
   const summaryBounds = await templateSummary.boundingBox()
   const variablesBounds = await createDialog.getByTestId('agentenv-env-variables').boundingBox()

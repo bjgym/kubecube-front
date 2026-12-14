@@ -745,6 +745,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
       ) : null}
       <Panel>
         <PanelToolbar
+          data-testid="space-list-toolbar"
           start={
             <>
               <Select

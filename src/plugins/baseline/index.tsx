@@ -51,7 +51,7 @@ function BaselineStandalonePage({ ctx, view }: { ctx: Context; view: BaselineVie
   }
   return (
     <AgentEnvContextStore.Provider value={context}>
-      <section className="agentenv-console" data-testid="baseline-console">
+      <section className="grid gap-4" data-testid="baseline-console">
         {view === 'projects' ? <ProjectsView context={context} /> : null}
         {view === 'applications' ? <ApplicationsView context={context} /> : null}
         {view === 'environments' ? <AppEnvironmentsView context={context} /> : null}

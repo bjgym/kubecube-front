@@ -111,6 +111,10 @@ async function authenticatedDestination(ctx: Context): Promise<string> {
   const stored = storedLocationPath(storage)
   const destination = resolveLoginDestination({ next: nextLocation(ctx.router.search), stored, fallback })
   if (stored) storage.remove('lastlocation')
+  // The destination replaces the whole login location, query included: without
+  // this, `router.replace` keeps the current search (default `preserveQuery`
+  // behaviour) and re-attaches the login page's own `?next=`, which would carry
+  // the very value the resolver just refused to follow.
   return destination
 }
 
@@ -154,7 +158,7 @@ export function LoginPage({ ctx }: { ctx: Context }) {
     if (auth.sessionStatus !== 'authenticated' || redirecting.current) return
     redirecting.current = true
     void authenticatedDestination(ctx)
-      .then((destination) => ctx.router.replace(destination, { force: true }))
+      .then((destination) => ctx.router.replace(destination, { force: true, preserveQuery: false }))
       .finally(() => {
         redirecting.current = false
       })
