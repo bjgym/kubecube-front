@@ -3,10 +3,22 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { Alert, Button, Dropdown, Input, InputNumber, Modal, Space, Table, Tag, Typography, message } from 'antd'
 import type { MenuProps, TableColumnsType } from 'antd'
 import { Box, FileCode2, MoreHorizontal, Plus, RefreshCw, Search, TerminalSquare } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { resourceApi } from '@/api/resource'
 import { useResourceDefinition } from '@/api/resource-catalog'
 import { getResourceConfig, valueForColumn, type ResourceConfig } from '@/config/resources'
+import {
+  AUTO_REFRESH_MS,
+  SEARCH_DEBOUNCE_MS,
+  batchDeleteMessage,
+  listStateKey,
+  pageAfterSort,
+  pruneSelection,
+  readListState,
+  searchSelector,
+  selectableIds,
+  type PersistedListState,
+} from '@/domain/list-controls'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
@@ -29,9 +41,26 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
   const clusterInfo = scope.clusters.find((c) => c.clusterName === scope.cluster)
   const effectiveConfig = useResourceDefinition(config, clusterInfo)
   const queryClient = useQueryClient()
-  const [searchInput, setSearchInput] = useState('')
-  const [search, setSearch] = useState('')
-  const [pagination, setPagination] = useState<Pick<PaginationQuery, 'pageNum' | 'pageSize'>>({ pageNum: 1, pageSize: 10 })
+  const persistedKey = listStateKey(scope.cluster, scope.namespace, config.key)
+  const initial = readListState(window.sessionStorage.getItem(persistedKey), {
+    keyword: '',
+    pageNum: 1,
+    pageSize: 10,
+    sortName: 'metadata.creationTimestamp',
+    sortOrder: 'desc',
+  })
+  const [searchInput, setSearchInput] = useState(initial.keyword)
+  const [search, setSearch] = useState(initial.keyword)
+  const [pagination, setPagination] = useState<Pick<PaginationQuery, 'pageNum' | 'pageSize'>>({
+    pageNum: initial.pageNum,
+    pageSize: initial.pageSize,
+  })
+  const [sort, setSort] = useState<{ sortName: string; sortOrder: 'asc' | 'desc' }>({
+    sortName: initial.sortName,
+    sortOrder: initial.sortOrder,
+  })
+  const [autoRefresh, setAutoRefresh] = useState(false)
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([])
   const [yamlOpen, setYamlOpen] = useState(false)
   const [yamlContent, setYamlContent] = useState('')
   const [yamlTarget, setYamlTarget] = useState<KubeResource>()
@@ -40,6 +69,18 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
   const [scaleTarget, setScaleTarget] = useState<KubeResource>()
   const [replicas, setReplicas] = useState(1)
   const [scaleSaving, setScaleSaving] = useState(false)
+
+  // The Vue list filtered as the operator typed; the rewrite required Enter.
+  useEffect(() => {
+    const handle = setTimeout(() => {
+      setSearch((current) => {
+        const next = searchInput.trim()
+        if (next !== current) setPagination((page) => ({ ...page, pageNum: 1 }))
+        return next
+      })
+    }, SEARCH_DEBOUNCE_MS)
+    return () => clearTimeout(handle)
+  }, [searchInput])
 
   const ready = scopeReady(scope, config)
   const writeAllowed = ctx.scope.canWrite(config.key) || ctx.scope.canWrite(config.plural)
@@ -52,21 +93,40 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
         resourceContext(scope),
         {
           ...pagination,
-          selector: search ? `metadata.name~${search}` : undefined,
-          sortName: 'metadata.creationTimestamp',
-          sortOrder: 'desc',
+          selector: searchSelector(search),
+          ...sort,
           sortFunc: 'time',
         },
         { silent: true },
       ),
     enabled: ready,
     placeholderData: keepPreviousData,
+    refetchInterval: autoRefresh ? AUTO_REFRESH_MS : false,
   })
 
   const deleteMutation = useMutation({
     mutationFn: (resource: KubeResource) => resourceApi.delete(config, resourceContext(scope, resource.metadata.name)),
     onSuccess: async (_result, resource) => {
       void message.success(`${resource.metadata.name} 已删除`)
+      await queryClient.invalidateQueries({ queryKey: ['resource-list', config.key] })
+    },
+  })
+
+  const batchDeleteMutation = useMutation({
+    mutationFn: async (keys: string[]) => {
+      const targets = rows.filter((row) => keys.includes(row.metadata.uid || row.metadata.name))
+      const results = await Promise.allSettled(
+        targets.map((row) => resourceApi.delete(effectiveConfig, resourceContext(scope, row.metadata.name))),
+      )
+      const failed = results.filter((result) => result.status === 'rejected').length
+      return { total: targets.length, failed }
+    },
+    onSuccess: async ({ total, failed }) => {
+      // Deleting in parallel means a partial failure must be reported, not
+      // hidden behind a single success message.
+      if (failed) void message.warning(`${total - failed} 项已删除，${failed} 项失败`)
+      else void message.success(`已删除 ${total} 项资源`)
+      setSelectedKeys([])
       await queryClient.invalidateQueries({ queryKey: ['resource-list', config.key] })
     },
   })
@@ -106,7 +166,23 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
     },
   })
 
+  // Keep the page state across a reload, per cluster and space.
+  useEffect(() => {
+    const state: PersistedListState = { keyword: search, pageNum: pagination.pageNum, pageSize: pagination.pageSize, ...sort }
+    window.sessionStorage.setItem(persistedKey, JSON.stringify(state))
+  }, [persistedKey, search, pagination.pageNum, pagination.pageSize, sort])
+
   const rows = listQuery.data?.items || []
+  // A scope change replaces the rows, so a key the new page does not hold is
+  // not selected any more -- derived here rather than reset in an effect, which
+  // would re-render once more than the table needs.
+  const visibleSelection = pruneSelection(
+    selectedKeys,
+    selectableIds(
+      rows.map((row) => ({ name: row.metadata.uid || row.metadata.name, protected: protectedSecret(row) })),
+      writeAllowed,
+    ),
+  )
   const total = listQuery.data?.total ?? rows.length
 
   const navigate = (path: string) => void ctx.router.navigate(scopedPath(ctx, path))
@@ -399,7 +475,35 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
           end={
             <>
               {!writeAllowed ? <Tag>只读权限</Tag> : null}
-              <Typography.Text type="secondary">共 {total} 项</Typography.Text>
+              <Space>
+                <Button
+                  size="small"
+                  type={autoRefresh ? 'primary' : 'default'}
+                  aria-pressed={autoRefresh}
+                  onClick={() => setAutoRefresh((value) => !value)}
+                >
+                  {autoRefresh ? '自动刷新 30s' : '自动刷新'}
+                </Button>
+                {visibleSelection.length ? (
+                  <Button
+                    size="small"
+                    danger
+                    loading={batchDeleteMutation.isPending}
+                    onClick={() =>
+                      Modal.confirm({
+                        title: '批量删除资源',
+                        content: batchDeleteMessage(visibleSelection),
+                        okText: '确认删除',
+                        okButtonProps: { danger: true },
+                        onOk: () => batchDeleteMutation.mutateAsync(visibleSelection),
+                      })
+                    }
+                  >
+                    删除已选 {visibleSelection.length} 项
+                  </Button>
+                ) : null}
+                <Typography.Text type="secondary">共 {total} 项</Typography.Text>
+              </Space>
             </>
           }
         />
@@ -409,6 +513,24 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
           columns={columns}
           dataSource={rows}
           scroll={{ x: 900 }}
+          rowSelection={
+            writeAllowed
+              ? {
+                  selectedRowKeys: visibleSelection,
+                  getCheckboxProps: (row) => ({ disabled: protectedSecret(row) }),
+                  onChange: (keys) => setSelectedKeys(keys.map(String)),
+                }
+              : undefined
+          }
+          onChange={(_pagination, _filters, sorter) => {
+            // The Vue list sorted on the server; a sorter without an onChange
+            // only reorders the rows of the page it is looking at.
+            const active = Array.isArray(sorter) ? sorter[0] : sorter
+            const sortName = active?.field ? String(active.field) : 'metadata.creationTimestamp'
+            const sortOrder = active?.order === 'ascend' ? 'asc' : 'desc'
+            setSort({ sortName, sortOrder })
+            setPagination((current) => ({ ...current, pageNum: pageAfterSort() }))
+          }}
           pagination={{
             current: pagination.pageNum,
             pageSize: pagination.pageSize,
@@ -418,7 +540,11 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
             onChange: (pageNum, pageSize) => setPagination({ pageNum, pageSize }),
           }}
           locale={{
-            emptyText: listQuery.isError ? '资源加载失败，请检查连接后重试' : search ? '没有匹配的资源' : `暂无${config.shortTitle}`,
+            emptyText: listQuery.isError
+              ? '资源加载失败，请检查连接后重试'
+              : search
+                ? '没有匹配的资源，请调整搜索关键词'
+                : `${config.shortTitle} 还没有资源。可以从右上角创建，或切换 YAML 编排导入已有配置。`,
           }}
         />
       </Panel>
