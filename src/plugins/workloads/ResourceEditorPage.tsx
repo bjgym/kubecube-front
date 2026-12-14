@@ -12,6 +12,7 @@ import { secretFormAdapter, type SecretForm } from '@/domain/resource-editor/ada
 import { serviceFormAdapter, type ServiceForm } from '@/domain/resource-editor/adapters/service'
 import { mergeIngressSpec, type IngressRuleForm, type IngressTlsForm } from '@/domain/ingress'
 import { containerToForm, newContainer, podFormFromSpec, type ContainerForm, type WorkloadPodForm } from '@/domain/workload'
+import { formFingerprint, isDirty, LEAVE_PROMPT } from '@/domain/leave-guard'
 import { buildWorkloadSpec, isWorkloadKey } from '@/domain/workload-spec'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { MonacoYamlEditor } from '@/shell/components/MonacoYamlEditor'
@@ -869,6 +870,19 @@ function ResourceEditorBody({
   const ready = scopeReady(scope, config)
   const editing = Boolean(name)
   const context = resourceContext(scope, name)
+  // Leaving with a changed form asks first. `registerLeaveGuard` shipped with
+  // the rewrite and had no caller, and the shell navigates with `force: true`,
+  // so one sidebar click discarded a half-filled form.
+  const initialModel = useMemo(
+    () => formFingerprint({ yaml: toYAML(existing || defaultResourceYaml(config, scope.namespace)), mode }),
+    // The fingerprint is captured once: it describes the form as it opened.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  )
+  useEffect(() => {
+    const guard = () => !isDirty(initialModel, { yaml: yamlContent, mode }) || window.confirm(LEAVE_PROMPT)
+    return ctx.router.registerLeaveGuard(`workload-editor:${config.key}:${name || 'new'}`, guard)
+  }, [ctx, config.key, initialModel, mode, name, yamlContent])
 
   const submitMutation = useMutation({
     mutationFn: async () => {
@@ -998,18 +1012,18 @@ function ResourceEditorBody({
                 </div>
               }
               end={
-                  <Segmented
-                    value={mode}
-                    options={[
-                      { label: '表单配置', value: 'guided', disabled: !GUIDED_KEYS.has(config.key) },
-                      { label: 'YAML 编辑', value: 'yaml' },
-                    ]}
-                    onChange={(value) => {
-                      const next = value as 'guided' | 'yaml'
-                      if (next === 'yaml' && mode === 'guided' && guidedResource) setYamlContent(toYAML(guidedResource))
-                      setMode(next)
-                    }}
-                  />
+                <Segmented
+                  value={mode}
+                  options={[
+                    { label: '表单配置', value: 'guided', disabled: !GUIDED_KEYS.has(config.key) },
+                    { label: 'YAML 编辑', value: 'yaml' },
+                  ]}
+                  onChange={(value) => {
+                    const next = value as 'guided' | 'yaml'
+                    if (next === 'yaml' && mode === 'guided' && guidedResource) setYamlContent(toYAML(guidedResource))
+                    setMode(next)
+                  }}
+                />
               }
             />
           </Panel>
