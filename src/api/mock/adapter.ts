@@ -895,6 +895,18 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       phase: 'Pending',
       groupUID: createdGroup.metadata.uid,
       members: { declared: 0, derived: 0, unlabelledWarnings: 0 },
+      // The controller writes the ready condition beside the phase word: the
+      // message is what a reader acts on, since a Pending group does not move
+      // on its own.
+      conditions: [
+        {
+          type: 'Ready',
+          status: 'False',
+          reason: 'NoMembers',
+          message: '还没有任何对象声明进本组：声明一个成员（给已有对象打组标签）后组即就绪。',
+          lastTransitionTime: new Date().toISOString(),
+        },
+      ],
     }
     resourceGroups.push(createdGroup)
     return response(config, clone(createdGroup))

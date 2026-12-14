@@ -199,10 +199,23 @@ export function ResourceGroupsView({
           {
             title: '阶段',
             key: 'phase',
-            width: 100,
-            render: (_, record) => (
-              <Tag color={groupPhaseColor[record.status?.phase || ''] || 'default'}>{record.status?.phase || 'Pending'}</Tag>
-            ),
+            width: 220,
+            render: (_, record) => {
+              // The condition is the reading, the phase is the summary: a
+              // "Pending" word reads like the Kubernetes kind, one that moves
+              // on its own, while a group's pending state ends only when
+              // someone declares a member. The ready condition's message says
+              // that, so the row does not leave the reader guessing.
+              const ready = record.status?.conditions?.find((condition) => condition.type === 'Ready')
+              const explanation =
+                ready && ready.status !== 'True' && ready.message ? ready.message : ready?.status === 'True' ? '成员已声明，清单可用' : ''
+              return (
+                <div>
+                  <Tag color={groupPhaseColor[record.status?.phase || ''] || 'default'}>{record.status?.phase || 'Pending'}</Tag>
+                  {explanation ? <div className="mt-1 text-xs text-gray-500">{explanation}</div> : null}
+                </div>
+              )
+            },
           },
           { title: '环境', key: 'env', width: 90, render: (_, record) => environmentLabel[record.status?.environment || ''] || '—' },
           {

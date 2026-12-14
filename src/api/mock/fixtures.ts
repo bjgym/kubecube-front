@@ -774,8 +774,8 @@ export const resourceGroups: ResourceGroup[] = [
         {
           type: 'Ready',
           status: 'True',
-          reason: 'MembersObserved',
-          message: '已观测到 2 个声明成员与 3 个派生成员。',
+          reason: 'MembersDeclared',
+          message: '2 个声明成员及其派生对象构成组的可达清单。',
           lastTransitionTime: created(30),
         },
       ],
