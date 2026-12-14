@@ -8,9 +8,20 @@ import { userApi } from '@/api/auth'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { EmptyState } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
+import { resourceApi, type ResourceDefinition } from '@/api/resource'
+import { useScopeState } from '@/shell/scope-service.ts'
+import { subjectSummary, subjectsOfRole } from '@/domain/role-bindings'
 import type { KubeResource } from '@/types/api'
 import { record, userFacingError } from '../shared'
 import { belongsToIdentity, roleBuiltIn } from '@/domain/role-scope'
+
+const roleBindingDefinition: ResourceDefinition = {
+  plural: 'rolebindings',
+  kind: 'RoleBinding',
+  group: 'rbac.authorization.k8s.io',
+  version: 'v1',
+  namespaced: true,
+}
 
 type RoleIdentity = 'platform' | 'tenant' | 'project'
 type PermissionVerb = 'read' | 'write' | 'all'
@@ -76,6 +87,16 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
   const [createOpen, setCreateOpen] = useState(false)
   const [createForm] = Form.useForm<{ name: string; mode: 'empty' | 'inherit' }>()
 
+  // The RoleBindings the platform materialized, so the page can name who holds a
+  // role instead of only counting them.
+  const scope = useScopeState()
+  const control = scope.clusters.find((cluster) => !cluster.isMemberCluster)?.clusterName || scope.clusters[0]?.clusterName || ''
+  const bindingsQuery = useQuery({
+    queryKey: ['role-bindings', control],
+    queryFn: () => resourceApi.list(roleBindingDefinition, { cluster: control }, { pageNum: 1, pageSize: 1000 }, { silent: true }),
+    enabled: Boolean(control),
+  })
+  const bindings = bindingsQuery.data?.items || []
   const rolesQuery = useQuery({
     queryKey: ['roles', currentIdentity],
     queryFn: () => userApi.clusterRoles(currentIdentity),
@@ -99,6 +120,9 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
     enabled: Boolean(effectiveSelected),
   })
   const detail = detailQuery.data ? parseDetail(detailQuery.data) : undefined
+  // Who actually holds this role: the bindings are the authority, and the page
+  // gives the count and the names from the same list so they cannot disagree.
+  const selectedSubjects = subjectsOfRole(bindings, effectiveSelected)
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -262,7 +286,7 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                       {String(record(selectedRole.spec).displayName || roleName(selectedRole))}
                     </Typography.Title>
                     <Typography.Text type="secondary">
-                      {roleBuiltIn(selectedRole, detail) ? '内置角色只读' : `${detail?.holders || 0} 个绑定主体`}
+                      {roleBuiltIn(selectedRole, detail) ? '内置角色只读' : subjectSummary(selectedSubjects)}
                     </Typography.Text>
                   </div>
                 }
@@ -272,7 +296,7 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                       <Button
                         danger
                         icon={<Trash2 size={14} />}
-                        disabled={!detail || detail.holders > 0}
+                        disabled={!detail || selectedSubjects.length > 0}
                         loading={deleteMutation.isPending}
                         onClick={() => {
                           Modal.confirm({
@@ -307,6 +331,26 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                 pagination={false}
                 locale={{ emptyText: '权限目录为空' }}
               />
+              <div className="mt-5">
+                <Typography.Text strong>绑定主体</Typography.Text>
+                <Typography.Paragraph type="secondary" className="!mb-2 text-xs">
+                  这些对象正通过 RoleBinding 持有该角色；删除角色前必须先解除绑定。
+                </Typography.Paragraph>
+                <Table
+                  size="small"
+                  rowKey={(row) => `${row.binding}-${row.kind}-${row.name}`}
+                  loading={bindingsQuery.isLoading}
+                  dataSource={selectedSubjects}
+                  pagination={false}
+                  locale={{ emptyText: '还没有绑定主体' }}
+                  columns={[
+                    { title: '类型', dataIndex: 'kind', width: 150 },
+                    { title: '主体', dataIndex: 'name' },
+                    { title: '绑定对象', dataIndex: 'binding' },
+                    { title: '命名空间', dataIndex: 'namespace', render: (value: string) => value || '集群级' },
+                  ]}
+                />
+              </div>
             </>
           ) : (
             <PanelBody className="p-8">
