@@ -6,7 +6,7 @@ import { Boxes, FileCode2, MoreHorizontal, Plus, RefreshCw, Search } from 'lucid
 import { useState } from 'react'
 import { resourceApi, type ResourceDefinition } from '@/api/resource'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
+import { Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import type { PageProps } from '@/shell/ui-service'
 import type { KubeResource } from '@/types/api'
@@ -373,6 +373,16 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
   const rows = instanceQuery.data?.items || []
   const total = instanceQuery.data?.total ?? rows.length
 
+  const crdMutation = useMutation({
+    mutationFn: (content: string) => resourceApi.replace(crdDefinition, { cluster: scope.cluster, name: name }, fromYAML(content)),
+    onSuccess: async () => {
+      void message.success('CRD 定义已保存并应用')
+      setYamlOpen(false)
+      await queryClient.invalidateQueries({ queryKey: ['crd-detail'] })
+      await queryClient.invalidateQueries({ queryKey: ['crd-instances'] })
+    },
+  })
+
   const createMutation = useMutation({
     mutationFn: (content: string) => {
       // The document's own namespace is where the object goes; the scope is only
@@ -493,7 +503,7 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
                 setYamlOpen(true)
               }}
             >
-              CRD YAML
+              YAML 设置
             </Button>
             <Button type="primary" icon={<Plus size={14} />} disabled={!ready} onClick={createInstance}>
               创建 {definition?.kind || '实例'}
@@ -510,6 +520,43 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
       {!definition && crd ? <Alert className="mb-4" type="error" showIcon message="CRD 定义不完整，无法构造实例 API" /> : null}
       {instanceQuery.isError ? (
         <Alert className="mb-4" type="error" showIcon message="实例列表刷新失败" description={userFacingError(instanceQuery.error)} />
+      ) : null}
+      {crd ? (
+        <Panel className="mb-4">
+          <PanelBody className="console-panel-body">
+            <Typography.Title level={4} className="console-section-title">
+              定义信息
+            </Typography.Title>
+            <div className="console-form-grid">
+              {[
+                ['API 组', crd.spec?.group || '—'],
+                ['Kind', crd.spec?.names?.kind || '—'],
+                ['复数名称', crd.spec?.names?.plural || '—'],
+                ['作用域', crd.spec?.scope || '—'],
+                ['当前版本', version || '—'],
+                ['创建时间', formatDate(crd.metadata.creationTimestamp, true) || '—'],
+              ].map(([label, value]) => (
+                <label key={label} className="console-form-field">
+                  <span>{label}</span>
+                  <Typography.Text className="font-[var(--font-num)]">{value}</Typography.Text>
+                </label>
+              ))}
+            </div>
+            <Typography.Title level={5} className="mt-4 mb-2">
+              可用版本
+            </Typography.Title>
+            <Space wrap>
+              {versionsOf(crd).map((entry) => (
+                <Tag key={entry.name} color={entry.name === version ? 'blue' : entry.storage ? 'gold' : undefined}>
+                  {entry.name}
+                  {entry.storage ? ' · 存储版本' : ''}
+                  {entry.name === version ? ' · 当前' : ''}
+                </Tag>
+              ))}
+              {!versionsOf(crd).length ? <Typography.Text type="secondary">CRD 未声明版本列表</Typography.Text> : null}
+            </Space>
+          </PanelBody>
+        </Panel>
       ) : null}
       <Panel>
         <PanelToolbar
@@ -591,13 +638,24 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
         open={yamlOpen}
         title={yamlTitle}
         value={yamlContent}
-        readOnly={yamlMode === 'view' || yamlMode === 'crd'}
+        readOnly={yamlMode === 'view'}
         submitting={yamlSaving}
         onChange={setYamlContent}
         onCancel={() => setYamlOpen(false)}
         onSubmit={async () => {
           if (yamlMode === 'create') {
             await submitYaml()
+            return
+          }
+          if (yamlMode === 'crd') {
+            setYamlSaving(true)
+            try {
+              await crdMutation.mutateAsync(yamlContent)
+            } catch (error) {
+              void message.error(userFacingError(error))
+            } finally {
+              setYamlSaving(false)
+            }
             return
           }
           if (yamlMode === 'edit') {
