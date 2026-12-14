@@ -11,11 +11,14 @@ describe('namespace tenancy labels', () => {
     expect(namespaceLabelSelector('', '')).toBe('')
   })
 
-  it('keeps project namespaces and spaces but not session sandboxes', () => {
-    expect(workspaceNamespace({ 'kubecube.io/namespace-level': 'project' })).toBe(true)
+  it('keeps spaces and unowned namespaces but not the tree middle nodes', () => {
     expect(workspaceNamespace({ 'kubecube.io/namespace-level': 'space' })).toBe(true)
-    expect(workspaceNamespace({ 'kubecube.io/namespace-level': 'sandbox' })).toBe(false)
     expect(workspaceNamespace({})).toBe(true)
+    // The tree's middle nodes are not workspace hosts: workloads are refused
+    // there by the member cluster, and resource groups by their own webhook.
+    expect(workspaceNamespace({ 'kubecube.io/namespace-level': 'tenant' })).toBe(false)
+    expect(workspaceNamespace({ 'kubecube.io/namespace-level': 'project' })).toBe(false)
+    expect(workspaceNamespace({ 'kubecube.io/namespace-level': 'sandbox' })).toBe(false)
   })
 
   it('reads the tenant and project back from the ownership labels', () => {
