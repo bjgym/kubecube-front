@@ -1,0 +1,49 @@
+import type { AgentMemberRef } from '@/types/agent'
+
+/**
+ * The member actions of a resource group.
+ *
+ * Declaring a member is the group's core action -- it puts an existing object
+ * into the group by labelling it -- and releasing one takes it out. Both APIs
+ * shipped in `api/agent.ts` with no caller: the React group page could list who
+ * was in a group and had no way to add or remove anybody. The Vue dialog at
+ * `components/agent/DeclareMemberDialog.vue` was the surface that used them.
+ */
+
+/** The API versions and kinds the dialog offers as first choices. */
+export const MEMBER_API_VERSIONS = ['apps/v1', 'v1', 'batch/v1', 'networking.k8s.io/v1'] as const
+export const MEMBER_KINDS = ['Deployment', 'StatefulSet', 'ConfigMap', 'Service'] as const
+
+export const DECLARE_MEMBER_HINT = '声明只会给已存在的对象打上资源组标签，不会创建对象；一个对象最多属于一个资源组。'
+
+/** Kubernetes object names are DNS subdomain names: lowercase, digits, `-` and `.`. */
+export function validateMemberName(name: string): string | null {
+  const trimmed = name.trim()
+  if (!trimmed) return '请输入对象名称'
+  if (trimmed.length > 253) return '对象名称不能超过 253 个字符'
+  if (!/^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/.test(trimmed)) return '对象名称只能包含小写字母、数字、- 和 .，并以字母或数字开头结尾'
+  return null
+}
+
+/** The member a form describes, or null when it is not yet complete. */
+export function memberFromForm(form: { apiVersion: string; kind: string; name: string }): AgentMemberRef | null {
+  if (validateMemberName(form.name)) return null
+  if (!form.apiVersion.trim() || !form.kind.trim()) return null
+  return { apiVersion: form.apiVersion.trim(), kind: form.kind.trim(), name: form.name.trim() }
+}
+
+/**
+ * Whether an object may be released.
+ *
+ * A derived member was never declared by a person -- it is in the group because
+ * its owner is -- so releasing it would be undone by the owner chain on the next
+ * reconcile. Only a declared member can be released, and the row says why.
+ */
+export function canRelease(memberClass: 'declared' | 'derived'): boolean {
+  return memberClass === 'declared'
+}
+
+/** The message a release asks before it proceeds. */
+export function releaseMessage(kind: string, name: string): string {
+  return `释放后将移除 ${kind}/${name} 的资源组标签，对象本身不会被删除。确定继续吗？`
+}

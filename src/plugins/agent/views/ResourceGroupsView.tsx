@@ -10,6 +10,15 @@ import type { Tone } from '@/shell/components/feedback.tsx'
 import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { formatDate } from '@/utils/format'
+import {
+  canRelease,
+  DECLARE_MEMBER_HINT,
+  MEMBER_API_VERSIONS,
+  MEMBER_KINDS,
+  memberFromForm,
+  releaseMessage,
+  validateMemberName,
+} from '@/domain/agent-member'
 
 const groupPhaseTone: Record<string, Tone> = { Ready: 'success', Pending: 'warning', Degraded: 'danger' }
 const environmentLabel: Record<string, string> = { prod: '生产', staging: '预发', dev: '开发' }
@@ -26,10 +35,57 @@ const environmentLabel: Record<string, string> = { prod: '生产', staging: '预
  */
 function MemberList({ api, group }: { api: AgentApi; group: ResourceGroup }) {
   const namespace = group.metadata.namespace || ''
+  const queryClient = useQueryClient()
+  const [declareOpen, setDeclareOpen] = useState(false)
+  const [declaring, setDeclaring] = useState(false)
+  const [form, setForm] = useState({ apiVersion: MEMBER_API_VERSIONS[0], kind: MEMBER_KINDS[0], name: '' })
+  const [formError, setFormError] = useState('')
   const members = useQuery({
     queryKey: ['agent', 'members', namespace, group.metadata.name],
     queryFn: () => api.listMembers(namespace, group.metadata.name),
   })
+
+  const reload = () => queryClient.invalidateQueries({ queryKey: ['agent', 'members', namespace, group.metadata.name] })
+
+  const declare = async () => {
+    // The name is validated before the call: the API rejects a malformed name
+    // with a generic 400 that gives the operator nothing to correct.
+    const nameError = validateMemberName(form.name)
+    if (nameError) {
+      setFormError(nameError)
+      return
+    }
+    const member = memberFromForm(form)
+    if (!member) {
+      setFormError('请填写完整的 API 版本、资源类型与对象名称')
+      return
+    }
+    setDeclaring(true)
+    try {
+      await api.declareMember(namespace, group.metadata.name, member)
+      void message.success(`已声明成员 ${member.kind}/${member.name}`)
+      setDeclareOpen(false)
+      setForm({ apiVersion: MEMBER_API_VERSIONS[0], kind: MEMBER_KINDS[0], name: '' })
+      setFormError('')
+      await reload()
+    } catch (error) {
+      // The request layer reports its own error; keep the dialog open so the
+      // name can be corrected.
+      setFormError(userFacingError(error))
+    } finally {
+      setDeclaring(false)
+    }
+  }
+
+  const release = async (kind: string, name: string, apiVersion: string) => {
+    try {
+      await api.releaseMember(namespace, group.metadata.name, kind, name, apiVersion)
+      void message.success(`已释放成员 ${kind}/${name}`)
+      await reload()
+    } catch (error) {
+      void message.error(userFacingError(error))
+    }
+  }
 
   if (members.isError) {
     return <ErrorState title="成员清单读取失败" description={userFacingError(members.error)} />
@@ -39,6 +95,12 @@ function MemberList({ api, group }: { api: AgentApi; group: ResourceGroup }) {
 
   return (
     <div className="py-2" data-test="member-list">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <Typography.Text type="secondary">{DECLARE_MEMBER_HINT}</Typography.Text>
+        <Button size="small" icon={<Plus size={13} />} onClick={() => setDeclareOpen(true)}>
+          声明成员
+        </Button>
+      </div>
       {members.isLoading ? (
         <Typography.Text type="secondary">正在读取成员清单…</Typography.Text>
       ) : rows.length === 0 ? (
@@ -80,9 +142,78 @@ function MemberList({ api, group }: { api: AgentApi; group: ResourceGroup }) {
                   </span>
                 ),
             },
+            {
+              title: '操作',
+              key: 'actions',
+              width: 96,
+              render: (_, row) =>
+                canRelease(row.class) ? (
+                  <Button
+                    type="link"
+                    size="small"
+                    danger
+                    onClick={() =>
+                      Modal.confirm({
+                        title: '释放成员',
+                        content: releaseMessage(row.kind, row.name),
+                        okText: '确认释放',
+                        okButtonProps: { danger: true },
+                        onOk: () => release(row.kind, row.name, row.apiVersion),
+                      })
+                    }
+                  >
+                    释放
+                  </Button>
+                ) : (
+                  // A derived member is in the group because its owner is; the
+                  // owner chain would put it back on the next reconcile.
+                  <Typography.Text type="secondary" className="text-xs">
+                    随上级
+                  </Typography.Text>
+                ),
+            },
           ]}
         />
       )}
+      <Modal
+        open={declareOpen}
+        title="声明成员"
+        okText="声明成员"
+        cancelText="取消"
+        confirmLoading={declaring}
+        onCancel={() => setDeclareOpen(false)}
+        onOk={() => void declare()}
+      >
+        <Alert className="mb-3" type="info" showIcon message={DECLARE_MEMBER_HINT} />
+        <Form layout="vertical">
+          <Form.Item label="API 版本" required>
+            <Select
+              value={form.apiVersion}
+              options={MEMBER_API_VERSIONS.map((value) => ({ label: value, value }))}
+              onChange={(value) => setForm((current) => ({ ...current, apiVersion: value }))}
+            />
+          </Form.Item>
+          <Form.Item label="资源类型" required>
+            <Select
+              value={form.kind}
+              options={MEMBER_KINDS.map((value) => ({ label: value, value }))}
+              onChange={(value) => setForm((current) => ({ ...current, kind: value }))}
+            />
+          </Form.Item>
+          <Form.Item label="对象名称" required validateStatus={formError ? 'error' : undefined} help={formError || undefined}>
+            <Input
+              maxLength={253}
+              placeholder="已存在于资源组命名空间的对象"
+              value={form.name}
+              onChange={(event) => {
+                setForm((current) => ({ ...current, name: event.target.value }))
+                setFormError('')
+              }}
+              data-test="declare-member-name"
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
     </div>
   )
 }
