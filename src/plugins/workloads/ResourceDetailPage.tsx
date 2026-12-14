@@ -10,6 +10,16 @@ import { getResourceConfig, type ResourceConfig } from '@/config/resources'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
+import {
+  configFacts,
+  ingressFacts,
+  jobPhase,
+  podsForService,
+  pvcFacts,
+  serviceFacts,
+  workloadFacts,
+  type Fact,
+} from '@/domain/resource-facts'
 import { useScopeState } from '@/shell/scope-service'
 import type { PageProps } from '@/shell/ui-service'
 import type { KubeResource } from '@/types/api'
@@ -27,6 +37,7 @@ import {
   scopedPath,
   userFacingError,
   YamlEditorModal,
+  protectedSecret,
 } from '../shared'
 
 const TAB_LABELS: Record<ResourceConfig['tabs'][number], string> = {
@@ -71,11 +82,6 @@ function ownedBy(resource: KubeResource, uids: Set<string>): boolean {
   return ownerReferences(resource).some((ref) => uids.has(String(ref.uid || '')))
 }
 
-function matchSelector(resource: KubeResource, selector: Record<string, any>): boolean {
-  const entries = Object.entries(selector)
-  return entries.length > 0 && entries.every(([key, value]) => resource.metadata.labels?.[key] === value)
-}
-
 function containerRows(resource: KubeResource | undefined): Array<Record<string, any>> {
   if (!resource) return []
   const spec = record(resource.spec)
@@ -97,6 +103,9 @@ function podContainers(pod: KubeResource): string[] {
 
 function associatedPods(resource: KubeResource, config: ResourceConfig, pods: KubeResource[], replicaSets: KubeResource[]) {
   if (config.key === 'pods') return [resource]
+  // A Service has no controller, so the ownerReference branch below would
+  // always return an empty list. Its selector is what the Service means.
+  if (config.key === 'services') return podsForService(resource, pods)
   const ownerUid = String(resource.metadata.uid || '')
   if (config.key === 'deployments' && ownerUid) {
     const sets = replicaSets.filter((item) => ownedBy(item, new Set([ownerUid])))
@@ -104,7 +113,16 @@ function associatedPods(resource: KubeResource, config: ResourceConfig, pods: Ku
     if (setUids.size) return pods.filter((item) => ownedBy(item, setUids))
   }
   if (ownerUid) return pods.filter((item) => ownedBy(item, new Set([ownerUid])))
-  return pods.filter((item) => matchSelector(item, record(record(resource.spec).selector).matchLabels))
+  return pods
+}
+
+/** The facts panel a detail page shows, per kind. */
+function factsFor(resource: KubeResource, key: string): Fact[] {
+  if (key === 'services') return serviceFacts(resource)
+  if (key === 'persistentvolumeclaims') return pvcFacts(resource)
+  if (key === 'ingresses') return ingressFacts(resource)
+  if (key === 'configmaps' || key === 'secrets') return configFacts(resource, key)
+  return workloadFacts(resource, key)
 }
 
 function ContainerLinks({
@@ -196,6 +214,11 @@ export function ResourceDetailPage({
 
   const context = resourceContext(scope, name)
   const ready = scopeReady(scope, config)
+  // `canEdit` says the *kind* is editable; whether this session may write is a
+  // scope permission. The Vue console consulted both; the React page only the
+  // former, so a read-only user could write back through the YAML dialog and a
+  // Job's YAML could never be edited at all.
+  const writeAllowed = ctx.scope.canWrite(config.key) || ctx.scope.canWrite(config.plural)
   const detailQuery = useQuery({
     queryKey: ['resource-detail', config.key, scope.cluster, scope.namespace, name],
     queryFn: () => resourceApi.get(effectiveConfig, context),
@@ -453,7 +476,7 @@ export function ResourceDetailPage({
             <Button icon={<FileCode2 size={14} />} onClick={openYaml}>
               YAML
             </Button>
-            {config.canEdit ? (
+            {config.canEdit && writeAllowed ? (
               <Button
                 icon={<Pencil size={14} />}
                 onClick={() => void ctx.router.navigate(scopedPath(ctx, `/control/${config.key}/${encodeURIComponent(name)}/edit`))}
@@ -493,10 +516,28 @@ export function ResourceDetailPage({
                         { key: 'kind', label: '类型', children: resource?.kind || config.kind },
                         { key: 'api', label: 'API 版本', children: resource?.apiVersion || '—' },
                         { key: 'namespace', label: '命名空间', children: resource?.metadata.namespace || '—' },
+                        { key: 'uid', label: 'UID', children: resource?.metadata.uid || '—' },
+                        { key: 'version', label: 'Resource Version', children: resource?.metadata.resourceVersion || '—' },
                         { key: 'created', label: '创建时间', children: formatDate(resource?.metadata.creationTimestamp, true) },
                         { key: 'status', label: '状态', children: status || '—' },
                       ]}
                     />
+                    {/* Per-kind facts the Vue detail page showed and this one
+                        dropped: replica readiness, update strategy, selector,
+                        job activity, CronJob schedule, Pod QoS, Service type,
+                        PVC binding, config key counts, Ingress class. */}
+                    {resource && factsFor(resource, config.key).length ? (
+                      <Section title="资源概览" className="mt-4">
+                        <div className="console-form-grid">
+                          {factsFor(resource, config.key).map((fact) => (
+                            <label key={fact.key} className="console-form-field">
+                              <span>{fact.label}</span>
+                              <Typography.Text className="font-[var(--font-num)]">{fact.value}</Typography.Text>
+                            </label>
+                          ))}
+                        </div>
+                      </Section>
+                    ) : null}
                     <Section title="标签与注解" className="mt-4">
                       <Space wrap>
                         {Object.entries(resource?.metadata.labels || {}).map(([key, value]) => (
@@ -597,7 +638,7 @@ export function ResourceDetailPage({
                       },
                       {
                         title: '状态',
-                        render: (_value, job) => <StatusBadge status={record(job.status).succeeded ? 'Completed' : 'Running'} />,
+                        render: (_value, job) => <StatusBadge status={jobPhase(job)} />,
                       },
                       { title: '创建时间', render: (_value, job) => formatDate(job.metadata.creationTimestamp) },
                     ]}
@@ -781,7 +822,7 @@ export function ResourceDetailPage({
         open={yamlOpen}
         title={`${name} · YAML`}
         value={yamlContent}
-        readOnly={!config.canEdit}
+        readOnly={config.key === 'pods' || !writeAllowed}
         submitting={yamlSaving}
         onChange={setYamlContent}
         onCancel={() => setYamlOpen(false)}
@@ -815,10 +856,15 @@ export function ResourceDetailPage({
           驱逐 Pod
         </Button>
       ) : null}
-      {config.canEdit ? (
+      {writeAllowed || config.canEdit ? (
         <Button
           className="mt-3 ml-2"
           danger
+          // The image-pull secret every workload in the cluster depends on is
+          // not deletable here; the list already refused it and the detail
+          // page must not offer a shorter path to the same damage.
+          disabled={Boolean(resource && protectedSecret(resource))}
+          title={resource && protectedSecret(resource) ? '默认镜像拉取凭据不可在此删除' : undefined}
           onClick={() =>
             Modal.confirm({
               title: '删除资源',
