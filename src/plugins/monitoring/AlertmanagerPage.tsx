@@ -9,7 +9,13 @@ import { resourceApi } from '@/api/resource'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { useScopeState } from '@/shell/scope-service'
 import type { KubeResource } from '@/types/api'
-import { newAlertReceiver, buildAlertReceiver, type AlertReceiverForm } from '@/domain/alertmanager'
+import {
+  alertReceiversToForm,
+  buildAlertmanagerSpec,
+  newAlertReceiver,
+  type AlertReceiverForm,
+  type AlertRouteForm,
+} from '@/domain/alertmanager'
 import { alertmanagerConfigDefinition } from './AlertRulePage'
 import { record, userFacingError } from '../shared'
 
@@ -18,6 +24,7 @@ interface ConfigFormValues {
   receiverName: string
   routeReceiver: string
   channels: AlertReceiverForm[]
+  route: AlertRouteForm
 }
 
 export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; platform: boolean }) {
@@ -51,16 +58,21 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
   const configs = (configsQuery.data?.items || []).filter((item) => item.metadata.name.toLowerCase().includes(keyword.trim().toLowerCase()))
   const saveMutation = useMutation({
     mutationFn: async (values: ConfigFormValues) => {
-      const receiver = buildAlertReceiver(values.channels, values.receiverName)
-      const spec = {
-        route: { receiver: values.routeReceiver || values.receiverName },
-        receivers: [receiver],
-      }
+      // Both edits and creates land on the spec the config already has: an
+      // unedited open-then-save must not drop the receiver's other channels,
+      // its sibling receivers, or a route field the form never showed.
+      const spec = buildAlertmanagerSpec({
+        existingSpec: editing ? record(editing.spec) : undefined,
+        receiverName: values.receiverName,
+        routeReceiver: values.routeReceiver,
+        channels: values.channels || [],
+        route: values.route || {},
+      })
       if (editing)
         return resourceApi.patch(
           alertmanagerConfigDefinition,
           { cluster: targetCluster, namespace, name: editing.metadata.name },
-          { spec },
+          { spec: { route: spec.route, receivers: spec.receivers } },
           'merge',
         )
       return resourceApi.create(
@@ -91,12 +103,23 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
   })
   const edit = (item: KubeResource) => {
     setEditing(item)
-    const receiver = record(Array.isArray(record(item.spec).receivers) ? record(item.spec).receivers[0] : undefined)
+    const spec = record(item.spec)
+    const receivers = Array.isArray(spec.receivers) ? (spec.receivers as Record<string, any>[]) : []
+    const route = record(spec.route)
+    const routeReceiver = String(route.receiver || record(receivers[0]).name || '')
+    const receiver = receivers.find((entry) => entry.name === routeReceiver) || receivers[0]
     form.setFieldsValue({
       name: item.metadata.name,
       receiverName: String(receiver.name || 'platform-default'),
-      routeReceiver: String(record(record(item.spec).route).receiver || receiver.name || ''),
-      channels: [newAlertReceiver('webhook')],
+      routeReceiver,
+      channels: alertReceiversToForm(receiver),
+      route: {
+        groupBy: Array.isArray(route.groupBy) ? route.groupBy.map(String) : [],
+        groupWait: String(route.groupWait || ''),
+        groupInterval: String(route.groupInterval || ''),
+        repeatInterval: String(route.repeatInterval || ''),
+        matchers: Array.isArray(route.matchers) ? route.matchers.map(String) : [],
+      },
     })
     setOpen(true)
   }
@@ -108,6 +131,7 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
       receiverName: 'platform-default',
       routeReceiver: 'platform-default',
       channels: [newAlertReceiver('webhook')],
+      route: { groupBy: [], groupWait: '', groupInterval: '', repeatInterval: '', matchers: [] },
     })
     setOpen(true)
   }
@@ -238,6 +262,26 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
               <Input />
             </Form.Item>
           </div>
+          <div className="console-panel console-panel-body mb-3">
+            <Typography.Text strong>路由分组</Typography.Text>
+            <div className="console-form-grid mt-3">
+              <Form.Item name={['route', 'groupBy']} label="分组键 groupBy（逗号分隔）">
+                <Select mode="tags" placeholder="alertname, namesapce" />
+              </Form.Item>
+              <Form.Item name={['route', 'matchers']} label="匹配条件 matchers（每行一个）">
+                <Select mode="tags" placeholder="kubecube_io_owner=platform" />
+              </Form.Item>
+              <Form.Item name={['route', 'groupWait']} label="首次等待 groupWait">
+                <Input placeholder="30s" />
+              </Form.Item>
+              <Form.Item name={['route', 'groupInterval']} label="分组间隔 groupInterval">
+                <Input placeholder="5m" />
+              </Form.Item>
+              <Form.Item name={['route', 'repeatInterval']} label="重复间隔 repeatInterval">
+                <Input placeholder="4h" />
+              </Form.Item>
+            </div>
+          </div>
           <Form.List name="channels">
             {(fields, { add, remove }) => (
               <Space orientation="vertical" className="w-full">
@@ -262,17 +306,76 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
                       <Form.Item name={[field.name, 'sendResolved']} label="发送恢复通知" valuePropName="checked">
                         <Switch />
                       </Form.Item>
-                      <Form.Item name={[field.name, 'toUser']} label="企业微信成员">
-                        <Input />
-                      </Form.Item>
-                      <Form.Item name={[field.name, 'to']} label="邮件收件人">
-                        <Input />
-                      </Form.Item>
-                      <Form.Item name={[field.name, 'url']} label="Webhook URL" className="console-form-field-full">
-                        <Input />
-                      </Form.Item>
-                      <Form.Item name={[field.name, 'maxAlerts']} label="最大告警数">
-                        <InputNumber min={0} className="w-full" />
+                      <Form.Item noStyle shouldUpdate>
+                        {() => {
+                          const channel = form.getFieldValue(['channels', field.name]) as AlertReceiverForm | undefined
+                          const type = channel?.type || 'webhook'
+                          if (type === 'wechat')
+                            return (
+                              <>
+                                <Form.Item name={[field.name, 'toUser']} label="企业微信成员（toUser）">
+                                  <Input placeholder="多个成员用 | 分隔" />
+                                </Form.Item>
+                                <Form.Item name={[field.name, 'toParty']} label="部门（toParty）">
+                                  <Input />
+                                </Form.Item>
+                                <Form.Item name={[field.name, 'toTag']} label="标签（toTag）">
+                                  <Input />
+                                </Form.Item>
+                                <Form.Item name={[field.name, 'apiURL']} label="API URL">
+                                  <Input placeholder="https://qyapi.weixin.qq.com" />
+                                </Form.Item>
+                                <Form.Item name={[field.name, 'corpID']} label="CorpID">
+                                  <Input />
+                                </Form.Item>
+                                <Form.Item name={[field.name, 'agentID']} label="AgentID">
+                                  <Input />
+                                </Form.Item>
+                                <Form.Item name={[field.name, 'secretName']} label="凭据 Secret 名称（apiSecret）">
+                                  <Input placeholder="留空则直接使用上面的字段" />
+                                </Form.Item>
+                                <Form.Item name={[field.name, 'secretKey']} label="凭据 Secret 键">
+                                  <Input />
+                                </Form.Item>
+                              </>
+                            )
+                          if (type === 'email')
+                            return (
+                              <>
+                                <Form.Item name={[field.name, 'to']} label="收件人（to）">
+                                  <Input placeholder="ops@example.com" />
+                                </Form.Item>
+                                <Form.Item name={[field.name, 'from']} label="发件人（from）">
+                                  <Input placeholder="alert@example.com" />
+                                </Form.Item>
+                                <Form.Item name={[field.name, 'smarthost']} label="SMTP 服务器（smarthost）">
+                                  <Input placeholder="smtp.example.com:465" />
+                                </Form.Item>
+                                <Form.Item name={[field.name, 'authUsername']} label="SMTP 用户名">
+                                  <Input />
+                                </Form.Item>
+                                <Form.Item name={[field.name, 'authPassword']} label="SMTP 密码">
+                                  <Input.Password />
+                                </Form.Item>
+                                <Form.Item name={[field.name, 'secretName']} label="凭据 Secret 名称（authSecret）">
+                                  <Input placeholder="留空则直接使用上面的字段" />
+                                </Form.Item>
+                                <Form.Item name={[field.name, 'secretKey']} label="凭据 Secret 键">
+                                  <Input />
+                                </Form.Item>
+                              </>
+                            )
+                          return (
+                            <>
+                              <Form.Item name={[field.name, 'url']} label="Webhook URL" className="console-form-field-full">
+                                <Input placeholder="https://hooks.example.com/alert" />
+                              </Form.Item>
+                              <Form.Item name={[field.name, 'maxAlerts']} label="最大告警数">
+                                <InputNumber min={0} className="w-full" />
+                              </Form.Item>
+                            </>
+                          )
+                        }}
                       </Form.Item>
                     </div>
                   </div>

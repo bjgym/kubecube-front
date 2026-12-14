@@ -90,3 +90,127 @@ export function buildAlertReceiver(channels: AlertReceiverForm[], name: string, 
   }
   return receiver
 }
+
+function record(value: unknown): Record<string, any> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, any>) : {}
+}
+
+/**
+ * Reads a receiver back into the form. The editor used to open every receiver
+ * as one blank webhook channel, so saving an untouched config rewrote the
+ * channels it never showed. Every configured type is read back instead, which
+ * is what makes "open then save" a no-op.
+ */
+export function alertReceiversToForm(receiver: Record<string, any> | undefined): AlertReceiverForm[] {
+  const raw = record(receiver)
+  const wechatConfigs = Array.isArray(raw.wechatConfigs) ? raw.wechatConfigs : []
+  const emailConfigs = Array.isArray(raw.emailConfigs) ? raw.emailConfigs : []
+  const webhookConfigs = Array.isArray(raw.webhookConfigs) ? raw.webhookConfigs : []
+  return [
+    ...wechatConfigs.map((config: unknown) => {
+      const entry = record(config)
+      const secret = record(entry.apiSecret)
+      return {
+        ...newAlertReceiver('wechat'),
+        sendResolved: Boolean(entry.sendResolved),
+        toUser: String(entry.toUser || ''),
+        toParty: String(entry.toParty || ''),
+        toTag: String(entry.toTag || ''),
+        apiURL: String(entry.apiURL || ''),
+        corpID: String(entry.corpID || ''),
+        agentID: String(entry.agentID || ''),
+        secretName: String(secret.name || ''),
+        secretKey: String(secret.key || ''),
+      }
+    }),
+    ...emailConfigs.map((config: unknown) => {
+      const entry = record(config)
+      const secret = record(entry.authSecret)
+      return {
+        ...newAlertReceiver('email'),
+        sendResolved: Boolean(entry.sendResolved),
+        to: String(entry.to || ''),
+        from: String(entry.from || ''),
+        smarthost: String(entry.smarthost || ''),
+        authUsername: String(entry.authUsername || ''),
+        authPassword: String(entry.authPassword || ''),
+        secretName: String(secret.name || ''),
+        secretKey: String(secret.key || ''),
+      }
+    }),
+    ...webhookConfigs.map((config: unknown) => {
+      const entry = record(config)
+      return {
+        ...newAlertReceiver('webhook'),
+        sendResolved: Boolean(entry.sendResolved),
+        url: String(entry.url || ''),
+        maxAlerts: Number(entry.maxAlerts || 0),
+      }
+    }),
+  ]
+}
+
+/** The route fields the editor owns. Everything else on `route` is carried through untouched. */
+export interface AlertRouteForm {
+  groupBy?: string[]
+  groupWait?: string
+  groupInterval?: string
+  repeatInterval?: string
+  matchers?: string[]
+}
+
+export function buildAlertRoute(receiver: string, form: AlertRouteForm): Record<string, unknown> {
+  const route: Record<string, unknown> = { receiver }
+  if (form.groupBy?.length) route.groupBy = [...form.groupBy]
+  if (form.groupWait?.trim()) route.groupWait = form.groupWait.trim()
+  if (form.groupInterval?.trim()) route.groupInterval = form.groupInterval.trim()
+  if (form.repeatInterval?.trim()) route.repeatInterval = form.repeatInterval.trim()
+  if (form.matchers?.length) route.matchers = [...form.matchers]
+  return route
+}
+
+/**
+ * Merges the edited receiver into the config it was opened from. The receiver
+ * keeps every field the form does not own, the other receivers are left alone,
+ * and a route key the form never sent keeps its stored value -- the three bugs
+ * that made an open-then-save wipe a working alert configuration.
+ */
+export function buildAlertmanagerSpec({
+  existingSpec,
+  receiverName,
+  routeReceiver,
+  channels,
+  route,
+}: {
+  existingSpec?: Record<string, any>
+  receiverName: string
+  routeReceiver?: string
+  channels: AlertReceiverForm[]
+  route: AlertRouteForm
+}): Record<string, any> {
+  const existing = record(existingSpec)
+  const stored = Array.isArray(existing.receivers) ? (existing.receivers as Record<string, any>[]) : []
+  const matched = stored.find((item) => record(item).name === receiverName)
+  const receivers = stored.length
+    ? stored.map((item) => (record(item).name === receiverName ? buildAlertReceiver(channels, receiverName, record(item)) : item))
+    : []
+  if (!matched && receiverName) receivers.push(buildAlertReceiver(channels, receiverName))
+  const routed = (routeReceiver || '').trim() || receiverName
+
+  const mergedRoute: Record<string, any> = { ...record(existing.route) }
+  for (const key of ['groupWait', 'groupInterval', 'repeatInterval'] as const) {
+    if (!(key in route)) continue
+    const value = (route[key] || '').trim()
+    if (value) mergedRoute[key] = value
+    else delete mergedRoute[key]
+  }
+  for (const key of ['groupBy', 'matchers'] as const) {
+    if (!(key in route)) continue
+    const value = route[key] || []
+    if (Array.isArray(value) && value.length) mergedRoute[key] = [...value]
+    else delete mergedRoute[key]
+  }
+  mergedRoute.receiver = routed || mergedRoute.receiver || receiverName
+
+  return { ...existing, receivers, route: mergedRoute }
+}
