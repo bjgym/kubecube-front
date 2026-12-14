@@ -6,6 +6,7 @@ import { FileCode2, Pencil, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import { resourceApi } from '@/api/resource'
 import { PageHeader } from '@/shell/components/PageHeader'
+import { DashboardPanels } from '../monitoring/DashboardPanels'
 import { ErrorState, LoadingState } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody, PanelToolbar, Section } from '@/shell/components/primitives.tsx'
 import { StatusBadge } from '@/shell/components/feedback.tsx'
@@ -171,6 +172,27 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
           </div>
           <Panel className="mt-4">
             <PanelBody>
+              <Section title="节点监控">
+                {/* The node's three `kube_node_*` queries had nowhere to render;
+                    the node dashboard is the platform's own definition. */}
+                <DashboardPanels
+                  ctx={ctx}
+                  contextKind="node"
+                  cluster={clusterName}
+                  namespace={''}
+                  rangeMinutes={60}
+                  refreshMs={0}
+                  contextValues={{
+                    tenant: '',
+                    project: '',
+                    cluster: clusterName,
+                    namespace: '',
+                    instance: '',
+                    workload: '',
+                    node: node.metadata.name,
+                  }}
+                />
+              </Section>
               <Descriptions
                 bordered
                 size="small"

@@ -21,6 +21,7 @@ import {
   workloadFacts,
   type Fact,
 } from '@/domain/resource-facts'
+import { DashboardPanels } from '../monitoring/DashboardPanels'
 import { useScopeState } from '@/shell/scope-service'
 import type { PageProps } from '@/shell/ui-service'
 import type { KubeResource } from '@/types/api'
@@ -739,6 +740,29 @@ export function ResourceDetailPage({
                       { title: '更新时间', dataIndex: 'lastTransitionTime', render: (value) => formatDate(String(value), true) },
                     ]}
                     locale={{ emptyText: '暂无 Condition' }}
+                  />
+                ) : null}
+                {tab === 'monitor' ? (
+                  // The Vue detail page opened a monitoring tab for every kind
+                  // that declares one. The rewrite kept the tab and rendered
+                  // nothing, which reads as "monitoring is broken".
+                  <DashboardPanels
+                    ctx={ctx}
+                    contextKind={config.key === 'pods' ? 'pod' : 'workload'}
+                    cluster={scope.cluster}
+                    namespace={scope.namespace}
+                    workload={config.key}
+                    rangeMinutes={60}
+                    refreshMs={0}
+                    contextValues={{
+                      tenant: scope.tenant,
+                      project: scope.project,
+                      cluster: scope.cluster,
+                      namespace: scope.namespace,
+                      instance: resource?.metadata.name || name,
+                      workload: config.key,
+                      node: '',
+                    }}
                   />
                 ) : null}
                 {tab === 'log' ? (
