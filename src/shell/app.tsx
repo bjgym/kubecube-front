@@ -7,6 +7,7 @@ import { AuthContext, type AuthState } from './auth-service.ts'
 import { FeatureContext, useFeatureState } from './feature-service.ts'
 import { I18nProvider, useT } from './i18n/react.tsx'
 import { PageShell } from './page-shell.tsx'
+import { documentTitleFor } from '@/utils/document-title'
 import { QueryProvider } from './query.tsx'
 import { ScopeContext } from './scope-service.ts'
 import { Contribution, Slot, useSlot } from './slot.tsx'
@@ -126,6 +127,14 @@ function AppContent({ ctx, auth }: { ctx: Context; auth: AuthState }) {
     const landing = ctx.router.landingPath()
     if (landing) void ctx.router.replace(landing)
   }, [activeId, ctx, router.path])
+
+  // The tab title follows the page the operator is on. The old console set it
+  // from each route's `meta.title`; the React shell never assigned it at all, so
+  // every tab in every window said the same thing and two sessions could not be
+  // told apart.
+  useEffect(() => {
+    document.title = documentTitleFor(page?.label, router.path)
+  }, [page?.label, router.path])
 
   if (auth.sessionStatus === 'unknown' && (auth.loading || auth.user)) {
     return (

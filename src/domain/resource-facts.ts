@@ -1,0 +1,220 @@
+import type { KubeResource } from '@/types/api'
+
+function record(value: unknown): Record<string, any> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, any>) : {}
+}
+
+export type JobPhase = 'Completed' | 'Failed' | 'Running'
+
+/**
+ * The phase a Job's status describes.
+ *
+ * `status.succeeded` alone marks a failed Job as running: a Job whose Pods
+ * never started has `failed > 0` and no `succeeded`, and one that hit its
+ * backoff limit carries a `Failed` condition. Both are read before the
+ * fallback, so a failed job no longer looks like an active one.
+ */
+export function jobPhase(job: KubeResource): JobPhase {
+  const status = record(job.status)
+  const conditions = Array.isArray(status.conditions) ? (status.conditions as Record<string, any>[]) : []
+  if (conditions.some((condition) => String(condition.type) === 'Failed' && String(condition.status) === 'True')) return 'Failed'
+  if (conditions.some((condition) => String(condition.type) === 'Complete' && String(condition.status) === 'True')) return 'Completed'
+  // A Job can have succeeded Pods and still be running -- parallel completions
+  // finish one at a time. It is only complete when the object says so or when
+  // the succeeded count already meets the target.
+  const succeeded = Number(status.succeeded || 0)
+  const target = Number(record(job.spec).completions || 0)
+  if (succeeded > 0 && !target) return 'Completed'
+  if (target && succeeded >= target) return 'Completed'
+  if (succeeded > 0 && !Number(status.active || 0)) return 'Completed'
+  if (Number(status.failed || 0) > 0) return 'Failed'
+  return 'Running'
+}
+
+export interface Fact {
+  key: string
+  label: string
+  value: string
+}
+
+function quantity(value: unknown): number {
+  const match = String(value ?? '')
+    .trim()
+    .match(/^(\d+\.?\d*|\.\d+)([a-zA-Z]*)$/)
+  if (!match) return 0
+  const number = Number(match[1])
+  const unit = match[2] || ''
+  if (unit === 'm') return number / 1000
+  if (unit === 'Gi') return number
+  if (unit === 'Mi') return number / 1024
+  if (unit === 'Ti') return number * 1024
+  return number
+}
+
+function text(value: unknown): string {
+  if (value === undefined || value === null) return ''
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return ''
+}
+
+/**
+ * The key facts a detail page shows for a workload.
+ *
+ * The Vue console derived these per kind -- desired/ready replicas, update
+ * strategy, selector, QoS class, job activity, last schedule -- and the React
+ * detail page showed six metadata fields instead. Every value here comes from
+ * the object the page already loaded.
+ */
+export function workloadFacts(resource: KubeResource, key: string): Fact[] {
+  const spec = record(resource.spec)
+  const status = record(resource.status)
+  const selector = record(spec.selector)
+  const matchLabels = record(selector.matchLabels)
+  const selectorText = Object.entries(matchLabels)
+    .map(([label, value]) => `${label}=${value}`)
+    .join(', ')
+  const facts: Fact[] = []
+
+  if (key === 'deployments' || key === 'statefulsets' || key === 'daemonsets') {
+    const ready = text(status.readyReplicas) || '0'
+    const desired = text(status.replicas ?? status.desiredNumberScheduled ?? spec.replicas) || '0'
+    const available = text(status.availableReplicas ?? status.numberAvailable)
+    facts.push({ key: 'replicas', label: '就绪 / 期望副本', value: `${ready} / ${desired}` })
+    if (available) facts.push({ key: 'available', label: '可用副本', value: available })
+    const strategy = record(spec.strategy || spec.updateStrategy)
+    if (strategy.type)
+      facts.push({
+        key: 'strategy',
+        label: '更新策略',
+        value: String(strategy.type),
+      })
+    if (selectorText) facts.push({ key: 'selector', label: '选择器', value: selectorText })
+  }
+
+  if (key === 'jobs') {
+    facts.push({ key: 'job', label: '任务状态', value: jobPhase(resource) })
+    facts.push({
+      key: 'succeeded',
+      label: '完成 / 目标',
+      value: `${text(status.succeeded) || '0'} / ${text(spec.completions) || '—'}`,
+    })
+    facts.push({
+      key: 'failed',
+      label: '失败',
+      value: `${text(status.failed) || '0'}${Number(spec.backoffLimit ?? 0) ? `（重试上限 ${spec.backoffLimit}）` : ''}`,
+    })
+    const active = text(status.active)
+    if (active) facts.push({ key: 'active', label: '执行中', value: active })
+  }
+
+  if (key === 'cronjobs') {
+    facts.push({ key: 'schedule', label: '调度规则', value: text(spec.schedule) || '—' })
+    facts.push({ key: 'suspend', label: '暂停', value: spec.suspend ? '是' : '否' })
+    if (status.lastScheduleTime) facts.push({ key: 'last', label: '最近调度', value: String(status.lastScheduleTime) })
+    if (status.lastSuccessfulTime) facts.push({ key: 'success', label: '最近成功', value: String(status.lastSuccessfulTime) })
+  }
+
+  if (key === 'pods') {
+    const qos = text(status.qosClass)
+    if (qos) facts.push({ key: 'qos', label: 'QoS', value: qos })
+    if (status.nodeName) facts.push({ key: 'node', label: '节点', value: String(status.nodeName) })
+    if (status.podIP) facts.push({ key: 'ip', label: 'Pod IP', value: String(status.podIP) })
+    if (status.phase) facts.push({ key: 'phase', label: '阶段', value: String(status.phase) })
+  }
+
+  return facts
+}
+
+/** The facts a Service detail page shows, all of them already on the object. */
+export function serviceFacts(resource: KubeResource): Fact[] {
+  const spec = record(resource.spec)
+  const selector = Object.entries(record(spec.selector))
+    .map(([label, value]) => `${label}=${value}`)
+    .join(', ')
+  return [
+    { key: 'type', label: '服务类型', value: text(spec.type) || 'ClusterIP' },
+    { key: 'clusterIP', label: 'ClusterIP', value: text(spec.clusterIP) || '—' },
+    ...(selector ? [{ key: 'selector', label: '选择器', value: selector }] : []),
+  ]
+}
+
+/** The facts a PVC detail page shows. */
+export function pvcFacts(resource: KubeResource): Fact[] {
+  const spec = record(resource.spec)
+  const status = record(resource.status)
+  const phases = Array.isArray(status.accessModes) ? status.accessModes.map(String).join(', ') : ''
+  return [
+    { key: 'volume', label: '绑定 PV', value: text(spec.volumeName) || '—' },
+    { key: 'capacity', label: '实际容量', value: text(status.capacity) || text(record(spec.resources).requests?.storage) || '—' },
+    { key: 'phase', label: '状态', value: text(status.phase) || '—' },
+    { key: 'accessMode', label: '访问模式', value: text(spec.accessModes?.[0]) || '—' },
+    ...(phases ? [{ key: 'resolvedModes', label: '卷模式', value: `${text(status.volumeMode) || 'Filesystem'} · ${phases}` }] : []),
+  ]
+}
+
+/** Config objects show how much they hold, not a running state. */
+export function configFacts(resource: KubeResource, key: string): Fact[] {
+  const root = record(resource)
+  const immutability = root.immutable
+  if (key === 'configmaps') {
+    const keys = Object.keys(record(root.data))
+    return [
+      { key: 'keys', label: '键数量', value: String(keys.length) },
+      { key: 'immutable', label: '不可变', value: immutability ? '是' : '否' },
+    ]
+  }
+  if (key === 'secrets') {
+    const type = text(root.type)
+    const keys = Object.keys(record(root.data))
+    return [
+      { key: 'type', label: '类型', value: type || 'Opaque' },
+      { key: 'keys', label: '键数量', value: String(keys.length) },
+      ...(immutability ? [{ key: 'immutable', label: '不可变', value: '是' }] : []),
+    ]
+  }
+  return []
+}
+
+/** An Ingress's class, host/path counts and TLS entries. */
+export function ingressFacts(resource: KubeResource): Fact[] {
+  const spec = record(resource.spec)
+  const rules = Array.isArray(spec.rules) ? (spec.rules as Record<string, any>[]) : []
+  const hosts = rules.map((rule) => text(rule.host)).filter(Boolean)
+  const paths = rules.reduce((sum, rule) => sum + (Array.isArray(record(rule.http).paths) ? record(rule.http).paths.length : 0), 0)
+  const tls = Array.isArray(spec.tls) ? spec.tls.length : 0
+  return [
+    { key: 'class', label: 'Ingress Class', value: text(spec.ingressClassName) || '—' },
+    { key: 'hosts', label: '域名', value: hosts.length ? hosts.join(', ') : '—' },
+    { key: 'paths', label: '路径数量', value: String(paths) },
+    { key: 'tls', label: 'TLS 条目', value: String(tls) },
+  ]
+}
+
+/**
+ * The Pods a Service selects, matched by its own selector.
+ *
+ * The detail page tried the ownerReference branch first and returned as soon as
+ * a UID existed -- but a Service has no controller, so it always looked empty.
+ * The selector is what a Service actually means.
+ */
+export function podsForService(service: KubeResource, pods: KubeResource[]): KubeResource[] {
+  // A Service's selector is a flat label map, not a `matchLabels` wrapper like
+  // a workload's.
+  const selector = record(record(service.spec).selector)
+  if (!Object.keys(selector).length) return []
+  return pods.filter((pod) => {
+    const labels = record(pod.metadata.labels)
+    return Object.entries(selector).every(([key, value]) => labels[key] === value)
+  })
+}
+
+/** Container resources: request and limit, in the unit the page shows. */
+export function containerResources(container: Record<string, any>): string {
+  const requests = record(record(container.resources).requests)
+  const limits = record(record(container.resources).limits)
+  const cpu = `${text(requests.cpu) || '—'} / ${text(limits.cpu) || '—'}`
+  const memory = `${text(requests.memory) || '—'} / ${text(limits.memory) || '—'}`
+  return `CPU ${cpu} · 内存 ${memory}`
+}
+
+export { quantity as quantityValue }
