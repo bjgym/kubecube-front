@@ -214,3 +214,30 @@ export function buildAlertmanagerSpec({
 
   return { ...existing, receivers, route: mergedRoute }
 }
+
+/**
+ * Whether a channel actually sends anywhere.
+ *
+ * `buildAlertReceiver` drops a channel with no destination, which is the right
+ * write behaviour -- an empty config block would make Alertmanager reject the
+ * whole object. The editor then let the operator save a config with no channel
+ * at all: it creates a receiver that can never notify, and the failure is
+ * silent until an alert never arrives. The Vue editor refused this.
+ */
+export function channelIsDeliverable(channel: AlertReceiverForm): boolean {
+  if (channel.type === 'wechat') return Boolean(channel.toUser || channel.toParty || channel.toTag)
+  if (channel.type === 'email') return Boolean(channel.to)
+  return Boolean(channel.url)
+}
+
+/** The reason a save is refused, or null when the configuration can notify. */
+export function receiverProblem(channels: AlertReceiverForm[]): string | null {
+  if (!channels.length) return '至少添加一个通知渠道，否则该配置不会发出任何告警'
+  const deliverable = channels.filter(channelIsDeliverable)
+  if (!deliverable.length) return '所有通知渠道都缺少目标，请至少填写一个接收人或地址'
+  // An undeliverable channel next to a working one is still a silent loss:
+  // the operator configured a channel and expects it to fire.
+  const empty = channels.length - deliverable.length
+  if (empty) return `有 ${empty} 个渠道没有填写目标，保存后不会生效；请补全或移除它们`
+  return null
+}

@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Typography, message } from 'antd'
+import { Alert, Button, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Typography, message } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { Bell, Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { useState } from 'react'
@@ -17,6 +17,7 @@ import {
   newAlertReceiver,
   type AlertReceiverForm,
   type AlertRouteForm,
+  receiverProblem,
 } from '@/domain/alertmanager'
 import { alertmanagerConfigDefinition } from './AlertRulePage'
 import { record, userFacingError } from '../shared'
@@ -256,7 +257,17 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
         confirmLoading={saveMutation.isPending}
         destroyOnHidden
         onCancel={() => setOpen(false)}
-        onOk={() => form.submit()}
+        onOk={async () => {
+          // A configuration with no reachable channel is created successfully
+          // and then never notifies; the Vue editor refused that save.
+          const channels = (form.getFieldValue('channels') as AlertReceiverForm[] | undefined) || []
+          const problem = receiverProblem(channels)
+          if (problem) {
+            void message.warning(problem)
+            return
+          }
+          form.submit()
+        }}
       >
         <Form form={form} layout="vertical" onFinish={(values) => saveMutation.mutate(values)}>
           <FieldGrid>
@@ -405,6 +416,14 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
                 <Button type="dashed" icon={<Plus size={13} />} onClick={() => add(newAlertReceiver('webhook'))}>
                   添加通知渠道
                 </Button>
+                {fields.length ? null : (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    message="至少添加一个通知渠道"
+                    description="没有渠道的告警配置不会发出任何通知；补全渠道后才能保存。"
+                  />
+                )}
               </Space>
             )}
           </Form.List>

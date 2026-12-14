@@ -4,7 +4,9 @@ import {
   buildAlertReceiver,
   buildAlertRoute,
   buildAlertmanagerSpec,
+  channelIsDeliverable,
   newAlertReceiver,
+  receiverProblem,
   type AlertReceiverForm,
 } from '@/domain/alertmanager'
 
@@ -176,5 +178,26 @@ describe('Alertmanager receiver form', () => {
       route: { groupWait: '', groupInterval: '  ', repeatInterval: '' },
     })
     expect(spec.route).toEqual({ receiver: 'default' })
+  })
+})
+
+describe('receiver deliverability', () => {
+  it('treats a channel with no destination as not delivering', () => {
+    expect(channelIsDeliverable(newAlertReceiver('wechat'))).toBe(false)
+    expect(channelIsDeliverable({ ...newAlertReceiver('wechat'), toUser: 'ops' })).toBe(true)
+    expect(channelIsDeliverable({ ...newAlertReceiver('wechat'), toParty: '2' })).toBe(true)
+    expect(channelIsDeliverable({ ...newAlertReceiver('wechat'), toTag: '1' })).toBe(true)
+    expect(channelIsDeliverable(newAlertReceiver('email'))).toBe(false)
+    expect(channelIsDeliverable({ ...newAlertReceiver('email'), to: 'ops@example.com' })).toBe(true)
+    expect(channelIsDeliverable(newAlertReceiver('webhook'))).toBe(false)
+    expect(channelIsDeliverable({ ...newAlertReceiver('webhook'), url: 'https://hooks.example.com' })).toBe(true)
+  })
+
+  it('refuses a configuration that cannot notify and says why', () => {
+    expect(receiverProblem([])).toContain('至少添加一个通知渠道')
+    expect(receiverProblem([newAlertReceiver('webhook')])).toContain('缺少目标')
+    // A half-filled channel beside a working one would silently never fire.
+    expect(receiverProblem([{ ...newAlertReceiver('email'), to: 'ops@example.com' }, newAlertReceiver('webhook')])).toContain('1 个渠道')
+    expect(receiverProblem([{ ...newAlertReceiver('email'), to: 'ops@example.com' }])).toBeNull()
   })
 })
