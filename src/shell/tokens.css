@@ -82,6 +82,22 @@
 }
 
 html.dark {
+  /* Roles deliberately identical in both themes: a chart series keeps its
+     identity, and a terminal is a dark surface even on a light page. Restated
+     here so the invariant is visible where the theme is defined, instead of
+     being implied by absence. */
+  --chart-1: #5b6cff;
+  --chart-2: #12b76a;
+  --chart-3: #2e90fa;
+  --chart-4: #f79009;
+  --chart-5: #7a5af8;
+  --chart-6: #f04438;
+  --color-terminal-bg: #101828;
+  --color-terminal-ink: #e4e7ec;
+  --color-terminal-status: #98a2b3;
+  --color-terminal-status-bg: #1d2939;
+  --color-terminal-danger: #fda29b;
+
   --color-bg: #12191b;
   --color-surface: #1a2326;
   --color-surface-raised: #202b2e;
