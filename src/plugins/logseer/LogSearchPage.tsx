@@ -1,10 +1,10 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Alert, Button, DatePicker, Descriptions, Input, Space, Table, Tag, Typography } from 'antd'
+import { Alert, Button, DatePicker, Descriptions, Input, Modal, Segmented, Select, Space, Switch, Table, Tag, Typography } from 'antd'
 import type { TableColumnsType } from 'antd'
 import type { Dayjs } from 'dayjs'
-import { Clock3, RefreshCw, Search, Tag as TagIcon } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Clock3, Download, RefreshCw, Search, Star, Tag as TagIcon } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
 import { logseerApi } from '@/api/logseer'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { Field, Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
@@ -12,6 +12,24 @@ import { useScopeState } from '@/shell/scope-service'
 import { formatDate } from '@/utils/format'
 import { availableFields, normalizeHits, type LogHit } from '@/domain/log-hit'
 import { LOG_PAGE_SIZES, logPageRequest, reachableTotal } from '@/domain/log-page'
+import {
+  defaultRangeMs,
+  exportFileName,
+  LOG_LEVELS,
+  LOG_MODES,
+  LOG_REFRESH_INTERVALS,
+  logsToCsv,
+  modePrompt,
+  modeRequest,
+  readSavedQueries,
+  removeSavedQuery,
+  SAVED_QUERY_KEY,
+  searchText,
+  shouldPoll,
+  upsertSavedQuery,
+  type LogMode,
+  type SavedLogQuery,
+} from '@/domain/log-query'
 import {
   brushLabel,
   bucketHits,
@@ -36,10 +54,18 @@ function suggestionsFrom(response: unknown): string[] {
 
 export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string }) {
   const scope = useScopeState()
+  const [mode, setMode] = useState<LogMode>(type === 'trace' ? 'trace' : 'normal')
   const [keyword, setKeyword] = useState('')
   const [pod, setPod] = useState('')
   const [container, setContainer] = useState('')
   const [path, setPath] = useState('')
+  const [level, setLevel] = useState('')
+  const [autoRefresh, setAutoRefresh] = useState(false)
+  const [refreshMs, setRefreshMs] = useState<number>(LOG_REFRESH_INTERVALS[0].value)
+  const [visible, setVisible] = useState(true)
+  const [saved, setSaved] = useState<SavedLogQuery[]>(() =>
+    readSavedQueries(typeof window === 'undefined' ? null : window.localStorage.getItem(SAVED_QUERY_KEY), defaultRangeMs('normal')),
+  )
   const [range, setRange] = useState<RangeValue>(null)
   const [submitted, setSubmitted] = useState(0)
   const [suggestions, setSuggestions] = useState<string[]>([])
@@ -69,6 +95,7 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
         ...(pod.trim() ? [{ key: 'pod', operator: 'is', value: pod.trim() }] : []),
         ...(container.trim() ? [{ key: 'container', operator: 'is', value: container.trim() }] : []),
         ...(path.trim() ? [{ key: 'log_path', operator: 'is', value: path.trim() }] : []),
+        ...(level ? [{ key: 'level', operator: 'is', value: level }] : []),
       ]
       const request = logPageRequest(logPage.page, logPage.size)
       const response = await logseerApi.search({
@@ -78,9 +105,11 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
         // The chart is the service's own aggregation, not a client-side count
         // of the page it happens to be looking at.
         aggs: searchAggregations(start, end),
-        query: keyword.trim(),
+        // A trace id matches exactly, so it is quoted rather than read as full
+        // text; the mode also decides the order and the page size.
+        query: searchText(mode, keyword),
         filters,
-        sort: { timestamp: 'desc' },
+        sort: { timestamp: modeRequest(mode).sort },
       })
       // The chart needs the range the query used and the aggregation the same
       // response carried, so both travel with the normalized hits.
@@ -106,6 +135,58 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
       result.range.to,
     )
   }, [searchQuery.data])
+
+  // A live stream polls while the tab is visible; a background tab was not
+  // polled, because that is a request per interval for nobody.
+  useEffect(() => {
+    if (!shouldPoll(mode, autoRefresh, visible)) return
+    const handle = setInterval(() => setSubmitted((value) => value + 1), refreshMs)
+    return () => clearInterval(handle)
+  }, [mode, autoRefresh, visible, refreshMs])
+
+  useEffect(() => {
+    const onVisibility = () => setVisible(document.visibilityState === 'visible')
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [])
+
+  const persistSaved = (next: SavedLogQuery[]) => {
+    setSaved(next)
+    window.localStorage.setItem(SAVED_QUERY_KEY, JSON.stringify(next))
+  }
+  const [saveName, setSaveName] = useState('')
+  const saveCurrent = () => {
+    Modal.confirm({
+      title: '收藏查询',
+      content: <Input placeholder="例如：订单服务错误日志" value={saveName} onChange={(event) => setSaveName(event.target.value)} />,
+      okText: '保存',
+      cancelText: '取消',
+      onOk: () => {
+        const trimmed = saveName.trim()
+        if (!trimmed) return
+        persistSaved(upsertSavedQuery(saved, { name: trimmed, keyword, level, pod, task: 'all', rangeMs: defaultRangeMs(mode) }))
+        setSaveName('')
+      },
+    })
+  }
+  const applySaved = (query: SavedLogQuery) => {
+    setKeyword(query.keyword)
+    setLevel(query.level)
+    setPod(query.pod)
+    setMode('normal')
+    setSubmitted((value) => value + 1)
+  }
+  const exportCsv = () => {
+    const hits = searchQuery.data?.items || []
+    if (!hits.length) return
+    const csv = logsToCsv(hits, (value) => formatDate(value, true))
+    const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' }))
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = exportFileName(mode, new Date())
+    anchor.click()
+    URL.revokeObjectURL(url)
+  }
 
   const handleSearch = () => {
     // A new query's row 3 is a different row; start from the first page.
@@ -167,6 +248,7 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
           </Button>
         }
       />
+      {modePrompt(mode, keyword) ? <Alert className="mb-3" type="info" showIcon message={modePrompt(mode, keyword)} /> : null}
       {fieldsQuery.isError || searchQuery.isError ? (
         <Alert
           className="mb-3"
@@ -245,6 +327,28 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
       ) : null}
       <Panel className="mb-4">
         <PanelBody>
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <Segmented value={mode} options={LOG_MODES} onChange={(value) => setMode(value as LogMode)} />
+            {saved.length ? (
+              <>
+                <Typography.Text type="secondary">已保存查询</Typography.Text>
+                {saved.map((query) => (
+                  <Tag
+                    key={query.name}
+                    closable
+                    color="blue"
+                    onClick={() => applySaved(query)}
+                    onClose={(event) => {
+                      event.preventDefault()
+                      persistSaved(removeSavedQuery(saved, query.name))
+                    }}
+                  >
+                    {query.name}
+                  </Tag>
+                ))}
+              </>
+            ) : null}
+          </div>
           <div className="grid gap-3 xl:grid-cols-[minmax(220px,2fr)_minmax(150px,1fr)_minmax(150px,1fr)_minmax(150px,1fr)_minmax(240px,1.3fr)_auto]">
             <Field label="关键词 / 查询语句">
               <Input
@@ -253,6 +357,15 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
                 onChange={(event) => setKeyword(event.target.value)}
                 onPressEnter={handleSearch}
                 placeholder="例如 status:500 AND timeout"
+              />
+            </Field>
+            <Field label="日志级别">
+              <Select
+                allowClear
+                value={level || undefined}
+                placeholder="全部级别"
+                options={LOG_LEVELS.map((value) => ({ value, label: value }))}
+                onChange={(value) => setLevel(value || '')}
               />
             </Field>
             <Field label="Pod">
@@ -267,7 +380,21 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
             <Field label="时间范围">
               <DatePicker.RangePicker showTime value={range} onChange={(value) => setRange(value as RangeValue)} />
             </Field>
-            <Space align="end">
+            <Space align="end" wrap>
+              <Switch checked={autoRefresh} onChange={setAutoRefresh} checkedChildren="自动" unCheckedChildren="暂停" />
+              <Select
+                className="w-[130px]"
+                value={refreshMs}
+                disabled={!autoRefresh}
+                options={LOG_REFRESH_INTERVALS.map((option) => ({ value: option.value, label: option.label }))}
+                onChange={setRefreshMs}
+              />
+              <Button icon={<Star size={14} />} onClick={saveCurrent}>
+                收藏
+              </Button>
+              <Button icon={<Download size={14} />} disabled={!searchQuery.data?.items.length} onClick={exportCsv}>
+                导出
+              </Button>
               <Button
                 icon={<RefreshCw size={14} />}
                 onClick={() => {
