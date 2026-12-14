@@ -36,17 +36,16 @@ The live suite needs `VITE_USE_MOCK=false`, a running KubeCube endpoint, and
 
 ## Live evidence is currently unreliable
 
-`e2e-live/live.spec.ts` still drives the removed Vue console: it asserts on
-`.el-table`, `.el-select`, `.el-switch`, `.el-form-item` and `.el-message-box`,
-which no React surface renders, and it waits for Vue-only headings such as
-`日志搜索`, `实时日志流` and `创建 LogConfig` that no page carries any more. Those
-tests cannot pass against this tree, so any `Live verified` row in `matrix.md`
-that names one of them records a run of a suite that no longer exists.
+`e2e-live/live.spec.ts` used to drive the removed Vue console -- `.el-*`
+selectors, Vue-only headings and a three-step wizard that no longer exists -- so
+it could not pass against this tree, and every `Live verified` row recorded a
+run of a suite that was no longer there. The assertions have since been rewritten
+against the React surfaces: zero `.el-*` selectors remain and the suite parses.
 
-Until a live run over rewritten assertions is recorded, treat a `Live verified`
-row as `Mock verified` at best. The current unit and Mock suites are the only
-evidence this repository produces today; the rows that need a real backend are
-listed in `gaps.md`.
+No live run has been recorded against a real backend yet, so a `Live verified`
+row is still `Mock verified` at best. Run `npm run test:e2e:live` against a
+reachable KubeCube endpoint and record which rows pass before restoring any
+`Live verified` status.
 
 ## Rules
 
