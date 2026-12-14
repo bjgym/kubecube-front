@@ -8,6 +8,7 @@ import { userApi } from '@/api/auth'
 import { PageHeader } from '@/shell/components/PageHeader'
 import type { KubeResource } from '@/types/api'
 import { record, userFacingError } from '../shared'
+import { belongsToIdentity, roleBuiltIn } from '@/domain/role-scope'
 
 type RoleIdentity = 'platform' | 'tenant' | 'project'
 type PermissionVerb = 'read' | 'write' | 'all'
@@ -37,16 +38,6 @@ const identities: Array<{ value: RoleIdentity; label: string }> = [
 
 function roleName(role: KubeResource): string {
   return role.metadata?.name || String(record(role).name || '')
-}
-
-function roleScope(role: KubeResource, detail?: RoleDetail): RoleIdentity {
-  const value = record(record(role).metadata).labels as Record<string, unknown> | undefined
-  const scope = String(value?.['kubecube.io/role'] || record(role.spec).scope || detail?.items.scope || '')
-  return scope === 'tenant' || scope === 'project' ? scope : 'platform'
-}
-
-function builtIn(role: KubeResource, detail?: RoleDetail): boolean {
-  return Boolean(detail?.builtin || record(role.spec).builtIn || role.aggregationRule)
 }
 
 function parseCatalogue(value: unknown): CatalogueItem[] {
@@ -89,10 +80,14 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
   })
   const catalogueQuery = useQuery({ queryKey: ['role-catalogue'], queryFn: userApi.catalogue })
   const roles = rolesQuery.data?.items || []
+  // A role appears on the page whose level it declares, or -- when it declares
+  // none -- on the page whose API returned it. The previous filter compared
+  // against a scope it had defaulted to platform for anything it did not
+  // recognise, which hid real roles and surfaced others on the wrong page.
   const visibleRoles = roles
-    .filter((role) => roleScope(role) === currentIdentity || roleName(role).startsWith(`${currentIdentity}-`))
+    .filter((role) => belongsToIdentity(role, undefined, { name: roleName(role), identity: currentIdentity }))
     .filter((role) => !keyword.trim() || roleName(role).toLowerCase().includes(keyword.trim().toLowerCase()))
-    .sort((a, b) => Number(builtIn(a)) - Number(builtIn(b)) || roleName(a).localeCompare(roleName(b)))
+    .sort((a, b) => Number(roleBuiltIn(a, undefined)) - Number(roleBuiltIn(b, undefined)) || roleName(a).localeCompare(roleName(b)))
   const catalogue = parseCatalogue(catalogueQuery.data)
   const selectedRole = visibleRoles.find((role) => roleName(role) === selected) || visibleRoles[0]
   const effectiveSelected = selectedRole ? roleName(selectedRole) : ''
@@ -246,7 +241,7 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                       <strong className="block">{String(record(role.spec).displayName || roleName(role))}</strong>
                       <Typography.Text type="secondary">{roleName(role)}</Typography.Text>
                     </span>
-                    {builtIn(role) ? <Tag>内置</Tag> : <Tag color="blue">自定义</Tag>}
+                    {roleBuiltIn(role, undefined) ? <Tag>内置</Tag> : <Tag color="blue">自定义</Tag>}
                   </button>
                 )
               })
@@ -264,11 +259,11 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                     {String(record(selectedRole.spec).displayName || roleName(selectedRole))}
                   </Typography.Title>
                   <Typography.Text type="secondary">
-                    {builtIn(selectedRole, detail) ? '内置角色只读' : `${detail?.holders || 0} 个绑定主体`}
+                    {roleBuiltIn(selectedRole, detail) ? '内置角色只读' : `${detail?.holders || 0} 个绑定主体`}
                   </Typography.Text>
                 </div>
                 <Space>
-                  {!builtIn(selectedRole, detail) ? (
+                  {!roleBuiltIn(selectedRole, detail) ? (
                     <Button
                       danger
                       icon={<Trash2 size={14} />}
@@ -290,7 +285,7 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                   ) : null}
                   <Button
                     type="primary"
-                    disabled={!detail || builtIn(selectedRole, detail)}
+                    disabled={!detail || roleBuiltIn(selectedRole, detail)}
                     loading={saveMutation.isPending}
                     onClick={() => saveMutation.mutate()}
                   >
