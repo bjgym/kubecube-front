@@ -124,11 +124,15 @@ export function newContainer(index = 1, kind: ContainerKind = 'normal'): Contain
     image: '',
     imagePullPolicy: 'IfNotPresent',
     kind,
-    ports: [{ name: 'http', port: 8080, protocol: 'TCP' }],
+    // A new container starts empty. The old wizard pre-filled 1 CPU / 1Gi of
+    // limits and an 8080 port; those values are written into the Pod when the
+    // container is submitted, and a form that cannot show them cannot let
+    // anyone remove them either.
+    ports: [],
     cpuRequest: '500m',
-    cpuLimit: '1',
+    cpuLimit: '',
     memoryRequest: '512Mi',
-    memoryLimit: '1Gi',
+    memoryLimit: '',
     env: [],
     mounts: [],
     command: '',
@@ -179,9 +183,16 @@ export function buildContainer(container: ContainerForm, existing?: Record<strin
     name: container.name,
     image: container.image,
     imagePullPolicy: container.imagePullPolicy || 'IfNotPresent',
-    ports: container.ports
-      .filter((port) => port.port)
-      .map((port) => ({ name: port.name || undefined, containerPort: port.port, protocol: port.protocol })),
+    // `ports: []` is not the same object as an absent `ports`: the API accepts
+    // both, but an empty array is a field the form invented rather than one the
+    // user set.
+    ...(container.ports.some((port) => port.port)
+      ? {
+          ports: container.ports
+            .filter((port) => port.port)
+            .map((port) => ({ name: port.name || undefined, containerPort: port.port, protocol: port.protocol })),
+        }
+      : {}),
     resources: {
       ...resources,
       requests: {

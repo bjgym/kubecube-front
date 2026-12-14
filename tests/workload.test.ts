@@ -43,6 +43,19 @@ describe('workload serialization', () => {
     expect(buildProbe({ ...probe, enabled: false })).toBeUndefined()
   })
 
+  it('creates a container without limits or ports the form cannot show', () => {
+    // The wizard renders name, image, kind and the two resource requests only.
+    // A pre-filled limit or port would therefore be submitted invisibly.
+    const container = newContainer(1)
+    expect(container.ports).toEqual([])
+    expect(container.cpuLimit).toBe('')
+    expect(container.memoryLimit).toBe('')
+    const built = buildContainer({ ...container, name: 'app', image: 'nginx:1.27' })
+    expect(built).not.toHaveProperty('ports')
+    expect(built.resources.limits).toEqual({})
+    expect(built.resources.requests).toEqual({ cpu: '500m', memory: '512Mi' })
+  })
+
   it('clears env, mounts, commands and probes that were removed from an edited container', () => {
     const existing = {
       name: 'app',
