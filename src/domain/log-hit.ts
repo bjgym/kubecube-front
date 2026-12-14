@@ -32,6 +32,8 @@ export interface NormalizedLogs {
   total: number
   /** True when the response carried no envelope the console recognises. */
   unrecognized: boolean
+  /** The raw envelope, so the histogram can read the aggregation the same response carried. */
+  raw?: unknown
 }
 
 // WARNING is what some agents write and WARN is what the level filter offers;
@@ -139,6 +141,9 @@ export function normalizeHits(response: unknown): NormalizedLogs {
     items,
     total: logTotal(totalSource, items.length),
     unrecognized: !recognisedEnvelope && totalSource === undefined,
+    // The histogram aggregation arrives in the same response as the hits, so
+    // the envelope is kept rather than re-requested.
+    raw: response,
   }
 }
 

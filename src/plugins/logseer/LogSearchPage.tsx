@@ -12,6 +12,14 @@ import { useScopeState } from '@/shell/scope-service'
 import { formatDate } from '@/utils/format'
 import { availableFields, normalizeHits, type LogHit } from '@/domain/log-hit'
 import { LOG_PAGE_SIZES, logPageRequest, reachableTotal } from '@/domain/log-page'
+import {
+  brushLabel,
+  bucketHits,
+  bucketsFromResponse,
+  histogramPeak,
+  searchAggregations,
+  type HistogramBucket,
+} from '@/domain/log-histogram'
 import { record, userFacingError } from '../shared'
 
 type RangeValue = [Dayjs | null, Dayjs | null] | null
@@ -43,11 +51,18 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
   // Paged on the server: a fixed window of 200 left every older hit unreachable
   // from the console even though the header counted them.
   const [logPage, setLogPage] = useState({ page: 1, size: 20 })
+  // A brushed bucket narrows the next query; the operator can clear it without
+  // touching the date picker.
+  const [brush, setBrush] = useState<HistogramBucket | null>(null)
   const searchQuery = useQuery({
     queryKey: ['log-search', scope.cluster, scope.namespace, submitted, logPage.page, logPage.size],
     queryFn: async () => {
-      const end = range?.[1]?.valueOf() || Date.now()
-      const start = range?.[0]?.valueOf() || end - 60 * 60_000
+      const pickedEnd = range?.[1]?.valueOf() || Date.now()
+      const pickedStart = range?.[0]?.valueOf() || pickedEnd - 60 * 60_000
+      // A brushed bucket is the time filter: it is narrower than the picker and
+      // was chosen from the data, so it wins.
+      const start = brush ? brush.from : pickedStart
+      const end = brush ? brush.to : pickedEnd
       const filters = [
         { key: 'cluster_name', operator: 'is', value: scope.cluster },
         { key: 'namespace', operator: 'is', value: scope.namespace },
@@ -60,11 +75,16 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
         size: request.size,
         from: request.from,
         range: { timestamp: { gte: start, lte: end } },
+        // The chart is the service's own aggregation, not a client-side count
+        // of the page it happens to be looking at.
+        aggs: searchAggregations(start, end),
         query: keyword.trim(),
         filters,
         sort: { timestamp: 'desc' },
       })
-      return normalizeHits(response)
+      // The chart needs the range the query used and the aggregation the same
+      // response carried, so both travel with the normalized hits.
+      return { ...normalizeHits(response), range: { from: start, to: end } }
     },
     enabled: Boolean(scope.cluster && scope.namespace && submitted),
     // A failed re-query used to blank the table: the operator lost the logs
@@ -72,6 +92,20 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
     // means the failure is reported beside the data, not instead of it.
     placeholderData: keepPreviousData,
   })
+
+  const histogram = useMemo<HistogramBucket[]>(() => {
+    const result = searchQuery.data
+    if (!result) return []
+    // The service's own buckets when it answered an aggregation; otherwise the
+    // returned hits counted locally, which the chart labels as such.
+    const fromService = bucketsFromResponse(result.raw)
+    if (fromService.length) return fromService
+    return bucketHits(
+      result.items.map((row) => row.timestamp),
+      result.range.from,
+      result.range.to,
+    )
+  }, [searchQuery.data])
 
   const handleSearch = () => {
     // A new query's row 3 is a different row; start from the first page.
@@ -143,6 +177,62 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
           // instead of leaving the operator to wonder whether it is current.
           description="下方仍是上一次成功检索的结果，未被本次失败清除。"
         />
+      ) : null}
+      {brush ? (
+        <Alert
+          className="mb-3"
+          type="info"
+          showIcon
+          message={`已按直方图时段筛选：${brushLabel(brush)}`}
+          action={
+            <Button
+              size="small"
+              onClick={() => {
+                setBrush(null)
+                handleSearch()
+              }}
+            >
+              取消筛选
+            </Button>
+          }
+        />
+      ) : null}
+      {histogram.length ? (
+        <Panel className="mb-4">
+          <PanelToolbar
+            start={<Typography.Text strong>时间分布</Typography.Text>}
+            end={
+              <Typography.Text type="secondary">
+                共 {histogram.reduce((sum, bucket) => sum + bucket.count, 0)} 条，点击柱形按该时段筛选
+              </Typography.Text>
+            }
+          />
+          <PanelBody>
+            {(() => {
+              const peak = histogramPeak(histogram)
+              // A bar is a hit target, so an empty bucket still gets a
+              // clickable 2px floor instead of disappearing.
+              return (
+                <div className="flex h-28 items-end gap-[2px]" role="group" aria-label="日志时间分布">
+                  {histogram.map((bucket, index) => (
+                    <button
+                      key={index}
+                      type="button"
+                      aria-label={`${brushLabel(bucket)}，${bucket.count} 条`}
+                      title={`${brushLabel(bucket)} · ${bucket.count} 条`}
+                      className="flex-1 cursor-pointer rounded-t bg-brand transition-opacity hover:opacity-80"
+                      style={{ height: peak ? `${Math.max(2, Math.round((bucket.count / peak) * 100))}%` : '2px' }}
+                      onClick={() => {
+                        setBrush(bucket)
+                        handleSearch()
+                      }}
+                    />
+                  ))}
+                </div>
+              )
+            })()}
+          </PanelBody>
+        </Panel>
       ) : null}
       {searchQuery.data?.unrecognized ? (
         <Alert
