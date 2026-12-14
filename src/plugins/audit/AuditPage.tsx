@@ -1,8 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Alert, Button, DatePicker, Input, Select, Space, Table, Typography, message } from 'antd'
+import { Alert, Button, Input, Select, Space, Table, Typography, message } from 'antd'
 import type { TableColumnsType } from 'antd'
-import type { Dayjs } from 'dayjs'
 import { Download, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
 import { auditApi } from '@/api/observability'
@@ -11,6 +10,14 @@ import { StatusBadge } from '@/shell/components/feedback.tsx'
 import { Field, Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { formatDate } from '@/utils/format'
 import { record, userFacingError } from '../shared'
+import {
+  AUDIT_RANGES,
+  auditExportCsv,
+  auditExportFilename,
+  auditRangeFromSelection,
+  auditSort,
+  defaultAuditRange,
+} from '@/domain/audit-query'
 
 interface AuditRow {
   id: string
@@ -25,11 +32,26 @@ interface AuditRow {
   raw: Record<string, unknown>
 }
 
-type RangeValue = [Dayjs | null, Dayjs | null] | null
-
 function value(event: Record<string, unknown>, ...keys: string[]): unknown {
   const key = keys.find((candidate) => event[candidate] !== undefined && event[candidate] !== null && event[candidate] !== '')
   return key ? event[key] : undefined
+}
+
+/**
+ * The window the audit list asks for.
+ *
+ * The Vue console opened on the last 24 hours and kept that window when the
+ * filters were reset; the React page opened on "everything the service holds",
+ * which is both slower and a different answer than the operator expects.
+ */
+function auditWindowParams(rangeKey: string = '24h'): Record<string, number> {
+  const hours = AUDIT_RANGES.find((entry) => entry.key === rangeKey)?.hours
+  const now = Date.now()
+  const range = hours ? auditRangeFromSelection(now - hours * 3_600_000, now, now) : defaultAuditRange(now)
+  return {
+    ...(range.start ? { startTime: range.start } : {}),
+    ...(range.end ? { endTime: range.end } : {}),
+  }
 }
 
 export function normalizeAudit(response: unknown): { items: AuditRow[]; total: number } {
@@ -89,7 +111,8 @@ export function AuditPage({ ctx: _ctx }: { ctx: Context }) {
   const [resourceName, setResourceName] = useState('')
   const [eventName, setEventName] = useState('')
   const [status, setStatus] = useState<string>()
-  const [range, setRange] = useState<RangeValue>([null, null])
+  const [rangeKey, setRangeKey] = useState('24h')
+  const [sortAsc, setSortAsc] = useState(false)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
   const [exporting, setExporting] = useState(false)
@@ -99,14 +122,13 @@ export function AuditPage({ ctx: _ctx }: { ctx: Context }) {
     ...(resourceName.trim() ? { resourceName: resourceName.trim() } : {}),
     ...(eventName.trim() ? { eventName: eventName.trim() } : {}),
     ...(status ? { responseStatus: status } : {}),
-    ...(range?.[0] ? { startTime: Math.floor(range[0].valueOf() / 1000) } : {}),
-    ...(range?.[1] ? { endTime: Math.floor(range[1].valueOf() / 1000) } : {}),
+    ...auditWindowParams(),
     page,
     size: pageSize,
-    sortAsc: false,
+    ...auditSort(sortAsc),
   }
   const query = useQuery({
-    queryKey: ['audit-list', queryRevision, page, pageSize],
+    queryKey: ['audit-list', queryRevision, page, pageSize, rangeKey, sortAsc],
     queryFn: async () => normalizeAudit(await auditApi.list(params)),
     placeholderData: keepPreviousData,
   })
@@ -114,9 +136,18 @@ export function AuditPage({ ctx: _ctx }: { ctx: Context }) {
     setExporting(true)
     try {
       const response = await auditApi.export({ ...params, page: undefined, size: undefined })
+      // The export's own filename carries the window it covers; a locally
+      // invented name loses it. A proxy that answers in JSON is turned into CSV
+      // rather than saved as `[object Object]`.
+      const csv = auditExportCsv({
+        data: response.data,
+        contentDisposition: String(response.headers?.['content-disposition'] || ''),
+        contentType: String(response.headers?.['content-type'] || ''),
+      })
+      if (!csv) throw new Error('导出服务未返回可用的 CSV 内容')
       download(
-        response.data instanceof Blob ? response.data : new Blob([String(response.data)], { type: 'text/csv;charset=utf-8' }),
-        `audit-${new Date().toISOString().slice(0, 10)}.csv`,
+        new Blob([csv], { type: 'text/csv;charset=utf-8' }),
+        auditExportFilename(String(response.headers?.['content-disposition'] || '')),
       )
       void message.success('CSV 已导出')
     } catch (error) {
@@ -134,7 +165,8 @@ export function AuditPage({ ctx: _ctx }: { ctx: Context }) {
     setResourceName('')
     setEventName('')
     setStatus(undefined)
-    setRange([null, null])
+    setRangeKey('24h')
+    setSortAsc(false)
     setPage(1)
     setQueryRevision((value) => value + 1)
   }
@@ -216,13 +248,18 @@ export function AuditPage({ ctx: _ctx }: { ctx: Context }) {
                 onChange={setStatus}
               />
             </Field>
-            <Field label="时间">
-              <DatePicker.RangePicker showTime value={range} onChange={(value) => setRange(value as RangeValue)} />
+            <Field label="时间范围">
+              <Select
+                value={rangeKey}
+                options={AUDIT_RANGES.map((entry) => ({ label: entry.label, value: entry.key }))}
+                onChange={setRangeKey}
+              />
             </Field>
             <Space align="end">
               <Button icon={<Search size={14} />} type="primary" onClick={submit}>
                 查询
               </Button>
+              <Button onClick={() => setSortAsc((value) => !value)}>{sortAsc ? '按时间正序' : '按时间倒序'}</Button>
               <Button onClick={reset}>重置</Button>
             </Space>
           </div>
