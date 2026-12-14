@@ -14,6 +14,9 @@ import { mergeIngressSpec, type IngressRuleForm, type IngressTlsForm } from '@/d
 import { containerToForm, newContainer, podFormFromSpec, type ContainerForm, type WorkloadPodForm } from '@/domain/workload'
 import { formFingerprint, isDirty, LEAVE_PROMPT } from '@/domain/leave-guard'
 import { buildWorkloadSpec, isWorkloadKey } from '@/domain/workload-spec'
+import { logConfigFormFromResource, logConfigSpec } from '@/domain/logconfig-form'
+import type { LogConfigForm } from '@/domain/logconfig-form'
+import { LogConfigGuide } from './LogConfigGuide'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { MonacoYamlEditor } from '@/shell/components/MonacoYamlEditor'
 import { ErrorState, LoadingState } from '@/shell/components/feedback.tsx'
@@ -37,6 +40,7 @@ const GUIDED_KEYS = new Set([
   'configmaps',
   'secrets',
   'persistentvolumeclaims',
+  'logconfigs',
 ])
 
 interface GuideState {
@@ -53,6 +57,7 @@ interface GuideState {
     rules: IngressRuleForm[]
     tls: IngressTlsForm[]
   }
+  logConfig: LogConfigForm
   pvc: {
     storage: string
     storageClass: string
@@ -117,6 +122,7 @@ function guideState(config: ResourceConfig, existing: KubeResource | undefined, 
     // The Pod-level form starts from what the object already holds: it is
     // shown only once the wizard grows the controls, and until then the
     // builder simply carries the stored values through untouched.
+    logConfig: logConfigFormFromResource(existing),
     pod: podFormFromSpec(
       record(record(record(record(spec.jobTemplate).spec).template).spec).containers
         ? record(record(spec.jobTemplate).spec).template?.spec
@@ -183,6 +189,8 @@ function buildGuidedResource(config: ResourceConfig, state: GuideState, existing
       tls: state.ingress.tls,
       editing: Boolean(existing),
     })
+  } else if (config.key === 'logconfigs') {
+    base.spec = logConfigSpec(state.logConfig)
   } else if (config.key === 'persistentvolumeclaims') {
     base.spec = {
       ...record(base.spec),
@@ -863,6 +871,13 @@ function GuidedResourceEditor({
               onChange={(accessMode) => patch({ pvc: { ...state.pvc, accessMode } })}
             />
           </Field>
+        </>
+      ) : null}
+
+      {config.key === 'logconfigs' ? (
+        <>
+          <Divider className="col-span-full" size="small" />
+          <LogConfigGuide state={state.logConfig} onChange={(logConfig) => patch({ logConfig })} />
         </>
       ) : null}
     </FieldGrid>
