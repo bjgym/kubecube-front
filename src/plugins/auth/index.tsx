@@ -4,6 +4,8 @@ import { KeyRound, LockKeyhole, LogIn, ShieldCheck, UserRound } from 'lucide-rea
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { authApi, userApi } from '@/api/auth'
 import { isSafeInternalPath } from '@/utils/last-location'
+import { resolveLoginDestination, storedLocationPath } from '@/utils/login-destination'
+import { storage } from '@/utils/storage'
 import './login.css'
 
 interface SsoProvider {
@@ -96,16 +98,20 @@ function nextLocation(query: string): string | null {
 }
 
 async function authenticatedDestination(ctx: Context): Promise<string> {
-  const next = nextLocation(ctx.router.search)
-  if (next) return next
   try {
     await ctx.scope.initialize()
   } catch {
     // The default path is still useful when scope discovery is temporarily unavailable.
   }
   const scope = ctx.scope.list()
-  if (ctx.auth.identities.platformAdmin && scope.namespaces.length === 0) return '/platform/user/list'
-  return '/namespace'
+  const fallback = ctx.auth.identities.platformAdmin && scope.namespaces.length === 0 ? '/platform/user/list' : '/namespace'
+  // A 401 stores the page the session was interrupted on; the explicit ?next=
+  // still wins. Both are checked as internal paths, and the stored value is
+  // consumed once so a later login lands on the default page.
+  const stored = storedLocationPath(storage)
+  const destination = resolveLoginDestination({ next: nextLocation(ctx.router.search), stored, fallback })
+  if (stored) storage.remove('lastlocation')
+  return destination
 }
 
 function strongPassword(value: string): string | null {
