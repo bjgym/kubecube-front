@@ -10,70 +10,13 @@ import { PageHeader } from '@/shell/components/PageHeader'
 import { Field, Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import { formatDate } from '@/utils/format'
+import { availableFields, normalizeHits, type LogHit } from '@/domain/log-hit'
 import { record, userFacingError } from '../shared'
-
-interface LogHit {
-  id: string
-  timestamp: string
-  level: string
-  message: string
-  pod: string
-  container: string
-  namespace: string
-  cluster: string
-  path: string
-  raw: Record<string, unknown>
-}
 
 type RangeValue = [Dayjs | null, Dayjs | null] | null
 
 function text(value: unknown): string {
   return value === undefined || value === null ? '' : String(value)
-}
-
-function timestampOf(source: Record<string, unknown>): string {
-  const value = source['@timestamp'] ?? source.timestamp ?? source.time
-  if (typeof value === 'number') return new Date(value).toISOString()
-  if (typeof value === 'string' && value) {
-    const date = Date.parse(value)
-    if (Number.isFinite(date)) return new Date(date).toISOString()
-  }
-  return new Date().toISOString()
-}
-
-function normalizeHits(response: unknown): { items: LogHit[]; total: number } {
-  const root = record(response)
-  const candidates: unknown[] = Array.isArray(root.items)
-    ? root.items
-    : Array.isArray(record(root.hits).hits)
-      ? record(root.hits).hits
-      : Array.isArray(record(root.data).items)
-        ? record(root.data).items
-        : []
-  const items = candidates.map((raw, index) => {
-    const wrapper = record(raw)
-    const source = record(wrapper._source || wrapper.source || wrapper)
-    const message = text(source.message ?? source.log ?? source.msg ?? wrapper.message) || '（空日志内容）'
-    return {
-      id: text(wrapper._id || wrapper.id || source.id) || `${index}-${message.slice(0, 16)}`,
-      timestamp: timestampOf(source),
-      level: text(source.level ?? source.severity ?? source.log_level ?? 'INFO').toUpperCase(),
-      message,
-      pod: text(source.pod ?? source.pod_name ?? record(source.kubernetes).pod_name),
-      container: text(source.container ?? source.container_name ?? record(source.kubernetes).container_name),
-      namespace: text(source.namespace ?? source.namespace_name ?? record(source.kubernetes).namespace_name),
-      cluster: text(source.cluster_name ?? source.cluster ?? record(source.kubernetes).cluster_name),
-      path: text(source.log_path ?? source.path ?? source.file),
-      raw: source,
-    }
-  })
-  return { items, total: Number(root.total ?? record(root.hits).total ?? items.length) || items.length }
-}
-
-function availableFields(response: unknown): string[] {
-  const root = record(response)
-  const values = Array.isArray(root.availableFields) ? root.availableFields : Array.isArray(root.fields) ? root.fields : []
-  return values.map(String).filter(Boolean)
 }
 
 function suggestionsFrom(response: unknown): string[] {
@@ -181,6 +124,15 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
       />
       {fieldsQuery.isError || searchQuery.isError ? (
         <Alert className="mb-3" type="error" showIcon message={userFacingError(fieldsQuery.error || searchQuery.error)} />
+      ) : null}
+      {searchQuery.data?.unrecognized ? (
+        <Alert
+          className="mb-3"
+          type="warning"
+          showIcon
+          message="日志服务的响应格式未被识别"
+          description="本次查询得到的结构不在已知的几种响应之内；页面不会把未识别的结果当作“没有命中”。请检查 Logseer 服务版本或代理配置。"
+        />
       ) : null}
       <Panel className="mb-4">
         <PanelBody>
