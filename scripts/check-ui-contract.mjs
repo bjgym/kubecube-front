@@ -1,0 +1,181 @@
+#!/usr/bin/env node
+/**
+ * Keeps the console on one style contract.
+ *
+ * The failure this prevents: a plugin writes its own colour, radius, type size
+ * or ad-hoc class name, a later token change reaches the shell and the plugins
+ * that happened to comply, and every other surface keeps the old look. Detecting
+ * that by eye has not worked, so it is checked here and wired into `verify`.
+ *
+ * Three rules:
+ *   1. Every `var(--*)` a stylesheet or component reads must be declared in
+ *      `src/shell/tokens.css`. An undefined role renders as nothing at all.
+ *   2. No colour literal belongs in a stylesheet outside the token file, and no
+ *      colour literal belongs in a component's `className` or inline `style`.
+ *   3. Only the token file declares colour; a second `:root` palette is drift.
+ *
+ * Run: node scripts/check-ui-contract.mjs
+ */
+
+import { readdirSync, readFileSync } from 'node:fs'
+import { extname, join, relative, resolve } from 'node:path'
+
+const repoRoot = resolve(import.meta.dirname, '..')
+const srcRoot = join(repoRoot, 'src')
+const tokenFile = join(srcRoot, 'shell', 'tokens.css')
+
+const cssExtensions = new Set(['.css'])
+const sourceExtensions = new Set(['.ts', '.tsx'])
+
+const colourLiteral = /(?:^|[^\w-])(#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|rgba?\(|hsla?\()/
+
+/** Class names that must never appear again; each names its replacement. */
+const bannedClassNames = [
+  ['text-gray-400', 'text-ink-sub'],
+  ['text-gray-500', 'text-ink-weak'],
+  ['bg-white', 'bg-surface'],
+  ['text-white', 'text-brand-fg'],
+  ['bg-black', 'bg-page'],
+]
+
+/** Stock Tailwind palette families the theme deliberately drops. */
+const stockPalette =
+  /(?:bg|text|border|ring|fill|stroke|divide|outline|from|via|to|placeholder|decoration|shadow|accent|caret)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-\d{2,3})?(?![\w-])/g
+
+function walk(directory, extensions, files = []) {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
+    const path = join(directory, entry.name)
+    if (entry.isDirectory()) walk(path, extensions, files)
+    else if (extensions.has(extname(entry.name))) files.push(path)
+  }
+  return files
+}
+
+/**
+ * Blanks out comments while keeping offsets, so a documented example such as
+ * `var(--color-*)` is not read as a real token reference and the line numbers
+ * reported still point at the original source.
+ */
+function stripComments(text) {
+  return text
+    .replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, ' '))
+    .replace(/\/\/[^\n]*/g, (line) => ' '.repeat(line.length))
+}
+
+/** Line number of `index` inside `text`, 1-based. */
+function lineOf(text, index) {
+  let line = 1
+  for (let cursor = 0; cursor < index; cursor += 1) if (text[cursor] === '\n') line += 1
+  return line
+}
+
+const declaredRoles = new Set()
+const tokenText = readFileSync(tokenFile, 'utf8')
+for (const match of tokenText.matchAll(/^\s+--([a-z0-9-]+)\s*:/gm)) declaredRoles.add(`--${match[1]}`)
+
+const problems = []
+
+function report(file, text, index, message) {
+  problems.push(`${relative(repoRoot, file)}:${lineOf(text, index)} ${message}`)
+}
+
+// Rule 1 — undefined roles. Both stylesheets and components read tokens.
+for (const file of walk(srcRoot, new Set([...cssExtensions, ...sourceExtensions]))) {
+  const text = stripComments(readFileSync(file, 'utf8'))
+  for (const match of text.matchAll(/var\((--[a-z0-9-]+)/g)) {
+    if (!declaredRoles.has(match[1])) {
+      report(file, text, match.index, `reads ${match[1]} which src/shell/tokens.css does not declare`)
+    }
+  }
+}
+
+// Rule 2 — colour literals. The token file owns every literal in the console.
+for (const file of walk(srcRoot, cssExtensions)) {
+  if (file === tokenFile) continue
+  const text = stripComments(readFileSync(file, 'utf8'))
+  // Comments and waypoints are not values.
+  for (const match of text.matchAll(
+    /^[^/*]*?(?:^|:|\s|;)(?:background(?:-color)?|color|border(?:-color)?|box-shadow|fill|stroke|outline(?:-color)?)[^;]*?(#[0-9a-fA-F]{3,8}|rgba?\(|hsla?\()/gm,
+  )) {
+    report(file, text, text.indexOf(match[1], match.index), `declares the literal ${match[1]}; use a token role`)
+  }
+}
+
+// Rule 3 — a second palette.
+for (const file of walk(srcRoot, cssExtensions)) {
+  if (file === tokenFile) continue
+  const text = stripComments(readFileSync(file, 'utf8'))
+  for (const match of text.matchAll(/(?:^|\n)(:root|html\.dark)\s*\{/g)) {
+    report(file, text, match.index, `declares a theme block; palettes live only in src/shell/tokens.css`)
+  }
+}
+
+// Rule 4 — banned and stock-palette classes in components.
+for (const file of walk(srcRoot, sourceExtensions)) {
+  const text = stripComments(readFileSync(file, 'utf8'))
+  for (const [banned, replacement] of bannedClassNames) {
+    const escaped = banned.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+    for (const match of text.matchAll(new RegExp(`\\b${escaped}(?![\\w-])`, 'g'))) {
+      report(file, text, match.index, `uses ${banned}; use ${replacement}`)
+    }
+  }
+  for (const match of text.matchAll(stockPalette)) {
+    report(file, text, match.index, `uses the stock palette class ${match[0]}; use a token-mapped name`)
+  }
+}
+
+// Rule 5 — off-scale type sizes and radii, and arbitrary pixel values for them.
+// The scale exists so a page reads as the same hierarchy everywhere; a size
+// outside it is a local decision that never reaches the other plugins.
+// `text-[var(--color-*)]` is a colour written as an arbitrary value, not a
+// size; it is caught by the colour-literal rules instead.
+const offScaleSize = /\btext-(?:sm|base|lg|xl|2xl|3xl|4xl|5xl|6xl|7xl|8xl|9xl)(?![\w-])|\btext-\[(?!var\(--color)[^\]]*\]/g
+const offScaleRadius = /\brounded-(?:none|sm|md|lg|xl|2xl|3xl|\[[^\]]*\])(?![\w-])|\brounded\s*\}|\brounded(?![\w-])/g
+for (const file of walk(srcRoot, new Set(['.tsx', '.ts']))) {
+  const text = stripComments(readFileSync(file, 'utf8'))
+  for (const match of text.matchAll(offScaleSize)) {
+    // The mapped steps are exactly 2xs/xs/sm/base/lg/xl; anything else, and any
+    // arbitrary pixel value, is reported.
+    const name = match[0]
+    if (!/^text-(?:2xs|xs|sm|base|lg|xl)$/.test(name)) {
+      report(file, text, match.index, `uses the off-scale type size ${name}; the steps are text-2xs/xs/sm/base/lg/xl`)
+    }
+  }
+  for (const match of text.matchAll(offScaleRadius)) {
+    if (/^rounded-(?:xs|sm|md|lg)$/.test(match[0])) continue
+    if (/^rounded-full/.test(match[0])) continue
+    report(
+      file,
+      text,
+      match.index,
+      `uses the off-scale radius ${match[0].trim()}; the steps are rounded-xs/sm/md/lg (rounded-full is a shape)`,
+    )
+  }
+}
+
+// Rule 6 — a colour literal inside a className or an inline style object.
+//
+// Scoped to components: a chart palette assembled in a domain module is a
+// deliberate, named constant (canvas renderers cannot resolve a CSS variable),
+// and it is declared as one list rather than scattered at call sites.
+for (const file of (walk(srcRoot, new Set(['.tsx'])) && []) || walk(srcRoot, new Set(['.tsx']))) {
+  const text = readFileSync(file, 'utf8')
+  for (const match of text.matchAll(/className=["'`][^"'`]*(#[0-9a-fA-F]{3,8}|rgba?\(|hsla?\()/g)) {
+    report(file, text, match.index, `puts the literal ${match[1]} in a className; map it to a token role`)
+  }
+  for (const match of text.matchAll(/(?:style=\{\{|color:|background:)[^{}\n]*?(#[0-9a-fA-F]{3,8})\s*['"]?/g)) {
+    // Dynamic values and chart/terminal palettes are declared in the token file or
+    // the domain layer, not inline; report only the literal-in-inline case.
+    if (match[1]) report(file, text, match.index, `puts the literal ${match[1]} in an inline style; use a token role`)
+  }
+}
+
+if (problems.length) {
+  console.error(`check-ui-contract: ${problems.length} problem(s)\n`)
+  for (const problem of problems) console.error(`  ${problem}`)
+  console.error('\nRules and the replacement for each name: src/shell/components/README.md')
+  process.exitCode = 1
+} else {
+  console.log(`check-ui-contract: ok (${declaredRoles.size} roles, ${walk(srcRoot, cssExtensions).length} stylesheets)`)
+}

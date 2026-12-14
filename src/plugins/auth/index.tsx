@@ -231,7 +231,7 @@ export function LoginPage({ ctx }: { ctx: Context }) {
         </Space>
 
         <div className="mb-6">
-          <Typography.Title id="login-title" level={2} className="!mb-1 !text-[22px]">
+          <Typography.Title id="login-title" level={2} className="!mb-1 !text-xl">
             欢迎回来
           </Typography.Title>
           <Typography.Text type="secondary">登录后继续管理集群、租户与工作空间。</Typography.Text>
@@ -294,7 +294,7 @@ export function LoginPage({ ctx }: { ctx: Context }) {
           </div>
         ) : null}
 
-        <p className="mt-6 mb-0 text-center text-xs text-[var(--color-text-sub)]">无法登录？请联系平台管理员检查账号状态。</p>
+        <p className="mt-6 mb-0 text-center text-xs text-ink-sub">无法登录？请联系平台管理员检查账号状态。</p>
       </main>
 
       <Modal

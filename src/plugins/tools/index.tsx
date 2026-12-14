@@ -4,6 +4,7 @@ import { CloudDownload, FileCode2, Link, TerminalSquare } from 'lucide-react'
 import { useState } from 'react'
 import { userApi } from '@/api/auth'
 import { PageHeader } from '@/shell/components/PageHeader'
+import { FieldGrid, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import { NavItem, userFacingError } from '../shared'
 
@@ -91,9 +92,9 @@ function ToolsPage({ ctx }: { ctx: Context }) {
       {downloadError ? (
         <Alert className="mb-4" type="error" showIcon closable message={downloadError} onClose={() => setDownloadError('')} />
       ) : null}
-      <section className="console-panel">
-        <div className="console-panel-body">
-          <div className="console-form-grid">
+      <Panel>
+        <PanelBody>
+          <FieldGrid>
             <div>
               <Space wrap className="mb-3">
                 <Typography.Title level={4} className="!mb-0">
@@ -139,49 +140,48 @@ function ToolsPage({ ctx }: { ctx: Context }) {
                 </Button>
               </Space>
             </div>
-          </div>
-        </div>
-      </section>
+          </FieldGrid>
+        </PanelBody>
+      </Panel>
 
-      <section className="console-panel mt-4">
-        <div className="console-panel-body">
-          <Typography.Title level={4} className="console-section-title">
-            配置 kubectl
-          </Typography.Title>
-          <ol className="console-list">
-            <li>
-              安装 kubectl，并执行 <code>kubectl version --client</code> 验证版本。
-            </li>
-            <li>
-              备份已有的 <code>~/.kube/config</code>。
-            </li>
-            <li>
-              将下载文件重命名为 <code>config</code> 并移动到 <code>~/.kube/config</code>。
-            </li>
-            <li>
-              执行 <code>kubectl config view</code> 确认当前上下文。
-            </li>
-          </ol>
-          <div className="console-section">
-            <Typography.Text strong>安装命令</Typography.Text>
-            <pre className="console-code mt-2">{`Windows: winget install -e --id Kubernetes.kubectl\nmacOS:   brew install kubectl\nLinux:   参考 https://kubernetes.io/zh-cn/docs/tasks/tools/`}</pre>
-          </div>
-          <div className="console-section">
-            <Space className="w-full">
-              <Input readOnly value={`kubectl get pods -n ${scope.namespace || 'default'}`} />
-              <Button
-                onClick={() =>
-                  navigator.clipboard
-                    .writeText(`kubectl get pods -n ${scope.namespace || 'default'}`)
-                    .then(() => message.success('命令已复制'))
-                }
-              >
-                复制
-              </Button>
-            </Space>
-          </div>
-        </div>
-      </section>
+      <Panel className="mt-4">
+        <PanelBody>
+          <Section title="配置 kubectl">
+            <ol className="m-0 list-decimal pl-5 text-xs leading-relaxed text-ink-weak">
+              <li>
+                安装 kubectl，并执行 <code>kubectl version --client</code> 验证版本。
+              </li>
+              <li>
+                备份已有的 <code>~/.kube/config</code>。
+              </li>
+              <li>
+                将下载文件重命名为 <code>config</code> 并移动到 <code>~/.kube/config</code>。
+              </li>
+              <li>
+                执行 <code>kubectl config view</code> 确认当前上下文。
+              </li>
+            </ol>
+            <div className="mt-4">
+              <Typography.Text strong>安装命令</Typography.Text>
+              <pre className="mt-2 mb-0 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line-soft bg-lane p-3 font-mono text-xs text-ink">{`Windows: winget install -e --id Kubernetes.kubectl\nmacOS:   brew install kubectl\nLinux:   参考 https://kubernetes.io/zh-cn/docs/tasks/tools/`}</pre>
+            </div>
+            <div className="mt-4">
+              <Space className="w-full">
+                <Input readOnly value={`kubectl get pods -n ${scope.namespace || 'default'}`} />
+                <Button
+                  onClick={() =>
+                    navigator.clipboard
+                      .writeText(`kubectl get pods -n ${scope.namespace || 'default'}`)
+                      .then(() => message.success('命令已复制'))
+                  }
+                >
+                  复制
+                </Button>
+              </Space>
+            </div>
+          </Section>
+        </PanelBody>
+      </Panel>
 
       <Alert
         className="mt-4"

@@ -7,7 +7,8 @@ import { Download, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
 import { auditApi } from '@/api/observability'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { StatusBadge } from '@/shell/components/StatusBadge'
+import { StatusBadge } from '@/shell/components/feedback.tsx'
+import { Field, Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { formatDate } from '@/utils/format'
 import { record, userFacingError } from '../shared'
 
@@ -164,7 +165,7 @@ export function AuditPage({ ctx: _ctx }: { ctx: Context }) {
       dataIndex: 'id',
       key: 'id',
       minWidth: 190,
-      render: (id: string) => <code className="text-[var(--color-text-weak)]">{id}</code>,
+      render: (id: string) => <code className="text-ink-weak">{id}</code>,
     },
   ]
 
@@ -194,49 +195,48 @@ export function AuditPage({ ctx: _ctx }: { ctx: Context }) {
           description={userFacingError(query.error)}
         />
       ) : null}
-      <section className="console-panel console-panel-body mb-4">
-        <div className="grid gap-3 xl:grid-cols-6">
-          <label className="console-form-field">
-            <span>账号</span>
-            <Input value={userName} onChange={(event) => setUserName(event.target.value)} placeholder="操作用户账号" />
-          </label>
-          <label className="console-form-field">
-            <span>资源名称</span>
-            <Input value={resourceName} onChange={(event) => setResourceName(event.target.value)} placeholder="资源名称关键词" />
-          </label>
-          <label className="console-form-field">
-            <span>操作</span>
-            <Input value={eventName} onChange={(event) => setEventName(event.target.value)} placeholder="操作名称关键词" />
-          </label>
-          <label className="console-form-field">
-            <span>状态</span>
-            <Select
-              allowClear
-              value={status}
-              placeholder="全部状态"
-              options={['success', 'failed', '200', '400', '500'].map((value) => ({ label: value, value }))}
-              onChange={setStatus}
-            />
-          </label>
-          <label className="console-form-field">
-            <span>时间</span>
-            <DatePicker.RangePicker showTime value={range} onChange={(value) => setRange(value as RangeValue)} />
-          </label>
-          <Space align="end">
-            <Button icon={<Search size={14} />} type="primary" onClick={submit}>
-              查询
-            </Button>
-            <Button onClick={reset}>重置</Button>
-          </Space>
-        </div>
-      </section>
-      <section className="console-panel">
-        <div className="console-toolbar">
-          <Typography.Title level={4} className="!mb-0 !text-[16px]">
-            审计事件
-          </Typography.Title>
-          <Typography.Text type="secondary">共 {query.data?.total ?? 0} 条记录</Typography.Text>
-        </div>
+      <Panel className="mb-4">
+        <PanelBody>
+          <div className="grid gap-3 xl:grid-cols-6">
+            <Field label="账号">
+              <Input value={userName} onChange={(event) => setUserName(event.target.value)} placeholder="操作用户账号" />
+            </Field>
+            <Field label="资源名称">
+              <Input value={resourceName} onChange={(event) => setResourceName(event.target.value)} placeholder="资源名称关键词" />
+            </Field>
+            <Field label="操作">
+              <Input value={eventName} onChange={(event) => setEventName(event.target.value)} placeholder="操作名称关键词" />
+            </Field>
+            <Field label="状态">
+              <Select
+                allowClear
+                value={status}
+                placeholder="全部状态"
+                options={['success', 'failed', '200', '400', '500'].map((value) => ({ label: value, value }))}
+                onChange={setStatus}
+              />
+            </Field>
+            <Field label="时间">
+              <DatePicker.RangePicker showTime value={range} onChange={(value) => setRange(value as RangeValue)} />
+            </Field>
+            <Space align="end">
+              <Button icon={<Search size={14} />} type="primary" onClick={submit}>
+                查询
+              </Button>
+              <Button onClick={reset}>重置</Button>
+            </Space>
+          </div>
+        </PanelBody>
+      </Panel>
+      <Panel>
+        <PanelToolbar
+          start={
+            <Typography.Title level={4} className="!mb-0 !text-lg">
+              审计事件
+            </Typography.Title>
+          }
+          end={<Typography.Text type="secondary">共 {query.data?.total ?? 0} 条记录</Typography.Text>}
+        />
         <Table
           rowKey="id"
           loading={query.isLoading}
@@ -256,7 +256,7 @@ export function AuditPage({ ctx: _ctx }: { ctx: Context }) {
           }}
           locale={{ emptyText: '当前筛选条件下没有审计记录' }}
         />
-      </section>
+      </Panel>
     </div>
   )
 }

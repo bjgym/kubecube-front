@@ -1,0 +1,126 @@
+import type { ReactNode } from 'react'
+import { cn } from './cn.ts'
+
+/**
+ * The console's block primitives.
+ *
+ * Every page in the console is built from four kinds of block: a panel that
+ * groups content, a toolbar that filters a list, a section that sits inside a
+ * panel, and a labelled field. Before these existed the same markup was written
+ * out in a dozen plugins as a class-name string — `console-panel
+ * console-panel-body`, `agentenv-section`, `rounded border
+ * border-[var(--color-line-soft)] p-3` — so a change to the panel's border,
+ * padding or radius reached whichever plugins happened to use that name and
+ * missed the rest.
+ *
+ * Composing these instead means one edit here changes every surface that opts
+ * in, and the primitives take their colour, radius and spacing from tokens
+ * only. Callers may still pass `className` for spacing; they should not pass
+ * colour, radius or type.
+ */
+
+export function Panel({ className, children, ...rest }: { className?: string; children: ReactNode } & React.HTMLAttributes<HTMLElement>) {
+  return (
+    <section className={cn('overflow-hidden rounded-lg border border-line-soft bg-surface', className)} {...rest}>
+      {children}
+    </section>
+  )
+}
+
+/**
+ * A panel's padding region. The panel itself stays unpadded so a table or a
+ * toolbar can reach its edges; content blocks wrap themselves in this.
+ */
+export function PanelBody({ className, children }: { className?: string; children: ReactNode }) {
+  return <div className={cn('px-5 py-4', className)}>{children}</div>
+}
+
+/**
+ * A panel header that filters or summarises the list below it. Left and right
+ * groups wrap independently so a narrow viewport stacks them instead of
+ * overlapping.
+ */
+export function PanelToolbar({ className, start, end }: { className?: string; start?: ReactNode; end?: ReactNode }) {
+  return (
+    <div className={cn('flex flex-wrap items-center justify-between gap-3 border-b border-line-soft px-4 py-3', className)}>
+      {start ? <div className="flex min-w-0 flex-wrap items-center gap-2.5">{start}</div> : null}
+      {end ? <div className="flex min-w-0 flex-wrap items-center gap-2.5">{end}</div> : null}
+    </div>
+  )
+}
+
+/**
+ * A named block inside a page or a panel. The title sits at the console's
+ * section weight so a page reads as the same hierarchy in every plugin.
+ */
+export function Section({
+  title,
+  extra,
+  description,
+  children,
+  className,
+}: {
+  title?: ReactNode
+  extra?: ReactNode
+  description?: ReactNode
+  children: ReactNode
+  className?: string
+}) {
+  return (
+    <section className={cn('min-w-0', className)}>
+      {title || extra ? (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          {title ? <h3 className="m-0 text-base font-semibold text-ink">{title}</h3> : <span />}
+          {extra}
+        </div>
+      ) : null}
+      {description ? <p className="mb-3 mt-0 text-xs text-ink-weak">{description}</p> : null}
+      {children}
+    </section>
+  )
+}
+
+/**
+ * A labelled form field. `full` spans both grid columns.
+ */
+export function Field({
+  label,
+  hint,
+  full = false,
+  children,
+  className,
+}: {
+  label: ReactNode
+  hint?: ReactNode
+  full?: boolean
+  children: ReactNode
+  className?: string
+}) {
+  return (
+    <label className={cn('grid min-w-0 gap-1.5 text-xs text-ink-weak', full && 'col-span-full', className)}>
+      <span className="font-medium">{label}</span>
+      {children}
+      {hint ? <span className="text-2xs text-ink-sub">{hint}</span> : null}
+    </label>
+  )
+}
+
+/**
+ * Two-column field grid, collapsing to one column when the viewport cannot
+ * hold two usable halves.
+ */
+export function FieldGrid({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cn('grid gap-x-4 gap-y-3 md:grid-cols-2', className)}>{children}</div>
+}
+
+/**
+ * A repeating row of equal controls with a trailing remove button. Used for
+ * labels, annotations, environment variables, ports, routes and TLS entries.
+ */
+export function RowGrid({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <div className={cn('grid items-center gap-2 [grid-template-columns:repeat(auto-fit,minmax(140px,1fr))_auto]', className)}>
+      {children}
+    </div>
+  )
+}

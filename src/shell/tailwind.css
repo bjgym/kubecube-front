@@ -2,13 +2,26 @@
 @import 'tailwindcss/theme.css' layer(theme);
 @import 'tailwindcss/utilities.css' layer(utilities);
 
+/*
+ * Utility colour names are aliases of `tokens.css` roles, never new values.
+ * Writing `bg-brand` therefore reads the same variable the shell stylesheet and
+ * the Ant Design theme read, which is what makes a token change reach every
+ * plugin. A name that is not mapped here generates no class at all — that is
+ * the mechanism that keeps literals out of components.
+ *
+ * `--color-*: initial` clears Tailwind's stock palette so `text-gray-500` and
+ * friends stop compiling. Without it a plugin silently opts out of the theme.
+ */
 @theme inline {
+  --color-*: initial;
+
   --color-page: var(--color-bg);
   --color-surface: var(--color-surface);
+  --color-surface-raised: var(--color-surface-raised);
   --color-lane: var(--color-lane);
+  --color-hover: var(--color-hover);
   --color-line-soft: var(--color-line-soft);
   --color-line: var(--color-line);
-  --color-hover-bg: var(--color-hover);
   --color-brand: var(--color-accent);
   --color-brand-deep: var(--color-accent-deep);
   --color-brand-soft: var(--color-accent-soft);
@@ -20,13 +33,25 @@
   --color-warning: var(--color-warning);
   --color-danger: var(--color-danger);
   --color-info: var(--color-info);
+
+  --radius-*: initial;
+  --radius-xs: var(--radius-xs);
   --radius-sm: var(--radius-sm);
   --radius-md: var(--radius-md);
   --radius-lg: var(--radius-lg);
+
+  --text-*: initial;
+  --text-2xs: var(--font-size-2xs);
+  --text-xs: var(--font-size-xs);
+  --text-sm: var(--font-size-sm);
+  --text-base: var(--font-size-base);
+  --text-lg: var(--font-size-lg);
+  --text-xl: var(--font-size-xl);
+
   --shadow-card: var(--shadow-card);
   --shadow-hover: var(--shadow-hover);
   --shadow-pop: var(--shadow-pop);
   --ease-out: var(--ease-out);
   --font-sans: var(--font-sans);
-  --font-num: var(--font-num);
+  --font-mono: var(--font-num);
 }

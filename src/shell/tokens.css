@@ -1,28 +1,80 @@
+/*
+ * Console design tokens — the single source every surface reads.
+ *
+ * Three consumers share this file and none keeps a second copy:
+ *   - Tailwind utilities map these (`src/shell/tailwind.css`, `@theme inline`)
+ *   - Ant Design's theme seeds are read from them at runtime (`src/shell/design-tokens.ts`)
+ *   - Shell and plugin CSS reference them directly (`var(--color-*)`)
+ *
+ * A role that exists here therefore reaches the shell, every built-in plugin and
+ * every runtime plugin at once. `npm run check:ui` fails when a stylesheet or a
+ * component references a role that is not defined below.
+ *
+ * Each role is declared for light and dark. Nothing else may declare colours.
+ */
 :root {
+  /* Surfaces, from the page backdrop outwards. */
   --color-bg: #f4f7f8;
   --color-surface: #ffffff;
+  --color-surface-raised: #ffffff;
   --color-lane: #f8fbfb;
+  --color-hover: #edf4f4;
+
+  /* Lines. `soft` separates blocks, `line` outlines interactive edges. */
   --color-line-soft: #e6ecee;
   --color-line: #d7e0e3;
-  --color-hover: #edf4f4;
+
+  /* Brand. `accent` is the interactive colour; `deep` is pressed/hover ink. */
   --color-accent: #0f6f75;
   --color-accent-deep: #0a555a;
   --color-accent-soft: #dff3f2;
   --color-accent-fg: #ffffff;
+
+  /* Text, in three readable levels. `sub` is the tertiary level. */
   --color-text: #1d292c;
   --color-text-weak: #5d6d70;
   --color-text-sub: #849296;
+
+  /* Status. One role per meaning, never a literal at the call site. */
   --color-online: #17835c;
   --color-warning: #c07817;
   --color-danger: #c83b3b;
   --color-info: #326b9f;
+
+  /* Chart series. Fixed across themes so a series keeps its identity. */
+  --chart-1: #5b6cff;
+  --chart-2: #12b76a;
+  --chart-3: #2e90fa;
+  --chart-4: #f79009;
+  --chart-5: #7a5af8;
+  --chart-6: #f04438;
+
+  /* Terminal surfaces. Dark in both themes: a terminal is not a page. */
+  --color-terminal-bg: #101828;
+  --color-terminal-ink: #e4e7ec;
+  --color-terminal-status: #98a2b3;
+  --color-terminal-status-bg: #1d2939;
+  --color-terminal-danger: #fda29b;
+
   --color-mask: rgba(21, 32, 35, 0.42);
   --shadow-card: 0 1px 2px rgba(21, 32, 35, 0.05);
   --shadow-hover: 0 5px 18px rgba(21, 32, 35, 0.09);
   --shadow-pop: 0 10px 34px rgba(21, 32, 35, 0.14);
+
+  --radius-xs: 5px;
   --radius-sm: 5px;
   --radius-md: 8px;
   --radius-lg: 12px;
+
+  /* Type scale. Product copy uses these six steps and no other sizes; a
+     seventh size is how a console stops looking like one product. */
+  --font-size-2xs: 11px;
+  --font-size-xs: 12px;
+  --font-size-sm: 13px;
+  --font-size-base: 14px;
+  --font-size-lg: 16px;
+  --font-size-xl: 20px;
+
   --font-sans: 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-num: 'IBM Plex Mono', 'Noto Sans SC', monospace;
   --duration-fast: 150ms;
@@ -32,10 +84,11 @@
 html.dark {
   --color-bg: #12191b;
   --color-surface: #1a2326;
+  --color-surface-raised: #202b2e;
   --color-lane: #202b2e;
+  --color-hover: #253236;
   --color-line-soft: #2b383c;
   --color-line: #36464a;
-  --color-hover: #253236;
   --color-accent: #62c2bd;
   --color-accent-deep: #8ad8d3;
   --color-accent-soft: #1d3b3d;

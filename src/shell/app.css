@@ -70,7 +70,7 @@ select {
   align-items: center;
   gap: 9px;
   min-width: 0;
-  font-size: 14px;
+  font-size: var(--font-size-base);
   font-weight: 700;
   color: var(--color-text);
 }
@@ -80,10 +80,10 @@ select {
   width: 24px;
   height: 24px;
   place-items: center;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--color-accent);
   color: var(--color-accent-fg);
-  font-size: 13px;
+  font-size: var(--font-size-sm);
 }
 
 .shell-header-slot {
@@ -228,7 +228,7 @@ select {
   margin: 0;
   overflow: hidden;
   color: var(--color-text);
-  font-size: 15px;
+  font-size: var(--font-size-lg);
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -275,7 +275,7 @@ select {
 
 .shell-nav-item.nested {
   padding-left: 32px;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
 }
 
 .shell-nav-children {

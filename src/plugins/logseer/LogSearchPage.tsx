@@ -7,6 +7,7 @@ import { Clock3, RefreshCw, Search, Tag as TagIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { logseerApi } from '@/api/logseer'
 import { PageHeader } from '@/shell/components/PageHeader'
+import { Field, Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import { formatDate } from '@/utils/format'
 import { record, userFacingError } from '../shared'
@@ -181,76 +182,75 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
       {fieldsQuery.isError || searchQuery.isError ? (
         <Alert className="mb-3" type="error" showIcon message={userFacingError(fieldsQuery.error || searchQuery.error)} />
       ) : null}
-      <section className="console-panel console-panel-body mb-4">
-        <div className="grid gap-3 xl:grid-cols-[minmax(220px,2fr)_minmax(150px,1fr)_minmax(150px,1fr)_minmax(150px,1fr)_minmax(240px,1.3fr)_auto]">
-          <label className="console-form-field">
-            <span>关键词 / 查询语句</span>
-            <Input
-              prefix={<Search size={14} />}
-              value={keyword}
-              onChange={(event) => setKeyword(event.target.value)}
-              onPressEnter={handleSearch}
-              placeholder="例如 status:500 AND timeout"
-            />
-          </label>
-          <label className="console-form-field">
-            <span>Pod</span>
-            <Input value={pod} onChange={(event) => setPod(event.target.value)} placeholder="完整 Pod 名称" />
-          </label>
-          <label className="console-form-field">
-            <span>容器</span>
-            <Input value={container} onChange={(event) => setContainer(event.target.value)} placeholder="容器名称" />
-          </label>
-          <label className="console-form-field">
-            <span>日志路径</span>
-            <Input value={path} onChange={(event) => setPath(event.target.value)} placeholder="/var/log/app.log" />
-          </label>
-          <label className="console-form-field">
-            <span>时间范围</span>
-            <DatePicker.RangePicker showTime value={range} onChange={(value) => setRange(value as RangeValue)} />
-          </label>
-          <Space align="end">
-            <Button
-              icon={<RefreshCw size={14} />}
-              onClick={() => {
-                setKeyword('')
-                setPod('')
-                setContainer('')
-                setPath('')
-                setRange(null)
-              }}
-            >
-              重置
-            </Button>
-          </Space>
-        </div>
-        {fields.length ? (
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <TagIcon size={13} />
-            {fields.slice(0, 14).map((field) => (
-              <Tag key={field}>{field}</Tag>
-            ))}
+      <Panel className="mb-4">
+        <PanelBody>
+          <div className="grid gap-3 xl:grid-cols-[minmax(220px,2fr)_minmax(150px,1fr)_minmax(150px,1fr)_minmax(150px,1fr)_minmax(240px,1.3fr)_auto]">
+            <Field label="关键词 / 查询语句">
+              <Input
+                prefix={<Search size={14} />}
+                value={keyword}
+                onChange={(event) => setKeyword(event.target.value)}
+                onPressEnter={handleSearch}
+                placeholder="例如 status:500 AND timeout"
+              />
+            </Field>
+            <Field label="Pod">
+              <Input value={pod} onChange={(event) => setPod(event.target.value)} placeholder="完整 Pod 名称" />
+            </Field>
+            <Field label="容器">
+              <Input value={container} onChange={(event) => setContainer(event.target.value)} placeholder="容器名称" />
+            </Field>
+            <Field label="日志路径">
+              <Input value={path} onChange={(event) => setPath(event.target.value)} placeholder="/var/log/app.log" />
+            </Field>
+            <Field label="时间范围">
+              <DatePicker.RangePicker showTime value={range} onChange={(value) => setRange(value as RangeValue)} />
+            </Field>
+            <Space align="end">
+              <Button
+                icon={<RefreshCw size={14} />}
+                onClick={() => {
+                  setKeyword('')
+                  setPod('')
+                  setContainer('')
+                  setPath('')
+                  setRange(null)
+                }}
+              >
+                重置
+              </Button>
+            </Space>
           </div>
-        ) : null}
-        {suggestions.length ? (
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <Typography.Text type="secondary">建议：</Typography.Text>
-            {suggestions.map((suggestion) => (
-              <Tag key={suggestion} color="blue">
-                {suggestion}
-              </Tag>
-            ))}
-          </div>
-        ) : null}
-      </section>
-      <section className="console-panel">
-        <div className="console-toolbar">
-          <Space>
-            <Clock3 size={14} />
-            <Typography.Text type="secondary">最近一次查询</Typography.Text>
-          </Space>
-          <Typography.Text type="secondary">{searchQuery.data?.total ?? 0} 条命中</Typography.Text>
-        </div>
+          {fields.length ? (
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <TagIcon size={13} />
+              {fields.slice(0, 14).map((field) => (
+                <Tag key={field}>{field}</Tag>
+              ))}
+            </div>
+          ) : null}
+          {suggestions.length ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Typography.Text type="secondary">建议：</Typography.Text>
+              {suggestions.map((suggestion) => (
+                <Tag key={suggestion} color="blue">
+                  {suggestion}
+                </Tag>
+              ))}
+            </div>
+          ) : null}
+        </PanelBody>
+      </Panel>
+      <Panel>
+        <PanelToolbar
+          start={
+            <Space>
+              <Clock3 size={14} />
+              <Typography.Text type="secondary">最近一次查询</Typography.Text>
+            </Space>
+          }
+          end={<Typography.Text type="secondary">{searchQuery.data?.total ?? 0} 条命中</Typography.Text>}
+        />
         <Table
           rowKey="id"
           loading={searchQuery.isLoading}
@@ -272,7 +272,11 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
                     key: 'raw',
                     label: '上下文',
                     span: 2,
-                    children: <pre className="console-code">{JSON.stringify(row.raw, null, 2)}</pre>,
+                    children: (
+                      <pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line-soft bg-lane p-3 font-mono text-xs text-ink">
+                        {JSON.stringify(row.raw, null, 2)}
+                      </pre>
+                    ),
                   },
                 ]}
               />
@@ -280,7 +284,7 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
           }}
           locale={{ emptyText: submitted ? '当前条件下没有日志' : '设置筛选条件后开始检索' }}
         />
-      </section>
+      </Panel>
     </div>
   )
 }

@@ -6,6 +6,19 @@ import { webconsoleApi } from '@/api/observability'
 import { useScopeState } from '@/shell/scope-service'
 import { createOverlayController, NavActionItem, record, useOverlay, userFacingError } from '../shared'
 
+/**
+ * Reads a declared token role from the document at call time.
+ *
+ * xterm builds its theme from concrete colours — it paints a canvas and cannot
+ * resolve a CSS variable — so the role has to be looked up once here rather
+ * than written as a literal. The fallback keeps the terminal usable if the
+ * stylesheet has not loaded yet.
+ */
+function readRole(name: string, fallback: string): string {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  return value || fallback
+}
+
 interface ShellPayload {
   cluster?: string
   namespace?: string
@@ -89,8 +102,11 @@ function CloudShellSession({
           lineHeight: 1.45,
           fontFamily: 'SFMono-Regular, Consolas, monospace',
           theme: {
-            background: '#101828',
-            foreground: '#e4e7ec',
+            // The terminal palette is a fixed dark surface in both themes; it
+            // reads the terminal roles so the shell, this drawer and the
+            // agentenv PTY previews stay one terminal.
+            background: readRole('--color-terminal-bg', '#101828'),
+            foreground: readRole('--color-terminal-ink', '#e4e7ec'),
             cursor: '#8490ff',
             selectionBackground: '#344054',
             green: '#6ce9a6',
@@ -196,7 +212,7 @@ function CloudShellSession({
       <div className="terminal-drawer-body">
         {error ? (
           <div className="p-4">
-            <Typography.Text style={{ color: '#fda29b' }}>{error}</Typography.Text>
+            <Typography.Text style={{ color: 'var(--color-terminal-danger)' }}>{error}</Typography.Text>
           </div>
         ) : null}
         <div className="terminal-drawer-host" ref={hostRef} />

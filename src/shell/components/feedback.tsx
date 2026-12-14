@@ -1,0 +1,175 @@
+import { Alert, Button, Empty, Spin, Tag } from 'antd'
+import { Inbox } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { cn } from './cn.ts'
+
+/**
+ * The console's feedback primitives: how a page says "loading", "nothing here",
+ * "this failed" and "this object is in state X".
+ *
+ * These four states were previously re-implemented per plugin —
+ * `agentenv/components/StateBlock.tsx` and `netmgmt/components/StateBlock.tsx`
+ * were two near-copies with different colours and different retry behaviour, and
+ * status colours were mapped in three separate sets. A change to how loading
+ * looks reached one copy and not the others. One implementation means one answer
+ * everywhere, including in plugins installed at runtime.
+ */
+
+export type Tone = 'success' | 'warning' | 'danger' | 'info' | 'neutral'
+
+const toneTag: Record<Tone, string | undefined> = {
+  success: 'green',
+  warning: 'orange',
+  danger: 'red',
+  info: 'blue',
+  neutral: undefined,
+}
+
+/**
+ * One tone, one Ant Design alert type. `danger` reads as `error` because that is
+ * the name Alert uses for the same severity; `neutral` falls back to the
+ * informational treatment rather than inventing a sixth alert type.
+ */
+export function alertTypeOf(tone: Tone): 'success' | 'info' | 'warning' | 'error' {
+  if (tone === 'danger') return 'error'
+  if (tone === 'neutral') return 'info'
+  return tone
+}
+
+/** Neutral body region that holds one of the three states below. */
+function StateFrame({ minHeight, children, className }: { minHeight?: number; children: ReactNode; className?: string }) {
+  return (
+    <div
+      className={cn('flex flex-col items-center justify-center gap-2.5', className)}
+      style={minHeight === undefined ? undefined : { minHeight }}
+      role="status"
+    >
+      {children}
+    </div>
+  )
+}
+
+export function LoadingState({ text = '正在加载', minHeight }: { text?: ReactNode; minHeight?: number }) {
+  return (
+    <StateFrame minHeight={minHeight}>
+      <Spin />
+      <span className="text-xs text-ink-weak">{text}</span>
+    </StateFrame>
+  )
+}
+
+/**
+ * Reports a failed read. The page keeps whatever it already showed; a failure
+ * names the reason and offers a retry rather than clearing the screen.
+ */
+export function ErrorState({
+  title = '加载失败',
+  description,
+  tone = 'danger',
+  onRetry,
+  retryable = true,
+  minHeight,
+}: {
+  title?: ReactNode
+  description?: ReactNode
+  /** The severity the caller classified. Defaults to a failed read. */
+  tone?: Tone
+  onRetry?: () => void
+  retryable?: boolean
+  minHeight?: number
+}) {
+  return (
+    <div style={minHeight === undefined ? undefined : { minHeight }} className={cn(minHeight === undefined && 'py-3')}>
+      <Alert
+        type={alertTypeOf(tone)}
+        showIcon
+        title={title}
+        description={description}
+        action={
+          retryable && onRetry ? (
+            <Button size="small" onClick={onRetry}>
+              重试
+            </Button>
+          ) : undefined
+        }
+      />
+    </div>
+  )
+}
+
+/**
+ * An empty list is an answer, not an error. `hint` says what would make content
+ * appear; `action` is the way there.
+ */
+export function EmptyState({
+  text = '暂无数据',
+  hint,
+  action,
+  minHeight,
+}: {
+  text?: ReactNode
+  hint?: ReactNode
+  action?: ReactNode
+  minHeight?: number
+}) {
+  return (
+    <StateFrame minHeight={minHeight}>
+      <Empty
+        image={<Inbox size={30} className="text-ink-sub" aria-hidden />}
+        description={<span className="text-sm text-ink-weak">{text}</span>}
+      />
+      {hint ? <span className="max-w-md text-center text-xs text-ink-sub">{hint}</span> : null}
+      {action}
+    </StateFrame>
+  )
+}
+
+/**
+ * One state, one tone. `statusTone` maps the vocabulary the Kubernetes API
+ * actually returns, so a Deployment, a Pod and a Namespace all read the same
+ * colour for the same condition.
+ */
+const successStates = new Set([
+  'running',
+  'ready',
+  'normal',
+  'active',
+  'bound',
+  'succeeded',
+  'complete',
+  'completed',
+  'healthy',
+  'available',
+  'verified',
+  'enabled',
+  'success',
+])
+const warningStates = new Set(['pending', 'creating', 'updating', 'progressing', 'degraded', 'incomplete', 'notready'])
+const dangerStates = new Set(['failed', 'crashloopbackoff', 'error', 'abnormal', 'unhealthy', 'denied', 'blocked', 'forbidden'])
+
+export function statusTone(status: string | null | undefined): Tone {
+  const normalized = String(status ?? '')
+    .trim()
+    .toLowerCase()
+  if (successStates.has(normalized)) return 'success'
+  if (warningStates.has(normalized)) return 'warning'
+  if (dangerStates.has(normalized)) return 'danger'
+  return 'neutral'
+}
+
+export function StatusBadge({ status, tone, children }: { status?: string | null; tone?: Tone; children?: ReactNode }) {
+  const resolved = tone ?? statusTone(status)
+  return (
+    <Tag variant="filled" color={toneTag[resolved]}>
+      {children ?? status ?? 'Unknown'}
+    </Tag>
+  )
+}
+
+/**
+ * The tag palette for server-supplied semantic colours, so a plugin passing a
+ * tone never invents a literal.
+ */
+export function toneTagColor(tone: Tone): string | undefined {
+  return toneTag[tone]
+}

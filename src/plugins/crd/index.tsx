@@ -6,6 +6,7 @@ import { Boxes, FileCode2, MoreHorizontal, Plus, RefreshCw, Search } from 'lucid
 import { useState } from 'react'
 import { resourceApi, type ResourceDefinition } from '@/api/resource'
 import { PageHeader } from '@/shell/components/PageHeader'
+import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import type { PageProps } from '@/shell/ui-service'
 import type { KubeResource } from '@/types/api'
@@ -239,39 +240,44 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
       {listQuery.isError ? (
         <Alert className="mb-4" type="error" showIcon message="CRD 列表刷新失败" description={userFacingError(listQuery.error)} />
       ) : null}
-      <section className="console-panel">
-        <div className="console-toolbar">
-          <Segmented
-            value={level}
-            options={[
-              { label: '集群级别 Cluster', value: 'Cluster' },
-              { label: '空间级别 Namespaced', value: 'Namespaced' },
-            ]}
-            onChange={(value) => navigateLevel(ctx, value as 'Cluster' | 'Namespaced')}
-          />
-          <div className="console-toolbar-right">
-            <Input
-              allowClear
-              className="console-search"
-              value={searchInput}
-              prefix={<Search size={14} />}
-              placeholder="按 CRD 名称搜索…"
-              onChange={(event) => setSearchInput(event.target.value)}
-              onPressEnter={() => {
-                setSearch(searchInput.trim())
-                setPagination((current) => ({ ...current, pageNum: 1 }))
-              }}
+      <Panel>
+        <PanelToolbar
+          start={
+            <Segmented
+              value={level}
+              options={[
+                { label: '集群级别 Cluster', value: 'Cluster' },
+                { label: '空间级别 Namespaced', value: 'Namespaced' },
+              ]}
+              onChange={(value) => navigateLevel(ctx, value as 'Cluster' | 'Namespaced')}
             />
-            <Button
-              onClick={() => {
-                setSearch(searchInput.trim())
-                setPagination((current) => ({ ...current, pageNum: 1 }))
-              }}
-            >
-              搜索
-            </Button>
-          </div>
-        </div>
+          }
+          end={
+            <>
+              <div className="w-[min(320px,48vw)]">
+                <Input
+                  allowClear
+                  value={searchInput}
+                  prefix={<Search size={14} />}
+                  placeholder="按 CRD 名称搜索…"
+                  onChange={(event) => setSearchInput(event.target.value)}
+                  onPressEnter={() => {
+                    setSearch(searchInput.trim())
+                    setPagination((current) => ({ ...current, pageNum: 1 }))
+                  }}
+                />
+              </div>
+              <Button
+                onClick={() => {
+                  setSearch(searchInput.trim())
+                  setPagination((current) => ({ ...current, pageNum: 1 }))
+                }}
+              >
+                搜索
+              </Button>
+            </>
+          }
+        />
         <Table
           rowKey={(crd) => crd.metadata.name}
           loading={listQuery.isLoading}
@@ -288,7 +294,7 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
           }}
           locale={{ emptyText: search ? '没有匹配的 CRD' : `暂无${level === 'Cluster' ? '集群级' : '空间级'} CRD` }}
         />
-      </section>
+      </Panel>
       <YamlEditorModal
         ctx={ctx}
         open={yamlOpen}
@@ -490,17 +496,19 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
       {instanceQuery.isError ? (
         <Alert className="mb-4" type="error" showIcon message="实例列表刷新失败" description={userFacingError(instanceQuery.error)} />
       ) : null}
-      <section className="console-panel">
-        <div className="console-toolbar">
-          <Space wrap>
-            <Tag color={crd?.spec?.scope === 'Namespaced' ? 'green' : 'gold'}>{crd?.spec?.scope || '—'}</Tag>
-            <Typography.Text type="secondary">
-              {definition?.group}/{version}
-            </Typography.Text>
-            <Typography.Text type="secondary">{scope.namespace || '集群范围'}</Typography.Text>
-          </Space>
-          <Typography.Text type="secondary">共 {total} 个实例</Typography.Text>
-        </div>
+      <Panel>
+        <PanelToolbar
+          start={
+            <Space wrap>
+              <Tag color={crd?.spec?.scope === 'Namespaced' ? 'green' : 'gold'}>{crd?.spec?.scope || '—'}</Tag>
+              <Typography.Text type="secondary">
+                {definition?.group}/{version}
+              </Typography.Text>
+              <Typography.Text type="secondary">{scope.namespace || '集群范围'}</Typography.Text>
+            </Space>
+          }
+          end={<Typography.Text type="secondary">共 {total} 个实例</Typography.Text>}
+        />
         <Table
           rowKey={(resource) => resource.metadata.uid || resource.metadata.name}
           loading={instanceQuery.isLoading}
@@ -562,7 +570,7 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
           }}
           locale={{ emptyText: ready ? `暂无 ${definition?.kind || '自定义资源'} 实例` : '等待集群与空间信息' }}
         />
-      </section>
+      </Panel>
       <YamlEditorModal
         ctx={ctx}
         open={yamlOpen}

@@ -95,7 +95,8 @@ function MonacoEditorCore({ monaco, value, onChange, readOnly = false, height = 
       ref={containerRef}
       role="textbox"
       aria-label={ariaLabel}
-      style={{ width: '100%', height, border: '1px solid var(--color-line)', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}
+      className="w-full overflow-hidden rounded-md border border-line"
+      style={{ height }}
     />
   )
 }
@@ -109,10 +110,7 @@ export function MonacoYamlEditor(props: MonacoYamlEditorProps) {
   return (
     <Suspense
       fallback={
-        <div
-          className="grid place-items-center"
-          style={{ height: props.height ?? 420, border: '1px solid var(--color-line)', borderRadius: 'var(--radius-md)' }}
-        >
+        <div className="grid place-items-center rounded-md border border-line" style={{ height: props.height ?? 420 }}>
           <Spin />
         </div>
       }
