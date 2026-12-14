@@ -11,6 +11,7 @@ import { Field, Panel, PanelBody, PanelToolbar } from '@/shell/components/primit
 import { useScopeState } from '@/shell/scope-service'
 import { formatDate } from '@/utils/format'
 import { availableFields, normalizeHits, type LogHit } from '@/domain/log-hit'
+import { LOG_PAGE_SIZES, logPageRequest, reachableTotal } from '@/domain/log-page'
 import { record, userFacingError } from '../shared'
 
 type RangeValue = [Dayjs | null, Dayjs | null] | null
@@ -39,8 +40,11 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
     queryFn: () => logseerApi.fields({ cluster: scope.cluster, namespace: scope.namespace }),
     enabled: Boolean(scope.cluster && scope.namespace),
   })
+  // Paged on the server: a fixed window of 200 left every older hit unreachable
+  // from the console even though the header counted them.
+  const [logPage, setLogPage] = useState({ page: 1, size: 20 })
   const searchQuery = useQuery({
-    queryKey: ['log-search', scope.cluster, scope.namespace, submitted],
+    queryKey: ['log-search', scope.cluster, scope.namespace, submitted, logPage.page, logPage.size],
     queryFn: async () => {
       const end = range?.[1]?.valueOf() || Date.now()
       const start = range?.[0]?.valueOf() || end - 60 * 60_000
@@ -51,9 +55,10 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
         ...(container.trim() ? [{ key: 'container', operator: 'is', value: container.trim() }] : []),
         ...(path.trim() ? [{ key: 'log_path', operator: 'is', value: path.trim() }] : []),
       ]
+      const request = logPageRequest(logPage.page, logPage.size)
       const response = await logseerApi.search({
-        size: 200,
-        from: 0,
+        size: request.size,
+        from: request.from,
         range: { timestamp: { gte: start, lte: end } },
         query: keyword.trim(),
         filters,
@@ -65,6 +70,8 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
   })
 
   const handleSearch = () => {
+    // A new query's row 3 is a different row; start from the first page.
+    setLogPage((current) => ({ ...current, page: 1 }))
     setSubmitted((value) => value + 1)
     if (keyword.trim()) {
       void logseerApi
@@ -209,7 +216,17 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
           columns={columns}
           dataSource={searchQuery.data?.items || []}
           scroll={{ x: 980 }}
-          pagination={{ pageSize: 20, hideOnSinglePage: true }}
+          pagination={{
+            current: logPage.page,
+            pageSize: logPage.size,
+            pageSizeOptions: [...LOG_PAGE_SIZES],
+            showSizeChanger: true,
+            // The total is the service's own count, capped at the window the
+            // service will still answer; anything deeper cannot be asked for.
+            total: reachableTotal(searchQuery.data?.total ?? 0, logPage.size),
+            showTotal: (value, range) => `${range[0]}-${range[1]} / ${value} 条`,
+            onChange: (page, size) => setLogPage({ page, size }),
+          }}
           expandable={{
             expandedRowRender: (row) => (
               <Descriptions
