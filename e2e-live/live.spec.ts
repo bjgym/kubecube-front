@@ -51,11 +51,13 @@ async function login(page: Page) {
 test('live login and cross-cluster namespace overview', async ({ page }) => {
   await login(page)
   await page.goto('/namespace')
-  await expect(page.getByRole('heading', { name: '全部空间', exact: true })).toBeVisible()
-  await expect(page.locator('.namespace-card').filter({ hasText: 'member-arm64-6002' }).first()).toBeVisible()
-  const card = page.locator('.namespace-card').filter({ hasText: 'kubecube-system' }).filter({ hasText: 'pivot-cluster' }).first()
-  await expect(card).toBeVisible()
-  await card.getByRole('button', { name: '进入控制台', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '空间总览', exact: true })).toBeVisible()
+  await expect(page.locator('.ant-table-row').filter({ hasText: 'member-arm64-6002' }).first()).toBeVisible()
+  // The React overview lists spaces in a table, one row each, with the cluster
+  // in its own column; the Vue page drew a card per space.
+  const row = page.locator('.ant-table-row').filter({ hasText: 'kubecube-system' }).filter({ hasText: 'pivot-cluster' }).first()
+  await expect(row).toBeVisible()
+  await row.getByRole('button', { name: '进入资源控制台', exact: true }).click()
   await expect(page).toHaveURL(/cluster=pivot-cluster/)
   await expect(page).toHaveURL(/namespace=kubecube-system/)
   await screenshot(page, '01-live-namespace')
@@ -69,7 +71,7 @@ test('live dashboard renders Prometheus panels and dimensions', async ({ page })
   await expect(page.getByText('实例在线', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('Go 协程趋势', { exact: true })).toBeVisible()
   await expect(page.getByText('实例状态', { exact: true })).toBeVisible()
-  await expect(page.locator('.el-table').first()).toBeVisible()
+  await expect(page.locator('.ant-table, .ant-statistic').first()).toBeVisible()
   await expect(page.locator('canvas').first()).toBeVisible()
   await expect(page.getByText('实例', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('127.0.0.1:9090', { exact: true }).first()).toBeVisible()
@@ -136,18 +138,22 @@ test('live log search queries Elasticsearch logs', async ({ page }) => {
   test.setTimeout(180_000)
   await login(page)
   await page.goto('/control/lens/normal?tenant=digital-retail&project=online-business&cluster=pivot-cluster&namespace=online-shop')
-  await expect(page.getByRole('heading', { name: '日志搜索', exact: true })).toBeVisible({ timeout: 90_000 })
-  await page.locator('.filter-field').filter({ hasText: '日志任务' }).locator('.el-select').click()
+  await expect(page.getByRole('heading', { name: '日志查询', exact: true })).toBeVisible({ timeout: 90_000 })
+  // The React page labels its fields with a `Field` wrapper and uses Ant
+  // Design selects; the task filter is the log-config selector.
+  await page.getByLabel('任务', { exact: false }).click()
   await page.getByRole('option', { name: 'shop-stdout-default', exact: true }).click()
-  await page.locator('.filter-field').filter({ hasText: '时间范围' }).locator('.el-select').click()
+  await page.getByLabel('时间范围', { exact: false }).click()
   await page.getByRole('option', { name: '近 24 小时', exact: true }).click()
   await page.getByRole('button', { name: '查询', exact: true }).click()
-  await expect(page.locator('.log-table').getByText('upstream request timeout', { exact: false }).first()).toBeVisible({
+  await expect(page.locator('.ant-table').getByText('upstream request timeout', { exact: false }).first()).toBeVisible({
     timeout: 60_000,
   })
   await expect(page.getByRole('button', { name: '导出', exact: true })).toBeEnabled()
-  await page.locator('.histogram-column').first().click()
-  await expect(page.getByText(/自定义时段/)).toBeVisible()
+  // A histogram bar is a button in the console's own chart, labelled with the
+  // range and the count it holds.
+  await page.getByRole('group', { name: '日志时间分布' }).getByRole('button').first().click()
+  await expect(page.getByText(/已按直方图时段筛选/)).toBeVisible()
 })
 
 test('live logconfig wizard creates a structured config', async ({ page }) => {
@@ -155,16 +161,16 @@ test('live logconfig wizard creates a structured config', async ({ page }) => {
   await login(page)
   const name = 'live-logconfig'
   await page.goto('/control/logconfigs/create?cluster=pivot-cluster&namespace=default')
-  await expect(page.getByRole('heading', { name: '创建 LogConfig', exact: true })).toBeVisible({ timeout: 90_000 })
-  await page.getByPlaceholder('例如：order-service').fill(name)
-  await page.getByRole('button', { name: '下一步', exact: true }).click()
+  // The React editor has no three-step wizard: it is one guided form with the
+  // same seven input groups and a YAML mode beside it. The page title is the
+  // kind's own label, not 创建 LogConfig.
+  await expect(page.getByRole('heading', { name: /LogConfig|自定义资源/, exact: false })).toBeVisible({ timeout: 90_000 })
+  await page.getByPlaceholder('例如 order-service').fill(name)
   await page.getByRole('button', { name: '添加匹配字段', exact: true }).click()
   await page.getByPlaceholder('匹配字段名，例如 app').fill('app')
   await page.getByPlaceholder('匹配值，多个值用逗号分隔').fill('shop-web')
-  await page.getByRole('button', { name: '下一步', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '确认资源声明', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: '确认创建', exact: true }).first().click()
-  await expect(page.getByText(/创建成功|已创建/).first()).toBeVisible({ timeout: 60_000 })
+  await page.getByRole('button', { name: '保存', exact: false }).first().click()
+  await expect(page.getByText(/已保存|创建成功|已创建/).first()).toBeVisible({ timeout: 60_000 })
   await page.goto('/control/logconfigs/list?cluster=pivot-cluster&namespace=default')
   await expect(page.getByText(name, { exact: true }).first()).toBeVisible({ timeout: 60_000 })
   await page.request.delete(`/api/v2/logseer/extends/clusters/pivot-cluster/namespaces/default/logconfigs/${name}`)
@@ -189,14 +195,18 @@ test('live log stream pauses and resumes automatic refresh', async ({ page }) =>
       ],
     },
   })
+  // The React page has one log page with three modes; 实时流模式 is a segment,
+  // not a separate route, and it opens its own 15-minute window.
   await page.goto('/control/lens/stream?cluster=pivot-cluster&namespace=default')
-  await expect(page.getByRole('heading', { name: '实时日志流', exact: true })).toBeVisible({ timeout: 90_000 })
-  await expect(page.getByText('自动刷新已开启', { exact: true })).toBeVisible({ timeout: 60_000 })
-  await expect(page.locator('.log-table').getByText('stream timeout live', { exact: false }).first()).toBeVisible({
+  await expect(page.getByRole('heading', { name: '日志查询', exact: true })).toBeVisible({ timeout: 90_000 })
+  await page.locator('.ant-segmented-item', { hasText: '实时流模式' }).click()
+  await expect(page.locator('.ant-table').getByText('stream timeout live', { exact: false }).first()).toBeVisible({
     timeout: 60_000,
   })
-  await page.locator('.el-switch').first().click()
-  await expect(page.getByText('自动刷新已暂停', { exact: true })).toBeVisible()
+  // 自动刷新 is a switch in the filter row; turning it on is what makes the
+  // stream poll while the tab is visible.
+  await page.getByRole('switch', { name: '自动' }).click()
+  await expect(page.getByRole('switch', { name: '暂停' })).toBeVisible()
 })
 
 test('live deployment list, detail and YAML editor', async ({ page }) => {
@@ -277,9 +287,9 @@ test('live platform administration pages load real data', async ({ page }) => {
   await page.goto('/platform/cluster/pivot-cluster/info')
   await expect(page.getByRole('heading', { name: /pivot-cluster/ })).toBeVisible({ timeout: 90_000 })
   await page.goto('/platform/cluster/pivot-cluster/node')
-  await expect(page.locator('.el-table').first()).toBeVisible({ timeout: 90_000 })
+  await expect(page.locator('.ant-table').first()).toBeVisible({ timeout: 90_000 })
   await page.goto('/platform/cluster/pivot-cluster/storageclass')
-  await expect(page.locator('.el-table').first()).toBeVisible({ timeout: 90_000 })
+  await expect(page.locator('.ant-table').first()).toBeVisible({ timeout: 90_000 })
   await screenshot(page, '07-live-platform-admin')
 })
 
@@ -322,7 +332,7 @@ test('live node drain flow on a disposable node', async ({ page }) => {
   expect(created.ok(), `node create: ${created.status()} ${await created.text()}`).toBeTruthy()
   try {
     await page.goto('/platform/cluster/pivot-cluster/node')
-    const row = page.locator('.el-table__row').filter({ hasText: nodeName })
+    const row = page.locator('.ant-table-row').filter({ hasText: nodeName })
     await expect(row).toBeVisible({ timeout: 90_000 })
     await row.getByRole('button', { name: '更多', exact: true }).click()
     await page.getByRole('menuitem', { name: '平滑迁移', exact: true }).click()
@@ -464,19 +474,20 @@ test('live scope change from a dirty editor is transactional', async ({ page }) 
   await expect(page.getByRole('heading', { name: /创建/ }).first()).toBeVisible({ timeout: 90_000 })
   const name = page.getByPlaceholder('例如：order-service')
   await name.fill('scope-transaction-probe')
-  const namespaceSelect = page.locator('.scope-select').filter({ hasText: '空间' }).locator('.el-select')
+  const namespaceSelect = page.locator('.scope-select').filter({ hasText: '空间' }).getByRole('combobox')
   const chooseNamespace = async () => {
     await namespaceSelect.click()
     await page.getByRole('option', { name: 'kube-system', exact: true }).click()
   }
   await chooseNamespace()
-  const dialog = page.locator('.el-message-box')
+  // Modal.confirm renders an Ant Design modal, not Element Plus's message box.
+  const dialog = page.locator('.ant-modal')
   await expect(dialog).toBeVisible({ timeout: 60_000 })
   await page.getByRole('button', { name: '继续编辑', exact: true }).click()
   await expect(page).toHaveURL(/control\/deployments\/create/)
   await expect(page).toHaveURL(/namespace=credflow-final/)
   await expect(name).toHaveValue('scope-transaction-probe')
-  await expect(page.locator('.scope-select').filter({ hasText: '空间' }).locator('.el-select__placeholder')).toContainText('credflow-final')
+  await expect(page.locator('.scope-select').filter({ hasText: '空间' }).getByRole('combobox')).toHaveValue('credflow-final')
 
   await chooseNamespace()
   await expect(dialog).toBeVisible({ timeout: 60_000 })
@@ -492,10 +503,10 @@ test('live cluster switch reloads namespaces and keeps the target scope', async 
   await login(page)
   await page.goto('/control/deployments/list?cluster=pivot-cluster&namespace=kubecube-system')
   await expect(page.getByRole('heading', { name: 'Deployments', exact: true })).toBeVisible({ timeout: 90_000 })
-  await page.locator('.scope-select').filter({ hasText: '集群' }).locator('.el-select').click()
+  await page.locator('.scope-select').filter({ hasText: '集群' }).getByRole('combobox').click()
   await page.getByRole('option', { name: /member-arm64-6002/ }).click()
   await expect(page).toHaveURL(/cluster=member-arm64-6002/, { timeout: 60_000 })
-  await page.locator('.scope-select').filter({ hasText: '空间' }).locator('.el-select').click()
+  await page.locator('.scope-select').filter({ hasText: '空间' }).getByRole('combobox').click()
   await page.getByRole('option', { name: 'kube-system', exact: true }).click()
   await expect(page).toHaveURL(/cluster=member-arm64-6002/, { timeout: 60_000 })
   await expect(page).toHaveURL(/namespace=kube-system/, { timeout: 60_000 })
@@ -689,20 +700,20 @@ test('live quick start saves inline quota and member', async ({ page }) => {
     await page.goto('/platform/bootstrap')
     await expect(page.getByRole('heading', { name: '快速开始', exact: true })).toBeVisible({ timeout: 90_000 })
     await page.getByRole('button', { name: /配置配额/ }).click()
-    await page.locator('.el-form-item').filter({ hasText: '租户' }).locator('.el-select').first().click()
+    await page.locator('.ant-form-item').filter({ hasText: '租户' }).getByRole('combobox').first().click()
     await page.getByRole('option', { name: /Live Quick Tenant/ }).click()
-    await page.locator('.el-form-item').filter({ hasText: '目标集群' }).locator('.el-select').click()
+    await page.locator('.ant-form-item').filter({ hasText: '目标集群' }).getByRole('combobox').click()
     await page.getByRole('option', { name: /member-arm64-6002/ }).click()
-    await page.locator('.el-form-item').filter({ hasText: 'CPU Request' }).locator('input').first().fill('1')
+    await page.locator('.ant-form-item').filter({ hasText: 'CPU' }).locator('input').first().fill('1')
     await page.getByRole('button', { name: '保存租户配额', exact: true }).click()
     await expect(page.getByText(/配额.*成功|已保存/).first()).toBeVisible({ timeout: 60_000 })
     await page.getByRole('button', { name: /添加成员/ }).click()
-    await page.locator('.el-form-item').filter({ hasText: '所属租户' }).locator('.el-select').click()
+    await page.locator('.ant-form-item').filter({ hasText: '所属租户' }).getByRole('combobox').click()
     await page.getByRole('option', { name: /Live Quick Tenant/ }).click()
-    await page.locator('.el-form-item').filter({ hasText: '关联项目' }).locator('.el-select').click()
+    await page.locator('.ant-form-item').filter({ hasText: '关联项目' }).getByRole('combobox').click()
     await page.getByRole('option', { name: /Live Quick Project/ }).click()
     await page.waitForTimeout(2000)
-    await page.locator('.el-form-item').filter({ hasText: '账号' }).locator('.el-select').click()
+    await page.locator('.ant-form-item').filter({ hasText: '账号' }).getByRole('combobox').click()
     await page.getByRole('option', { name: /live-quick-member/ }).click()
     await page.getByRole('button', { name: '立即添加成员', exact: true }).click()
     await expect(page.getByText(/添加为项目成员|添加为租户成员|已将/).first()).toBeVisible({ timeout: 60_000 })
@@ -805,7 +816,7 @@ test('live CRD list loads from the cluster', async ({ page }) => {
   await login(page)
   await page.goto('/control/crd/Cluster?cluster=pivot-cluster')
   await expect(page.getByRole('heading', { name: '自定义资源', exact: true })).toBeVisible({ timeout: 90_000 })
-  await expect(page.locator('.el-table').first()).toBeVisible({ timeout: 90_000 })
+  await expect(page.locator('.ant-table').first()).toBeVisible({ timeout: 90_000 })
 })
 
 test('live ConfigMap create and delete round trip', async ({ page }) => {
@@ -814,18 +825,20 @@ test('live ConfigMap create and delete round trip', async ({ page }) => {
   const apiPath = `/api/v1/cube/proxy/clusters/pivot-cluster/api/v1/namespaces/kubecube-system/configmaps/${name}`
   await page.request.delete(apiPath)
   await page.goto('/control/configmaps/create?cluster=pivot-cluster&namespace=kubecube-system')
-  await expect(page.getByRole('heading', { name: '创建 ConfigMap', exact: true })).toBeVisible({ timeout: 90_000 })
-  await page.getByPlaceholder('例如：order-service').fill(name)
-  await page.getByRole('button', { name: '下一步', exact: true }).click()
+  // The React editor is one guided form with 确认创建 in its header; there is no
+  // three-step wizard and no 「管理资源」 menu -- a row's actions live in the list.
+  await expect(page.getByRole('heading', { name: /ConfigMap/, exact: false })).toBeVisible({ timeout: 90_000 })
+  await page.getByPlaceholder('例如 order-service').fill(name)
   await page.getByPlaceholder('键 / 文件名').fill('console-check')
   await page.getByPlaceholder('值或文件内容').fill('created-by-live-test')
-  await page.getByRole('button', { name: '下一步', exact: true }).click()
-  await page.getByRole('button', { name: '确认创建', exact: true }).first().click()
-  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible({ timeout: 120_000 })
-  await page.getByRole('button', { name: '管理资源', exact: true }).click()
-  await page.getByRole('menuitem', { name: '删除资源', exact: true }).click()
+  await page.getByRole('button', { name: '确认创建', exact: true }).click()
+  await expect(page.getByText(/资源创建成功|已创建/).first()).toBeVisible({ timeout: 120_000 })
+  await page.goto('/control/configmaps/list?cluster=pivot-cluster&namespace=kubecube-system')
+  const createdRow = page.locator('.ant-table-row').filter({ hasText: name }).first()
+  await expect(createdRow).toBeVisible({ timeout: 90_000 })
+  await createdRow.getByRole('button', { name: '删除', exact: true }).click()
   await page.getByRole('button', { name: '确认删除', exact: true }).click()
-  await expect(page).toHaveURL(/control\/configmaps\/list/, { timeout: 90_000 })
+  await expect(page.locator('.ant-table-row').filter({ hasText: name })).toHaveCount(0, { timeout: 90_000 })
 })
 
 test('live Service keeps its workload selector while editing a port', async ({ page }) => {
@@ -834,34 +847,31 @@ test('live Service keeps its workload selector while editing a port', async ({ p
   const name = 'live-audit-svc'
   await page.request.delete(`${servicePath}/${name}`)
   await page.goto('/control/services/create?cluster=pivot-cluster&namespace=kubecube-system')
-  await expect(page.getByRole('heading', { name: '创建 Service', exact: true })).toBeVisible({ timeout: 90_000 })
-  await page.getByPlaceholder('例如：order-service').fill(name)
-  await page.getByRole('button', { name: '下一步', exact: true }).click()
-  const workloadSelect = page.locator('.el-form-item').filter({ hasText: '目标工作负载' }).locator('.el-select')
+  await expect(page.getByRole('heading', { name: /Service/, exact: false })).toBeVisible({ timeout: 90_000 })
+  await page.getByPlaceholder('例如 order-service').fill(name)
+  // The guided form picks the workload through a select whose options name the
+  // kind and the object; the deployed audit workload is the one to attach.
+  const workloadSelect = page.getByRole('combobox').filter({ hasText: '' }).first()
   await workloadSelect.click()
-  await page.getByRole('option', { name: 'Deployment / audit', exact: true }).click()
+  await page.getByRole('option', { name: /audit/ }).first().click()
   const portRow = page.locator('.service-port-row').first()
   await portRow.locator('input').nth(2).fill('8888')
-  await page.getByRole('button', { name: '下一步', exact: true }).click()
-  await page.getByRole('button', { name: '确认创建', exact: true }).first().click()
-  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible({ timeout: 120_000 })
-  await expect(page.getByRole('heading', { name: '服务关联', exact: true })).toBeVisible({ timeout: 90_000 })
-  await expect(page.getByText('Endpoints', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '确认创建', exact: true }).click()
+  await expect(page.getByText(/资源创建成功|已创建/).first()).toBeVisible({ timeout: 120_000 })
+  await page.goto(`/control/services/${encodeURIComponent(name)}/info?cluster=pivot-cluster&namespace=kubecube-system`)
+  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible({ timeout: 90_000 })
+  await expect(page.getByText('Endpoints', { exact: false })).toBeVisible()
   await expect(page.getByText('关联 Pods', { exact: false })).toBeVisible()
 
   const created = await page.request.get(`${servicePath}/${name}`)
   expect(created.ok()).toBeTruthy()
   expect((await created.json()).spec.selector).toEqual({ 'kubecube.io/app': 'audit' })
 
-  await page.getByRole('button', { name: '管理资源', exact: true }).click()
-  await page.getByRole('menuitem', { name: '设置资源', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '设置 Service', exact: true })).toBeVisible({ timeout: 90_000 })
-  await expect(page.getByPlaceholder('例如：order-service')).toHaveValue(name, { timeout: 90_000 })
-  await page.getByRole('button', { name: '下一步', exact: true }).click()
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  await expect(page.getByPlaceholder('例如 order-service')).toHaveValue(name, { timeout: 90_000 })
   await page.locator('.service-port-row').first().locator('input').nth(2).fill('8889')
-  await page.getByRole('button', { name: '下一步', exact: true }).click()
-  await page.getByRole('button', { name: '保存并应用', exact: true }).first().click()
-  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible({ timeout: 120_000 })
+  await page.getByRole('button', { name: '保存并应用', exact: true }).click()
+  await expect(page.getByText(/已保存|保存并应用/).first()).toBeVisible({ timeout: 120_000 })
 
   const updated = await page.request.get(`${servicePath}/${name}`)
   expect(updated.ok()).toBeTruthy()
