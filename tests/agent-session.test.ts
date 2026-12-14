@@ -1,0 +1,82 @@
+import { describe, expect, it } from 'vitest'
+import {
+  denyConfirmation,
+  parseKinds,
+  permissionProblem,
+  PERMISSION_EFFECTS,
+  SESSION_MODES,
+  sessionInput,
+  sessionProblem,
+  TTL_OPTIONS,
+  ttlProblem,
+  validTtl,
+} from '@/domain/agent-session'
+
+describe('session input', () => {
+  it('carries the owning client and the sandbox TTL the dialog now collects', () => {
+    expect(sessionInput({ name: ' shop-dev ', mode: 'sandbox', client: 'claude-code', ttl: '8h' })).toEqual({
+      name: 'shop-dev',
+      mode: 'sandbox',
+      client: 'claude-code',
+      ttl: '8h',
+    })
+  })
+
+  it('omits the optional fields when they were not filled', () => {
+    expect(sessionInput({ name: 'shop-dev', mode: 'readonly', client: '  ', ttl: '' })).toEqual({
+      name: 'shop-dev',
+      mode: 'readonly',
+    })
+  })
+
+  it('refuses a name that is not a resource name', () => {
+    expect(sessionProblem({ name: 'Shop-Dev', mode: 'readonly' })).toContain('小写字母')
+    expect(sessionProblem({ name: '', mode: 'readonly' })).toContain('请填写')
+    expect(sessionProblem({ name: 'shop-dev', mode: 'readonly', ttl: '8 hours' })).toContain('时长')
+    expect(sessionProblem({ name: 'shop-dev', mode: 'readonly', ttl: '8h' })).toBeNull()
+  })
+
+  it('accepts the two modes and the six durations the console offers', () => {
+    expect(SESSION_MODES.map((entry) => entry.value)).toEqual(['readonly', 'sandbox'])
+    expect(TTL_OPTIONS.map((entry) => entry.value)).toEqual(['', '30m', '2h', '8h', '24h', '168h'])
+    expect(SESSION_MODES.find((entry) => entry.value === 'sandbox')?.hint).toContain('变更单')
+  })
+})
+
+describe('TTL', () => {
+  it('accepts a duration and an empty field, and refuses anything else', () => {
+    expect(validTtl('')).toBe(true)
+    expect(validTtl('30m')).toBe(true)
+    expect(validTtl('24h')).toBe(true)
+    expect(validTtl('7d')).toBe(false)
+    expect(validTtl('8 hours')).toBe(false)
+    expect(ttlProblem('7d')).toContain('时长')
+    expect(ttlProblem('', '会话有效期')).toBeNull()
+  })
+})
+
+describe('authorisation', () => {
+  it('names the two effects and what a Deny means', () => {
+    expect(PERMISSION_EFFECTS.map((entry) => entry.value)).toEqual(['Allow', 'Deny'])
+    expect(PERMISSION_EFFECTS.find((entry) => entry.value === 'Deny')?.hint).toContain('不能操作')
+  })
+
+  it('refuses an authorisation with no namespace or a bad name', () => {
+    expect(permissionProblem({ name: 'read-shop', namespaces: [], effect: 'Allow' })).toContain('命名空间')
+    expect(permissionProblem({ name: 'Read-Shop', namespaces: ['shop'], effect: 'Allow' })).toContain('小写字母')
+    expect(permissionProblem({ name: 'read-shop', namespaces: ['shop'], effect: 'Allow', ttl: 'forever' })).toContain('时长')
+    expect(permissionProblem({ name: 'read-shop', namespaces: ['shop'], effect: 'Allow' })).toBeNull()
+  })
+
+  it('states what a Deny rule will block before it is created', () => {
+    expect(denyConfirmation({ namespaces: ['shop'], kinds: ['Secret'] })).toContain('Secret')
+    expect(denyConfirmation({ namespaces: ['shop'], kinds: [] })).toContain('全部类型')
+    expect(denyConfirmation({ namespaces: ['a', 'b'], kinds: [] })).toContain('a、b')
+  })
+
+  it('parses a comma or space separated kind list and omits an empty one', () => {
+    expect(parseKinds('Secret, ConfigMap')).toEqual(['Secret', 'ConfigMap'])
+    expect(parseKinds('Secret ConfigMap，Deployment')).toEqual(['Secret', 'ConfigMap', 'Deployment'])
+    expect(parseKinds('   ')).toEqual([])
+  })
+})

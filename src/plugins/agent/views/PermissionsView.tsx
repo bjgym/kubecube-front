@@ -10,6 +10,7 @@ import type { AgentPermission, AgentPermissionResolved } from '@/types/agent'
 import type { AgentScope } from '../AgentConsole'
 import { userFacingError } from '../../shared'
 import { formatDate } from '@/utils/format'
+import { denyConfirmation, parseKinds, permissionProblem, PERMISSION_EFFECTS, TTL_OPTIONS } from '@/domain/agent-session'
 
 /**
  * An authorization's phase words and the tone each one reads in. `Revoked` and
@@ -144,6 +145,10 @@ function CreatePermissionDialog({ api, scope, open, onClose }: { api: AgentApi; 
   const [kinds, setKinds] = useState('')
   const [labels, setLabels] = useState('')
   const [group, setGroup] = useState<{ name: string; uid: string; cluster: string; namespace: string } | null>(null)
+  // A Deny rule and a bounded authorisation were expressible in the API and not
+  // in the dialog, so every grant this console made was an unlimited Allow.
+  const [effect, setEffect] = useState<'Allow' | 'Deny'>('Allow')
+  const [ttl, setTtl] = useState('')
 
   const groups = useQuery({
     queryKey: ['agent', 'groups', scope.namespace, 'for-permission'],
@@ -160,6 +165,32 @@ function CreatePermissionDialog({ api, scope, open, onClose }: { api: AgentApi; 
       void message.error('授权必须绑定一个资源组：它会限定这批工具能读到哪里')
       return
     }
+    const parsedNamespaces = namespaces
+      .split(/[,，]/)
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+    const parsedKinds = parseKinds(kinds)
+    const problem = permissionProblem({ name: name.trim(), namespaces: parsedNamespaces, kinds: parsedKinds, effect, ttl })
+    if (problem) {
+      void message.error(problem)
+      return
+    }
+    if (effect === 'Deny') {
+      // A Deny rule is a deliberate, blanket-prone act; it is confirmed with
+      // the scope it will actually block spelled out.
+      const confirmed = await new Promise<boolean>((resolve) => {
+        Modal.confirm({
+          title: '创建拒绝规则',
+          content: denyConfirmation({ namespaces: parsedNamespaces, kinds: parsedKinds }),
+          okText: '确认创建',
+          okButtonProps: { danger: true },
+          cancelText: '取消',
+          onOk: () => resolve(true),
+          onCancel: () => resolve(false),
+        })
+      })
+      if (!confirmed) return
+    }
     setSubmitting(true)
     try {
       await api.createAgentPermission({
@@ -167,14 +198,10 @@ function CreatePermissionDialog({ api, scope, open, onClose }: { api: AgentApi; 
         name: name.trim(),
         cluster,
         group,
-        namespaces: namespaces
-          .split(/[,，]/)
-          .map((entry) => entry.trim())
-          .filter(Boolean),
-        kinds: kinds
-          .split(/[,，]/)
-          .map((entry) => entry.trim())
-          .filter(Boolean),
+        namespaces: parsedNamespaces,
+        // An empty kind list means "every namespaced kind", so it is omitted
+        // rather than sent as an empty string element.
+        ...(parsedKinds.length ? { kinds: parsedKinds } : {}),
         matchLabels: Object.fromEntries(
           labels
             .split(/[,，\n]/)
@@ -185,7 +212,8 @@ function CreatePermissionDialog({ api, scope, open, onClose }: { api: AgentApi; 
           .split(/[,，]/)
           .map((entry) => entry.trim())
           .filter(Boolean) as AgentPermission['spec']['tools'],
-        effect: 'Allow',
+        effect,
+        ...(ttl.trim() ? { ttl: ttl.trim() } : {}),
       })
       void message.success(`授权 ${name} 已创建，等待控制器生效`)
       void queryClient.invalidateQueries({ queryKey: ['agent', 'permissions'] })
@@ -244,6 +272,20 @@ function CreatePermissionDialog({ api, scope, open, onClose }: { api: AgentApi; 
           placeholder="对象类型，逗号分隔（留空 = 全部类型），如 apps/v1/Deployment"
           value={kinds}
           onChange={(event) => setKinds(event.target.value)}
+        />
+        <Select
+          value={effect}
+          options={PERMISSION_EFFECTS.map((entry) => ({ value: entry.value, label: `${entry.label}：${entry.hint}` }))}
+          onChange={setEffect}
+          data-test="permission-effect"
+        />
+        <Select
+          allowClear
+          placeholder="有效期（留空 = 不限制）"
+          value={ttl || undefined}
+          options={TTL_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
+          onChange={(value) => setTtl(value || '')}
+          data-test="permission-ttl"
         />
         <Input.TextArea
           rows={2}

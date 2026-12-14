@@ -7,6 +7,7 @@ import type { Tone } from '@/shell/components/feedback.tsx'
 import { StatusBadge } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import type { AgentSession, ResourceGroup } from '@/types/agent'
+import { sessionInput, sessionProblem, SESSION_MODES, TTL_OPTIONS, validTtl } from '@/domain/agent-session'
 import { userFacingError } from '../../shared'
 import { formatDate, fromNow } from '@/utils/format'
 
@@ -21,6 +22,10 @@ const modeLabel: Record<string, string> = { readonly: '只读', sandbox: '沙箱
 interface SessionForm {
   name: string
   mode: 'readonly' | 'sandbox'
+  /** The client the session is issued to; empty means the controller's default. */
+  client?: string
+  /** The sandbox lifetime; empty means unbounded. */
+  ttl?: string
 }
 
 /** 一次性令牌弹层：字符串只显示一次，之后对象上只有 jti。 */
@@ -82,7 +87,11 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
   })
 
   const create = useMutation({
-    mutationFn: (values: SessionForm) => api.createSession(namespace, name, { name: values.name.trim(), mode: values.mode }),
+    mutationFn: (values: SessionForm) => {
+      const input = sessionInput(values)
+      if (!input) throw new Error(sessionProblem(values) || '会话参数不完整')
+      return api.createSession(namespace, name, input)
+    },
     onSuccess: (session) => {
       void message.success(`会话 ${session.metadata.name} 已创建，等待控制器推进到 Ready`)
       setCreateOpen(false)
@@ -238,12 +247,23 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
             <Input placeholder="如 sess-readonly-1" data-test="session-name" />
           </Form.Item>
           <Form.Item name="mode" label="模式">
-            <Select
-              options={[
-                { value: 'readonly', label: '只读（readonly）：成员对象与日志、事件可读，无任何写路径' },
-                { value: 'sandbox', label: '沙箱（sandbox）：写入只落在会话自己的沙箱命名空间' },
-              ]}
-            />
+            <Select options={SESSION_MODES.map((entry) => ({ value: entry.value, label: `${entry.label}：${entry.hint}` }))} />
+          </Form.Item>
+          <Form.Item name="client" label="属主客户端（可选）">
+            <Input placeholder="例如 claude-code；留空由控制器写入默认值" />
+          </Form.Item>
+          <Form.Item
+            name="ttl"
+            label="沙箱有效期（可选）"
+            rules={[
+              {
+                validator: async (_rule, value) => {
+                  if (!validTtl(String(value || ''))) throw new Error('请选择或填写 30m、8h 这样的时长')
+                },
+              },
+            ]}
+          >
+            <Select allowClear placeholder="不限制" options={TTL_OPTIONS.map((option) => ({ value: option.value, label: option.label }))} />
           </Form.Item>
         </Form>
       </Modal>
