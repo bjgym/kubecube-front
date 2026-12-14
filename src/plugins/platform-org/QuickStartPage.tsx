@@ -19,6 +19,7 @@ import {
   type TenantQuotaForm,
 } from '@/domain/tenant-quota'
 import { record, userFacingError } from '../shared'
+import { QUICK_START_QUOTA_DEFAULTS, quickStartQuotaProblem, quickStartQuotaResource } from '@/domain/quick-start-quota'
 
 type StepKey = 'tenant' | 'tenantQuota' | 'project' | 'namespaceQuota' | 'member'
 
@@ -26,6 +27,8 @@ interface NamespaceQuotaForm {
   cpu: number
   memory: number
   storage: number
+  /** GPU cards; a space that asks for none is not given a GPU limit at all. */
+  gpu?: number
 }
 
 function resourceName(resource: KubeResource | undefined): string {
@@ -177,6 +180,13 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
   }
 
   const createNamespace = async (values: { cluster: string; namespace: string } & NamespaceQuotaForm) => {
+    // A space whose quota carries no CPU keys reads as "unlimited" to every
+    // reader of the quota; the wizard asks for a number instead.
+    const quotaProblem = quickStartQuotaProblem(values)
+    if (quotaProblem) {
+      void message.error(quotaProblem)
+      return
+    }
     try {
       const project = projects.find((item) => resourceName(item) === selectedProjectName)
       if (!project) throw new Error('请先选择项目')
@@ -190,31 +200,14 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
             labels: { 'kubecube.io/tenant': selectedTenantName, 'kubecube.io/project': selectedProjectName },
           },
         },
-        resourceQuota: {
-          apiVersion: 'v1',
-          kind: 'ResourceQuota',
-          metadata: {
-            name: quotaName,
-            namespace: values.namespace.trim(),
-            labels: {
-              'kubecube.io/quota': `${values.cluster}.${selectedTenantName}`,
-              'kubecube.io/cluster': values.cluster,
-              'kubecube.io/tenant': selectedTenantName,
-              'kubecube.io/project': selectedProjectName,
-            },
-          },
-          spec: {
-            // A space without a limit quota admits every Pod the node can hold;
-            // the old wizard wrote the same number as both request and limit.
-            hard: {
-              'requests.cpu': String(values.cpu),
-              'limits.cpu': String(values.cpu),
-              'requests.memory': `${values.memory}Gi`,
-              'limits.memory': `${values.memory}Gi`,
-              'requests.storage': `${values.storage}Gi`,
-            },
-          },
-        },
+        resourceQuota: quickStartQuotaResource({
+          name: quotaName,
+          namespace: values.namespace.trim(),
+          cluster: values.cluster,
+          tenant: selectedTenantName,
+          project: selectedProjectName,
+          form: { cpu: values.cpu, memory: values.memory, storage: values.storage, gpu: values.gpu },
+        }),
       })
       setSelectedCluster(values.cluster)
       complete('namespaceQuota', '空间与配额创建成功')
@@ -415,13 +408,16 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                   >
                     <Input maxLength={63} />
                   </Form.Item>
-                  <Form.Item name="cpu" label="CPU Request（Cores）" initialValue={1}>
+                  <Form.Item name="cpu" label="CPU Request（Cores）" initialValue={QUICK_START_QUOTA_DEFAULTS.cpu}>
                     <InputNumber min={0} className="w-full" />
                   </Form.Item>
-                  <Form.Item name="memory" label="内存 Request（GiB）" initialValue={2}>
+                  <Form.Item name="memory" label="内存 Request（GiB）" initialValue={QUICK_START_QUOTA_DEFAULTS.memory}>
                     <InputNumber min={0} className="w-full" />
                   </Form.Item>
-                  <Form.Item name="storage" label="存储 Request（GiB）" initialValue={10}>
+                  <Form.Item name="storage" label="存储 Request（GiB）" initialValue={QUICK_START_QUOTA_DEFAULTS.storage}>
+                    <InputNumber min={0} className="w-full" />
+                  </Form.Item>
+                  <Form.Item name="gpu" label="GPU（卡，留空表示不申请）" initialValue={0}>
                     <InputNumber min={0} className="w-full" />
                   </Form.Item>
                 </FieldGrid>
