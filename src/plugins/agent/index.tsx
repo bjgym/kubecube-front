@@ -5,6 +5,8 @@ import { AgentConsole } from './AgentConsole'
 import { agentApi } from '@/api/agent'
 import { useScopeState } from '@/shell/scope-service'
 import { NavItem } from '../shared'
+import type { PageProps } from '@/shell/ui-service'
+import { ResourceGroupDetailView } from './views/ResourceGroupDetailView'
 
 export const AGENT_PATH = '/control/agent'
 
@@ -41,6 +43,22 @@ function AgentStandalonePage() {
   )
 }
 
+/** The route wrapper: it owns the back navigation and the scope guard. */
+function ResourceGroupDetailRoute({ ctx, namespace, name }: { ctx: Context; namespace: string; name: string }) {
+  const scope = useScopeState()
+  if (!scope.cluster || !namespace || !name) {
+    return (
+      <Alert
+        type="warning"
+        showIcon
+        title="请先选择集群与命名空间"
+        description="资源组在所选工作空间内；请用页面顶部的范围选择器指定集群和命名空间，或从资源组列表进入。"
+      />
+    )
+  }
+  return <ResourceGroupDetailView api={agentApi} namespace={namespace} name={name} onBack={() => void ctx.router.navigate(AGENT_PATH)} />
+}
+
 export const agentPlugin: Plugin.Object<void> = {
   name: 'kubecube-agent',
   inject: ['ui', 'router', 'policy', 'scope'],
@@ -59,13 +77,27 @@ export const agentPlugin: Plugin.Object<void> = {
     // longer exists -- comes back to it instead of 404ing.
     for (const path of [
       '/control/agent/resource-groups',
-      '/control/agent/resource-groups/:namespace/:name',
       '/control/agent/sessions',
       '/control/agent/permissions',
       '/control/agent/change-requests',
       '/control/agent/requests',
     ])
       ctx.router.registerRedirect(path, AGENT_PATH)
+
+    // The group detail path is a page again: a group is an object with its own
+    // environment, UID, default mode and TTL, not a row that opens a tab.
+    ctx.ui.place('page', {
+      id: 'agent-group-page',
+      order: 92,
+      path: '/control/agent/resource-groups/:namespace/:name',
+      area: 'control',
+      label: '资源组详情',
+      showScope: false,
+      policy: { feature: 'mcp', roles: ['platformAdmin', 'tenantAdmin', 'projectAdmin', 'reviewer'] },
+      component: (props: PageProps) => (
+        <ResourceGroupDetailRoute ctx={ctx} namespace={props.params.namespace || ''} name={props.params.name || ''} />
+      ),
+    })
 
     ctx.ui.place('page', {
       id: 'agent-page',

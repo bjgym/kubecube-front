@@ -876,6 +876,16 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     const items = resourceGroups.filter((group) => !ns || group.metadata.namespace === ns)
     return response(config, { items: clone(items), total: items.length })
   }
+  // A group read by name: the detail page treats a group as an object with its
+  // own environment, UID, default mode and TTL, not as a list row.
+  const singleGroupMatch = path.match(/^\/api\/v1\/cube\/resourcegroups\/([^/]+)\/([^/]+)$/)
+  if (singleGroupMatch && method === 'GET') {
+    const ns = decode(singleGroupMatch[1])
+    const name = decode(singleGroupMatch[2])
+    const source = resourceGroups.find((group) => group.metadata.namespace === ns && group.metadata.name === name)
+    if (!source) fail(config, 404, `资源组 ${name} 不存在`, 'NotFound')
+    return response(config, clone(source))
+  }
   if (path === '/api/v1/cube/resourcegroups' && method === 'POST') {
     const ns = text(params.namespace)
     if (!ns) fail(config, 400, '创建资源组需要 namespace 参数')

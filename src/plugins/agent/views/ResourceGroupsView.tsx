@@ -33,7 +33,7 @@ const environmentLabel: Record<string, string> = { prod: '生产', staging: '预
  * same words the plan uses — 声明成员 and 派生成员 are the platform's own
  * vocabulary here, so the counts above and the rows below answer to each other.
  */
-function MemberList({ api, group }: { api: AgentApi; group: ResourceGroup }) {
+export function MemberList({ api, group }: { api: AgentApi; group: ResourceGroup }) {
   const namespace = group.metadata.namespace || ''
   const queryClient = useQueryClient()
   const [declareOpen, setDeclareOpen] = useState(false)

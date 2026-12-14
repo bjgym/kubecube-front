@@ -680,6 +680,25 @@ test('agent group page names the declared members and the derived ones', async (
   await screenshot(page, 'agent-members')
 })
 
+test('a resource group has a page of its own with its observed facts', async ({ page }) => {
+  await login(page, `/control/agent/resource-groups/online-shop/shop-web?${scope}`)
+  // The heading is the group's display name; the object name appears in the
+  // overview row, where it belongs.
+  await expect(page.getByRole('heading', { name: '在线商城', exact: true })).toBeVisible({ timeout: 60_000 })
+  // The overview states what the controller observed: a group without its UID
+  // cannot have members declared, and the page says so rather than offering a
+  // button that would be rejected.
+  await expect(page.getByText('组 UID', { exact: true })).toBeVisible()
+  await expect(page.getByText('默认会话模式', { exact: true })).toBeVisible()
+  // 「声明成员」is both an overview fact and the member-list button; the fact
+  // is the table's rowheader, which is the stable way to name it.
+  await expect(page.getByRole('rowheader', { name: '声明成员', exact: true })).toBeVisible()
+  // The member list is the same surface the list row expands into.
+  await expect(page.locator('[data-test="member-list"]')).toBeVisible()
+  await expect(page.locator('[data-test="member-list"] tr[data-row-key="Deployment/shop-web"]')).toContainText('由人声明')
+  await screenshot(page, 'agent-group-detail')
+})
+
 test('agent session flow creates a session and reveals its token once', async ({ page }) => {
   await login(page, `/control/agent?${scope}`)
   const tab = (name: string) => page.locator('.ant-segmented-item', { hasText: name })

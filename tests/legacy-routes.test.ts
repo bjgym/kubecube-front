@@ -67,7 +67,6 @@ describe('legacy deep links', () => {
 
     for (const path of [
       '/control/agent/resource-groups',
-      '/control/agent/resource-groups/online-shop/shop-web',
       '/control/agent/sessions',
       '/control/agent/permissions',
       '/control/agent/change-requests',
@@ -75,6 +74,13 @@ describe('legacy deep links', () => {
     ]) {
       expect(ctx.router.redirectTarget(path)).toBe('/control/agent')
     }
+    // A group is an object with its own page again, so this path is served
+    // rather than redirected: it resolves to the detail route.
+    expect(ctx.router.redirectTarget('/control/agent/resource-groups/online-shop/shop-web')).toBeNull()
+    expect(ctx.router.resolve('/control/agent/resource-groups/online-shop/shop-web')?.params).toEqual({
+      namespace: 'online-shop',
+      name: 'shop-web',
+    })
   })
 
   it('keeps the old node and component-monitor deep links reachable', async () => {
