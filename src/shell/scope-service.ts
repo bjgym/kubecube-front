@@ -3,6 +3,8 @@ import { createContext, useContext, useSyncExternalStore } from 'react'
 import { clusterApi, namespaceApi } from '@/api/cluster'
 import { userApi } from '@/api/auth'
 import { namespaceLabelSelector, workspaceNamespace } from '@/domain/tenancy'
+import { mergeScopeQuery } from '@/router/scope-query'
+import { scopeChangePath, scopeChangeQuery, type ScopeField } from '@/router/scope-transition'
 import type { ClusterInfo, KubeResource, NamespaceInfo } from '@/types/api'
 
 export interface ScopeSnapshot {
@@ -166,27 +168,49 @@ export class ScopeService extends Service {
     })
   }
 
+  /**
+   * A scope change navigates where the change leaves the operator.
+   *
+   * Tenant and project changes drop the dependent scope and return to the
+   * workspace overview; a cluster change or a change made on a resource detail
+   * or editor page returns to that resource's list, because the detail page's
+   * object belongs to the scope that was just left. `scope-transition.ts` owns
+   * that decision and the query it produces.
+   */
+  private navigateFor(field: ScopeField, value: string): void {
+    const router = this.ctx.root.router
+    if (!router) return
+    const next = scopeChangeQuery(field, value, this.state)
+    const resolved = router.resolve(router.path)
+    const path = scopeChangePath(field, { path: router.path, params: resolved?.params || {} })
+    void router.navigate(`${path}?${new URLSearchParams(next).toString()}`, { force: true })
+  }
+
   async setTenant(value: string): Promise<void> {
     this.update({ tenant: value, project: '', namespace: '', permissions: {} })
     this.commitQuery()
+    this.navigateFor('tenant', value)
     await this.loadChildren()
   }
 
   async setProject(value: string): Promise<void> {
     this.update({ project: value, namespace: '', permissions: {} })
     this.commitQuery()
+    this.navigateFor('project', value)
     await this.loadChildren()
   }
 
   async setCluster(value: string): Promise<void> {
     this.update({ cluster: value, namespace: '', permissions: {} })
     this.commitQuery()
+    this.navigateFor('cluster', value)
     await this.loadChildren()
   }
 
   async setNamespace(value: string): Promise<void> {
     this.update({ namespace: value })
     this.commitQuery()
+    this.navigateFor('namespace', value)
     await this.loadPermissions()
   }
 
@@ -320,15 +344,23 @@ export class ScopeService extends Service {
     }
   }
 
+  /**
+   * Rewrites the scope keys and keeps everything else the URL carries.
+   *
+   * A list page's `keyword`, a detail page's selected container and any other
+   * route-specific query used to be dropped the moment the scope changed: the
+   * whole query string was rebuilt from the four scope keys. Only the keys this
+   * service owns are replaced now.
+   */
   private commitQuery(): void {
     const router = this.ctx.root.router
-    const params = new URLSearchParams()
-    for (const key of scopeKeys) {
-      const value = this.state[key]
-      if (value) params.set(key, value)
-    }
-    const search = params.toString()
-    const nextSearch = search ? `?${search}` : ''
+    if (!router) return
+    const nextSearch = mergeScopeQuery(router.search, {
+      tenant: this.state.tenant,
+      project: this.state.project,
+      cluster: this.state.cluster,
+      namespace: this.state.namespace,
+    })
     if (nextSearch === router.search) return
     this.lastSearch = nextSearch
     void router.replace(`${router.path}${nextSearch}`, { preserveQuery: false })

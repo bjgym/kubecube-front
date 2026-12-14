@@ -20,6 +20,24 @@ export function pickScopeQuery(query: QueryRecord): LocationQueryRaw {
   )
 }
 
+/**
+ * Rewrites the four context keys inside an existing query string.
+ *
+ * A scope change must not clear a page's own query -- a list's keyword, a
+ * detail page's selected container, a link's `?group=`. Only the keys the scope
+ * owns are replaced, and one the new scope leaves empty is removed.
+ */
+export function mergeScopeQuery(search: string, scope: Record<string, string | undefined>): string {
+  const params = new URLSearchParams(search.replace(/^\?/, ''))
+  for (const key of scopeQueryKeys) {
+    const value = scope[key]
+    if (value) params.set(key, value)
+    else params.delete(key)
+  }
+  const next = params.toString()
+  return next ? `?${next}` : ''
+}
+
 export function withScopeQuery(to: string | RouteLocationLike, current: QueryRecord): string | RouteLocationLike {
   const scope = pickScopeQuery(current)
   if (typeof to === 'string') return { path: to, query: scope }

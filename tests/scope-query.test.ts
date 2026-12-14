@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { navigateToScope, pickScopeQuery, withScopeQuery } from '@/router/scope-query'
+import { mergeScopeQuery, navigateToScope, pickScopeQuery, withScopeQuery } from '@/router/scope-query'
 import type { QueryRecord } from '@/router/scope-query'
 
 const query = { tenant: 'retail', project: 'shop', cluster: 'prod', namespace: 'online', podName: 'web-1' } satisfies QueryRecord
@@ -27,5 +27,24 @@ describe('scope query compatibility', () => {
         query: { tenant: 'retail', project: 'shop', cluster: 'staging', namespace: 'shop-staging' },
       },
     ])
+  })
+  it('replaces the four context keys and keeps the rest of the URL', () => {
+    const merged = mergeScopeQuery('tenant=retail&cluster=prod&keyword=shop&container=app', {
+      tenant: 'data-ai',
+      cluster: 'staging',
+      project: '',
+      namespace: '',
+    })
+    expect(merged).toBe('?tenant=data-ai&cluster=staging&keyword=shop&container=app')
+  })
+
+  it('drops a context key the new scope leaves empty', () => {
+    expect(mergeScopeQuery('tenant=retail&project=shop&namespace=online', { tenant: 'retail', project: '', namespace: '' })).toBe(
+      '?tenant=retail',
+    )
+  })
+
+  it('returns an empty search when nothing is left', () => {
+    expect(mergeScopeQuery('tenant=retail', { tenant: '', project: '', cluster: '', namespace: '' })).toBe('')
   })
 })
