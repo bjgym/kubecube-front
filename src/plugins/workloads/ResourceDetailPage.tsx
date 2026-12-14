@@ -9,7 +9,8 @@ import { useResourceDefinition } from '@/api/resource-catalog'
 import { getResourceConfig, type ResourceConfig } from '@/config/resources'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
-import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
+import { CodeBlock, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
+import { containerDetailPath } from '@/domain/container-route'
 import {
   configFacts,
   ingressFacts,
@@ -153,14 +154,7 @@ function ContainerLinks({
                 <Button
                   type="link"
                   styles={{ root: { paddingInline: 0 } }}
-                  onClick={() =>
-                    void ctx.router.navigate(
-                      scopedPath(
-                        ctx,
-                        `/control/pods/${encodeURIComponent(resource.metadata.name)}/${encodeURIComponent(String(name))}/${encodeURIComponent(String(row.name))}`,
-                      ),
-                    )
-                  }
+                  onClick={() => void ctx.router.navigate(scopedPath(ctx, containerDetailPath(resource.metadata.name, String(row.name))))}
                 >
                   {String(name)}
                 </Button>
@@ -579,9 +573,7 @@ export function ResourceDetailPage({
                       </Section>
                     ) : null}
                     <Section title="Spec 与 Status" className="mt-4">
-                      <pre className="m-0 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line-soft bg-lane p-3 font-mono text-xs text-ink">
-                        {toYAML({ spec: resource?.spec, status: resource?.status })}
-                      </pre>
+                      <CodeBlock>{toYAML({ spec: resource?.spec, status: resource?.status })}</CodeBlock>
                     </Section>
                     <ContainerLinks ctx={ctx} config={config} resource={resource!} containers={containerRows(resource)} />
                     {config.key === 'services' ? (
@@ -732,9 +724,7 @@ export function ResourceDetailPage({
                         <ErrorState title="日志加载失败" description={userFacingError(logsQuery.error)} />
                       </div>
                     ) : null}
-                    <pre className="m-0 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line-soft bg-lane p-3 font-mono text-xs text-ink">
-                      {logsQuery.data ? formatPodLogs(logsQuery.data, true) : '暂无日志'}
-                    </pre>
+                    <CodeBlock>{logsQuery.data ? formatPodLogs(logsQuery.data, true) : '暂无日志'}</CodeBlock>
                   </>
                 ) : null}
                 {tab === 'extrnal' ? (
