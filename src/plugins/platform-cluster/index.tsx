@@ -36,6 +36,9 @@ export const platformClusterPlugin: Plugin.Object<void> = {
 
     ctx.router.registerRedirect('/platform/cluster', '/platform/cluster/list')
     ctx.router.registerRedirect('/platform/cluster/:name', '/platform/cluster/:name/info')
+    // Node detail moved under a `node` segment; the old four-segment shape
+    // carried the tab with it, so the old path lands on the new page.
+    ctx.router.registerRedirect('/platform/cluster/:name/:nodename/:tab', '/platform/cluster/:name/node/:nodename')
 
     ctx.ui.place('page', {
       id: 'platform-cluster-list',

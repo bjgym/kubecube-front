@@ -102,6 +102,8 @@ export const workloadsPlugin: Plugin.Object<void> = {
     }
 
     ctx.router.registerRedirect('/control/:workload', '/control/:workload/list')
+    // The old console linked a resource without a tab straight to its info tab.
+    ctx.router.registerRedirect('/control/:workload/:instance', '/control/:workload/:instance/info')
     ctx.ui.place('page', {
       id: 'workload-list',
       order: 200,

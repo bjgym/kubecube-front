@@ -75,6 +75,11 @@ export const monitoringPlugin: Plugin.Object<void> = {
       component: (navProps) => <NavItem navProps={navProps} path="/platform/AlertmanagerConfig" label="全局告警配置" icon={Bell} />,
     })
 
+    // The old console's landing page for the resource area, and the old
+    // per-dashboard component view that the console has not grown yet. Bookmark
+    // and doc links point at both.
+    ctx.router.registerRedirect('/control', '/control/dashboard')
+    ctx.router.registerRedirect('/platform/monitor/:dashboard', '/platform/monitor/list')
     ctx.router.registerRedirect('/platform/monitor', '/platform/monitor/list')
     ctx.router.registerRedirect('/control/PrometheusRule', '/control/PrometheusRule/list')
     ctx.router.registerRedirect('/control/AlertmanagerConfig', '/control/AlertmanagerConfig/list')

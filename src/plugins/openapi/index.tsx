@@ -231,5 +231,6 @@ export const openapiPlugin: Plugin.Object<void> = {
       component: () => <OpenApiPage />,
     })
     ctx.router.registerRedirect('/metauser/openapi', '/settings/openapi')
+    ctx.router.registerRedirect('/metauser', '/settings/openapi')
   },
 }

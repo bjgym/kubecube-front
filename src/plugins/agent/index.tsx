@@ -54,6 +54,19 @@ export const agentPlugin: Plugin.Object<void> = {
       component: (navProps) => <NavItem navProps={navProps} path={AGENT_PATH} label="智能体申请中心" icon={ShieldCheck} />,
     })
 
+    // The five surfaces used to be five routes. They are one page with tabs now,
+    // and every old bookmark -- including a resource-group detail path that no
+    // longer exists -- comes back to it instead of 404ing.
+    for (const path of [
+      '/control/agent/resource-groups',
+      '/control/agent/resource-groups/:namespace/:name',
+      '/control/agent/sessions',
+      '/control/agent/permissions',
+      '/control/agent/change-requests',
+      '/control/agent/requests',
+    ])
+      ctx.router.registerRedirect(path, AGENT_PATH)
+
     ctx.ui.place('page', {
       id: 'agent-page',
       order: 91,
