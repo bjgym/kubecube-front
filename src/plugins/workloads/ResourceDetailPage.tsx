@@ -17,7 +17,7 @@ import {
   message,
 } from 'antd'
 import type { TableColumnsType } from 'antd'
-import { ExternalLink, FileCode2, Pencil, RefreshCw, ScrollText, TerminalSquare } from 'lucide-react'
+import { ExternalLink, FileCode2, Pencil, RefreshCw, RotateCcw, ScrollText, TerminalSquare } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { resourceApi, type ExternalAccessPort } from '@/api/resource'
 import { useResourceDefinition } from '@/api/resource-catalog'
@@ -26,6 +26,7 @@ import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { CodeBlock, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { containerDetailPath } from '@/domain/container-route'
+import { podContainerRows, podHasRestartLoop } from '@/domain/pod-containers'
 import {
   EVENT_REFRESH_INTERVALS,
   EVENT_TYPES,
@@ -250,6 +251,8 @@ export function ResourceDetailPage({
   // failures are the ones an operator is looking for.
   const [jobStateFilter, setJobStateFilter] = useState<JobState>('all')
   const [jobPods, setJobPods] = useState<KubeResource | null>(null)
+  const [scaleOpen, setScaleOpen] = useState(false)
+  const [replicas, setReplicas] = useState(0)
 
   const context = resourceContext(scope, name)
   const ready = scopeReady(scope, config)
@@ -462,6 +465,31 @@ export function ResourceDetailPage({
     },
   })
 
+  // Scaling and rolling a workload are the two actions the Vue header carried;
+  // the rewrite moved them to the list page only, so a detail page could not do
+  // either for the object it was showing.
+  const scaleMutation = useMutation({
+    mutationFn: (next: number) => resourceApi.patch(effectiveConfig, resourceContext(scope, name), { spec: { replicas: next } }, 'merge'),
+    onSuccess: async () => {
+      void message.success('副本数已调整')
+      setScaleOpen(false)
+      await queryClient.invalidateQueries({ queryKey: ['resource-detail', config.key] })
+    },
+  })
+  const restartMutation = useMutation({
+    mutationFn: () =>
+      resourceApi.patch(
+        effectiveConfig,
+        resourceContext(scope, name),
+        { spec: { template: { metadata: { annotations: { 'kubectl.kubernetes.io/restartedAt': new Date().toISOString() } } } } },
+        'merge',
+      ),
+    onSuccess: async () => {
+      void message.success('已触发重建')
+      await queryClient.invalidateQueries({ queryKey: ['resource-detail', config.key] })
+    },
+  })
+
   const deleteMutation = useMutation({
     mutationFn: () => resourceApi.delete(effectiveConfig, context),
     onSuccess: async () => {
@@ -617,6 +645,33 @@ export function ResourceDetailPage({
                 设置
               </Button>
             ) : null}
+            {['deployments', 'statefulsets', 'replicasets'].includes(config.key) && writeAllowed && resource ? (
+              <Button
+                icon={<RefreshCw size={14} />}
+                onClick={() => {
+                  setReplicas(Number(record(record(resource).spec).replicas ?? 0))
+                  setScaleOpen(true)
+                }}
+              >
+                调整副本数
+              </Button>
+            ) : null}
+            {['deployments', 'statefulsets', 'daemonsets'].includes(config.key) && writeAllowed ? (
+              <Button
+                icon={<RotateCcw size={14} />}
+                loading={restartMutation.isPending}
+                onClick={() =>
+                  Modal.confirm({
+                    title: '重建副本',
+                    content: '将为 Pod 模板写入新的重启注解，控制器随后滚动重建全部副本；运行中的请求会短暂中断。确定继续吗？',
+                    okText: '确认重建',
+                    onOk: () => restartMutation.mutateAsync(),
+                  })
+                }
+              >
+                重建副本
+              </Button>
+            ) : null}
             {config.key === 'pods' && ctx.actions.has('shell') && resource ? (
               <Button type="primary" icon={<TerminalSquare size={14} />} onClick={() => openTerminal(resource)}>
                 打开终端
@@ -707,7 +762,59 @@ export function ResourceDetailPage({
                     <Section title="Spec 与 Status" className="mt-4">
                       <CodeBlock>{toYAML({ spec: resource?.spec, status: resource?.status })}</CodeBlock>
                     </Section>
-                    <ContainerLinks ctx={ctx} config={config} resource={resource!} containers={containerRows(resource)} />
+                    {config.key === 'pods' && resource ? (
+                      <Section
+                        title="容器"
+                        // A container that is restarting without becoming ready is
+                        // the first thing to read, so the section says so.
+                        description={podHasRestartLoop(resource) ? '有容器在重启且未就绪，先看它的状态与重启次数。' : undefined}
+                      >
+                        <Table
+                          size="small"
+                          pagination={false}
+                          rowKey={(row) => `${row.kind}-${row.name}`}
+                          dataSource={podContainerRows(resource)}
+                          columns={[
+                            {
+                              title: '名称',
+                              render: (_value, row) => (
+                                <Button
+                                  type="link"
+                                  styles={{ root: { paddingInline: 0 } }}
+                                  onClick={() =>
+                                    void ctx.router.navigate(scopedPath(ctx, containerDetailPath(resource.metadata.name, row.name)))
+                                  }
+                                >
+                                  {row.name}
+                                </Button>
+                              ),
+                            },
+                            {
+                              title: '类型',
+                              width: 80,
+                              render: (_value, row) => <Tag color={row.kind === 'Init' ? 'gold' : 'blue'}>{row.kind}</Tag>,
+                            },
+                            { title: '状态', render: (_value, row) => <StatusBadge status={row.state} /> },
+                            { title: '就绪', width: 70, render: (_value, row) => (row.ready ? '是' : '否') },
+                            {
+                              title: '重启次数',
+                              width: 96,
+                              // A restart count is the first thing to read in a
+                              // CrashLoopBackOff; zero restarts means it has not
+                              // been restarting, which is worth showing as such.
+                              render: (_value, row) => (
+                                <Typography.Text type={row.restarts > 0 ? 'danger' : undefined}>{row.restarts}</Typography.Text>
+                              ),
+                            },
+                            { title: 'CPU 请求 / 限制', render: (_value, row) => `${row.cpuRequest} / ${row.cpuLimit}` },
+                            { title: '内存请求 / 限制', render: (_value, row) => `${row.memoryRequest} / ${row.memoryLimit}` },
+                            { title: '镜像', render: (_value, row) => row.image, ellipsis: true },
+                          ]}
+                        />
+                      </Section>
+                    ) : resource ? (
+                      <ContainerLinks ctx={ctx} config={config} resource={resource} containers={containerRows(resource)} />
+                    ) : null}
                     {config.key === 'services' ? (
                       <Section title="Endpoints 与关联 Pods" className="mt-4">
                         <Table
@@ -1082,6 +1189,21 @@ export function ResourceDetailPage({
           }}
         />
       </Panel>
+      <Modal
+        open={scaleOpen}
+        title="调整副本数"
+        okText="确认调整"
+        cancelText="取消"
+        confirmLoading={scaleMutation.isPending}
+        onCancel={() => setScaleOpen(false)}
+        onOk={() => scaleMutation.mutateAsync(replicas)}
+      >
+        <Typography.Paragraph type="secondary">
+          为 <strong>{name}</strong> 设置期望副本数。
+        </Typography.Paragraph>
+        <InputNumber min={0} max={1000} value={replicas} onChange={(value) => setReplicas(Number(value ?? 0))} />
+      </Modal>
+
       <Modal
         open={Boolean(jobPods)}
         title={`任务 ${jobPods?.metadata.name || ''} 的 Pods`}

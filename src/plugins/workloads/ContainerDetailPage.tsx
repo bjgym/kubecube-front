@@ -3,9 +3,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Descriptions, Space, Table, Tag, Typography, message } from 'antd'
 import { RefreshCw, ScrollText, TerminalSquare } from 'lucide-react'
 import { resourceApi } from '@/api/resource'
+import { containerPorts } from '@/domain/pod-containers'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
-import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
+import { CodeBlock, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import type { KubeResource } from '@/types/api'
 import { asText, formatDate } from '@/utils/format'
@@ -149,9 +150,7 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
           </>
         }
       />
-      {podQuery.isError ? (
-        <ErrorState title="容器配置加载失败" description={userFacingError(podQuery.error)} className="mb-4" />
-      ) : null}
+      {podQuery.isError ? <ErrorState title="容器配置加载失败" description={userFacingError(podQuery.error)} className="mb-4" /> : null}
       <Panel>
         <PanelBody>
           <Space className="mb-3" wrap>
@@ -184,12 +183,38 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
               },
             ]}
           />
+          {(() => {
+            const ports = containerPorts(container)
+            // The ports are what an operator checks before wiring a Service; an
+            // empty table says the container declares none, which is itself an
+            // answer and not a reason to hide the section.
+            return (
+              <Section title="端口" className="mt-4">
+                {ports.length ? (
+                  <Table<Record<string, any>>
+                    size="small"
+                    pagination={false}
+                    rowKey={(row) => `${row.name}-${row.port}-${row.protocol}`}
+                    dataSource={ports}
+                    columns={[
+                      { title: '名称', render: (_value, row) => row.name || '—' },
+                      { title: '容器端口', render: (_value, row) => row.port },
+                      { title: '协议', render: (_value, row) => row.protocol },
+                      { title: '宿主端口', render: (_value, row) => row.hostPort ?? '—' },
+                    ]}
+                  />
+                ) : (
+                  <Typography.Text type="secondary">该容器没有声明端口。</Typography.Text>
+                )}
+              </Section>
+            )
+          })()}
           <Section title="启动命令" className="mt-4">
-            <pre className="m-0 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line-soft bg-lane p-3 font-mono text-xs text-ink">
+            <CodeBlock>
               {Array.isArray(container?.command) && container.command.length
                 ? `command: ${container.command.join(' ')}${Array.isArray(container?.args) && container.args.length ? `\nargs: ${container.args.join(' ')}` : ''}`
                 : '使用镜像默认 Entrypoint / Cmd'}
-            </pre>
+            </CodeBlock>
           </Section>
           <Section title="环境变量" className="mt-4">
             <Table<Record<string, any>>
@@ -258,9 +283,7 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
                 <ErrorState title="日志加载失败" description={userFacingError(logsQuery.error)} />
               </div>
             ) : null}
-            <pre className="m-0 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line-soft bg-lane p-3 font-mono text-xs text-ink">
-              {logsQuery.data ? formatPodLogs(logsQuery.data, true) : '暂无日志'}
-            </pre>
+            <CodeBlock>{logsQuery.data ? formatPodLogs(logsQuery.data, true) : '暂无日志'}</CodeBlock>
           </Section>
         </PanelBody>
       </Panel>
