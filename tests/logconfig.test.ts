@@ -74,6 +74,27 @@ describe('logconfig adapter', () => {
     expect(dto).not.toHaveProperty('path')
   })
 
+  it('prefers the spec label selector over the metadata labels on save', () => {
+    const configured: LogConfigDto = {
+      name: 'shop-file',
+      labelSelector: { app: ['shop-web'], tier: ['web'] },
+      inputs: [{ name: 'file', paths: ['/var/log/app/*.log'] }],
+    }
+    const resource = normalizeLogConfig(configured, context)
+    resource.metadata.labels = { app: 'editor-label' }
+    const dto = serializeLogConfig(resource, context)
+    expect(dto.labelSelector).toEqual({ app: ['shop-web'], tier: ['web'] })
+  })
+
+  it('falls back to the metadata labels only when the spec has no selector', () => {
+    const resource: KubeResource = {
+      kind: 'LogConfig',
+      metadata: { name: 'shop-file', labels: { app: 'shop-web' } },
+      spec: { inputs: [{ name: 'stdout', paths: ['stdout'] }] },
+    }
+    expect(serializeLogConfig(resource, context).labelSelector).toEqual({ app: 'shop-web' })
+  })
+
   it('does not double-wrap an already normalized resource', () => {
     const resource: KubeResource = { kind: 'LogConfig', metadata: { name: 'existing' }, spec: { inputs: [] } }
     expect(normalizeLogConfig(resource, context)).toBe(resource)

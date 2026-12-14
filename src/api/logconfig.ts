@@ -88,7 +88,10 @@ export function serializeLogConfig(resource: KubeResource, context: ResourceCont
     name: resource.metadata.name,
     cluster: context.cluster,
     namespace: context.namespace || resource.metadata.namespace,
-    labelSelector: resource.metadata.labels || (spec.labelSelector as Record<string, string | string[]> | undefined) || {},
+    // The spec's selector is the one the collection is configured with. Falling
+    // back to metadata.labels only when the spec has none keeps a hand-written
+    // selector from being replaced by the editor's own labels on save.
+    labelSelector: (spec.labelSelector as Record<string, string | string[]> | undefined) || resource.metadata.labels || {},
     inputs: Array.isArray(spec.inputs) ? (spec.inputs as LogConfigInput[]) : inputsFromSummary(spec),
   }
 }
