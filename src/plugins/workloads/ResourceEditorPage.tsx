@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Divider, Input, InputNumber, Segmented, Select, Space, Tag, Typography, message } from 'antd'
+import { Alert, Button, Collapse, Divider, Input, InputNumber, Segmented, Select, Space, Tag, Typography, message } from 'antd'
 import { FileCode2, Minus, Plus, Save } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { resourceApi } from '@/api/resource'
@@ -18,6 +18,8 @@ import { PageHeader } from '@/shell/components/PageHeader'
 import { MonacoYamlEditor } from '@/shell/components/MonacoYamlEditor'
 import { ErrorState, LoadingState } from '@/shell/components/feedback.tsx'
 import { Field, FieldGrid, Panel, PanelBody, PanelToolbar, RowGrid, Section } from '@/shell/components/primitives.tsx'
+import { AdvancedContainerPanel } from './AdvancedContainerPanel'
+import { PodSettingsPanel } from './PodSettingsPanel'
 import { useScopeState } from '@/shell/scope-service'
 import type { PageProps } from '@/shell/ui-service'
 import type { KubeResource } from '@/types/api'
@@ -382,7 +384,32 @@ function GuidedResourceEditor({
                 />
               </RowGrid>
             ))}
-            <Typography.Text type="secondary">高级探针、环境变量、存储与调度配置请切换 YAML 编辑。</Typography.Text>
+            <Collapse
+              className="w-full"
+              items={state.containers.map((container, index) => ({
+                key: String(index),
+                label: `容器高级设置：端口、环境变量、挂载、启动命令与探针（${container.name || `第 ${index + 1} 个`}）`,
+                children: (
+                  <AdvancedContainerPanel
+                    container={container}
+                    onChange={(next) =>
+                      patch({ containers: state.containers.map((item, itemIndex) => (itemIndex === index ? next : item)) })
+                    }
+                  />
+                ),
+              }))}
+            />
+
+            <Collapse
+              className="w-full"
+              items={[
+                {
+                  key: 'pod',
+                  label: 'Pod 设置：存储卷、拉取凭据、调度、亲和性与更新策略',
+                  children: <PodSettingsPanel pod={state.pod} configKey={config.key} onChange={(pod) => patch({ pod })} />,
+                },
+              ]}
+            />
           </div>
         </>
       ) : null}

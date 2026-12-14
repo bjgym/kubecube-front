@@ -14,6 +14,9 @@ import {
   type EnvVarForm,
   type PodVolumeForm,
 } from '@/domain/workload'
+import { buildWorkloadSpec } from '@/domain/workload-spec'
+
+const record = (value: unknown) => (value && typeof value === 'object' ? (value as Record<string, any>) : {})
 
 describe('workload serialization', () => {
   it('serializes every supported environment-variable source', () => {
@@ -250,5 +253,65 @@ describe('workload serialization', () => {
         ],
       },
     })
+  })
+})
+
+describe('guided wizard coverage', () => {
+  // The wizard renders five container fields and used to tell the operator to
+  // switch to YAML for everything else. These assertions pin the model that the
+  // advanced panels edit, so a builder change cannot silently drop a field the
+  // panel writes.
+  it('round-trips the advanced container fields the panel edits', () => {
+    const container = newContainer(1)
+    container.ports = [{ name: 'http', port: 8080, protocol: 'TCP' }]
+    container.env = [{ name: 'LOG_LEVEL', source: 'value', value: 'debug', refName: '', refKey: '', optional: false }]
+    container.mounts = [{ volumeName: 'config', mountPath: '/etc/app', subPath: '', readOnly: true }]
+    container.command = '/app/server\n--verbose'
+    container.args = '--port=8080'
+    container.liveness = { ...newProbe(), enabled: true, method: 'httpGet', path: '/healthz', port: 8080 }
+    const built = buildContainer(container)
+    expect(record(built).ports).toEqual([{ name: 'http', containerPort: 8080, protocol: 'TCP' }])
+    expect(record(record(built).env)).toEqual([{ name: 'LOG_LEVEL', value: 'debug' }])
+    expect(record(record(built).volumeMounts)).toEqual([{ name: 'config', mountPath: '/etc/app', readOnly: true }])
+    expect(record(built).command).toEqual(['/app/server', '--verbose'])
+    expect(record(built).args).toEqual(['--port=8080'])
+    expect(record(record(built).livenessProbe).httpGet).toMatchObject({ path: '/healthz', port: 8080 })
+  })
+
+  it('keeps every Pod-level field the panel writes', () => {
+    const pod = newWorkloadPodForm()
+    pod.volumes = [
+      {
+        name: 'logs',
+        type: 'hostPath',
+        source: '/var/log',
+        medium: '',
+        sizeLimit: '',
+        hostPathType: 'Directory',
+        readOnly: false,
+        optional: false,
+        raw: {},
+      },
+    ]
+    pod.imagePullSecrets = ['registry-credential']
+    pod.nodeSelector = [{ key: 'kubernetes.io/os', value: 'linux' }]
+    pod.tolerations = [{ key: 'dedicated', operator: 'Equal', value: 'shop', effect: 'NoSchedule' }]
+    pod.hostNetwork = true
+    pod.maxUnavailable = '10%'
+    const spec = buildWorkloadSpec({
+      key: 'deployments',
+      name: 'shop-web',
+      replicas: 2,
+      schedule: '* * * * *',
+      containers: [newContainer(1)],
+      pod,
+    })
+    const podSpec = record(record(record(spec.template).spec))
+    expect(record(podSpec).hostNetwork).toBe(true)
+    expect(record(podSpec).imagePullSecrets).toEqual([{ name: 'registry-credential' }])
+    expect(record(podSpec).nodeSelector).toEqual({ 'kubernetes.io/os': 'linux' })
+    expect(record(podSpec).tolerations).toEqual([{ key: 'dedicated', operator: 'Equal', value: 'shop', effect: 'NoSchedule' }])
+    expect(record(record(podSpec).volumes)).toEqual([{ name: 'logs', hostPath: { path: '/var/log', type: 'Directory' } }])
+    expect(record(record(spec.strategy).rollingUpdate)).toEqual({ maxUnavailable: '10%', maxSurge: '25%' })
   })
 })
