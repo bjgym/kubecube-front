@@ -20,6 +20,7 @@ import { chartOption, formatMetric } from '@/domain/dashboard/charts'
 import type { ChartDefinition, ChartState, MetricDefinition } from '@/domain/dashboard/parser'
 import { userFacingError } from '../shared'
 import { EChart } from './EChart'
+import { DashboardPanels } from './DashboardPanels'
 
 const RANGES = [
   { label: '15 分钟', value: 15 },
@@ -79,6 +80,18 @@ export function DashboardPage({ ctx }: { ctx: Context }) {
     instance: '',
     node: '',
   }
+  // The platform's own Dashboard CR is the first source: its rows and panels
+  // are what the console shipped, and the built-in metric view is the fallback
+  // when a context has no definition.
+  const dashboardValues = {
+    tenant: scope.tenant,
+    project: scope.project,
+    cluster: scope.cluster,
+    namespace: scope.namespace,
+    instance: '',
+    workload: '',
+    node: '',
+  }
   const query = useQuery({
     queryKey: ['monitoring-dashboard', scope.cluster, scope.namespace, rangeMinutes],
     queryFn: () => queryDashboard(context, rangeMinutes),
@@ -118,6 +131,20 @@ export function DashboardPage({ ctx }: { ctx: Context }) {
           />
         </div>
       ) : null}
+      {scope.cluster ? (
+        <DashboardPanels
+          ctx={ctx}
+          contextKind="namespace"
+          cluster={scope.cluster}
+          namespace={scope.namespace}
+          rangeMinutes={rangeMinutes}
+          refreshMs={refreshMs}
+          contextValues={dashboardValues}
+        />
+      ) : null}
+      <Typography.Text type="secondary" className="mt-2 mb-2 block">
+        以下为内置指标视图，作为 Dashboard 定义缺失或不可用时的兜底。
+      </Typography.Text>
       <Row gutter={[12, 12]}>
         {(query.data?.metrics || []).map((metric) => {
           const formatted = formatMetric(metric.value, metric.unit)
