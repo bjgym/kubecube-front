@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatPodLogs, mergeOlderLogs, olderPodLogQuery, podLogQuery } from '@/utils/pod-log'
+import { formatPodLogs, mergeNewerLogs, mergeOlderLogs, newerPodLogQuery, olderPodLogQuery, podLogQuery } from '@/utils/pod-log'
 import type { PodLogDetails } from '@/api/resource'
 
 const details: PodLogDetails = {
@@ -60,5 +60,40 @@ describe('pod log contract', () => {
     ]
     const current = [older[1]!, older[2]!, { timestamp: '2026-01-01T00:00:03Z', content: 'fourth line' }]
     expect(mergeOlderLogs(current, older).map((line) => line.content)).toEqual(['first line', 'second line', 'third line', 'fourth line'])
+  })
+
+  it('asks for the window that follows the loaded one', () => {
+    const selection = {
+      offsetFrom: -500,
+      offsetTo: 0,
+      referencePoint: { timestamp: '2026-12-14T00:00:00Z', lineNum: 10 },
+      logFilePosition: 'end' as const,
+    }
+    expect(newerPodLogQuery('app', selection, 100)).toEqual({
+      containerName: 'app',
+      offsetFrom: 0,
+      offsetTo: 100,
+      referenceTimestamp: '2026-12-14T00:00:00Z',
+      referenceLineNum: 10,
+      logFilePosition: 'end',
+      previous: false,
+    })
+  })
+
+  it('appends newer lines without duplicating the ones already shown', () => {
+    const first = [
+      { timestamp: 't1', content: 'one' },
+      { timestamp: 't2', content: 'two' },
+    ]
+    expect(
+      mergeNewerLogs(first, [
+        { timestamp: 't2', content: 'two' },
+        { timestamp: 't3', content: 'three' },
+      ]),
+    ).toEqual([
+      { timestamp: 't1', content: 'one' },
+      { timestamp: 't2', content: 'two' },
+      { timestamp: 't3', content: 'three' },
+    ])
   })
 })
