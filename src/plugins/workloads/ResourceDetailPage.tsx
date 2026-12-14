@@ -358,7 +358,14 @@ export function ResourceDetailPage({
   })
 
   const saveExternalPorts = async () => {
-    if (externalPorts.some((port) => port.enabled && (!Number.isInteger(port.externalPort) || Number(port.externalPort) < 1))) {
+    // The input caps at 65535, but a value typed into the field and never
+    // blurred still reaches this path; the bound has to be checked here too.
+    if (
+      externalPorts.some(
+        (port) =>
+          port.enabled && (!Number.isInteger(port.externalPort) || Number(port.externalPort) < 1 || Number(port.externalPort) > 65535),
+      )
+    ) {
       void message.warning('已启用外部访问的端口必须填写 1-65535 的整数')
       return
     }
