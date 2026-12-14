@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Alert, Button, DatePicker, Descriptions, Input, Space, Table, Tag, Typography } from 'antd'
 import type { TableColumnsType } from 'antd'
 import type { Dayjs } from 'dayjs'
@@ -67,6 +67,10 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
       return normalizeHits(response)
     },
     enabled: Boolean(scope.cluster && scope.namespace && submitted),
+    // A failed re-query used to blank the table: the operator lost the logs
+    // they were reading to a transient error. Keeping the previous result
+    // means the failure is reported beside the data, not instead of it.
+    placeholderData: keepPreviousData,
   })
 
   const handleSearch = () => {
@@ -130,7 +134,15 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
         }
       />
       {fieldsQuery.isError || searchQuery.isError ? (
-        <Alert className="mb-3" type="error" showIcon message={userFacingError(fieldsQuery.error || searchQuery.error)} />
+        <Alert
+          className="mb-3"
+          type="error"
+          showIcon
+          message={userFacingError(fieldsQuery.error || searchQuery.error)}
+          // The table still shows the previous result, so say that explicitly
+          // instead of leaving the operator to wonder whether it is current.
+          description="下方仍是上一次成功检索的结果，未被本次失败清除。"
+        />
       ) : null}
       {searchQuery.data?.unrecognized ? (
         <Alert
