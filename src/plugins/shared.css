@@ -1,3 +1,22 @@
+/*
+ * Shared plugin blocks.
+ *
+ * Two families live here, and they have different owners:
+ *
+ *   - The `.console-*` block classes are the console's original block vocabulary.
+ *     They are now duplicate definitions of the components in
+ *     `src/shell/components/primitives.tsx`, and every plugin is migrating its
+ *     call sites to those components. The rules stay until the last call site is
+ *     gone, and each is marked with its replacement so the next editor deletes
+ *     the right one. Do not add a new `.console-*` rule.
+ *
+ *   - The shell navigation and terminal rules are the shell's own surfaces and
+ *     are not going away.
+ *
+ * Every value reads a role from `src/shell/tokens.css`. `npm run check:ui`
+ * fails on a literal here.
+ */
+
 .shell-nav-group {
   display: flex;
   flex-direction: column;
@@ -16,7 +35,7 @@
   background: transparent;
   color: var(--color-text-weak);
   cursor: pointer;
-  font-size: 11px;
+  font-size: var(--font-size-2xs);
   font-weight: 600;
   text-align: left;
 }
@@ -52,7 +71,7 @@
   padding-top: 8px;
   padding-bottom: 8px;
   color: var(--color-text);
-  font-size: 12px;
+  font-size: var(--font-size-xs);
 }
 
 .shell-nav-group-children {
@@ -61,16 +80,21 @@
   gap: 2px;
 }
 
+/* Transitional: prefer `Panel` and `PanelBody` from
+   `src/shell/components/primitives.tsx`. Delete once no call site remains. */
 .console-panel {
+  overflow: hidden;
   border: 1px solid var(--color-line-soft);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
 }
 
+/* Transitional: prefer `PanelBody`. */
 .console-panel-body {
   padding: 18px 20px;
 }
 
+/* Transitional: prefer `PanelToolbar` (`start`/`end`). */
 .console-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -81,6 +105,7 @@
   border-bottom: 1px solid var(--color-line-soft);
 }
 
+/* Transitional: `PanelToolbar` wraps both groups itself. */
 .console-toolbar-left,
 .console-toolbar-right {
   display: flex;
@@ -89,10 +114,13 @@
   gap: 9px;
 }
 
+/* Transitional: give the search input a wrapper `w-[min(320px,48vw)]`
+   instead; an antd `.ant-input` width can beat this class. */
 .console-search {
   width: min(320px, 48vw);
 }
 
+/* Transitional: prefer `Section`. */
 .console-section {
   margin-top: 18px;
 }
@@ -101,17 +129,16 @@
   margin-top: 0;
 }
 
+/* Transitional: prefer `Section`'s `title`. */
 .console-section-title {
   margin: 0 0 12px;
   color: var(--color-text);
-  font-size: 14px;
+  font-size: var(--font-size-base);
   font-weight: 650;
 }
 
-.console-muted {
-  color: var(--color-text-weak);
-}
-
+/* Transitional: use a mapped `<pre>` —
+   `rounded-md border border-line-soft bg-lane p-3 font-mono text-xs text-ink`. */
 .console-code {
   margin: 0;
   padding: 12px 14px;
@@ -120,11 +147,12 @@
   border-radius: var(--radius-md);
   background: var(--color-lane);
   color: var(--color-text);
-  font: 12px/1.65 var(--font-num);
+  font: var(--font-size-xs) / 1.65 var(--font-num);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
+/* Transitional: prefer `RowGrid`. */
 .console-key-value-row {
   display: grid;
   grid-template-columns: minmax(130px, 0.7fr) minmax(180px, 1.3fr) 36px;
@@ -132,6 +160,7 @@
   margin-bottom: 8px;
 }
 
+/* Transitional: prefer `RowGrid`. */
 .console-inline-row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)) 36px;
@@ -139,10 +168,12 @@
   margin-bottom: 8px;
 }
 
+/* Transitional: a `grid gap-1` block with `text-xs` and a `text-ink-weak`
+   label. */
 .space-quota-cell {
   display: grid;
   gap: 3px;
-  font-size: 12px;
+  font-size: var(--font-size-xs);
 }
 
 .space-quota-cell strong {
@@ -150,6 +181,7 @@
   font-weight: 500;
 }
 
+/* Transitional: a `flex items-center justify-between gap-3` row. */
 .space-quota-heading,
 .space-metadata-heading {
   display: flex;
@@ -166,15 +198,19 @@
   border-top: 1px solid var(--color-line);
 }
 
+/* Transitional: a `mb-2` heading margin. */
 .space-structural-heading {
   margin: 0 0 8px;
 }
 
+/* Transitional: the dialog's target row. The spacing belongs to a wrapping
+   `div`, not to an antd Paragraph — `.ant-typography` is unlayered and beats a
+   utility, which is why this rule used to carry `!important`. */
 .space-dialog-target {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 16px !important;
+  margin: 0;
   padding: 10px 14px;
   border-radius: var(--radius-md);
   background: var(--color-lane);
@@ -191,49 +227,46 @@
   margin-top: 16px;
 }
 
+/* Transitional: prefer `FieldGrid`. */
 .console-form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px 18px;
 }
 
+/* Transitional: prefer `Field`. */
 .console-form-field {
   display: grid;
   gap: 5px;
   color: var(--color-text-weak);
-  font-size: 12px;
+  font-size: var(--font-size-xs);
 }
 
+/* Transitional: `Field`'s `full` prop. */
 .console-form-field-full {
   grid-column: 1 / -1;
 }
 
+/* Transitional: `m-0 list-decimal pl-5 text-xs leading-relaxed text-ink-weak`. */
 .console-list {
   margin: 0;
   padding-left: 20px;
   color: var(--color-text-weak);
-  font-size: 12px;
+  font-size: var(--font-size-xs);
   line-height: 1.8;
 }
 
-.console-command {
-  display: block;
-  padding: 8px 10px;
-  border-radius: var(--radius-md);
-  background: var(--color-lane);
-  color: var(--color-text);
-  font-family: var(--font-num);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
+/*
+ * The CloudShell drawer. A terminal is a dark surface on any page, so these read
+ * the terminal roles rather than the page roles.
+ */
 .terminal-drawer-body {
   display: grid;
   min-height: 0;
   height: 100%;
   grid-template-rows: minmax(0, 1fr) auto;
   overflow: hidden;
-  background: #101828;
+  background: var(--color-terminal-bg);
 }
 
 .terminal-drawer-host {
@@ -252,9 +285,9 @@
   justify-content: space-between;
   gap: 8px;
   padding: 7px 16px;
-  color: #98a2b3;
-  background: #1d2939;
-  font-size: 11px;
+  color: var(--color-terminal-status);
+  background: var(--color-terminal-status-bg);
+  font-size: var(--font-size-2xs);
 }
 
 @media (max-width: 760px) {
