@@ -1,11 +1,13 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Alert, Button, Col, Row, Statistic, Table, Typography } from 'antd'
-import { ArrowRight, Boxes, Building2, FolderKanban, Layers3, RefreshCw } from 'lucide-react'
+import { Alert, Button, Col, Input, Row, Select, Statistic, Table, Typography } from 'antd'
+import { ArrowRight, Boxes, Building2, FolderKanban, Layers3, RefreshCw, Search } from 'lucide-react'
+import { useState } from 'react'
 import type { TableColumnsType } from 'antd'
 import { clusterApi, namespaceApi } from '@/api/cluster.ts'
 import { scopeApi } from '@/api/scope.ts'
 import { namespaceLabelSelector, namespaceProject, namespaceTenant, workspaceNamespace } from '@/domain/tenancy'
+import { clusterOptions, filterWorkspaces } from '@/domain/workspace-filter'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
 import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
@@ -112,8 +114,27 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
     enabled: auth.sessionStatus === 'authenticated' && scope.initialized,
     placeholderData: keepPreviousData,
   })
+  const [keyword, setKeyword] = useState('')
+  const [clusterFilter, setClusterFilter] = useState('')
   const data = query.data
   const namespaces = data?.namespaces || []
+  // The Vue landing page let an operator search a space by name, cluster name or
+  // cluster display name and narrow to one cluster. The rewrite dropped both, so
+  // a tenant with forty spaces could only scroll.
+  const visible = filterWorkspaces(
+    namespaces.map((row) => ({
+      name: row.metadata.name,
+      cluster: row.cluster,
+      clusterLabel: row.clusterLabel,
+      tenant: tenantOf(row) || scope.tenant,
+      project: projectOf(row) || scope.project,
+      row,
+    })),
+    { keyword, cluster: clusterFilter },
+  )
+  const clusters = clusterOptions(
+    namespaces.map((row) => ({ name: row.metadata.name, cluster: row.cluster, clusterLabel: row.clusterLabel })),
+  )
   const columns: TableColumnsType<OverviewNamespace> = [
     { title: '空间', dataIndex: 'name', key: 'name', render: (_value, row) => <strong>{row.metadata.name}</strong> },
     { title: '集群', key: 'cluster', render: (_value, row) => row.clusterLabel },
@@ -199,12 +220,38 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
           </Panel>
         </Col>
       </Row>
-      <Section title="可见空间" extra={<Typography.Text type="secondary">{namespaces.length} 个空间</Typography.Text>}>
+      <Section
+        title="可见空间"
+        extra={
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="w-[min(240px,42vw)]">
+              <Input
+                allowClear
+                prefix={<Search size={14} />}
+                placeholder="搜索空间、集群或集群别名"
+                value={keyword}
+                onChange={(event) => setKeyword(event.target.value)}
+              />
+            </div>
+            <Select
+              allowClear
+              className="min-w-[160px]"
+              placeholder="全部集群"
+              value={clusterFilter || undefined}
+              options={clusters}
+              onChange={(value) => setClusterFilter(value || '')}
+            />
+            <Typography.Text type="secondary">
+              {visible.length === namespaces.length ? `${namespaces.length} 个空间` : `${visible.length} / ${namespaces.length} 个空间`}
+            </Typography.Text>
+          </div>
+        }
+      >
         <Table
           rowKey={(row) => `${row.cluster}/${row.metadata.name}`}
           loading={query.isLoading}
           columns={columns}
-          dataSource={namespaces}
+          dataSource={visible.map((entry) => entry.row)}
           scroll={{ x: 760 }}
           pagination={{ pageSize: 10, hideOnSinglePage: true }}
         />
