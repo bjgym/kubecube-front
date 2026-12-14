@@ -2,23 +2,23 @@ import type { Context } from '@deepseek-ai/cordis'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Form, Input, InputNumber, Select, Space, Steps, Typography, message } from 'antd'
 import { Check, ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { userApi } from '@/api/auth'
 import { clusterApi, namespaceApi } from '@/api/cluster'
 import { scopeApi } from '@/api/scope'
 import { PageHeader } from '@/shell/components/PageHeader'
 import type { KubeResource } from '@/types/api'
+import {
+  mergeTenantQuotaHard,
+  TENANT_QUOTA_FIELDS,
+  tenantQuotaFormFromHard,
+  tenantQuotaHelmName,
+  tenantQuotaResource,
+  type TenantQuotaForm,
+} from '@/domain/tenant-quota'
 import { record, userFacingError } from '../shared'
 
 type StepKey = 'tenant' | 'tenantQuota' | 'project' | 'namespaceQuota' | 'member'
-
-interface TenantQuotaForm {
-  requestsCpu: number
-  limitsCpu: number
-  requestsMemory: number
-  limitsMemory: number
-  requestsStorage: number
-}
 
 interface NamespaceQuotaForm {
   cpu: number
@@ -126,28 +126,35 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
 
   const saveTenantQuota = async (values: TenantQuotaForm) => {
     try {
-      const name = `${currentCluster}.${selectedTenantName}`
-      const hard = {
-        'requests.cpu': String(values.requestsCpu || 0),
-        'limits.cpu': String(values.limitsCpu || 0),
-        'requests.memory': `${values.requestsMemory || 0}Gi`,
-        'limits.memory': `${values.limitsMemory || 0}Gi`,
-        'requests.storage': `${values.requestsStorage || 0}Gi`,
-      }
+      const name = tenantQuotaHelmName(currentCluster, selectedTenantName)
+      // The patch lands on the object the form was opened on, not on the five
+      // keys this form happens to show: a merge patch replaces `hard` whole, so
+      // sending only those keys would drop every other limit the tenant has.
       const existing = (await scopeApi.quotas(control)).items.find((quota) => quota.metadata.name === name)
-      if (existing) await scopeApi.patchQuota(control, name, { spec: { hard } })
-      else
-        await scopeApi.createQuota(control, {
-          apiVersion: 'quota.kubecube.io/v1',
-          kind: 'CubeResourceQuota',
-          metadata: { name, labels: { 'kubecube.io/cluster': currentCluster, 'kubecube.io/tenant': selectedTenantName } },
-          spec: { hard, target: { name: selectedTenantName, kind: 'Tenant' } },
-        })
+      if (existing) await scopeApi.patchQuota(control, name, { spec: { hard: mergeTenantQuotaHard(existing, values) } })
+      else await scopeApi.createQuota(control, tenantQuotaResource(currentCluster, selectedTenantName, values))
       complete('tenantQuota', '租户配额已保存')
     } catch (error) {
       void message.error(userFacingError(error))
     }
   }
+
+  // The step edits an existing object, so it opens on what that object holds.
+  // Backfilling is what makes the difference between "edit a quota" and "reset
+  // every number to zero, which is what the empty form used to submit."
+  const quotaQuery = useQuery({
+    queryKey: ['quick-tenant-quota', control, currentCluster, selectedTenantName],
+    queryFn: () => scopeApi.quotas(control),
+    enabled: Boolean(control && currentCluster && selectedTenantName && current.key === 'tenantQuota'),
+  })
+
+  useEffect(() => {
+    if (current.key !== 'tenantQuota' || !quotaQuery.data) return
+    const existing = (quotaQuery.data.items || []).find(
+      (quota) => quota.metadata.name === tenantQuotaHelmName(currentCluster, selectedTenantName),
+    )
+    tenantQuotaForm.setFieldsValue(tenantQuotaFormFromHard(record(record(existing?.spec).hard)))
+  }, [current.key, currentCluster, quotaQuery.data, selectedTenantName, tenantQuotaForm])
 
   const createProject = async (values: { tenant: string; name: string; displayName: string; description?: string }) => {
     try {
@@ -195,9 +202,13 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
             },
           },
           spec: {
+            // A space without a limit quota admits every Pod the node can hold;
+            // the old wizard wrote the same number as both request and limit.
             hard: {
               'requests.cpu': String(values.cpu),
+              'limits.cpu': String(values.cpu),
               'requests.memory': `${values.memory}Gi`,
+              'limits.memory': `${values.memory}Gi`,
               'requests.storage': `${values.storage}Gi`,
             },
           },
@@ -321,22 +332,34 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                   onChange={setSelectedCluster}
                 />
               </Space>
+              {quotaQuery.isLoading ? (
+                <Typography.Text type="secondary" className="mb-3 block">
+                  正在读取该租户已有的配额…
+                </Typography.Text>
+              ) : null}
+              {quotaQuery.isError ? (
+                <Alert className="mb-3" type="error" showIcon message={`租户配额读取失败：${userFacingError(quotaQuery.error)}`} />
+              ) : null}
               <div className="console-form-grid">
-                {[
-                  ['requestsCpu', 'CPU Request（Cores）'],
-                  ['limitsCpu', 'CPU Limit（Cores）'],
-                  ['requestsMemory', '内存 Request（GiB）'],
-                  ['limitsMemory', '内存 Limit（GiB）'],
-                  ['requestsStorage', '存储 Request（GiB）'],
-                ].map(([key, label]) => (
-                  <Form.Item key={key} name={key} label={label} initialValue={0}>
-                    <InputNumber min={0} precision={2} className="w-full" />
+                {TENANT_QUOTA_FIELDS.map((entry) => (
+                  <Form.Item key={entry.field} name={entry.field} label={entry.label} initialValue={0}>
+                    <InputNumber min={0} precision={entry.precision} className="w-full" />
                   </Form.Item>
                 ))}
               </div>
-              <Button type="primary" htmlType="submit" disabled={!selectedTenantName || !currentCluster}>
-                保存租户配额
-              </Button>
+              <Space>
+                <Button
+                  type="primary"
+                  htmlType="submit"
+                  loading={quotaQuery.isFetching}
+                  disabled={!selectedTenantName || !currentCluster || quotaQuery.isLoading}
+                >
+                  保存租户配额
+                </Button>
+                <Button disabled={!selectedTenantName || !currentCluster} onClick={() => void quotaQuery.refetch()}>
+                  重新读取
+                </Button>
+              </Space>
             </Form>
           ) : null}
 
