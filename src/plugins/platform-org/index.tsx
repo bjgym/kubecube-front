@@ -1,6 +1,10 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Building2, FolderKanban, KeyRound, UserCog, UserRound, UsersRound } from 'lucide-react'
+import { Alert } from 'antd'
+import { useEffect } from 'react'
 import { PageHeader } from '@/shell/components/PageHeader'
+import { useAuthState } from '@/shell/auth-service.ts'
+import { availableLinks, platformLanding } from '@/domain/platform-landing'
 import { Panel } from '@/shell/components/primitives.tsx'
 import { NavGroup, NavItem } from '../shared'
 import { MemberManagePage } from './MemberManagePage'
@@ -103,18 +107,50 @@ export const platformOrgPlugin: Plugin.Object<void> = {
 }
 
 function PlatformHome({ ctx }: { ctx: Context }) {
+  const auth = useAuthState()
   const links = [
-    { title: '用户管理', description: '维护平台账号、状态与批量导入。', path: '/platform/user/list' },
-    { title: '角色管理', description: '按平台、租户和项目层级配置权限。', path: '/platform/role/platform' },
-    { title: '租户与项目', description: '管理资源边界与项目归属。', path: '/platform/tenant/tenant' },
-    { title: '成员管理', description: '按租户或项目授予成员角色。', path: '/platform/member' },
-    { title: '快速向导', description: '按步骤完成租户、配额、项目和成员配置。', path: '/platform/bootstrap' },
+    { title: '用户管理', description: '维护平台账号、状态与批量导入。', path: '/platform/user/list', roles: ['platformAdmin' as const] },
+    {
+      title: '角色管理',
+      description: '按平台、租户和项目层级配置权限。',
+      path: '/platform/role/platform',
+      roles: ['platformAdmin' as const, 'tenantAdmin' as const, 'projectAdmin' as const],
+    },
+    {
+      title: '租户与项目',
+      description: '管理资源边界与项目归属。',
+      path: '/platform/tenant/tenant',
+      roles: ['platformAdmin' as const, 'tenantAdmin' as const],
+    },
+    {
+      title: '成员管理',
+      description: '按租户或项目授予成员角色。',
+      path: '/platform/member',
+      roles: ['platformAdmin' as const, 'tenantAdmin' as const, 'projectAdmin' as const],
+    },
+    { title: '快速向导', description: '按步骤完成租户、配额、项目和成员配置。', path: '/platform/bootstrap', roles: [] },
   ]
+  const landing = platformLanding(auth.identities)
+  // A manager arrives on the page their role owns; the directory is for the
+  // identities that no single page belongs to.
+  useEffect(() => {
+    if (landing) void ctx.router.replace(landing.path)
+  }, [ctx, landing])
+  const visible = availableLinks(links, auth.identities)
   return (
     <div>
       <PageHeader breadcrumbs={['平台治理']} title="平台治理" description="选择要管理的组织能力，或使用快速向导完成首次配置。" />
+      {landing ? (
+        <Alert
+          className="mb-4"
+          type="info"
+          showIcon
+          message={`正在前往${landing.reason}`}
+          description="也可以用下方目录直接进入其它能力。"
+        />
+      ) : null}
       <div className="grid gap-3 sm:grid-cols-2">
-        {links.map((item) => (
+        {visible.map((item) => (
           <Panel key={item.path} className="transition hover:border-brand">
             {/* The panel owns the surface; the card is still one button that
                 navigates, so the padding stays on the button, not on PanelBody. */}
