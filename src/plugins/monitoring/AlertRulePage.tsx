@@ -10,14 +10,16 @@ import { PageHeader } from '@/shell/components/PageHeader'
 import { useScopeState } from '@/shell/scope-service'
 import type { KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
+import { normalDimensions, normalOperators, normalRuleExpression } from '@/domain/alert-rule'
 import {
-  emptyNormalRule,
-  normalDimensions,
-  normalOperators,
-  normalRuleExpression,
-  parseExtendInfo,
-  type NormalRule,
-} from '@/domain/alert-rule'
+  blankGroup,
+  blankRule,
+  prometheusRuleSpec,
+  ruleGroupsFromResource,
+  type EditableGroup,
+  type EditableRule,
+  type RuleKeyValue,
+} from '@/domain/prometheus-rule'
 import { record, userFacingError } from '../shared'
 
 export const prometheusRuleDefinition: ResourceDefinition = {
@@ -44,6 +46,38 @@ interface RuleGroup {
 function groups(resource: KubeResource): RuleGroup[] {
   const value = record(resource.spec).groups
   return Array.isArray(value) ? (value as RuleGroup[]) : []
+}
+
+/**
+ * Edits the label/annotation pairs the rule carries beyond the fields the form
+ * owns. The textarea keeps one `key=value` per line, which is the shape the
+ * old Vue editor used and the one users paste from a runbook.
+ */
+function RuleKeyValueField({ label, rows, onChange }: { label: string; rows: RuleKeyValue[]; onChange: (rows: RuleKeyValue[]) => void }) {
+  const text = rows.map((row) => `${row.key}=${row.value}`).join('\n')
+  return (
+    <label className="console-form-field">
+      <span>{label}</span>
+      <Input.TextArea
+        rows={3}
+        value={text}
+        className="!font-[var(--font-num)]"
+        onChange={(event) =>
+          onChange(
+            event.target.value
+              .split('\n')
+              .map((line) => line.trim())
+              .filter(Boolean)
+              .map((line) => {
+                const index = line.indexOf('=')
+                if (index < 0) return { key: line, value: '' }
+                return { key: line.slice(0, index).trim(), value: line.slice(index + 1).trim() }
+              }),
+          )
+        }
+      />
+    </label>
+  )
 }
 
 function ruleCount(resource: KubeResource): number {
@@ -215,67 +249,6 @@ export function AlertRuleListPage({ ctx, platform }: { ctx: Context; platform: b
   )
 }
 
-interface EditableRule {
-  id: number
-  kind: 'alert' | 'record'
-  name: string
-  expr: string
-  duration: string
-  severity: string
-  mode: 'normal' | 'promql'
-  normal: NormalRule
-}
-
-interface EditableGroup {
-  id: number
-  name: string
-  interval: string
-  rules: EditableRule[]
-}
-
-let nextRuleId = 1
-function blankRule(): EditableRule {
-  return {
-    id: nextRuleId++,
-    kind: 'alert',
-    name: '',
-    expr: '',
-    duration: '5m',
-    severity: 'warning',
-    mode: 'normal',
-    normal: emptyNormalRule(),
-  }
-}
-
-function blankGroup(): EditableGroup {
-  return { id: nextRuleId++, name: 'availability', interval: '', rules: [blankRule()] }
-}
-
-function rulesFromResource(resource: KubeResource): EditableGroup[] {
-  const rawGroups = groups(resource)
-  return rawGroups.length
-    ? rawGroups.map((group) => ({
-        id: nextRuleId++,
-        name: group.name || '',
-        interval: '',
-        rules: (group.rules || []).map((raw) => {
-          const rule = raw as Record<string, any>
-          const normal = parseExtendInfo(rule.annotations?.extendInfo)
-          return {
-            id: nextRuleId++,
-            kind: rule.record ? 'record' : 'alert',
-            name: String(rule.alert || rule.record || ''),
-            expr: String(rule.expr || ''),
-            duration: String(rule.for || ''),
-            severity: String(rule.labels?.severity || 'warning'),
-            mode: normal ? 'normal' : 'promql',
-            normal: normal || emptyNormalRule(),
-          }
-        }),
-      }))
-    : [blankGroup()]
-}
-
 export function AlertRuleEditorPage({
   ctx,
   platform,
@@ -300,28 +273,10 @@ export function AlertRuleEditorPage({
   const saveMutation = useMutation({
     mutationFn: async () => {
       if (!/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(name)) throw new Error('请输入合法的规则资源名称')
-      if (groupsValue.some((group) => !group.name.trim())) throw new Error('规则组名称不能为空')
-      const groups = groupsValue.map((group) => ({
-        name: group.name.trim(),
-        ...(group.interval.trim() ? { interval: group.interval.trim() } : {}),
-        rules: group.rules.map((rule) => {
-          const expr = rule.kind === 'alert' && rule.mode === 'normal' ? normalRuleExpression(rule.normal) : rule.expr.trim()
-          if (!rule.name.trim() || !expr.trim()) throw new Error(`规则“${rule.name || group.name}”缺少名称或表达式`)
-          const annotations =
-            rule.kind === 'alert'
-              ? {
-                  ...(rule.mode === 'normal' ? { extendInfo: JSON.stringify(rule.normal) } : {}),
-                }
-              : undefined
-          return {
-            [rule.kind]: rule.name.trim(),
-            expr,
-            ...(rule.kind === 'alert' ? { for: rule.duration || undefined, labels: { severity: rule.severity } } : {}),
-            ...(annotations && Object.keys(annotations).length ? { annotations } : {}),
-          }
-        }),
-      }))
-      const spec = { groups }
+      // The editor model owns the round trip: a group's interval, a rule's
+      // extra labels/annotations and its scope/operation all come back exactly
+      // as they were read, so saving an untouched rule is a no-op.
+      const spec = prometheusRuleSpec(groupsValue)
       if (instance) return resourceApi.patch(prometheusRuleDefinition, { cluster, namespace, name: instance }, { spec }, 'merge')
       return resourceApi.create(
         prometheusRuleDefinition,
@@ -345,7 +300,7 @@ export function AlertRuleEditorPage({
     const data = loaded.data
     queueMicrotask(() => {
       setName(data.metadata.name)
-      setGroupsValue(rulesFromResource(data))
+      setGroupsValue(ruleGroupsFromResource(data))
     })
   }, [loaded.data])
 
@@ -501,6 +456,32 @@ export function AlertRuleEditorPage({
                           }
                         />
                       </label>
+                      {rule.normal.dimension === 'workload' ? (
+                        <label className="console-form-field">
+                          <span>工作负载类型</span>
+                          <Select
+                            value={rule.normal.scope || 'deployment'}
+                            options={[
+                              { label: 'Deployment', value: 'deployment' },
+                              { label: 'StatefulSet', value: 'statefulset' },
+                            ]}
+                            onChange={(value) => updateRule(group.id, rule.id, { normal: { ...rule.normal, scope: value } })}
+                          />
+                        </label>
+                      ) : null}
+                      <label className="console-form-field">
+                        <span>条件关系</span>
+                        <Segmented
+                          value={rule.normal.operation}
+                          options={[
+                            { label: '满足任意', value: 'or' },
+                            { label: '满足所有', value: 'and' },
+                          ]}
+                          onChange={(value: string | number) =>
+                            updateRule(group.id, rule.id, { normal: { ...rule.normal, operation: value as 'and' | 'or' } })
+                          }
+                        />
+                      </label>
                     </div>
                     {rule.normal.conditions.map((condition, index) => (
                       <div className="grid grid-cols-[minmax(180px,1fr)_90px_minmax(100px,0.5fr)_36px] gap-2" key={index}>
@@ -588,6 +569,48 @@ export function AlertRuleEditorPage({
                     />
                   </label>
                 )}
+                {rule.kind === 'alert' ? (
+                  <>
+                    <div className="console-form-grid mt-4">
+                      <label className="console-form-field">
+                        <span>摘要 summary</span>
+                        <Input
+                          value={rule.summary}
+                          placeholder="例如 {{ $labels.instance }} CPU 过高"
+                          onChange={(event) => updateRule(group.id, rule.id, { summary: event.target.value })}
+                        />
+                      </label>
+                      <label className="console-form-field">
+                        <span>Runbook URL</span>
+                        <Input
+                          value={rule.runbookUrl}
+                          placeholder="https://…"
+                          onChange={(event) => updateRule(group.id, rule.id, { runbookUrl: event.target.value })}
+                        />
+                      </label>
+                    </div>
+                    <label className="console-form-field">
+                      <span>描述 description</span>
+                      <Input.TextArea
+                        rows={2}
+                        value={rule.description}
+                        onChange={(event) => updateRule(group.id, rule.id, { description: event.target.value })}
+                      />
+                    </label>
+                  </>
+                ) : null}
+                <div className="console-form-grid mt-4">
+                  <RuleKeyValueField
+                    label="额外 Labels（每行 key=value）"
+                    rows={rule.labels}
+                    onChange={(labels) => updateRule(group.id, rule.id, { labels })}
+                  />
+                  <RuleKeyValueField
+                    label="额外 Annotations（每行 key=value）"
+                    rows={rule.annotations}
+                    onChange={(annotations) => updateRule(group.id, rule.id, { annotations })}
+                  />
+                </div>
                 <div className="mt-3 flex justify-end">
                   <Button
                     type="text"
