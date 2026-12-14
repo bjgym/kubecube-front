@@ -6,10 +6,11 @@ import { Download, MoreHorizontal, Plus, RefreshCw, Search, Upload as UploadIcon
 import { useState } from 'react'
 import { userApi } from '@/api/auth'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { StatusBadge } from '@/shell/components/StatusBadge'
+import { StatusBadge } from '@/shell/components/feedback.tsx'
 import type { KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { record, userFacingError } from '../shared'
+import { accountIssue, loginTypeLabel, passwordIssue, userEnabled, userField, userName } from './user-row'
 
 interface UserFormValues {
   name: string
@@ -23,20 +24,6 @@ interface ImportResult {
   successCount: number
   failedCount: number
   failedMessageList: string[]
-}
-
-function userName(user: KubeResource): string {
-  return user.metadata?.name || String(record(user).name || '')
-}
-
-function userField(user: KubeResource, key: string): string {
-  const value = record(user.spec)[key]
-  return value === undefined || value === null ? '' : String(value)
-}
-
-function enabled(user: KubeResource): boolean {
-  const state = userField(user, 'state').toLowerCase()
-  return state === '' || state === 'normal' || state === 'active' || state === 'enabled'
 }
 
 function download(blob: Blob, filename: string) {
@@ -61,6 +48,8 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
   const [importFile, setImportFile] = useState<UploadFile>()
   const [importResult, setImportResult] = useState<ImportResult>()
   const [form] = Form.useForm<UserFormValues>()
+  const [resetTarget, setResetTarget] = useState<KubeResource>()
+  const [resetForm] = Form.useForm<{ password: string; confirm: string }>()
   const usersQuery = useQuery({
     queryKey: ['platform-users', search, pagination.pageNum, pagination.pageSize],
     queryFn: () =>
@@ -96,10 +85,19 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
   })
 
   const statusMutation = useMutation({
-    mutationFn: (user: KubeResource) => userApi.update(userName(user), { spec: { state: enabled(user) ? 'forbidden' : 'normal' } }),
+    mutationFn: (user: KubeResource) => userApi.update(userName(user), { spec: { state: userEnabled(user) ? 'forbidden' : 'normal' } }),
     onSuccess: async (_result, user) => {
-      void message.success(`用户 ${userName(user)} 已${enabled(user) ? '禁用' : '启用'}`)
+      void message.success(`用户 ${userName(user)} 已${userEnabled(user) ? '禁用' : '启用'}`)
       await queryClient.invalidateQueries({ queryKey: ['platform-users'] })
+    },
+  })
+
+  const resetMutation = useMutation({
+    mutationFn: ({ user, password }: { user: KubeResource; password: string }) => userApi.update(userName(user), { spec: { password } }),
+    onSuccess: async (_result, { user }) => {
+      void message.success(`用户 ${userName(user)} 的密码已重置`)
+      setResetTarget(undefined)
+      resetForm.resetFields()
     },
   })
 
@@ -141,11 +139,33 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
   }
 
   const rowMenu = (user: KubeResource): MenuProps['items'] => [
-    { key: 'password', label: '重置密码', onClick: () => openEdit(user) },
+    {
+      key: 'password',
+      label: '重置密码',
+      onClick: () => {
+        resetForm.resetFields()
+        setResetTarget(user)
+      },
+    },
     {
       key: 'status',
-      label: enabled(user) ? '禁用账号' : '启用账号',
-      onClick: () => statusMutation.mutate(user),
+      label: userEnabled(user) ? '禁用账号' : '启用账号',
+      onClick: () => {
+        if (!userEnabled(user)) {
+          statusMutation.mutate(user)
+          return
+        }
+        // Disabling is one click on a menu that sits beside "reset password";
+        // the account cannot log back in until someone re-enables it.
+        Modal.confirm({
+          title: '禁用用户',
+          content: `禁用后，账号 ${userName(user)} 将无法登录。确认继续吗？`,
+          okText: '确认禁用',
+          okButtonProps: { danger: true },
+          cancelText: '取消',
+          onOk: () => statusMutation.mutateAsync(user),
+        })
+      },
     },
   ]
 
@@ -176,10 +196,17 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
       key: 'state',
       width: 100,
       render: (_value, user) => (
-        <StatusBadge status={enabled(user) ? 'enabled' : 'forbidden'}>{enabled(user) ? '启用' : '禁用'}</StatusBadge>
+        <StatusBadge status={userEnabled(user) ? 'enabled' : 'forbidden'}>{userEnabled(user) ? '启用' : '禁用'}</StatusBadge>
       ),
     },
-    { title: '上次登录', key: 'lastLogin', width: 172, render: (_value, user) => formatDate(userField(user, 'lastLogin')) },
+    { title: '登录类型', key: 'loginType', width: 110, render: (_value, user) => loginTypeLabel(userField(user, 'loginType')) },
+    { title: '上次登录 IP', key: 'lastLoginIP', width: 140, render: (_value, user) => userField(user, 'lastLoginIP') || '—' },
+    {
+      title: '上次登录',
+      key: 'lastLoginTime',
+      width: 172,
+      render: (_value, user) => formatDate(userField(user, 'lastLoginTime')),
+    },
     {
       title: '操作',
       key: 'actions',
@@ -298,7 +325,19 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
         onOk={() => form.submit()}
       >
         <Form form={form} layout="vertical" requiredMark={false} onFinish={(values) => saveMutation.mutate(values)}>
-          <Form.Item name="name" label="登录账号" rules={[{ required: true, message: '请输入登录账号' }]}>
+          <Form.Item
+            name="name"
+            label="登录账号"
+            rules={[
+              { required: true, message: '请输入登录账号' },
+              {
+                validator: async (_rule, value: string) => {
+                  const issue = accountIssue(value || '')
+                  if (issue) throw new Error(issue)
+                },
+              },
+            ]}
+          >
             <Input disabled={Boolean(editing)} maxLength={64} placeholder="用于登录的唯一账号" />
           </Form.Item>
           <Form.Item name="displayName" label="用户名称" rules={[{ required: true, message: '请输入用户名称' }]}>
@@ -312,7 +351,8 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
                 { required: true, message: '请输入初始密码' },
                 {
                   validator: async (_rule, value: string) => {
-                    if (!value || value.length < 8 || value.length > 20) throw new Error('密码需为 8-20 位')
+                    const issue = passwordIssue(value || '')
+                    if (issue) throw new Error(issue)
                   },
                 },
               ]}
@@ -328,6 +368,60 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
               <Input maxLength={20} placeholder="选填" />
             </Form.Item>
           </div>
+        </Form>
+      </Modal>
+
+      <Modal
+        open={Boolean(resetTarget)}
+        title={`重置账号 ${resetTarget ? userName(resetTarget) : ''} 的密码`}
+        confirmLoading={resetMutation.isPending}
+        okText="确认重置"
+        cancelText="取消"
+        destroyOnHidden
+        onCancel={() => {
+          setResetTarget(undefined)
+          resetForm.resetFields()
+        }}
+        onOk={() => resetForm.submit()}
+      >
+        <Form
+          form={resetForm}
+          layout="vertical"
+          requiredMark={false}
+          onFinish={(values) => {
+            if (resetTarget) resetMutation.mutate({ user: resetTarget, password: values.password })
+          }}
+        >
+          <Form.Item
+            name="password"
+            label="新密码"
+            rules={[
+              { required: true, message: '请输入新密码' },
+              {
+                validator: async (_rule, value: string) => {
+                  const issue = passwordIssue(value || '')
+                  if (issue) throw new Error(issue)
+                },
+              },
+            ]}
+          >
+            <Input.Password autoComplete="new-password" placeholder="8–20 位，至少两类字符" />
+          </Form.Item>
+          <Form.Item
+            name="confirm"
+            label="确认新密码"
+            dependencies={['password']}
+            rules={[
+              { required: true, message: '请再次输入新密码' },
+              ({ getFieldValue }) => ({
+                validator: async (_rule, value: string) => {
+                  if (value && value !== getFieldValue('password')) throw new Error('两次输入的新密码不一致')
+                },
+              }),
+            ]}
+          >
+            <Input.Password autoComplete="new-password" />
+          </Form.Item>
         </Form>
       </Modal>
 
@@ -365,6 +459,12 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
           accept=".csv,text/csv"
           maxCount={1}
           beforeUpload={(file) => {
+            // `accept` is a picker hint, not a check: a file dragged in, or a
+            // picker that offers "all files", reaches this callback either way.
+            if (!/\.csv$/i.test(file.name)) {
+              void message.error('请选择 CSV 文件（.csv）')
+              return Upload.LIST_IGNORE
+            }
             setImportFile(file)
             setImportResult(undefined)
             return false

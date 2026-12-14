@@ -603,7 +603,10 @@ export const users: KubeResource[] = [
       displayName: '平台管理员',
       email: 'admin@kubecube.io',
       state: 'active',
-      lastLogin: created(2),
+      loginType: 'normal',
+      // The backend writes the login facts to status (see KubeCube/pkg/apis/user/v1);
+      // the fixtures keep the same shape so a page reading spec alone shows nothing.
+      status: { lastLoginTime: created(2), lastLoginIP: '10.0.0.12' },
       scopeBindings: [{ scopeType: 'platform', scopeName: 'platform', role: 'platform-admin' }],
     },
   },
@@ -614,7 +617,8 @@ export const users: KubeResource[] = [
       displayName: '张 伟',
       email: 'zhang.wei@example.com',
       state: 'active',
-      lastLogin: created(8),
+      loginType: 'normal',
+      status: { lastLoginTime: created(8), lastLoginIP: '10.0.0.34' },
       scopeBindings: [
         { scopeType: 'tenant', scopeName: 'digital-retail', role: 'tenant-admin' },
         { scopeType: 'project', scopeName: 'online-business', role: 'project-admin' },
@@ -628,7 +632,8 @@ export const users: KubeResource[] = [
       displayName: '李 娜',
       email: 'li.na@example.com',
       state: 'active',
-      lastLogin: created(30),
+      loginType: 'normal',
+      status: { lastLoginTime: created(30), lastLoginIP: '10.0.0.56' },
       scopeBindings: [{ scopeType: 'project', scopeName: 'online-business', role: 'project-viewer' }],
     },
   },
