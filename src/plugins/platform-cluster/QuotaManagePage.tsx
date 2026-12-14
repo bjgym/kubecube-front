@@ -6,20 +6,23 @@ import { Pencil, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
 import { clusterApi } from '@/api/cluster'
 import { scopeApi } from '@/api/scope'
+import { quantityForForm, quantityFromForm } from '@/domain/kube-quantity'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState } from '@/shell/components/feedback.tsx'
 import { FieldGrid, Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import type { ClusterInfo, KubeResource } from '@/types/api'
 import { record, userFacingError } from '../shared'
 
+// A field is empty when the stored quantity could not be read; an empty field
+// must not be turned into a zero limit on save.
 interface QuotaForm {
-  requestsCpu: number
-  limitsCpu: number
-  requestsMemory: number
-  limitsMemory: number
-  requestsGpu: number
-  limitsGpu: number
-  requestsStorage: number
+  requestsCpu?: number
+  limitsCpu?: number
+  requestsMemory?: number
+  limitsMemory?: number
+  requestsGpu?: number
+  limitsGpu?: number
+  requestsStorage?: number
 }
 
 interface QuotaRow {
@@ -39,20 +42,26 @@ function clusterName(cluster: ClusterInfo): string {
   return cluster.clusterDisplayName || cluster.annotations?.['cluster.kubecube.io/cn-name'] || cluster.clusterName
 }
 
-function quantity(value: unknown): number {
-  return Math.max(0, Number(String(value || '0').replace(/[^\d.]/g, '')) || 0)
-}
-
 function hardValues(form: QuotaForm): Record<string, string> {
-  return {
-    'requests.cpu': String(form.requestsCpu || 0),
-    'limits.cpu': String(form.limitsCpu || 0),
-    'requests.memory': `${form.requestsMemory || 0}Gi`,
-    'limits.memory': `${form.limitsMemory || 0}Gi`,
-    'requests.nvidia.com/gpu': String(form.requestsGpu || 0),
-    'limits.nvidia.com/gpu': String(form.limitsGpu || 0),
-    'requests.storage': `${form.requestsStorage || 0}Gi`,
+  // Each field keeps its own unit: CPU in cores, memory and storage in Gi, a
+  // device count as a count. Writing the form's number into the wrong unit is
+  // how a quota becomes a thousandfold grant or a thousandfold denial. A field
+  // left empty is omitted, not written as a zero limit.
+  const fields: Record<string, [number | string | undefined, 'cpu' | 'memory' | 'count']> = {
+    'requests.cpu': [form.requestsCpu, 'cpu'],
+    'limits.cpu': [form.limitsCpu, 'cpu'],
+    'requests.memory': [form.requestsMemory, 'memory'],
+    'limits.memory': [form.limitsMemory, 'memory'],
+    'requests.nvidia.com/gpu': [form.requestsGpu, 'count'],
+    'limits.nvidia.com/gpu': [form.limitsGpu, 'count'],
+    'requests.storage': [form.requestsStorage, 'memory'],
   }
+  const hard: Record<string, string> = {}
+  for (const [key, [value, family]] of Object.entries(fields)) {
+    const quantity = quantityFromForm(value, family)
+    if (quantity !== null) hard[key] = quantity
+  }
+  return hard
 }
 
 function quotaSummary(quota?: KubeResource): string {
@@ -129,13 +138,15 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
     setEditing(row)
     const hard = { ...record(record(row.quota?.spec).hard), ...record(record(row.quota?.status).hard) }
     form.setFieldsValue({
-      requestsCpu: quantity(hard['requests.cpu']),
-      limitsCpu: quantity(hard['limits.cpu']),
-      requestsMemory: quantity(hard['requests.memory']),
-      limitsMemory: quantity(hard['limits.memory']),
-      requestsGpu: quantity(hard['requests.nvidia.com/gpu']),
-      limitsGpu: quantity(hard['limits.nvidia.com/gpu']),
-      requestsStorage: quantity(hard['requests.storage']),
+      // A quantity the console cannot read stays empty rather than becoming a
+      // zero limit the next save would write back.
+      requestsCpu: quantityForForm(hard['requests.cpu'], 'cpu') ?? undefined,
+      limitsCpu: quantityForForm(hard['limits.cpu'], 'cpu') ?? undefined,
+      requestsMemory: quantityForForm(hard['requests.memory'], 'memory') ?? undefined,
+      limitsMemory: quantityForForm(hard['limits.memory'], 'memory') ?? undefined,
+      requestsGpu: quantityForForm(hard['requests.nvidia.com/gpu'], 'count') ?? undefined,
+      limitsGpu: quantityForForm(hard['limits.nvidia.com/gpu'], 'count') ?? undefined,
+      requestsStorage: quantityForForm(hard['requests.storage'], 'memory') ?? undefined,
     })
     setOpen(true)
   }
