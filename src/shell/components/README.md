@@ -1,10 +1,17 @@
 # The console style contract
 
-Every surface in the console — the shell, the built-in plugins, plugins installed
-at runtime, and any page a runtime plugin contributes — reads style from the same
-four layers. The point of the layering is that a change made once reaches every
-plugin; a change made anywhere else reaches only the plugin that made it, which is
-the failure this document exists to prevent.
+Every surface the console build owns — the shell, the built-in plugins and any
+page a built-in plugin contributes — reads style from the same four layers. The
+point of the layering is that a change made once reaches every plugin; a change
+made anywhere else reaches only the plugin that made it, which is the failure this
+document exists to prevent.
+
+A runtime ESM plugin is not compiled by this build: Tailwind scans `src/` only, so
+a class it writes by name is not generated. Its styling contract is the role
+variables (`var(--color-*)`, `var(--radius-*)` and the rest of `tokens.css`) and
+the shell's DOM structure; the sample fixture shows that form. It follows the
+console's theme because the variables flip with `html.dark`, not because its own
+class names are compiled.
 
 `npm run check:ui` (wired into `npm run verify` and CI) fails when any file
 breaks a rule below.
