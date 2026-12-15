@@ -390,6 +390,18 @@ test('live other workload kinds create through the guided editor', async ({ page
       await expect(page.locator('main').getByRole('heading', { name: kind.name, exact: true })).toBeVisible({ timeout: 90_000 })
     } finally {
       await page.request.delete(`${base}/${kind.name}`)
+      if (kind.path === 'jobs') {
+        // The Job controller's Pod outlives the Job for a moment; remove it by
+        // label so repeated runs do not accumulate test Pods.
+        const pods = await page.request.get(
+          `${namespaceApi(controlCluster, workspace)}/pods?labelSelector=${encodeURIComponent(`job-name=${kind.name}`)}`,
+        )
+        if (pods.ok()) {
+          const items = ((await pods.json()) as { items?: Array<{ metadata?: { name?: string } }> }).items || []
+          for (const item of items)
+            if (item.metadata?.name) await page.request.delete(`${namespaceApi(controlCluster, workspace)}/pods/${item.metadata.name}`)
+        }
+      }
     }
   }
 })
