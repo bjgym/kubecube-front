@@ -34,6 +34,19 @@ const namespace = 'default'
 const collection = (group: string, version: string, plural: string, ns = namespace) =>
   `/api/v1/cube/proxy/clusters/${cluster}${group ? `/apis/${group}/${version}` : `/api/${version}`}/namespaces/${ns}/${plural}`
 
+// A deleted Job's Pod is garbage-collected asynchronously (or stays in
+// ImagePullBackOff when the node cannot pull the image). Remove the Pods the
+// Job controller created so repeated runs do not accumulate them.
+async function removeJobPods(page: Page, jobName: string) {
+  const path = collection('', 'v1', 'pods')
+  const response = await page.request.get(`${path}?labelSelector=${encodeURIComponent(`job-name=${jobName}`)}`)
+  if (!response.ok()) return
+  const items = ((await response.json()) as { items?: Array<{ metadata?: { name?: string } }> }).items || []
+  for (const item of items) {
+    if (item.metadata?.name) await page.request.delete(`${path}/${item.metadata.name}`)
+  }
+}
+
 function deployment(name: string) {
   return {
     apiVersion: 'apps/v1',
@@ -187,6 +200,7 @@ test('live resource API contracts create read delete', async ({ page }) => {
     const read = await page.request.get(`${resource.path}/${resource.name}`)
     expect(read.ok(), `${resource.name} read: ${read.status()}`).toBeTruthy()
     await deleteEventually(page, `${resource.path}/${resource.name}`)
+    if (resource.name === 'live-api-job') await removeJobPods(page, resource.name)
   }
 
   const control = `/api/v1/cube/proxy/clusters/${cluster}/apis/tenant.kubecube.io/v1`

@@ -757,6 +757,13 @@ test('live CronJob detail drills from job to pod', async ({ page }) => {
     await page.request.delete(`${core}/pods/${pod}`)
     await page.request.delete(`${base}/jobs/${job}`)
     await page.request.delete(`${base}/cronjobs/${cron}`)
+    // The Job controller may have started another Pod from the Job template;
+    // delete it so repeated runs do not accumulate ImagePullBackOff Pods.
+    const pods = await page.request.get(`${core}/pods?labelSelector=${encodeURIComponent(`job-name=${job}`)}`)
+    if (pods.ok()) {
+      const items = ((await pods.json()) as { items?: Array<{ metadata?: { name?: string } }> }).items || []
+      for (const item of items) if (item.metadata?.name) await page.request.delete(`${core}/pods/${item.metadata.name}`)
+    }
   }
 })
 
