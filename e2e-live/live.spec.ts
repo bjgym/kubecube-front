@@ -66,6 +66,16 @@ interface MemberTarget {
   namespace: string
 }
 
+/** Waits for a resource to disappear through the cluster proxy. */
+async function waitGoneApi(page: Page, url: string, timeout = 60_000): Promise<void> {
+  await expect.poll(async () => (await page.request.get(url)).status(), { timeout }).toBe(404)
+}
+
+/** Waits for a resource to be observable through the cluster proxy. */
+async function waitPresentApi(page: Page, url: string, timeout = 60_000): Promise<void> {
+  await expect.poll(async () => (await page.request.get(url)).status(), { timeout }).toBe(200)
+}
+
 /**
  * Finds a normal member cluster and one of its workspaces for the current
  * tenant/project. Returns null on an install without a reachable member, so
@@ -1036,6 +1046,7 @@ test('live ConfigMap create and delete round trip', async ({ page }) => {
   const name = 'live-console-check'
   const apiPath = `${namespaceApi(controlCluster, workspace)}/configmaps/${name}`
   await page.request.delete(apiPath)
+  await waitGoneApi(page, apiPath)
   await page.goto(`/control/configmaps/create?${scope}`)
   // The React editor is one guided form with 确认创建 in its header; there is no
   // three-step wizard and no 「管理资源」 menu -- a row's actions live in the list.
@@ -1045,6 +1056,10 @@ test('live ConfigMap create and delete round trip', async ({ page }) => {
   await page.getByPlaceholder('值或文件内容').fill('created-by-live-test')
   await page.getByRole('button', { name: '确认创建', exact: true }).click()
   await expect(page.getByText(/资源创建成功|已创建/).first()).toBeVisible({ timeout: 120_000 })
+  // The list is read through the cluster proxy/cache; let the create become
+  // observable before opening a list that only fetches once.
+  await page.request.get(apiPath)
+  await waitPresentApi(page, apiPath)
   await page.goto(`/control/configmaps/list?${scope}`)
   const createdRow = page.locator('.ant-table-row').filter({ hasText: name }).first()
   await expect(createdRow).toBeVisible({ timeout: 90_000 })
@@ -1066,6 +1081,8 @@ test('live Service keeps its workload selector while editing a port', async ({ p
   const selectorValue = 'live-ui-svc-target'
   await page.request.delete(`${servicePath}/${name}`)
   await page.request.delete(`${workloadBase}/deployments/${workload}`)
+  await waitGoneApi(page, `${servicePath}/${name}`)
+  await waitGoneApi(page, `${workloadBase}/deployments/${workload}`)
   // A ready Pod with the label the Service selects makes the Endpoints section
   // real rather than an empty table.
   const deployment = await page.request.post(`${workloadBase}/deployments`, {
@@ -1111,14 +1128,22 @@ test('live Service keeps its workload selector while editing a port', async ({ p
     await ports.getByRole('spinbutton').nth(1).fill('8888')
     await page.getByRole('button', { name: '确认创建', exact: true }).click()
     await expect(page.getByText(/资源创建成功|已创建/).first()).toBeVisible({ timeout: 120_000 })
+    await waitPresentApi(page, `${servicePath}/${name}`)
     await page.goto(`/control/services/${encodeURIComponent(name)}/info?${scope}`)
     await expect(page.locator('main').getByRole('heading', { name, exact: true })).toBeVisible({ timeout: 90_000 })
     await expect(page.getByText('Endpoints', { exact: false })).toBeVisible()
     await expect(page.getByText('关联 Pods', { exact: false })).toBeVisible()
 
-    const created = await page.request.get(`${servicePath}/${name}`)
-    expect(created.ok()).toBeTruthy()
-    expect((await created.json()).spec.selector).toEqual({ app: selectorValue })
+    await expect
+      .poll(
+        async () => {
+          const response = await page.request.get(`${servicePath}/${name}`)
+          if (!response.ok()) return ''
+          return JSON.stringify((await response.json()).spec?.selector || {})
+        },
+        { timeout: 60_000 },
+      )
+      .toBe(JSON.stringify({ app: selectorValue }))
 
     await page.getByRole('button', { name: '设置', exact: true }).click()
     await expect(page.getByPlaceholder('例如 order-service')).toHaveValue(name, { timeout: 90_000 })
@@ -1126,11 +1151,17 @@ test('live Service keeps its workload selector while editing a port', async ({ p
     await page.getByRole('button', { name: '保存并应用', exact: true }).click()
     await expect(page.getByText(/已保存|保存并应用/).first()).toBeVisible({ timeout: 120_000 })
 
-    const updated = await page.request.get(`${servicePath}/${name}`)
-    expect(updated.ok()).toBeTruthy()
-    const updatedBody = await updated.json()
-    expect(updatedBody.spec.selector).toEqual({ app: selectorValue })
-    expect(updatedBody.spec.ports?.[0]?.targetPort).toBe(8889)
+    await expect
+      .poll(
+        async () => {
+          const response = await page.request.get(`${servicePath}/${name}`)
+          if (!response.ok()) return ''
+          const body = await response.json()
+          return `${JSON.stringify(body.spec?.selector || {})}:${body.spec?.ports?.[0]?.targetPort}`
+        },
+        { timeout: 60_000 },
+      )
+      .toBe(`${JSON.stringify({ app: selectorValue })}:8889`)
 
     await expect
       .poll(

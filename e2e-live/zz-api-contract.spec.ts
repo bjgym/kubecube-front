@@ -191,6 +191,9 @@ test('live resource API contracts create read delete', async ({ page }) => {
 
   const control = `/api/v1/cube/proxy/clusters/${cluster}/apis/tenant.kubecube.io/v1`
   await deleteEventually(page, `${control}/tenants/live-api-tenant`)
+  // A tenant carries a finalizer and disappears asynchronously; creating the
+  // same name before it is gone is a 409 on a retry.
+  await waitGone(page, `${control}/tenants/live-api-tenant`)
   const tenant = await page.request.post(`${control}/tenants`, {
     data: {
       apiVersion: 'tenant.kubecube.io/v1',
@@ -261,6 +264,12 @@ test('live resource API contracts create read delete', async ({ page }) => {
   await deleteEventually(page, `${crdPath}/livecrds.live.kubecube.io`)
 
   const projectTenantPath = `/api/v1/cube/proxy/clusters/${cluster}/apis/tenant.kubecube.io/v1`
+  // The previous failed run may have left these behind. Delete the project
+  // before the tenant (the cascade can be asynchronous) and wait both out.
+  await deleteEventually(page, `${projectTenantPath}/projects/live-api-project`)
+  await deleteEventually(page, `${projectTenantPath}/tenants/live-api-project-tenant`)
+  await waitGone(page, `${projectTenantPath}/projects/live-api-project`)
+  await waitGone(page, `${projectTenantPath}/tenants/live-api-project-tenant`)
   const projectTenant = await page.request.post(`${projectTenantPath}/tenants`, {
     data: {
       apiVersion: 'tenant.kubecube.io/v1',
