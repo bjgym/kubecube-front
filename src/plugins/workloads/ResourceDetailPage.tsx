@@ -24,7 +24,7 @@ import { useResourceDefinition } from '@/api/resource-catalog'
 import { getResourceConfig, type ResourceConfig } from '@/config/resources'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
-import { CodeBlock, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
+import { CodeBlock, Field, FieldGrid, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { containerDetailPath } from '@/domain/container-route'
 import { podContainerRows, podHasRestartLoop } from '@/domain/pod-containers'
 import { filterPodsByRevision, revisionLabel, revisionRows } from '@/domain/deployment-revisions'
@@ -724,14 +724,13 @@ export function ResourceDetailPage({
                         PVC binding, config key counts, Ingress class. */}
                     {resource && factsFor(resource, config.key).length ? (
                       <Section title="资源概览" className="mt-4">
-                        <div className="console-form-grid">
+                        <FieldGrid>
                           {factsFor(resource, config.key).map((fact) => (
-                            <label key={fact.key} className="console-form-field">
-                              <span>{fact.label}</span>
+                            <Field key={fact.key} label={fact.label}>
                               <Typography.Text className="font-[var(--font-num)]">{fact.value}</Typography.Text>
-                            </label>
+                            </Field>
                           ))}
-                        </div>
+                        </FieldGrid>
                       </Section>
                     ) : null}
                     <Section title="标签与注解" className="mt-4">

@@ -1,6 +1,8 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
 import { CodeBlock, Field, FieldGrid, Panel, PanelBody, PanelToolbar, RowGrid, Section } from './primitives.tsx'
+
+afterEach(cleanup)
 
 /**
  * Every primitive must pass layout attributes through to its own element.

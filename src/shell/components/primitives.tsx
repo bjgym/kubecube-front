@@ -72,15 +72,21 @@ export function Section({
   description,
   children,
   className,
+  ...rest
 }: {
   title?: ReactNode
   extra?: ReactNode
   description?: ReactNode
   children: ReactNode
   className?: string
-}) {
+  /**
+   * `Section.title` is the ReactNode the heading renders; HTMLAttributes'
+   * string `title` (the hover tooltip) is not exposed, so a caller cannot
+   * accidentally set two different "titles".
+   */
+} & Omit<React.HTMLAttributes<HTMLElement>, 'title'>) {
   return (
-    <section className={cn('min-w-0', className)}>
+    <section className={cn('min-w-0', className)} {...rest}>
       {title || extra ? (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           {title ? <h3 className="m-0 text-base font-semibold text-ink">{title}</h3> : <span />}
@@ -102,15 +108,16 @@ export function Field({
   full = false,
   children,
   className,
+  ...rest
 }: {
   label: ReactNode
   hint?: ReactNode
   full?: boolean
   children: ReactNode
   className?: string
-}) {
+} & React.LabelHTMLAttributes<HTMLLabelElement>) {
   return (
-    <label className={cn('grid min-w-0 gap-1.5 text-xs text-ink-weak', full && 'col-span-full', className)}>
+    <label className={cn('grid min-w-0 gap-1.5 text-xs text-ink-weak', full && 'col-span-full', className)} {...rest}>
       <span className="font-medium">{label}</span>
       {children}
       {hint ? <span className="text-2xs text-ink-sub">{hint}</span> : null}
@@ -122,17 +129,29 @@ export function Field({
  * Two-column field grid, collapsing to one column when the viewport cannot
  * hold two usable halves.
  */
-export function FieldGrid({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn('grid gap-x-4 gap-y-3 md:grid-cols-2', className)}>{children}</div>
+export function FieldGrid({
+  children,
+  className,
+  ...rest
+}: { children: ReactNode; className?: string } & React.HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div className={cn('grid gap-x-4 gap-y-3 md:grid-cols-2', className)} {...rest}>
+      {children}
+    </div>
+  )
 }
 
 /**
  * A repeating row of equal controls with a trailing remove button. Used for
  * labels, annotations, environment variables, ports, routes and TLS entries.
  */
-export function RowGrid({ children, className }: { children: ReactNode; className?: string }) {
+export function RowGrid({
+  children,
+  className,
+  ...rest
+}: { children: ReactNode; className?: string } & React.HTMLAttributes<HTMLDivElement>) {
   return (
-    <div className={cn('grid items-center gap-2 [grid-template-columns:repeat(auto-fit,minmax(140px,1fr))_auto]', className)}>
+    <div className={cn('grid items-center gap-2 [grid-template-columns:repeat(auto-fit,minmax(140px,1fr))_auto]', className)} {...rest}>
       {children}
     </div>
   )
