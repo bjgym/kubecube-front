@@ -46,7 +46,7 @@ tests.
 On 2026-12-14 and 15 the suite was run against a real single-cluster install
 (`https://10.211.55.5:30444`, k0s 1.28.15). It reads its workspace from
 `KUBECUBE_LIVE_*` and provisions the objects it inspects. The last full run
-(2026-12-15) reported **45 passed, 3 skipped and 0 failed**; the skipped cases
+(2026-12-15) reported **46 passed, 3 skipped and 0 failed**; the skipped cases
 need a reachable member cluster. The live-only defects found along the way were
 fixed in the console (a Job's Pods dialog field selector the API rejects, a missing
 logseer plugin injection, the audit export reading a Blob as text, and a create
@@ -58,7 +58,7 @@ monitoring stack was brought back to one replica of Prometheus and thanos
 receive/query.
 
 `matrix.md` now carries `live:` evidence and `Live verified` on the rows whose
-operations the passing suite actually exercised (59 rows), and marks the two
+operations the passing suite actually exercised (60 rows), and marks the two
 member-dependent rows (`Cluster switch`, `Quick start inline quota/member`) as
 `Blocked`. Rows the suite does not touch stay `Mock verified`; a page load alone
 does not promote a row. Three live cases still skip without a member cluster,
