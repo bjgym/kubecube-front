@@ -169,49 +169,50 @@ export class ScopeService extends Service {
   }
 
   /**
-   * A scope change navigates where the change leaves the operator.
+   * A scope change is transactional: it navigates first and only records the
+   * new scope once the router and its leave guards have accepted the target.
    *
    * Tenant and project changes drop the dependent scope and return to the
    * workspace overview; a cluster change or a change made on a resource detail
    * or editor page returns to that resource's list, because the detail page's
    * object belongs to the scope that was just left. `scope-transition.ts` owns
    * that decision and the query it produces.
+   *
+   * The store used to write the new state, commit the query and then force the
+   * navigation through the guards. A dirty editor's refusal therefore arrived
+   * after the scope and the URL had already changed, and the force discarded
+   * the form the prompt was protecting. Navigation now runs with the guards in
+   * charge; when they refuse, nothing is written and the URL is untouched.
    */
-  private navigateFor(field: ScopeField, value: string): void {
+  private async changeScope(field: ScopeField, value: string): Promise<boolean> {
     const router = this.ctx.root.router
-    if (!router) return
+    if (!router) return false
     const next = scopeChangeQuery(field, value, this.state)
     const resolved = router.resolve(router.path)
     const path = scopeChangePath(field, { path: router.path, params: resolved?.params || {} })
-    void router.navigate(`${path}?${new URLSearchParams(next).toString()}`, { force: true })
+    const search = new URLSearchParams(next).toString()
+    const accepted = await router.navigate(`${path}${search ? `?${search}` : ''}`)
+    if (!accepted) return false
+    // The router subscription may have started loading the new scope already;
+    // awaiting it here keeps the caller's completion tied to the loaded state.
+    await this.applyRouteScope(next)
+    return true
   }
 
   async setTenant(value: string): Promise<void> {
-    this.update({ tenant: value, project: '', namespace: '', permissions: {} })
-    this.commitQuery()
-    this.navigateFor('tenant', value)
-    await this.loadChildren()
+    await this.changeScope('tenant', value)
   }
 
   async setProject(value: string): Promise<void> {
-    this.update({ project: value, namespace: '', permissions: {} })
-    this.commitQuery()
-    this.navigateFor('project', value)
-    await this.loadChildren()
+    await this.changeScope('project', value)
   }
 
   async setCluster(value: string): Promise<void> {
-    this.update({ cluster: value, namespace: '', permissions: {} })
-    this.commitQuery()
-    this.navigateFor('cluster', value)
-    await this.loadChildren()
+    await this.changeScope('cluster', value)
   }
 
   async setNamespace(value: string): Promise<void> {
-    this.update({ namespace: value })
-    this.commitQuery()
-    this.navigateFor('namespace', value)
-    await this.loadPermissions()
+    await this.changeScope('namespace', value)
   }
 
   canWrite(resource: string): boolean {
@@ -327,23 +328,6 @@ export class ScopeService extends Service {
     }
   }
 
-  private async loadChildren(): Promise<void> {
-    const user = this.ctx.root.auth?.user
-    if (!user) return
-    this.update({ loading: true, error: null })
-    try {
-      await this.loadProjects(this.state.project)
-      await this.loadNamespaces(this.state.namespace)
-      await this.loadPermissions()
-      this.update({ initialized: true })
-      this.commitQuery()
-    } catch (error) {
-      this.update({ error: errorMessage(error) })
-    } finally {
-      this.update({ loading: false })
-    }
-  }
-
   /**
    * Rewrites the scope keys and keeps everything else the URL carries.
    *
@@ -363,7 +347,10 @@ export class ScopeService extends Service {
     })
     if (nextSearch === router.search) return
     this.lastSearch = nextSearch
-    void router.replace(`${router.path}${nextSearch}`, { preserveQuery: false })
+    // Canonicalizing the URL to the scope that is already loaded is not a user
+    // navigation; a leave guard that has not unmounted yet must not intercept
+    // it (that would prompt for a change the operator already confirmed).
+    void router.replace(`${router.path}${nextSearch}`, { preserveQuery: false, force: true })
   }
 
   private update(patch: Partial<ScopeState>): void {

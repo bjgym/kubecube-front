@@ -152,6 +152,34 @@ test('workspace overview and four-level ScopeBar switches use History API URLs',
   await screenshot(page, 'workspace-history-scope')
 })
 
+test('a dirty editor asks before a scope change and keeps its form on refusal', async ({ page }) => {
+  await login(page, `/control/deployments/create?${scope}`)
+  await expect(page.getByRole('heading', { name: '部署应用', exact: true })).toBeVisible()
+  // The body remounts when the scope finishes loading; wait for the space
+  // before editing so the fill is not discarded by that mount.
+  await expect(page.locator('.scope-select').filter({ hasText: '空间' })).toContainText('online-shop')
+  const name = page.getByPlaceholder('例如 order-service')
+  await expect(name).toHaveValue('example-app')
+  await name.fill('scope-transaction-probe')
+
+  await chooseScope(page, '集群', '预发集群 · 杭州')
+  const dialog = page.locator('.ant-modal')
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: '继续编辑', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page).toHaveURL(/control\/deployments\/create/)
+  await expect(page).toHaveURL(/cluster=production-shanghai/)
+  await expect(page).toHaveURL(/namespace=online-shop/)
+  await expect(name).toHaveValue('scope-transaction-probe')
+
+  await chooseScope(page, '集群', '预发集群 · 杭州')
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: '放弃修改', exact: true }).click()
+  await expect(page).toHaveURL(/control\/deployments\/list/)
+  await expect(page).toHaveURL(/cluster=staging-hangzhou/)
+  await expect(page.getByRole('heading', { name: 'Deployments', exact: true }).first()).toBeVisible()
+})
+
 test('workloads list, create, detail, YAML editor, YAML composer and CRD pages', async ({ page }) => {
   await login(page, `/control/deployments/list?${scope}`)
   await expect(page.getByRole('heading', { name: 'Deployments', exact: true }).first()).toBeVisible()

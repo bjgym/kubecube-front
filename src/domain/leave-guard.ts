@@ -2,12 +2,15 @@
  * The unsaved-change confirmation every editor needs.
  *
  * The Vue console registered an `onBeforeRouteLeave` guard on the resource
- * editor: leaving with a changed form asked first. The React console shipped
- * `router.registerLeaveGuard` and no caller at all, and the shell navigates with
- * `force: true`, so a half-filled form was dropped by a single sidebar click.
+ * editor: leaving with a changed form asked first. The React console routes
+ * through the same kind of guard now: a navigation waits for `confirmLeave()`
+ * and is cancelled when the operator chooses to keep editing.
  */
 
 export const LEAVE_PROMPT = '当前表单有未保存的修改，离开将丢失这些修改。确定离开吗？'
+export const LEAVE_CONFIRM_TITLE = '未保存的修改'
+export const LEAVE_KEEP_EDITING = '继续编辑'
+export const LEAVE_DISCARD = '放弃修改'
 
 export interface LeaveGuard {
   dirty(): boolean

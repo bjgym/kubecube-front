@@ -12,13 +12,14 @@ import { secretFormAdapter, type SecretForm } from '@/domain/resource-editor/ada
 import { serviceFormAdapter, type ServiceForm } from '@/domain/resource-editor/adapters/service'
 import { mergeIngressSpec, type IngressRuleForm, type IngressTlsForm } from '@/domain/ingress'
 import { containerToForm, newContainer, podFormFromSpec, type ContainerForm, type WorkloadPodForm } from '@/domain/workload'
-import { formFingerprint, isDirty, LEAVE_PROMPT } from '@/domain/leave-guard'
+import { formFingerprint, isDirty } from '@/domain/leave-guard'
 import { buildWorkloadSpec, isWorkloadKey } from '@/domain/workload-spec'
 import { logConfigFormFromResource, logConfigSpec } from '@/domain/logconfig-form'
 import type { LogConfigForm } from '@/domain/logconfig-form'
 import { LogConfigGuide } from './LogConfigGuide'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { MonacoYamlEditor } from '@/shell/components/MonacoYamlEditor'
+import { confirmLeave } from '@/shell/confirm'
 import { ErrorState, LoadingState } from '@/shell/components/feedback.tsx'
 import { Field, FieldGrid, KeyValueEditor, Panel, PanelBody, PanelToolbar, RowGrid, Section } from '@/shell/components/primitives.tsx'
 import { AdvancedContainerPanel } from './AdvancedContainerPanel'
@@ -858,28 +859,48 @@ function ResourceEditorBody({
   const clusterInfo = scope.clusters.find((c) => c.clusterName === scope.cluster)
   const effectiveConfig = useResourceDefinition(config, clusterInfo)
   const queryClient = useQueryClient()
-  const [mode, setMode] = useState<'guided' | 'yaml'>(GUIDED_KEYS.has(config.key) ? 'guided' : 'yaml')
-  const [yamlContent, setYamlContent] = useState(() => toYAML(existing || defaultResourceYaml(config, scope.namespace)))
+  const guided = GUIDED_KEYS.has(config.key)
+  const [mode, setMode] = useState<'guided' | 'yaml'>(guided ? 'guided' : 'yaml')
+  // The object the form opened from. Guided editors build their form from the
+  // same helper, so this is the untouched baseline for both views.
+  const initialResource = useMemo(
+    () =>
+      guided
+        ? buildGuidedResource(config, guideState(config, existing, scope.namespace), existing)
+        : existing || defaultResourceYaml(config, scope.namespace),
+    // The fingerprint is captured once: it describes the form as it opened.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  )
+  const initialImages = useMemo(
+    () => imageRows(existing),
+    // Captured with the opened resource; the image rows that were there then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  )
+  const initialModel = useMemo(
+    () => formFingerprint({ yaml: toYAML(initialResource), images: initialImages }),
+    [initialImages, initialResource],
+  )
+  const [yamlContent, setYamlContent] = useState(() => toYAML(initialResource))
   const [guidedResource, setGuidedResource] = useState<KubeResource | undefined>()
-  const [images, setImages] = useState(() => imageRows(existing))
+  const [images, setImages] = useState(() => initialImages)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const ready = scopeReady(scope, config)
   const editing = Boolean(name)
   const context = resourceContext(scope, name)
-  // Leaving with a changed form asks first. `registerLeaveGuard` shipped with
-  // the rewrite and had no caller, and the shell navigates with `force: true`,
-  // so one sidebar click discarded a half-filled form.
-  const initialModel = useMemo(
-    () => formFingerprint({ yaml: toYAML(existing || defaultResourceYaml(config, scope.namespace)), mode }),
-    // The fingerprint is captured once: it describes the form as it opened.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  )
+  // Leaving with a changed form asks first. The comparison follows whichever
+  // view is active — the guided builder's resource or the YAML text — plus the
+  // image rows of 滚动更新. Comparing only `yamlContent` missed guided edits
+  // and image changes, so those forms left without a prompt.
   useEffect(() => {
-    const guard = () => !isDirty(initialModel, { yaml: yamlContent, mode }) || window.confirm(LEAVE_PROMPT)
+    const guard = () => {
+      const content = mode === 'yaml' ? yamlContent : toYAML(guidedResource ?? initialResource)
+      return !isDirty(initialModel, { yaml: content, images }) || confirmLeave()
+    }
     return ctx.router.registerLeaveGuard(`workload-editor:${config.key}:${name || 'new'}`, guard)
-  }, [ctx, config.key, initialModel, mode, name, yamlContent])
+  }, [ctx, config.key, guidedResource, images, initialModel, initialResource, mode, name, yamlContent])
 
   const submitMutation = useMutation({
     mutationFn: async () => {
