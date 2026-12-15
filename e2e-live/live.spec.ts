@@ -811,8 +811,13 @@ test('live four-role identities from the backend', async ({ browser, page }) => 
       }
     }
     await page.waitForTimeout(2000)
-    for (const user of users) await ensureLiveUser(page, user, secret)
-    await resetLiveUserBindings(page, 'live-normal-user')
+    for (const user of users) {
+      await ensureLiveUser(page, user, secret)
+      // Clear stale grants too: a previous run under the old label precedence
+      // leaves a project grant recorded at tenant scope, and the user update
+      // endpoint cannot remove it.
+      await resetLiveUserBindings(page, user)
+    }
     await page.waitForTimeout(2000)
     await ensureLiveBinding(page, users[0]!, 'kubecube-tenant-digital-retail', 'tenant-admin', 'digital-retail')
     await ensureLiveBinding(page, users[1]!, 'kubecube-project-online-business', 'project-admin', 'digital-retail', 'online-business')
@@ -857,8 +862,13 @@ test('live four-role menus and direct URL boundaries', async ({ browser, page })
   const users = ['live-tenant-admin', 'live-project-admin', 'live-normal-user']
   await login(page)
   try {
-    for (const user of users) await ensureLiveUser(page, user, secret)
-    await resetLiveUserBindings(page, 'live-normal-user')
+    for (const user of users) {
+      await ensureLiveUser(page, user, secret)
+      // Clear stale grants too: a previous run under the old label precedence
+      // leaves a project grant recorded at tenant scope, and the user update
+      // endpoint cannot remove it.
+      await resetLiveUserBindings(page, user)
+    }
     await page.waitForTimeout(2000)
     await ensureLiveBinding(page, users[0]!, 'kubecube-tenant-digital-retail', 'tenant-admin', 'digital-retail')
     await ensureLiveBinding(page, users[1]!, 'kubecube-project-online-business', 'project-admin', 'digital-retail', 'online-business')
