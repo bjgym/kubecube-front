@@ -25,7 +25,7 @@ async function login(page: Page) {
   await page.getByPlaceholder('请输入账号').fill(userName)
   await page.getByPlaceholder('请输入密码').fill(password)
   await page.getByRole('button', { name: /登\s*录/ }).click()
-  await expect(page).not.toHaveURL(/#\/login/, { timeout: 45_000 })
+  await expect(page).not.toHaveURL(/\/login(?:\?|$)/, { timeout: 45_000 })
   await page.waitForTimeout(1500)
 }
 
