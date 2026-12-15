@@ -24,7 +24,7 @@ import { clusterApi, clusterInstallApi } from '@/api/cluster'
 import { resourceApi } from '@/api/resource'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState } from '@/shell/components/feedback.tsx'
-import { FieldGrid, Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
+import { CodeBlock, FieldGrid, Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { StatusBadge } from '@/shell/components/feedback.tsx'
 import { useFeatureState } from '@/shell/feature-service'
 import type { ClusterInfo, OnboardCommand } from '@/types/api'
@@ -705,9 +705,9 @@ function RegisterOnboardPanel({ clusterName, onClusterName }: { clusterName: str
               </Button>
             </div>
           </div>
-          <pre className="mb-2 overflow-auto rounded-md border border-line-soft bg-lane p-3 font-mono text-xs whitespace-pre-wrap break-all">
+          <CodeBlock className="mb-2" wrap="anywhere">
             {live.command}
-          </pre>
+          </CodeBlock>
           <Alert
             className="mb-4"
             type="warning"

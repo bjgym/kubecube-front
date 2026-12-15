@@ -17,7 +17,7 @@ import type {
 } from '../domain/types'
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { StateBlock } from '../components/StateBlock'
-import { Section } from '@/shell/components/primitives.tsx'
+import { CodeBlock, Section } from '@/shell/components/primitives.tsx'
 
 interface StageForm extends PipelineStageSpec {
   source_index?: number
@@ -664,29 +664,16 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
             className="mt-3"
             title="Dockerfile / Nginx 预览"
             extra={
-              <Button
-                size="small"
-                icon={<FileCode2 size={13} />}
-                loading={previewLoading}
-                onClick={() => void refreshPreview()}
-              >
+              <Button size="small" icon={<FileCode2 size={13} />} loading={previewLoading} onClick={() => void refreshPreview()}>
                 刷新预览
               </Button>
             }
           >
-            <pre
-              className="m-0 max-h-72 overflow-auto rounded-md border border-line-soft bg-lane p-3 font-mono text-xs whitespace-pre-wrap break-all"
-              data-testid="baseline-project-dockerfile-preview"
-            >
-              {previewText || localDockerfilePreview(draft)}
-            </pre>
+            <CodeBlock data-testid="baseline-project-dockerfile-preview">{previewText || localDockerfilePreview(draft)}</CodeBlock>
             {projectType === 'web_spa' ? (
-              <pre
-                className="mt-2 mb-0 max-h-72 overflow-auto rounded-md border border-line-soft bg-lane p-3 font-mono text-xs whitespace-pre-wrap break-all"
-                data-testid="baseline-project-nginx-preview"
-              >
+              <CodeBlock className="mt-2" data-testid="baseline-project-nginx-preview">
                 {nginxProxyPreview(draft)}
-              </pre>
+              </CodeBlock>
             ) : null}
           </Section>
         </Form>

@@ -27,8 +27,6 @@ const tokenFile = join(srcRoot, 'shell', 'tokens.css')
 const cssExtensions = new Set(['.css'])
 const sourceExtensions = new Set(['.ts', '.tsx'])
 
-const colourLiteral = /(?:^|[^\w-])(#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|rgba?\(|hsla?\()/
-
 /** Class names that must never appear again; each names its replacement. */
 const bannedClassNames = [
   ['text-gray-400', 'text-ink-sub'],
@@ -68,6 +66,22 @@ function lineOf(text, index) {
   let line = 1
   for (let cursor = 0; cursor < index; cursor += 1) if (text[cursor] === '\n') line += 1
   return line
+}
+
+/**
+ * Maps an index inside the filtered class-line text back to the source file.
+ * Both texts share line order, so counting the newlines up to the match and
+ * then locating that line's start in the source gives the right offset.
+ */
+function indexOfLine(sourceText, filteredText, filteredIndex) {
+  const lineNumber = lineOf(filteredText, filteredIndex)
+  let offset = 0
+  for (let seen = 1; seen < lineNumber; seen += 1) {
+    const next = sourceText.indexOf('\n', offset)
+    if (next === -1) return offset
+    offset = next + 1
+  }
+  return offset
 }
 
 const declaredRoles = new Set()
@@ -128,27 +142,39 @@ for (const file of walk(srcRoot, sourceExtensions)) {
 // Rule 5 — off-scale type sizes and radii, and arbitrary pixel values for them.
 // The scale exists so a page reads as the same hierarchy everywhere; a size
 // outside it is a local decision that never reaches the other plugins.
-// `text-[var(--color-*)]` is a colour written as an arbitrary value, not a
+// A colour written as an arbitrary value (`text-[var(--color-…)]`) is not a
 // size; it is caught by the colour-literal rules instead.
 const offScaleSize = /\btext-(?:sm|base|lg|xl|2xl|3xl|4xl|5xl|6xl|7xl|8xl|9xl)(?![\w-])|\btext-\[(?!var\(--color)[^\]]*\]/g
 const offScaleRadius = /\brounded-(?:none|sm|md|lg|xl|2xl|3xl|\[[^\]]*\])(?![\w-])|\brounded\s*\}|\brounded(?![\w-])/g
-for (const file of walk(srcRoot, new Set(['.tsx', '.ts']))) {
+for (const file of walk(srcRoot, new Set(['.tsx']))) {
   const text = stripComments(readFileSync(file, 'utf8'))
-  for (const match of text.matchAll(offScaleSize)) {
+  // Only class-bearing lines are scanned. A domain module may legitimately
+  // name a local `rounded` or write `text` in prose; a class token lives on a
+  // line that also names where it is applied.
+  const classLines = text
+    .split('\n')
+    .filter((line) => /\b(?:className|classNames|label|title)\s*[:=]|(?:^|[^\w])cn\(/.test(line))
+    .join('\n')
+  for (const match of classLines.matchAll(offScaleSize)) {
     // The mapped steps are exactly 2xs/xs/sm/base/lg/xl; anything else, and any
     // arbitrary pixel value, is reported.
     const name = match[0]
     if (!/^text-(?:2xs|xs|sm|base|lg|xl)$/.test(name)) {
-      report(file, text, match.index, `uses the off-scale type size ${name}; the steps are text-2xs/xs/sm/base/lg/xl`)
+      report(
+        file,
+        text,
+        indexOfLine(text, classLines, match.index),
+        `uses the off-scale type size ${name}; the steps are text-2xs/xs/sm/base/lg/xl`,
+      )
     }
   }
-  for (const match of text.matchAll(offScaleRadius)) {
+  for (const match of classLines.matchAll(offScaleRadius)) {
     if (/^rounded-(?:xs|sm|md|lg)$/.test(match[0])) continue
     if (/^rounded-full/.test(match[0])) continue
     report(
       file,
       text,
-      match.index,
+      indexOfLine(text, classLines, match.index),
       `uses the off-scale radius ${match[0].trim()}; the steps are rounded-xs/sm/md/lg (rounded-full is a shape)`,
     )
   }

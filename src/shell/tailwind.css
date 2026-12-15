@@ -3,6 +3,22 @@
 @import 'tailwindcss/utilities.css' layer(utilities);
 
 /*
+ * Scan the application's sources and nothing else.
+ *
+ * Tailwind treats every text file it can reach as a class-candidate list, and
+ * it starts from the project root. `scripts/check-ui-contract.mjs` explains the
+ * rules in prose and quotes a colour class name while doing it; that comment
+ * compiled into a real CSS rule, and the minifier could not parse the `…` in
+ * it. Tooling and documentation are not application source, so they are
+ * excluded explicitly — a class name belongs in a component or in this file,
+ * never in an explanation of the rules.
+ */
+@source '../../src';
+@source not '../../scripts';
+@source not '../../e2e';
+@source not '../../e2e-live';
+
+/*
  * Utility colour names are aliases of `tokens.css` roles, never new values.
  * Writing `bg-brand` therefore reads the same variable the shell stylesheet and
  * the Ant Design theme read, which is what makes a token change reach every

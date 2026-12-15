@@ -31,8 +31,16 @@ export function Panel({ className, children, ...rest }: { className?: string; ch
  * A panel's padding region. The panel itself stays unpadded so a table or a
  * toolbar can reach its edges; content blocks wrap themselves in this.
  */
-export function PanelBody({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cn('px-5 py-4', className)}>{children}</div>
+export function PanelBody({
+  className,
+  children,
+  ...rest
+}: { className?: string; children: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div className={cn('px-4 py-3.5', className)} {...rest}>
+      {children}
+    </div>
+  )
 }
 
 /**
@@ -127,5 +135,42 @@ export function RowGrid({ children, className }: { children: ReactNode; classNam
     <div className={cn('grid items-center gap-2 [grid-template-columns:repeat(auto-fit,minmax(140px,1fr))_auto]', className)}>
       {children}
     </div>
+  )
+}
+
+/**
+ * A preformatted block: commands, JSON, rendered manifests, Dockerfiles.
+ *
+ * These were written out as the same eleven-utility string in five plugins —
+ * sometimes with the padding and wrap mode spelled differently — so a change to
+ * the console's code block reached whichever copy was edited and none of the
+ * others. `wrap` is the one real variation: a JSON dump wraps anywhere to keep
+ * a long key visible, a command wraps at word boundaries so it stays readable.
+ */
+export function CodeBlock({
+  className,
+  wrap = 'word',
+  maxHeight = '18rem',
+  children,
+  style,
+  ...rest
+}: {
+  className?: string
+  wrap?: 'word' | 'anywhere'
+  maxHeight?: string
+  children: ReactNode
+} & React.HTMLAttributes<HTMLPreElement>) {
+  return (
+    <pre
+      className={cn(
+        'm-0 overflow-auto rounded-md border border-line-soft bg-lane p-3 font-mono text-xs whitespace-pre-wrap text-ink',
+        wrap === 'anywhere' ? 'break-all' : 'break-words',
+        className,
+      )}
+      style={maxHeight === 'none' ? style : { maxHeight, ...style }}
+      {...rest}
+    >
+      {children}
+    </pre>
   )
 }

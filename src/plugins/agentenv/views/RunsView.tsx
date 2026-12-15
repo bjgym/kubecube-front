@@ -278,7 +278,11 @@ function RunDetail({ context, run, onRefresh }: { context: AgentEnvContext; run:
                         </Button>
                       </div>
                       {/\.(png|jpg|jpeg|webp)$/i.test(artifact.name) ? (
-                        <img src={url} alt={artifact.name} className="max-h-96 max-w-full rounded-md border border-line-soft object-contain" />
+                        <img
+                          src={url}
+                          alt={artifact.name}
+                          className="max-h-96 max-w-full rounded-md border border-line-soft object-contain"
+                        />
                       ) : null}
                     </div>
                   )
