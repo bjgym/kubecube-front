@@ -40,6 +40,16 @@
   --color-warning: #c07817;
   --color-danger: #c83b3b;
   --color-info: #326b9f;
+  /* The soft fill and outline a status tag or alert paints; the role above is
+     its text and border emphasis. */
+  --color-online-soft: #ecf5f2;
+  --color-online-border: #a7d0c1;
+  --color-warning-soft: #faf4ec;
+  --color-warning-border: #e7cca7;
+  --color-danger-soft: #fbefef;
+  --color-danger-border: #eab5b5;
+  --color-info-soft: #eff3f7;
+  --color-info-border: #b1c7db;
 
   /* Chart series. Fixed across themes so a series keeps its identity. */
   --chart-1: #5b6cff;
@@ -120,6 +130,14 @@ html.dark {
   --color-warning: #e2a84d;
   --color-danger: #ef7777;
   --color-info: #80aede;
+  --color-online-soft: #24413a;
+  --color-online-border: #326955;
+  --color-warning-soft: #3e3b2d;
+  --color-warning-border: #6e5b36;
+  --color-danger-soft: #403235;
+  --color-danger-border: #734648;
+  --color-info-soft: #2c3c47;
+  --color-info-border: #455d73;
   --color-mask: rgba(0, 0, 0, 0.56);
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
   --shadow-hover: 0 5px 18px rgba(0, 0, 0, 0.34);

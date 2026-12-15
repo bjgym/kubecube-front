@@ -8,6 +8,7 @@ import type { EnvironmentInstance, MiddlewarePreset, ResetEnvironmentPayload } f
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { EnvironmentInspector } from '../components/EnvironmentInspector'
 import { StateBlock } from '../components/StateBlock'
+import { toneTagColor, type Tone } from '@/shell/components/feedback.tsx'
 import { Card, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 
 interface CreateEnvironmentForm {
@@ -284,14 +285,16 @@ export function EnvironmentsView({
               dataIndex: 'isolation_mode',
               width: 130,
               render: (value: EnvironmentInstance['isolation_mode']) => (
-                <Tag color={value === 'dedicated_ns' ? 'orange' : 'blue'}>{value === 'dedicated_ns' ? '独占命名空间' : '共享空间'}</Tag>
+                <Tag color={toneTagColor(value === 'dedicated_ns' ? 'warning' : 'info')}>
+                  {value === 'dedicated_ns' ? '独占命名空间' : '共享空间'}
+                </Tag>
               ),
             },
             {
               title: '状态',
               dataIndex: 'status',
               width: 110,
-              render: (value: string) => <Tag color={statusColor(value)}>{value}</Tag>,
+              render: (value: string) => <Tag color={toneTagColor(environmentStatusTone(value))}>{value}</Tag>,
             },
             { title: '过期时间', dataIndex: 'expires_at', width: 190 },
             {
@@ -693,9 +696,9 @@ export function EnvironmentsView({
   )
 }
 
-function statusColor(status: string): string {
+function environmentStatusTone(status: string): Tone {
   if (status === 'running') return 'success'
-  if (status === 'failed') return 'error'
-  if (status === 'deleted') return 'default'
+  if (status === 'failed') return 'danger'
+  if (status === 'deleted') return 'neutral'
   return 'warning'
 }

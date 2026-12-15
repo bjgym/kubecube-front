@@ -17,11 +17,18 @@ import { cn } from './cn.ts'
 
 export type Tone = 'success' | 'warning' | 'danger' | 'info' | 'neutral'
 
+/**
+ * One tone, one Ant Design status tag. These are status names, not preset palette
+ * names (`green`, `orange`, …): `design-tokens.ts` bridges the status palette
+ * from `tokens.css`, whereas a preset picks from Ant Design's fixed ramp that no
+ * token edit can move. `processing` is Ant Design's informational status, so
+ * `info` uses it; `neutral` stays the default tag.
+ */
 const toneTag: Record<Tone, string | undefined> = {
-  success: 'green',
-  warning: 'orange',
-  danger: 'red',
-  info: 'blue',
+  success: 'success',
+  warning: 'warning',
+  danger: 'error',
+  info: 'processing',
   neutral: undefined,
 }
 
@@ -170,9 +177,23 @@ export function StatusBadge({ status, tone, children }: { status?: string | null
 }
 
 /**
- * The tag palette for server-supplied semantic colours, so a plugin passing a
- * tone never invents a literal.
+ * The tag palette for server-supplied semantic tones, so a plugin passing a tone
+ * never invents a literal or reaches for an Ant Design preset.
  */
 export function toneTagColor(tone: Tone): string | undefined {
   return toneTag[tone]
+}
+
+/**
+ * Timeline's dot understands four colour names and otherwise treats the value as
+ * a raw CSS custom-property value. A status name (`success`, `error`) is not a
+ * colour there, so it paints nothing; a token reference resolves in the browser
+ * against the same status roles the tag reads.
+ */
+export function toneTimelineColor(tone: Tone): string {
+  if (tone === 'success') return 'var(--color-online)'
+  if (tone === 'warning') return 'var(--color-warning)'
+  if (tone === 'danger') return 'var(--color-danger)'
+  if (tone === 'info') return 'var(--color-info)'
+  return 'var(--color-text-sub)'
 }

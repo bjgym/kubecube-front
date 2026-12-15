@@ -6,6 +6,7 @@ import { Boxes, FileCode2, MoreHorizontal, Plus, RefreshCw, Search } from 'lucid
 import { useState } from 'react'
 import { resourceApi, type ResourceDefinition } from '@/api/resource'
 import { PageHeader } from '@/shell/components/PageHeader'
+import { toneTagColor } from '@/shell/components/feedback.tsx'
 import { Field, FieldGrid, Panel, PanelBody, PanelToolbar, Section, SectionTitle } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import type { PageProps } from '@/shell/ui-service'
@@ -203,7 +204,9 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
     {
       title: '作用域',
       width: 130,
-      render: (_value, crd) => <Tag color={crd.spec?.scope === 'Cluster' ? 'gold' : 'green'}>{crd.spec?.scope || 'Unknown'}</Tag>,
+      render: (_value, crd) => (
+        <Tag color={toneTagColor(crd.spec?.scope === 'Cluster' ? 'warning' : 'success')}>{crd.spec?.scope || 'Unknown'}</Tag>
+      ),
     },
     {
       title: '创建时间',
@@ -569,7 +572,10 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
             <SectionTitle className="mt-4 mb-2">可用版本</SectionTitle>
             <Space wrap>
               {versionsOf(crd).map((entry) => (
-                <Tag key={entry.name} color={entry.name === version ? 'blue' : entry.storage ? 'gold' : undefined}>
+                <Tag
+                  key={entry.name}
+                  color={entry.name === version ? toneTagColor('info') : entry.storage ? toneTagColor('warning') : undefined}
+                >
                   {entry.name}
                   {entry.storage ? ' · 存储版本' : ''}
                   {entry.name === version ? ' · 当前' : ''}
@@ -584,7 +590,7 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
         <PanelToolbar
           start={
             <Space wrap>
-              <Tag color={crd?.spec?.scope === 'Namespaced' ? 'green' : 'gold'}>{crd?.spec?.scope || '—'}</Tag>
+              <Tag color={toneTagColor(crd?.spec?.scope === 'Namespaced' ? 'success' : 'warning')}>{crd?.spec?.scope || '—'}</Tag>
               <Typography.Text type="secondary">
                 {definition?.group}/{version}
               </Typography.Text>

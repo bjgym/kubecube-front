@@ -14,6 +14,7 @@ import type {
 } from '../domain/types'
 import { StateBlock } from '../components/StateBlock'
 import { AgentEnvTable } from '../components/AgentEnvTable'
+import { toneTagColor } from '@/shell/components/feedback.tsx'
 import { Card, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 
 interface PresetForm extends MiddlewarePreset {
@@ -326,7 +327,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
               render: (value: string, row) => (
                 <Space size={4}>
                   <span>{value}</span>
-                  {row.agent_cli_config?.builtin ? <Tag color="blue">预制</Tag> : null}
+                  {row.agent_cli_config?.builtin ? <Tag color={toneTagColor('info')}>预制</Tag> : null}
                 </Space>
               ),
             },

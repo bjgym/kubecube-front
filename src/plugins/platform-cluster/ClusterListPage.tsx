@@ -23,9 +23,8 @@ import { useMemo, useState } from 'react'
 import { clusterApi, clusterInstallApi } from '@/api/cluster'
 import { resourceApi } from '@/api/resource'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { ErrorState } from '@/shell/components/feedback.tsx'
+import { ErrorState, StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
 import { CodeBlock, FieldGrid, Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
-import { StatusBadge } from '@/shell/components/feedback.tsx'
 import { useFeatureState } from '@/shell/feature-service'
 import type { ClusterInfo, OnboardCommand } from '@/types/api'
 import { record, userFacingError } from '../shared'
@@ -275,7 +274,7 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
           const label = onboardPathLabel(mode)
           return mode ? (
             <Tooltip title={`平台持有凭据：${credentialLabel(clusterCredentialKind(cluster))}`}>
-              <Tag color={mode === 'register' ? 'green' : 'blue'}>{label}</Tag>
+              <Tag color={toneTagColor(mode === 'register' ? 'success' : 'info')}>{label}</Tag>
             </Tooltip>
           ) : (
             <Tooltip title="这条记录写入时平台还没有记录接入方式，无法判断平台持有什么凭据。">

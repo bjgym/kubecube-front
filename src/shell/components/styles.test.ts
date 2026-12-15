@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { theme as antdTheme } from 'antd'
-import { antdThemeConfig, componentTokens, seedNumberRoles, seedRoles, seedTokensFor } from '../design-tokens.ts'
+import { antdThemeConfig, componentTokens, seedNumberRoles, seedRoles, seedTokensFor, statusSurfaceRoles } from '../design-tokens.ts'
 
 const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8')
 
@@ -70,6 +70,23 @@ describe('the utility mapping', () => {
       expect(mappedColours.has(name)).toBe(true)
     }
   })
+
+  it('maps the status surface roles to utilities', () => {
+    // A status tint is read from a component as a role too; mapping it keeps a
+    // custom badge on the same palette as an Ant Design tag or alert.
+    for (const name of [
+      'online-soft',
+      'online-border',
+      'warning-soft',
+      'warning-border',
+      'danger-soft',
+      'danger-border',
+      'info-soft',
+      'info-border',
+    ]) {
+      expect(mappedColours.has(name)).toBe(true)
+    }
+  })
 })
 
 describe('the Ant Design bridge', () => {
@@ -132,6 +149,51 @@ describe('the Ant Design bridge', () => {
     // Each appearance carries its own seeds: the roles have concrete values per
     // theme block, and antd derives its ramps from them.
     expect(antdThemeConfig(true).token).not.toEqual(antdThemeConfig(false).token)
+  })
+
+  it('pins each status surface to a declared soft or border role', () => {
+    // The failure this pins: tag and alert tints falling out of antd's arithmetic
+    // ramp, which is a desaturated approximation (`green1` from `#17835c` is
+    // grey) and never moves when a status role is edited.
+    const dangling = Object.values(statusSurfaceRoles).filter((role) => !declaredRoles.has(role))
+    expect(dangling).toEqual([])
+    for (const isDark of [false, true]) {
+      const block = isDark
+        ? tokensCss.slice(tokensCss.indexOf('html.dark {'), tokensCss.lastIndexOf('\n}'))
+        : tokensCss.slice(tokensCss.indexOf(':root {'), tokensCss.indexOf('\n}'))
+      const tokens = seedTokensFor(isDark)
+      for (const [alias, role] of Object.entries(statusSurfaceRoles)) {
+        const appearance = isDark ? 'dark' : 'light'
+        const declared = block.match(new RegExp(`--${role}\\s*:\\s*([^;]+);`))?.[1]?.trim()
+        expect(declared, `${appearance} ${role}`).toBeDefined()
+        expect(tokens[alias as keyof typeof statusSurfaceRoles], `${appearance} ${alias}`).toBe(declared)
+      }
+    }
+  })
+
+  it('resolves status tags to the token roles instead of the derived ramp', () => {
+    // What a `color="success"` tag, a `StatusBadge` and an Alert actually paint:
+    // the status role is their text, the soft role their fill and the border role
+    // their outline.
+    const light = antdTheme.getDesignToken(antdThemeConfig(false))
+    const dark = antdTheme.getDesignToken(antdThemeConfig(true))
+    expect(light.colorSuccess).toBe('#17835c')
+    expect(light.colorSuccessBg).toBe('#ecf5f2')
+    expect(light.colorSuccessBorder).toBe('#a7d0c1')
+    expect(light.colorWarningBg).toBe('#faf4ec')
+    expect(light.colorErrorBg).toBe('#fbefef')
+    expect(light.colorInfoBg).toBe('#eff3f7')
+    expect(light.colorErrorBorder).toBe('#eab5b5')
+    expect(light.colorWarningBorder).toBe('#e7cca7')
+    expect(light.colorInfoBorder).toBe('#b1c7db')
+    expect(dark.colorSuccessBg).toBe('#24413a')
+    expect(dark.colorSuccessBorder).toBe('#326955')
+    expect(dark.colorWarningBg).toBe('#3e3b2d')
+    expect(dark.colorErrorBg).toBe('#403235')
+    expect(dark.colorInfoBg).toBe('#2c3c47')
+    expect(dark.colorErrorBorder).toBe('#734648')
+    expect(dark.colorWarningBorder).toBe('#6e5b36')
+    expect(dark.colorInfoBorder).toBe('#455d73')
   })
 
   it('keeps the component corrections by role', () => {

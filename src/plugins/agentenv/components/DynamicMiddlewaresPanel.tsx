@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography, message } from 'antd'
 import { Copy, Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { toneTagColor, type Tone } from '@/shell/components/feedback.tsx'
 import { Section } from '@/shell/components/primitives.tsx'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage } from '../domain/helpers'
@@ -19,11 +20,11 @@ interface AttachFormValues {
   wait_timeout_sec?: number
 }
 
-const originLabels = {
-  preset: ['预设', 'default'],
-  create_override: ['创建覆盖', 'processing'],
+const originLabels: Record<string, readonly [string, Tone]> = {
+  preset: ['预设', 'neutral'],
+  create_override: ['创建覆盖', 'info'],
   dynamic: ['动态创建', 'success'],
-} as const
+}
 
 function envPrefix(alias: string): string {
   const normalized = alias
@@ -227,8 +228,8 @@ export function DynamicMiddlewaresPanel({
               key: 'origin',
               width: 110,
               render: (_value, row) => {
-                const [label, color] = originLabels[row.binding.origin ?? 'preset']
-                return <Tag color={color}>{label}</Tag>
+                const [label, tone] = originLabels[row.binding.origin ?? 'preset']
+                return <Tag color={toneTagColor(tone)}>{label}</Tag>
               },
             },
             { title: '模式', dataIndex: ['binding', 'mode'], width: 140 },

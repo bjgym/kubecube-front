@@ -1,9 +1,10 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
-import { Button, Drawer, Space, Tag, Typography } from 'antd'
+import { Button, Drawer, Space, Typography } from 'antd'
 import { RefreshCw, TerminalSquare } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { webconsoleApi } from '@/api/observability'
 import { useScopeState } from '@/shell/scope-service'
+import { StatusBadge } from '@/shell/components/feedback.tsx'
 import { fontFamily, terminalTheme } from '@/shell/token-values.ts'
 import { createOverlayController, NavActionItem, record, useOverlay, userFacingError } from '../shared'
 import {
@@ -205,7 +206,9 @@ function CloudShellSession({
           <Typography.Text type="secondary" className="!text-xs">
             {[session.cluster, session.namespace, session.pod, session.container].filter(Boolean).join(' / ')}
           </Typography.Text>
-          <Tag color={status === 'connected' ? 'green' : status === 'error' ? 'red' : 'gold'}>{SHELL_STATUS_LABEL[status]}</Tag>
+          <StatusBadge tone={status === 'connected' ? 'success' : status === 'error' ? 'danger' : 'warning'}>
+            {SHELL_STATUS_LABEL[status]}
+          </StatusBadge>
         </Space>
       }
       destroyOnHidden

@@ -7,12 +7,17 @@
  * that happened to comply, and every other surface keeps the old look. Detecting
  * that by eye has not worked, so it is checked here and wired into `verify`.
  *
- * Three rules:
+ * Rules:
  *   1. Every `var(--*)` a stylesheet or component reads must be declared in
  *      `src/shell/tokens.css`. An undefined role renders as nothing at all.
- *   2. No colour literal belongs in a stylesheet outside the token file, and no
- *      colour literal belongs in a component's `className` or inline `style`.
+ *   2. No colour literal belongs in a stylesheet outside the token file.
  *   3. Only the token file declares colour; a second `:root` palette is drift.
+ *   4. No banned or stock-palette utility class.
+ *   5. No off-scale type size or radius.
+ *   6. No colour literal in a component's `className` or inline `style`.
+ *   7. A project-prefixed class in a component must exist in a stylesheet.
+ *   8. No Ant Design preset colour name as a string: `color="blue"` picks from a
+ *      fixed ramp that no token edit moves. Name a Tone instead.
  *
  * Run: node scripts/check-ui-contract.mjs
  */
@@ -230,6 +235,29 @@ for (const file of walk(srcRoot, new Set(['.tsx']))) {
         report(file, text, match.index, `uses the class ${token}, which no stylesheet defines`)
       }
     }
+  }
+}
+
+// Rule 8 — Ant Design preset palette names are not a semantic tone.
+//
+// `color="blue"` on a Tag picks from Ant Design's fixed preset ramp, which the
+// token file cannot move: editing a status role reached the shell and the
+// plugins that used the bridged status palette, and missed every `blue`/`gold`/
+// `purple` tag. A Tone (`StatusBadge` or `toneTagColor`) resolves through the
+// bridged status roles; a category colour is a role, not a preset name. The
+// semantic status names (`success`, `warning`, `error`, `processing`, `default`)
+// stay legal because they now read the token-backed status palette.
+const presetPaletteName = /(['"`])(blue|purple|cyan|green|magenta|pink|red|orange|yellow|volcano|geekblue|gold|lime)\1/g
+for (const file of walk(srcRoot, sourceExtensions)) {
+  if (/\.test\.(?:ts|tsx)$/.test(file)) continue
+  const text = stripComments(readFileSync(file, 'utf8'))
+  for (const match of text.matchAll(presetPaletteName)) {
+    report(
+      file,
+      text,
+      match.index,
+      `names the Ant Design preset colour ${match[0]} as a string; use a Tone through StatusBadge/toneTagColor, or read a token role`,
+    )
   }
 }
 

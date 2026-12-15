@@ -49,6 +49,14 @@
   --color-warning: var(--color-warning);
   --color-danger: var(--color-danger);
   --color-info: var(--color-info);
+  --color-online-soft: var(--color-online-soft);
+  --color-online-border: var(--color-online-border);
+  --color-warning-soft: var(--color-warning-soft);
+  --color-warning-border: var(--color-warning-border);
+  --color-danger-soft: var(--color-danger-soft);
+  --color-danger-border: var(--color-danger-border);
+  --color-info-soft: var(--color-info-soft);
+  --color-info-border: var(--color-info-border);
   --color-terminal-bg: var(--color-terminal-bg);
   --color-terminal-ink: var(--color-terminal-ink);
   --color-terminal-status: var(--color-terminal-status);

@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react'
 import { resourceApi, type ResourceDefinition } from '@/api/resource'
 import { clusterApi } from '@/api/cluster'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { ErrorState } from '@/shell/components/feedback.tsx'
+import { ErrorState, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Field, FieldGrid, Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import type { KubeResource } from '@/types/api'
@@ -156,7 +156,7 @@ export function AlertRuleListPage({ ctx, platform }: { ctx: Context; platform: b
       render: (_value, rule) => (
         <Space wrap>
           {severities(rule).map((severity) => (
-            <Tag key={severity} color={severity === 'critical' ? 'red' : severity === 'warning' ? 'orange' : 'blue'}>
+            <Tag key={severity} color={toneTagColor(severity === 'critical' ? 'danger' : severity === 'warning' ? 'warning' : 'info')}>
               {severity}
             </Tag>
           ))}

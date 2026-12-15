@@ -8,6 +8,7 @@ import type { E2ERun, EnvironmentInstance } from '../domain/types'
 import { JsonPreview } from '../components/JsonPreview'
 import { StateBlock } from '../components/StateBlock'
 import { AgentEnvTable } from '../components/AgentEnvTable'
+import { toneTagColor, type Tone } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 
 interface RunForm {
@@ -164,7 +165,7 @@ export function RunsView({
               title: '状态',
               dataIndex: 'status',
               width: 100,
-              render: (value: string) => <Tag color={runStatusColor(value)}>{value}</Tag>,
+              render: (value: string) => <Tag color={toneTagColor(runStatusTone(value))}>{value}</Tag>,
             },
             { title: '退出码', dataIndex: 'exit_code', width: 80, render: (value?: number | null) => value ?? '-' },
             { title: '创建时间', dataIndex: 'created_at', width: 190 },
@@ -245,7 +246,7 @@ function RunDetail({ context, run, onRefresh }: { context: AgentEnvContext; run:
   return (
     <div className="grid min-w-0 gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Tag color={runStatusColor(run.status)}>{run.status}</Tag>
+        <Tag color={toneTagColor(runStatusTone(run.status))}>{run.status}</Tag>
         <span className="font-mono">Exit Code: {run.exit_code ?? '-'}</span>
         <Button className="ml-auto" size="small" icon={<RefreshCw size={13} />} onClick={onRefresh}>
           刷新
@@ -296,9 +297,9 @@ function RunDetail({ context, run, onRefresh }: { context: AgentEnvContext; run:
   )
 }
 
-function runStatusColor(status: string): string {
+function runStatusTone(status: string): Tone {
   if (status === 'passed') return 'success'
-  if (status === 'failed' || status === 'timeout') return 'error'
-  if (status === 'cancelled') return 'default'
+  if (status === 'failed' || status === 'timeout') return 'danger'
+  if (status === 'cancelled') return 'neutral'
   return 'warning'
 }

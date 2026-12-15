@@ -21,7 +21,7 @@ import {
 import { CircleStop, Eye, FileText, Play, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
-import { endpointPrimaryUrl, pipelineRunStatusColor } from '../domain/baseline'
+import { endpointPrimaryUrl } from '../domain/baseline'
 import { errorMessage } from '../domain/helpers'
 import type {
   ApplicationBlueprint,
@@ -34,6 +34,7 @@ import type {
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { StateBlock } from '../components/StateBlock'
 import { JsonPreview } from '../components/JsonPreview'
+import { toneTagColor, toneTimelineColor, type Tone } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody, Section, ViewHeader } from '@/shell/components/primitives.tsx'
 
 interface CreateAppEnvironmentForm {
@@ -283,7 +284,7 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
               title: '状态',
               dataIndex: 'status',
               width: 70,
-              render: (value: string) => <Tag color={pipelineRunStatusColor(value)}>{value}</Tag>,
+              render: (value: string) => <Tag color={toneTagColor(pipelineRunStatusTone(value))}>{value}</Tag>,
             },
             {
               title: '服务分支',
@@ -595,7 +596,7 @@ function AppEnvironmentDetail({
         title={env.name}
         description={
           <Space size={[6, 6]} wrap>
-            <Tag color={pipelineRunStatusColor(env.status)}>{env.status}</Tag>
+            <Tag color={toneTagColor(pipelineRunStatusTone(env.status))}>{env.status}</Tag>
             <Tag>{appName(applications, env.app_id)}</Tag>
             <Tag className="font-mono">{env.cluster}</Tag>
             <Tag className="font-mono">{env.namespace}</Tag>
@@ -709,7 +710,7 @@ function AppEnvironmentDetail({
                   title: '状态',
                   dataIndex: 'status',
                   width: 100,
-                  render: (value: string) => <Tag color={pipelineRunStatusColor(value)}>{value}</Tag>,
+                  render: (value: string) => <Tag color={toneTagColor(pipelineRunStatusTone(value))}>{value}</Tag>,
                 },
                 {
                   title: '镜像',
@@ -757,7 +758,7 @@ function AppEnvironmentDetail({
             {selectedRun ? (
               <>
                 <div className="mb-3 flex flex-wrap items-center gap-2">
-                  <Tag color={pipelineRunStatusColor(selectedRun.status)}>{selectedRun.status}</Tag>
+                  <Tag color={toneTagColor(pipelineRunStatusTone(selectedRun.status))}>{selectedRun.status}</Tag>
                   <Typography.Text type="secondary">
                     {selectedRun.trigger_source} · {selectedRun.trigger_actor} · {selectedRun.started_at || selectedRun.created_at}
                   </Typography.Text>
@@ -765,7 +766,7 @@ function AppEnvironmentDetail({
                 </div>
                 <Timeline
                   items={(selectedRun.stages_status ?? []).map((stage) => ({
-                    color: pipelineRunStatusColor(stage.status),
+                    color: toneTimelineColor(pipelineRunStatusTone(stage.status)),
                     content: (
                       <div className="agentenv-stage-timeline-item">
                         <div>
@@ -775,7 +776,7 @@ function AppEnvironmentDetail({
                           {stage.error ? <Typography.Text type="danger">{stage.error}</Typography.Text> : null}
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <Tag color={pipelineRunStatusColor(stage.status)}>{stage.status || 'queued'}</Tag>
+                          <Tag color={toneTagColor(pipelineRunStatusTone(stage.status))}>{stage.status || 'queued'}</Tag>
                           <Button
                             type="link"
                             size="small"
@@ -887,4 +888,16 @@ function PipelineLogViewer({
       </StateBlock>
     </div>
   )
+}
+
+/**
+ * Pipeline and environment status share one tone vocabulary; the shell maps that
+ * tone to the tag palette and to a token reference for the timeline dot.
+ */
+function pipelineRunStatusTone(value: string | undefined): Tone {
+  if (value === 'succeeded' || value === 'ready') return 'success'
+  if (value === 'failed' || value === 'cancelled') return 'danger'
+  if (value === 'running' || value === 'deploying') return 'info'
+  if (value === 'queued' || value === 'pending') return 'warning'
+  return 'neutral'
 }

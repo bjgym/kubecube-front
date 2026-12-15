@@ -7,6 +7,7 @@ import { Clock3, Download, RefreshCw, Search, Star, Tag as TagIcon } from 'lucid
 import { useEffect, useMemo, useState } from 'react'
 import { logseerApi } from '@/api/logseer'
 import { PageHeader } from '@/shell/components/PageHeader'
+import { StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
 import { CodeBlock, Field, Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import { formatDate } from '@/utils/format'
@@ -213,7 +214,9 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
       dataIndex: 'level',
       key: 'level',
       width: 90,
-      render: (value: string) => <Tag color={value === 'ERROR' ? 'red' : value === 'WARN' ? 'orange' : 'blue'}>{value}</Tag>,
+      render: (value: string) => (
+        <StatusBadge tone={value === 'ERROR' ? 'danger' : value === 'WARN' ? 'warning' : 'info'}>{value}</StatusBadge>
+      ),
     },
     {
       title: 'Pod / 容器',
@@ -336,7 +339,7 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
                   <Tag
                     key={query.name}
                     closable
-                    color="blue"
+                    color={toneTagColor('info')}
                     onClick={() => applySaved(query)}
                     onClose={(event) => {
                       event.preventDefault()
@@ -421,7 +424,7 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <Typography.Text type="secondary">建议：</Typography.Text>
               {suggestions.map((suggestion) => (
-                <Tag key={suggestion} color="blue">
+                <Tag key={suggestion} color={toneTagColor('info')}>
                   {suggestion}
                 </Tag>
               ))}

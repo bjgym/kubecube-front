@@ -17,6 +17,7 @@ import type {
 } from '../domain/types'
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { StateBlock } from '../components/StateBlock'
+import { toneTagColor } from '@/shell/components/feedback.tsx'
 import { CodeBlock, Section, ViewHeader } from '@/shell/components/primitives.tsx'
 
 interface StageForm extends PipelineStageSpec {
@@ -363,7 +364,7 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
               title: '工程类型',
               dataIndex: 'project_type',
               width: 110,
-              render: (value: ProjectType) => <Tag color="blue">{projectTypeLabel(value)}</Tag>,
+              render: (value: ProjectType) => <Tag color={toneTagColor('info')}>{projectTypeLabel(value)}</Tag>,
             },
             {
               title: '仓库',

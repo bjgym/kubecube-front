@@ -4,7 +4,7 @@ import { KeyRound, Plus, RefreshCw, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import type { Tone } from '@/shell/components/feedback.tsx'
-import { StatusBadge } from '@/shell/components/feedback.tsx'
+import { StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import type { AgentSession, ResourceGroup } from '@/types/agent'
 import { sessionInput, sessionProblem, SESSION_MODES, TTL_OPTIONS, validTtl } from '@/domain/agent-session'
@@ -148,7 +148,7 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
               key: 'mode',
               width: 90,
               render: (_, record) => (
-                <Tag color={record.spec.mode === 'sandbox' ? 'blue' : 'default'}>
+                <Tag color={record.spec.mode === 'sandbox' ? toneTagColor('info') : undefined}>
                   {modeLabel[record.spec.mode || 'readonly'] || record.spec.mode}
                 </Tag>
               ),

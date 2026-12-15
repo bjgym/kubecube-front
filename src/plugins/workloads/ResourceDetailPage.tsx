@@ -23,7 +23,7 @@ import { resourceApi, type ExternalAccessPort } from '@/api/resource'
 import { useResourceDefinition } from '@/api/resource-catalog'
 import { getResourceConfig, type ResourceConfig } from '@/config/resources'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
+import { ErrorState, StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
 import { CodeBlock, Field, FieldGrid, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { containerDetailPath } from '@/domain/container-route'
 import { podContainerRows, podHasRestartLoop } from '@/domain/pod-containers'
@@ -741,7 +741,7 @@ export function ResourceDetailPage({
                           </Tag>
                         ))}
                         {Object.entries(resource?.metadata.annotations || {}).map(([key, value]) => (
-                          <Tag color="blue" key={`annotation-${key}`}>
+                          <Tag color={toneTagColor('info')} key={`annotation-${key}`}>
                             {key}={value}
                           </Tag>
                         ))}
@@ -799,7 +799,7 @@ export function ResourceDetailPage({
                             {
                               title: '类型',
                               width: 80,
-                              render: (_value, row) => <Tag color={row.kind === 'Init' ? 'gold' : 'blue'}>{row.kind}</Tag>,
+                              render: (_value, row) => <Tag color={toneTagColor(row.kind === 'Init' ? 'warning' : 'info')}>{row.kind}</Tag>,
                             },
                             { title: '状态', render: (_value, row) => <StatusBadge status={row.state} /> },
                             { title: '就绪', width: 70, render: (_value, row) => (row.ready ? '是' : '否') },
@@ -1007,7 +1007,9 @@ export function ResourceDetailPage({
                         },
                         {
                           title: '类型',
-                          render: (_value, event) => <Tag color={event.type === 'Warning' ? 'red' : 'blue'}>{event.type || 'Normal'}</Tag>,
+                          render: (_value, event) => (
+                            <StatusBadge tone={event.type === 'Warning' ? 'danger' : 'info'}>{event.type || 'Normal'}</StatusBadge>
+                          ),
                         },
                         { title: '原因', dataIndex: 'reason' },
                         { title: '消息', dataIndex: 'message', ellipsis: true },

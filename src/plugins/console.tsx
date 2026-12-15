@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Po
 import type { PluginStatus } from '@/shell/plugin-manager.ts'
 import { PluginCenterUnavailableError, type RemotePlugin } from '@/shell/plugin-center.ts'
 import type { InstalledPlugin } from '@/shell/runtime-plugins.ts'
+import { StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
 import './console.css'
 
 const CONSOLE_POSITION_KEY = 'kubecube-cordis.console-position'
@@ -140,9 +141,9 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
           <div className="plugin-console-row" key={status.name}>
             <span className="plugin-console-label">
               <strong title={status.name}>{status.label}</strong>
-              {status.core ? <Tag color="blue">内置</Tag> : null}
+              {status.core ? <Tag color={toneTagColor('info')}>内置</Tag> : null}
               {status.locked ? <Tag>锁定</Tag> : null}
-              {status.feature ? <Tag color="cyan">{status.feature}</Tag> : null}
+              {status.feature ? <Tag color={toneTagColor('info')}>{status.feature}</Tag> : null}
             </span>
             <Switch
               size="small"
@@ -192,7 +193,7 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
             <div className="plugin-console-row" key={item.name}>
               <span className="plugin-console-label">
                 <strong title={item.url}>{item.label}</strong>
-                <Tag color={item.error ? 'red' : 'green'}>{item.error ? '加载失败' : '运行中'}</Tag>
+                <StatusBadge tone={item.error ? 'danger' : 'success'}>{item.error ? '加载失败' : '运行中'}</StatusBadge>
               </span>
               <Button
                 size="small"
@@ -252,7 +253,7 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
               <div className="plugin-console-row" key={item.name}>
                 <span className="plugin-console-label">
                   <strong title={`${item.filename} · ${(item.size / 1024).toFixed(1)} KB`}>{item.name}</strong>
-                  {installed ? <Tag color="green">已安装</Tag> : null}
+                  {installed ? <StatusBadge tone="success">已安装</StatusBadge> : null}
                 </span>
                 <div className="plugin-console-actions">
                   <Button

@@ -7,7 +7,7 @@ import type { AgentApi } from '@/api/agent'
 import type { AgentScope } from '../AgentConsole'
 import { userFacingError } from '../../shared'
 import type { Tone } from '@/shell/components/feedback.tsx'
-import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
+import { ErrorState, StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { formatDate } from '@/utils/format'
 import {
@@ -118,7 +118,11 @@ export function MemberList({ api, group }: { api: AgentApi; group: ResourceGroup
               title: '来源',
               key: 'class',
               width: 110,
-              render: (_, row) => (row.class === 'declared' ? <Tag color="blue">由人声明</Tag> : <Tag color="default">自动纳入</Tag>),
+              render: (_, row) => (
+                <Tag color={row.class === 'declared' ? toneTagColor('info') : undefined}>
+                  {row.class === 'declared' ? '由人声明' : '自动纳入'}
+                </Tag>
+              ),
             },
             {
               title: '对象',

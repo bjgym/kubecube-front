@@ -8,6 +8,7 @@ import type { Locale } from '@/shell/i18n/i18n-service.ts'
 import { Slot } from '@/shell/slot.tsx'
 import { useScopeState, type ScopeState } from '@/shell/scope-service.ts'
 import type { ThemeMode } from '@/shell/theme-service.ts'
+import { toneTagColor } from '@/shell/components/feedback.tsx'
 import type { RoleIdentities, UserAccount, KubeResource, ClusterInfo } from '@/types/api'
 import './header.css'
 
@@ -94,7 +95,7 @@ function HeaderContent({ ctx }: { ctx: Context }) {
 
   return (
     <div className="header-controls">
-      {import.meta.env.VITE_USE_MOCK === 'true' ? <Tag color="gold">Mock</Tag> : null}
+      {import.meta.env.VITE_USE_MOCK === 'true' ? <Tag color={toneTagColor('warning')}>Mock</Tag> : null}
       <Segmented
         size="small"
         value={themeMode}

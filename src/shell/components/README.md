@@ -41,6 +41,15 @@ black. `design-tokens.ts` therefore imports `tokens.css?raw`, reads the light an
 dark blocks, and maps each seed from the role it names — the token file stays the
 only declaration, and each appearance re-derives from its own values.
 
+The status seeds cover the semantic colours, but antd's arithmetic ramp is a
+desaturated approximation of them (`green1` from `#17835c` is grey). The soft fill
+and outline a status tag or alert paints are therefore roles of their own
+(`--color-online-soft`, `--color-online-border`, and the warning, danger and info
+pairs), and `design-tokens.ts` pins `colorSuccessBg`/`Border`,
+`colorWarningBg`/`Border`, `colorErrorBg`/`Border` and `colorInfoBg`/`Border` to
+them. `Tag`'s status variants and `Alert` read those tokens, so a status role edit
+moves the tag fill, the tag text and the alert together.
+
 ## 2. Utilities: `src/shell/tailwind.css`
 
 Utility names are aliases, never values. `bg-brand` is `var(--color-accent)`, so
@@ -61,7 +70,7 @@ The mapped vocabulary:
 | Lines       | `border-line` `border-line-soft`                                                          |
 | Brand       | `bg-brand` `bg-brand-soft` `bg-brand-deep` `text-brand` `text-brand-deep` `text-brand-fg` |
 | Text        | `text-ink` `text-ink-weak` `text-ink-sub`                                                 |
-| Status      | `text-online` `text-warning` `text-danger` `text-info`                                    |
+| Status      | `text-online` `bg-online-soft` `border-online-border` and the warning/danger/info pairs   |
 | Terminal    | `bg-terminal-bg` `text-terminal-ink` `text-terminal-danger` and the other terminal roles  |
 | Type        | `text-2xs` `text-xs` `text-sm` `text-base` `text-lg` `text-xl`                            |
 | Radius      | `rounded-xs` `rounded-sm` `rounded-md` `rounded-lg`                                       |
@@ -77,32 +86,33 @@ The block vocabulary every page composes instead of writing class-name strings.
 A primitive owns colour, radius and spacing; a caller may pass `className` for
 positioning only.
 
-| Import                                     | Replaces                                                                                                                                                 |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Panel`, `PanelBody`, `PanelToolbar`       | `console-panel`, `console-panel-body`, `console-toolbar`, `agentenv-section`, and the ad-hoc `rounded border border-[var(--color-line-soft)] p-3` blocks |
-| `Card`                                     | the smaller bordered block inside a panel (repeating editor entry, preview card, nested form section); `tone="sunken"` fills it with the lane colour     |
-| `Section`, `SectionTitle`                  | `console-section` + a hand-rolled `Typography.Title` heading, and the repeated h3 class string a toolbar wrote by hand                                   |
-| `Field`, `FieldGrid`, `RowGrid`            | `console-form-field`, `console-form-grid`, `console-key-value-row`, `console-inline-row`                                                                 |
-| `GroupTitle`                               | the per-panel bold caption with a rule under it (`span` covers the grid-spanning form case)                                                              |
-| `KeyValueEditor`                           | both key/value list editors (workloads' resource form and netmgmt's policy form)                                                                         |
-| `CodeBlock`                                | the repeated eleven-utility `<pre>` string; `plain` composes inside an existing bordered card, `wrap="anywhere"` for JSON dumps                          |
-| `PageHeader`                               | hand-rolled `<h2>`/`Typography.Title level={2}` page headers                                                                                             |
-| `ViewHeader`                               | a nested view's hand-rolled `Typography.Title level={4}` + description + `ml-auto` action row                                                            |
-| `LoadingState`, `ErrorState`, `EmptyState` | both `StateBlock` copies and every bare `Spin`/`Empty` block (`ErrorState.tone` carries the caller's severity, `alertTypeOf` maps it to Alert)           |
-| `StatusBadge`, `statusTone`                | ad-hoc `Tag color={...}` status mapping                                                                                                                  |
-| `EChart`                                   | the two chart wrappers (monitoring, netmgmt); theme comes from `ThemeContext` via `useThemeDark`, not a `ctx` prop                                       |
+| Import                                                           | Replaces                                                                                                                                                         |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Panel`, `PanelBody`, `PanelToolbar`                             | `console-panel`, `console-panel-body`, `console-toolbar`, `agentenv-section`, and the ad-hoc `rounded border border-[var(--color-line-soft)] p-3` blocks         |
+| `Card`                                                           | the smaller bordered block inside a panel (repeating editor entry, preview card, nested form section); `tone="sunken"` fills it with the lane colour             |
+| `Section`, `SectionTitle`                                        | `console-section` + a hand-rolled `Typography.Title` heading, and the repeated h3 class string a toolbar wrote by hand                                           |
+| `Field`, `FieldGrid`, `RowGrid`                                  | `console-form-field`, `console-form-grid`, `console-key-value-row`, `console-inline-row`                                                                         |
+| `GroupTitle`                                                     | the per-panel bold caption with a rule under it (`span` covers the grid-spanning form case)                                                                      |
+| `KeyValueEditor`                                                 | both key/value list editors (workloads' resource form and netmgmt's policy form)                                                                                 |
+| `CodeBlock`                                                      | the repeated eleven-utility `<pre>` string; `plain` composes inside an existing bordered card, `wrap="anywhere"` for JSON dumps                                  |
+| `PageHeader`                                                     | hand-rolled `<h2>`/`Typography.Title level={2}` page headers                                                                                                     |
+| `ViewHeader`                                                     | a nested view's hand-rolled `Typography.Title level={4}` + description + `ml-auto` action row                                                                    |
+| `LoadingState`, `ErrorState`, `EmptyState`                       | both `StateBlock` copies and every bare `Spin`/`Empty` block (`ErrorState.tone` carries the caller's severity, `alertTypeOf` maps it to Alert)                   |
+| `StatusBadge`, `statusTone`, `toneTagColor`, `toneTimelineColor` | ad-hoc `Tag color={...}` status mapping and Ant Design preset names (`green`, `orange`, …); a tone maps to the token-backed status palette and to a Timeline dot |
+| `EChart`                                                         | the two chart wrappers (monitoring, netmgmt); theme comes from `ThemeContext` via `useThemeDark`, not a `ctx` prop                                               |
 
 ## 4. What the check rejects
 
-| Rejected                                                        | Because                                                               |
-| --------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `var(--color-*)` not declared in `tokens.css`                   | renders as nothing at all                                             |
-| a colour literal in a stylesheet outside `tokens.css`           | bypasses light/dark                                                   |
-| a `:root` or `html.dark` block outside `tokens.css`             | a second palette                                                      |
-| a colour literal in a component's `className` or inline `style` | bypasses the theme                                                    |
-| `text-gray-500`, `bg-white`, `text-white` and the stock palette | opts out of the theme silently                                        |
-| `text-2xl`, `text-[16px]`, bare `rounded`, `rounded-[7px]`      | off-scale: the type and radius steps above are the whole scale        |
-| a project-prefixed class in a component with no stylesheet rule | a dead hook: the style was deleted and the call site silently lost it |
+| Rejected                                                        | Because                                                                                           |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `var(--color-*)` not declared in `tokens.css`                   | renders as nothing at all                                                                         |
+| a colour literal in a stylesheet outside `tokens.css`           | bypasses light/dark                                                                               |
+| a `:root` or `html.dark` block outside `tokens.css`             | a second palette                                                                                  |
+| a colour literal in a component's `className` or inline `style` | bypasses the theme                                                                                |
+| `text-gray-500`, `bg-white`, `text-white` and the stock palette | opts out of the theme silently                                                                    |
+| `text-2xl`, `text-[16px]`, bare `rounded`, `rounded-[7px]`      | off-scale: the type and radius steps above are the whole scale                                    |
+| a project-prefixed class in a component with no stylesheet rule | a dead hook: the style was deleted and the call site silently lost it                             |
+| an Ant Design preset colour name as a string (`color="blue"`)   | picks from Ant Design's fixed ramp, which no token edit moves; name a Tone instead or read a role |
 
 A canvas renderer cannot resolve a CSS variable, so chart option builders emit role
 references (`var(--chart-1)`, `var(--color-text-weak)`, …) and the shell's `EChart`

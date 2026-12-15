@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Descriptions, Table, Tag, Typography } from 'antd'
+import { Alert, Button, Descriptions, Table, Typography } from 'antd'
 import { ArrowLeft, RefreshCw } from 'lucide-react'
 import type { AgentApi } from '@/api/agent'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
@@ -126,7 +126,7 @@ export function ResourceGroupDetailView({
                       {
                         title: '状态',
                         dataIndex: 'status',
-                        render: (value: string) => <Tag color={value === 'True' ? 'green' : 'red'}>{value}</Tag>,
+                        render: (value: string) => <StatusBadge tone={value === 'True' ? 'success' : 'danger'}>{value}</StatusBadge>,
                       },
                       { title: '原因', dataIndex: 'reason' },
                       { title: '消息', dataIndex: 'message' },

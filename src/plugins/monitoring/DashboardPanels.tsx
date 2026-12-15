@@ -2,7 +2,7 @@ import { Alert, Segmented, Select, Space, Statistic, Table, Tag, Typography } fr
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { monitorApi } from '@/api/observability'
-import { ErrorState, EmptyState, LoadingState } from '@/shell/components/feedback.tsx'
+import { ErrorState, EmptyState, LoadingState, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { chartOption, statLink, tableCell, tableColumnLabel, tableLink } from '@/domain/dashboard/charts'
 import {
@@ -226,7 +226,7 @@ export function DashboardPanels({
             <span key={panel.id} className="text-xs text-ink-weak">
               <Tag
                 className="cursor-pointer"
-                color={hiddenPanels[panel.id] === false ? 'blue' : undefined}
+                color={hiddenPanels[panel.id] === false ? toneTagColor('info') : undefined}
                 onClick={() => setHiddenPanels((current) => ({ ...current, [panel.id]: current[panel.id] === false ? true : false }))}
               >
                 {panel.title}

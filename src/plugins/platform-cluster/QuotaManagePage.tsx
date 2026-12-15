@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Form, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography, message } from 'antd'
+import { Button, Form, Input, InputNumber, Modal, Select, Space, Table, Typography, message } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { Pencil, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
@@ -9,7 +9,7 @@ import { scopeApi } from '@/api/scope'
 import { quantityForForm, quantityFromForm } from '@/domain/kube-quantity'
 import { quotaTight, quotaUsageRows } from '@/domain/quota-usage'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { ErrorState } from '@/shell/components/feedback.tsx'
+import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { FieldGrid, Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import type { ClusterInfo, KubeResource } from '@/types/api'
 import { record, userFacingError } from '../shared'
@@ -178,7 +178,7 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
       title: '状态',
       key: 'state',
       width: 100,
-      render: (_value, row) => <Tag color={row.quota ? 'green' : 'default'}>{row.quota ? '已配置' : '未配置'}</Tag>,
+      render: (_value, row) => <StatusBadge tone={row.quota ? 'success' : 'neutral'}>{row.quota ? '已配置' : '未配置'}</StatusBadge>,
     },
     { title: '配额摘要', key: 'summary', minWidth: 300, render: (_value, row) => quotaSummary(row.quota) },
     {

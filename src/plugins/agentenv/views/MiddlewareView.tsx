@@ -13,6 +13,7 @@ import type {
 } from '../domain/types'
 import { JsonPreview } from '../components/JsonPreview'
 import { StateBlock } from '../components/StateBlock'
+import { toneTagColor } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { buildNestedSpec, DynamicField, middlewareSpecDefaults } from '../components/MiddlewareSpecFields'
@@ -262,7 +263,7 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
                 render: (_value, row) =>
                   row.shareable ? (
                     <Tooltip title={row.share_description || undefined}>
-                      <Tag color="blue">允许共享 ({row.share_scope || 'tenant'})</Tag>
+                      <Tag color={toneTagColor('info')}>允许共享 ({row.share_scope || 'tenant'})</Tag>
                     </Tooltip>
                   ) : (
                     <Tag>私有</Tag>

@@ -41,14 +41,6 @@ export function parseStringMapJSON(value: string | undefined, label: string): Re
   )
 }
 
-export function pipelineRunStatusColor(value: string | undefined): string {
-  if (value === 'succeeded' || value === 'ready') return 'success'
-  if (value === 'failed' || value === 'cancelled') return 'error'
-  if (value === 'running' || value === 'deploying') return 'processing'
-  if (value === 'queued' || value === 'pending') return 'warning'
-  return 'default'
-}
-
 export function stageEditorValue(stage: PipelineStageSpec): PipelineStageSpec {
   return {
     ...stage,

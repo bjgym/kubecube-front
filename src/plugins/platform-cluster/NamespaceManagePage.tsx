@@ -599,7 +599,9 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
       title: '纳管状态',
       key: 'unmanaged',
       width: 110,
-      render: (_value, row) => <Tag color={row.unmanaged ? 'gold' : 'green'}>{row.unmanaged ? '待纳管' : '已纳管'}</Tag>,
+      render: (_value, row) => (
+        <StatusBadge tone={row.unmanaged ? 'warning' : 'success'}>{row.unmanaged ? '待纳管' : '已纳管'}</StatusBadge>
+      ),
     },
     { title: '租户', key: 'tenant', width: 140, dataIndex: 'tenant', render: (_value, row) => row.tenant || '—' },
     { title: '项目', key: 'project', width: 140, dataIndex: 'project', render: (_value, row) => row.project || '—' },

@@ -4,7 +4,7 @@ import { Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import type { Tone } from '@/shell/components/feedback.tsx'
-import { StatusBadge } from '@/shell/components/feedback.tsx'
+import { StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import type { AgentPermission, AgentPermissionResolved } from '@/types/agent'
 import type { AgentScope } from '../AgentConsole'
@@ -424,10 +424,10 @@ export function PermissionsView({ api, scope }: { api: AgentApi; scope: AgentSco
               render: (_, record) =>
                 record.status?.absorbedBy ? (
                   <Tooltip title={`本授权的范围被 ${record.status.absorbedBy} 完全覆盖，判定由吸收方作出`}>
-                    <Tag color="purple">被 {record.status.absorbedBy} 吸收</Tag>
+                    <Tag color={toneTagColor('info')}>被 {record.status.absorbedBy} 吸收</Tag>
                   </Tooltip>
                 ) : record.status?.absorbedCount ? (
-                  <Tag color="purple">吸收 {record.status.absorbedCount} 条</Tag>
+                  <Tag color={toneTagColor('info')}>吸收 {record.status.absorbedCount} 条</Tag>
                 ) : (
                   <span className="text-ink-sub">—</span>
                 ),

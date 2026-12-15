@@ -62,10 +62,30 @@ export const seedNumberRoles = {
   fontSize: 'font-size-sm',
 } as const
 
+/**
+ * Ant Design derives a status tag's or alert's tinted surface and border from
+ * the status seed through its arithmetic ramp. The ramp is a desaturated
+ * approximation — `green1` from `#17835c` is grey — so those aliases are pinned
+ * to the soft and border roles instead of being derived. `Tag`'s status
+ * variants and `Alert` read exactly these tokens.
+ */
+export const statusSurfaceRoles = {
+  colorSuccessBg: 'color-online-soft',
+  colorSuccessBorder: 'color-online-border',
+  colorWarningBg: 'color-warning-soft',
+  colorWarningBorder: 'color-warning-border',
+  colorErrorBg: 'color-danger-soft',
+  colorErrorBorder: 'color-danger-border',
+  colorInfoBg: 'color-info-soft',
+  colorInfoBorder: 'color-info-border',
+} as const
+
 export type SeedTokens = {
   [Key in keyof typeof seedRoles]: string
 } & {
   [Key in keyof typeof seedNumberRoles]: number
+} & {
+  [Key in keyof typeof statusSurfaceRoles]: string
 }
 
 export function seedTokensFor(isDark: boolean): SeedTokens {
@@ -79,6 +99,7 @@ export function seedTokensFor(isDark: boolean): SeedTokens {
   const tokens = {} as Record<string, string | number>
   for (const [seed, role] of Object.entries(seedRoles)) tokens[seed] = color(role)
   for (const [seed, role] of Object.entries(seedNumberRoles)) tokens[seed] = size(role)
+  for (const [alias, role] of Object.entries(statusSurfaceRoles)) tokens[alias] = color(role)
   return tokens as SeedTokens
 }
 

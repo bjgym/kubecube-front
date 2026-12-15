@@ -6,7 +6,7 @@ import { Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { userApi } from '@/api/auth'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { EmptyState } from '@/shell/components/feedback.tsx'
+import { EmptyState, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody, PanelToolbar, SectionTitle } from '@/shell/components/primitives.tsx'
 import { resourceApi, type ResourceDefinition } from '@/api/resource'
 import { useScopeState } from '@/shell/scope-service.ts'
@@ -267,7 +267,7 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                       <strong className="block">{String(record(role.spec).displayName || roleName(role))}</strong>
                       <Typography.Text type="secondary">{roleName(role)}</Typography.Text>
                     </span>
-                    {roleBuiltIn(role, undefined) ? <Tag>内置</Tag> : <Tag color="blue">自定义</Tag>}
+                    {roleBuiltIn(role, undefined) ? <Tag>内置</Tag> : <Tag color={toneTagColor('info')}>自定义</Tag>}
                   </button>
                 )
               })
