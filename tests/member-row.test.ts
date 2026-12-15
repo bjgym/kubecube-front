@@ -73,6 +73,25 @@ describe('memberRows', () => {
   })
 })
 
+describe('flat user shape', () => {
+  it('reads the account name when the user endpoint returns a top-level name', () => {
+    const flat = {
+      name: 'li.na',
+      spec: { displayName: '李娜', scopeBindings: [{ scopeType: 'project', scopeName: 'online-business', role: 'project-admin' }] },
+    } as unknown as KubeResource
+    const rows = memberRows({
+      users: [flat],
+      tenants: [tenant],
+      projects: [project],
+      scopeType: 'project',
+      scopeName: 'online-business',
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.user).toBe('li.na')
+    expect(rows[0]?.displayName).toBe('李娜')
+  })
+})
+
 describe('userEnabled', () => {
   it('treats a missing state as enabled', () => {
     expect(userEnabled(user('li.na', []))).toBe(true)

@@ -37,7 +37,12 @@ export interface MemberRow {
 }
 
 export function name(resource?: KubeResource): string {
-  return resource?.metadata?.name || ''
+  // The users endpoint has historically answered with a flat `name` instead of
+  // `metadata.name`; the user management page's helper already accepts both.
+  // Member management asked only for metadata.name, so on that shape every
+  // account became "" — member rows, the add dialog's labels and the account
+  // lookups all lost the username.
+  return resource?.metadata?.name || String(record(resource).name || '')
 }
 
 export function displayName(resource: KubeResource): string {
