@@ -416,6 +416,84 @@ test('live other workload kinds create through the guided editor', async ({ page
   }
 })
 
+test('live space onboarding without quota and release', async ({ page }) => {
+  test.setTimeout(300_000)
+  await login(page)
+  const ns = 'live-ui-space'
+  const nsUrl = `${proxyBase(controlCluster)}/api/v1/namespaces/${ns}`
+  const quotaUrl = `${proxyBase(controlCluster)}/api/v1/namespaces/${ns}/resourcequotas/${controlCluster}.${tenantName}.${projectName}.${ns}`
+  const cleanup = async () => {
+    await page.request.post('/api/v1/cube/clusters/nsquota/offboard', {
+      data: { cluster: controlCluster, space: { metadata: { name: ns } } },
+    })
+    await page.request.delete(nsUrl)
+  }
+  await cleanup()
+  await waitGoneApi(page, nsUrl)
+  const created = await page.request.post(`${proxyBase(controlCluster)}/api/v1/namespaces`, {
+    data: { apiVersion: 'v1', kind: 'Namespace', metadata: { name: ns } },
+  })
+  expect(created.ok(), `namespace create: ${created.status()} ${await created.text()}`).toBeTruthy()
+  try {
+    await page.goto(`/platform/nsquota?${scope}`)
+    await expect(page.locator('main').getByRole('heading', { name: '空间管理', exact: true }).first()).toBeVisible({ timeout: 90_000 })
+    await page.getByPlaceholder('搜索空间、租户或项目').fill(ns)
+    const unmanagedRow = page.locator('.ant-table-row').filter({ hasText: ns }).first()
+    await expect(unmanagedRow).toBeVisible({ timeout: 90_000 })
+    await expect(unmanagedRow).toContainText('待纳管')
+
+    // Adoption is the only enabled action on an unmanaged namespace; the
+    // destructive actions state their refusal instead of hiding.
+    await unmanagedRow.getByRole('button', { name: `${ns} 更多操作`, exact: true }).click()
+    const unmanagedMenu = page.locator('.ant-dropdown:visible')
+    await expect(unmanagedMenu.getByRole('menuitem', { name: '纳管', exact: true })).toBeEnabled()
+    for (const action of ['取消纳管', '编辑', '删除']) {
+      await expect(unmanagedMenu.getByRole('menuitem', { name: action, exact: true })).toHaveAttribute('aria-disabled', 'true')
+    }
+    await expect(unmanagedMenu.getByRole('menuitem', { name: '删除', exact: true })).toHaveAttribute('title', /未纳管的命名空间/)
+    await unmanagedMenu.getByRole('menuitem', { name: '纳管', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '纳管空间' })
+    await expect(dialog).toBeVisible({ timeout: 30_000 })
+    // The tenant has no CubeResourceQuota in this install, so an initial space
+    // quota cannot be admitted; onboarding without one is the supported path.
+    await dialog.getByRole('switch').click()
+    await expect(dialog.getByRole('spinbutton', { name: 'CPU Request（Cores）' })).toHaveCount(0)
+    await dialog.getByRole('button', { name: '确认纳管', exact: true }).click()
+    await expect(page.getByText('空间已纳管', { exact: true })).toBeVisible({ timeout: 60_000 })
+    await expect.poll(async () => (await page.request.get(quotaUrl)).status()).toBe(404)
+
+    const managedRow = page.locator('.ant-table-row').filter({ hasText: ns }).first()
+    await expect(managedRow).toContainText('已纳管', { timeout: 60_000 })
+    await managedRow.getByRole('button', { name: `${ns} 更多操作`, exact: true }).click()
+    const managedMenu = page.locator('.ant-dropdown:visible')
+    await expect(managedMenu.getByRole('menuitem', { name: '取消纳管', exact: true })).toBeEnabled()
+    await expect(managedMenu.getByRole('menuitem', { name: '编辑', exact: true })).toBeEnabled()
+    await expect(managedMenu.getByRole('menuitem', { name: '删除', exact: true })).toBeEnabled()
+    const onboardItem = managedMenu.getByRole('menuitem', { name: '纳管', exact: true })
+    await expect(onboardItem).toHaveAttribute('aria-disabled', 'true')
+    await expect(onboardItem).toHaveAttribute('title', /已纳管/)
+    await managedMenu.getByRole('menuitem', { name: '取消纳管', exact: true }).click()
+    const offboardDialog = page.getByRole('dialog')
+    await expect(offboardDialog).toContainText('取消纳管')
+    await offboardDialog.getByPlaceholder('输入完整空间名称').fill(ns)
+    await offboardDialog.getByRole('button', { name: '确认取消纳管', exact: true }).click()
+    await expect(page.getByText(`空间 ${ns} 已取消纳管`, { exact: true })).toBeVisible({ timeout: 60_000 })
+    await expect
+      .poll(async () => {
+        const response = await page.request.get(nsUrl)
+        if (!response.ok()) return 'missing'
+        return String(
+          ((await response.json()) as { metadata?: { labels?: Record<string, string> } }).metadata?.labels?.[
+            'kubecube.io/namespace-owner'
+          ] || '',
+        )
+      })
+      .toBe('')
+  } finally {
+    await cleanup()
+  }
+})
+
 test('live tenant and project create and update through the tenant console', async ({ page }) => {
   test.setTimeout(300_000)
   await login(page)
