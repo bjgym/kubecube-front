@@ -43,25 +43,26 @@ run of a suite that was no longer there. The assertions have since been aligned
 with the React surfaces: zero `.el-*` selectors remain and the suite lists 30
 tests.
 
-On 2026-12-14 the suite was run against a real single-cluster install
-(`https://10.211.55.5:30444`, k0s 1.28.15). These passed: the API contract
-suite, CRD list, pod log cursor (against the `test-gym` scope fallback, not a
-real log read), login/logout/password reset, identity retry, SSO callback,
-expired session, concurrent 401 redirect, platform administration pages,
-four-role identities and URL boundaries, node drain, global alert config CRUD,
-ConfigMap create/delete against `test-gym`, the structured create-form
-headings and the netmgmt policy editor entry, and the dashboard Prometheus
-panels after the frontend nginx resolver fix was rolled out to the host. The remaining tests are blocked by
-environment and fixtures (member clusters abnormal; the tests scope to
-`kubecube-system`/`default`, which are not workspace namespaces; monitoring and
-logseer routes behind an nginx resolver bug that is fixed in `kubecube-chart`
-7f79595fb but not yet rolled out; the chart has no `audit` hotplug component;
-and the transactional dirty-editor test asserts a behavior the React console
-does not implement). See `gaps.md` for the row-by-row status.
+On 2026-12-14 and 15 the suite was run against a real single-cluster install
+(`https://10.211.55.5:30444`, k0s 1.28.15). It reads its workspace from
+`KUBECUBE_LIVE_*` and provisions the objects it inspects. The last full run
+(2026-12-15) reported 23 passed, 2 passed on retry (ConfigMap, Service) and 3
+skipped (cases that need a reachable member cluster). Two failed on shared-VM
+state rather than on the console: the dashboard while another operator had
+scaled the monitoring stack to zero (it passed earlier while Prometheus data was
+present), and the API-contract tenant delete while the `vtenant` webhook could
+not list projects across the abnormal member clusters. Passing cases cover the
+resource API contracts (on earlier runs), CRD list, namespace overview, alert
+config CRUD, audit sort/export, log search, stream and LogConfig creation,
+deployment list/detail/YAML, pod log, platform administration, node drain,
+four-role identities and URL boundaries, the transactional dirty-editor scope
+change, CronJob drill, PVC detail, container terminal, concurrent 401,
+ConfigMap, Service selector retention and the structured create forms. See
+`gaps.md` for the row-by-row status.
 
-No row in `matrix.md` is promoted to `Live verified` from this partial run.
-Run `npm run test:e2e:live` after the chart fix and fixtures land, and record
-which rows pass before restoring any `Live verified` status.
+No row in `matrix.md` is promoted to `Live verified` from this run: several
+cases still depend on fixtures the shared VM does not have, and the chart and
+audit changes that unblock the last two are not rolled out through Helm yet.
 
 ## Rules
 
