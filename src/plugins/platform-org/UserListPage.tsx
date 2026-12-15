@@ -471,7 +471,11 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
               void message.error('请选择 CSV 文件（.csv）')
               return Upload.LIST_IGNORE
             }
-            setImportFile(file)
+            // beforeUpload receives the raw RcFile, which has no originFileObj.
+            // The mutation reads originFileObj, so store the file with that
+            // field set; otherwise selecting a CSV enables the button and the
+            // click throws before any request is sent.
+            setImportFile({ ...file, originFileObj: file })
             setImportResult(undefined)
             return false
           }}
