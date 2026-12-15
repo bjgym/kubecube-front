@@ -78,8 +78,12 @@ export interface AuditExport {
  * page used to render that as the text `[object Object]`, which is the one
  * output a person cannot open.
  */
-export function auditExportCsv(result: AuditExport): string {
-  const body = result.data
+export async function auditExportCsv(result: AuditExport): Promise<string> {
+  let body = result.data
+  // The API asks for responseType 'blob' (the export is a file), so the body
+  // arrives as a Blob. Reading it as text is what keeps a real CSV from being
+  // turned into an empty string and reported as "no usable CSV".
+  if (typeof Blob !== 'undefined' && body instanceof Blob) body = await body.text()
   const contentType = String(result.contentType || '').toLowerCase()
   if (typeof body === 'string') return body
   if (JSON.stringify(body) === undefined) return ''

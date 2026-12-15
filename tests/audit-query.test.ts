@@ -34,18 +34,23 @@ describe('audit export', () => {
     expect(auditExportFilename(undefined, new Date(NOW))).toBe('audit-2026-12-14.csv')
   })
 
-  it('turns a JSON answer into CSV instead of [object Object]', () => {
-    const csv = auditExportCsv({ data: { items: [{ user: 'admin', status: 200 }] }, contentType: 'application/json' })
+  it('turns a JSON answer into CSV instead of [object Object]', async () => {
+    const csv = await auditExportCsv({ data: { items: [{ user: 'admin', status: 200 }] }, contentType: 'application/json' })
     expect(csv.split('\r\n')[0]).toBe('user,status')
     expect(csv.split('\r\n')[1]).toBe('admin,200')
   })
 
-  it('quotes a cell that carries a comma or a quote', () => {
-    expect(auditExportCsv({ data: [{ resource: 'a, b', name: 'say "hi"' }] })).toContain('"a, b"')
-    expect(auditExportCsv({ data: [{ resource: 'a, b', name: 'say "hi"' }] })).toContain('"say ""hi"""')
+  it('quotes a cell that carries a comma or a quote', async () => {
+    expect(await auditExportCsv({ data: [{ resource: 'a, b', name: 'say "hi"' }] })).toContain('"a, b"')
+    expect(await auditExportCsv({ data: [{ resource: 'a, b', name: 'say "hi"' }] })).toContain('"say ""hi"""')
   })
 
-  it('passes a CSV body through unchanged', () => {
-    expect(auditExportCsv({ data: 'a,b\r\n1,2', contentType: 'text/csv' })).toBe('a,b\r\n1,2')
+  it('passes a CSV body through unchanged', async () => {
+    expect(await auditExportCsv({ data: 'a,b\r\n1,2', contentType: 'text/csv' })).toBe('a,b\r\n1,2')
+  })
+
+  it('reads the Blob the API requests as CSV text', async () => {
+    const blob = new Blob(['a,b\r\n1,2'], { type: 'application/octet-stream' })
+    await expect(auditExportCsv({ data: blob, contentType: 'application/octet-stream' })).resolves.toBe('a,b\r\n1,2')
   })
 })

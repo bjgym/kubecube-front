@@ -139,7 +139,7 @@ export function AuditPage({ ctx: _ctx }: { ctx: Context }) {
       // The export's own filename carries the window it covers; a locally
       // invented name loses it. A proxy that answers in JSON is turned into CSV
       // rather than saved as `[object Object]`.
-      const csv = auditExportCsv({
+      const csv = await auditExportCsv({
         data: response.data,
         contentDisposition: String(response.headers?.['content-disposition'] || ''),
         contentType: String(response.headers?.['content-type'] || ''),
