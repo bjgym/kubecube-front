@@ -384,14 +384,11 @@ export function ResourceDetailPage({
   const jobPodsQuery = useQuery({
     queryKey: ['resource-job-pods', scope.cluster, scope.namespace, jobPods?.metadata.name, jobPods?.metadata.uid],
     queryFn: async () => {
-      const response = await resourceApi.list(
-        podDefinition,
-        resourceContext(scope),
-        { pageNum: 1, pageSize: 200, fieldSelector: `involvedObject.name=${jobPods?.metadata.name}` },
-        { silent: true },
-      )
-      // The Pod list API filters by `selector`/`fieldSelector`; a Job's Pods
-      // are found by the owner reference, which the client can check exactly.
+      // Kubernetes rejects `involvedObject.name` as a Pod field selector, so
+      // the old query failed with 400 and the dialog always opened empty. A
+      // Job's Pods are found by the owner reference, which the client can
+      // check exactly, so list the namespace's Pods and filter here.
+      const response = await resourceApi.list(podDefinition, resourceContext(scope), { pageNum: 1, pageSize: 500 }, { silent: true })
       const ownerUid = String(jobPods?.metadata.uid || '')
       return (response.items || []).filter((pod) => ownedBy(pod, new Set([ownerUid])))
     },
