@@ -416,6 +416,54 @@ test('live other workload kinds create through the guided editor', async ({ page
   }
 })
 
+test('live member add, account toggle and remove', async ({ page }) => {
+  test.setTimeout(240_000)
+  await login(page)
+  // The project scope has one built-in role (project-admin), so role change is
+  // not exercised here; add the account, disable/enable it and remove it.
+  const user = 'live-normal-user'
+  await ensureLiveUser(page, user, 'KubeCube@2026')
+  await resetLiveUserBindings(page, user)
+  await page.waitForTimeout(2000)
+  try {
+    await page.goto(`/platform/member?${scope}`)
+    await expect(page.locator('main').getByRole('heading', { name: '成员管理', exact: true }).first()).toBeVisible({ timeout: 90_000 })
+    await page.getByRole('combobox', { name: '成员范围' }).click()
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: '项目成员' }).first().click()
+
+    await page.getByRole('button', { name: '添加成员', exact: true }).click()
+    const addDialog = page.getByRole('dialog', { name: '添加成员' })
+    await expect(addDialog).toBeVisible({ timeout: 30_000 })
+    await addDialog.getByRole('combobox', { name: '成员账号' }).click()
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: user }).first().click()
+    // 项目范围只有 project-admin，添加对话框已默认选中它。
+    await addDialog.getByRole('button', { name: '确认添加', exact: true }).click()
+    await expect(page.getByText('成员添加成功')).toBeVisible({ timeout: 60_000 })
+
+    const row = page.locator('.ant-table-row').filter({ hasText: user }).first()
+    await expect(row).toBeVisible({ timeout: 60_000 })
+    await row.getByRole('button', { name: '禁用账号', exact: true }).click()
+    const disableDialog = page.getByRole('dialog', { name: '禁用账号' })
+    await expect(disableDialog).toBeVisible({ timeout: 30_000 })
+    await disableDialog.getByRole('button', { name: '确认禁用', exact: true }).click()
+    await expect(page.getByText(/已禁用/).first()).toBeVisible({ timeout: 60_000 })
+    await expect(row.getByRole('button', { name: '启用账号', exact: true })).toBeVisible({ timeout: 30_000 })
+    await row.getByRole('button', { name: '启用账号', exact: true }).click()
+    await page.getByRole('dialog', { name: '启用账号' }).getByRole('button', { name: '确认启用', exact: true }).click()
+    await expect(page.getByText(/已启用/).first()).toBeVisible({ timeout: 60_000 })
+
+    await row.getByRole('button', { name: '移除成员', exact: true }).click()
+    await page.getByRole('button', { name: '确认移除', exact: true }).click()
+    await expect(page.getByText('成员已移除')).toBeVisible({ timeout: 60_000 })
+    await expect(page.locator('.ant-table-row').filter({ hasText: user })).toHaveCount(0, { timeout: 60_000 })
+  } finally {
+    // Restore the account state in case the test failed between disable/enable
+    // and remove the binding if it was left behind.
+    await page.request.put(`/api/v1/cube/user/${user}`, { data: { spec: { state: 'normal' } } })
+    await resetLiveUserBindings(page, user)
+  }
+})
+
 test('live deployment detail scales and restarts', async ({ page }) => {
   test.setTimeout(240_000)
   await login(page)
@@ -671,6 +719,23 @@ async function ensureLiveUser(page: Page, name: string, secret: string) {
   if (!updated.ok()) throw new Error(`reset ${name} failed: ${updated.status()}`)
 }
 
+/**
+ * resetLiveUserBindings clears the account's scopeBindings through the
+ * Kubernetes API. The user update endpoint deliberately ignores scopeBindings
+ * (CheckUpdateParam only merges profile fields and state), so a PUT to
+ * /api/v1/cube/user would leave every previous grant in place while the tests
+ * believed they had a clean account.
+ */
+async function resetLiveUserBindings(page: Page, user: string) {
+  const path = `${proxyBase(controlCluster)}/apis/user.kubecube.io/v1/users/${user}`
+  const current = await page.request.get(path)
+  if (!current.ok()) throw new Error(`read ${user} failed: ${current.status()}`)
+  const body = (await current.json()) as Record<string, any>
+  body.spec = { ...(body.spec || {}), scopeBindings: [] }
+  const updated = await page.request.put(path, { data: body })
+  if (!updated.ok()) throw new Error(`reset ${user} bindings failed: ${updated.status()} ${await updated.text()}`)
+}
+
 async function ensureLiveBinding(page: Page, user: string, namespace: string, role: string, tenant: string, project?: string) {
   await page.request.delete('/api/v1/cube/authorization/bindings', { params: { name: `${user}-in-${namespace}`, namespace } })
   const labels: Record<string, string> = { 'kubecube.io/rbac': 'true', 'kubecube.io/tenant': tenant }
@@ -747,7 +812,7 @@ test('live four-role identities from the backend', async ({ browser, page }) => 
     }
     await page.waitForTimeout(2000)
     for (const user of users) await ensureLiveUser(page, user, secret)
-    await page.request.put('/api/v1/cube/user/live-normal-user', { data: { spec: { scopeBindings: [] } } })
+    await resetLiveUserBindings(page, 'live-normal-user')
     await page.waitForTimeout(2000)
     await ensureLiveBinding(page, users[0]!, 'kubecube-tenant-digital-retail', 'tenant-admin', 'digital-retail')
     await ensureLiveBinding(page, users[1]!, 'kubecube-project-online-business', 'project-admin', 'digital-retail', 'online-business')
@@ -793,7 +858,7 @@ test('live four-role menus and direct URL boundaries', async ({ browser, page })
   await login(page)
   try {
     for (const user of users) await ensureLiveUser(page, user, secret)
-    await page.request.put('/api/v1/cube/user/live-normal-user', { data: { spec: { scopeBindings: [] } } })
+    await resetLiveUserBindings(page, 'live-normal-user')
     await page.waitForTimeout(2000)
     await ensureLiveBinding(page, users[0]!, 'kubecube-tenant-digital-retail', 'tenant-admin', 'digital-retail')
     await ensureLiveBinding(page, users[1]!, 'kubecube-project-online-business', 'project-admin', 'digital-retail', 'online-business')
@@ -1190,7 +1255,7 @@ test('live quick start saves inline quota and member', async ({ page }) => {
     await page.request.delete('/api/v1/cube/authorization/bindings', {
       params: { name: `live-quick-member-in-kubecube-tenant-${tenant}`, namespace: `kubecube-tenant-${tenant}` },
     })
-    await page.request.put('/api/v1/cube/user/live-quick-member', { data: { spec: { scopeBindings: [] } } })
+    await resetLiveUserBindings(page, 'live-quick-member')
     await page.request.delete(`${control}/projects/${project}`)
     await page.request.delete(`${control}/tenants/${tenant}`)
   }
