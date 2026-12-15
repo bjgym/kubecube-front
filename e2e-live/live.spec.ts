@@ -357,6 +357,93 @@ test('live deployment list, detail and YAML editor', async ({ page }) => {
   }
 })
 
+test('live deployment revision pods and events', async ({ page }) => {
+  test.setTimeout(300_000)
+  page.setDefaultTimeout(30_000)
+  await login(page)
+  const name = 'live-ui-history'
+  const base = `${proxyBase(controlCluster)}/apis/apps/v1/namespaces/${workspace}`
+  await page.request.delete(`${base}/deployments/${name}`)
+  await waitGoneApi(page, `${base}/deployments/${name}`)
+  const created = await page.request.post(`${base}/deployments`, {
+    data: {
+      apiVersion: 'apps/v1',
+      kind: 'Deployment',
+      metadata: { name, namespace: workspace, labels: { app: name } },
+      spec: {
+        replicas: 1,
+        selector: { matchLabels: { app: name } },
+        template: {
+          metadata: { labels: { app: name } },
+          spec: { containers: [{ name: 'web', image: 'nginx:1.27' }] },
+        },
+      },
+    },
+  })
+  expect(created.ok()).toBeTruthy()
+  try {
+    await expect
+      .poll(
+        async () => {
+          const response = await page.request.get(`${base}/deployments/${name}`)
+          if (!response.ok()) return 0
+          return ((await response.json()) as { status?: { availableReplicas?: number } }).status?.availableReplicas || 0
+        },
+        { timeout: 120_000 },
+      )
+      .toBe(1)
+    // A second template revision; the image stays available, only the Pod
+    // template annotation changes.
+    const patched = await page.request.patch(`${base}/deployments/${name}`, {
+      headers: { 'Content-Type': 'application/merge-patch+json' },
+      data: { spec: { template: { metadata: { annotations: { 'kubecube.io/live-revision': '2' } } } } },
+    })
+    expect(patched.ok()).toBeTruthy()
+    await expect
+      .poll(
+        async () => {
+          const response = await page.request.get(`${base}/replicasets?labelSelector=${encodeURIComponent(`app=${name}`)}`)
+          if (!response.ok()) return 0
+          return ((await response.json()) as { items?: unknown[] }).items?.length || 0
+        },
+        { timeout: 120_000 },
+      )
+      .toBeGreaterThanOrEqual(2)
+
+    await page.goto(`/control/deployments/${name}/info?${scope}`)
+    await expect(page.locator('main').getByRole('heading', { name, exact: true })).toBeVisible({ timeout: 90_000 })
+    await page.getByRole('tab', { name: '关联 Pods', exact: true }).click()
+    await expect(page.getByText('版本', { exact: true })).toBeVisible({ timeout: 90_000 })
+    const revisionSelect = page.locator('main .ant-select').first()
+    await revisionSelect.click()
+    const historyOption = page
+      .locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+      .filter({ hasText: /历史版本 r1/ })
+      .first()
+    await expect(historyOption).toBeVisible({ timeout: 60_000 })
+    await expect(
+      page
+        .locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+        .filter({ hasText: /当前版本 r2/ })
+        .first(),
+    ).toBeVisible()
+    await historyOption.click()
+    await expect(page.locator('main .ant-table').last()).toBeVisible()
+    await revisionSelect.click()
+    await page
+      .locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+      .filter({ hasText: /当前版本 r2/ })
+      .first()
+      .click()
+    await expect(page.locator('.ant-table-row').filter({ hasText: name }).first()).toBeVisible({ timeout: 60_000 })
+
+    await page.getByRole('tab', { name: '事件', exact: true }).click()
+    await expect(page.getByRole('tabpanel', { name: '事件' }).locator('.ant-table-row').first()).toBeVisible({ timeout: 60_000 })
+  } finally {
+    await page.request.delete(`${base}/deployments/${name}`)
+  }
+})
+
 test('live deployment create through the guided editor', async ({ page }) => {
   test.setTimeout(240_000)
   await login(page)
