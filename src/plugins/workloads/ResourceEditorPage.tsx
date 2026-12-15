@@ -20,7 +20,7 @@ import { LogConfigGuide } from './LogConfigGuide'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { MonacoYamlEditor } from '@/shell/components/MonacoYamlEditor'
 import { ErrorState, LoadingState } from '@/shell/components/feedback.tsx'
-import { Field, FieldGrid, Panel, PanelBody, PanelToolbar, RowGrid, Section } from '@/shell/components/primitives.tsx'
+import { Field, FieldGrid, KeyValueEditor, Panel, PanelBody, PanelToolbar, RowGrid, Section } from '@/shell/components/primitives.tsx'
 import { AdvancedContainerPanel } from './AdvancedContainerPanel'
 import { PodSettingsPanel } from './PodSettingsPanel'
 import { useScopeState } from '@/shell/scope-service'
@@ -210,51 +210,6 @@ function imageRows(resource: KubeResource | undefined): Array<{ name: string; im
   })
 }
 
-function KeyValueEditor({
-  rows,
-  onChange,
-  keyPlaceholder = '键',
-  valuePlaceholder = '值',
-}: {
-  rows: Array<{ key: string; value: string }>
-  onChange: (rows: Array<{ key: string; value: string }>) => void
-  keyPlaceholder?: string
-  valuePlaceholder?: string
-}) {
-  return (
-    <>
-      {rows.map((row, index) => (
-        <RowGrid className="mb-2" key={index}>
-          <Input
-            value={row.key}
-            placeholder={keyPlaceholder}
-            onChange={(event) =>
-              onChange(rows.map((item, itemIndex) => (itemIndex === index ? { ...item, key: event.target.value } : item)))
-            }
-          />
-          <Input
-            value={row.value}
-            placeholder={valuePlaceholder}
-            onChange={(event) =>
-              onChange(rows.map((item, itemIndex) => (itemIndex === index ? { ...item, value: event.target.value } : item)))
-            }
-          />
-          <Button
-            type="text"
-            danger
-            icon={<Minus size={14} />}
-            aria-label="删除"
-            onClick={() => onChange(rows.filter((_item, itemIndex) => itemIndex !== index))}
-          />
-        </RowGrid>
-      ))}
-      <Button icon={<Plus size={14} />} onClick={() => onChange([...rows, { key: '', value: '' }])}>
-        添加
-      </Button>
-    </>
-  )
-}
-
 function GuidedResourceEditor({
   config,
   existing,
@@ -299,7 +254,7 @@ function GuidedResourceEditor({
       ) : null}
       <Field label="标签" full>
         <KeyValueEditor
-          rows={state.base.labels}
+          entries={state.base.labels}
           onChange={(labels) => patch({ base: { ...state.base, labels } })}
           keyPlaceholder="标签键"
           valuePlaceholder="标签值"
@@ -441,7 +396,7 @@ function GuidedResourceEditor({
           </Field>
           <Field label="Pod 选择器" full>
             <KeyValueEditor
-              rows={state.service.serviceSelector}
+              entries={state.service.serviceSelector}
               onChange={(serviceSelector) => patch({ service: { ...state.service!, serviceSelector } })}
               keyPlaceholder="标签键"
               valuePlaceholder="标签值"
@@ -600,7 +555,7 @@ function GuidedResourceEditor({
             </>
           ) : (
             <Field label="敏感数据" full>
-              <KeyValueEditor rows={state.secret.data} onChange={(data) => patch({ secret: { ...state.secret!, data } })} />
+              <KeyValueEditor entries={state.secret.data} onChange={(data) => patch({ secret: { ...state.secret!, data } })} />
             </Field>
           )}
         </>
@@ -609,7 +564,7 @@ function GuidedResourceEditor({
       {config.key === 'configmaps' ? (
         <Field label="配置数据" full>
           <KeyValueEditor
-            rows={state.data}
+            entries={state.data}
             onChange={(data) => patch({ data })}
             keyPlaceholder="键 / 文件名"
             valuePlaceholder="值或文件内容"

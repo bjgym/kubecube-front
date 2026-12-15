@@ -1,8 +1,7 @@
 import { Button, Input, Select, Space, Typography } from 'antd'
 import { Plus, X } from 'lucide-react'
-import { Panel, PanelBody, RowGrid } from '@/shell/components/primitives.tsx'
+import { Panel, PanelBody, RowGrid, KeyValueEditor } from '@/shell/components/primitives.tsx'
 import { emptyPeer, emptyPort, type PeerType, type PortDraft, type RuleDirection, type RuleDraft } from '../domain/policy-form'
-import { KeyValueEditor } from './KeyValueEditor'
 
 const peerTypes: Array<{ value: PeerType; label: string }> = [
   { value: 'all', label: '全部' },
@@ -59,6 +58,7 @@ export function RuleEditor({
                 <div className="min-w-0 flex-1">
                   {peer.type === 'namespace' ? (
                     <KeyValueEditor
+                      size="small"
                       entries={peer.namespaceLabels}
                       onChange={(namespaceLabels) => updatePeer(index, { namespaceLabels })}
                       disabled={disabled}
@@ -67,6 +67,7 @@ export function RuleEditor({
                     />
                   ) : peer.type === 'pod' ? (
                     <KeyValueEditor
+                      size="small"
                       entries={peer.podLabels}
                       onChange={(podLabels) => updatePeer(index, { podLabels })}
                       disabled={disabled}

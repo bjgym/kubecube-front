@@ -1,3 +1,5 @@
+import { Button, Divider, Input, Space, Typography } from 'antd'
+import { Plus, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { cn } from './cn.ts'
 
@@ -95,6 +97,23 @@ export function SectionTitle({ children, className }: { children: ReactNode; cla
 }
 
 /**
+ * A sub-group heading inside a form: a bold caption with a rule under it.
+ *
+ * Three workloads panels each defined their own copy, differing only in whether
+ * the caption spans both columns of the field grid it sits in. `span` covers
+ * that: a caption that is a direct child of `FieldGrid` spans both columns;
+ * one inside a `Card` or a stacked div uses the default.
+ */
+export function GroupTitle({ children, span = true, className }: { children: ReactNode; span?: boolean; className?: string }) {
+  return (
+    <div className={cn('mt-4 mb-2', span && 'col-span-full', className)}>
+      <Typography.Text strong>{children}</Typography.Text>
+      <Divider className="!my-1" size="small" />
+    </div>
+  )
+}
+
+/**
  * A named block inside a page or a panel. The title sits at the console's
  * section weight so a page reads as the same hierarchy in every plugin.
  */
@@ -185,6 +204,71 @@ export function RowGrid({
   return (
     <div className={cn('grid items-center gap-2 [grid-template-columns:repeat(auto-fit,minmax(140px,1fr))_auto]', className)} {...rest}>
       {children}
+    </div>
+  )
+}
+
+/**
+ * A repeating key/value list: labels, annotations, selectors, Secret data,
+ * environment variables. Two editors (the workloads resource form and the
+ * netmgmt policy form) differed only in input size and button wording, so the
+ * shell owns the row, the remove control and the add action.
+ */
+export function KeyValueEditor({
+  entries,
+  onChange,
+  disabled = false,
+  keyPlaceholder = '键',
+  valuePlaceholder = '值',
+  addLabel = '添加',
+  size = 'middle',
+}: {
+  entries: Array<{ key: string; value: string }>
+  onChange: (entries: Array<{ key: string; value: string }>) => void
+  disabled?: boolean
+  keyPlaceholder?: string
+  valuePlaceholder?: string
+  addLabel?: string
+  size?: 'small' | 'middle'
+}) {
+  return (
+    <div className="grid gap-2">
+      {entries.map((entry, index) => (
+        <RowGrid key={`${index}-${entry.key}`}>
+          <Input
+            size={size}
+            value={entry.key}
+            placeholder={keyPlaceholder}
+            disabled={disabled}
+            onChange={(event) =>
+              onChange(entries.map((item, current) => (current === index ? { ...item, key: event.target.value } : item)))
+            }
+          />
+          <Input
+            size={size}
+            value={entry.value}
+            placeholder={valuePlaceholder}
+            disabled={disabled}
+            onChange={(event) =>
+              onChange(entries.map((item, current) => (current === index ? { ...item, value: event.target.value } : item)))
+            }
+          />
+          <Button
+            size={size}
+            type="text"
+            danger
+            icon={<X size={14} />}
+            disabled={disabled}
+            aria-label={`移除${addLabel}`}
+            onClick={() => onChange(entries.filter((_item, current) => current !== index))}
+          />
+        </RowGrid>
+      ))}
+      <Space>
+        <Button size={size} icon={<Plus size={14} />} disabled={disabled} onClick={() => onChange([...entries, { key: '', value: '' }])}>
+          {addLabel}
+        </Button>
+      </Space>
     </div>
   )
 }

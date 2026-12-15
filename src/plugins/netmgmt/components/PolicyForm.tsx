@@ -1,8 +1,7 @@
 import { Button, Checkbox, Input, Space, Typography } from 'antd'
 import { Plus, X } from 'lucide-react'
-import { Field, FieldGrid, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
+import { Field, FieldGrid, Panel, PanelBody, Section, KeyValueEditor } from '@/shell/components/primitives.tsx'
 import { emptyRule, type PolicyDraft, type PolicyType, type RuleDraft } from '../domain/policy-form'
-import { KeyValueEditor } from './KeyValueEditor'
 import { RuleEditor } from './RuleEditor'
 
 export function PolicyForm({
@@ -38,10 +37,17 @@ export function PolicyForm({
           </Field>
         </FieldGrid>
         <Field label="标签">
-          <KeyValueEditor entries={draft.labels} disabled={disabled} addLabel="添加标签" onChange={(labels) => update({ labels })} />
+          <KeyValueEditor
+            size="small"
+            entries={draft.labels}
+            disabled={disabled}
+            addLabel="添加标签"
+            onChange={(labels) => update({ labels })}
+          />
         </Field>
         <Field label="注解">
           <KeyValueEditor
+            size="small"
             entries={draft.annotations}
             disabled={disabled}
             addLabel="添加注解"
@@ -52,6 +58,7 @@ export function PolicyForm({
 
       <Section title="Pod 选择器" description="留空表示选中命名空间内全部 Pod；多个键值之间是“与”的关系。" className="grid gap-2">
         <KeyValueEditor
+          size="small"
           entries={draft.podSelector}
           disabled={disabled}
           keyPlaceholder="标签键"

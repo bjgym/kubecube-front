@@ -1,17 +1,7 @@
-import { Button, Divider, Input, InputNumber, Select, Switch, Typography } from 'antd'
+import { Button, Input, InputNumber, Select, Switch, Typography } from 'antd'
 import { Minus, Plus } from 'lucide-react'
-import type { ReactNode } from 'react'
-import { Field, FieldGrid, RowGrid } from '@/shell/components/primitives.tsx'
+import { Field, FieldGrid, GroupTitle, RowGrid } from '@/shell/components/primitives.tsx'
 import { logConfigProblem, type LogConfigForm } from '@/domain/logconfig-form'
-
-function GroupTitle({ children }: { children: ReactNode }) {
-  return (
-    <div className="col-span-full mt-4 mb-2">
-      <Typography.Text strong>{children}</Typography.Text>
-      <Divider className="!my-1" size="small" />
-    </div>
-  )
-}
 
 /**
  * Creating a LogConfig was bare YAML with `spec: {}`, which the service accepts

@@ -1,7 +1,7 @@
-import { Button, Divider, Input, InputNumber, Select, Switch, Typography } from 'antd'
+import { Button, Input, InputNumber, Select, Switch, Typography } from 'antd'
 import { Minus, Plus } from 'lucide-react'
-import { Fragment, type ReactNode } from 'react'
-import { Field, FieldGrid, RowGrid } from '@/shell/components/primitives.tsx'
+import { Fragment } from 'react'
+import { Field, FieldGrid, GroupTitle, RowGrid } from '@/shell/components/primitives.tsx'
 import type { AffinityTermForm, PodVolumeForm, TolerationForm, VolumeClaimTemplateForm, WorkloadPodForm } from '@/domain/workload'
 import { newAffinityTerm } from '@/domain/workload'
 
@@ -22,15 +22,6 @@ const EFFECTS: Array<{ value: TolerationForm['effect']; label: string }> = [
   { value: 'PreferNoSchedule', label: 'PreferNoSchedule' },
   { value: 'NoExecute', label: 'NoExecute' },
 ]
-
-function GroupTitle({ children }: { children: ReactNode }) {
-  return (
-    <div className="col-span-full mt-4 mb-2">
-      <Typography.Text strong>{children}</Typography.Text>
-      <Divider className="!my-1" size="small" />
-    </div>
-  )
-}
 
 function newVolume(index: number): PodVolumeForm {
   return {

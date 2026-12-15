@@ -1,7 +1,6 @@
-import { Button, Divider, Input, InputNumber, Select, Switch, Typography } from 'antd'
-import type { ReactNode } from 'react'
+import { Button, Input, InputNumber, Select, Switch, Typography } from 'antd'
 import { Minus, Plus } from 'lucide-react'
-import { Card, Field, FieldGrid, RowGrid } from '@/shell/components/primitives.tsx'
+import { Card, Field, FieldGrid, GroupTitle, RowGrid } from '@/shell/components/primitives.tsx'
 import type { ContainerForm, EnvVarForm, ProbeForm, VolumeMountForm } from '@/domain/workload'
 
 /** The environment-variable sources the console offers, in the platform's own words. */
@@ -21,16 +20,6 @@ const PROBE_METHODS: Array<{ value: ProbeForm['method']; label: string }> = [
 
 const PROTOCOLS: Array<{ value: 'TCP' | 'UDP' | 'SCTP' }> = [{ value: 'TCP' }, { value: 'UDP' }, { value: 'SCTP' }]
 
-/** A labelled break inside the panel; `Divider` no longer takes an orientation. */
-function GroupTitle({ children }: { children: ReactNode }) {
-  return (
-    <div className="mt-4 mb-2">
-      <Typography.Text strong>{children}</Typography.Text>
-      <Divider className="!my-1" size="small" />
-    </div>
-  )
-}
-
 /**
  * The nine container settings the guided form was missing.
  *
@@ -49,7 +38,7 @@ export function AdvancedContainerPanel({ container, onChange }: { container: Con
 
   return (
     <Card>
-      <GroupTitle>端口</GroupTitle>
+      <GroupTitle span={false}>端口</GroupTitle>
       {container.ports.map((port, index) => (
         <RowGrid className="mb-2" key={index}>
           <Input
@@ -86,7 +75,7 @@ export function AdvancedContainerPanel({ container, onChange }: { container: Con
       <Button icon={<Plus size={14} />} onClick={() => patch({ ports: [...container.ports, { name: '', port: 0, protocol: 'TCP' }] })}>
         添加端口
       </Button>
-      <GroupTitle>环境变量</GroupTitle>
+      <GroupTitle span={false}>环境变量</GroupTitle>
       {container.env.map((env, index) => (
         <RowGrid className="mb-2" key={index}>
           <Input
@@ -154,7 +143,7 @@ export function AdvancedContainerPanel({ container, onChange }: { container: Con
       >
         添加环境变量
       </Button>
-      <GroupTitle>挂载卷</GroupTitle>
+      <GroupTitle span={false}>挂载卷</GroupTitle>
       {container.mounts.map((mount, index) => (
         <RowGrid className="mb-2" key={index}>
           <Input
@@ -205,7 +194,7 @@ export function AdvancedContainerPanel({ container, onChange }: { container: Con
       >
         添加挂载卷
       </Button>
-      <GroupTitle>启动命令</GroupTitle>
+      <GroupTitle span={false}>启动命令</GroupTitle>
       <FieldGrid>
         <Field label="命令（entrypoint）" full>
           <Input.TextArea
@@ -231,7 +220,7 @@ export function AdvancedContainerPanel({ container, onChange }: { container: Con
         const update = (next: Partial<ProbeForm>) => patch({ [kind]: { ...probe, ...next } })
         return (
           <div key={kind}>
-            <GroupTitle>{label}</GroupTitle>
+            <GroupTitle span={false}>{label}</GroupTitle>
             <div className="mb-2 flex items-center gap-2">
               <Switch checked={probe.enabled} onChange={(enabled) => update({ enabled })} />
               <Typography.Text type="secondary" className="text-xs">
