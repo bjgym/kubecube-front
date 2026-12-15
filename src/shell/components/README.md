@@ -93,8 +93,11 @@ positioning only.
 | `text-gray-500`, `bg-white`, `text-white` and the stock palette | opts out of the theme silently                                 |
 | `text-2xl`, `text-[16px]`, bare `rounded`, `rounded-[7px]`      | off-scale: the type and radius steps above are the whole scale |
 
-Chart palettes assembled in `src/domain/` are exempt: a canvas renderer cannot
-resolve a CSS variable, so the palette is declared once as a named constant.
+A canvas renderer cannot resolve a CSS variable, so chart option builders emit role
+references (`var(--chart-1)`, `var(--color-text-weak)`, …) and the shell's `EChart`
+wrapper resolves them once at the canvas boundary via `resolveColorsIn`. The chart
+palette is declared only in `tokens.css`; `src/domain/chart-tokens.ts` is the role list
+the builders cycle.
 
 ## Verification
 
