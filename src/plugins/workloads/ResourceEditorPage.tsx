@@ -1101,6 +1101,18 @@ export function ResourceEditorPage({
     queryFn: () => resourceApi.get(effectiveConfig, resourceContext(scope, name)),
     enabled: ready && editing,
   })
+  // The editor body is keyed by the selected space, so it remounts when the
+  // scope finishes loading. Mounting it while the scope is still empty showed
+  // the form with the wrong space and discarded anything typed before the
+  // workspace arrived (a live create submitted the default name example-app).
+  // Wait for the workspace, then mount the form once against the real scope.
+  if (!scope.initialized) {
+    return (
+      <div className="min-h-40">
+        {scope.error ? <ErrorState title="工作空间加载失败" description={scope.error} /> : <LoadingState text="正在加载工作空间…" />}
+      </div>
+    )
+  }
   if (editing && detailQuery.isLoading) {
     return (
       <div className="min-h-40">
