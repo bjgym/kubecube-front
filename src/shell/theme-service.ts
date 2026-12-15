@@ -1,4 +1,5 @@
 import { Context, Service } from '@deepseek-ai/cordis'
+import { createContext, useContext, useSyncExternalStore } from 'react'
 
 export type ThemeMode = 'light' | 'dark' | 'system'
 
@@ -76,4 +77,21 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     theme: ThemeService
   }
+}
+
+export const ThemeContext = createContext<ThemeService | null>(null)
+
+/**
+ * The active dark/light state, for a shell component that renders a canvas or
+ * editor which cannot resolve a CSS variable. Reading it through context means a
+ * plugin component needs no `ctx` prop to follow the theme, so a shared
+ * component can serve every plugin that renders it.
+ */
+export function useThemeDark(): boolean {
+  const service = useContext(ThemeContext)
+  if (!service) throw new Error('useThemeDark must be used inside ThemeContext.Provider')
+  return useSyncExternalStore(
+    (listener) => service.subscribe(listener),
+    () => service.isDark,
+  )
 }

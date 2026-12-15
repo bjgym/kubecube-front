@@ -9,7 +9,7 @@ import { formatPorts, formatWorkload } from './domain/format'
 import { buildGraphOption, graphStats, nodeId } from './domain/graph-option'
 import { classifyFailure } from './domain/reasons'
 import type { Coverage, GraphEdge, GraphNode, WorkloadPair } from './domain/types'
-import { EChart } from './components/EChart'
+import { EChart } from '@/shell/components/EChart.tsx'
 import { StateBlock } from './components/StateBlock'
 
 interface EChartClick {

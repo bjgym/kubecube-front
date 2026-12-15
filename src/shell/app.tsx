@@ -10,6 +10,7 @@ import { PageShell } from './page-shell.tsx'
 import { documentTitleFor } from '@/utils/document-title'
 import { QueryProvider } from './query.tsx'
 import { ScopeContext } from './scope-service.ts'
+import { ThemeContext } from './theme-service.ts'
 import { Contribution, Slot, useSlot } from './slot.tsx'
 import { contributionKey, type NavMenuProps, type PageProps, type UiContribution } from './ui-service.ts'
 import './tokens.css'
@@ -64,7 +65,9 @@ export function App({ ctx }: { ctx: Context }) {
           <AuthContext.Provider value={ctx.auth}>
             <FeatureContext.Provider value={ctx.features}>
               <ScopeContext.Provider value={ctx.scope}>
-                <AppContent ctx={ctx} auth={auth} />
+                <ThemeContext.Provider value={ctx.theme}>
+                  <AppContent ctx={ctx} auth={auth} />
+                </ThemeContext.Provider>
               </ScopeContext.Provider>
             </FeatureContext.Provider>
           </AuthContext.Provider>

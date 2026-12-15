@@ -1,4 +1,3 @@
-import type { Context } from '@deepseek-ai/cordis'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Input, Select, Statistic, Typography } from 'antd'
 import { RefreshCw, Search } from 'lucide-react'
@@ -19,7 +18,7 @@ import {
   type PrometheusContext,
 } from '@/domain/dashboard/prometheus'
 import { chartOption, formatMetric } from '@/domain/dashboard/charts'
-import { EChart } from './EChart'
+import { EChart } from '@/shell/components/EChart.tsx'
 import { DashboardPanels } from './DashboardPanels'
 
 interface DashboardResponse {
@@ -53,7 +52,7 @@ async function queryComponentPanels(context: PrometheusContext) {
   }
 }
 
-export function ComponentMonitorPage({ ctx }: { ctx: Context }) {
+export function ComponentMonitorPage() {
   const scope = useScopeState()
   const platformControlCluster = scope.clusters.find((item) => !item.isMemberCluster)?.clusterName || ''
   const [cluster, setCluster] = useState(platformControlCluster)
@@ -156,7 +155,6 @@ export function ComponentMonitorPage({ ctx }: { ctx: Context }) {
             platform that ships a component dashboard sees it.
           */}
           <DashboardPanels
-            ctx={ctx}
             contextKind="component"
             cluster={targetCluster}
             namespace="kubecube-monitoring"
@@ -191,7 +189,7 @@ export function ComponentMonitorPage({ ctx }: { ctx: Context }) {
                 <PanelBody>
                   <Section title={chart.title} description={chart.description}>
                     {state.series.length ? (
-                      <EChart ctx={ctx} option={chartOption(chart, state)} ariaLabel={chart.title} />
+                      <EChart option={chartOption(chart, state)} ariaLabel={chart.title} />
                     ) : (
                       <EmptyState text="暂无监控数据" minHeight={240} />
                     )}

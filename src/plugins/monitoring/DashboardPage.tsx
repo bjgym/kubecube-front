@@ -1,4 +1,3 @@
-import type { Context } from '@deepseek-ai/cordis'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Col, Row, Segmented, Select, Space, Statistic, Typography } from 'antd'
 import { RefreshCw } from 'lucide-react'
@@ -19,7 +18,7 @@ import {
 import { chartOption, formatMetric } from '@/domain/dashboard/charts'
 import type { ChartDefinition, ChartState, MetricDefinition } from '@/domain/dashboard/parser'
 import { userFacingError } from '../shared'
-import { EChart } from './EChart'
+import { EChart } from '@/shell/components/EChart.tsx'
 import { DashboardPanels } from './DashboardPanels'
 
 const RANGES = [
@@ -68,7 +67,7 @@ async function queryDashboard(context: PrometheusContext, rangeMinutes: number):
   }
 }
 
-export function DashboardPage({ ctx }: { ctx: Context }) {
+export function DashboardPage() {
   const scope = useScopeState()
   const [rangeMinutes, setRangeMinutes] = useState(60)
   const [refreshMs, setRefreshMs] = useState(0)
@@ -133,7 +132,6 @@ export function DashboardPage({ ctx }: { ctx: Context }) {
       ) : null}
       {scope.cluster ? (
         <DashboardPanels
-          ctx={ctx}
           contextKind="namespace"
           cluster={scope.cluster}
           namespace={scope.namespace}
@@ -166,7 +164,7 @@ export function DashboardPage({ ctx }: { ctx: Context }) {
             <PanelBody>
               <Section title={definition.title} description={definition.description}>
                 {state.series.length ? (
-                  <EChart ctx={ctx} option={chartOption(definition, state)} ariaLabel={definition.title} />
+                  <EChart option={chartOption(definition, state)} ariaLabel={definition.title} />
                 ) : query.isLoading ? (
                   <LoadingState text="正在加载监控数据" minHeight={280} />
                 ) : (

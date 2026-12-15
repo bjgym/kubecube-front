@@ -176,7 +176,6 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
                 {/* The node's three `kube_node_*` queries had nowhere to render;
                     the node dashboard is the platform's own definition. */}
                 <DashboardPanels
-                  ctx={ctx}
                   contextKind="node"
                   cluster={clusterName}
                   namespace={''}

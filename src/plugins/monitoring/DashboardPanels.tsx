@@ -1,4 +1,3 @@
-import type { Context } from '@deepseek-ai/cordis'
 import { Alert, Segmented, Select, Space, Statistic, Table, Tag, Typography } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
@@ -28,7 +27,7 @@ import {
   panelSpan,
   type DashboardContextKind,
 } from '@/domain/dashboard/source'
-import { EChart } from './EChart'
+import { EChart } from '@/shell/components/EChart.tsx'
 
 /**
  * The Dashboard custom resource's panels.
@@ -68,7 +67,6 @@ async function loadVariableOptions(variables: ReturnType<typeof parseVariables>,
 }
 
 export function DashboardPanels({
-  ctx,
   contextKind,
   cluster,
   namespace,
@@ -78,7 +76,6 @@ export function DashboardPanels({
   refreshMs,
   contextValues,
 }: {
-  ctx: Context
   contextKind: DashboardContextKind
   cluster: string
   namespace: string
@@ -246,7 +243,7 @@ export function DashboardPanels({
         </div>
       ) : null}
       {(panelQuery.data || shown).map((row, rowIndex) => (
-        <RowPanels key={`${row.name}-${rowIndex}`} name={row.name} panels={row.panels} ctx={ctx} values={values} />
+        <RowPanels key={`${row.name}-${rowIndex}`} name={row.name} panels={row.panels} values={values} />
       ))}
     </>
   )
@@ -261,8 +258,7 @@ function instantLast(response: unknown): number | null {
   return Number.isFinite(value) ? value : null
 }
 
-function RowPanels({ name, panels, ctx, values }: { name: string; panels: DynamicPanel[]; ctx: Context; values: Record<string, string> }) {
-  void ctx
+function RowPanels({ name, panels, values }: { name: string; panels: DynamicPanel[]; values: Record<string, string> }) {
   return (
     <div className="mb-4">
       <Typography.Text strong>{name}</Typography.Text>
@@ -275,7 +271,6 @@ function RowPanels({ name, panels, ctx, values }: { name: string; panels: Dynami
                   {panel.type === 'graph' ? (
                     panel.state.series.length ? (
                       <EChart
-                        ctx={ctx}
                         option={chartOption(
                           {
                             key: panel.id as never,

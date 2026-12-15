@@ -8,7 +8,7 @@ import { DashboardPage } from './DashboardPage'
 
 export const monitoringPlugin: Plugin.Object<void> = {
   name: 'kubecube-monitoring',
-  inject: ['ui', 'scope', 'theme', 'router'],
+  inject: ['ui', 'scope', 'router'],
   apply(ctx: Context) {
     ctx.ui.place('nav.menu', {
       id: 'ctrl-monitor-dashboard',
@@ -92,7 +92,7 @@ export const monitoringPlugin: Plugin.Object<void> = {
       area: 'control',
       label: '资源监控',
       showScope: true,
-      component: () => <DashboardPage ctx={ctx} />,
+      component: () => <DashboardPage />,
     })
     ctx.ui.place('page', {
       id: 'alert-rule-list',
@@ -136,7 +136,7 @@ export const monitoringPlugin: Plugin.Object<void> = {
       path: '/platform/monitor/list',
       area: 'platform',
       label: '组件监控',
-      component: () => <ComponentMonitorPage ctx={ctx} />,
+      component: () => <ComponentMonitorPage />,
     })
     ctx.ui.place('page', {
       id: 'global-alert-rule-list',

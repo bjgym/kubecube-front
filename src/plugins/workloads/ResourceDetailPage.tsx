@@ -1038,7 +1038,6 @@ export function ResourceDetailPage({
                   // that declares one. The rewrite kept the tab and rendered
                   // nothing, which reads as "monitoring is broken".
                   <DashboardPanels
-                    ctx={ctx}
                     contextKind={config.key === 'pods' ? 'pod' : 'workload'}
                     cluster={scope.cluster}
                     namespace={scope.namespace}
