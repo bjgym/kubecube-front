@@ -64,11 +64,16 @@ positioning only.
 | Import                                     | Replaces                                                                                                                                                 |
 | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Panel`, `PanelBody`, `PanelToolbar`       | `console-panel`, `console-panel-body`, `console-toolbar`, `agentenv-section`, and the ad-hoc `rounded border border-[var(--color-line-soft)] p-3` blocks |
-| `Section`                                  | `console-section` + a hand-rolled `Typography.Title` heading                                                                                             |
+| `Card`                                     | the smaller bordered block inside a panel (repeating editor entry, preview card, nested form section); `tone="sunken"` fills it with the lane colour    |
+| `Section`, `SectionTitle`                  | `console-section` + a hand-rolled `Typography.Title` heading, and the repeated h3 class string a toolbar wrote by hand                                  |
 | `Field`, `FieldGrid`, `RowGrid`            | `console-form-field`, `console-form-grid`, `console-key-value-row`, `console-inline-row`                                                                 |
+| `GroupTitle`                               | the per-panel bold caption with a rule under it (`span` covers the grid-spanning form case)                                                              |
+| `KeyValueEditor`                           | both key/value list editors (workloads' resource form and netmgmt's policy form)                                                                         |
+| `CodeBlock`                                | the repeated eleven-utility `<pre>` string; `plain` composes inside an existing bordered card, `wrap="anywhere"` for JSON dumps                        |
 | `PageHeader`                               | hand-rolled `<h2>`/`Typography.Title level={2}` headers                                                                                                  |
-| `LoadingState`, `ErrorState`, `EmptyState` | both `StateBlock` copies and every bare `Spin`/`Empty` block                                                                                             |
+| `LoadingState`, `ErrorState`, `EmptyState` | both `StateBlock` copies and every bare `Spin`/`Empty` block (`ErrorState.tone` carries the caller's severity, `alertTypeOf` maps it to Alert)           |
 | `StatusBadge`, `statusTone`                | ad-hoc `Tag color={...}` status mapping                                                                                                                  |
+| `EChart`                                   | the two chart wrappers (monitoring, netmgmt); theme comes from `ThemeContext` via `useThemeDark`, not a `ctx` prop                                       |
 
 ## 4. What the check rejects
 
