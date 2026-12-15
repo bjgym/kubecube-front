@@ -100,11 +100,14 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
           spec: { displayName: values.displayName.trim() },
         })
       } else {
+        const description = (values.description || '').trim()
         await scopeApi.create(control, 'projects', {
           apiVersion: 'tenant.kubecube.io/v1',
           kind: 'Project',
           metadata: { name: values.name.trim(), labels: { 'kubecube.io/tenant': values.tenant } },
-          spec: { displayName: values.displayName.trim(), description: values.description || '' },
+          // ProjectSpec.description has MinLength=1 when present; omitting an
+          // empty optional description is accepted, while sending "" is a 422.
+          spec: { displayName: values.displayName.trim(), ...(description ? { description } : {}) },
         })
       }
     },
