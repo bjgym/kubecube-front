@@ -7,7 +7,7 @@ import { LogSearchPage } from './LogSearchPage'
 
 export const logseerPlugin: Plugin.Object<void> = {
   name: 'kubecube-logseer',
-  inject: ['ui', 'scope', 'router'],
+  inject: ['ui', 'scope', 'router', 'actions'],
   apply(ctx: Context) {
     ctx.ui.place('nav.menu', {
       id: 'ctrl-log-group',
