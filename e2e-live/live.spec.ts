@@ -621,6 +621,33 @@ test('live space onboarding without quota and release', async ({ page }) => {
   }
 })
 
+test('live user import through the user console', async ({ page }) => {
+  test.setTimeout(180_000)
+  page.setDefaultTimeout(30_000)
+  await login(page)
+  const user = 'live-ui-import-user'
+  const userPath = `${proxyBase(controlCluster)}/apis/user.kubecube.io/v1/users/${user}`
+  await page.request.delete(userPath)
+  await waitGoneApi(page, userPath)
+  try {
+    await page.goto('/platform/user/list')
+    await expect(page.locator('main').getByRole('heading', { name: '用户管理', exact: true })).toBeVisible({ timeout: 90_000 })
+    await page.getByRole('button', { name: '批量导入', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '批量导入用户' })
+    await expect(dialog).toBeVisible({ timeout: 30_000 })
+    const csv = `name,password,displayName,email,phone\n${user},KubeCube@2026,Live Import User,${user}@example.com,13800000000\n`
+    await dialog.locator('input[type="file"]').setInputFiles({ name: 'live-users.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) })
+    await expect(dialog.getByRole('button', { name: '开始导入', exact: true })).toBeEnabled()
+    await dialog.getByRole('button', { name: '开始导入', exact: true }).click()
+    await expect(page.getByText('导入完成：成功 1 条，失败 0 条', { exact: true })).toBeVisible({ timeout: 60_000 })
+    await waitPresentApi(page, userPath)
+    const stored = (await (await page.request.get(userPath)).json()) as { spec?: { displayName?: string } }
+    expect(stored.spec?.displayName).toBe('Live Import User')
+  } finally {
+    await page.request.delete(userPath)
+  }
+})
+
 test('live user create, update and password reset', async ({ page, request }) => {
   test.setTimeout(240_000)
   page.setDefaultTimeout(30_000)
