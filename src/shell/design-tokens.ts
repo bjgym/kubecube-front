@@ -1,63 +1,123 @@
 import { theme as antdTheme, type ThemeConfig } from 'antd'
+import tokenCss from './tokens.css?raw'
 
 /**
- * Ant Design reads the same roles the stylesheets read.
+ * Ant Design reads the same roles the stylesheets read — through concrete
+ * values parsed from `src/shell/tokens.css`.
  *
- * Every value below is a `var(--*)` from `src/shell/tokens.css`, resolved
- * against the active theme at render time. There is no second palette here,
- * which is what lets one token edit move the shell CSS, every Tailwind
- * utility, every plugin stylesheet and every Ant Design component together.
+ * A `var(--…)` seed does not work for Ant Design: the theme derives hover,
+ * active, border and fill ramps arithmetically (`@ant-design/colors`), and a
+ * variable string is not a colour it can compute. Handing it `var(--color-accent)`
+ * yielded `colorPrimary: #000000` and `colorText: rgba(0,0,0,0.88)` — black
+ * buttons and black text in both themes.
  *
- * Ant Design derives its ramps (hover, active, borders, fills) from these seeds
- * arithmetically, and a derived colour cannot be computed from a `var()`. The
- * seeds below are the roles that matter most; where a component needs a derived
- * value that reads wrong, it is corrected in `componentTokens` — still by role,
- * never by literal.
+ * So the tokens file stays the only declaration and this module reads its two
+ * theme blocks (light `:root`, dark `html.dark`) as text and maps each Ant
+ * Design seed from the role it names. There is no second palette to keep in
+ * sync: a colour edit in `tokens.css` changes the parsed value at module load,
+ * and both appearances are computed in memory, so switching themes needs no
+ * build step.
  */
-const role = (name: string) => `var(--${name})`
+const lightRoles = parseRoleBlock(':root')
+const darkRoles = { ...lightRoles, ...parseRoleBlock('html.dark') }
 
-export const seedTokens = {
-  colorPrimary: role('color-accent'),
-  colorInfo: role('color-info'),
-  colorLink: role('color-accent'),
-  colorSuccess: role('color-online'),
-  colorWarning: role('color-warning'),
-  colorError: role('color-danger'),
-  colorTextBase: role('color-text'),
-  colorBgBase: role('color-surface'),
-  colorBgLayout: role('color-bg'),
-  colorBorder: role('color-line'),
-  colorBorderSecondary: role('color-line-soft'),
-  colorBgContainer: role('color-surface'),
-  colorBgElevated: role('color-surface-raised'),
-  colorFillQuaternary: role('color-hover'),
-  colorSplit: role('color-line-soft'),
-  colorBgMask: role('color-mask'),
-  borderRadius: 8,
-  borderRadiusLG: 12,
-  fontFamily: role('font-sans'),
-  fontFamilyCode: role('font-num'),
-  fontSize: 13,
+/**
+ * The seed-to-role map: every Ant Design seed names one token role, and the
+ * value comes from `tokens.css`. Numeric seeds (radius, type size) read their
+ * role's pixel value.
+ */
+export const seedRoles = {
+  colorPrimary: 'color-accent',
+  colorInfo: 'color-info',
+  colorLink: 'color-accent',
+  colorSuccess: 'color-online',
+  colorWarning: 'color-warning',
+  colorError: 'color-danger',
+  colorTextBase: 'color-text',
+  colorText: 'color-text',
+  colorTextSecondary: 'color-text-weak',
+  colorTextTertiary: 'color-text-sub',
+  colorTextLightSolid: 'color-accent-fg',
+  colorBgBase: 'color-surface',
+  colorBgLayout: 'color-bg',
+  colorBgContainer: 'color-surface',
+  colorBgElevated: 'color-surface-raised',
+  colorBorder: 'color-line',
+  colorBorderSecondary: 'color-line-soft',
+  colorSplit: 'color-line-soft',
+  colorFillQuaternary: 'color-hover',
+  colorPrimaryHover: 'color-accent-deep',
+  colorPrimaryBg: 'color-accent-soft',
+  colorBgMask: 'color-mask',
+  fontFamily: 'font-sans',
+  fontFamilyCode: 'font-num',
+} as const
+
+/** Seeds that are numeric tokens rather than colours. */
+export const seedNumberRoles = {
+  borderRadius: 'radius-md',
+  borderRadiusSM: 'radius-sm',
+  borderRadiusXS: 'radius-xs',
+  borderRadiusLG: 'radius-lg',
+  fontSize: 'font-size-sm',
+} as const
+
+export type SeedTokens = {
+  [Key in keyof typeof seedRoles]: string
+} & {
+  [Key in keyof typeof seedNumberRoles]: number
+}
+
+export function seedTokensFor(isDark: boolean): SeedTokens {
+  const roles = isDark ? darkRoles : lightRoles
+  const color = (name: string): string => {
+    const value = roles[`--${name}`]
+    if (!value) throw new Error(`tokens.css does not declare --${name}`)
+    return value
+  }
+  const size = (name: string): number => Number.parseFloat(color(name))
+  const tokens = {} as Record<string, string | number>
+  for (const [seed, role] of Object.entries(seedRoles)) tokens[seed] = color(role)
+  for (const [seed, role] of Object.entries(seedNumberRoles)) tokens[seed] = size(role)
+  return tokens as SeedTokens
 }
 
 /**
  * Per-component corrections. Each entry exists because Ant Design's own
  * derivation produces a value that does not match the console's layer model —
  * a table header painted with an opaque fill, a drawer that floats above the
- * shell header. Add a correction only with the token role that should win.
+ * shell header.
  */
 export const componentTokens: ThemeConfig['components'] = {
   Table: {
     headerBg: 'transparent',
-    headerColor: role('color-text-sub'),
+    headerColor: 'var(--color-text-sub)',
   },
   Drawer: { zIndexPopup: 1000 },
 }
 
 export function antdThemeConfig(isDark: boolean): ThemeConfig {
   return {
-    token: seedTokens,
+    token: seedTokensFor(isDark),
     algorithm: isDark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
     components: componentTokens,
   }
+}
+
+/** Reads the declarations of one block (`:root` or `html.dark`) as `--role -> value`. */
+function parseRoleBlock(selector: string): Record<string, string> {
+  const css = tokenCss.replace(/\/\*[\s\S]*?\*\//g, '')
+  const start = css.indexOf(`${selector} {`)
+  if (start === -1) throw new Error(`tokens.css has no ${selector} block`)
+  const open = css.indexOf('{', start)
+  const close = css.indexOf('\n}', open)
+  if (close === -1) throw new Error(`tokens.css block ${selector} is not closed`)
+  const body = css.slice(open + 1, close)
+  const roles: Record<string, string> = {}
+  for (const match of body.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)) {
+    const name = match[1]
+    const value = match[2]
+    if (name && value) roles[name] = value.trim()
+  }
+  return roles
 }

@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { antdThemeConfig, componentTokens, seedTokens } from '../design-tokens.ts'
+import { theme as antdTheme } from 'antd'
+import { antdThemeConfig, componentTokens, seedNumberRoles, seedRoles, seedTokensFor } from '../design-tokens.ts'
 
 const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8')
 
@@ -72,27 +73,65 @@ describe('the utility mapping', () => {
 })
 
 describe('the Ant Design bridge', () => {
-  it('reads roles instead of literals, so a token edit reaches antd too', () => {
-    // A literal here would be a second palette: the stylesheets would move and
-    // the antd components would not.
-    const literals = Object.entries(seedTokens).filter(([, value]) => typeof value === 'string' && /^(?:#|rgb|hsl)/.test(value))
-    expect(literals).toEqual([])
+  const designTokensSource = read('../design-tokens.ts')
+
+  it('declares no colour literal of its own', () => {
+    // A literal in this file would be a second palette: the stylesheets would
+    // move and the antd components would not. The values are parsed from
+    // tokens.css at module load.
+    const withoutComments = designTokensSource.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
+    expect(withoutComments).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/)
   })
 
   it('points every seed at a declared role', () => {
-    const dangling = Object.values(seedTokens)
-      .filter((value): value is string => typeof value === 'string' && value.startsWith('var(--'))
-      .map((value) => value.slice('var(--'.length, -1))
-      .filter((role) => !declaredRoles.has(role))
+    const dangling = [...Object.values(seedRoles), ...Object.values(seedNumberRoles)].filter((role) => !declaredRoles.has(role))
     expect(dangling).toEqual([])
+  })
+
+  it('reads each seed value from the theme block of that appearance', () => {
+    // The failure this pins: handing antd `var(--…)` seeds made its arithmetic
+    // derivation produce black, so primary buttons and text were black in both
+    // themes. Each seed must therefore equal the role value declared for the
+    // appearance being rendered.
+    const blocks = {
+      light: tokensCss.slice(tokensCss.indexOf(':root {'), tokensCss.indexOf('\n}')),
+      dark: tokensCss.slice(tokensCss.indexOf('html.dark {'), tokensCss.lastIndexOf('\n}')),
+    }
+    const declared = (block: string, role: string) => block.match(new RegExp(`--${role}\\s*:\\s*([^;]+);`))?.[1]?.trim()
+    for (const [appearance, block] of Object.entries(blocks)) {
+      const tokens = seedTokensFor(appearance === 'dark')
+      for (const [seed, role] of Object.entries(seedRoles)) {
+        // `html.dark` overrides only the roles that flip with the theme; the
+        // rest (the fonts, for one) are inherited from `:root`.
+        const expected = declared(block, role) ?? (appearance === 'dark' ? declared(blocks.light, role) : undefined)
+        expect(expected, `${appearance} ${role}`).toBeDefined()
+        expect(tokens[seed as keyof typeof seedRoles], `${appearance} ${seed}`).toBe(expected)
+      }
+    }
+  })
+
+  it('derives a usable antd palette from the seeds, not black', () => {
+    // `var(--…)` seeds pass this file's structure but fail in antd's colour
+    // arithmetic: colorPrimary and colorText collapse to black. Pinning the
+    // derived values catches that at unit-test time instead of in a screenshot.
+    const light = antdTheme.getDesignToken(antdThemeConfig(false))
+    const dark = antdTheme.getDesignToken(antdThemeConfig(true))
+    expect(light.colorPrimary).toBe('#0f6f75')
+    expect(light.colorText).not.toBe('rgba(0,0,0,0.88)')
+    expect(light.colorBgContainer).toBe('#ffffff')
+    expect(light.colorBorder).toBe('#d7e0e3')
+    expect(dark.colorPrimary).not.toBe('#000000')
+    expect(dark.colorBgContainer).toBe('#1a2326')
+    expect(dark.colorText).not.toBe('rgba(0,0,0,0.88)')
+    expect(dark.colorText).not.toBe('rgba(0,0,0,0.85)')
   })
 
   it('selects a theme algorithm for each appearance', () => {
     expect(antdThemeConfig(false).algorithm).toBeDefined()
     expect(antdThemeConfig(true).algorithm).toBeDefined()
-    // Same seeds in both appearances: the roles flip through `html.dark`, the
-    // theme object does not carry per-appearance values.
-    expect(antdThemeConfig(true).token).toEqual(antdThemeConfig(false).token)
+    // Each appearance carries its own seeds: the roles have concrete values per
+    // theme block, and antd derives its ramps from them.
+    expect(antdThemeConfig(true).token).not.toEqual(antdThemeConfig(false).token)
   })
 
   it('keeps the component corrections by role', () => {
