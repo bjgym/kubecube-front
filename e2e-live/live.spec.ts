@@ -357,6 +357,80 @@ test('live deployment list, detail and YAML editor', async ({ page }) => {
   }
 })
 
+test('live CRD create and YAML edit', async ({ page }) => {
+  test.setTimeout(300_000)
+  page.setDefaultTimeout(30_000)
+  await login(page)
+  const crdName = 'widgets.example.com'
+  const crdUrl = `${proxyBase(controlCluster)}/apis/apiextensions.k8s.io/v1/customresourcedefinitions/${crdName}`
+  await page.request.delete(crdUrl)
+  await waitGoneApi(page, crdUrl)
+  try {
+    await page.goto(`/control/crd/Cluster?${scope}`)
+    await expect(page.locator('main').getByRole('heading', { name: '自定义资源', exact: true })).toBeVisible({ timeout: 90_000 })
+    await page.getByRole('button', { name: '创建 CRD', exact: true }).click()
+    const createDialog = page.getByRole('dialog').filter({ hasText: 'CustomResourceDefinition' }).first()
+    await expect(createDialog).toBeVisible({ timeout: 30_000 })
+    await expect(createDialog.locator('.monaco-editor').first()).toBeVisible()
+    await createDialog.getByRole('button', { name: '保存并应用', exact: true }).click()
+    await expect(page.getByText('CRD 创建成功', { exact: true })).toBeVisible({ timeout: 60_000 })
+    await waitPresentApi(page, crdUrl)
+
+    await page.goto(`/control/crd/Cluster/${crdName}/v1?${scope}`)
+    await expect(page.locator('main').getByRole('heading', { name: crdName, exact: true })).toBeVisible({ timeout: 90_000 })
+    await page.getByRole('button', { name: 'YAML 设置', exact: true }).click()
+    const editDialog = page.getByRole('dialog').filter({ hasText: 'CRD YAML' }).first()
+    await expect(editDialog).toBeVisible({ timeout: 30_000 })
+    const current = (await (await page.request.get(crdUrl)).json()) as { metadata?: { resourceVersion?: string } }
+    const resourceVersion = current.metadata?.resourceVersion || ''
+    expect(resourceVersion).toBeTruthy()
+    const edited = `apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: ${crdName}
+  resourceVersion: ${JSON.stringify(resourceVersion)}
+  labels:
+    live-ui-edit: "1"
+spec:
+  group: example.com
+  scope: Cluster
+  names:
+    plural: widgets
+    singular: widget
+    kind: Widget
+    shortNames:
+      - wd
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true
+`
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+    await page.evaluate(async (text) => navigator.clipboard.writeText(text), edited)
+    await editDialog.locator('.monaco-editor').first().click()
+    await page.keyboard.press('Meta+A')
+    await page.keyboard.press('Meta+V')
+
+    await editDialog.getByRole('button', { name: '保存并应用', exact: true }).click()
+    await expect(page.getByText('CRD 定义已保存并应用', { exact: true })).toBeVisible({ timeout: 60_000 })
+    await expect
+      .poll(async () => {
+        const response = await page.request.get(crdUrl)
+        if (!response.ok()) return ''
+        return String(
+          ((await response.json()) as { metadata?: { labels?: Record<string, string> } }).metadata?.labels?.['live-ui-edit'] || '',
+        )
+      })
+      .toBe('1')
+  } finally {
+    await page.request.delete(crdUrl)
+  }
+})
+
 test('live deployment revision pods and events', async ({ page }) => {
   test.setTimeout(300_000)
   page.setDefaultTimeout(30_000)
