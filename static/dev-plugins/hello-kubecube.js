@@ -11,7 +11,7 @@ export default {
         button.textContent = 'Hello KubeCube'
         button.style.cssText = [
           'border:1px solid var(--color-line)',
-          'border-radius:8px',
+          'border-radius:var(--radius-md)',
           'padding:8px 12px',
           'background:var(--color-surface)',
           'color:var(--color-text)',
