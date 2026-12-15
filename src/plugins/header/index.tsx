@@ -51,7 +51,7 @@ function AccountControl({ ctx }: { ctx: Context }) {
             label: (
               <div className="header-account-panel">
                 <strong>{name}</strong>
-                <div className="text-xs text-[var(--color-text-sub)]">{accountLabel}</div>
+                <div className="text-xs text-ink-sub">{accountLabel}</div>
               </div>
             ),
           },

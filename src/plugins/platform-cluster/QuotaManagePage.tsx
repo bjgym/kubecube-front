@@ -198,7 +198,7 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
             {usage.map((entry) => (
               <span key={entry.key}>
                 <Typography.Text type="secondary">{entry.label}：</Typography.Text>
-                <Typography.Text className="font-[var(--font-num)]" type={quotaTight(entry) ? 'danger' : undefined}>
+                <Typography.Text className="font-mono" type={quotaTight(entry) ? 'danger' : undefined}>
                   {entry.text}
                 </Typography.Text>
               </span>

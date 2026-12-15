@@ -206,7 +206,7 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
       dataIndex: 'timestamp',
       key: 'timestamp',
       width: 178,
-      render: (value: string) => <span className="font-[var(--font-num)]">{formatDate(value, true)}</span>,
+      render: (value: string) => <span className="font-mono">{formatDate(value, true)}</span>,
     },
     {
       title: '级别',

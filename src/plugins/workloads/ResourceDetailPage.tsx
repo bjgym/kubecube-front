@@ -727,7 +727,7 @@ export function ResourceDetailPage({
                         <FieldGrid>
                           {factsFor(resource, config.key).map((fact) => (
                             <Field key={fact.key} label={fact.label}>
-                              <Typography.Text className="font-[var(--font-num)]">{fact.value}</Typography.Text>
+                              <Typography.Text className="font-mono">{fact.value}</Typography.Text>
                             </Field>
                           ))}
                         </FieldGrid>

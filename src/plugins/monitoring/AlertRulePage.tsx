@@ -63,7 +63,7 @@ function RuleKeyValueField({ label, rows, onChange }: { label: string; rows: Rul
       <Input.TextArea
         rows={3}
         value={text}
-        className="!font-[var(--font-num)]"
+        className="font-mono"
         onChange={(event) =>
           onChange(
             event.target.value
@@ -581,7 +581,7 @@ export function AlertRuleEditorPage({
                       <Input.TextArea
                         rows={4}
                         value={rule.expr}
-                        className="!font-[var(--font-num)]"
+                        className="font-mono"
                         onChange={(event) => updateRule(group.id, rule.id, { expr: event.target.value })}
                       />
                     </Field>
