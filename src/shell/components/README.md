@@ -56,6 +56,7 @@ The mapped vocabulary:
 | Brand       | `bg-brand` `bg-brand-soft` `bg-brand-deep` `text-brand` `text-brand-deep` `text-brand-fg` |
 | Text        | `text-ink` `text-ink-weak` `text-ink-sub`                                                 |
 | Status      | `text-online` `text-warning` `text-danger` `text-info`                                    |
+| Terminal    | `bg-terminal-bg` `text-terminal-ink` `text-terminal-danger` and the other terminal roles  |
 | Type        | `text-2xs` `text-xs` `text-sm` `text-base` `text-lg` `text-xl`                            |
 | Radius      | `rounded-xs` `rounded-sm` `rounded-md` `rounded-lg`                                       |
 | Depth       | `shadow-card` `shadow-hover` `shadow-pop`                                                 |
@@ -79,21 +80,23 @@ positioning only.
 | `GroupTitle`                               | the per-panel bold caption with a rule under it (`span` covers the grid-spanning form case)                                                              |
 | `KeyValueEditor`                           | both key/value list editors (workloads' resource form and netmgmt's policy form)                                                                         |
 | `CodeBlock`                                | the repeated eleven-utility `<pre>` string; `plain` composes inside an existing bordered card, `wrap="anywhere"` for JSON dumps                          |
-| `PageHeader`                               | hand-rolled `<h2>`/`Typography.Title level={2}` headers                                                                                                  |
+| `PageHeader`                               | hand-rolled `<h2>`/`Typography.Title level={2}` page headers                                                                                             |
+| `ViewHeader`                               | a nested view's hand-rolled `Typography.Title level={4}` + description + `ml-auto` action row                                                            |
 | `LoadingState`, `ErrorState`, `EmptyState` | both `StateBlock` copies and every bare `Spin`/`Empty` block (`ErrorState.tone` carries the caller's severity, `alertTypeOf` maps it to Alert)           |
 | `StatusBadge`, `statusTone`                | ad-hoc `Tag color={...}` status mapping                                                                                                                  |
 | `EChart`                                   | the two chart wrappers (monitoring, netmgmt); theme comes from `ThemeContext` via `useThemeDark`, not a `ctx` prop                                       |
 
 ## 4. What the check rejects
 
-| Rejected                                                        | Because                                                        |
-| --------------------------------------------------------------- | -------------------------------------------------------------- |
-| `var(--color-*)` not declared in `tokens.css`                   | renders as nothing at all                                      |
-| a colour literal in a stylesheet outside `tokens.css`           | bypasses light/dark                                            |
-| a `:root` or `html.dark` block outside `tokens.css`             | a second palette                                               |
-| a colour literal in a component's `className` or inline `style` | bypasses the theme                                             |
-| `text-gray-500`, `bg-white`, `text-white` and the stock palette | opts out of the theme silently                                 |
-| `text-2xl`, `text-[16px]`, bare `rounded`, `rounded-[7px]`      | off-scale: the type and radius steps above are the whole scale |
+| Rejected                                                        | Because                                                               |
+| --------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `var(--color-*)` not declared in `tokens.css`                   | renders as nothing at all                                             |
+| a colour literal in a stylesheet outside `tokens.css`           | bypasses light/dark                                                   |
+| a `:root` or `html.dark` block outside `tokens.css`             | a second palette                                                      |
+| a colour literal in a component's `className` or inline `style` | bypasses the theme                                                    |
+| `text-gray-500`, `bg-white`, `text-white` and the stock palette | opts out of the theme silently                                        |
+| `text-2xl`, `text-[16px]`, bare `rounded`, `rounded-[7px]`      | off-scale: the type and radius steps above are the whole scale        |
+| a project-prefixed class in a component with no stylesheet rule | a dead hook: the style was deleted and the call site silently lost it |
 
 A canvas renderer cannot resolve a CSS variable, so chart option builders emit role
 references (`var(--chart-1)`, `var(--color-text-weak)`, …) and the shell's `EChart`
