@@ -34,18 +34,31 @@ npm run build
 The live suite needs `VITE_USE_MOCK=false`, a running KubeCube endpoint, and
 `KUBECUBE_LIVE_PASSWORD`. Credentials are never committed.
 
-## Live evidence is currently unreliable
+## Live evidence is partial
 
 `e2e-live/live.spec.ts` used to drive the removed Vue console -- `.el-*`
 selectors, Vue-only headings and a three-step wizard that no longer exists -- so
 it could not pass against this tree, and every `Live verified` row recorded a
-run of a suite that was no longer there. The assertions have since been rewritten
-against the React surfaces: zero `.el-*` selectors remain and the suite parses.
+run of a suite that was no longer there. The assertions have since been aligned
+with the React surfaces: zero `.el-*` selectors remain and the suite lists 30
+tests.
 
-No live run has been recorded against a real backend yet, so a `Live verified`
-row is still `Mock verified` at best. Run `npm run test:e2e:live` against a
-reachable KubeCube endpoint and record which rows pass before restoring any
-`Live verified` status.
+On 2026-12-14 the suite was run against a real single-cluster install
+(`https://10.211.55.5:30444`, k0s 1.28.15). These passed: the API contract
+suite, CRD list, login/logout/password reset, identity retry, SSO callback,
+expired session, concurrent 401 redirect, platform administration pages,
+four-role identities and URL boundaries, node drain, global alert config CRUD,
+and the structured create-form headings. The remaining tests are blocked by
+environment and fixtures (member clusters abnormal; the tests scope to
+`kubecube-system`/`default`, which are not workspace namespaces; monitoring and
+logseer routes behind an nginx resolver bug that is fixed in `kubecube-chart`
+7f79595fb but not yet rolled out; the chart has no `audit` hotplug component;
+and the transactional dirty-editor test asserts a behavior the React console
+does not implement). See `gaps.md` for the row-by-row status.
+
+No row in `matrix.md` is promoted to `Live verified` from this partial run.
+Run `npm run test:e2e:live` after the chart fix and fixtures land, and record
+which rows pass before restoring any `Live verified` status.
 
 ## Rules
 
