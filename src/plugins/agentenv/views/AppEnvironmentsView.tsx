@@ -34,7 +34,7 @@ import type {
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { StateBlock } from '../components/StateBlock'
 import { JsonPreview } from '../components/JsonPreview'
-import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
+import { Panel, PanelBody, Section, ViewHeader } from '@/shell/components/primitives.tsx'
 
 interface CreateAppEnvironmentForm {
   app_id: number
@@ -229,25 +229,20 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
 
   return (
     <section className="grid min-w-0 gap-3" data-testid="baseline-environments-view">
-      <div className="flex flex-wrap items-center gap-2">
-        <div>
-          <Typography.Title level={4} className="!mb-1">
-            应用环境
-          </Typography.Title>
-          <Typography.Text type="secondary">按应用蓝图拉起多套隔离的基准预发环境，并跟踪构建与统一入口。</Typography.Text>
-        </div>
-        <Button
-          className="ml-auto"
-          icon={<RefreshCw size={14} />}
-          loading={environments.isFetching}
-          onClick={() => void environments.refetch()}
-        >
-          刷新
-        </Button>
-        <Button type="primary" icon={<Play size={14} />} disabled={!context.scope.cluster} onClick={openCreate}>
-          一键创建
-        </Button>
-      </div>
+      <ViewHeader
+        title="应用环境"
+        description="按应用蓝图拉起多套隔离的基准预发环境，并跟踪构建与统一入口。"
+        actions={
+          <>
+            <Button icon={<RefreshCw size={14} />} loading={environments.isFetching} onClick={() => void environments.refetch()}>
+              刷新
+            </Button>
+            <Button type="primary" icon={<Play size={14} />} disabled={!context.scope.cluster} onClick={openCreate}>
+              一键创建
+            </Button>
+          </>
+        }
+      />
 
       {!context.scope.cluster ? (
         <Alert type="warning" showIcon title="请先选择集群" description="应用环境需要目标集群与命名空间才能编排和访问。" />
@@ -596,41 +591,42 @@ function AppEnvironmentDetail({
 
   return (
     <div className="grid min-w-0 gap-3" data-testid="baseline-environment-detail">
-      <div className="flex flex-wrap items-center gap-2">
-        <div>
-          <Typography.Title level={4} className="!mb-1">
-            {env.name}
-          </Typography.Title>
+      <ViewHeader
+        title={env.name}
+        description={
           <Space size={[6, 6]} wrap>
             <Tag color={pipelineRunStatusColor(env.status)}>{env.status}</Tag>
             <Tag>{appName(applications, env.app_id)}</Tag>
             <Tag className="font-mono">{env.cluster}</Tag>
             <Tag className="font-mono">{env.namespace}</Tag>
           </Space>
-        </div>
-        <Button
-          className="ml-auto"
-          icon={env.runtime_enabled ? <CircleStop size={14} /> : <Play size={14} />}
-          onClick={() => onRuntimeToggle(!env.runtime_enabled)}
-        >
-          {env.runtime_enabled ? '休眠伴生运行时' : '启动伴生运行时'}
-        </Button>
-        <Button icon={<RefreshCw size={14} />} onClick={onRefresh}>
-          刷新
-        </Button>
-        <Popconfirm
-          title={`回收应用环境 ${env.name}？`}
-          description="所有业务服务、中间件和统一入口会被清理。"
-          okText="回收"
-          cancelText="取消"
-          okButtonProps={{ danger: true }}
-          onConfirm={onDelete}
-        >
-          <Button danger icon={<Trash2 size={14} />}>
-            回收
-          </Button>
-        </Popconfirm>
-      </div>
+        }
+        actions={
+          <>
+            <Button
+              icon={env.runtime_enabled ? <CircleStop size={14} /> : <Play size={14} />}
+              onClick={() => onRuntimeToggle(!env.runtime_enabled)}
+            >
+              {env.runtime_enabled ? '休眠伴生运行时' : '启动伴生运行时'}
+            </Button>
+            <Button icon={<RefreshCw size={14} />} onClick={onRefresh}>
+              刷新
+            </Button>
+            <Popconfirm
+              title={`回收应用环境 ${env.name}？`}
+              description="所有业务服务、中间件和统一入口会被清理。"
+              okText="回收"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              onConfirm={onDelete}
+            >
+              <Button danger icon={<Trash2 size={14} />}>
+                回收
+              </Button>
+            </Popconfirm>
+          </>
+        }
+      />
 
       <Panel>
         <PanelBody>

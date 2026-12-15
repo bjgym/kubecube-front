@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tag, Typography, message } from 'antd'
+import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tag, message } from 'antd'
 import { Pencil, Plus, RefreshCw, Trash2, Workflow } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
@@ -18,7 +18,7 @@ import type {
 } from '../domain/types'
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { StateBlock } from '../components/StateBlock'
-import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
+import { Panel, PanelBody, Section, ViewHeader } from '@/shell/components/primitives.tsx'
 
 interface AppProjectForm extends Omit<AppProjectItem, 'env_mappings'> {
   env_mappings_json: string
@@ -265,25 +265,20 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
 
   return (
     <section className="grid min-w-0 gap-3" data-testid="baseline-applications-view">
-      <div className="flex flex-wrap items-center gap-2">
-        <div>
-          <Typography.Title level={4} className="!mb-1">
-            应用编排
-          </Typography.Title>
-          <Typography.Text type="secondary">组合项目服务、启动批次、中间件、统一入口与伴生运行时策略。</Typography.Text>
-        </div>
-        <Button
-          className="ml-auto"
-          icon={<RefreshCw size={14} />}
-          loading={applications.isFetching}
-          onClick={() => void applications.refetch()}
-        >
-          刷新
-        </Button>
-        <Button type="primary" icon={<Plus size={14} />} onClick={openCreate}>
-          新建应用编排
-        </Button>
-      </div>
+      <ViewHeader
+        title="应用编排"
+        description="组合项目服务、启动批次、中间件、统一入口与伴生运行时策略。"
+        actions={
+          <>
+            <Button icon={<RefreshCw size={14} />} loading={applications.isFetching} onClick={() => void applications.refetch()}>
+              刷新
+            </Button>
+            <Button type="primary" icon={<Plus size={14} />} onClick={openCreate}>
+              新建应用编排
+            </Button>
+          </>
+        }
+      />
 
       {applications.error ? <Alert type="error" showIcon title="应用编排加载失败" description={errorMessage(applications.error)} /> : null}
       <StateBlock

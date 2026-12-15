@@ -7,7 +7,7 @@ import { useState } from 'react'
 import { userApi } from '@/api/auth'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { EmptyState } from '@/shell/components/feedback.tsx'
-import { Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
+import { Panel, PanelBody, PanelToolbar, SectionTitle } from '@/shell/components/primitives.tsx'
 import { resourceApi, type ResourceDefinition } from '@/api/resource'
 import { useScopeState } from '@/shell/scope-service.ts'
 import { subjectSummary, subjectsOfRole } from '@/domain/role-bindings'
@@ -282,9 +282,7 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
               <PanelToolbar
                 start={
                   <div>
-                    <Typography.Title level={4} className="!mb-0 !text-lg">
-                      {String(record(selectedRole.spec).displayName || roleName(selectedRole))}
-                    </Typography.Title>
+                    <SectionTitle>{String(record(selectedRole.spec).displayName || roleName(selectedRole))}</SectionTitle>
                     <Typography.Text type="secondary">
                       {roleBuiltIn(selectedRole, detail) ? '内置角色只读' : subjectSummary(selectedSubjects)}
                     </Typography.Text>

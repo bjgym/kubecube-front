@@ -114,6 +114,40 @@ export function GroupTitle({ children, span = true, className }: { children: Rea
 }
 
 /**
+ * A sub-view's header: a title, an optional supporting line and a right-aligned
+ * action group, on one wrapping row. Used by a plugin's nested views (the
+ * agentenv console's tabs, a detail panel inside a page) rather than the
+ * page-level `PageHeader`.
+ *
+ * The four agentenv views each wrote this shape by hand with a
+ * `Typography.Title level={4}` and `!mb-1`, so every copy decided its own
+ * margin and title level. One primitive gives the nested views one hierarchy.
+ */
+export function ViewHeader({
+  title,
+  description,
+  actions,
+  className,
+}: {
+  title: ReactNode
+  description?: ReactNode
+  actions?: ReactNode
+  className?: string
+}) {
+  return (
+    <div className={cn('flex flex-wrap items-center gap-2', className)}>
+      <div className="min-w-0">
+        <Typography.Title level={4} className="!mb-1">
+          {title}
+        </Typography.Title>
+        {description ? <Typography.Text type="secondary">{description}</Typography.Text> : null}
+      </div>
+      {actions ? <Space className="ml-auto">{actions}</Space> : null}
+    </div>
+  )
+}
+
+/**
  * A named block inside a page or a panel. The title sits at the console's
  * section weight so a page reads as the same hierarchy in every plugin.
  */

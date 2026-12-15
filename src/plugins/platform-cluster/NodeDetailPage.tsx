@@ -8,7 +8,7 @@ import { resourceApi } from '@/api/resource'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { DashboardPanels } from '../monitoring/DashboardPanels'
 import { ErrorState, LoadingState } from '@/shell/components/feedback.tsx'
-import { Panel, PanelBody, PanelToolbar, Section } from '@/shell/components/primitives.tsx'
+import { Panel, PanelBody, PanelToolbar, Section, SectionTitle } from '@/shell/components/primitives.tsx'
 import { StatusBadge } from '@/shell/components/feedback.tsx'
 import type { KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
@@ -234,11 +234,7 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
           </Panel>
           <Panel className="mt-4">
             <PanelToolbar
-              start={
-                <Typography.Title level={4} className="!mb-0 !text-lg">
-                  节点上的 Pod
-                </Typography.Title>
-              }
+              start={<SectionTitle>节点上的 Pod</SectionTitle>}
               end={
                 <Button icon={<RefreshCw size={14} />} loading={podsQuery.isFetching} onClick={() => void podsQuery.refetch()}>
                   刷新

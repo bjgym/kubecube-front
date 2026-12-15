@@ -7,7 +7,7 @@ import { useState } from 'react'
 import { auditApi } from '@/api/observability'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { StatusBadge } from '@/shell/components/feedback.tsx'
-import { Field, Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
+import { Field, Panel, PanelBody, PanelToolbar, SectionTitle } from '@/shell/components/primitives.tsx'
 import { formatDate } from '@/utils/format'
 import { record, userFacingError } from '../shared'
 import {
@@ -267,11 +267,7 @@ export function AuditPage({ ctx: _ctx }: { ctx: Context }) {
       </Panel>
       <Panel>
         <PanelToolbar
-          start={
-            <Typography.Title level={4} className="!mb-0 !text-lg">
-              审计事件
-            </Typography.Title>
-          }
+          start={<SectionTitle>审计事件</SectionTitle>}
           end={<Typography.Text type="secondary">共 {query.data?.total ?? 0} 条记录</Typography.Text>}
         />
         <Table

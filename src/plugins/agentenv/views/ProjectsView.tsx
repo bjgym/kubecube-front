@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Collapse, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tag, Typography, message } from 'antd'
+import { Alert, Button, Collapse, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tag, message } from 'antd'
 import { FileCode2, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
@@ -17,7 +17,7 @@ import type {
 } from '../domain/types'
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { StateBlock } from '../components/StateBlock'
-import { CodeBlock, Section } from '@/shell/components/primitives.tsx'
+import { CodeBlock, Section, ViewHeader } from '@/shell/components/primitives.tsx'
 
 interface StageForm extends PipelineStageSpec {
   source_index?: number
@@ -315,20 +315,20 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
 
   return (
     <section className="grid min-w-0 gap-3" data-testid="baseline-projects-view">
-      <div className="flex flex-wrap items-center gap-2">
-        <div>
-          <Typography.Title level={4} className="!mb-1">
-            项目库
-          </Typography.Title>
-          <Typography.Text type="secondary">维护可复用的 Git 工程、流水线阶段和默认部署规格。</Typography.Text>
-        </div>
-        <Button className="ml-auto" icon={<RefreshCw size={14} />} loading={projects.isFetching} onClick={() => void projects.refetch()}>
-          刷新
-        </Button>
-        <Button type="primary" icon={<Plus size={14} />} onClick={openCreate}>
-          新建项目
-        </Button>
-      </div>
+      <ViewHeader
+        title="项目库"
+        description="维护可复用的 Git 工程、流水线阶段和默认部署规格。"
+        actions={
+          <>
+            <Button icon={<RefreshCw size={14} />} loading={projects.isFetching} onClick={() => void projects.refetch()}>
+              刷新
+            </Button>
+            <Button type="primary" icon={<Plus size={14} />} onClick={openCreate}>
+              新建项目
+            </Button>
+          </>
+        }
+      />
 
       {deleteError ? (
         <Alert type="error" showIcon closable title="项目删除失败" description={deleteError} onClose={() => setDeleteError('')} />
