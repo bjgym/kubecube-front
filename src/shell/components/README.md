@@ -53,14 +53,21 @@ moves the tag fill, the tag text and the alert together.
 ## 2. Utilities: `src/shell/tailwind.css`
 
 Utility names are aliases, never values. `bg-brand` is `var(--color-accent)`, so
-a token edit moves it. Two mechanisms keep this honest:
+a token edit moves it. Three mechanisms keep this honest:
 
 - `--color-*: initial` clears Tailwind's stock palette. `text-gray-500` no longer
   compiles, so a plugin cannot silently opt out of the theme.
 - `--text-*: initial` and `--radius-*: initial` do the same for type sizes
   (`text-2xl`) and the radius scale (bare `rounded`, `rounded-xl`,
   `rounded-[7px]`). The console has six type steps and four radii; a seventh is
-  drift. `rounded-full` survives on purpose: a circle is a shape, not a step.
+  drift. `rounded-full` survives on purpose: a circle is a shape, not a step; a
+  single corner keeps a step too (`rounded-t-sm`, not `rounded-t`).
+- `--shadow-*: initial`, the inset/drop/text shadow namespaces and
+  `--ease-*: initial` clear Tailwind's stock depth and motion. The three shadow
+  roles are the whole depth scale, and the transition utilities read the duration
+  and ease roles by default (`--default-transition-duration` and
+  `--default-transition-timing-function`), so `transition-opacity` or
+  `transition` moves when a motion token does.
 
 The mapped vocabulary:
 
@@ -75,6 +82,7 @@ The mapped vocabulary:
 | Type        | `text-2xs` `text-xs` `text-sm` `text-base` `text-lg` `text-xl`                            |
 | Radius      | `rounded-xs` `rounded-sm` `rounded-md` `rounded-lg`                                       |
 | Depth       | `shadow-card` `shadow-hover` `shadow-pop`                                                 |
+| Motion      | `duration-fast` `ease-out`                                                                |
 | Type family | `font-sans` `font-mono`                                                                   |
 
 Never `dark:` — the variables flip with `html.dark`, and a `dark:` prefix
@@ -113,6 +121,7 @@ positioning only.
 | `text-2xl`, `text-[16px]`, bare `rounded`, `rounded-[7px]`, `rounded-t` | off-scale: the type and radius steps above are the whole scale; a corner keeps a step (`rounded-t-sm`) |
 | a project-prefixed class in a component with no stylesheet rule         | a dead hook: the style was deleted and the call site silently lost it                                  |
 | an Ant Design preset colour name as a string (`color="blue"`)           | picks from Ant Design's fixed ramp, which no token edit moves; name a Tone instead or read a role      |
+| `shadow-md`, `ease-in`, `duration-300`                                  | stock depth or motion: Tailwind's defaults stay behind the shadow/duration/ease roles                  |
 
 A canvas renderer cannot resolve a CSS variable, so chart option builders emit role
 references (`var(--chart-1)`, `var(--color-text-weak)`, …) and the shell's `EChart`

@@ -46,23 +46,37 @@ describe('the utility mapping', () => {
   /** Utility colour names Tailwind may generate, as bare token names. */
   const mappedColours = new Set([...tailwindCss.matchAll(/--color-([a-z0-9-]+)\s*:\s*var\(--([a-z0-9-]+)\)/g)].map((match) => match[1]))
 
-  it('maps every utility colour name to a declared role', () => {
+  it('maps every utility alias to a declared role', () => {
     // The failure this catches: a utility alias pointing at a role nobody
     // declares. The class still compiles, renders nothing, and looks like a bug
-    // in the plugin that used it.
-    const dangling = [...tailwindCss.matchAll(/--(?:color|text|radius|shadow|font)-[a-z0-9-]+\s*:\s*var\((--[a-z0-9-]+)\)/g)]
+    // in the plugin that used it. Comments are stripped so prose examples do
+    // not count as reads.
+    const declarations = tailwindCss.replace(/\/\*[\s\S]*?\*\//g, '')
+    const dangling = [...declarations.matchAll(/var\((--[a-z0-9-]+)\)/g)]
       .map((match) => match[1])
       .filter((role): role is string => Boolean(role))
       .filter((role) => !declaredRoles.has(role.slice(2)))
     expect(dangling).toEqual([])
   })
 
-  it('clears the stock palette and off-scale namespaces', () => {
-    // Without these three, `text-gray-500`, `text-2xl` and bare `rounded` compile
-    // and a plugin silently leaves the theme.
-    expect(tailwindCss).toMatch(/--color-\*:\s*initial/)
-    expect(tailwindCss).toMatch(/--text-\*:\s*initial/)
-    expect(tailwindCss).toMatch(/--radius-\*:\s*initial/)
+  it('clears the stock palette, type, radius, shadow and motion namespaces', () => {
+    // Without these, `text-gray-500`, `text-2xl`, bare `rounded`, `shadow-sm` and
+    // `ease-in` compile and a plugin silently leaves the theme.
+    for (const namespace of ['color', 'text', 'radius', 'shadow', 'inset-shadow', 'drop-shadow', 'text-shadow', 'ease']) {
+      expect(tailwindCss, namespace).toMatch(new RegExp(`--${namespace}-\\*:\\s*initial`))
+    }
+  })
+
+  it('maps the depth and motion roles and makes transitions read them by default', () => {
+    // The three shadow roles are the depth scale; the default transition uses
+    // the duration and ease roles so a token edit reaches every `transition-*`.
+    for (const role of ['shadow-card', 'shadow-hover', 'shadow-pop']) {
+      expect(tailwindCss).toMatch(new RegExp(`--${role}:\\s*var\\(--${role}\\)`))
+    }
+    expect(tailwindCss).toMatch(/--ease-out:\s*var\(--ease-out\)/)
+    expect(tailwindCss).toMatch(/--transition-duration-fast:\s*var\(--duration-fast\)/)
+    expect(tailwindCss).toMatch(/--default-transition-duration:\s*var\(--duration-fast\)/)
+    expect(tailwindCss).toMatch(/--default-transition-timing-function:\s*var\(--ease-out\)/)
   })
 
   it('exposes the roles the primitives actually use', () => {

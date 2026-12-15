@@ -18,6 +18,8 @@
  *   7. A project-prefixed class in a component must exist in a stylesheet.
  *   8. No Ant Design preset colour name as a string: `color="blue"` picks from a
  *      fixed ramp that no token edit moves. Name a Tone instead.
+ *   9. No stock shadow or motion utility: Tailwind's default shadows, easings and
+ *      numeric durations stay behind a token edit. Use the mapped roles.
  *
  * Run: node scripts/check-ui-contract.mjs
  */
@@ -74,19 +76,36 @@ function lineOf(text, index) {
 }
 
 /**
- * Maps an index inside the filtered class-line text back to the source file.
- * Both texts share line order, so counting the newlines up to the match and
- * then locating that line's start in the source gives the right offset.
+ * Keeps only a component's class-bearing lines and remembers where each came
+ * from. Scanning the filtered text catches a token split across the line by
+ * `prettier`, and `sourceIndex` maps the match back to its real offset so a
+ * report names the call site rather than the top of the file.
  */
-function indexOfLine(sourceText, filteredText, filteredIndex) {
-  const lineNumber = lineOf(filteredText, filteredIndex)
+function classLinesOf(text) {
+  const kept = []
+  const sourceStarts = []
   let offset = 0
-  for (let seen = 1; seen < lineNumber; seen += 1) {
-    const next = sourceText.indexOf('\n', offset)
-    if (next === -1) return offset
-    offset = next + 1
+  for (const line of text.split('\n')) {
+    if (/\b(?:className|classNames|label|title)\s*[:=]|(?:^|[^\w])cn\(/.test(line)) {
+      kept.push(line)
+      sourceStarts.push(offset)
+    }
+    offset += line.length + 1
   }
-  return offset
+  const filteredStarts = []
+  let filteredOffset = 0
+  for (const line of kept) {
+    filteredStarts.push(filteredOffset)
+    filteredOffset += line.length + 1
+  }
+  return {
+    text: kept.join('\n'),
+    sourceIndex(index) {
+      let line = filteredStarts.length - 1
+      while (line > 0 && filteredStarts[line] > index) line -= 1
+      return sourceStarts[line] + (index - filteredStarts[line])
+    },
+  }
 }
 
 const declaredRoles = new Set()
@@ -164,11 +183,8 @@ for (const file of walk(srcRoot, new Set(['.tsx']))) {
   // Only class-bearing lines are scanned. A domain module may legitimately
   // name a local `rounded` or write `text` in prose; a class token lives on a
   // line that also names where it is applied.
-  const classLines = text
-    .split('\n')
-    .filter((line) => /\b(?:className|classNames|label|title)\s*[:=]|(?:^|[^\w])cn\(/.test(line))
-    .join('\n')
-  for (const match of classLines.matchAll(offScaleSize)) {
+  const classLines = classLinesOf(text)
+  for (const match of classLines.text.matchAll(offScaleSize)) {
     // The mapped steps are exactly 2xs/xs/sm/base/lg/xl; anything else, and any
     // arbitrary pixel value, is reported.
     const name = match[0]
@@ -176,17 +192,17 @@ for (const file of walk(srcRoot, new Set(['.tsx']))) {
       report(
         file,
         text,
-        indexOfLine(text, classLines, match.index),
+        classLines.sourceIndex(match.index),
         `uses the off-scale type size ${name}; the steps are text-2xs/xs/sm/base/lg/xl`,
       )
     }
   }
-  for (const match of classLines.matchAll(radiusToken)) {
+  for (const match of classLines.text.matchAll(radiusToken)) {
     if (mappedRadius.test(match[0])) continue
     report(
       file,
       text,
-      indexOfLine(text, classLines, match.index),
+      classLines.sourceIndex(match.index),
       `uses the off-scale radius ${match[0].trim()}; the steps are rounded-xs/sm/md/lg, a single corner uses rounded-t-xs/sm/md/lg, and rounded-full is a shape`,
     )
   }
@@ -261,6 +277,38 @@ for (const file of walk(srcRoot, sourceExtensions)) {
       match.index,
       `names the Ant Design preset colour ${match[0]} as a string; use a Tone through StatusBadge/toneTagColor, or read a token role`,
     )
+  }
+}
+
+// Rule 9 — stock shadow and motion utilities.
+//
+// `tokens.css` declares the three shadows, the one duration and the ease.
+// Tailwind's shadow and easing namespaces are cleared, so `shadow-sm` and
+// `ease-in` compile to nothing; numeric `duration-*` is still a bare Tailwind
+// value. The check names the role to use so a regression fails in review rather
+// than silently losing a shadow or transition.
+const stockShadowOrMotion = [
+  {
+    pattern: /(?<![\w-])shadow(?:-(?:2xs|xs|sm|md|lg|xl|2xl|inner|none|\[[^\]]*\]))?(?![\w-])/g,
+    replacement: 'shadow-card, shadow-hover or shadow-pop',
+  },
+  {
+    pattern: /(?<![\w-])(?:ease-(?:in|in-out|linear|\[[^\]]*\])|duration-(?:[0-9]+(?:\.[0-9]+)?|\[[^\]]*\]))(?![\w-])/g,
+    replacement: 'ease-out or duration-fast',
+  },
+]
+for (const file of walk(srcRoot, new Set(['.tsx']))) {
+  const text = stripComments(readFileSync(file, 'utf8'))
+  const classLines = classLinesOf(text)
+  for (const { pattern, replacement } of stockShadowOrMotion) {
+    for (const match of classLines.text.matchAll(pattern)) {
+      report(
+        file,
+        text,
+        classLines.sourceIndex(match.index),
+        `uses the stock shadow/motion utility ${match[0]}; the mapped roles are ${replacement}`,
+      )
+    }
   }
 }
 

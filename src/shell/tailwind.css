@@ -9,11 +9,15 @@
  * it starts from the project root. `scripts/check-ui-contract.mjs` explains the
  * rules in prose and quotes a colour class name while doing it; that comment
  * compiled into a real CSS rule, and the minifier could not parse the `…` in
- * it. Tooling and documentation are not application source, so they are
- * excluded explicitly — a class name belongs in a component or in this file,
- * never in an explanation of the rules.
+ * it. Tooling, tests and documentation are not application source, so they are
+ * excluded explicitly — including the README and test files inside `src/`,
+ * whose class names are examples rather than applied classes. A class name
+ * belongs in a component or in this file, never in an explanation of the rules.
  */
 @source '../../src';
+@source not '../../src/**/*.md';
+@source not '../../src/**/*.test.ts';
+@source not '../../src/**/*.test.tsx';
 @source not '../../scripts';
 @source not '../../e2e';
 @source not '../../e2e-live';
@@ -77,10 +81,22 @@
   --text-lg: var(--font-size-lg);
   --text-xl: var(--font-size-xl);
 
+  /* Depth and motion are roles too: Tailwind's stock shadows and easing curves
+     would otherwise compile and stay behind a token edit. The three mapped
+     shadows are the whole depth scale, and the transition utilities read the
+     duration and ease roles by default. */
+  --shadow-*: initial;
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+  --text-shadow-*: initial;
   --shadow-card: var(--shadow-card);
   --shadow-hover: var(--shadow-hover);
   --shadow-pop: var(--shadow-pop);
+  --ease-*: initial;
   --ease-out: var(--ease-out);
+  --transition-duration-fast: var(--duration-fast);
+  --default-transition-duration: var(--duration-fast);
+  --default-transition-timing-function: var(--ease-out);
   --font-sans: var(--font-sans);
   --font-mono: var(--font-num);
 }
