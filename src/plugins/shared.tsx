@@ -1,9 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { Alert, Modal, Space, Tag } from 'antd'
-import { Boxes, ChevronDown, FileCode2, Settings2, TerminalSquare } from 'lucide-react'
+import { Boxes, ChevronDown, TerminalSquare } from 'lucide-react'
 import { useId, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
 import type { ResourceContext, ResourceDefinition } from '@/api/resource'
-import type { ResourceConfig } from '@/config/resources'
 import { MonacoYamlEditor } from '@/shell/components/MonacoYamlEditor'
 import type { NavMenuProps } from '@/shell/ui-service'
 import './shared.css'
@@ -180,24 +179,6 @@ export function NavActionItem({
   )
 }
 
-export function ConsoleNavIcon({ type }: { type: string }) {
-  const map: Record<string, ComponentType<{ size?: number }>> = {
-    deployments: Boxes,
-    statefulsets: Settings2,
-    daemonsets: Settings2,
-    cronjobs: FileCode2,
-    jobs: FileCode2,
-    pods: Boxes,
-    services: TerminalSquare,
-    ingresses: FileCode2,
-    configmaps: FileCode2,
-    secrets: FileCode2,
-    persistentvolumeclaims: Boxes,
-  }
-  const Icon = map[type] ?? Boxes
-  return <Icon size={14} />
-}
-
 export function YamlEditorModal({
   ctx,
   open,
@@ -251,33 +232,6 @@ export function YamlEditorModal({
       </Space>
     </Modal>
   )
-}
-
-export function ResourceTitle({ config, name, status }: { config: ResourceConfig; name: string; status?: string }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="grid gap-0.5">
-        <strong>{name}</strong>
-        <span className="text-xs text-ink-sub">{config.shortTitle}</span>
-      </div>
-      {status ? <Tag>{status}</Tag> : null}
-    </div>
-  )
-}
-
-export function ConsolePageActions({ children, extra }: { children?: ReactNode; extra?: ReactNode }) {
-  return (
-    <Space wrap>
-      {children}
-      {extra}
-    </Space>
-  )
-}
-
-export function useYamlModalState() {
-  const [open, setOpen] = useState(false)
-  const [content, setContent] = useState('')
-  return { open, setOpen, content, setContent }
 }
 
 export const podDefinition: ResourceDefinition = {
