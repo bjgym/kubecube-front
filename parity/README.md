@@ -49,8 +49,9 @@ suite, CRD list, pod log cursor (against the `test-gym` scope fallback, not a
 real log read), login/logout/password reset, identity retry, SSO callback,
 expired session, concurrent 401 redirect, platform administration pages,
 four-role identities and URL boundaries, node drain, global alert config CRUD,
-ConfigMap create/delete against `test-gym`, and the structured create-form
-headings. The remaining tests are blocked by
+ConfigMap create/delete against `test-gym`, the structured create-form
+headings and the netmgmt policy editor entry, and the dashboard Prometheus
+panels after the frontend nginx resolver fix was rolled out to the host. The remaining tests are blocked by
 environment and fixtures (member clusters abnormal; the tests scope to
 `kubecube-system`/`default`, which are not workspace namespaces; monitoring and
 logseer routes behind an nginx resolver bug that is fixed in `kubecube-chart`
