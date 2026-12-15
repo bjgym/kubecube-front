@@ -24,16 +24,22 @@ Every role is declared twice, once under `:root` (light) and once under
 
 Three consumers read the same declarations:
 
-| Consumer                     | Reads through                                                 |
-| ---------------------------- | ------------------------------------------------------------- |
-| Shell and plugin stylesheets | `var(--color-*)`                                              |
-| Tailwind utilities           | `src/shell/tailwind.css`, `@theme inline` aliases             |
-| Ant Design components        | `src/shell/design-tokens.ts`, token seeds that are `var(--*)` |
+| Consumer                     | Reads through                                                               |
+| ---------------------------- | --------------------------------------------------------------------------- |
+| Shell and plugin stylesheets | `var(--color-*)`                                                            |
+| Tailwind utilities           | `src/shell/tailwind.css`, `@theme inline` aliases                           |
+| Ant Design components        | `src/shell/design-tokens.ts`, seeds parsed from the token file's two blocks |
 
 Adding a role means adding it in all three places, in both themes. Removing one
 means removing every read of it — the check reports undefined reads. The terminal
 roles are mapped too (`text-terminal-danger`, `bg-terminal-bg`, …), because the
 terminal strips inside an ordinary panel still read them from a component.
+
+Ant Design seeds cannot be `var(--…)` strings: antd derives hover, active, border
+and fill ramps arithmetically, and a variable string collapses the whole palette to
+black. `design-tokens.ts` therefore imports `tokens.css?raw`, reads the light and
+dark blocks, and maps each seed from the role it names — the token file stays the
+only declaration, and each appearance re-derives from its own values.
 
 ## 2. Utilities: `src/shell/tailwind.css`
 
