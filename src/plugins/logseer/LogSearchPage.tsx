@@ -7,7 +7,7 @@ import { Clock3, Download, RefreshCw, Search, Star, Tag as TagIcon } from 'lucid
 import { useEffect, useMemo, useState } from 'react'
 import { logseerApi } from '@/api/logseer'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { Field, Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
+import { CodeBlock, Field, Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import { formatDate } from '@/utils/format'
 import { availableFields, normalizeHits, type LogHit } from '@/domain/log-hit'
@@ -471,9 +471,9 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
                     label: '上下文',
                     span: 2,
                     children: (
-                      <pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line-soft bg-lane p-3 font-mono text-xs text-ink">
+                      <CodeBlock maxHeight="18rem" wrap="anywhere">
                         {JSON.stringify(row.raw, null, 2)}
-                      </pre>
+                      </CodeBlock>
                     ),
                   },
                 ]}

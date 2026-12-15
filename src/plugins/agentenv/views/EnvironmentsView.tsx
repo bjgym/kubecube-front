@@ -8,7 +8,7 @@ import type { EnvironmentInstance, MiddlewarePreset, ResetEnvironmentPayload } f
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { EnvironmentInspector } from '../components/EnvironmentInspector'
 import { StateBlock } from '../components/StateBlock'
-import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
+import { Card, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 
 interface CreateEnvironmentForm {
   name: string
@@ -502,11 +502,7 @@ export function EnvironmentsView({
               {variableGroups.map((group) => {
                 const variables = (selectedTemplate?.env_schema ?? []).filter((item) => item.group === group)
                 return (
-                  <div
-                    className="mb-3 rounded-md border border-line-soft bg-lane p-3"
-                    key={group}
-                    data-testid={`agentenv-env-group-${group}`}
-                  >
+                  <div className="mb-3" key={group} data-testid={`agentenv-env-group-${group}`}>
                     {variables.map((variable) => {
                       if (variable.type !== 'secret' || !variable.credential_type) {
                         return (
@@ -581,7 +577,7 @@ export function EnvironmentsView({
                   {(fields, { add, remove }) => (
                     <>
                       {fields.map((field) => (
-                        <div className="mb-2 rounded-md border border-line-soft bg-lane p-3" key={field.key}>
+                        <Card className="mb-2" tone="sunken" key={field.key}>
                           <div className="grid gap-3 md:grid-cols-2">
                             <Form.Item
                               name={[field.name, 'alias']}
@@ -641,7 +637,7 @@ export function EnvironmentsView({
                           <Button danger size="small" onClick={() => remove(field.name)}>
                             移除中间件
                           </Button>
-                        </div>
+                        </Card>
                       ))}
                       <Button
                         size="small"

@@ -4,7 +4,7 @@ import { CloudDownload, FileCode2, Link, TerminalSquare } from 'lucide-react'
 import { useState } from 'react'
 import { userApi } from '@/api/auth'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { FieldGrid, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
+import { Card, CodeBlock, FieldGrid, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import { NavItem, userFacingError } from '../shared'
 import { copyText, INSTALL_PATHS, quickCommands } from '@/domain/quick-commands'
@@ -157,7 +157,7 @@ function ToolsPage({ ctx }: { ctx: Context }) {
           <Section title="安装 kubectl">
             <div className="grid gap-3 lg:grid-cols-3">
               {INSTALL_PATHS.map((entry) => (
-                <div key={entry.platform} className="rounded-md border border-line-soft bg-lane p-3">
+                <Card key={entry.platform} tone="sunken">
                   <div className="mb-2 flex items-center justify-between">
                     <Typography.Text strong>{entry.platform}</Typography.Text>
                     <Button
@@ -169,13 +169,15 @@ function ToolsPage({ ctx }: { ctx: Context }) {
                       复制
                     </Button>
                   </div>
-                  <pre className="m-0 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-ink">{entry.command}</pre>
+                  <CodeBlock plain maxHeight="none">
+                    {entry.command}
+                  </CodeBlock>
                   {entry.note ? (
                     <Typography.Text type="secondary" className="mt-2 block text-xs">
                       {entry.note}
                     </Typography.Text>
                   ) : null}
-                </div>
+                </Card>
               ))}
             </div>
           </Section>
@@ -209,7 +211,7 @@ function ToolsPage({ ctx }: { ctx: Context }) {
           <Section title="常用命令速查" description="点击复制；示例空间已按当前工作空间填充">
             <div className="grid gap-3 lg:grid-cols-2">
               {quickCommands(scope.namespace).map((entry) => (
-                <div key={entry.id} className="rounded-md border border-line-soft p-3">
+                <Card key={entry.id}>
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <Typography.Text strong>{entry.title}</Typography.Text>
                     <Button
@@ -221,13 +223,13 @@ function ToolsPage({ ctx }: { ctx: Context }) {
                       复制
                     </Button>
                   </div>
-                  <pre className="m-0 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line-soft bg-lane p-2 font-mono text-xs text-ink">
+                  <CodeBlock maxHeight="none" className="p-2">
                     {entry.command}
-                  </pre>
+                  </CodeBlock>
                   <Typography.Text type="secondary" className="mt-2 block text-xs">
                     {entry.description}
                   </Typography.Text>
-                </div>
+                </Card>
               ))}
             </div>
           </Section>

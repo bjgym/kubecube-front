@@ -44,6 +44,29 @@ export function PanelBody({
 }
 
 /**
+ * A smaller bordered block inside a panel: one entry of a repeating editor
+ * list, a preview card, a nested form section. The panel is the page's frame;
+ * a card is the frame of one thing inside it.
+ */
+export function Card({
+  className,
+  tone = 'plain',
+  children,
+  ...rest
+}: {
+  className?: string
+  /** `sunken` fills with the lane colour, for read-only preview content. */
+  tone?: 'plain' | 'sunken'
+  children: ReactNode
+} & React.HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div className={cn('rounded-md border border-line-soft p-3', tone === 'sunken' && 'bg-lane', className)} {...rest}>
+      {children}
+    </div>
+  )
+}
+
+/**
  * A panel header that filters or summarises the list below it. Left and right
  * groups wrap independently so a narrow viewport stacks them instead of
  * overlapping.
@@ -170,6 +193,7 @@ export function CodeBlock({
   className,
   wrap = 'word',
   maxHeight = '18rem',
+  plain = false,
   children,
   style,
   ...rest
@@ -177,12 +201,19 @@ export function CodeBlock({
   className?: string
   wrap?: 'word' | 'anywhere'
   maxHeight?: string
+  /**
+   * A block already inside a bordered container keeps the container's frame and
+   * spacing; `plain` drops the primitive's own border, fill and padding so the
+   * result is one box, not two nested ones.
+   */
+  plain?: boolean
   children: ReactNode
 } & React.HTMLAttributes<HTMLPreElement>) {
   return (
     <pre
       className={cn(
-        'm-0 overflow-auto rounded-md border border-line-soft bg-lane p-3 font-mono text-xs whitespace-pre-wrap text-ink',
+        'm-0 overflow-auto font-mono text-xs whitespace-pre-wrap text-ink',
+        !plain && 'rounded-md border border-line-soft bg-lane p-3',
         wrap === 'anywhere' ? 'break-all' : 'break-words',
         className,
       )}

@@ -14,7 +14,7 @@ import type {
 } from '../domain/types'
 import { StateBlock } from '../components/StateBlock'
 import { AgentEnvTable } from '../components/AgentEnvTable'
-import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
+import { Card, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 
 interface PresetForm extends MiddlewarePreset {
   spec_json?: string
@@ -492,7 +492,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                   {(fields, { add, remove }) => (
                     <>
                       {fields.map((field) => (
-                        <div className="mb-2 rounded-md border border-line-soft bg-lane p-3" key={field.key}>
+                        <Card className="mb-2" tone="sunken" key={field.key}>
                           <div className="grid gap-3 md:grid-cols-2">
                             <Form.Item name={[field.name, 'key']} label="变量名" rules={[{ required: true, message: '请输入变量名' }]}>
                               <Input placeholder="MULTICA_SERVER_URL" />
@@ -529,7 +529,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                           <Button danger size="small" onClick={() => remove(field.name)}>
                             移除变量
                           </Button>
-                        </div>
+                        </Card>
                       ))}
                       <Button size="small" icon={<Plus size={13} />} onClick={() => add({ type: 'string', required: false })}>
                         添加环境变量
@@ -548,7 +548,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                   {(fields, { add, remove }) => (
                     <>
                       {fields.map((field) => (
-                        <div className="mb-2 rounded-md border border-line-soft bg-lane p-3" key={field.key}>
+                        <Card className="mb-2" tone="sunken" key={field.key}>
                           <div className="grid gap-3 md:grid-cols-2">
                             <Form.Item name={[field.name, 'alias']} label="Alias" rules={[{ required: true, message: '请输入 Alias' }]}>
                               <Input placeholder="mysql" />
@@ -589,7 +589,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                           <Button danger size="small" onClick={() => remove(field.name)}>
                             移除预设
                           </Button>
-                        </div>
+                        </Card>
                       ))}
                       <Button
                         size="small"

@@ -1,7 +1,7 @@
 import { Button, Divider, Input, InputNumber, Select, Switch, Typography } from 'antd'
 import type { ReactNode } from 'react'
 import { Minus, Plus } from 'lucide-react'
-import { Field, FieldGrid, RowGrid } from '@/shell/components/primitives.tsx'
+import { Card, Field, FieldGrid, RowGrid } from '@/shell/components/primitives.tsx'
 import type { ContainerForm, EnvVarForm, ProbeForm, VolumeMountForm } from '@/domain/workload'
 
 /** The environment-variable sources the console offers, in the platform's own words. */
@@ -48,7 +48,7 @@ export function AdvancedContainerPanel({ container, onChange }: { container: Con
   const patch = (next: Partial<ContainerForm>) => onChange({ ...container, ...next })
 
   return (
-    <div className="rounded-md border border-line-soft p-3">
+    <Card>
       <GroupTitle>端口</GroupTitle>
       {container.ports.map((port, index) => (
         <RowGrid className="mb-2" key={index}>
@@ -317,6 +317,6 @@ export function AdvancedContainerPanel({ container, onChange }: { container: Con
           </div>
         )
       })}
-    </div>
+    </Card>
   )
 }
