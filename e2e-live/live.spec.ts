@@ -390,6 +390,54 @@ test('live member-cluster pod list and detail', async ({ page }) => {
   await screenshot(page, '05-live-pod-detail')
 })
 
+test('live pod list, detail, events and container view', async ({ page }) => {
+  test.setTimeout(240_000)
+  await login(page)
+  const podName = 'live-ui-pod'
+  const base = namespaceApi(controlCluster, workspace)
+  await page.request.delete(`${base}/pods/${podName}`)
+  await waitGoneApi(page, `${base}/pods/${podName}`)
+  const created = await page.request.post(`${base}/pods`, {
+    data: {
+      apiVersion: 'v1',
+      kind: 'Pod',
+      metadata: { name: podName, namespace: workspace, labels: { app: podName } },
+      spec: { containers: [{ name: 'web', image: 'nginx:1.27' }] },
+    },
+  })
+  expect(created.ok()).toBeTruthy()
+  try {
+    await expect
+      .poll(
+        async () => {
+          const response = await page.request.get(`${base}/pods/${podName}`)
+          if (!response.ok()) return ''
+          return ((await response.json()) as { status?: { phase?: string } }).status?.phase || ''
+        },
+        { timeout: 120_000 },
+      )
+      .toBe('Running')
+    await page.goto(`/control/pods/list?${scope}`)
+    await expect(page.locator('main').getByRole('heading', { name: 'Pods', exact: true })).toBeVisible({ timeout: 90_000 })
+    const row = page.locator('.ant-table-row').filter({ hasText: podName }).first()
+    await expect(row).toBeVisible({ timeout: 90_000 })
+    await row.getByRole('button', { name: '详情', exact: true }).click()
+    await expect(page.locator('main').getByRole('heading', { name: podName, exact: true })).toBeVisible({ timeout: 90_000 })
+    await expect(page.getByText('容器', { exact: true }).first()).toBeVisible()
+
+    await page.getByRole('tab', { name: '事件', exact: true }).click()
+    await expect(page.locator('main .ant-table:visible').first()).toBeVisible({ timeout: 90_000 })
+
+    // The container row is in 概览; switch back before opening its page.
+    await page.getByRole('tab', { name: '概览', exact: true }).click()
+    await page.getByRole('button', { name: 'web', exact: true }).first().click()
+    await expect(page.locator('main').getByRole('heading', { name: 'web', exact: true })).toBeVisible({ timeout: 90_000 })
+    await expect(page.getByText('容器配置', { exact: true }).first()).toBeVisible()
+  } finally {
+    await page.request.delete(`${base}/pods/${podName}`)
+  }
+})
+
 test('live pod log cursor loads a real backend page', async ({ page }) => {
   test.setTimeout(180_000)
   await login(page)
@@ -1100,6 +1148,32 @@ test('live ConfigMap create and delete round trip', async ({ page }) => {
   await page.getByRole('menuitem', { name: '删除', exact: true }).click()
   await page.getByRole('button', { name: '确认删除', exact: true }).click()
   await expect(page.locator('.ant-table-row').filter({ hasText: name })).toHaveCount(0, { timeout: 90_000 })
+})
+
+test('live Secret create and delete round trip', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page)
+  // The guided Secret form already holds one Opaque data row
+  // (app.properties=key=value); creating it verifies the Secret adapter and the
+  // post-save navigation against the real backend.
+  const name = 'live-ui-secret'
+  const apiPath = `${namespaceApi(controlCluster, workspace)}/secrets/${name}`
+  await page.request.delete(apiPath)
+  await waitGoneApi(page, apiPath)
+  try {
+    await page.goto(`/control/secrets/create?${scope}`)
+    await expect(page.locator('main').getByRole('heading', { name: /Secret/, exact: false })).toBeVisible({ timeout: 90_000 })
+    await page.getByPlaceholder('例如 order-service').fill(name)
+    await page.getByRole('button', { name: '确认创建', exact: true }).click()
+    await expect(page.getByText(/资源创建成功|已创建/).first()).toBeVisible({ timeout: 120_000 })
+    await waitPresentApi(page, apiPath)
+    await expect(page.locator('main').getByRole('heading', { name, exact: true })).toBeVisible({ timeout: 90_000 })
+    const stored = await page.request.get(apiPath)
+    expect(stored.ok()).toBeTruthy()
+    expect(((await stored.json()) as { type?: string }).type).toBe('Opaque')
+  } finally {
+    await page.request.delete(apiPath)
+  }
 })
 
 test('live Service keeps its workload selector while editing a port', async ({ page }) => {
