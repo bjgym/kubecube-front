@@ -45,10 +45,12 @@ tests.
 
 On 2026-12-14 the suite was run against a real single-cluster install
 (`https://10.211.55.5:30444`, k0s 1.28.15). These passed: the API contract
-suite, CRD list, login/logout/password reset, identity retry, SSO callback,
+suite, CRD list, pod log cursor (against the `test-gym` scope fallback, not a
+real log read), login/logout/password reset, identity retry, SSO callback,
 expired session, concurrent 401 redirect, platform administration pages,
 four-role identities and URL boundaries, node drain, global alert config CRUD,
-and the structured create-form headings. The remaining tests are blocked by
+ConfigMap create/delete against `test-gym`, and the structured create-form
+headings. The remaining tests are blocked by
 environment and fixtures (member clusters abnormal; the tests scope to
 `kubecube-system`/`default`, which are not workspace namespaces; monitoring and
 logseer routes behind an nginx resolver bug that is fixed in `kubecube-chart`
