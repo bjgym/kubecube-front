@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readToken, resolveColor, resolveColorsIn, terminalTheme } from './token-values.ts'
+import { fontFamily, readToken, resolveColor, resolveColorsIn, terminalTheme } from './token-values.ts'
 
 describe('readToken', () => {
   it('returns the fallback when the role is not declared', () => {
@@ -51,6 +51,28 @@ describe('resolveColor', () => {
       })
     } finally {
       document.documentElement.style.removeProperty('--chart-2')
+    }
+  })
+})
+
+describe('fontFamily', () => {
+  it('returns the declared role value, not the var() reference', () => {
+    document.documentElement.style.setProperty('--font-num', "'Probe Mono', monospace")
+    try {
+      // xterm sets `ctx.font = '13px ' + fontFamily`. A `var(--…)` there is an
+      // invalid canvas font and silently leaves the context at 10px sans-serif,
+      // so the cell is measured for the wrong face.
+      expect(fontFamily('font-num')).toBe("'Probe Mono', monospace")
+      expect(fontFamily('font-num')).not.toMatch(/var\(/)
+    } finally {
+      document.documentElement.style.removeProperty('--font-num')
+    }
+  })
+
+  it('falls back to a concrete stack before the stylesheet loads', () => {
+    for (const role of ['font-num', 'font-sans'] as const) {
+      expect(fontFamily(role)).not.toMatch(/var\(/)
+      expect(fontFamily(role).length).toBeGreaterThan(0)
     }
   })
 })

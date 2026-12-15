@@ -4,7 +4,7 @@ import { RefreshCw, TerminalSquare } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { webconsoleApi } from '@/api/observability'
 import { useScopeState } from '@/shell/scope-service'
-import { terminalTheme } from '@/shell/token-values.ts'
+import { fontFamily, terminalTheme } from '@/shell/token-values.ts'
 import { createOverlayController, NavActionItem, record, useOverlay, userFacingError } from '../shared'
 import {
   SHELL_HEARTBEAT_MS,
@@ -111,7 +111,7 @@ function CloudShellSession({
           cursorBlink: true,
           fontSize: 13,
           lineHeight: 1.45,
-          fontFamily: 'SFMono-Regular, Consolas, monospace',
+          fontFamily: fontFamily('font-num'),
           // One terminal palette for the console: resolved from the terminal
           // roles because xterm's colour parser cannot read a CSS variable.
           theme: terminalTheme(),

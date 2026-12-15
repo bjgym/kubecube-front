@@ -2,6 +2,7 @@ import { Spin } from 'antd'
 import type { Context } from '@deepseek-ai/cordis'
 import { lazy, Suspense, useEffect, useRef, useSyncExternalStore, type ComponentType } from 'react'
 import type { editor } from 'monaco-editor'
+import { fontFamily } from '@/shell/token-values.ts'
 
 type Monaco = typeof import('monaco-editor')
 
@@ -58,7 +59,9 @@ function MonacoEditorCore({ monaco, value, onChange, readOnly = false, height = 
       automaticLayout: true,
       minimap: { enabled: false },
       scrollBeyondLastLine: false,
-      fontFamily: 'var(--font-num)',
+      // Monaco measures character widths on a canvas, which cannot resolve a
+      // CSS variable: resolve the role to the concrete stack.
+      fontFamily: fontFamily('font-num'),
       fontSize: 12,
       lineHeight: 19,
       renderWhitespace: 'selection',

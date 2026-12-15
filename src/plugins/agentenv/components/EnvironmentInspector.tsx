@@ -25,7 +25,7 @@ import type { EnvironmentInstance, EnvironmentStatus, ExposedEndpoint } from '..
 import { DynamicMiddlewaresPanel } from './DynamicMiddlewaresPanel'
 import { StateBlock } from './StateBlock'
 import { Panel, PanelBody, PanelToolbar, Section, SectionTitle } from '@/shell/components/primitives.tsx'
-import { terminalTheme } from '@/shell/token-values.ts'
+import { fontFamily, terminalTheme } from '@/shell/token-values.ts'
 
 type InspectorPanel = 'overview' | 'middlewares' | 'terminal' | 'novnc'
 interface ExposeFormValues {
@@ -368,7 +368,9 @@ export function TerminalPanel({ api, envId, active }: { api: AgentEnvContext['ap
         const terminal = new Terminal({
           convertEol: true,
           cursorBlink: true,
-          fontFamily: 'var(--font-num)',
+          // xterm measures the cell on a canvas, which cannot resolve a
+          // CSS variable: resolve the role to the concrete stack.
+          fontFamily: fontFamily('font-num'),
           fontSize: 13,
           // xterm's parser cannot read a CSS variable; the shared helper resolves
           // the terminal roles to concrete values so this preview and CloudShell
