@@ -494,6 +494,130 @@ test('live space onboarding without quota and release', async ({ page }) => {
   }
 })
 
+test('live tenant quota and space quota lifecycle', async ({ page }) => {
+  test.setTimeout(420_000)
+  await login(page)
+  const tenantQuotaName = `${controlCluster}.${tenantName}`
+  const tenantQuotaUrl = `${proxyBase(controlCluster)}/apis/quota.kubecube.io/v1/cuberesourcequota/${tenantQuotaName}`
+  const ns = 'live-ui-space-quota'
+  const nsUrl = `${proxyBase(controlCluster)}/api/v1/namespaces/${ns}`
+  const spaceQuotaName = `${controlCluster}.${tenantName}.${projectName}.${ns}`
+  const spaceQuotaUrl = `${proxyBase(controlCluster)}/api/v1/namespaces/${ns}/resourcequotas/${spaceQuotaName}`
+  const cleanup = async () => {
+    await page.request.delete(spaceQuotaUrl)
+    await page.request.post('/api/v1/cube/clusters/nsquota/offboard', {
+      data: { cluster: controlCluster, space: { metadata: { name: ns } } },
+    })
+    await page.request.delete(nsUrl)
+    await page.request.delete(tenantQuotaUrl)
+  }
+  await cleanup()
+  await waitGoneApi(page, nsUrl)
+  await waitGoneApi(page, spaceQuotaUrl)
+  await waitGoneApi(page, tenantQuotaUrl)
+  try {
+    // A tenant quota is the parent every space ResourceQuota is admitted
+    // against; this install has none for the control cluster. Configure it in
+    // the quota console, then adjust it once.
+    await page.goto('/platform/quota')
+    await expect(page.locator('main').getByRole('heading', { name: '租户配额', exact: true })).toBeVisible({ timeout: 90_000 })
+    await page.getByPlaceholder('搜索租户或集群').fill(tenantName)
+    const quotaRow = page.locator('.ant-table-row').filter({ hasText: tenantName }).filter({ hasText: 'pivot-cluster' }).first()
+    await expect(quotaRow).toBeVisible({ timeout: 90_000 })
+    await quotaRow.getByRole('button', { name: /配置配额|调整配额/ }).click()
+    const quotaDialog = page.getByRole('dialog')
+    await expect(quotaDialog).toContainText(/租户配额/)
+    await quotaDialog.getByRole('spinbutton', { name: 'CPU Request（Cores）' }).fill('100')
+    await quotaDialog.getByRole('spinbutton', { name: 'CPU Limit（Cores）' }).fill('200')
+    await quotaDialog.getByRole('spinbutton', { name: '内存 Request（GiB）' }).fill('100')
+    await quotaDialog.getByRole('spinbutton', { name: '内存 Limit（GiB）' }).fill('200')
+    await quotaDialog.getByRole('spinbutton', { name: '存储 Request（GiB）' }).fill('500')
+    await quotaDialog.getByRole('button', { name: '保存配额', exact: true }).click()
+    await expect(page.getByText('租户配额已保存', { exact: true })).toBeVisible({ timeout: 60_000 })
+    await waitPresentApi(page, tenantQuotaUrl)
+    await expect
+      .poll(async () => {
+        const response = await page.request.get(tenantQuotaUrl)
+        if (!response.ok()) return false
+        const body = (await response.json()) as { status?: { used?: Record<string, string> } }
+        return Boolean(body.status?.used?.['requests.cpu'])
+      })
+      .toBe(true)
+
+    await expect(quotaRow).toContainText('已配置', { timeout: 60_000 })
+    await quotaRow.getByRole('button', { name: '调整配额', exact: true }).click()
+    const adjustDialog = page.getByRole('dialog')
+    await adjustDialog.getByRole('spinbutton', { name: 'CPU Request（Cores）' }).fill('150')
+    await adjustDialog.getByRole('button', { name: '保存配额', exact: true }).click()
+    await expect(page.getByText('租户配额已保存', { exact: true })).toBeVisible({ timeout: 60_000 })
+    await expect
+      .poll(async () => {
+        const response = await page.request.get(tenantQuotaUrl)
+        if (!response.ok()) return ''
+        return ((await response.json()) as { spec?: { hard?: Record<string, string> } }).spec?.hard?.['requests.cpu'] || ''
+      })
+      .toBe('150')
+
+    const created = await page.request.post(`${proxyBase(controlCluster)}/api/v1/namespaces`, {
+      data: { apiVersion: 'v1', kind: 'Namespace', metadata: { name: ns } },
+    })
+    expect(created.ok(), `namespace create: ${created.status()} ${await created.text()}`).toBeTruthy()
+    await page.goto(`/platform/nsquota?${scope}`)
+    await expect(page.locator('main').getByRole('heading', { name: '空间管理', exact: true }).first()).toBeVisible({ timeout: 90_000 })
+    await page.getByPlaceholder('搜索空间、租户或项目').fill(ns)
+    const unmanagedRow = page.locator('.ant-table-row').filter({ hasText: ns }).first()
+    await expect(unmanagedRow).toBeVisible({ timeout: 90_000 })
+    await unmanagedRow.getByRole('button', { name: `${ns} 更多操作`, exact: true }).click()
+    await page.locator('.ant-dropdown:visible').getByRole('menuitem', { name: '纳管', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '纳管空间' })
+    await expect(dialog).toBeVisible({ timeout: 30_000 })
+    await expect(dialog.getByRole('switch')).toBeChecked()
+    await dialog.getByRole('button', { name: '确认纳管', exact: true }).click()
+    await expect(page.getByText('空间已纳管', { exact: true })).toBeVisible({ timeout: 60_000 })
+    await waitPresentApi(page, spaceQuotaUrl)
+
+    const managedRow = page.locator('.ant-table-row').filter({ hasText: ns }).first()
+    await expect(managedRow).toContainText('已纳管', { timeout: 60_000 })
+    await expect(managedRow).toContainText('CPU', { timeout: 60_000 })
+
+    await managedRow.getByRole('button', { name: `${ns} 更多操作`, exact: true }).click()
+    await page.locator('.ant-dropdown:visible').getByRole('menuitem', { name: '编辑', exact: true }).click()
+    const editDialog = page.getByRole('dialog', { name: '编辑空间' })
+    await expect(editDialog).toBeVisible({ timeout: 30_000 })
+    await editDialog.locator('.ant-input-number-input').first().fill('3')
+    await editDialog.getByRole('button', { name: /保\s*存/ }).click()
+    await expect(page.getByText('空间配额已保存', { exact: true })).toBeVisible({ timeout: 60_000 })
+    await expect
+      .poll(async () => {
+        const response = await page.request.get(spaceQuotaUrl)
+        if (!response.ok()) return ''
+        return ((await response.json()) as { spec?: { hard?: Record<string, string> } }).spec?.hard?.['requests.cpu'] || ''
+      })
+      .toBe('3')
+
+    const rowAgain = page.locator('.ant-table-row').filter({ hasText: ns }).first()
+    await rowAgain.getByRole('button', { name: `${ns} 更多操作`, exact: true }).click()
+    await page.locator('.ant-dropdown:visible').getByRole('menuitem', { name: '编辑', exact: true }).click()
+    const removeDialog = page.getByRole('dialog', { name: '编辑空间' })
+    await removeDialog.getByRole('switch').click()
+    await removeDialog.getByRole('button', { name: /保\s*存/ }).click()
+    await expect(page.getByText('已取消空间配额', { exact: true })).toBeVisible({ timeout: 60_000 })
+    await waitGoneApi(page, spaceQuotaUrl)
+
+    await rowAgain.getByRole('button', { name: `${ns} 更多操作`, exact: true }).click()
+    await page.locator('.ant-dropdown:visible').getByRole('menuitem', { name: '取消纳管', exact: true }).click()
+    const offboardDialog = page.getByRole('dialog')
+    await expect(offboardDialog).toContainText('取消纳管')
+    await offboardDialog.getByPlaceholder('输入完整空间名称').fill(ns)
+    await offboardDialog.getByRole('button', { name: '确认取消纳管', exact: true }).click()
+    await expect(page.getByText(`空间 ${ns} 已取消纳管`, { exact: true })).toBeVisible({ timeout: 60_000 })
+    await page.request.delete(tenantQuotaUrl)
+    await waitGoneApi(page, tenantQuotaUrl)
+  } finally {
+    await cleanup()
+  }
+})
+
 test('live tenant and project create and update through the tenant console', async ({ page }) => {
   test.setTimeout(300_000)
   await login(page)
