@@ -50,7 +50,7 @@ On 2026-12-14 and 15 the suite was run against a real single-cluster install
 need a reachable member cluster. The live-only defects found along the way were
 fixed in the console (a Job's Pods dialog field selector the API rejects, a missing
 logseer plugin injection, the audit export reading a Blob as text, and a create
-editor that remounted while the scope was still loading, member management losing usernames because the users endpoint answers with a flat name, project grants recorded as tenant scope because the binding translation checked the parent tenant label first, project creation sending an empty required description, a member removal that looked up a stale RoleBinding list immediately after the role changed, and a CSV import whose selected file was stored as a raw RcFile without originFileObj so the import button sent no request), in the audit service
+editor that remounted while the scope was still loading, member management losing usernames because the users endpoint answers with a flat name, project grants recorded as tenant scope because the binding translation checked the parent tenant label first, project creation sending an empty required description, a member removal that looked up a stale RoleBinding list immediately after the role changed, a CSV import whose selected file was stored as a raw RcFile without originFileObj so the import button sent no request), in the audit service
 (enablement no longer waiting for a removed hotplug entry; export offset and
 admin return) and in KubeCube (tenant/project deletion warning no longer failing
 on a member that cannot answer). The dashboard passed after the shared VM's
@@ -58,7 +58,7 @@ monitoring stack was brought back to one replica of Prometheus and thanos
 receive/query.
 
 `matrix.md` now carries `live:` evidence and `Live verified` on the rows whose
-operations the passing suite actually exercised (61 rows), and marks the two
+operations the passing suite actually exercised (62 rows), and marks the two
 member-dependent rows (`Cluster switch`, `Quick start inline quota/member`) as
 `Blocked`. Rows the suite does not touch stay `Mock verified`; a page load alone
 does not promote a row. Three live cases still skip without a member cluster,
