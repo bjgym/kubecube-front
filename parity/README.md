@@ -57,10 +57,11 @@ on a member that cannot answer). The dashboard passed after the shared VM's
 monitoring stack was brought back to one replica of Prometheus and thanos
 receive/query.
 
-`matrix.md` now carries `live:` evidence and `Live verified` on the rows whose
-operations the passing suite actually exercised (63 rows), and marks the two
-member-dependent rows (`Cluster switch`, `Quick start inline quota/member`) as
-`Blocked`. Rows the suite does not touch stay `Mock verified`; a page load alone
+`matrix.md`'s Modern entry column names the current files under `src/` (or the
+Dockerfile for the build rows), not the removed Vue component names. The matrix
+carries `live:` evidence and `Live verified` on the rows whose operations the
+passing suite actually exercised (63 rows), and marks the two member-dependent
+rows (`Cluster switch`, `Quick start inline quota/member`) as `Blocked`. Rows the suite does not touch stay `Mock verified`; a page load alone
 does not promote a row. Three live cases still skip without a member cluster,
 and the chart, audit and KubeCube changes that unblock the run are not rolled out
 through Helm yet.
