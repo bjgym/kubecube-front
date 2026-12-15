@@ -534,6 +534,64 @@ test('live space onboarding without quota and release', async ({ page }) => {
   }
 })
 
+test('live user create, update and password reset', async ({ page, request }) => {
+  test.setTimeout(240_000)
+  page.setDefaultTimeout(30_000)
+  await login(page)
+  const user = 'live-ui-user'
+  const userPath = `${proxyBase(controlCluster)}/apis/user.kubecube.io/v1/users/${user}`
+  await page.request.delete(userPath)
+  await waitGoneApi(page, userPath)
+  try {
+    await page.goto('/platform/user/list')
+    await expect(page.locator('main').getByRole('heading', { name: '用户管理', exact: true })).toBeVisible({ timeout: 90_000 })
+    await page.getByRole('button', { name: '新增用户', exact: true }).click()
+    const createDialog = page.getByRole('dialog', { name: '新增用户' })
+    await expect(createDialog).toBeVisible({ timeout: 30_000 })
+    await createDialog.getByLabel('登录账号', { exact: true }).fill(user)
+    await createDialog.getByLabel('用户名称', { exact: true }).fill('Live UI User')
+    await createDialog.getByLabel('初始密码', { exact: true }).fill('KubeCube@2026')
+    await createDialog.getByRole('button', { name: '创建用户', exact: true }).click()
+    await expect(page.getByText('用户创建成功', { exact: true })).toBeVisible({ timeout: 60_000 })
+
+    await page.getByPlaceholder('搜索登录账号').fill(user)
+    await page.getByRole('button', { name: /搜\s*索/ }).click()
+    const row = page.locator('.ant-table-row').filter({ hasText: user }).first()
+    await expect(row).toBeVisible({ timeout: 60_000 })
+    await expect(row).toContainText('Live UI User')
+
+    await row.getByRole('button', { name: '编辑', exact: true }).click()
+    const editDialog = page.getByRole('dialog', { name: '编辑用户信息' })
+    await expect(editDialog).toBeVisible({ timeout: 30_000 })
+    await editDialog.getByLabel('用户名称', { exact: true }).fill('Live UI User Updated')
+    await editDialog.getByRole('button', { name: '保存修改', exact: true }).click()
+    await expect(page.getByText('用户信息已更新', { exact: true })).toBeVisible({ timeout: 60_000 })
+    await expect
+      .poll(async () => {
+        const response = await page.request.get(`${proxyBase(controlCluster)}/apis/user.kubecube.io/v1/users/${user}`)
+        if (!response.ok()) return ''
+        return ((await response.json()) as { spec?: { displayName?: string } }).spec?.displayName || ''
+      })
+      .toBe('Live UI User Updated')
+
+    const rowAgain = page.locator('.ant-table-row').filter({ hasText: user }).first()
+    await rowAgain.getByRole('button', { name: `${user} 更多操作`, exact: true }).click()
+    await page.locator('.ant-dropdown:visible').getByRole('menuitem', { name: '重置密码', exact: true }).click()
+    const resetDialog = page.getByRole('dialog')
+    await expect(resetDialog).toContainText('重置账号')
+    await resetDialog.getByLabel('新密码', { exact: true }).fill('KubeCube@2027')
+    await resetDialog.getByLabel('确认新密码', { exact: true }).fill('KubeCube@2027')
+    await resetDialog.getByRole('button', { name: '确认重置', exact: true }).click()
+    await expect(page.getByText(`用户 ${user} 的密码已重置`, { exact: true })).toBeVisible({ timeout: 60_000 })
+    const loginAsUser = await request.post('/api/v1/cube/login', {
+      data: { name: user, password: 'KubeCube@2027', loginType: 'normal' },
+    })
+    expect(loginAsUser.ok(), `login as ${user}: ${loginAsUser.status()} ${await loginAsUser.text()}`).toBeTruthy()
+  } finally {
+    await page.request.delete(userPath)
+  }
+})
+
 test('live tenant quota and space quota lifecycle', async ({ page }) => {
   test.setTimeout(420_000)
   await login(page)
