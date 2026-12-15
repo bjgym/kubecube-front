@@ -838,7 +838,10 @@ test('live ConfigMap create and delete round trip', async ({ page }) => {
   await page.goto('/control/configmaps/list?cluster=pivot-cluster&namespace=kubecube-system')
   const createdRow = page.locator('.ant-table-row').filter({ hasText: name }).first()
   await expect(createdRow).toBeVisible({ timeout: 90_000 })
-  await createdRow.getByRole('button', { name: '删除', exact: true }).click()
+  // Delete lives in the row's overflow menu; the links beside it are 详情,
+  // 设置 and YAML.
+  await createdRow.getByRole('button', { name: `${name} 更多操作`, exact: true }).click()
+  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
   await page.getByRole('button', { name: '确认删除', exact: true }).click()
   await expect(page.locator('.ant-table-row').filter({ hasText: name })).toHaveCount(0, { timeout: 90_000 })
 })
