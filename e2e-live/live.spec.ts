@@ -543,6 +543,36 @@ test('live alert rule normal builder create and delete', async ({ page }) => {
   }
 })
 
+test('live space inventory separates structural namespaces', async ({ page }) => {
+  test.setTimeout(180_000)
+  page.setDefaultTimeout(30_000)
+  await login(page)
+  await page.goto(`/platform/nsquota?${scope}`)
+  await expect(page.locator('main').getByRole('heading', { name: '空间管理', exact: true }).first()).toBeVisible({ timeout: 90_000 })
+  await expect(page.getByRole('heading', { name: '结构命名空间', exact: true })).toBeVisible({ timeout: 60_000 })
+  const spacesTable = page.locator('main .ant-table').first()
+  await expect(spacesTable.locator('.ant-table-row').filter({ hasText: workspace }).first()).toBeVisible({ timeout: 60_000 })
+  const structural = page.locator('section').filter({ hasText: '结构命名空间' }).first()
+  await expect(
+    structural
+      .locator('.ant-table-row')
+      .filter({ hasText: `kubecube-project-${projectName}` })
+      .first(),
+  ).toBeVisible({
+    timeout: 60_000,
+  })
+  await expect(
+    structural
+      .locator('.ant-table-row')
+      .filter({ hasText: `kubecube-tenant-${tenantName}` })
+      .first(),
+  ).toBeVisible()
+  // The tenant and project namespaces are tree nodes, not spaces: they never
+  // appear in the spaces table above the structural section.
+  await expect(spacesTable.locator('.ant-table-row').filter({ hasText: `kubecube-project-${projectName}` })).toHaveCount(0)
+  await expect(spacesTable.locator('.ant-table-row').filter({ hasText: `kubecube-tenant-${tenantName}` })).toHaveCount(0)
+})
+
 test('live space onboarding without quota and release', async ({ page }) => {
   test.setTimeout(300_000)
   await login(page)
