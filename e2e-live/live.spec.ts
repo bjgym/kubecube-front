@@ -106,6 +106,25 @@ async function findMemberWorkspace(page: Page): Promise<MemberTarget | null> {
   }
 }
 
+test('live console serves its static bundle from the arm64 node', async ({ page }) => {
+  test.setTimeout(120_000)
+  await login(page)
+  const nodes = await page.request.get(`${proxyBase(controlCluster)}/api/v1/nodes`)
+  expect(nodes.ok(), `nodes: ${nodes.status()}`).toBeTruthy()
+  const nodeItems = ((await nodes.json()) as { items?: Array<{ status?: { nodeInfo?: { architecture?: string } } }> }).items || []
+  expect(nodeItems.some((node) => node.status?.nodeInfo?.architecture === 'arm64')).toBe(true)
+
+  const index = await page.request.get('/public/index.html')
+  expect(index.ok()).toBeTruthy()
+  const html = await index.text()
+  expect(html).toContain('<div id="root"></div>')
+  const assetPath = html.match(/src="(\/assets\/[^"]+\.js)"/)?.[1]
+  expect(assetPath).toBeTruthy()
+  const asset = await page.request.get(assetPath!)
+  expect(asset.ok()).toBeTruthy()
+  expect(asset.headers()['content-type'] || '').toContain('javascript')
+})
+
 test('live login and cross-cluster namespace overview', async ({ page }) => {
   await login(page)
   await page.goto('/namespace')
