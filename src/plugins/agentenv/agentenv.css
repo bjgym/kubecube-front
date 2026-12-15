@@ -150,9 +150,116 @@
   margin-bottom: 0;
 }
 
-/* Code-shaped antd controls: repo URLs, JSON, Dockerfiles and tokens. The
-   `font-mono` utility lives in `@layer utilities` and loses to the unlayered
-   `.ant-input`, `.ant-input-affix-wrapper` and `.ant-tag` font-family rules, so
-   these controls keep one class that reads the same role `font-mono` maps.
-   Plain elements use `font-mono` directly. This class can go once the shell
-   seeds `fontFamilyCode` on those components. */
+/* The multi-column editor grids. A row's column template is written once per
+   shape, and the rows also zero antd's unlayered `Form.Item` bottom margin, which
+   a utility on the row cannot beat. These rules were dropped by a refactor while
+   their `className` references stayed; `npm run check:ui` now fails on a project
+   class that no stylesheet defines. */
+.agentenv-model-editor {
+  display: grid;
+  gap: 8px;
+  overflow-x: auto;
+}
+
+.agentenv-model-grid {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(150px, 1fr) 120px 110px 120px 32px;
+  gap: 8px;
+  min-width: 780px;
+  align-items: start;
+}
+
+.agentenv-model-grid-header {
+  color: var(--color-text-sub);
+  font-size: var(--font-size-xs);
+}
+
+.agentenv-model-grid .ant-form-item {
+  margin-bottom: 0;
+}
+
+.agentenv-route-editor {
+  display: grid;
+  gap: 8px;
+  overflow-x: auto;
+}
+
+.agentenv-route-grid {
+  display: grid;
+  grid-template-columns: 120px 120px 170px minmax(220px, 1fr) 90px 32px;
+  gap: 8px;
+  min-width: 820px;
+  align-items: start;
+}
+
+.agentenv-route-grid-header {
+  color: var(--color-text-sub);
+  font-size: var(--font-size-xs);
+}
+
+.agentenv-route-grid .ant-form-item {
+  margin-bottom: 0;
+}
+
+.agentenv-stage-grid {
+  display: grid;
+  grid-template-columns: minmax(130px, 0.8fr) minmax(150px, 1fr) 130px minmax(180px, 1.2fr) 110px 32px;
+  gap: 8px;
+  align-items: start;
+}
+
+.agentenv-stage-grid .ant-form-item {
+  margin-bottom: 0;
+}
+
+.agentenv-spa-proxy-grid {
+  display: grid;
+  grid-template-columns: minmax(110px, 0.7fr) minmax(150px, 1fr) 110px 32px;
+  gap: 8px;
+  align-items: start;
+}
+
+.agentenv-spa-proxy-grid .ant-form-item {
+  margin-bottom: 0;
+}
+
+.agentenv-branch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.agentenv-registry-status {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.agentenv-registry-status > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  word-break: break-all;
+}
+
+.agentenv-stage-timeline-item {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .agentenv-model-grid {
+    min-width: 760px;
+  }
+
+  .agentenv-route-grid {
+    min-width: 800px;
+  }
+
+  .agentenv-registry-status {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

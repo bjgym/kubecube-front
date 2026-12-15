@@ -264,7 +264,7 @@ export function EnvironmentsView({
           dataSource={filtered}
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
           scroll={{ x: 1080 }}
-          rowClassName={(row) => (row.id === selectedEnvId ? 'agentenv-selected-row' : '')}
+          rowClassName={(row) => (row.id === selectedEnvId ? '[&>td]:bg-brand-soft' : '')}
           columns={[
             {
               title: '环境',
@@ -480,7 +480,7 @@ export function EnvironmentsView({
               />
             </div>
           ) : null}
-          <div className="agentenv-env-variables" data-testid="agentenv-env-variables">
+          <div data-testid="agentenv-env-variables">
             <Section title="环境变量">
               {(selectedTemplate?.env_schema ?? []).some((item) => !item.group) ? (
                 <Section className="mb-3" title="实例参数">

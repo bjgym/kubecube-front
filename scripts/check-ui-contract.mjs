@@ -201,6 +201,38 @@ for (const file of (walk(srcRoot, new Set(['.tsx'])) && []) || walk(srcRoot, new
   }
 }
 
+// Rule 7 — a project class name in a component must exist in a stylesheet.
+//
+// The failure this catches had already happened: a refactor deleted the CSS
+// rules for twelve agentenv editor grids while their `className` references
+// stayed, so the grids silently lost their columns and nothing failed. The
+// console utility vocabulary is Tailwind and the primitives, not custom class
+// names; a custom prefix that has no rule is a dead hook.
+//
+// Only the known project prefixes are checked, because a Tailwind utility is
+// legitimate without a rule in any file, and `plugin-console-*`, `shell-*` and
+// similar names live in the shell stylesheets that this scan reads.
+const projectPrefixes = ['agentenv-', 'console-', 'plugin-console-', 'header-', 'scope-', 'login-', 'space-', 'terminal-', 'shell-']
+const definedClasses = new Set()
+for (const file of walk(srcRoot, cssExtensions)) {
+  const text = stripComments(readFileSync(file, 'utf8'))
+  for (const match of text.matchAll(/\.([a-zA-Z][a-zA-Z0-9_-]*)/g)) definedClasses.add(match[1])
+}
+for (const file of walk(srcRoot, new Set(['.tsx']))) {
+  const text = stripComments(readFileSync(file, 'utf8'))
+  for (const match of text.matchAll(/className=(?:"([^"]*)"|\{`([^`]*)`\})/g)) {
+    const value = match[1] ?? match[2] ?? ''
+    for (const token of value.split(/\s+/)) {
+      // Interpolations, Tailwind utilities and variants are not project hooks.
+      if (!token || token.includes('$') || token.includes(':')) continue
+      if (!projectPrefixes.some((prefix) => token.startsWith(prefix))) continue
+      if (!definedClasses.has(token)) {
+        report(file, text, match.index, `uses the class ${token}, which no stylesheet defines`)
+      }
+    }
+  }
+}
+
 if (problems.length) {
   console.error(`check-ui-contract: ${problems.length} problem(s)\n`)
   for (const problem of problems) console.error(`  ${problem}`)

@@ -96,7 +96,6 @@ function HeaderContent({ ctx }: { ctx: Context }) {
     <div className="header-controls">
       {import.meta.env.VITE_USE_MOCK === 'true' ? <Tag color="gold">Mock</Tag> : null}
       <Segmented
-        className="header-theme-switch"
         size="small"
         value={themeMode}
         onChange={(value) => ctx.theme.setMode(value as ThemeMode)}
