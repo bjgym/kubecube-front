@@ -130,8 +130,17 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
    * nothing, which is the one failure mode that leaves the page lying about
    * what it did.
    */
-  const bindingNameOf = (member: MemberRow): string => {
-    const found = findBindingName(bindings, member.user, member.role)
+  const bindingNameOf = async (member: MemberRow): Promise<string> => {
+    let found = findBindingName(bindings, member.user, member.role)
+    if (!found) {
+      // Warden materializes the RoleBinding asynchronously after the API
+      // records the user's scopeBindings. An operator who changes a role and
+      // immediately removes the member would otherwise look up the stale list
+      // and be refused with no visible explanation. Refetch once before
+      // concluding the binding is genuinely missing.
+      const refreshed = await bindingsQuery.refetch()
+      found = findBindingName(refreshed.data?.items || [], member.user, member.role)
+    }
     if (found) return found
     if (bindingsQuery.isLoading) throw new Error('正在读取该范围的授权绑定，请稍后重试')
     if (bindingsQuery.isError) throw new Error('无法读取该范围的授权绑定，请检查权限后重试')
@@ -139,7 +148,7 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
   }
 
   const deleteBinding = async (member: MemberRow) => {
-    const bindingName = bindingNameOf(member)
+    const bindingName = await bindingNameOf(member)
     await userApi.deleteBinding({ name: bindingName, namespace: member.namespace })
   }
 
