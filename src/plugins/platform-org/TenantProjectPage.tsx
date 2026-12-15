@@ -13,6 +13,7 @@ import type { ClusterInfo, KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { record, userFacingError } from '../shared'
 import { deletionNoticedAt, namespaceHealthOf, rebuildPatch } from './namespace-health'
+import { projectCreateResource } from './tenant-project'
 
 type ManagementTab = 'tenant' | 'project'
 type ScopeKind = 'tenants' | 'projects'
@@ -100,15 +101,16 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
           spec: { displayName: values.displayName.trim() },
         })
       } else {
-        const description = (values.description || '').trim()
-        await scopeApi.create(control, 'projects', {
-          apiVersion: 'tenant.kubecube.io/v1',
-          kind: 'Project',
-          metadata: { name: values.name.trim(), labels: { 'kubecube.io/tenant': values.tenant } },
-          // ProjectSpec.description has MinLength=1 when present; omitting an
-          // empty optional description is accepted, while sending "" is a 422.
-          spec: { displayName: values.displayName.trim(), ...(description ? { description } : {}) },
-        })
+        await scopeApi.create(
+          control,
+          'projects',
+          projectCreateResource({
+            name: values.name,
+            tenant: values.tenant || '',
+            displayName: values.displayName,
+            description: values.description,
+          }),
+        )
       }
     },
     onSuccess: async () => {
