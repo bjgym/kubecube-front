@@ -362,6 +362,38 @@ test('live deployment create through the guided editor', async ({ page }) => {
   }
 })
 
+test('live other workload kinds create through the guided editor', async ({ page }) => {
+  test.setTimeout(300_000)
+  await login(page)
+  // The guided builder has a separate body for StatefulSet, DaemonSet, Job and
+  // CronJob; create each through the console and check the object and detail
+  // heading. Deployment creation is covered by its own case.
+  const kinds = [
+    { path: 'statefulsets', api: 'apps', kind: 'StatefulSet', name: 'live-ui-sts' },
+    { path: 'daemonsets', api: 'apps', kind: 'DaemonSet', name: 'live-ui-ds' },
+    { path: 'jobs', api: 'batch', kind: 'Job', name: 'live-ui-job' },
+    { path: 'cronjobs', api: 'batch', kind: 'CronJob', name: 'live-ui-cronjob' },
+  ]
+  for (const kind of kinds) {
+    const base = `${proxyBase(controlCluster)}/apis/${kind.api}/v1/namespaces/${workspace}/${kind.path}`
+    await page.request.delete(`${base}/${kind.name}`)
+    await waitGoneApi(page, `${base}/${kind.name}`)
+    try {
+      await page.goto(`/control/${kind.path}/create?${scope}`)
+      await expect(page.locator('main').getByRole('heading', { name: `创建${kind.kind}`, exact: true })).toBeVisible({
+        timeout: 90_000,
+      })
+      await page.getByPlaceholder('例如 order-service').fill(kind.name)
+      await page.getByRole('button', { name: '确认创建', exact: true }).click()
+      await expect(page.getByText(/资源创建成功|已创建/).first()).toBeVisible({ timeout: 120_000 })
+      await waitPresentApi(page, `${base}/${kind.name}`)
+      await expect(page.locator('main').getByRole('heading', { name: kind.name, exact: true })).toBeVisible({ timeout: 90_000 })
+    } finally {
+      await page.request.delete(`${base}/${kind.name}`)
+    }
+  }
+})
+
 test('live member-cluster pod list and detail', async ({ page }) => {
   test.setTimeout(180_000)
   await login(page)
@@ -435,6 +467,36 @@ test('live pod list, detail, events and container view', async ({ page }) => {
     await expect(page.getByText('容器配置', { exact: true }).first()).toBeVisible()
   } finally {
     await page.request.delete(`${base}/pods/${podName}`)
+  }
+})
+
+test('live PVC create through the guided editor', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page)
+  // The form opens with the platform defaults (10Gi, ReadWriteOnce); create it,
+  // verify the stored request and the detail page, then remove it.
+  const name = 'live-ui-pvc-new'
+  const apiPath = `${namespaceApi(controlCluster, workspace)}/persistentvolumeclaims/${name}`
+  await page.request.delete(apiPath)
+  await waitGoneApi(page, apiPath)
+  try {
+    await page.goto(`/control/persistentvolumeclaims/create?${scope}`)
+    await expect(page.locator('main').getByRole('heading', { name: /存储声明|PersistentVolumeClaim|PVC/, exact: false })).toBeVisible({
+      timeout: 90_000,
+    })
+    await page.getByPlaceholder('例如 order-service').fill(name)
+    await page.locator('label').filter({ hasText: '存储类别' }).locator('input').fill('local-path')
+    await page.getByRole('button', { name: '确认创建', exact: true }).click()
+    await expect(page.getByText(/资源创建成功|已创建/).first()).toBeVisible({ timeout: 120_000 })
+    await waitPresentApi(page, apiPath)
+    await expect(page.locator('main').getByRole('heading', { name, exact: true })).toBeVisible({ timeout: 90_000 })
+    const stored = (await (await page.request.get(apiPath)).json()) as {
+      spec?: { storageClassName?: string; resources?: { requests?: { storage?: string } } }
+    }
+    expect(stored.spec?.storageClassName).toBe('local-path')
+    expect(stored.spec?.resources?.requests?.storage).toBe('10Gi')
+  } finally {
+    await page.request.delete(apiPath)
   }
 })
 
@@ -1118,6 +1180,33 @@ test('live CRD list loads from the cluster', async ({ page }) => {
   await page.goto('/control/crd/Cluster?cluster=pivot-cluster')
   await expect(page.locator('main').getByRole('heading', { name: '自定义资源', exact: true })).toBeVisible({ timeout: 90_000 })
   await expect(page.locator('.ant-table').first()).toBeVisible({ timeout: 90_000 })
+})
+
+test('live Ingress create through the guided editor', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page)
+  // The default rule points at an empty Service; fill it so the Ingress is
+  // valid, then check what the backend stored and clean it up.
+  const name = 'live-ui-ing'
+  const base = `${proxyBase(controlCluster)}/apis/networking.k8s.io/v1/namespaces/${workspace}`
+  await page.request.delete(`${base}/ingresses/${name}`)
+  await waitGoneApi(page, `${base}/ingresses/${name}`)
+  try {
+    await page.goto(`/control/ingresses/create?${scope}`)
+    await expect(page.locator('main').getByRole('heading', { name: /Ingress/, exact: false })).toBeVisible({ timeout: 90_000 })
+    await page.getByPlaceholder('例如 order-service').fill(name)
+    await page.getByPlaceholder('Service', { exact: true }).fill('live-ui-ing-svc')
+    await page.getByRole('button', { name: '确认创建', exact: true }).click()
+    await expect(page.getByText(/资源创建成功|已创建/).first()).toBeVisible({ timeout: 120_000 })
+    await waitPresentApi(page, `${base}/ingresses/${name}`)
+    await expect(page.locator('main').getByRole('heading', { name, exact: true })).toBeVisible({ timeout: 90_000 })
+    const stored = (await (await page.request.get(`${base}/ingresses/${name}`)).json()) as {
+      spec?: { rules?: Array<{ http?: { paths?: Array<{ backend?: { service?: { name?: string } } }> } }> }
+    }
+    expect(stored.spec?.rules?.[0]?.http?.paths?.[0]?.backend?.service?.name).toBe('live-ui-ing-svc')
+  } finally {
+    await page.request.delete(`${base}/ingresses/${name}`)
+  }
 })
 
 test('live ConfigMap create and delete round trip', async ({ page }) => {
