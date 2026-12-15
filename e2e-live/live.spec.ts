@@ -343,6 +343,15 @@ test('live deployment list, detail and YAML editor', async ({ page }) => {
     // The workload's Pods tab lists what the Deployment created.
     await page.getByRole('tab', { name: '关联 Pods', exact: true }).click()
     await expect(page.locator('.ant-table-row').filter({ hasText: name }).first()).toBeVisible({ timeout: 90_000 })
+
+    // Browser back/forward restores the console route with its scope intact.
+    await page.goBack()
+    await expect(page.locator('main').getByRole('heading', { name: 'Deployments', exact: true })).toBeVisible({ timeout: 90_000 })
+    const back = new URL(page.url())
+    expect(back.searchParams.get('cluster')).toBe(controlCluster)
+    expect(back.searchParams.get('namespace')).toBe(workspace)
+    await page.goForward()
+    await expect(page.locator('main').getByRole('heading', { name, exact: true })).toBeVisible({ timeout: 90_000 })
   } finally {
     await page.request.delete(`${base}/deployments/${name}`)
   }
@@ -1064,6 +1073,37 @@ async function ensureLiveBinding(page: Page, user: string, namespace: string, ro
   })
   expect(response.ok()).toBeTruthy()
 }
+
+test('live role page lists bound subjects', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page)
+  const user = 'live-tenant-admin'
+  const tenantNamespace = `kubecube-tenant-${tenantName}`
+  await ensureLiveUser(page, user, 'KubeCube@2026')
+  await ensureLiveBinding(page, user, tenantNamespace, 'tenant-admin', tenantName)
+  // The role page names subjects from the RoleBindings warden materializes, not
+  // from the user's scopeBindings; wait for that object to appear.
+  await expect
+    .poll(
+      async () => {
+        const response = await page.request.get(`${proxyBase(controlCluster)}/apis/rbac.authorization.k8s.io/v1/rolebindings?limit=1000`)
+        if (!response.ok()) return false
+        const items =
+          ((await response.json()) as { items?: Array<{ roleRef?: { name?: string }; subjects?: Array<{ name?: string }> }> }).items || []
+        return items.some(
+          (binding) => binding.roleRef?.name === 'tenant-admin' && (binding.subjects || []).some((subject) => subject.name === user),
+        )
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(true)
+  await page.goto(`/platform/role/tenant?${scope}`)
+  await expect(page.locator('main').getByRole('heading', { name: '角色管理', exact: true })).toBeVisible({ timeout: 90_000 })
+  await expect(page.getByText('绑定主体', { exact: true })).toBeVisible({ timeout: 60_000 })
+  const subjectRow = page.locator('.ant-table-row').filter({ hasText: user }).first()
+  await expect(subjectRow).toBeVisible({ timeout: 60_000 })
+  await expect(subjectRow).toContainText('User')
+})
 
 test('live node drain flow on a disposable node', async ({ page }) => {
   test.setTimeout(180_000)
