@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Collapse, Divider, Input, InputNumber, Segmented, Select, Space, Tag, Typography, message } from 'antd'
 import { FileCode2, Minus, Plus, Save } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { resourceApi } from '@/api/resource'
 import { useResourceDefinition } from '@/api/resource-catalog'
 import { defaultResourceYaml, getResourceConfig, type ResourceConfig } from '@/config/resources'
@@ -887,6 +887,11 @@ function ResourceEditorBody({
   const [images, setImages] = useState(() => initialImages)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
+  // Set before the post-save navigation: the form is dirty by design after a
+  // successful save, and the leave guard must not ask about discarding changes
+  // the operator just saved. Without this, a create landed on the "未保存的修改"
+  // confirm dialog instead of the detail page.
+  const saved = useRef(false)
   const ready = scopeReady(scope, config)
   const editing = Boolean(name)
   const context = resourceContext(scope, name)
@@ -896,6 +901,7 @@ function ResourceEditorBody({
   // and image changes, so those forms left without a prompt.
   useEffect(() => {
     const guard = () => {
+      if (saved.current) return true
       const content = mode === 'yaml' ? yamlContent : toYAML(guidedResource ?? initialResource)
       return !isDirty(initialModel, { yaml: content, images }) || confirmLeave()
     }
@@ -938,6 +944,7 @@ function ResourceEditorBody({
       return { result, targetName: resource.metadata.name }
     },
     onSuccess: async ({ targetName }) => {
+      saved.current = true
       void message.success(updateImage ? '滚动更新已触发' : editing ? '资源配置已保存并应用' : '资源创建成功')
       await queryClient.invalidateQueries({ queryKey: ['resource-list', config.key] })
       await ctx.router.navigate(scopedPath(ctx, `/control/${config.key}/${encodeURIComponent(targetName)}/info`))

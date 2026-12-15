@@ -180,6 +180,18 @@ test('a dirty editor asks before a scope change and keeps its form on refusal', 
   await expect(page.getByRole('heading', { name: 'Deployments', exact: true }).first()).toBeVisible()
 })
 
+test('a saved editor opens its detail without an unsaved-changes prompt', async ({ page }) => {
+  await login(page, `/control/configmaps/create?${scope}`)
+  await expect(page.locator('main').getByRole('heading', { name: /ConfigMap/, exact: false })).toBeVisible()
+  await page.getByPlaceholder('例如 order-service').fill('saved-config')
+  await page.getByRole('button', { name: '确认创建', exact: true }).click()
+  // The form is dirty until the page unmounts after a save; the leave guard
+  // must not turn the post-save navigation into a discard confirmation.
+  await expect(page).toHaveURL(/control\/configmaps\/saved-config\/info/)
+  await expect(page.getByRole('dialog', { name: '未保存的修改' })).toHaveCount(0)
+  await expect(page.locator('main').getByRole('heading', { name: 'saved-config', exact: true })).toBeVisible()
+})
+
 test('workloads list, create, detail, YAML editor, YAML composer and CRD pages', async ({ page }) => {
   await login(page, `/control/deployments/list?${scope}`)
   await expect(page.getByRole('heading', { name: 'Deployments', exact: true }).first()).toBeVisible()

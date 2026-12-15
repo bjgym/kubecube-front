@@ -338,6 +338,30 @@ test('live deployment list, detail and YAML editor', async ({ page }) => {
   }
 })
 
+test('live deployment create through the guided editor', async ({ page }) => {
+  test.setTimeout(240_000)
+  await login(page)
+  // The acceptance case for the guided editor: create from the console, check
+  // the object the backend stored and the detail page it lands on, then clean
+  // up. The default container image is nginx:1.27, present on this cluster.
+  const name = 'live-ui-created'
+  const base = `${proxyBase(controlCluster)}/apis/apps/v1/namespaces/${workspace}`
+  await page.request.delete(`${base}/deployments/${name}`)
+  await waitGoneApi(page, `${base}/deployments/${name}`)
+  try {
+    await page.goto(`/control/deployments/create?${scope}`)
+    await expect(page.locator('main').getByRole('heading', { name: '部署应用', exact: true })).toBeVisible({ timeout: 90_000 })
+    await page.getByPlaceholder('例如 order-service').fill(name)
+    await page.getByRole('button', { name: '确认创建', exact: true }).click()
+    await expect(page.getByText(/资源创建成功|已创建/).first()).toBeVisible({ timeout: 120_000 })
+    await waitPresentApi(page, `${base}/deployments/${name}`)
+    await expect(page.locator('main').getByRole('heading', { name, exact: true })).toBeVisible({ timeout: 90_000 })
+    await expect(page.getByText('资源概览', { exact: true }).first()).toBeVisible()
+  } finally {
+    await page.request.delete(`${base}/deployments/${name}`)
+  }
+})
+
 test('live member-cluster pod list and detail', async ({ page }) => {
   test.setTimeout(180_000)
   await login(page)
