@@ -416,6 +416,37 @@ test('live other workload kinds create through the guided editor', async ({ page
   }
 })
 
+test('live alert rule normal builder create and delete', async ({ page }) => {
+  test.setTimeout(240_000)
+  await login(page)
+  const projectNamespace = `kubecube-project-${projectName}`
+  const rule = 'live-ui-alert-rule'
+  const apiPath = `${proxyBase(controlCluster)}/apis/monitoring.coreos.com/v1/namespaces/${projectNamespace}/prometheusrules/${rule}`
+  await page.request.delete(apiPath)
+  await waitGoneApi(page, apiPath)
+  try {
+    await page.goto(`/control/PrometheusRule/create?${scope}`)
+    await expect(page.locator('main').getByRole('heading', { name: '创建告警规则', exact: true })).toBeVisible({ timeout: 90_000 })
+    await page.getByPlaceholder('例如 platform-availability').fill(rule)
+    await page.getByLabel('告警名称', { exact: true }).fill('LiveUIAlert')
+    await page.getByPlaceholder('指标 record').fill('up')
+    await page.getByPlaceholder('阈值').fill('1')
+    await page.getByRole('button', { name: /保\s*存/ }).click()
+    await expect(page.getByText('告警规则已创建', { exact: true })).toBeVisible({ timeout: 60_000 })
+    await waitPresentApi(page, apiPath)
+    const stored = (await (await page.request.get(apiPath)).json()) as {
+      spec?: { groups?: Array<{ name?: string; rules?: Array<{ alert?: string; expr?: string }> }> }
+    }
+    expect(stored.spec?.groups?.[0]?.name).toBe('availability')
+    expect(stored.spec?.groups?.[0]?.rules?.[0]?.alert).toBe('LiveUIAlert')
+    expect(stored.spec?.groups?.[0]?.rules?.[0]?.expr || '').toContain('up')
+    await expect(page.locator('main').getByRole('heading', { name: '告警规则', exact: true })).toBeVisible({ timeout: 90_000 })
+    await expect(page.locator('.ant-table-row').filter({ hasText: rule }).first()).toBeVisible({ timeout: 60_000 })
+  } finally {
+    await page.request.delete(apiPath)
+  }
+})
+
 test('live space onboarding without quota and release', async ({ page }) => {
   test.setTimeout(300_000)
   await login(page)
