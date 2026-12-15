@@ -249,7 +249,7 @@ export function LoginPage({ ctx }: { ctx: Context }) {
 
         {error ? <Alert className="mb-4" type="error" showIcon closable message={error} onClose={() => setError('')} /> : null}
 
-        <Form form={loginForm} layout="vertical" requiredMark={false} onFinish={submit}>
+        <Form form={loginForm} layout="vertical" requiredMark={false} className="login-form" onFinish={submit}>
           <Form.Item name="name" label="账号" rules={[{ required: true, message: '请输入账号' }]}>
             <Input
               autoComplete="username"
