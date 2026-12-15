@@ -6,7 +6,7 @@ import { resourceApi } from '@/api/resource'
 import { containerPorts } from '@/domain/pod-containers'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
-import { CodeBlock, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
+import { CodeBlock, Panel, PanelBody, Section, SectionTitle } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import type { KubeResource } from '@/types/api'
 import { asText, formatDate } from '@/utils/format'
@@ -154,9 +154,7 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
       <Panel>
         <PanelBody>
           <Space className="mb-3" wrap>
-            <Typography.Title level={4} styles={{ root: { marginBottom: 0 } }}>
-              容器配置
-            </Typography.Title>
+            <SectionTitle>容器配置</SectionTitle>
             <Tag>{asText(container?.image)}</Tag>
             <StatusBadge status={containerStatus?.ready ? 'Running' : 'NotReady'} />
           </Space>

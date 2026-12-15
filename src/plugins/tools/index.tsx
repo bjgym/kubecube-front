@@ -4,7 +4,7 @@ import { CloudDownload, FileCode2, Link, TerminalSquare } from 'lucide-react'
 import { useState } from 'react'
 import { userApi } from '@/api/auth'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { Card, CodeBlock, FieldGrid, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
+import { Card, CodeBlock, FieldGrid, Panel, PanelBody, Section, SectionTitle } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import { NavItem, userFacingError } from '../shared'
 import { copyText, INSTALL_PATHS, quickCommands } from '@/domain/quick-commands'
@@ -105,9 +105,7 @@ function ToolsPage({ ctx }: { ctx: Context }) {
           <FieldGrid>
             <div>
               <Space wrap className="mb-3">
-                <Typography.Title level={4} className="!mb-0">
-                  kubeconfig
-                </Typography.Title>
+                <SectionTitle>kubeconfig</SectionTitle>
                 <Tag>{scope.cluster || '未选择集群'}</Tag>
                 {scope.namespace ? <Tag>{scope.namespace}</Tag> : null}
               </Space>
@@ -128,9 +126,7 @@ function ToolsPage({ ctx }: { ctx: Context }) {
               </Space>
             </div>
             <div>
-              <Typography.Title level={4} className="!mb-3">
-                快捷入口
-              </Typography.Title>
+              <SectionTitle className="mb-3">快捷入口</SectionTitle>
               <Space wrap>
                 <Button
                   icon={<FileCode2 size={14} />}

@@ -6,7 +6,7 @@ import { Boxes, FileCode2, MoreHorizontal, Plus, RefreshCw, Search } from 'lucid
 import { useState } from 'react'
 import { resourceApi, type ResourceDefinition } from '@/api/resource'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { Field, FieldGrid, Panel, PanelBody, PanelToolbar, Section } from '@/shell/components/primitives.tsx'
+import { Field, FieldGrid, Panel, PanelBody, PanelToolbar, Section, SectionTitle } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import type { PageProps } from '@/shell/ui-service'
 import type { KubeResource } from '@/types/api'
@@ -566,9 +566,7 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
                 ))}
               </FieldGrid>
             </Section>
-            <Typography.Title level={5} className="mt-4 mb-2">
-              可用版本
-            </Typography.Title>
+            <SectionTitle className="mt-4 mb-2">可用版本</SectionTitle>
             <Space wrap>
               {versionsOf(crd).map((entry) => (
                 <Tag key={entry.name} color={entry.name === version ? 'blue' : entry.storage ? 'gold' : undefined}>
