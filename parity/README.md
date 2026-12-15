@@ -40,17 +40,17 @@ The live suite needs `VITE_USE_MOCK=false`, a running KubeCube endpoint, and
 selectors, Vue-only headings and a three-step wizard that no longer exists -- so
 it could not pass against this tree, and every `Live verified` row recorded a
 run of a suite that was no longer there. The assertions have since been aligned
-with the React surfaces: zero `.el-*` selectors remain and the suite lists 30
+with the React surfaces: zero `.el-*` selectors remain and the suite lists 38
 tests.
 
 On 2026-12-14 and 15 the suite was run against a real single-cluster install
 (`https://10.211.55.5:30444`, k0s 1.28.15). It reads its workspace from
 `KUBECUBE_LIVE_*` and provisions the objects it inspects. The last full run
-(2026-12-15) reported **35 passed, 3 skipped and 0 failed**; the skipped cases
+(2026-12-15) reported **36 passed, 3 skipped and 0 failed**; the skipped cases
 need a reachable member cluster. The live-only defects found along the way were
 fixed in the console (a Job's Pods dialog field selector the API rejects, a missing
 logseer plugin injection, the audit export reading a Blob as text, and a create
-editor that remounted while the scope was still loading), in the audit service
+editor that remounted while the scope was still loading, member management losing usernames because the users endpoint answers with a flat name, and project grants recorded as tenant scope because the binding translation checked the parent tenant label first), in the audit service
 (enablement no longer waiting for a removed hotplug entry; export offset and
 admin return) and in KubeCube (tenant/project deletion warning no longer failing
 on a member that cannot answer). The dashboard passed after the shared VM's
@@ -58,7 +58,7 @@ monitoring stack was brought back to one replica of Prometheus and thanos
 receive/query.
 
 `matrix.md` now carries `live:` evidence and `Live verified` on the rows whose
-operations the passing suite actually exercised (40 rows), and marks the two
+operations the passing suite actually exercised (42 rows), and marks the two
 member-dependent rows (`Cluster switch`, `Quick start inline quota/member`) as
 `Blocked`. Rows the suite does not touch stay `Mock verified`; a page load alone
 does not promote a row. Three live cases still skip without a member cluster,
