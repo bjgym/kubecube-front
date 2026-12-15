@@ -95,7 +95,11 @@ function report(file, text, index, message) {
 }
 
 // Rule 1 — undefined roles. Both stylesheets and components read tokens.
+//
+// Tests are exempt: they deliberately probe a role that is not declared (the
+// resolver's fallback path), and that probe is the point of the test.
 for (const file of walk(srcRoot, new Set([...cssExtensions, ...sourceExtensions]))) {
+  if (/\.test\.(?:ts|tsx)$/.test(file)) continue
   const text = stripComments(readFileSync(file, 'utf8'))
   for (const match of text.matchAll(/var\((--[a-z0-9-]+)/g)) {
     if (!declaredRoles.has(match[1])) {

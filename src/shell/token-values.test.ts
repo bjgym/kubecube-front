@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readToken, terminalTheme } from './token-values.ts'
+import { readToken, resolveColor, resolveColorsIn, terminalTheme } from './token-values.ts'
 
 describe('readToken', () => {
   it('returns the fallback when the role is not declared', () => {
@@ -14,6 +14,43 @@ describe('readToken', () => {
       expect(readToken('--probe-role', '#ffffff')).toBe('#123456')
     } finally {
       document.documentElement.style.removeProperty('--probe-role')
+    }
+  })
+})
+
+describe('resolveColor', () => {
+  it('turns a role reference into the concrete role value', () => {
+    document.documentElement.style.setProperty('--chart-1', '#5b6cff')
+    try {
+      expect(resolveColor('var(--chart-1)')).toBe('#5b6cff')
+    } finally {
+      document.documentElement.style.removeProperty('--chart-1')
+    }
+  })
+
+  it('passes a literal colour through untouched', () => {
+    expect(resolveColor('#f04438')).toBe('#f04438')
+  })
+
+  it('falls back when the role is not declared', () => {
+    expect(resolveColor('var(--not-declared)', '#abcabc')).toBe('#abcabc')
+  })
+
+  it('resolves references inside a nested option tree', () => {
+    document.documentElement.style.setProperty('--chart-2', '#12b76a')
+    try {
+      const resolved = resolveColorsIn({
+        color: ['var(--chart-2)', '#ffffff'],
+        series: [{ lineStyle: { color: 'var(--chart-2)' }, width: 2 }],
+        count: 3,
+      })
+      expect(resolved).toEqual({
+        color: ['#12b76a', '#ffffff'],
+        series: [{ lineStyle: { color: '#12b76a' }, width: 2 }],
+        count: 3,
+      })
+    } finally {
+      document.documentElement.style.removeProperty('--chart-2')
     }
   })
 })

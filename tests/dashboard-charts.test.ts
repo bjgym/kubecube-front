@@ -92,10 +92,13 @@ describe('chart option builder', () => {
       smooth: true,
       showSymbol: false,
       connectNulls: false,
-      lineStyle: { width: 2, color: '#5b6cff' },
-      itemStyle: { color: '#5b6cff' },
+      // The builder emits role references; the shell's EChart wrapper resolves
+      // them to concrete token values at the canvas boundary.
+      lineStyle: { width: 2, color: SERIES_PALETTE[0] },
+      itemStyle: { color: SERIES_PALETTE[0] },
       areaStyle: { opacity: 0.12 },
     })
+    expect(SERIES_PALETTE[0]).toMatch(/^var\(--chart-\d+\)$/)
     expect(series[0]!.stack).toBeUndefined()
   })
 

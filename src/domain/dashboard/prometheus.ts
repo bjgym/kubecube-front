@@ -15,6 +15,7 @@ import type {
   QueryDefinition,
   SeriesState,
 } from './parser'
+import { CHART_COLORS } from '@/domain/chart-tokens'
 
 export interface PrometheusContext {
   contextKind: ContextKind
@@ -67,7 +68,7 @@ export function buildChartDefinitions(context: PrometheusContext): ChartDefiniti
         description: '非空闲 CPU 时间汇总',
         footer: '单位：Core',
         unit: 'cpu',
-        queries: [{ name: 'CPU 使用', query: cpu, color: '#5b6cff' }],
+        queries: [{ name: 'CPU 使用', query: cpu, color: CHART_COLORS[0] }],
       },
       {
         key: 'memory',
@@ -75,7 +76,7 @@ export function buildChartDefinitions(context: PrometheusContext): ChartDefiniti
         description: '总内存减去可用内存',
         footer: '单位：字节',
         unit: 'memory',
-        queries: [{ name: '内存使用', query: memory, color: '#12b76a' }],
+        queries: [{ name: '内存使用', query: memory, color: CHART_COLORS[1] }],
       },
       {
         key: 'network',
@@ -84,8 +85,8 @@ export function buildChartDefinitions(context: PrometheusContext): ChartDefiniti
         footer: '单位：字节 / 秒',
         unit: 'bytesPerSecond',
         queries: [
-          { name: '接收', query: receive, color: '#2e90fa' },
-          { name: '发送', query: transmit, color: '#f79009' },
+          { name: '接收', query: receive, color: CHART_COLORS[2] },
+          { name: '发送', query: transmit, color: CHART_COLORS[3] },
         ],
       },
       {
@@ -95,8 +96,12 @@ export function buildChartDefinitions(context: PrometheusContext): ChartDefiniti
         footer: '单位：Core',
         unit: 'cpu',
         queries: [
-          { name: '总容量', query: `sum(kube_node_status_capacity${prometheusLabels(context, 'resource="cpu"')})`, color: '#7a5af8' },
-          { name: '可分配', query: `sum(kube_node_status_allocatable${prometheusLabels(context, 'resource="cpu"')})`, color: '#12b76a' },
+          { name: '总容量', query: `sum(kube_node_status_capacity${prometheusLabels(context, 'resource="cpu"')})`, color: CHART_COLORS[4] },
+          {
+            name: '可分配',
+            query: `sum(kube_node_status_allocatable${prometheusLabels(context, 'resource="cpu"')})`,
+            color: CHART_COLORS[1],
+          },
         ],
       },
     ]
@@ -109,7 +114,9 @@ export function buildChartDefinitions(context: PrometheusContext): ChartDefiniti
         description: '组件进程 CPU 时间速率',
         footer: '单位：Core',
         unit: 'cpu',
-        queries: [{ name: 'CPU 使用', query: `sum(rate(process_cpu_seconds_total${prometheusLabels(context)}[5m]))`, color: '#5b6cff' }],
+        queries: [
+          { name: 'CPU 使用', query: `sum(rate(process_cpu_seconds_total${prometheusLabels(context)}[5m]))`, color: CHART_COLORS[0] },
+        ],
       },
       {
         key: 'memory',
@@ -117,7 +124,7 @@ export function buildChartDefinitions(context: PrometheusContext): ChartDefiniti
         description: '组件进程 Resident Set Size',
         footer: '单位：字节',
         unit: 'memory',
-        queries: [{ name: '常驻内存', query: `sum(process_resident_memory_bytes${prometheusLabels(context)})`, color: '#12b76a' }],
+        queries: [{ name: '常驻内存', query: `sum(process_resident_memory_bytes${prometheusLabels(context)})`, color: CHART_COLORS[1] }],
       },
       {
         key: 'network',
@@ -126,8 +133,12 @@ export function buildChartDefinitions(context: PrometheusContext): ChartDefiniti
         footer: '单位：请求 / 秒',
         unit: 'requestsPerSecond',
         queries: [
-          { name: '全部请求', query: `sum(rate(http_requests_total${prometheusLabels(context)}[5m]))`, color: '#2e90fa' },
-          { name: '5xx 请求', query: `sum(rate(http_requests_total${prometheusLabels(context, 'code=~"5.."')}[5m]))`, color: '#f04438' },
+          { name: '全部请求', query: `sum(rate(http_requests_total${prometheusLabels(context)}[5m]))`, color: CHART_COLORS[2] },
+          {
+            name: '5xx 请求',
+            query: `sum(rate(http_requests_total${prometheusLabels(context, 'code=~"5.."')}[5m]))`,
+            color: CHART_COLORS[5],
+          },
         ],
       },
       {
@@ -137,8 +148,8 @@ export function buildChartDefinitions(context: PrometheusContext): ChartDefiniti
         footer: '单位：个',
         unit: 'fileDescriptors',
         queries: [
-          { name: '已打开', query: `sum(process_open_fds${prometheusLabels(context)})`, color: '#7a5af8' },
-          { name: '最大值', query: `sum(process_max_fds${prometheusLabels(context)})`, color: '#f79009' },
+          { name: '已打开', query: `sum(process_open_fds${prometheusLabels(context)})`, color: CHART_COLORS[4] },
+          { name: '最大值', query: `sum(process_max_fds${prometheusLabels(context)})`, color: CHART_COLORS[3] },
         ],
       },
     ]
@@ -154,7 +165,7 @@ export function buildChartDefinitions(context: PrometheusContext): ChartDefiniti
       description: '关联容器的 CPU 使用速率',
       footer: '单位：Core',
       unit: 'cpu',
-      queries: [{ name: 'CPU 使用', query: cpu, color: '#5b6cff' }],
+      queries: [{ name: 'CPU 使用', query: cpu, color: CHART_COLORS[0] }],
     },
     {
       key: 'memory',
@@ -162,7 +173,7 @@ export function buildChartDefinitions(context: PrometheusContext): ChartDefiniti
       description: '容器 Working Set 内存汇总',
       footer: '单位：字节',
       unit: 'memory',
-      queries: [{ name: '内存使用', query: memory, color: '#12b76a' }],
+      queries: [{ name: '内存使用', query: memory, color: CHART_COLORS[1] }],
     },
     {
       key: 'network',
@@ -171,8 +182,8 @@ export function buildChartDefinitions(context: PrometheusContext): ChartDefiniti
       footer: '单位：字节 / 秒',
       unit: 'bytesPerSecond',
       queries: [
-        { name: '接收', query: receive, color: '#2e90fa' },
-        { name: '发送', query: transmit, color: '#f79009' },
+        { name: '接收', query: receive, color: CHART_COLORS[2] },
+        { name: '发送', query: transmit, color: CHART_COLORS[3] },
       ],
     },
     {
@@ -185,9 +196,13 @@ export function buildChartDefinitions(context: PrometheusContext): ChartDefiniti
         {
           name: 'Request',
           query: `sum(kube_pod_container_resource_requests${prometheusLabels(context, 'resource="cpu"')})`,
-          color: '#2e90fa',
+          color: CHART_COLORS[2],
         },
-        { name: 'Limit', query: `sum(kube_pod_container_resource_limits${prometheusLabels(context, 'resource="cpu"')})`, color: '#f79009' },
+        {
+          name: 'Limit',
+          query: `sum(kube_pod_container_resource_limits${prometheusLabels(context, 'resource="cpu"')})`,
+          color: CHART_COLORS[3],
+        },
       ],
     },
   ]

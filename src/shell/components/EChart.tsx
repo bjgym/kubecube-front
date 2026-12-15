@@ -2,6 +2,7 @@ import type { ECharts, EChartsOption } from 'echarts'
 import { useEffect, useRef } from 'react'
 import type { CSSProperties } from 'react'
 import { useThemeDark } from '@/shell/theme-service.ts'
+import { resolveColorsIn } from '@/shell/token-values.ts'
 
 /**
  * The console's one chart wrapper.
@@ -49,7 +50,11 @@ export function EChart({
       if (disposed || !element.current) return
       const instance = init(element.current, isDark ? 'dark' : undefined, { renderer: 'canvas' })
       chart.current = instance
-      instance.setOption(option, true)
+      // A canvas cannot resolve a CSS variable: the option builders emit role
+      // references and the concrete `tokens.css` value is resolved here, once,
+      // at the boundary. `isDark` is already a dependency, so a theme switch
+      // re-resolves against the new values.
+      instance.setOption(resolveColorsIn(option), true)
       instance.on('click', (params) => clickHandler.current?.(params))
       resizeObserver = new ResizeObserver(() => instance.resize())
       resizeObserver.observe(element.current)

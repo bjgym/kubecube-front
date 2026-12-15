@@ -9,8 +9,14 @@ import type { EChartsOption, LineSeriesOption } from 'echarts'
 import type { ChartDefinition, ChartState, DynamicPanel, UnitKind } from './parser'
 import { applyVariables } from './parser'
 import { formatBytes, formatNumber } from '@/utils/format'
+import { CHART_COLORS } from '@/domain/chart-tokens'
 
-export const SERIES_PALETTE = ['#5b6cff', '#12b76a', '#2e90fa', '#f79009', '#7a5af8', '#f04438']
+/**
+ * The chart-series roles, in order. These are role references, not literals:
+ * the shell's EChart wrapper resolves them to `src/shell/tokens.css` values at
+ * the canvas boundary, so a token edit reaches every chart.
+ */
+export const SERIES_PALETTE = CHART_COLORS
 
 /** Format a metric value for cards, stats and table cells. */
 export function formatMetric(value: number | null, unit: UnitKind): { value: string | number; unit: string } {
@@ -62,7 +68,7 @@ export function chartOption(definition: ChartDefinition, state: ChartState, pane
       icon: 'roundRect',
       itemWidth: 12,
       itemHeight: 4,
-      textStyle: { color: '#667085', fontSize: 11 },
+      textStyle: { color: 'var(--color-text-weak)', fontSize: 11 },
     },
     tooltip: {
       trigger: 'axis',
@@ -71,16 +77,16 @@ export function chartOption(definition: ChartDefinition, state: ChartState, pane
     },
     xAxis: {
       type: 'time',
-      axisLine: { lineStyle: { color: '#d0d5dd' } },
-      axisLabel: { color: '#98a2b3', hideOverlap: true, formatter: '{HH}:{mm}' },
+      axisLine: { lineStyle: { color: 'var(--color-line)' } },
+      axisLabel: { color: 'var(--color-text-sub)', hideOverlap: true, formatter: '{HH}:{mm}' },
       splitLine: { show: false },
     },
     yAxis: {
       type: 'value',
       min: panel?.axisMin ?? ((value) => Math.min(0, value.min)),
       max: panel?.axisMax,
-      axisLabel: { color: '#98a2b3', formatter: (value: number) => axisValue(value, definition.unit) },
-      splitLine: { lineStyle: { color: '#eaecf0', type: 'dashed' } },
+      axisLabel: { color: 'var(--color-text-sub)', formatter: (value: number) => axisValue(value, definition.unit) },
+      splitLine: { lineStyle: { color: 'var(--color-line-soft)', type: 'dashed' } },
     },
     series,
   }

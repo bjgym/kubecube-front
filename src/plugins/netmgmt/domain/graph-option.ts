@@ -2,6 +2,7 @@
 // so node/edge/legend/tooltip mapping is unit-testable without a canvas; the component only
 // owns lifecycle (init, resize, dispose).
 import type { EChartsOption } from 'echarts'
+import { CHART_COLORS } from '@/domain/chart-tokens'
 import { formatPorts, formatWorkload } from './format'
 import type { ConnectivityPorts, GraphResponse, WorkloadRef } from './types'
 
@@ -10,7 +11,12 @@ export function nodeId(ref: WorkloadRef): string {
   return `${ref.kind}/${ref.namespace}/${ref.name}`
 }
 
-const PALETTE = ['#3466f6', '#00a870', '#e37318', '#d54941', '#7b61ff', '#13a8a8', '#ad6800', '#c41d7f']
+/**
+ * The graph categories cycle the console's chart roles, so a palette change
+ * reaches this graph as well as the monitoring charts. The shell's EChart wrapper
+ * resolves the references at the canvas boundary.
+ */
+const PALETTE = [...CHART_COLORS]
 
 function escapeHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
@@ -28,7 +34,7 @@ function tooltipHtml(params: GraphTooltipData): string {
     const dst = escapeHtml(formatWorkload(data.dst as WorkloadRef | undefined))
     const ports = escapeHtml(formatPorts(data.ports as ConnectivityPorts[] | undefined))
     const published = typeof data.published === 'string' && data.published ? `<br/>发布路径：${escapeHtml(data.published)}` : ''
-    return `${src} → ${dst}<br/>允许端口：${ports}${published}<br/><span style="color:#8f959e">由配置推导</span>`
+    return `${src} → ${dst}<br/>允许端口：${ports}${published}<br/><span style="color:var(--color-text-sub)">由配置推导</span>`
   }
   const workload = data.workload as WorkloadRef | undefined
   const replicas = typeof data.replicas === 'number' ? data.replicas : 0
@@ -58,7 +64,7 @@ export function buildGraphOption(graph: GraphResponse): EChartsOption {
       workload: node.workload,
       replicas: node.replicas,
       hostNetwork: node.hostNetwork === true,
-      itemStyle: node.hostNetwork === true ? { borderColor: '#d54941', borderWidth: 2 } : undefined,
+      itemStyle: node.hostNetwork === true ? { borderColor: 'var(--color-danger)', borderWidth: 2 } : undefined,
     }
   })
 
@@ -69,7 +75,7 @@ export function buildGraphOption(graph: GraphResponse): EChartsOption {
     dst: edge.dst,
     ports: edge.ports,
     published: edge.published,
-    lineStyle: { color: '#8f959e', width: 1.2, curveness: 0.08, opacity: 0.8 },
+    lineStyle: { color: 'var(--color-text-sub)', width: 1.2, curveness: 0.08, opacity: 0.8 },
   }))
 
   return {
@@ -79,16 +85,16 @@ export function buildGraphOption(graph: GraphResponse): EChartsOption {
       confine: true,
       appendToBody: false,
       enterable: false,
-      backgroundColor: '#ffffffee',
-      borderColor: '#dee0e3',
-      textStyle: { color: '#1f2329', fontSize: 12 },
+      backgroundColor: 'var(--color-surface-raised)',
+      borderColor: 'var(--color-line-soft)',
+      textStyle: { color: 'var(--color-text)', fontSize: 12 },
       formatter: (params: unknown) => tooltipHtml(params as GraphTooltipData),
     },
     legend: {
       type: 'scroll',
       orient: 'horizontal',
       bottom: 0,
-      textStyle: { color: '#646a73', fontSize: 12 },
+      textStyle: { color: 'var(--color-text-weak)', fontSize: 12 },
       data: categories.map((category) => category.name),
     },
     series: [
@@ -109,14 +115,14 @@ export function buildGraphOption(graph: GraphResponse): EChartsOption {
           position: 'bottom',
           distance: 4,
           fontSize: 11,
-          color: '#1f2329',
+          color: 'var(--color-text)',
           formatter: (params: unknown) => {
             const data = (params as { data?: Record<string, unknown> }).data ?? {}
             const workload = data.workload as WorkloadRef | undefined
             return workload ? workload.name : String((params as { name?: string }).name ?? '')
           },
         },
-        lineStyle: { color: '#8f959e', width: 1.2, curveness: 0.08, opacity: 0.8 },
+        lineStyle: { color: 'var(--color-text-sub)', width: 1.2, curveness: 0.08, opacity: 0.8 },
         emphasis: { focus: 'adjacency', lineStyle: { width: 2.4, opacity: 1 } },
       },
     ],
