@@ -24,7 +24,7 @@ import { errorMessage } from '../domain/helpers'
 import type { EnvironmentInstance, EnvironmentStatus, ExposedEndpoint } from '../domain/types'
 import { DynamicMiddlewaresPanel } from './DynamicMiddlewaresPanel'
 import { StateBlock } from './StateBlock'
-import { Panel, PanelBody, PanelToolbar, Section } from '@/shell/components/primitives.tsx'
+import { Panel, PanelBody, PanelToolbar, Section, SectionTitle } from '@/shell/components/primitives.tsx'
 import { terminalTheme } from '@/shell/token-values.ts'
 
 type InspectorPanel = 'overview' | 'middlewares' | 'terminal' | 'novnc'
@@ -176,7 +176,7 @@ function OverviewPanel({
       <div className="grid gap-3 md:grid-cols-2">
         <Panel>
           <PanelToolbar
-            start={<h3 className="m-0 text-base font-semibold text-ink">Runtime 与 Browser Sidecar</h3>}
+            start={<SectionTitle>Runtime 与 Browser Sidecar</SectionTitle>}
             end={
               <Button size="small" icon={<RefreshCw size={14} />} onClick={onRefresh}>
                 刷新

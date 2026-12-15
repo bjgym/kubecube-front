@@ -86,6 +86,15 @@ export function PanelToolbar({
 }
 
 /**
+ * The console's section heading, for a title that belongs to a toolbar or a
+ * panel header rather than to `Section`. One definition, so a page's h3 is the
+ * same size and weight whether it comes from `Section` or from a toolbar.
+ */
+export function SectionTitle({ children, className }: { children: ReactNode; className?: string }) {
+  return <h3 className={cn('m-0 text-base font-semibold text-ink', className)}>{children}</h3>
+}
+
+/**
  * A named block inside a page or a panel. The title sits at the console's
  * section weight so a page reads as the same hierarchy in every plugin.
  */
@@ -112,7 +121,7 @@ export function Section({
     <section className={cn('min-w-0', className)} {...rest}>
       {title || extra ? (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          {title ? <h3 className="m-0 text-base font-semibold text-ink">{title}</h3> : <span />}
+          {title ? <SectionTitle>{title}</SectionTitle> : <span />}
           {extra}
         </div>
       ) : null}

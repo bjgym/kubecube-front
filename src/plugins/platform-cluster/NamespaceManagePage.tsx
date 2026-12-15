@@ -27,7 +27,7 @@ import { resourceApi } from '@/api/resource'
 import { scopeApi } from '@/api/scope'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { EmptyState, StatusBadge } from '@/shell/components/feedback.tsx'
-import { FieldGrid, Panel, PanelBody, PanelToolbar, RowGrid, Section } from '@/shell/components/primitives.tsx'
+import { FieldGrid, Panel, PanelBody, PanelToolbar, RowGrid, Section, SectionTitle } from '@/shell/components/primitives.tsx'
 import { useAuthState } from '@/shell/auth-service'
 import { useScopeState } from '@/shell/scope-service'
 import type { ClusterInfo, KubeResource } from '@/types/api'
@@ -970,7 +970,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
           </p>
         ) : null}
         <div className="mb-2.5 mt-1 flex flex-wrap items-center justify-between gap-3">
-          <h3 className="m-0 text-base font-semibold text-ink">资源配额</h3>
+          <SectionTitle>资源配额</SectionTitle>
           <Switch checked={quotaLimited} checkedChildren="设置配额" unCheckedChildren="不设配额" onChange={setQuotaLimited} />
         </div>
         <Alert

@@ -6,7 +6,7 @@ import type { AgentEnvContext } from '../domain/context'
 import { errorMessage } from '../domain/helpers'
 import type { GatewayItem, NetworkRouteItem } from '../domain/types'
 import { StateBlock } from '../components/StateBlock'
-import { Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
+import { Panel, PanelBody, PanelToolbar, SectionTitle } from '@/shell/components/primitives.tsx'
 import { AgentEnvTable } from '../components/AgentEnvTable'
 
 interface GatewayForm {
@@ -192,7 +192,7 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
     <section className="grid min-w-0 gap-3" data-testid="agentenv-gateways-view">
       <Panel>
         <PanelToolbar
-          start={<h3 className="m-0 text-base font-semibold text-ink">socat 跨集群网关</h3>}
+          start={<SectionTitle>socat 跨集群网关</SectionTitle>}
           end={
             <>
               <Button icon={<RefreshCw size={14} />} loading={gateways.isFetching} onClick={() => void gateways.refetch()}>
@@ -263,7 +263,7 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
 
       <Panel>
         <PanelToolbar
-          start={<h3 className="m-0 text-base font-semibold text-ink">跨集群网络路由</h3>}
+          start={<SectionTitle>跨集群网络路由</SectionTitle>}
           end={
             <>
               <Button icon={<RefreshCw size={14} />} loading={routes.isFetching} onClick={() => void routes.refetch()}>
