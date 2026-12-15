@@ -40,7 +40,7 @@ The live suite needs `VITE_USE_MOCK=false`, a running KubeCube endpoint, and
 selectors, Vue-only headings and a three-step wizard that no longer exists -- so
 it could not pass against this tree, and every `Live verified` row recorded a
 run of a suite that was no longer there. The assertions have since been aligned
-with the React surfaces: zero `.el-*` selectors remain and the suite lists 38
+with the React surfaces: zero `.el-*` selectors remain and the suite lists 39
 tests.
 
 On 2026-12-14 and 15 the suite was run against a real single-cluster install

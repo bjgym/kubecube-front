@@ -246,6 +246,21 @@ test('log search saves the current query as a favorite', async ({ page }) => {
   await expect(page.getByText('saved-search', { exact: true }).first()).toBeVisible()
 })
 
+test('user import uploads the selected CSV and reports the result', async ({ page }) => {
+  await login(page, '/platform/user/list')
+  await page.getByRole('button', { name: '批量导入', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '批量导入用户' })
+  await expect(dialog).toBeVisible()
+  const csv = 'name,password,displayName,email,phone\nimported.user,KubeCube@2026,Imported User,imported@example.com,13800000000\n'
+  await dialog.locator('input[type="file"]').setInputFiles({
+    name: 'users.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(csv),
+  })
+  await dialog.getByRole('button', { name: '开始导入', exact: true }).click()
+  await expect(dialog.getByText('导入完成：成功 1 条，失败 0 条', { exact: true })).toBeVisible()
+})
+
 test('platform administration, audit, monitoring and log search pages render', async ({ page }) => {
   await login(page)
 
