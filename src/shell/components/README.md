@@ -103,16 +103,16 @@ positioning only.
 
 ## 4. What the check rejects
 
-| Rejected                                                        | Because                                                                                           |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `var(--color-*)` not declared in `tokens.css`                   | renders as nothing at all                                                                         |
-| a colour literal in a stylesheet outside `tokens.css`           | bypasses light/dark                                                                               |
-| a `:root` or `html.dark` block outside `tokens.css`             | a second palette                                                                                  |
-| a colour literal in a component's `className` or inline `style` | bypasses the theme                                                                                |
-| `text-gray-500`, `bg-white`, `text-white` and the stock palette | opts out of the theme silently                                                                    |
-| `text-2xl`, `text-[16px]`, bare `rounded`, `rounded-[7px]`      | off-scale: the type and radius steps above are the whole scale                                    |
-| a project-prefixed class in a component with no stylesheet rule | a dead hook: the style was deleted and the call site silently lost it                             |
-| an Ant Design preset colour name as a string (`color="blue"`)   | picks from Ant Design's fixed ramp, which no token edit moves; name a Tone instead or read a role |
+| Rejected                                                                | Because                                                                                                |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `var(--color-*)` not declared in `tokens.css`                           | renders as nothing at all                                                                              |
+| a colour literal in a stylesheet outside `tokens.css`                   | bypasses light/dark                                                                                    |
+| a `:root` or `html.dark` block outside `tokens.css`                     | a second palette                                                                                       |
+| a colour literal in a component's `className` or inline `style`         | bypasses the theme                                                                                     |
+| `text-gray-500`, `bg-white`, `text-white` and the stock palette         | opts out of the theme silently                                                                         |
+| `text-2xl`, `text-[16px]`, bare `rounded`, `rounded-[7px]`, `rounded-t` | off-scale: the type and radius steps above are the whole scale; a corner keeps a step (`rounded-t-sm`) |
+| a project-prefixed class in a component with no stylesheet rule         | a dead hook: the style was deleted and the call site silently lost it                                  |
+| an Ant Design preset colour name as a string (`color="blue"`)           | picks from Ant Design's fixed ramp, which no token edit moves; name a Tone instead or read a role      |
 
 A canvas renderer cannot resolve a CSS variable, so chart option builders emit role
 references (`var(--chart-1)`, `var(--color-text-weak)`, …) and the shell's `EChart`

@@ -305,7 +305,7 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
                       type="button"
                       aria-label={`${brushLabel(bucket)}，${bucket.count} 条`}
                       title={`${brushLabel(bucket)} · ${bucket.count} 条`}
-                      className="flex-1 cursor-pointer rounded-t bg-brand transition-opacity hover:opacity-80"
+                      className="flex-1 cursor-pointer rounded-t-sm bg-brand transition-opacity hover:opacity-80"
                       style={{ height: peak ? `${Math.max(2, Math.round((bucket.count / peak) * 100))}%` : '2px' }}
                       onClick={() => {
                         setBrush(bucket)

@@ -154,7 +154,11 @@ for (const file of walk(srcRoot, sourceExtensions)) {
 // A colour written as an arbitrary value (`text-[var(--color-…)]`) is not a
 // size; it is caught by the colour-literal rules instead.
 const offScaleSize = /\btext-(?:sm|base|lg|xl|2xl|3xl|4xl|5xl|6xl|7xl|8xl|9xl)(?![\w-])|\btext-\[(?!var\(--color)[^\]]*\]/g
-const offScaleRadius = /\brounded-(?:none|sm|md|lg|xl|2xl|3xl|\[[^\]]*\])(?![\w-])|\brounded\s*\}|\brounded(?![\w-])/g
+// Any `rounded` token: bare, a size, a single corner (`rounded-t`, `rounded-t-sm`) or an
+// arbitrary value. Clearing `--radius-*` removed the default `rounded-t`, so a corner
+// without one of the mapped steps compiles to nothing at all.
+const radiusToken = /\brounded(?:-(?:[a-z0-9]+|\[[^\]]*\]))*(?![\w-])/g
+const mappedRadius = /^rounded(?:-(?:t|r|b|l|s|e|tl|tr|bl|br|ss|se|ee|es))?-(?:xs|sm|md|lg|full)$/
 for (const file of walk(srcRoot, new Set(['.tsx']))) {
   const text = stripComments(readFileSync(file, 'utf8'))
   // Only class-bearing lines are scanned. A domain module may legitimately
@@ -177,14 +181,13 @@ for (const file of walk(srcRoot, new Set(['.tsx']))) {
       )
     }
   }
-  for (const match of classLines.matchAll(offScaleRadius)) {
-    if (/^rounded-(?:xs|sm|md|lg)$/.test(match[0])) continue
-    if (/^rounded-full/.test(match[0])) continue
+  for (const match of classLines.matchAll(radiusToken)) {
+    if (mappedRadius.test(match[0])) continue
     report(
       file,
       text,
       indexOfLine(text, classLines, match.index),
-      `uses the off-scale radius ${match[0].trim()}; the steps are rounded-xs/sm/md/lg (rounded-full is a shape)`,
+      `uses the off-scale radius ${match[0].trim()}; the steps are rounded-xs/sm/md/lg, a single corner uses rounded-t-xs/sm/md/lg, and rounded-full is a shape`,
     )
   }
 }
