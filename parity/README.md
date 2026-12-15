@@ -46,23 +46,20 @@ tests.
 On 2026-12-14 and 15 the suite was run against a real single-cluster install
 (`https://10.211.55.5:30444`, k0s 1.28.15). It reads its workspace from
 `KUBECUBE_LIVE_*` and provisions the objects it inspects. The last full run
-(2026-12-15) reported 23 passed, 2 passed on retry (ConfigMap, Service) and 3
-skipped (cases that need a reachable member cluster). Two failed on shared-VM
-state rather than on the console: the dashboard while another operator had
-scaled the monitoring stack to zero (it passed earlier while Prometheus data was
-present), and the API-contract tenant delete while the `vtenant` webhook could
-not list projects across the abnormal member clusters. Passing cases cover the
-resource API contracts (on earlier runs), CRD list, namespace overview, alert
-config CRUD, audit sort/export, log search, stream and LogConfig creation,
-deployment list/detail/YAML, pod log, platform administration, node drain,
-four-role identities and URL boundaries, the transactional dirty-editor scope
-change, CronJob drill, PVC detail, container terminal, concurrent 401,
-ConfigMap, Service selector retention and the structured create forms. See
-`gaps.md` for the row-by-row status.
+(2026-12-15) reported **27 passed, 3 skipped and 0 failed**; the skipped cases
+need a reachable member cluster. The live-only defects found along the way were
+fixed in the console (a Job's Pods dialog field selector the API rejects, a missing
+logseer plugin injection, the audit export reading a Blob as text, and a create
+editor that remounted while the scope was still loading), in the audit service
+(enablement no longer waiting for a removed hotplug entry; export offset and
+admin return) and in KubeCube (tenant/project deletion warning no longer failing
+on a member that cannot answer). The dashboard passed after the shared VM's
+monitoring stack was brought back to one replica of Prometheus and thanos
+receive/query.
 
-No row in `matrix.md` is promoted to `Live verified` from this run: several
-cases still depend on fixtures the shared VM does not have, and the chart and
-audit changes that unblock the last two are not rolled out through Helm yet.
+No row in `matrix.md` is promoted to `Live verified` from this run: three cases
+still need a member cluster, and the chart, audit and KubeCube changes that
+unblock the run are not rolled out through Helm yet.
 
 ## Rules
 
