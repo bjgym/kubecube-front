@@ -416,6 +416,86 @@ test('live other workload kinds create through the guided editor', async ({ page
   }
 })
 
+test('live tenant and project create and update through the tenant console', async ({ page }) => {
+  test.setTimeout(300_000)
+  await login(page)
+  const control = `${proxyBase(controlCluster)}/apis/tenant.kubecube.io/v1`
+  const tenant = 'live-ui-tenant'
+  const project = 'live-ui-project'
+  const cleanup = async () => {
+    await page.request.delete(`${control}/projects/${project}`)
+    await page.request.delete(`${control}/tenants/${tenant}`)
+  }
+  await cleanup()
+  await waitGoneApi(page, `${control}/projects/${project}`)
+  await waitGoneApi(page, `${control}/tenants/${tenant}`)
+  try {
+    await page.goto(`/platform/tenant/tenant?${scope}`)
+    await expect(page.locator('main').getByRole('heading', { name: '租户与项目', exact: true })).toBeVisible({ timeout: 90_000 })
+
+    await page.getByRole('button', { name: '新增租户', exact: true }).click()
+    const tenantDialog = page.getByRole('dialog', { name: '新增租户' })
+    await expect(tenantDialog).toBeVisible()
+    await tenantDialog.getByLabel('展示名称', { exact: true }).fill('Live UI Tenant')
+    await tenantDialog.getByLabel('资源标识', { exact: true }).fill(tenant)
+    await tenantDialog.getByRole('button', { name: /创\s*建/ }).click()
+    await expect(page.getByText('租户创建成功')).toBeVisible({ timeout: 60_000 })
+    const tenantRow = page.locator('.ant-table-row').filter({ hasText: tenant }).first()
+    await expect(tenantRow).toBeVisible({ timeout: 60_000 })
+    await waitPresentApi(page, `${control}/tenants/${tenant}`)
+
+    await tenantRow.getByRole('button', { name: '修改名称', exact: true }).click()
+    const editDialog = page.getByRole('dialog', { name: '修改名称' })
+    await editDialog.getByLabel('展示名称', { exact: true }).fill('Live UI Tenant Updated')
+    await editDialog.getByRole('button', { name: '保存修改', exact: true }).click()
+    await expect(page.getByText('名称已更新')).toBeVisible({ timeout: 60_000 })
+    await expect
+      .poll(async () => {
+        const response = await page.request.get(`${control}/tenants/${tenant}`)
+        if (!response.ok()) return ''
+        return ((await response.json()) as { spec?: { displayName?: string } }).spec?.displayName || ''
+      })
+      .toBe('Live UI Tenant Updated')
+
+    await page.getByRole('tab', { name: '项目管理', exact: true }).click()
+    // The project table is filtered by the selected tenant; pick the tenant
+    // just created so its projects are the ones on screen.
+    await page.getByRole('combobox').first().click()
+    await page
+      .locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+      .filter({ hasText: /Live UI Tenant/ })
+      .first()
+      .click()
+    await page.getByRole('button', { name: '新增项目', exact: true }).click()
+    const projectDialog = page.getByRole('dialog', { name: '新增项目' })
+    await expect(projectDialog).toBeVisible()
+    // The modal's tenant defaults to the tenant filter selected above; leaving
+    // the dropdown closed avoids its overlay covering the fields below.
+    await projectDialog.getByLabel('展示名称', { exact: true }).fill('Live UI Project')
+    await projectDialog.getByLabel('资源标识', { exact: true }).fill(project)
+    await projectDialog.getByRole('button', { name: /创\s*建/ }).click()
+    await expect(page.getByText('项目创建成功')).toBeVisible({ timeout: 60_000 })
+    const projectRow = page.locator('.ant-table-row').filter({ hasText: project }).first()
+    await expect(projectRow).toBeVisible({ timeout: 60_000 })
+    await waitPresentApi(page, `${control}/projects/${project}`)
+
+    await projectRow.getByRole('button', { name: `删除 ${project}`, exact: true }).click()
+    await page.getByRole('dialog').filter({ hasText: '删除项目' }).getByRole('button', { name: '确认删除', exact: true }).click()
+    await expect(page.getByText('资源已删除')).toBeVisible({ timeout: 60_000 })
+    await waitGoneApi(page, `${control}/projects/${project}`)
+
+    await page.getByRole('tab', { name: '租户管理', exact: true }).click()
+    const tenantRowAgain = page.locator('.ant-table-row').filter({ hasText: tenant }).first()
+    await expect(tenantRowAgain).toBeVisible({ timeout: 60_000 })
+    await tenantRowAgain.getByRole('button', { name: `删除 ${tenant}`, exact: true }).click()
+    await page.getByRole('dialog').filter({ hasText: '删除租户' }).getByRole('button', { name: '确认删除', exact: true }).click()
+    await expect(page.getByText('资源已删除')).toBeVisible({ timeout: 60_000 })
+    await waitGoneApi(page, `${control}/tenants/${tenant}`)
+  } finally {
+    await cleanup()
+  }
+})
+
 test('live member add, account toggle and remove', async ({ page }) => {
   test.setTimeout(240_000)
   await login(page)
