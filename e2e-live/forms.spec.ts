@@ -1,10 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
+import { controlCluster, password, scope, userName } from './env'
 
-const userName = process.env.KUBECUBE_LIVE_USER || 'admin'
-const password = process.env.KUBECUBE_LIVE_PASSWORD || ''
 test.skip(!password, 'Set KUBECUBE_LIVE_PASSWORD to run the live KubeCube suite')
-
-const scope = 'tenant=digital-retail&project=online-business&cluster=pivot-cluster&namespace=default'
 
 async function login(page: Page) {
   await page.goto('/login')
@@ -33,7 +30,7 @@ test('live structured create forms render against the real backend', async ({ pa
   // from the cluster's 网络管理 tab: the standalone shell page inherits the
   // selected space and is read-only there, while the cluster tab is cluster
   // scope and can open the editor.
-  await page.goto('/platform/cluster/pivot-cluster/netmgmt')
+  await page.goto(`/platform/cluster/${controlCluster}/netmgmt`)
   await expect(page.getByTestId('netmgmt-console')).toBeVisible({ timeout: 90_000 })
   await page.locator('.ant-segmented-item', { hasText: '网络策略列表' }).click()
   await expect(page.getByRole('button', { name: '新建策略', exact: true })).toBeEnabled({ timeout: 90_000 })

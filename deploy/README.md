@@ -52,11 +52,28 @@ Playwright suite (`npm run test:e2e:live`) can target the same NodePort through 
 
 ## Live verification prerequisites
 
-The Live suite needs the platform features it exercises to be enabled:
-`kubecube-monitoring` for the dashboard and alert pages, `logseer` for log search and
-LogConfig, and `audit` for the audit page. The chart's `global.hotPlugEnable` values are
-the source of those switches; the resulting `kubecube-feature-config` ConfigMap is
-written by the platform's hotplug reconciliation.
+The Live suite runs against one reachable cluster and the workspace it is given.
+Its defaults match the install it was developed against; another install sets:
+
+| Variable                                                          | Default                                                   | Meaning                                                                             |
+| ----------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `KUBECUBE_LIVE_BASE_URL`                                          | `http://127.0.0.1:4331`                                   | console base URL                                                                    |
+| `KUBECUBE_LIVE_USER` / `KUBECUBE_LIVE_PASSWORD`                   | `admin` / (required)                                      | account the suite logs in with                                                      |
+| `KUBECUBE_LIVE_TENANT` / `KUBECUBE_LIVE_PROJECT`                  | `digital-retail` / `test001`                              | workspace tenant and project                                                        |
+| `KUBECUBE_LIVE_CLUSTER` / `KUBECUBE_LIVE_NAMESPACE`               | `pivot-cluster` / `test-gym`                              | workspace cluster and space                                                         |
+| `KUBECUBE_LIVE_ALTERNATE_NAMESPACE`                               | `live-alt-space` (created and removed)                    | second space for the scope-transaction case                                         |
+| `KUBECUBE_LIVE_MEMBER_CLUSTER` / `KUBECUBE_LIVE_MEMBER_NAMESPACE` | first normal member / discovered by tenant-project labels | cross-cluster cases; those cases skip when the install has no normal member cluster |
+
+The workspace-scoped cases create and remove the objects they inspect (a
+Deployment, Pod, PVC, CronJob, Service, ConfigMap, and the disposable second
+space), so they do not rely on fixtures in the workspace. The chart-owned audit
+component and the logseer feature still need a destination service: the suite
+provisions the Logseer adapter under `test-support/logseer-adapter` and points
+log search at it, while the audit page needs an Elasticsearch answering at the
+configured address (the hotplug Elasticsearch, the webhook env, or the default
+`elasticsearch-master.elasticsearch:9200`). The audit feature key is written by
+the chart from `componentsEnable.audit`; the audit service itself reports
+enabled only when such a destination answers.
 
 In this verification environment the hotplug CRs are in `phase=fail` because the chart
 packages they reference are missing from the hotplug package directory. Patching
