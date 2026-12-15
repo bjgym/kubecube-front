@@ -154,8 +154,37 @@ test('live global alert config creates and removes an AlertmanagerConfig', async
   await expect(dialog.getByText('新增告警配置', { exact: true })).toBeVisible({ timeout: 30_000 })
   await dialog.getByLabel('配置名称', { exact: true }).fill(configName)
   await dialog.getByLabel('Webhook URL', { exact: true }).fill('https://hooks.example.com/live-alert')
+  await dialog.getByRole('button', { name: '添加通知渠道', exact: true }).click()
+  await dialog.getByRole('button', { name: '添加通知渠道', exact: true }).click()
+  await dialog.getByRole('combobox', { name: '渠道类型' }).nth(1).click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: '企业微信' }).last().click()
+  await dialog.getByRole('combobox', { name: '渠道类型' }).nth(2).click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: '邮件' }).last().click()
+  await dialog.getByLabel('企业微信成员（toUser）', { exact: true }).fill('ops')
+  await dialog.getByLabel('API URL', { exact: true }).fill('https://qyapi.weixin.qq.com')
+  await dialog.getByLabel('CorpID', { exact: true }).fill('corp-live')
+  await dialog.getByLabel('AgentID', { exact: true }).fill('1000002')
+  await dialog.getByLabel('收件人（to）', { exact: true }).fill('ops@example.com')
+  await dialog.getByLabel('发件人（from）', { exact: true }).fill('alert@example.com')
+  await dialog.getByLabel('SMTP 服务器（smarthost）', { exact: true }).fill('smtp.example.com:465')
+  await dialog.getByLabel('SMTP 用户名', { exact: true }).fill('mailer')
   await dialog.getByRole('button', { name: '保存配置', exact: true }).click()
   await expect(page.getByText(/告警配置已创建|创建成功/).first()).toBeVisible({ timeout: 60_000 })
+  const configUrl = `${proxyBase(controlCluster)}/apis/monitoring.coreos.com/v1alpha1/namespaces/kubecube-monitoring/alertmanagerconfigs/${configName}`
+  await waitPresentApi(page, configUrl)
+  const stored = (await (await page.request.get(configUrl)).json()) as {
+    spec?: {
+      receivers?: Array<{
+        wechatConfigs?: Array<{ toUser?: string; corpID?: string }>
+        emailConfigs?: Array<{ to?: string; smarthost?: string }>
+        webhookConfigs?: Array<{ url?: string }>
+      }>
+    }
+  }
+  const receivers = stored.spec?.receivers || []
+  expect(receivers.some((receiver) => receiver.wechatConfigs?.[0]?.toUser === 'ops')).toBe(true)
+  expect(receivers.some((receiver) => receiver.emailConfigs?.[0]?.to === 'ops@example.com')).toBe(true)
+  expect(receivers.some((receiver) => receiver.webhookConfigs?.[0]?.url === 'https://hooks.example.com/live-alert')).toBe(true)
   const row = page.locator('.ant-table-row').filter({ hasText: configName }).first()
   await expect(row).toBeVisible({ timeout: 60_000 })
   await row.getByRole('button', { name: '删除', exact: true }).click()
