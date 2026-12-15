@@ -155,7 +155,7 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
     { key: 'yaml', label: '查看 YAML', onClick: () => inspect(crd) },
     {
       key: 'delete',
-      label: <span style={{ color: 'var(--color-danger)' }}>删除 CRD</span>,
+      label: <span className="text-danger">删除 CRD</span>,
       onClick: () =>
         Modal.confirm({
           title: '删除 CustomResourceDefinition',

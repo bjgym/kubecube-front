@@ -315,14 +315,14 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
     config.key === 'pods'
       ? {
           key: 'evict',
-          label: <span style={{ color: 'var(--color-danger)' }}>驱逐 Pod</span>,
+          label: <span className="text-danger">驱逐 Pod</span>,
           disabled: !writeAllowed,
           onClick: () => confirmEvict(resource),
         }
       : null,
     {
       key: 'delete',
-      label: <span style={{ color: 'var(--color-danger)' }}>删除</span>,
+      label: <span className="text-danger">删除</span>,
       disabled: !writeAllowed || protectedSecret(resource),
       onClick: () => confirmDelete(resource),
     },

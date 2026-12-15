@@ -235,7 +235,7 @@ function CloudShellSession({
       <div className="terminal-drawer-body">
         {error ? (
           <div className="p-4">
-            <Typography.Text style={{ color: 'var(--color-terminal-danger)' }}>{error}</Typography.Text>
+            <Typography.Text className="text-terminal-danger">{error}</Typography.Text>
           </div>
         ) : null}
         <div className="terminal-drawer-host" ref={hostRef} />

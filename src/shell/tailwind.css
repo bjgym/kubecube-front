@@ -49,6 +49,11 @@
   --color-warning: var(--color-warning);
   --color-danger: var(--color-danger);
   --color-info: var(--color-info);
+  --color-terminal-bg: var(--color-terminal-bg);
+  --color-terminal-ink: var(--color-terminal-ink);
+  --color-terminal-status: var(--color-terminal-status);
+  --color-terminal-status-bg: var(--color-terminal-status-bg);
+  --color-terminal-danger: var(--color-terminal-danger);
 
   --radius-*: initial;
   --radius-xs: var(--radius-xs);
