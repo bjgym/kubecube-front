@@ -1,10 +1,10 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Alert, Button, DatePicker, Descriptions, Input, Modal, Segmented, Select, Space, Switch, Table, Tag, Typography } from 'antd'
-import type { TableColumnsType } from 'antd'
+import type { InputRef, TableColumnsType } from 'antd'
 import type { Dayjs } from 'dayjs'
 import { Clock3, Download, RefreshCw, Search, Star, Tag as TagIcon } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { logseerApi } from '@/api/logseer'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
@@ -155,18 +155,22 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
     setSaved(next)
     window.localStorage.setItem(SAVED_QUERY_KEY, JSON.stringify(next))
   }
-  const [saveName, setSaveName] = useState('')
+  const saveNameRef = useRef<InputRef>(null)
   const saveCurrent = () => {
+    // Modal.confirm renders away from this component's render tree, so a
+    // controlled Input whose value comes from state would keep the empty value
+    // the dialog opened with and onOk would read an empty closure variable;
+    // the favorite silently saved nothing. Read the input DOM value through a
+    // ref when the operator confirms.
     Modal.confirm({
       title: '收藏查询',
-      content: <Input placeholder="例如：订单服务错误日志" value={saveName} onChange={(event) => setSaveName(event.target.value)} />,
+      content: <Input ref={saveNameRef} placeholder="例如：订单服务错误日志" />,
       okText: '保存',
       cancelText: '取消',
       onOk: () => {
-        const trimmed = saveName.trim()
+        const trimmed = (saveNameRef.current?.input?.value || '').trim()
         if (!trimmed) return
         persistSaved(upsertSavedQuery(saved, { name: trimmed, keyword, level, pod, task: 'all', rangeMs: defaultRangeMs(mode) }))
-        setSaveName('')
       },
     })
   }

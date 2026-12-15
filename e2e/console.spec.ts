@@ -235,6 +235,17 @@ test('Pod detail opens the CloudShell drawer with the selected container', async
   await expect(page.getByRole('dialog')).toContainText('online-shop')
 })
 
+test('log search saves the current query as a favorite', async ({ page }) => {
+  await login(page, `/control/lens/normal?${scope}`)
+  await expect(page.locator('main').getByRole('heading', { name: '日志查询', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '检索', exact: true }).click()
+  await page.getByRole('button', { name: '收藏', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByPlaceholder('例如：订单服务错误日志').fill('saved-search')
+  await dialog.getByRole('button', { name: /保\s*存/ }).click()
+  await expect(page.getByText('saved-search', { exact: true }).first()).toBeVisible()
+})
+
 test('platform administration, audit, monitoring and log search pages render', async ({ page }) => {
   await login(page)
 

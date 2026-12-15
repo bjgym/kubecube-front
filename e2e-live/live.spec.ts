@@ -236,6 +236,16 @@ test('live log search queries Elasticsearch logs', async ({ page }) => {
   // range and the count it holds.
   await page.getByRole('group', { name: '日志时间分布' }).getByRole('button').first().click()
   await expect(page.getByText(/已按直方图时段筛选/)).toBeVisible()
+  // Favorites are stored locally; save one and see its tag.
+  await page.getByRole('button', { name: '收藏', exact: true }).click()
+  const favoriteDialog = page.getByRole('dialog')
+  await favoriteDialog.getByPlaceholder('例如：订单服务错误日志').fill('live-log-favorite')
+  await favoriteDialog.getByRole('button', { name: /保\s*存/ }).click()
+  await expect(page.getByText('live-log-favorite', { exact: true }).first()).toBeVisible({ timeout: 30_000 })
+  // Export is a browser download of the CSV built by the page.
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出', exact: true }).click()
+  await download
 })
 
 test('live logconfig wizard creates a structured config', async ({ page }) => {
@@ -403,6 +413,73 @@ test('live other workload kinds create through the guided editor', async ({ page
         }
       }
     }
+  }
+})
+
+test('live deployment detail scales and restarts', async ({ page }) => {
+  test.setTimeout(240_000)
+  await login(page)
+  const name = 'live-ui-ops'
+  const base = `${proxyBase(controlCluster)}/apis/apps/v1/namespaces/${workspace}`
+  await page.request.delete(`${base}/deployments/${name}`)
+  await waitGoneApi(page, `${base}/deployments/${name}`)
+  const created = await page.request.post(`${base}/deployments`, {
+    data: {
+      apiVersion: 'apps/v1',
+      kind: 'Deployment',
+      metadata: { name, namespace: workspace, labels: { app: name } },
+      spec: {
+        replicas: 1,
+        selector: { matchLabels: { app: name } },
+        template: {
+          metadata: { labels: { app: name } },
+          spec: { containers: [{ name: 'web', image: 'nginx:1.27' }] },
+        },
+      },
+    },
+  })
+  expect(created.ok()).toBeTruthy()
+  try {
+    await page.goto(`/control/deployments/${name}/info?${scope}`)
+    await expect(page.locator('main').getByRole('heading', { name, exact: true })).toBeVisible({ timeout: 90_000 })
+
+    await page.getByRole('button', { name: '调整副本数', exact: true }).click()
+    const scaleDialog = page.getByRole('dialog')
+    await expect(scaleDialog.getByText('调整副本数', { exact: true }).first()).toBeVisible()
+    await scaleDialog.getByRole('spinbutton').fill('2')
+    await scaleDialog.getByRole('button', { name: '确认调整', exact: true }).click()
+    await expect(page.getByText('副本数已调整')).toBeVisible({ timeout: 60_000 })
+    await expect
+      .poll(
+        async () => {
+          const response = await page.request.get(`${base}/deployments/${name}`)
+          if (!response.ok()) return 0
+          return ((await response.json()) as { spec?: { replicas?: number } }).spec?.replicas || 0
+        },
+        { timeout: 60_000 },
+      )
+      .toBe(2)
+
+    await page.getByRole('button', { name: '重建副本', exact: true }).click()
+    const restartDialog = page.getByRole('dialog').filter({ hasText: '确认重建' })
+    await expect(restartDialog.getByRole('button', { name: '确认重建', exact: true })).toBeVisible()
+    await restartDialog.getByRole('button', { name: '确认重建', exact: true }).click()
+    await expect(page.getByText('已触发重建')).toBeVisible({ timeout: 60_000 })
+    await expect
+      .poll(
+        async () => {
+          const response = await page.request.get(`${base}/deployments/${name}`)
+          if (!response.ok()) return ''
+          const body = (await response.json()) as {
+            spec?: { template?: { metadata?: { annotations?: Record<string, string> } } }
+          }
+          return body.spec?.template?.metadata?.annotations?.['kubectl.kubernetes.io/restartedAt'] || ''
+        },
+        { timeout: 60_000 },
+      )
+      .not.toBe('')
+  } finally {
+    await page.request.delete(`${base}/deployments/${name}`)
   }
 })
 
