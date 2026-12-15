@@ -1105,6 +1105,86 @@ test('live role page lists bound subjects', async ({ page }) => {
   await expect(subjectRow).toContainText('User')
 })
 
+test('live member role change with a custom project role', async ({ page }) => {
+  test.setTimeout(300_000)
+  await login(page)
+  const user = 'live-normal-user'
+  const role = 'live-ui-project-role'
+  const roleUrl = `/api/v1/cube/authorization/roles/${role}`
+  await ensureLiveUser(page, user, 'KubeCube@2026')
+  await resetLiveUserBindings(page, user)
+  await page.waitForTimeout(2000)
+  // Remove any role left by a failed previous run; it is deletable once the
+  // account no longer holds it.
+  await page.request.delete(roleUrl)
+  const hasRoleBinding = async (roleName: string) => {
+    const response = await page.request.get(`${proxyBase(controlCluster)}/apis/rbac.authorization.k8s.io/v1/rolebindings?limit=1000`)
+    if (!response.ok()) return false
+    const items =
+      ((await response.json()) as { items?: Array<{ roleRef?: { name?: string }; subjects?: Array<{ name?: string }> }> }).items || []
+    return items.some((binding) => binding.roleRef?.name === roleName && (binding.subjects || []).some((subject) => subject.name === user))
+  }
+  try {
+    await page.goto(`/platform/role/project?${scope}`)
+    await expect(page.locator('main').getByRole('heading', { name: '角色管理', exact: true })).toBeVisible({ timeout: 90_000 })
+    await page.getByRole('button', { name: '新建角色', exact: true }).click()
+    const createDialog = page.getByRole('dialog', { name: '新建角色' })
+    await expect(createDialog).toBeVisible({ timeout: 30_000 })
+    await createDialog.getByPlaceholder('例如 platform-operator').fill(role)
+    await createDialog.getByRole('button', { name: '创建角色', exact: true }).click()
+    await expect(page.getByText('角色创建成功', { exact: true })).toBeVisible({ timeout: 60_000 })
+    await waitPresentApi(page, `${proxyBase(controlCluster)}/apis/rbac.authorization.k8s.io/v1/clusterroles/${role}`)
+
+    await page.goto(`/platform/member?${scope}`)
+    await expect(page.locator('main').getByRole('heading', { name: '成员管理', exact: true }).first()).toBeVisible({ timeout: 90_000 })
+    await page.getByRole('combobox', { name: '成员范围' }).click()
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: '项目成员' }).first().click()
+    await page.getByRole('button', { name: '添加成员', exact: true }).click()
+    const addDialog = page.getByRole('dialog', { name: '添加成员' })
+    await expect(addDialog).toBeVisible({ timeout: 30_000 })
+    await addDialog.getByRole('combobox', { name: '成员账号' }).click()
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: user }).first().click()
+    await addDialog.getByRole('combobox', { name: '角色' }).click()
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: role }).first().click()
+    await addDialog.getByRole('button', { name: '确认添加', exact: true }).click()
+    await expect(page.getByText('成员添加成功', { exact: true })).toBeVisible({ timeout: 60_000 })
+    const row = page.locator('.ant-table-row').filter({ hasText: user }).first()
+    await expect(row).toBeVisible({ timeout: 60_000 })
+    await expect(row).toContainText(role)
+    // Warden materializes the RoleBinding asynchronously; both the role change
+    // and the removal resolve it from that list rather than guessing a name.
+    await expect.poll(() => hasRoleBinding(role), { timeout: 60_000 }).toBe(true)
+
+    await row.getByRole('button', { name: '修改角色', exact: true }).click()
+    const roleDialog = page.getByRole('dialog', { name: '修改成员角色' })
+    await expect(roleDialog).toBeVisible({ timeout: 30_000 })
+    await roleDialog.getByRole('combobox', { name: '新角色' }).click()
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: 'project-admin' }).first().click()
+    await roleDialog.getByRole('button', { name: '确认修改', exact: true }).click()
+    await expect(page.getByText('成员角色已修改', { exact: true })).toBeVisible({ timeout: 60_000 })
+    await expect(page.locator('.ant-table-row').filter({ hasText: user }).first()).toContainText('project-admin')
+    await expect.poll(() => hasRoleBinding('project-admin'), { timeout: 60_000 }).toBe(true)
+
+    await page.locator('.ant-table-row').filter({ hasText: user }).first().getByRole('button', { name: '移除成员', exact: true }).click()
+    await page.getByRole('button', { name: '确认移除', exact: true }).click()
+    await expect(page.getByText('成员已移除', { exact: true })).toBeVisible({ timeout: 60_000 })
+    await expect
+      .poll(
+        async () => {
+          const response = await page.request.get(`${proxyBase(controlCluster)}/apis/rbac.authorization.k8s.io/v1/rolebindings?limit=1000`)
+          if (!response.ok()) return true
+          const items = ((await response.json()) as { items?: Array<{ roleRef?: { name?: string } }> }).items || []
+          return items.some((binding) => binding.roleRef?.name === role)
+        },
+        { timeout: 60_000 },
+      )
+      .toBe(false)
+  } finally {
+    await page.request.delete(roleUrl)
+    await resetLiveUserBindings(page, user)
+  }
+})
+
 test('live node drain flow on a disposable node', async ({ page }) => {
   test.setTimeout(180_000)
   const nodePath = '/api/v1/cube/proxy/clusters/pivot-cluster/api/v1/nodes'
