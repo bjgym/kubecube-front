@@ -1225,6 +1225,48 @@ test('live SSO callback failure keeps login usable', async ({ page }) => {
   await expect(page.getByPlaceholder('请输入账号')).toBeVisible()
 })
 
+test('live OpenAPI key create and delete', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page)
+  let accessKey: string
+  let before: string[] = []
+  try {
+    await page.goto('/settings/openapi')
+    await expect(page.locator('main').getByRole('heading', { name: /开放密钥/, exact: false })).toBeVisible({ timeout: 90_000 })
+    const keysBefore = await page.request.get('/api/v1/cube/key')
+    if (keysBefore.ok()) {
+      before = (((await keysBefore.json()) as { items?: Array<{ metadata?: { name?: string } }> }).items || [])
+        .map((item) => item.metadata?.name || '')
+        .filter(Boolean)
+    }
+    await page.getByRole('button', { name: '创建密钥', exact: true }).click()
+    const createdDialog = page.getByRole('dialog')
+    await expect(createdDialog).toBeVisible({ timeout: 60_000 })
+    accessKey = (await createdDialog.locator('code').first().innerText()).trim()
+    expect(accessKey).toBeTruthy()
+    await createdDialog.getByRole('button', { name: '我已妥善保存', exact: true }).click()
+
+    const row = page.locator('.ant-table-row').filter({ hasText: accessKey }).first()
+    await expect(row).toBeVisible({ timeout: 60_000 })
+    await row.getByRole('button', { name: '删除', exact: true }).click()
+    await page.getByRole('button', { name: '确认删除', exact: true }).click()
+    await expect(page.getByText('密钥已删除')).toBeVisible({ timeout: 60_000 })
+    await expect(page.locator('.ant-table-row').filter({ hasText: accessKey })).toHaveCount(0, { timeout: 60_000 })
+  } finally {
+    // Clean up any key this test created even if it failed before reading the
+    // accessKey; keys that existed before the test are left alone (the account
+    // has a small credential limit).
+    const keysAfter = await page.request.get('/api/v1/cube/key')
+    if (keysAfter.ok()) {
+      const items = ((await keysAfter.json()) as { items?: Array<{ metadata?: { name?: string } }> }).items || []
+      for (const item of items) {
+        const name = item.metadata?.name || ''
+        if (name && !before.includes(name)) await page.request.delete('/api/v1/cube/key', { params: { accessKey: name } })
+      }
+    }
+  }
+})
+
 test('live expired session redirects to login', async ({ page }) => {
   test.setTimeout(120_000)
   await login(page)
