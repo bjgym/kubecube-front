@@ -22,6 +22,13 @@ test.describe('visual regression', () => {
     await expect(page).toHaveScreenshot('login-desktop.png', { animations: 'disabled', maxDiffPixelRatio: 0.01 })
   })
 
+  test('login page dark desktop baseline', async ({ page }) => {
+    await useDarkTheme(page)
+    await page.goto('/login')
+    await expect(page.getByPlaceholder('请输入账号')).toBeVisible()
+    await expect(page).toHaveScreenshot('login-dark-desktop.png', { animations: 'disabled', maxDiffPixelRatio: 0.01 })
+  })
+
   test('login page mobile baseline', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/login')

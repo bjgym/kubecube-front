@@ -8,6 +8,7 @@ const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.m
 
 const tokensCss = read('../tokens.css')
 const tailwindCss = read('../tailwind.css')
+const loginCss = read('../../plugins/auth/login.css')
 
 function contrast(foreground: string, background: string): number {
   const luminance = (hex: string) => {
@@ -63,6 +64,12 @@ describe('the token vocabulary', () => {
     for (const [role, value] of Object.entries(palette)) {
       expect([...tokensCss.matchAll(new RegExp(`--${role}:\\s*${value}`, 'gi'))], role).toHaveLength(2)
     }
+  })
+
+  it('keeps the login purple glow tokenised in both themes', () => {
+    expect(tokensCss).toMatch(/--color-login-glow:\s*rgba\(126, 34, 206, 0\.28\)/)
+    expect(tokensCss).toMatch(/--color-login-glow:\s*rgba\(168, 85, 247, 0\.18\)/)
+    expect(loginCss).toMatch(/radial-gradient\([^;]*var\(--color-login-glow\)/)
   })
 })
 

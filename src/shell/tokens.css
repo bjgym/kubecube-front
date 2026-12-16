@@ -30,6 +30,9 @@
   --color-accent-soft: #f2f4f7;
   --color-accent-fg: #ffffff;
 
+  /* Login backdrop. The release purple, softened into a decorative glow. */
+  --color-login-glow: rgba(126, 34, 206, 0.28);
+
   /* Text, in three readable levels. `sub` is the tertiary level. */
   --color-text: #1f2329;
   --color-text-weak: #646a73;
@@ -124,6 +127,7 @@ html.dark {
   --color-accent-deep: #f2f4f7;
   --color-accent-soft: #2a2e34;
   --color-accent-fg: #17191e;
+  --color-login-glow: rgba(168, 85, 247, 0.18);
   --color-text: #e6e8eb;
   --color-text-weak: #9da3ac;
   --color-text-sub: #8a8f99;
