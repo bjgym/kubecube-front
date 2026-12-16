@@ -97,9 +97,9 @@ describe('workloadFacts', () => {
 
 describe('service facts', () => {
   it('states the type, the cluster IP and the selector', () => {
-    expect(serviceFacts(resource({ type: 'ClusterIP', clusterIP: '10.0.0.1', selector: { app: 'shop-web' } }))).toEqual([
+    expect(serviceFacts(resource({ type: 'ClusterIP', clusterIP: '192.0.2.1', selector: { app: 'shop-web' } }))).toEqual([
       { key: 'type', label: '服务类型', value: 'ClusterIP' },
-      { key: 'clusterIP', label: 'ClusterIP', value: '10.0.0.1' },
+      { key: 'clusterIP', label: 'ClusterIP', value: '192.0.2.1' },
       { key: 'selector', label: '选择器', value: 'app=shop-web' },
     ])
   })
