@@ -1,12 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentEnvApi, ApiError } from '@/plugins/agentenv/domain/api'
 import type { AgentEnvContext } from '@/plugins/agentenv/domain/context'
 import type { ApplicationBlueprint, EnvironmentInstance, PipelineRun, ProjectPreset, ProjectRepo } from '@/plugins/agentenv/domain/types'
 import { AppEnvironmentsView } from '@/plugins/agentenv/views/AppEnvironmentsView'
 import { ApplicationsView } from '@/plugins/agentenv/views/ApplicationsView'
-import { CredentialsView } from '@/plugins/agentenv/views/CredentialsView'
+import { CredentialsView, mcpReadTools } from '@/plugins/agentenv/views/CredentialsView'
 import { ProjectsView } from '@/plugins/agentenv/views/ProjectsView'
 
 vi.setConfig({ testTimeout: 15_000 })
@@ -378,8 +378,8 @@ describe('baseline views', () => {
     }
     render(withQueryClient(<CredentialsView context={contextWith(api)} selectedEnvId="" onSelectEnvironment={vi.fn()} />))
 
-    expect(await screen.findByText('内置镜像仓库')).toBeTruthy()
-    expect(await screen.findByText('registry.kubecube-system.svc.cluster.local:5000')).toBeTruthy()
+    expect(await screen.findByText('MCP 网关访问令牌（PAT）')).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: '集成凭据' }))
     fireEvent.click(screen.getByRole('button', { name: '新增 Git HTTPS' }))
     expect(await screen.findByLabelText('用户名')).toBeTruthy()
     expect(screen.getByLabelText('Token / 密码')).toBeTruthy()
@@ -388,8 +388,100 @@ describe('baseline views', () => {
     expect(await screen.findByLabelText('Registry 地址')).toBeTruthy()
     expect(screen.getByLabelText('项目前缀 / Namespace')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(screen.getByRole('tab', { name: '内置镜像仓' }))
+    expect(await screen.findByText('registry.kubecube-system.svc.cluster.local:5000')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '一键启用内置镜像仓' }))
     await waitFor(() => expect(api.enableBuiltinRegistry).toHaveBeenCalledTimes(1))
     expect(await screen.findByText('Ready')).toBeTruthy()
+  })
+
+  it('keeps single-environment MCP failures visible and confirms revocation', async () => {
+    const expectedReadOnlyTools = [
+      'env_describe',
+      'env_endpoints',
+      'process_list',
+      'service_logs',
+      'file_list',
+      'file_read',
+      'browser_snapshot',
+      'browser_screenshot',
+      'browser_console',
+      'browser_network',
+      'middleware_status',
+    ]
+    const api = {
+      listEnvironments: vi.fn().mockResolvedValue({ items: [environment], total: 1 }),
+      listLLMProviders: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+      listIntegrationCredentials: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+      listMCPSessions: vi.fn().mockResolvedValue({
+        items: [
+          {
+            id: 'mcps-1',
+            env_id: environment.id,
+            owner_user: 'alice',
+            client_name: 'claude-code',
+            allowed_tools: mcpReadTools,
+            status: 'active',
+            expires_at: '2026-12-06T08:00:00Z',
+            created_at: '2026-12-06T06:00:00Z',
+          },
+        ],
+        total: 1,
+      }),
+      listEnvLLMKeys: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+      listMCPGatewayTokens: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+      getRegistryStatus: vi.fn().mockResolvedValue({ builtin_enabled: false, ready: false }),
+      createMCPSession: vi.fn().mockRejectedValue(new ApiError(503, 'MCP_DISABLED', 'MCP 服务尚未启用')),
+      revokeMCPSession: vi.fn().mockResolvedValue(undefined),
+    }
+    render(withQueryClient(<CredentialsView context={contextWith(api)} selectedEnvId={environment.id} onSelectEnvironment={vi.fn()} />))
+
+    fireEvent.click(await screen.findByRole('button', { name: '签发 MCP Token' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认签发' }))
+    await waitFor(() =>
+      expect(api.createMCPSession).toHaveBeenCalledWith(environment.id, expect.objectContaining({ allowed_tools: expectedReadOnlyTools })),
+    )
+    expect(vi.mocked(api.createMCPSession).mock.calls[0]?.[1].allowed_tools).not.toContain('shell_exec')
+    expect(vi.mocked(api.createMCPSession).mock.calls[0]?.[1].allowed_tools).not.toContain('env_reset')
+    expect(await screen.findByText('MCP 服务尚未启用')).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: /取\s*消/ }))
+
+    fireEvent.click(await screen.findByRole('button', { name: /吊\s*销/ }))
+    expect(api.revokeMCPSession).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole('button', { name: '确认吊销' }))
+    await waitFor(() => expect(api.revokeMCPSession).toHaveBeenCalledWith(environment.id, 'mcps-1'))
+  })
+
+  it('requires an explicit confirmation when the MCP whitelist is cleared', async () => {
+    const api = {
+      listEnvironments: vi.fn().mockResolvedValue({ items: [environment], total: 1 }),
+      listLLMProviders: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+      listIntegrationCredentials: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+      listMCPSessions: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+      listEnvLLMKeys: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+      listMCPGatewayTokens: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+      getRegistryStatus: vi.fn().mockResolvedValue({ builtin_enabled: false, ready: false }),
+      createMCPSession: vi.fn().mockResolvedValue({
+        id: 'mcps-full',
+        env_id: environment.id,
+        owner_user: 'alice',
+        allowed_tools: [],
+        status: 'active',
+        expires_at: '2026-12-06T08:00:00Z',
+        created_at: '2026-12-06T06:00:00Z',
+        token: 'plaintext',
+      }),
+    }
+    render(withQueryClient(<CredentialsView context={contextWith(api)} selectedEnvId={environment.id} onSelectEnvironment={vi.fn()} />))
+
+    fireEvent.click(await screen.findByRole('button', { name: '签发 MCP Token' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Clear' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认签发' }))
+    expect((await screen.findAllByText('签发拥有全部工具权限的令牌？')).length).toBeGreaterThan(0)
+    expect(api.createMCPSession).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '仍要签发' }))
+    await waitFor(() => expect(api.createMCPSession).toHaveBeenCalledWith(environment.id, expect.objectContaining({ allowed_tools: [] })))
   })
 })
