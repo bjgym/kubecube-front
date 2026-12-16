@@ -12,6 +12,8 @@ import type { EditorLaunch } from './EditorView'
 import { JsonBlock } from './components/JsonBlock'
 import { StateBlock } from './components/StateBlock'
 
+const ALL_NAMESPACES = '__all__'
+
 export function PoliciesView({
   api,
   cluster,
@@ -34,11 +36,20 @@ export function PoliciesView({
     enabled: !fixedNamespace,
   })
   const namespaceError = namespaces.error ? classifyFailure(namespaces.error) : null
-  const effectiveNamespace = fixedNamespace || selectedNamespace || (!namespaceError ? (namespaces.data?.[0]?.name ?? '') : '')
+  const namespaceNames = namespaces.data?.map((item) => item.name) ?? []
+  const listingAll = !fixedNamespace && selectedNamespace === ALL_NAMESPACES
+  const effectiveNamespace = fixedNamespace || (listingAll ? '' : selectedNamespace || (!namespaceError ? (namespaceNames[0] ?? '') : ''))
+  const canList = listingAll ? namespaceNames.length > 0 : Boolean(effectiveNamespace)
   const policies = useQuery({
-    queryKey: ['netmgmt', 'policies', cluster, effectiveNamespace],
-    queryFn: ({ signal }) => api.listPolicies(cluster, effectiveNamespace, signal),
-    enabled: Boolean(effectiveNamespace),
+    queryKey: ['netmgmt', 'policies', cluster, listingAll ? ALL_NAMESPACES : effectiveNamespace, listingAll ? namespaceNames : undefined],
+    queryFn: async ({ signal }) => {
+      if (listingAll) {
+        const groups = await Promise.all(namespaceNames.map((name) => api.listPolicies(cluster, name, signal)))
+        return groups.flat()
+      }
+      return api.listPolicies(cluster, effectiveNamespace, signal)
+    },
+    enabled: canList,
   })
   const detail = useQuery({
     queryKey: ['netmgmt', 'policy-detail', cluster, inspect?.namespace, inspect?.name],
@@ -57,7 +68,7 @@ export function PoliciesView({
         ) : namespaceError ? (
           <Input
             className="w-64"
-            value={selectedNamespace}
+            value={listingAll ? '' : selectedNamespace}
             placeholder="手动输入命名空间"
             onChange={(event) => setSelectedNamespace(event.target.value)}
           />
@@ -65,10 +76,10 @@ export function PoliciesView({
           <Select
             showSearch
             className="w-64"
-            value={effectiveNamespace || undefined}
+            value={selectedNamespace || effectiveNamespace || undefined}
             placeholder="选择命名空间"
             loading={namespaces.isLoading}
-            options={(namespaces.data ?? []).map((item) => ({ value: item.name, label: item.name }))}
+            options={[{ value: ALL_NAMESPACES, label: '全部命名空间' }, ...namespaceNames.map((name) => ({ value: name, label: name }))]}
             onChange={(value) => setSelectedNamespace(value)}
           />
         )}
@@ -78,7 +89,7 @@ export function PoliciesView({
           size="small"
           icon={<RefreshCw size={14} />}
           loading={policies.isFetching}
-          disabled={!effectiveNamespace}
+          disabled={!canList}
           onClick={() => void policies.refetch()}
         >
           刷新
@@ -108,8 +119,8 @@ export function PoliciesView({
       <StateBlock
         loading={policies.isLoading}
         error={policyError}
-        empty={!effectiveNamespace || (!policies.isLoading && !policyError && (policies.data?.length ?? 0) === 0)}
-        emptyText={effectiveNamespace ? '该命名空间下没有 NetworkPolicy' : '请先选择命名空间'}
+        empty={!canList || (!policies.isLoading && !policyError && (policies.data?.length ?? 0) === 0)}
+        emptyText={listingAll ? '当前集群下没有 NetworkPolicy' : effectiveNamespace ? '该命名空间下没有 NetworkPolicy' : '请先选择命名空间'}
         loadingText="正在读取 NetworkPolicy"
         minHeight={280}
         onRetry={() => void policies.refetch()}
@@ -120,8 +131,9 @@ export function PoliciesView({
             size="small"
             pagination={{ pageSize: 20, hideOnSinglePage: true }}
             dataSource={policies.data ?? []}
-            scroll={{ x: 900 }}
+            scroll={{ x: 1080 }}
             columns={[
+              { title: '命名空间', dataIndex: 'namespace', width: 180 },
               { title: '名称', dataIndex: 'name', minWidth: 220 },
               {
                 title: '规则摘要',

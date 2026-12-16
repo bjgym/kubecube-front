@@ -80,6 +80,25 @@ async function installExtensionRoutes(page: Page) {
       }),
     ),
   )
+  await page.route('**/api/v1/netmgmt/v1/clusters/*/namespaces/*/policies', (route) => {
+    const match = new URL(route.request().url()).pathname.match(/\/namespaces\/([^/]+)\/policies$/)
+    const namespace = match ? decodeURIComponent(match[1]!) : 'unknown'
+    const name = namespace === 'online-shop' ? 'web-allow' : 'staging-allow'
+    return route.fulfill(
+      json({
+        items: [
+          {
+            namespace,
+            name,
+            uid: `${namespace}-${name}`,
+            resourceVersion: '1',
+            ruleSummary: { podSelector: 'app=shop-web', policyTypes: ['Ingress'], ingressRuleCount: 1, egressRuleCount: 0 },
+          },
+        ],
+        total: 1,
+      }),
+    )
+  })
 }
 
 test('login, redirect guard, History API shell geometry and logout', async ({ page }) => {
@@ -516,7 +535,7 @@ test('netmgmt renders standalone and as the Cluster Detail network tab', async (
   await expect(page.getByText('工作负载 1', { exact: true })).toBeVisible()
 
   await page.goto(`/platform/cluster/production-shanghai/info?${scope}`)
-  await expect(page.getByRole('heading', { name: /production-shanghai/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /生产集群/ })).toBeVisible()
   await page.getByRole('tab', { name: '网络管理', exact: true }).click()
   await expect(page.getByTestId('netmgmt-console')).toBeVisible()
   await expect(page.getByText('集群 production-shanghai', { exact: true })).toBeVisible()
@@ -536,6 +555,23 @@ test('netmgmt renders standalone and as the Cluster Detail network tab', async (
   await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: '全部命名空间' }).click()
   await expect(graph.locator('.ant-select-content')).toHaveText('全部命名空间')
   await expect(graph.getByText('当前展示集群级派生连通关系', { exact: false })).toBeVisible()
+
+  await page.locator('.ant-segmented-item').filter({ hasText: '网络策略列表' }).click()
+  const policiesView = page.getByTestId('policies-view')
+  const policyNamespaceSelect = policiesView.getByRole('combobox')
+  await expect(policiesView.locator('.ant-select-content')).toHaveText('online-shop')
+
+  await policyNamespaceSelect.click()
+  const policyDropdown = page.locator('.ant-select-dropdown:visible')
+  const allPolicyOption = policyDropdown.locator('.ant-select-item-option-content').filter({ hasText: '全部命名空间' })
+  await expect(allPolicyOption).toBeVisible()
+  await allPolicyOption.click()
+
+  await expect(policiesView.locator('.ant-select-content')).toHaveText('全部命名空间')
+  await expect(policiesView.getByText('共 2 条', { exact: true })).toBeVisible()
+  await expect(policiesView.locator('table').getByText('web-allow', { exact: true })).toBeVisible()
+  await expect(policiesView.locator('table').getByText('staging-allow', { exact: true })).toBeVisible()
+  await expect(policiesView.getByRole('button', { name: '新建策略', exact: true })).toBeDisabled()
 })
 
 test('agentenv restores a deleted environment', async ({ page }) => {
