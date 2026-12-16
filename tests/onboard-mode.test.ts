@@ -3,7 +3,9 @@ import type { ClusterInfo } from '@/types/api'
 import {
   clusterActions,
   clusterCredentialKind,
+  clusterNodeCountLabel,
   clusterOnboardMode,
+  clusterSpaceCountLabel,
   clusterStatusLabel,
   clusterStatusTone,
   credentialLabel,
@@ -72,6 +74,43 @@ describe('onboarding stall', () => {
   it('does not invent a stall when the record carries no creation time', () => {
     expect(onboardingStuck(member({ status: 'processing' }), now)).toBe(false)
     expect(onboardingStuck(member({ status: 'processing', createTime: 'not-a-date' }), now)).toBe(false)
+  })
+})
+
+describe('cluster count labels', () => {
+  it('shows ready/total nodes and managed/total spaces for a whole cluster', () => {
+    const cluster = member({
+      status: 'normal',
+      nodeReadyCount: 2,
+      nodeCount: 3,
+      managedNamespaceCount: 1,
+      namespaceCount: 15,
+    })
+    expect(clusterNodeCountLabel(cluster)).toBe('2/3')
+    expect(clusterSpaceCountLabel(cluster)).toBe('1/15')
+  })
+
+  it('hides the node count for a namespace-grain member and leaves the space total unknown', () => {
+    const cluster = member({
+      status: 'normal',
+      accessScope: 'namespace',
+      managedNamespace: 'gym',
+      managedNamespaceCount: 1,
+    })
+    expect(clusterNodeCountLabel(cluster)).toBe('—')
+    expect(clusterSpaceCountLabel(cluster)).toBe('1/—')
+  })
+
+  it('shows dashes before livedata has been collected', () => {
+    const cluster = member({ status: 'abnormal', nodeCount: 0, namespaceCount: 0 })
+    expect(clusterNodeCountLabel(cluster)).toBe('—')
+    expect(clusterSpaceCountLabel(cluster)).toBe('—')
+  })
+
+  it('does not fabricate counts from a backend that predates the split', () => {
+    const cluster = member({ status: 'normal', nodeCount: 3, namespaceCount: 12 })
+    expect(clusterNodeCountLabel(cluster)).toBe('—')
+    expect(clusterSpaceCountLabel(cluster)).toBe('—')
   })
 })
 

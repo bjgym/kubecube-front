@@ -30,9 +30,13 @@ import type { ClusterInfo, OnboardCommand } from '@/types/api'
 import { record, userFacingError } from '../shared'
 import { clusterDefinition } from './definitions'
 import {
+  CLUSTER_NODE_COUNT_HINT,
+  CLUSTER_SPACE_COUNT_HINT,
   clusterActions,
   clusterCredentialKind,
+  clusterNodeCountLabel,
   clusterOnboardMode,
+  clusterSpaceCountLabel,
   clusterStatusLabel,
   clusterStatusTone,
   credentialLabel,
@@ -285,10 +289,24 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
       },
       { title: '网络', key: 'network', minWidth: 110, render: (_value, cluster) => networkType(cluster) },
       {
-        title: '节点 / 空间',
-        key: 'resources',
-        width: 118,
-        render: (_value, cluster) => `${cluster.nodeCount ?? '—'} / ${cluster.namespaceCount ?? '—'}`,
+        title: '节点（正常/总数）',
+        key: 'nodes',
+        width: 150,
+        render: (_value, cluster) => (
+          <Tooltip title={CLUSTER_NODE_COUNT_HINT}>
+            <span>{clusterNodeCountLabel(cluster)}</span>
+          </Tooltip>
+        ),
+      },
+      {
+        title: '空间（纳管/总数）',
+        key: 'spaces',
+        width: 150,
+        render: (_value, cluster) => (
+          <Tooltip title={CLUSTER_SPACE_COUNT_HINT}>
+            <span>{clusterSpaceCountLabel(cluster)}</span>
+          </Tooltip>
+        ),
       },
       {
         title: '操作',
@@ -387,7 +405,7 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
           loading={query.isLoading}
           columns={columns}
           dataSource={clusters}
-          scroll={{ x: 1030 }}
+          scroll={{ x: 1180 }}
           pagination={{ pageSize: 10, hideOnSinglePage: true }}
           locale={{ emptyText: keyword ? '没有匹配的集群' : '暂无集群' }}
         />

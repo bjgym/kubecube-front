@@ -45,6 +45,10 @@
 - keep the React application at the repository root and exclusively use the root npm commands; the legacy Vue trees are removed
 - override DOMPurify to the patched 3.4.17 release for the Monaco dependency tree
 
+## Bug fix
+
+- split the cluster node and space counts into two columns: nodes show 正常节点数/节点总数 and spaces show 纳管空间数/空间总数. A namespace-grain member shows — for nodes and `1/—` for spaces because a namespace-only credential can neither read cluster-wide nodes nor list all namespaces; an uncollected cluster shows — instead of 0/0
+
 # V1.3.1
 
 ## Feature

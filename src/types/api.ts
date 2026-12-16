@@ -44,8 +44,18 @@ export interface ClusterInfo {
   totalCpu?: number
   usedMem?: number
   totalMem?: number
+  /** Total nodes the platform can read; a namespace-grain member cannot list nodes. */
   nodeCount?: number
+  /** Nodes whose Ready condition is True; paired with nodeCount as 正常/总数. */
+  nodeReadyCount?: number
+  /** Total namespaces the platform can read; a namespace-grain member cannot list them cluster-wide. */
   namespaceCount?: number
+  /**
+   * Namespaces onboarded as spaces (ownership level `space`). For a
+   * namespace-grain member it is the one managed namespace; its cluster-wide
+   * total is not observable and stays `—`.
+   */
+  managedNamespaceCount?: number
   status?: 'normal' | 'abnormal' | 'processing' | 'deleting' | string
   annotations?: Record<string, string>
   /** How this cluster joined the platform, from `cluster.kubecube.io/onboard-mode`. */

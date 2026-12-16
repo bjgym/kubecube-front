@@ -47,6 +47,39 @@ export function clusterAccessScope(cluster: ClusterInfo | undefined): 'cluster' 
   return cluster?.accessScope === 'namespace' ? 'namespace' : 'cluster'
 }
 
+export const CLUSTER_NODE_COUNT_HINT = '正常节点数 / 节点总数；命名空间粒度成员无法读取集群节点，显示 —'
+export const CLUSTER_SPACE_COUNT_HINT = '纳管空间数 / 空间总数；命名空间粒度成员只能统计被管辖命名空间，总数显示 —'
+
+/**
+ * 节点列：正常节点数量 / 节点总数。
+ *
+ * 只有能看见整个集群的成员才有这两个数：命名空间粒度成员凭据只在一个命名空间内
+ * 有效，节点是集群级资源，平台不能也不应拿管理员凭据去补这个数字，所以显示 —。
+ * 非 normal 状态还没有采集存活数据，同样显示 —，避免把“未采集”读成 0/0 个节点。
+ */
+export function clusterNodeCountLabel(cluster: ClusterInfo): string {
+  if (clusterAccessScope(cluster) === 'namespace') return '—'
+  if (cluster.status && cluster.status !== 'normal') return '—'
+  if (typeof cluster.nodeReadyCount !== 'number' || typeof cluster.nodeCount !== 'number') return '—'
+  return `${cluster.nodeReadyCount}/${cluster.nodeCount}`
+}
+
+/**
+ * 空间列：纳管空间数量 / 空间总数。
+ *
+ * “纳管空间”是 ownership level 为 space 的命名空间。命名空间粒度成员只有自己的
+ * 被管辖命名空间：纳管数能确定（1），但集群级空间总数读不到，显示 1/—。
+ */
+export function clusterSpaceCountLabel(cluster: ClusterInfo): string {
+  if (clusterAccessScope(cluster) === 'namespace') {
+    if (cluster.status && cluster.status !== 'normal') return '—'
+    return typeof cluster.managedNamespaceCount === 'number' ? `${cluster.managedNamespaceCount}/—` : '—'
+  }
+  if (cluster.status && cluster.status !== 'normal') return '—'
+  if (typeof cluster.managedNamespaceCount !== 'number' || typeof cluster.namespaceCount !== 'number') return '—'
+  return `${cluster.managedNamespaceCount}/${cluster.namespaceCount}`
+}
+
 export function credentialLabel(kind: CredentialKind | undefined): string {
   return kind === 'admin' || kind === 'serviceaccount' ? CREDENTIAL_LABEL[kind] : '未记录'
 }

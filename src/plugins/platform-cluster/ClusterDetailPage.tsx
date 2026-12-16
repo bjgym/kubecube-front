@@ -27,7 +27,9 @@ import {
 } from './definitions'
 import {
   clusterCredentialKind,
+  clusterNodeCountLabel,
   clusterOnboardMode,
+  clusterSpaceCountLabel,
   clusterStatusLabel,
   clusterStatusTone,
   credentialLabel,
@@ -229,7 +231,8 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
               children: cluster.isWritable === false ? '否' : cluster.isWritable === true ? '是' : '未记录',
             },
             { key: 'network', label: '网络类型', children: String(record(cluster).networkType || '—') },
-            { key: 'nodes', label: '节点 / 空间', children: `${cluster.nodeCount ?? '—'} / ${cluster.namespaceCount ?? '—'}` },
+            { key: 'nodes', label: '节点（正常/总数）', children: clusterNodeCountLabel(cluster) },
+            { key: 'spaces', label: '空间（纳管/总数）', children: clusterSpaceCountLabel(cluster) },
             { key: 'description', label: '描述', span: 2, children: cluster.clusterDescription || '—' },
           ]}
         />
