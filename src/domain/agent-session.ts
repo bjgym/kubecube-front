@@ -1,5 +1,6 @@
 import type { SessionInput } from '@/api/agent'
 import type { AgentPermissionInput } from '@/api/agent'
+import { agentReadTools } from '@/types/agent'
 
 /**
  * The session and permission inputs the dialogs must collect.
@@ -66,6 +67,15 @@ export const PERMISSION_EFFECTS: Array<{ value: AgentPermissionInput['effect']; 
   { value: 'Deny', label: '拒绝', hint: '会话即使命中其它允许规则也不能操作这些对象' },
 ]
 
+export interface PermissionDraft {
+  name: string
+  namespaces: string[]
+  kinds?: string[]
+  effect?: AgentPermissionInput['effect']
+  ttl?: string
+  tools?: string[]
+}
+
 /**
  * Why an authorisation cannot be submitted, or null.
  *
@@ -73,10 +83,17 @@ export const PERMISSION_EFFECTS: Array<{ value: AgentPermissionInput['effect']; 
  * model but it is almost never what an operator means, and the console asks
  * whether they meant it rather than silently denying a whole namespace.
  */
-export function permissionProblem(input: Pick<AgentPermissionInput, 'name' | 'namespaces' | 'kinds' | 'effect' | 'ttl'>): string | null {
+export function permissionProblem(input: PermissionDraft): string | null {
   if (!input.name.trim()) return '请填写授权名称'
   if (!/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(input.name.trim())) return '授权名称请使用小写字母、数字或中划线'
   if (!input.namespaces.length) return '请至少选择一个命名空间'
+  const badNamespace = input.namespaces.find((namespace) => !/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(namespace))
+  if (badNamespace) return `命名空间名称不合法：${badNamespace}；请使用小写字母、数字和中划线`
+  if (input.tools !== undefined) {
+    if (!input.tools.length) return '请至少填写一个可授权工具'
+    const invalid = input.tools.filter((tool) => !(agentReadTools as string[]).includes(tool))
+    if (invalid.length) return `以下工具不在可授权范围内：${invalid.join('、')}；可授权工具：${agentReadTools.join('、')}`
+  }
   return ttlProblem(input.ttl || '')
 }
 
@@ -97,4 +114,43 @@ export function parseKinds(value: string): string[] {
     .split(/[,，\s]+/)
     .map((item) => item.trim())
     .filter(Boolean)
+}
+
+/** The namespace list a comma, Chinese-comma or whitespace separated field describes. */
+export function parseNamespaces(value: string): string[] {
+  return value
+    .split(/[,，\s]+/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+/** The tool list a comma or whitespace separated field describes. */
+export function parseTools(value: string): string[] {
+  return value
+    .split(/[,，\s]+/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+/**
+ * The label pairs a textarea describes, or the first pair that is not key=value.
+ *
+ * A malformed pair used to be dropped silently, so the authorization was written
+ * without the filter the operator thought they had set. Reporting the entry
+ * keeps the draft from turning into a wider grant than the form says.
+ */
+export function parseMatchLabels(value: string): { labels: Record<string, string>; problem: string | null } {
+  const labels: Record<string, string> = {}
+  for (const raw of value.split(/[,，\n]/)) {
+    const entry = raw.trim()
+    if (!entry) continue
+    const separator = entry.indexOf('=')
+    const key = separator > 0 ? entry.slice(0, separator).trim() : ''
+    const labelValue = separator > 0 ? entry.slice(separator + 1).trim() : ''
+    if (!key || !labelValue) {
+      return { labels, problem: `标签选择中的「${entry}」请写成 key=value，例如 app=shop-web` }
+    }
+    labels[key] = labelValue
+  }
+  return { labels, problem: null }
 }

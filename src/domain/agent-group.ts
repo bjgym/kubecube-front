@@ -63,6 +63,23 @@ export function environmentLabel(environment: string | undefined): string {
   return ENVIRONMENT_LABELS[environment] || environment
 }
 
+/**
+ * The one-line subtitle under a group's name in a list.
+ *
+ * The API often repeats the object name in `displayName` (the CLI and the
+ * console copy the name when no other title was given), so printing that again
+ * would read as a duplicate row. Only a genuinely different title or
+ * description is worth the second line.
+ */
+export function groupSubtitle(group: ResourceGroup): string {
+  const name = group.metadata.name.trim()
+  const displayName = (group.spec?.displayName || '').trim()
+  if (displayName && displayName !== name) return displayName
+  const description = (group.spec?.description || '').trim()
+  if (description && description !== name) return description
+  return ''
+}
+
 /** The mode word, with read-only as the platform's default. */
 export function groupModeLabel(mode: string | undefined): string {
   return mode === 'sandbox' ? '沙箱' : '只读'

@@ -21,7 +21,6 @@ const phaseTone: Record<string, Tone> = {
   Cancelled: 'neutral',
 }
 
-type Kind = 'permission' | 'change'
 type PhaseFilter = '' | 'Pending' | 'Approved' | 'Rejected'
 
 function RequestDetail({ view, resolved }: { view: AgentPermissionRequestView; resolved?: AgentPermissionResolved }) {
@@ -98,10 +97,9 @@ function AccessTag({ view }: { view: AgentPermissionRequestView }) {
   return <Tag>不可见</Tag>
 }
 
-/** 请求中心：权限申请与变更单的统一审批入口。 */
+/** 请求中心：权限申请的审批入口；变更单在独立的「变更单」页签处理。 */
 export function RequestsView({ api }: { api: AgentApi }) {
   const queryClient = useQueryClient()
-  const [kind, setKind] = useState<Kind>('permission')
   const [phase, setPhase] = useState<PhaseFilter>('')
   const [detail, setDetail] = useState<AgentPermissionRequestView | null>(null)
 
@@ -200,38 +198,19 @@ export function RequestsView({ api }: { api: AgentApi }) {
           description="同意或驳回会写入审批台账；达到所需审批人数后由控制器签发授权。"
         />
       ) : null}
-      {kind === 'change' ? (
-        <Alert
-          type="info"
-          showIcon
-          className="mb-3"
-          title="变更单审批在「变更单」页签完成"
-          description="变更单的审批进度与证据绑定在对象上，请切换到变更单页签查看详情与审批。"
-        />
-      ) : null}
       <Panel>
         <PanelToolbar
           start={
-            <>
-              <Segmented
-                value={kind}
-                onChange={(value) => setKind(value as Kind)}
-                options={[
-                  { value: 'permission', label: '权限申请' },
-                  { value: 'change', label: '变更单' },
-                ]}
-              />
-              <Segmented
-                value={phase}
-                onChange={(value) => setPhase(value as PhaseFilter)}
-                options={[
-                  { value: '', label: '全部阶段' },
-                  { value: 'Pending', label: '待审批' },
-                  { value: 'Approved', label: '已通过' },
-                  { value: 'Rejected', label: '已驳回' },
-                ]}
-              />
-            </>
+            <Segmented
+              value={phase}
+              onChange={(value) => setPhase(value as PhaseFilter)}
+              options={[
+                { value: '', label: '全部阶段' },
+                { value: 'Pending', label: '待审批' },
+                { value: 'Approved', label: '已通过' },
+                { value: 'Rejected', label: '已驳回' },
+              ]}
+            />
           }
           end={
             <Button icon={<RefreshCw size={14} />} onClick={() => void requests.refetch()} loading={requests.isFetching}>

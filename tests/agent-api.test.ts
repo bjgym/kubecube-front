@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { http } from '@/api/http'
 import { agentApi, toAgentList } from '@/api/agent'
-import { canCreateResource } from '@/api/auth'
+import { canAccessResource } from '@/api/auth'
 import { mockAdapter } from '@/api/mock/adapter'
 
 const originalAdapter = http.defaults.adapter
@@ -23,12 +23,27 @@ describe('agent API contract', () => {
   })
 
   it('asks the authorization gate before offering a member declaration', async () => {
-    await expect(canCreateResource('production-shanghai', 'online-shop', 'resourcegroups/members')).resolves.toBe(true)
+    const declare = {
+      user: 'admin',
+      cluster: 'production-shanghai',
+      namespace: 'online-shop',
+      verb: 'create' as const,
+      resource: 'resourcegroups',
+      subresource: 'members',
+    }
+    await expect(canAccessResource(declare)).resolves.toBe(true)
     window.localStorage.setItem('kubecube-mock-deny-member-declare', '1')
     try {
-      await expect(canCreateResource('production-shanghai', 'online-shop', 'resourcegroups/members')).resolves.toBe(false)
+      await expect(canAccessResource(declare)).resolves.toBe(false)
     } finally {
       window.localStorage.removeItem('kubecube-mock-deny-member-declare')
+    }
+    window.localStorage.setItem('kubecube-mock-deny-member-release', '1')
+    try {
+      await expect(canAccessResource({ ...declare, verb: 'delete' })).resolves.toBe(false)
+      await expect(canAccessResource(declare)).resolves.toBe(true)
+    } finally {
+      window.localStorage.removeItem('kubecube-mock-deny-member-release')
     }
   })
 

@@ -14,6 +14,7 @@ import {
   groupOverview,
   groupPhaseLabel,
   groupReadyExplanation,
+  groupSubtitle,
 } from '@/domain/agent-group'
 import type { ResourceGroup } from '@/types/agent'
 
@@ -66,6 +67,29 @@ describe('group overview', () => {
     expect(groupPhaseLabel('Ready')).toBe('就绪')
     expect(groupPhaseLabel('Degraded')).toBe('降级')
     expect(groupPhaseLabel(undefined)).toBe('未知')
+  })
+
+  it('does not repeat the object name as a subtitle', () => {
+    expect(groupSubtitle(group({ spec: { cluster: 'pivot-cluster', displayName: '在线商城' } }))).toBe('在线商城')
+    // The API copies the object name into displayName when nobody gave a title;
+    // printing that again under the name would duplicate the row.
+    expect(groupSubtitle(group({ spec: { cluster: 'pivot-cluster', displayName: 'shop-agents' } }))).toBe('')
+    expect(
+      groupSubtitle(
+        group({
+          metadata: { name: 'cube-dev', namespace: 'test-gym' },
+          spec: { cluster: 'pivot-cluster', displayName: 'cube-dev', description: 'cube-dev' },
+        }),
+      ),
+    ).toBe('')
+    expect(
+      groupSubtitle(
+        group({
+          metadata: { name: 'cube-dev', namespace: 'test-gym' },
+          spec: { cluster: 'pivot-cluster', displayName: 'cube-dev', description: '开发验证组' },
+        }),
+      ),
+    ).toBe('开发验证组')
   })
 })
 

@@ -1,16 +1,27 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Descriptions, Input, Modal, Popconfirm, Select, Space, Table, Tag, Tooltip, Typography, message } from 'antd'
+import { Alert, Button, Descriptions, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, Tooltip, Typography, message } from 'antd'
 import { Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import type { Tone } from '@/shell/components/feedback.tsx'
 import { StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
-import type { AgentPermission, AgentPermissionResolved } from '@/types/agent'
+import { agentReadTools, type AgentPermission, type AgentPermissionResolved } from '@/types/agent'
 import type { AgentScope } from '../AgentConsole'
 import { userFacingError } from '../../shared'
 import { formatDate } from '@/utils/format'
-import { denyConfirmation, parseKinds, permissionProblem, PERMISSION_EFFECTS, TTL_OPTIONS } from '@/domain/agent-session'
+import { permissionCreateDenied } from '@/domain/agent-access'
+import {
+  denyConfirmation,
+  parseKinds,
+  parseMatchLabels,
+  parseNamespaces,
+  parseTools,
+  permissionProblem,
+  PERMISSION_EFFECTS,
+  TTL_OPTIONS,
+} from '@/domain/agent-session'
+import { useAgentAccess } from '../use-access'
 
 /**
  * An authorization's phase words and the tone each one reads in. `Revoked` and
@@ -138,6 +149,7 @@ export function ResolvedPreview({ resolved }: { resolved: AgentPermissionResolve
 function CreatePermissionDialog({ api, scope, open, onClose }: { api: AgentApi; scope: AgentScope; open: boolean; onClose: () => void }) {
   const queryClient = useQueryClient()
   const [submitting, setSubmitting] = useState(false)
+  const [attempted, setAttempted] = useState(false)
   const [name, setName] = useState('')
   const [namespaces, setNamespaces] = useState(scope.namespace)
   const [cluster, setCluster] = useState(scope.cluster)
@@ -155,24 +167,37 @@ function CreatePermissionDialog({ api, scope, open, onClose }: { api: AgentApi; 
     queryFn: () => api.listResourceGroups(scope.namespace),
     enabled: open,
   })
+  const createPermission = useAgentAccess({
+    cluster,
+    namespace: scope.namespace,
+    verb: 'create',
+    resource: 'agentpermissions',
+    enabled: open,
+  })
+  const createDenied = createPermission.data === false
+  const parsedNamespaces = parseNamespaces(namespaces)
+  const parsedKinds = parseKinds(kinds)
+  const parsedTools = parseTools(tools)
+  const labelParse = parseMatchLabels(labels)
+  const draftProblem = !group
+    ? '授权必须绑定一个资源组：它会限定这批工具能读到哪里'
+    : permissionProblem({
+        name: name.trim(),
+        namespaces: parsedNamespaces,
+        kinds: parsedKinds,
+        effect,
+        ttl,
+        tools: parsedTools,
+      }) || labelParse.problem
 
   const submit = async () => {
-    if (!name.trim()) {
-      void message.error('授权名称不能为空')
+    setAttempted(true)
+    if (createDenied) {
+      void message.error(permissionCreateDenied(scope.namespace))
       return
     }
-    if (!group) {
-      void message.error('授权必须绑定一个资源组：它会限定这批工具能读到哪里')
-      return
-    }
-    const parsedNamespaces = namespaces
-      .split(/[,，]/)
-      .map((entry) => entry.trim())
-      .filter(Boolean)
-    const parsedKinds = parseKinds(kinds)
-    const problem = permissionProblem({ name: name.trim(), namespaces: parsedNamespaces, kinds: parsedKinds, effect, ttl })
-    if (problem) {
-      void message.error(problem)
+    if (draftProblem || !group) {
+      void message.error(draftProblem || '授权表单不完整')
       return
     }
     if (effect === 'Deny') {
@@ -202,20 +227,13 @@ function CreatePermissionDialog({ api, scope, open, onClose }: { api: AgentApi; 
         // An empty kind list means "every namespaced kind", so it is omitted
         // rather than sent as an empty string element.
         ...(parsedKinds.length ? { kinds: parsedKinds } : {}),
-        matchLabels: Object.fromEntries(
-          labels
-            .split(/[,，\n]/)
-            .map((entry) => entry.split('=', 2).map((part) => part.trim()))
-            .filter((pair): pair is [string, string] => pair.length === 2 && pair[0] !== '' && pair[1] !== ''),
-        ),
-        tools: tools
-          .split(/[,，]/)
-          .map((entry) => entry.trim())
-          .filter(Boolean) as AgentPermission['spec']['tools'],
+        matchLabels: labelParse.labels,
+        tools: parsedTools as AgentPermission['spec']['tools'],
         effect,
         ...(ttl.trim() ? { ttl: ttl.trim() } : {}),
       })
       void message.success(`授权 ${name} 已创建，等待控制器生效`)
+      setAttempted(false)
       void queryClient.invalidateQueries({ queryKey: ['agent', 'permissions'] })
       onClose()
     } catch (error) {
@@ -234,6 +252,7 @@ function CreatePermissionDialog({ api, scope, open, onClose }: { api: AgentApi; 
       okText="创建"
       cancelText="取消"
       confirmLoading={submitting}
+      okButtonProps={{ disabled: createDenied }}
       destroyOnHidden
       data-test="create-permission-modal"
     >
@@ -244,61 +263,81 @@ function CreatePermissionDialog({ api, scope, open, onClose }: { api: AgentApi; 
         title="在当前工作空间创建"
         description={`授权挂在 ${scope.namespace}；工具是这批授权能做什么，资源组与命名空间决定它能读到哪。`}
       />
-      <Space direction="vertical" className="w-full">
-        <Input placeholder="名称，如 perm-shop-readonly" value={name} onChange={(event) => setName(event.target.value)} />
-        <Select
-          value={group?.name}
-          onChange={(groupName) => {
-            const found = groups.data?.items.find((entry) => entry.metadata.name === groupName)
-            if (found) {
-              setGroup({
-                name: found.metadata.name,
-                uid: String(found.metadata.uid || found.status?.groupUID || ''),
-                cluster: found.spec.cluster,
-                namespace: found.metadata.namespace || scope.namespace,
-              })
-            }
-          }}
-          options={(groups.data?.items || []).map((entry) => ({
-            value: entry.metadata.name,
-            label: `${entry.metadata.name}（${entry.spec.displayName || entry.metadata.namespace}）`,
-          }))}
-          placeholder="绑定资源组（工具只能读它和所列命名空间里的对象）"
-          data-test="permission-group"
+      {createDenied ? (
+        <Alert
+          className="mb-3"
+          type="warning"
+          showIcon
+          title="没有创建授权的权限"
+          description={permissionCreateDenied(scope.namespace)}
+          action={
+            <Button size="small" loading={createPermission.isFetching} onClick={() => void createPermission.refetch()}>
+              重新检查
+            </Button>
+          }
         />
-        <Select value={cluster} onChange={setCluster} options={scope.clusters} placeholder="集群" data-test="permission-cluster" />
-        <Input placeholder="命名空间，逗号分隔" value={namespaces} onChange={(event) => setNamespaces(event.target.value)} />
-        <Input
-          placeholder="对象类型，逗号分隔（留空 = 全部类型），如 apps/v1/Deployment"
-          value={kinds}
-          onChange={(event) => setKinds(event.target.value)}
-        />
-        <Select
-          value={effect}
-          options={PERMISSION_EFFECTS.map((entry) => ({ value: entry.value, label: `${entry.label}：${entry.hint}` }))}
-          onChange={setEffect}
-          data-test="permission-effect"
-        />
-        <Select
-          allowClear
-          placeholder="有效期（留空 = 不限制）"
-          value={ttl || undefined}
-          options={TTL_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
-          onChange={(value) => setTtl(value || '')}
-          data-test="permission-ttl"
-        />
-        <Input.TextArea
-          rows={2}
-          placeholder={'标签选择，每行或逗号分隔的 key=value（留空 = 不按标签筛）'}
-          value={labels}
-          onChange={(event) => setLabels(event.target.value)}
-        />
-        <Input
-          placeholder="工具，逗号分隔；可授权的六个：get_resource, get_events, get_logs, render_member, validate_change, list_chart_versions"
-          value={tools}
-          onChange={(event) => setTools(event.target.value)}
-        />
-      </Space>
+      ) : null}
+      {attempted && draftProblem ? <Alert className="mb-3" type="warning" showIcon title="请检查填写" description={draftProblem} /> : null}
+      <Form layout="vertical">
+        <Form.Item label="授权名称" required>
+          <Input placeholder="如 perm-shop-readonly" value={name} onChange={(event) => setName(event.target.value)} />
+        </Form.Item>
+        <Form.Item label="绑定资源组" required extra="工具只能读它和所列命名空间里的对象；授权必须绑定一个资源组。">
+          <Select
+            value={group?.name}
+            onChange={(groupName) => {
+              const found = groups.data?.items.find((entry) => entry.metadata.name === groupName)
+              if (found) {
+                setGroup({
+                  name: found.metadata.name,
+                  uid: String(found.metadata.uid || found.status?.groupUID || ''),
+                  cluster: found.spec.cluster,
+                  namespace: found.metadata.namespace || scope.namespace,
+                })
+              }
+            }}
+            options={(groups.data?.items || []).map((entry) => ({
+              value: entry.metadata.name,
+              label: `${entry.metadata.name}（${entry.spec.displayName || entry.metadata.namespace}）`,
+            }))}
+            placeholder="选择资源组"
+            data-test="permission-group"
+          />
+        </Form.Item>
+        <Form.Item label="集群">
+          <Select value={cluster} onChange={setCluster} options={scope.clusters} placeholder="集群" data-test="permission-cluster" />
+        </Form.Item>
+        <Form.Item label="命名空间" required extra="至少一个；逗号或空格分隔，默认填当前工作空间。">
+          <Input placeholder="如 online-shop, shop-staging" value={namespaces} onChange={(event) => setNamespaces(event.target.value)} />
+        </Form.Item>
+        <Form.Item label="对象类型" extra="留空表示全部类型；可写 apps/v1/Deployment 或 Deployment，逗号或空格分隔。">
+          <Input placeholder="如 apps/v1/Deployment, v1/ConfigMap" value={kinds} onChange={(event) => setKinds(event.target.value)} />
+        </Form.Item>
+        <Form.Item label="效果">
+          <Select
+            value={effect}
+            options={PERMISSION_EFFECTS.map((entry) => ({ value: entry.value, label: `${entry.label}：${entry.hint}` }))}
+            onChange={setEffect}
+            data-test="permission-effect"
+          />
+        </Form.Item>
+        <Form.Item label="有效期" extra="留空表示不限制。">
+          <Select
+            allowClear
+            placeholder="不限制"
+            value={ttl || undefined}
+            options={TTL_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
+            onChange={(value) => setTtl(value || '')}
+            data-test="permission-ttl"
+          />
+        </Form.Item>
+        <Form.Item label="标签选择" extra="每行或逗号分隔的 key=value；留空表示不按标签筛选。">
+          <Input.TextArea rows={2} placeholder="如 app=shop-web" value={labels} onChange={(event) => setLabels(event.target.value)} />
+        </Form.Item>
+        <Form.Item label="可读工具" required extra={`可授权的六个工具：${agentReadTools.join('、')}。逗号或空格分隔。`}>
+          <Input placeholder="如 get_resource, get_events" value={tools} onChange={(event) => setTools(event.target.value)} />
+        </Form.Item>
+      </Form>
     </Modal>
   )
 }

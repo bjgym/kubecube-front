@@ -1,35 +1,39 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Alert } from 'antd'
 import { ShieldCheck } from 'lucide-react'
+import { useSyncExternalStore } from 'react'
 import { AgentConsole } from './AgentConsole'
 import { agentApi } from '@/api/agent'
 import { useScopeState } from '@/shell/scope-service'
 import { NavItem } from '../shared'
 import type { PageProps } from '@/shell/ui-service'
 import { ResourceGroupDetailView } from './views/ResourceGroupDetailView'
+import { AGENT_PATH, agentSessionsPath } from './paths'
 
-export const AGENT_PATH = '/control/agent'
+export { AGENT_PATH } from './paths'
+
+/** The router's current location, so URL query state re-renders its readers. */
+function useRouterLocation(ctx: Context): { path: string; query: string } {
+  return useSyncExternalStore(
+    (listener) => ctx.router.subscribe(listener),
+    () => ctx.router.list(),
+  )
+}
 
 // The application centre acts on one workspace: a resource group lives in a
 // namespace of a cluster, and the console must create and search them where the
-// operator is working. The previous version hard-coded a demo namespace and
-// cluster, which made every create fail on a real install; the scope service is
-// the single source for those two values (see the shell's ScopeService).
-function AgentStandalonePage() {
+// operator is working. The workspace is needed by the group, session and
+// authorization views; the request queue and change requests read platform-wide
+// objects, so a reviewer can open the centre without a workspace selected. Each
+// view guards itself instead of the whole page refusing to render.
+function AgentStandalonePage({ ctx }: { ctx: Context }) {
   const scope = useScopeState()
-  if (!scope.cluster || !scope.namespace) {
-    return (
-      <Alert
-        type="warning"
-        showIcon
-        title="请先选择集群与命名空间"
-        description="智能体申请中心在所选工作空间内创建资源组与授权；请用页面顶部的范围选择器指定集群和命名空间。"
-      />
-    )
-  }
+  const router = useRouterLocation(ctx)
   return (
     <AgentConsole
       api={agentApi}
+      search={router.query}
+      onNavigate={(path) => void ctx.router.navigate(path)}
       scope={{
         cluster: scope.cluster,
         namespace: scope.namespace,
@@ -43,7 +47,7 @@ function AgentStandalonePage() {
   )
 }
 
-/** The route wrapper: it owns the back navigation and the scope guard. */
+/** The route wrapper: it owns the back navigation and the detail page's actions. */
 function ResourceGroupDetailRoute({ ctx, namespace, name }: { ctx: Context; namespace: string; name: string }) {
   const scope = useScopeState()
   if (!scope.cluster || !namespace || !name) {
@@ -56,7 +60,15 @@ function ResourceGroupDetailRoute({ ctx, namespace, name }: { ctx: Context; name
       />
     )
   }
-  return <ResourceGroupDetailView api={agentApi} namespace={namespace} name={name} onBack={() => void ctx.router.navigate(AGENT_PATH)} />
+  return (
+    <ResourceGroupDetailView
+      api={agentApi}
+      namespace={namespace}
+      name={name}
+      onBack={() => void ctx.router.navigate(AGENT_PATH)}
+      onOpenSessions={() => void ctx.router.navigate(agentSessionsPath(ctx.router.search, name))}
+    />
+  )
 }
 
 export const agentPlugin: Plugin.Object<void> = {
@@ -72,17 +84,17 @@ export const agentPlugin: Plugin.Object<void> = {
       component: (navProps) => <NavItem navProps={navProps} path={AGENT_PATH} label="智能体申请中心" icon={ShieldCheck} />,
     })
 
-    // The five surfaces used to be five routes. They are one page with tabs now,
-    // and every old bookmark -- including a resource-group detail path that no
-    // longer exists -- comes back to it instead of 404ing.
-    for (const path of [
-      '/control/agent/resource-groups',
-      '/control/agent/sessions',
-      '/control/agent/permissions',
-      '/control/agent/change-requests',
-      '/control/agent/requests',
-    ])
-      ctx.router.registerRedirect(path, AGENT_PATH)
+    // The five surfaces used to be five routes. They are one page with URL tabs
+    // now, and every old bookmark comes back to the tab it named instead of
+    // landing on the first one.
+    const legacyRoutes: Array<[string, string]> = [
+      ['/control/agent/resource-groups', 'groups'],
+      ['/control/agent/sessions', 'sessions'],
+      ['/control/agent/permissions', 'permissions'],
+      ['/control/agent/change-requests', 'changes'],
+      ['/control/agent/requests', 'requests'],
+    ]
+    for (const [path, tab] of legacyRoutes) ctx.router.registerRedirect(path, `${AGENT_PATH}?tab=${tab}`)
 
     // The group detail path is a page again: a group is an object with its own
     // environment, UID, default mode and TTL, not a row that opens a tab.
@@ -107,7 +119,7 @@ export const agentPlugin: Plugin.Object<void> = {
       label: '智能体申请中心',
       showScope: true,
       policy: { feature: 'mcp', roles: ['platformAdmin', 'tenantAdmin', 'projectAdmin', 'reviewer'] },
-      component: () => <AgentStandalonePage />,
+      component: () => <AgentStandalonePage ctx={ctx} />,
     })
   },
 }

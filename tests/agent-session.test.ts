@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   denyConfirmation,
   parseKinds,
+  parseMatchLabels,
+  parseNamespaces,
+  parseTools,
   permissionProblem,
   PERMISSION_EFFECTS,
   SESSION_MODES,
@@ -66,6 +69,22 @@ describe('authorisation', () => {
     expect(permissionProblem({ name: 'Read-Shop', namespaces: ['shop'], effect: 'Allow' })).toContain('小写字母')
     expect(permissionProblem({ name: 'read-shop', namespaces: ['shop'], effect: 'Allow', ttl: 'forever' })).toContain('时长')
     expect(permissionProblem({ name: 'read-shop', namespaces: ['shop'], effect: 'Allow' })).toBeNull()
+  })
+
+  it('validates namespaces, tools and label pairs before submitting', () => {
+    expect(parseNamespaces('online-shop, shop-staging')).toEqual(['online-shop', 'shop-staging'])
+    expect(parseNamespaces('online-shop，shop-staging')).toEqual(['online-shop', 'shop-staging'])
+    expect(parseTools('get_resource, get_events')).toEqual(['get_resource', 'get_events'])
+    expect(parseMatchLabels('app=shop-web, tier=web')).toEqual({ labels: { app: 'shop-web', tier: 'web' }, problem: null })
+    expect(parseMatchLabels('app=shop=web').labels.app).toBe('shop=web')
+    expect(parseMatchLabels('app').problem).toContain('key=value')
+    expect(parseMatchLabels('=shop').problem).toContain('key=value')
+    expect(permissionProblem({ name: 'read-shop', namespaces: ['Shop'], effect: 'Allow' })).toContain('命名空间')
+    expect(permissionProblem({ name: 'read-shop', namespaces: ['shop'], effect: 'Allow', tools: [] })).toContain('工具')
+    expect(permissionProblem({ name: 'read-shop', namespaces: ['shop'], effect: 'Allow', tools: ['get_logs'] })).toBeNull()
+    expect(permissionProblem({ name: 'read-shop', namespaces: ['shop'], effect: 'Allow', tools: ['delete_pod'] })).toContain(
+      '不在可授权范围',
+    )
   })
 
   it('states what a Deny rule will block before it is created', () => {

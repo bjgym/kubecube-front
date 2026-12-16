@@ -21,7 +21,7 @@ describe('platform landing', () => {
 
   it('states why the landing page was chosen', () => {
     expect(platformLanding({ platformAdmin: true })?.reason).toContain('账号')
-    expect(platformLanding({ reviewer: true })?.reason).toContain('变更单')
+    expect(platformLanding({ reviewer: true })?.reason).toContain('权限申请')
   })
 })
 

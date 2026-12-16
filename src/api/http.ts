@@ -26,10 +26,29 @@ export const http = axios.create({
   adapter: import.meta.env.VITE_USE_MOCK === 'true' ? mockAdapter : undefined,
 })
 
+/**
+ * Whether a server error body is an HTML page rather than an API message.
+ *
+ * nginx answers a dead upstream with its own HTML error page; forwarding that
+ * string into a toast prints the whole document as one red line. The status
+ * already tells the operator what happened, so an HTML body is replaced by a
+ * short sentence.
+ */
+function isHtmlDocument(value: string): boolean {
+  const trimmed = value.trim()
+  return /^<!doctype\s+html/i.test(trimmed) || /^<html[\s>]/i.test(trimmed) || /<html[\s>]/i.test(trimmed) || /<body[\s>]/i.test(trimmed)
+}
+
+function gatewayMessage(error: AxiosError): string {
+  const status = error.response?.status
+  if (status === 502 || status === 503 || status === 504) return `服务暂时不可用（HTTP ${status}），请稍后重试`
+  return status ? `服务返回了异常页面（HTTP ${status}），请稍后重试` : '服务返回了异常响应，请稍后重试'
+}
+
 function errorMessage(error: AxiosError): string {
   const data = error.response?.data as { message?: string } | string | undefined
-  if (typeof data === 'string' && data) return data
-  if (data && typeof data === 'object' && data.message) return data.message
+  if (typeof data === 'string' && data) return isHtmlDocument(data) ? gatewayMessage(error) : data
+  if (data && typeof data === 'object' && data.message) return isHtmlDocument(data.message) ? gatewayMessage(error) : data.message
   if (error.code === 'ECONNABORTED') return '请求超时，请检查网络后重试'
   if (!error.response) return '无法连接服务，请检查网络或后端服务状态'
   return error.message || '请求失败，请稍后重试'

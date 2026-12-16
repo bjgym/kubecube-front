@@ -16,8 +16,10 @@ export const MEMBER_KINDS = ['Deployment', 'StatefulSet', 'ConfigMap', 'Service'
 
 export const DECLARE_MEMBER_HINT = '声明只会给已存在的对象打上资源组标签，不会创建对象；一个对象最多属于一个资源组。'
 
-/** The RBAC resource the declaration endpoint authorizes before it labels an object. */
-export const DECLARE_MEMBER_PERMISSION = 'resourcegroups/members'
+/** The RBAC resource and subresource the declaration endpoint authorizes. */
+export const DECLARE_MEMBER_RESOURCE = 'resourcegroups'
+export const DECLARE_MEMBER_SUBRESOURCE = 'members'
+export const DECLARE_MEMBER_PERMISSION = `${DECLARE_MEMBER_RESOURCE}/${DECLARE_MEMBER_SUBRESOURCE}`
 
 /** Why a declaration is unavailable even though the group itself is observed. */
 export function memberDeclarationDenied(namespace: string): string {

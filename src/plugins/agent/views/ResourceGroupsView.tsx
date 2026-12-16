@@ -1,9 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, Modal, Select, Table, Tag, Typography, message } from 'antd'
+import { Alert, Button, Form, Input, Modal, Select, Table, Tag, Tooltip, Typography, message } from 'antd'
 import { Plus, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import type { ResourceGroup } from '@/types/agent'
-import { canCreateResource } from '@/api/auth'
 import type { AgentApi } from '@/api/agent'
 import type { AgentScope } from '../AgentConsole'
 import { userFacingError } from '../../shared'
@@ -11,11 +10,13 @@ import type { Tone } from '@/shell/components/feedback.tsx'
 import { ErrorState, StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { formatDate } from '@/utils/format'
-import { canDeclareMember, groupReadyExplanation } from '@/domain/agent-group'
+import { groupCreateDenied, memberReleaseDenied } from '@/domain/agent-access'
+import { canDeclareMember, groupPhaseLabel, groupReadyExplanation, groupSubtitle } from '@/domain/agent-group'
 import {
   canRelease,
-  DECLARE_MEMBER_PERMISSION,
   DECLARE_MEMBER_HINT,
+  DECLARE_MEMBER_RESOURCE,
+  DECLARE_MEMBER_SUBRESOURCE,
   MEMBER_API_VERSIONS,
   MEMBER_KINDS,
   memberFromForm,
@@ -23,6 +24,7 @@ import {
   releaseMessage,
   validateMemberName,
 } from '@/domain/agent-member'
+import { useAgentAccess } from '../use-access'
 
 const groupPhaseTone: Record<string, Tone> = { Ready: 'success', Pending: 'warning', Degraded: 'danger' }
 const environmentLabel: Record<string, string> = { prod: '生产', staging: '预发', dev: '开发' }
@@ -37,7 +39,7 @@ const environmentLabel: Record<string, string> = { prod: '生产', staging: '预
  * same words the plan uses — 声明成员 and 派生成员 are the platform's own
  * vocabulary here, so the counts above and the rows below answer to each other.
  */
-export function MemberList({ api, group }: { api: AgentApi; group: ResourceGroup }) {
+export function MemberList({ api, group, onChanged }: { api: AgentApi; group: ResourceGroup; onChanged?: () => void }) {
   const namespace = group.metadata.namespace || ''
   const queryClient = useQueryClient()
   const [declareOpen, setDeclareOpen] = useState(false)
@@ -49,22 +51,48 @@ export function MemberList({ api, group }: { api: AgentApi; group: ResourceGroup
     queryFn: () => api.listMembers(namespace, group.metadata.name),
   })
   const readiness = canDeclareMember(group)
-  const permission = useQuery({
-    queryKey: ['agent', 'declare-member-permission', group.spec.cluster, namespace],
-    queryFn: () => canCreateResource(group.spec.cluster, namespace, DECLARE_MEMBER_PERMISSION),
+  const permission = useAgentAccess({
+    cluster: group.spec.cluster,
+    namespace,
+    verb: 'create',
+    resource: DECLARE_MEMBER_RESOURCE,
+    subresource: DECLARE_MEMBER_SUBRESOURCE,
     // A group without its UID cannot be declared into at all; asking the
     // authorization gate then would only add a request that cannot help.
     enabled: readiness.allowed && Boolean(group.spec.cluster && namespace),
-    // Permission can change while the page is open, so this check is not the
-    // tab's once-forever data. The operator can re-check it without a reload.
-    staleTime: 0,
+  })
+  const releasePermission = useAgentAccess({
+    cluster: group.spec.cluster,
+    namespace,
+    verb: 'delete',
+    resource: DECLARE_MEMBER_RESOURCE,
+    subresource: DECLARE_MEMBER_SUBRESOURCE,
+    enabled: readiness.allowed && Boolean(group.spec.cluster && namespace),
   })
   const permissionDenied = permission.data === false
   const checkingPermission = readiness.allowed && permission.isLoading
   const blocked = !readiness.allowed || checkingPermission || permissionDenied
   const unavailableReason = !readiness.allowed ? readiness.reason : permissionDenied ? memberDeclarationDenied(namespace) : ''
+  const releaseDenied = releasePermission.data === false
+  const releaseBlocked = !readiness.allowed || releasePermission.isLoading || releaseDenied
+  const releaseBlockedReason = !readiness.allowed
+    ? readiness.reason
+    : releaseDenied
+      ? memberReleaseDenied(namespace)
+      : releasePermission.isLoading
+        ? '正在检查释放权限'
+        : ''
+  const hasDeclared = Boolean(members.data?.declared?.length)
 
-  const reload = () => queryClient.invalidateQueries({ queryKey: ['agent', 'members', namespace, group.metadata.name] })
+  const reload = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['agent', 'members', namespace, group.metadata.name] }),
+      // The controller writes the group's phase, conditions and member counts
+      // from the membership change; the row and detail page read those queries,
+      // so refreshing only the member list would leave both showing old state.
+      queryClient.invalidateQueries({ queryKey: ['agent', 'group', namespace, group.metadata.name] }),
+      queryClient.invalidateQueries({ queryKey: ['agent', 'groups'] }),
+    ])
 
   const declare = async () => {
     // The name is validated before the call: the API rejects a malformed name
@@ -82,11 +110,12 @@ export function MemberList({ api, group }: { api: AgentApi; group: ResourceGroup
     setDeclaring(true)
     try {
       await api.declareMember(namespace, group.metadata.name, member)
-      void message.success(`已声明成员 ${member.kind}/${member.name}`)
+      void message.success(`已声明成员 ${member.kind}/${member.name}，控制器观测后状态会更新`)
       setDeclareOpen(false)
       setForm({ apiVersion: MEMBER_API_VERSIONS[0], kind: MEMBER_KINDS[0], name: '' })
       setFormError('')
       await reload()
+      onChanged?.()
     } catch (error) {
       // The request layer reports its own error; keep the dialog open so the
       // name can be corrected.
@@ -99,8 +128,9 @@ export function MemberList({ api, group }: { api: AgentApi; group: ResourceGroup
   const release = async (kind: string, name: string, apiVersion: string) => {
     try {
       await api.releaseMember(namespace, group.metadata.name, kind, name, apiVersion)
-      void message.success(`已释放成员 ${kind}/${name}`)
+      void message.success(`已释放成员 ${kind}/${name}，控制器观测后状态会更新`)
       await reload()
+      onChanged?.()
     } catch (error) {
       void message.error(userFacingError(error))
     }
@@ -159,6 +189,20 @@ export function MemberList({ api, group }: { api: AgentApi; group: ResourceGroup
           }
         />
       ) : null}
+      {releaseDenied && hasDeclared ? (
+        <Alert
+          className="mb-3"
+          type="warning"
+          showIcon
+          title="没有释放成员的权限"
+          description={memberReleaseDenied(namespace)}
+          action={
+            <Button size="small" loading={releasePermission.isFetching} onClick={() => void releasePermission.refetch()}>
+              重新检查
+            </Button>
+          }
+        />
+      ) : null}
       {members.isLoading ? (
         <Typography.Text type="secondary">正在读取成员清单…</Typography.Text>
       ) : rows.length === 0 ? (
@@ -210,22 +254,25 @@ export function MemberList({ api, group }: { api: AgentApi; group: ResourceGroup
               width: 96,
               render: (_, row) =>
                 canRelease(row.class) ? (
-                  <Button
-                    type="link"
-                    size="small"
-                    danger
-                    onClick={() =>
-                      Modal.confirm({
-                        title: '释放成员',
-                        content: releaseMessage(row.kind, row.name),
-                        okText: '确认释放',
-                        okButtonProps: { danger: true },
-                        onOk: () => release(row.kind, row.name, row.apiVersion),
-                      })
-                    }
-                  >
-                    释放
-                  </Button>
+                  <Tooltip title={releaseBlockedReason || undefined}>
+                    <Button
+                      type="link"
+                      size="small"
+                      danger
+                      disabled={releaseBlocked}
+                      onClick={() =>
+                        Modal.confirm({
+                          title: '释放成员',
+                          content: releaseMessage(row.kind, row.name),
+                          okText: '确认释放',
+                          okButtonProps: { danger: true },
+                          onOk: () => release(row.kind, row.name, row.apiVersion),
+                        })
+                      }
+                    >
+                      释放
+                    </Button>
+                  </Tooltip>
                 ) : (
                   // A derived member is in the group because its owner is; the
                   // owner chain would put it back on the next reconcile.
@@ -246,7 +293,7 @@ export function MemberList({ api, group }: { api: AgentApi; group: ResourceGroup
         onCancel={() => setDeclareOpen(false)}
         onOk={() => void declare()}
       >
-        <Alert className="mb-3" type="info" showIcon message={DECLARE_MEMBER_HINT} />
+        <Alert className="mb-3" type="info" showIcon title={DECLARE_MEMBER_HINT} />
         <Form layout="vertical">
           <Form.Item label="API 版本" required>
             <Select
@@ -293,23 +340,49 @@ export function ResourceGroupsView({
   api,
   scope,
   onOpenGroup,
+  onOpenDetail,
 }: {
   api: AgentApi
   scope: AgentScope
   onOpenGroup: (group: ResourceGroup) => void
+  onOpenDetail: (group: ResourceGroup) => void
 }) {
   const queryClient = useQueryClient()
   const [createOpen, setCreateOpen] = useState(false)
+  // The controller advances a group's phase, conditions and counts on its own
+  // pass after a membership change; poll briefly after one so the row settles
+  // without an operator reload, then stop (an old empty group must not poll
+  // forever).
+  const [watchUntil, setWatchUntil] = useState(0)
   const [form] = Form.useForm<GroupForm>()
+  const selectedCluster = Form.useWatch('cluster', form) || scope.cluster
 
   const groups = useQuery({
     queryKey: ['agent', 'groups', scope.namespace],
     queryFn: () => api.listResourceGroups(scope.namespace),
+    refetchInterval: () => (Date.now() < watchUntil ? 3000 : false),
   })
+  const createPermission = useAgentAccess({
+    cluster: selectedCluster,
+    namespace: scope.namespace,
+    verb: 'create',
+    resource: 'resourcegroups',
+    enabled: createOpen,
+  })
+  const createDenied = createPermission.data === false
 
-  const refresh = () => void groups.refetch()
+  const refresh = () => {
+    void groups.refetch()
+    // An expanded row's member list is its own query; refreshing the table
+    // refreshes what the table currently shows.
+    void queryClient.invalidateQueries({ queryKey: ['agent', 'members'] })
+  }
 
   const submit = async () => {
+    if (createDenied) {
+      void message.error(groupCreateDenied(scope.namespace))
+      return
+    }
     try {
       const values = await form.validateFields()
       await api.createResourceGroup({
@@ -365,7 +438,7 @@ export function ResourceGroupsView({
             // carries no click: the expand icon opens this list, and the group's
             // name is the way into its sessions — one control, one job, so
             // opening the list cannot throw the reader to another tab.
-            expandedRowRender: (record) => <MemberList api={api} group={record} />,
+            expandedRowRender: (record) => <MemberList api={api} group={record} onChanged={() => setWatchUntil(Date.now() + 35_000)} />,
             rowExpandable: () => true,
           }}
           columns={[
@@ -383,7 +456,7 @@ export function ResourceGroupsView({
                   >
                     {record.metadata.name}
                   </Button>
-                  <div className="text-xs text-ink-weak">{record.spec.displayName || record.spec.description || '—'}</div>
+                  {groupSubtitle(record) ? <div className="text-xs text-ink-weak">{groupSubtitle(record)}</div> : null}
                 </div>
               ),
             },
@@ -411,7 +484,7 @@ export function ResourceGroupsView({
                 const phase = record.status?.phase || 'Pending'
                 return (
                   <div>
-                    <StatusBadge tone={groupPhaseTone[phase]}>{phase}</StatusBadge>
+                    <StatusBadge tone={groupPhaseTone[phase]}>{groupPhaseLabel(phase)}</StatusBadge>
                     {explanation ? <div className="mt-1 text-xs text-ink-weak">{explanation}</div> : null}
                   </div>
                 )
@@ -422,7 +495,7 @@ export function ResourceGroupsView({
               title: '成员',
               key: 'members',
               render: (_, record) => (
-                <span>
+                <span className="whitespace-nowrap">
                   声明 {record.status?.members?.declared ?? 0}
                   <span className="text-ink-weak"> · 派生 {record.status?.members?.derived ?? 0}</span>
                   {record.status?.members?.unlabelledWarnings ? (
@@ -434,6 +507,22 @@ export function ResourceGroupsView({
               ),
             },
             { title: '创建时间', key: 'created', width: 170, render: (_, record) => formatDate(record.metadata.creationTimestamp) },
+            {
+              title: '操作',
+              key: 'actions',
+              width: 80,
+              render: (_, record) => (
+                <Button
+                  size="small"
+                  type="link"
+                  className="!px-0"
+                  data-test={`group-detail-${record.metadata.name}`}
+                  onClick={() => onOpenDetail(record)}
+                >
+                  详情
+                </Button>
+              ),
+            },
           ]}
         />
       </Panel>
@@ -444,6 +533,7 @@ export function ResourceGroupsView({
         onCancel={() => setCreateOpen(false)}
         okText="创建"
         cancelText="取消"
+        okButtonProps={{ disabled: createDenied }}
         destroyOnHidden
         data-test="create-resource-group-modal"
       >
@@ -454,6 +544,20 @@ export function ResourceGroupsView({
           title="在当前工作空间创建"
           description={`资源组将创建于 ${scope.cluster} / ${scope.namespace}；要换位置请先用页面顶部的范围选择器切换工作空间。`}
         />
+        {createDenied ? (
+          <Alert
+            className="mb-3"
+            type="warning"
+            showIcon
+            title="没有创建资源组的权限"
+            description={groupCreateDenied(scope.namespace)}
+            action={
+              <Button size="small" loading={createPermission.isFetching} onClick={() => void createPermission.refetch()}>
+                重新检查
+              </Button>
+            }
+          />
+        ) : null}
         <Form form={form} layout="vertical" initialValues={{ cluster: scope.cluster, defaultMode: 'readonly' }}>
           <Form.Item name="name" label="名称" rules={[{ required: true, message: '资源组名称不能为空' }]}>
             <Input placeholder="如 shop-web" />

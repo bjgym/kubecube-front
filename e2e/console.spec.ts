@@ -805,6 +805,107 @@ test('a resource group has a page of its own with its observed facts', async ({ 
   await screenshot(page, 'agent-group-detail')
 })
 
+test('a resource group detail opens from the list and reaches its sessions', async ({ page }) => {
+  await login(page, `/control/agent?${scope}`)
+  const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
+  await row.locator('[data-test="group-detail-shop-web"]').click()
+  await expect(page).toHaveURL(/\/control\/agent\/resource-groups\/online-shop\/shop-web/)
+  await expect(page.getByRole('heading', { name: '在线商城', exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: '查看会话', exact: true }).click()
+  // The sessions surface lives on the console page with the group in the
+  // query; the detail page's action keeps the workspace query intact.
+  await expect(page).toHaveURL(/\/control\/agent\?.*tab=sessions/)
+  await expect(page).toHaveURL(/group=shop-web/)
+  await expect(page.locator('tr').filter({ hasText: 'sess-audit-readonly' }).first()).toBeVisible()
+
+  // Tab and group are URL state, so a reload stays on the same view.
+  await page.reload()
+  await expect(page.getByTestId('agent-console')).toBeVisible()
+  await expect(page.locator('tr').filter({ hasText: 'sess-audit-readonly' }).first()).toBeVisible()
+})
+
+test('the agent centre keeps its selected tab in the URL', async ({ page }) => {
+  await login(page, `/control/agent?${scope}`)
+  await page.locator('.ant-segmented-item', { hasText: '授权' }).click()
+  await expect(page).toHaveURL(/[?&]tab=permissions(?:&|$)/)
+  await page.reload()
+  await expect(page.getByRole('button', { name: '新建授权', exact: true })).toBeVisible()
+  await expect(page.getByTestId('agent-console').locator('.ant-segmented-item-selected')).toContainText('授权')
+})
+
+test('declaring a member refreshes the group row and its member list', async ({ page }) => {
+  await login(page, `/control/agent?${scope}`)
+  const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
+  await expect(row).toContainText('声明 2')
+  await row.locator('.ant-table-row-expand-icon').click()
+  const list = page.locator('[data-test="member-list"]')
+  await list.getByRole('button', { name: '声明成员', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '声明成员' })
+  await dialog.locator('[data-test="declare-member-name"]').fill('shop-extra')
+  await dialog.getByRole('button', { name: '声明成员', exact: true }).click()
+  await expect(page.getByText('已声明成员 Deployment/shop-extra，控制器观测后状态会更新')).toBeVisible()
+
+  // The mock applies the declaration and writes the group's new counts; the
+  // group list query must be refreshed too, not only the member list query.
+  await expect(page.locator('tr').filter({ hasText: 'shop-web' }).first()).toContainText('声明 3')
+  await expect(list.locator('tr[data-row-key="Deployment/shop-extra"]')).toBeVisible()
+})
+
+test('write actions pre-check the authorization the API enforces', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('kubecube-mock-deny-member-release', '1')
+    localStorage.setItem('kubecube-mock-deny-session-create', '1')
+    localStorage.setItem('kubecube-mock-deny-group-create', '1')
+    localStorage.setItem('kubecube-mock-deny-permission-create', '1')
+  })
+  await login(page, `/control/agent?${scope}`)
+
+  // Group creation: the dialog states the missing permission before submit.
+  await page.getByRole('button', { name: '新建资源组', exact: true }).click()
+  const groupDialog = page.getByRole('dialog', { name: '新建资源组' })
+  await expect(groupDialog.getByText('没有创建资源组的权限')).toBeVisible()
+  await expect(groupDialog.getByRole('button', { name: /创\s*建/ })).toBeDisabled()
+  await groupDialog.getByRole('button', { name: /取\s*消/ }).click()
+
+  // Member release and session creation on the group.
+  const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
+  await row.locator('.ant-table-row-expand-icon').click()
+  const list = page.locator('[data-test="member-list"]')
+  await expect(list.getByText('没有释放成员的权限')).toBeVisible()
+  await expect(list.getByRole('button', { name: '释放', exact: true }).first()).toBeDisabled()
+
+  await row.getByRole('button', { name: 'shop-web', exact: true }).click()
+  await expect(page.getByText('没有新建会话的权限')).toBeVisible()
+  await expect(page.getByRole('button', { name: '新建会话', exact: true })).toBeDisabled()
+
+  // Authorization creation: the dialog states the missing permission too.
+  await page.locator('.ant-segmented-item', { hasText: '授权' }).click()
+  await page.getByRole('button', { name: '新建授权', exact: true }).click()
+  const permissionDialog = page.getByRole('dialog', { name: '新建授权' })
+  await expect(permissionDialog.getByText('没有创建授权的权限')).toBeVisible()
+  await expect(permissionDialog.getByRole('button', { name: /创\s*建/ })).toBeDisabled()
+})
+
+test('a reviewer-only account lands on its permission request queue without a workspace', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('kubecube-mock-role', 'reviewer')
+    localStorage.setItem('kubecube-mock-no-workspace', '1')
+  })
+  await login(page, '/control/agent')
+  await expect(page.getByTestId('agent-console')).toBeVisible()
+
+  // The reviewer role carries only the permission-request queue; the group,
+  // session and authorization tabs would be refused reads, so they are not
+  // offered at all.
+  const tabs = page.getByTestId('agent-console').locator('.ant-segmented').first().locator('.ant-segmented-item')
+  await expect(tabs).toHaveCount(1)
+  await expect(tabs.first()).toContainText('请求中心')
+  await expect(page.getByText('请先选择集群与命名空间', { exact: true })).toHaveCount(0)
+  await expect(page.locator('tr').filter({ hasText: 'pr-3d91c4a0b7f18e22' }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: '新建资源组', exact: true })).toHaveCount(0)
+})
+
 test('agent session flow creates a session and reveals its token once', async ({ page }) => {
   await login(page, `/control/agent?${scope}`)
   const tab = (name: string) => page.locator('.ant-segmented-item', { hasText: name })

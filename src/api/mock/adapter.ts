@@ -461,6 +461,26 @@ async function importUserFile(
   return { successCount, failedCount: failedMessageList.length, failedMessageList }
 }
 
+/**
+ * The permission switches the mock's authorization gate honours.
+ *
+ * Each flag stands in for a real RBAC profile the Playwright suite cannot
+ * install; the gate and the write endpoints read the same predicate so a test
+ * can prove both the pre-check and the server refusal.
+ */
+function mockAccessDenied(verb: string, resource: string, subresource?: string): boolean {
+  if (typeof window === 'undefined') return false
+  const full = subresource ? `${resource}/${subresource}` : resource
+  const denied = (key: string) => window.localStorage.getItem(key) === '1'
+  return (
+    (verb === 'create' && full === 'resourcegroups/members' && denied('kubecube-mock-deny-member-declare')) ||
+    (verb === 'delete' && full === 'resourcegroups/members' && denied('kubecube-mock-deny-member-release')) ||
+    (verb === 'create' && full === 'resourcegroups' && denied('kubecube-mock-deny-group-create')) ||
+    (verb === 'create' && full === 'agentsessions' && denied('kubecube-mock-deny-session-create')) ||
+    (verb === 'create' && full === 'agentpermissions' && denied('kubecube-mock-deny-permission-create'))
+  )
+}
+
 export const mockAdapter: AxiosAdapter = async (config) => {
   await wait()
   const url = `${config.baseURL || ''}${config.url || ''}`
@@ -489,12 +509,19 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     if (typeof window !== 'undefined' && window.localStorage.getItem('kubecube-mock-identity') === 'fail')
       fail(config, 500, '身份初始化暂时失败', 'InternalError')
     const override = typeof window === 'undefined' ? '' : window.localStorage.getItem('kubecube-mock-role')
+    if (override === 'reviewer') return response(config, { platformAdmin: false, tenantAdmin: false, projectAdmin: false, reviewer: true })
     if (override === 'tenant') return response(config, { platformAdmin: false, tenantAdmin: true, projectAdmin: false })
     if (override === 'project') return response(config, { platformAdmin: false, tenantAdmin: false, projectAdmin: true })
     if (override === 'user') return response(config, { platformAdmin: false, tenantAdmin: false, projectAdmin: false })
     return response(config, { platformAdmin: true, tenantAdmin: true, projectAdmin: true })
   }
-  if (path === '/api/v1/cube/authorization/tenants') return response(config, { items: tenants, total: tenants.length })
+  if (path === '/api/v1/cube/authorization/tenants')
+    return response(
+      config,
+      typeof window !== 'undefined' && window.localStorage.getItem('kubecube-mock-no-workspace') === '1'
+        ? { items: [], total: 0 }
+        : { items: tenants, total: tenants.length },
+    )
   if (path === '/api/v1/cube/authorization/projects')
     return response(config, {
       items: projects.filter((project) => !params.tenant || record(project.metadata.labels)['kubecube.io/tenant'] === params.tenant),
@@ -510,6 +537,12 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     const deniedMemberDeclare = typeof window !== 'undefined' && window.localStorage.getItem('kubecube-mock-deny-member-declare') === '1'
     const names = requested.length ? requested : Object.keys(resources)
     return response(config, Object.fromEntries(names.map((name) => [name, !(deniedMemberDeclare && name === 'resourcegroups/members')])))
+  }
+  if (path === '/api/v1/cube/authorization/access') {
+    const verb = text(data.verb)
+    const resource = text(data.resource)
+    const subresource = text(data.subresource) || undefined
+    return response(config, !mockAccessDenied(verb, resource, subresource))
   }
 
   if (path === '/api/v1/cube/authorization/catalogue') {
@@ -817,7 +850,12 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     const name = decode(namespaceMatch[2])
     const scoped = namespaces.filter((item) => record(item).cluster === cluster)
     if (!name) {
-      if (method === 'GET') return response(config, paginate(scoped, params))
+      if (method === 'GET') {
+        if (typeof window !== 'undefined' && window.localStorage.getItem('kubecube-mock-no-workspace') === '1') {
+          return response(config, { items: [], total: 0 })
+        }
+        return response(config, paginate(scoped, params))
+      }
       if (method === 'POST') {
         const namespace = normalizeResource({ ...data, cluster })
         if (!resourceName(namespace)) fail(config, 400, '空间名称不能为空')
@@ -898,6 +936,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   if (path === '/api/v1/cube/resourcegroups' && method === 'POST') {
     const ns = text(params.namespace)
     if (!ns) fail(config, 400, '创建资源组需要 namespace 参数')
+    if (mockAccessDenied('create', 'resourcegroups')) fail(config, 403, 'you have no permission to create resource groups', 'Forbidden')
     const name = text(record(data.metadata).name)
     if (!name) fail(config, 400, '资源组名称不能为空')
     if (resourceGroups.some((group) => group.metadata.namespace === ns && group.metadata.name === name))
@@ -955,6 +994,82 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       counts: { declared: declared.length, derived: derived.length },
     })
   }
+  if (groupMembersMatch && method === 'POST') {
+    const ns = decode(groupMembersMatch[1])
+    const groupName = decode(groupMembersMatch[2])
+    const group = resourceGroups.find((entry) => entry.metadata.namespace === ns && entry.metadata.name === groupName)
+    if (!group) fail(config, 404, `资源组 ${groupName} 不存在`, 'NotFound')
+    if (mockAccessDenied('create', 'resourcegroups', 'members'))
+      fail(config, 403, 'you have no permission to declare this member', 'Forbidden')
+    const apiVersion = text(data.apiVersion)
+    const kind = text(data.kind)
+    const memberName = text(data.name)
+    if (!apiVersion || !kind || !memberName) fail(config, 400, 'a declaration names an apiVersion, a kind and a name')
+    const declared = [...(group.members || [])]
+    if (!declared.some((member) => member.kind === kind && member.name === memberName)) {
+      declared.push({ apiVersion, kind, name: memberName })
+    }
+    group.members = declared
+    const derived = agentDerivedMembers[groupName]?.length ?? group.status?.members?.derived ?? 0
+    group.status = {
+      ...group.status,
+      phase: 'Ready',
+      members: { ...(group.status?.members || {}), declared: declared.length, derived },
+      conditions: [
+        {
+          type: 'Ready',
+          status: 'True',
+          reason: 'MembersDeclared',
+          message: `${declared.length} declared member(s) and their owner chains are the group's reach`,
+          lastTransitionTime: new Date().toISOString(),
+        },
+      ],
+    }
+    return response(config, {
+      group: group.metadata.name,
+      member: { apiVersion, kind, namespace: ns, name: memberName },
+    })
+  }
+  const memberDeleteMatch = path.match(/^\/api\/v1\/cube\/resourcegroups\/([^/]+)\/([^/]+)\/members\/([^/]+)\/([^/]+)$/)
+  if (memberDeleteMatch && method === 'DELETE') {
+    const ns = decode(memberDeleteMatch[1])
+    const groupName = decode(memberDeleteMatch[2])
+    const kind = decode(memberDeleteMatch[3])
+    const memberName = decode(memberDeleteMatch[4])
+    const group = resourceGroups.find((entry) => entry.metadata.namespace === ns && entry.metadata.name === groupName)
+    if (!group) fail(config, 404, `资源组 ${groupName} 不存在`, 'NotFound')
+    if (mockAccessDenied('delete', 'resourcegroups', 'members'))
+      fail(config, 403, 'you have no permission to release this member', 'Forbidden')
+    const declared = (group.members || []).filter((member) => !(member.kind === kind && member.name === memberName))
+    group.members = declared
+    const derived = agentDerivedMembers[groupName]?.length ?? group.status?.members?.derived ?? 0
+    group.status = {
+      ...group.status,
+      phase: declared.length ? 'Ready' : 'Pending',
+      members: { ...(group.status?.members || {}), declared: declared.length, derived },
+      conditions: declared.length
+        ? [
+            {
+              type: 'Ready',
+              status: 'True',
+              reason: 'MembersDeclared',
+              message: `${declared.length} declared member(s) and their owner chains are the group's reach`,
+              lastTransitionTime: new Date().toISOString(),
+            },
+          ]
+        : [
+            {
+              type: 'Ready',
+              status: 'False',
+              reason: 'NoMembers',
+              message:
+                'nothing has been declared into this group yet, so its members reach nothing: declare a member (a label on an existing object) and the group becomes ready',
+              lastTransitionTime: new Date().toISOString(),
+            },
+          ],
+    }
+    return response(config, null)
+  }
   const groupMatch = path.match(/^\/api\/v1\/cube\/resourcegroups\/([^/]+)\/([^/]+)\/sessions$/)
   if (groupMatch) {
     const ns = decode(groupMatch[1])
@@ -964,6 +1079,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       return response(config, { items: clone(items), total: items.length })
     }
     if (method === 'POST') {
+      if (mockAccessDenied('create', 'agentsessions')) fail(config, 403, 'you have no permission to create sessions', 'Forbidden')
       const name = text(record(data.metadata).name)
       if (!name) fail(config, 400, '会话名称不能为空')
       if (agentSessions.some((session) => session.metadata.namespace === ns && session.metadata.name === name))
@@ -1033,6 +1149,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   }
   if (path === '/api/v1/cube/agentpermissions' && method === 'POST') {
     const ns = text(params.namespace)
+    if (mockAccessDenied('create', 'agentpermissions')) fail(config, 403, 'you have no permission to create authorizations', 'Forbidden')
     const name = text(record(data.metadata).name)
     if (!name) fail(config, 400, '授权名称不能为空')
     if (agentPermissions.some((permission) => permission.metadata.namespace === ns && permission.metadata.name === name))

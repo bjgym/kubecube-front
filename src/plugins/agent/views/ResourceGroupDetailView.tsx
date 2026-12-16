@@ -1,6 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Descriptions, Table, Typography } from 'antd'
-import { ArrowLeft, RefreshCw } from 'lucide-react'
+import { ArrowLeft, MessageSquare, RefreshCw } from 'lucide-react'
+import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
 import { ErrorState, LoadingState, StatusBadge, type Tone } from '@/shell/components/feedback.tsx'
@@ -38,31 +39,47 @@ export function ResourceGroupDetailView({
   namespace,
   name,
   onBack,
+  onOpenSessions,
 }: {
   api: AgentApi
   namespace: string
   name: string
   onBack: () => void
+  onOpenSessions: () => void
 }) {
+  const queryClient = useQueryClient()
+  const [watchUntil, setWatchUntil] = useState(0)
   const group = useQuery({
     queryKey: ['agent', 'group', namespace, name],
     queryFn: () => api.getResourceGroup(namespace, name),
     enabled: Boolean(namespace && name),
+    refetchInterval: () => (Date.now() < watchUntil ? 3000 : false),
   })
   const record = group.data as ResourceGroup | undefined
+  const refresh = async () => {
+    await Promise.all([
+      group.refetch(),
+      // The member list is a separate read; refreshing the page refreshes both
+      // facts the page shows.
+      queryClient.invalidateQueries({ queryKey: ['agent', 'members', namespace, name] }),
+    ])
+  }
 
   return (
     <div>
       <PageHeader
         breadcrumbs={['应用中心', '资源组']}
         title={record?.spec.displayName || record?.metadata.name || name}
-        description="查看资源组的成员计数与条件，声明或释放成员，并管理该组的 AI 会话与令牌。"
+        description="查看资源组的成员计数与条件，声明或释放成员；进入该组的会话列表签发令牌。"
         actions={
           <>
             <Button icon={<ArrowLeft size={14} />} onClick={onBack}>
               返回列表
             </Button>
-            <Button icon={<RefreshCw size={14} />} loading={group.isFetching} onClick={() => void group.refetch()}>
+            <Button icon={<MessageSquare size={14} />} onClick={onOpenSessions}>
+              查看会话
+            </Button>
+            <Button icon={<RefreshCw size={14} />} loading={group.isFetching} onClick={() => void refresh()}>
               刷新
             </Button>
           </>
@@ -164,8 +181,8 @@ export function ResourceGroupDetailView({
           ) : null}
           <Panel>
             <PanelBody>
-              <Section title="成员" description="声明只会给已存在的对象打上资源组标签，不会创建对象；派生成员随其上级自动进入本组。">
-                <MemberList api={api} group={record} />
+              <Section title="成员">
+                <MemberList api={api} group={record} onChanged={() => setWatchUntil(Date.now() + 35_000)} />
               </Section>
             </PanelBody>
           </Panel>

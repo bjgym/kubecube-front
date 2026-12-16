@@ -7,9 +7,11 @@ import type { Tone } from '@/shell/components/feedback.tsx'
 import { StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import type { AgentSession, ResourceGroup } from '@/types/agent'
+import { sessionCreateDenied } from '@/domain/agent-access'
 import { sessionInput, sessionProblem, SESSION_MODES, TTL_OPTIONS, validTtl } from '@/domain/agent-session'
 import { userFacingError } from '../../shared'
 import { formatDate, fromNow } from '@/utils/format'
+import { useAgentAccess } from '../use-access'
 
 /**
  * The lifecycle words a session can be in. `Readonly` and `sandbox` are modes, not
@@ -67,6 +69,13 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
     queryKey: ['agent', 'sessions', namespace, name],
     queryFn: () => api.listSessions(namespace, name),
   })
+  const createPermission = useAgentAccess({
+    cluster: group.spec.cluster,
+    namespace,
+    verb: 'create',
+    resource: 'agentsessions',
+  })
+  const createDenied = createPermission.data === false
 
   const issueToken = useMutation({
     mutationFn: (session: AgentSession) => api.issueSessionToken(namespace, session.metadata.name),
@@ -102,6 +111,10 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
   })
 
   const submitCreate = async () => {
+    if (createDenied) {
+      void message.error(sessionCreateDenied(namespace))
+      return
+    }
     try {
       const values = await form.validateFields()
       create.mutate(values)
@@ -114,6 +127,20 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
     <div>
       {sessions.isError ? (
         <Alert type="error" showIcon title="会话列表加载失败" description={userFacingError(sessions.error)} className="mb-3" />
+      ) : null}
+      {createDenied ? (
+        <Alert
+          className="mb-3"
+          type="warning"
+          showIcon
+          title="没有新建会话的权限"
+          description={sessionCreateDenied(namespace)}
+          action={
+            <Button size="small" loading={createPermission.isFetching} onClick={() => void createPermission.refetch()}>
+              重新检查
+            </Button>
+          }
+        />
       ) : null}
       <Panel>
         <PanelToolbar
@@ -128,7 +155,13 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
               <Button icon={<RefreshCw size={14} />} onClick={() => void sessions.refetch()} loading={sessions.isFetching}>
                 刷新
               </Button>
-              <Button type="primary" icon={<Plus size={14} />} data-test="create-session" onClick={() => setCreateOpen(true)}>
+              <Button
+                type="primary"
+                icon={<Plus size={14} />}
+                data-test="create-session"
+                disabled={createDenied}
+                onClick={() => setCreateOpen(true)}
+              >
                 新建会话
               </Button>
             </>

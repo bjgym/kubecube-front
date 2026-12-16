@@ -34,6 +34,7 @@ export const userApi = {
     request<ListResponse<KubeResource>>({ url: '/api/v1/cube/authorization/projects', params: { user, tenant } }),
   permissions: (data: unknown, options: { silent?: boolean } = {}) =>
     request<Record<string, boolean>>({ url: '/api/v1/cube/authorization/resources', method: 'POST', data, silent: options.silent }),
+  access: (data: unknown) => request<boolean>({ url: '/api/v1/cube/authorization/access', method: 'POST', data, silent: true }),
   roles: () => request<ListResponse<KubeResource>>({ url: '/api/v1/cube/authorization/roles' }),
   clusterRoles: (level?: string) =>
     request<ListResponse<KubeResource>>({ url: '/api/v1/cube/authorization/clusterroles', params: level ? { level } : undefined }),
@@ -53,15 +54,38 @@ export function accountFromLogin(response: LoginResponse): UserAccount {
   return { AccountId: response.metadata.name, AccountDisplayName: response.spec.displayName }
 }
 
+export type ResourceAccessVerb = 'get' | 'list' | 'watch' | 'create' | 'update' | 'patch' | 'delete'
+
+export interface ResourceAccessCheck {
+  user: string
+  cluster: string
+  namespace: string
+  verb: ResourceAccessVerb
+  resource: string
+  subresource?: string
+  apiGroup?: string
+  apiVersion?: string
+}
+
 /**
- * Whether the signed-in account may create one resource in one namespace.
+ * Whether one account may perform one operation on one resource.
  *
- * The declaration endpoint authorizes `create resourcegroups/members`; asking
- * this gate before offering the action keeps an unavailable action from ending
- * in a bare 403. The scope panel asks the same gate for write access; its
- * `write` operator maps to `create`.
+ * This asks the same RBAC resolver the API handlers use, with the verb,
+ * namespace, resource and subresource the handler authorizes. The declaration
+ * and deletion endpoints both require `resourcegroups/members`, and the create
+ * endpoints name their own resource; a pre-check built on the right question
+ * keeps an unavailable action from ending in a bare 403.
  */
-export async function canCreateResource(cluster: string, namespace: string, resource: string): Promise<boolean> {
-  const permissions = await userApi.permissions({ cluster, infos: [{ resource, operator: 'write', namespace }] }, { silent: true })
-  return permissions[resource] === true
+export async function canAccessResource(input: ResourceAccessCheck): Promise<boolean> {
+  return userApi.access({
+    cluster: input.cluster,
+    user: input.user,
+    verb: input.verb,
+    namespace: input.namespace,
+    ...(input.apiGroup ? { apiGroup: input.apiGroup } : {}),
+    apiVersion: input.apiVersion || 'v1',
+    resource: input.resource,
+    ...(input.subresource ? { subresource: input.subresource } : {}),
+    resourceRequest: true,
+  })
 }
