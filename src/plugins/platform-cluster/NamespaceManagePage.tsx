@@ -25,6 +25,7 @@ import { clusterApi, namespaceApi } from '@/api/cluster'
 import { ApiError } from '@/api/http'
 import { resourceApi } from '@/api/resource'
 import { scopeApi } from '@/api/scope'
+import { CLUSTER_RESTRICTED_LABEL, clusterIsRestricted } from '@/domain/cluster-grain'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { EmptyState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { FieldGrid, Panel, PanelBody, PanelToolbar, RowGrid, Section, SectionTitle } from '@/shell/components/primitives.tsx'
@@ -34,7 +35,6 @@ import type { ClusterInfo, KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { record, userFacingError } from '../shared'
 import { namespaceDefinition } from './definitions'
-import { CLUSTER_RESTRICTED_LABEL, clusterIsRestricted } from './onboard-mode'
 import {
   PROTECTED_SPACE_LABELS,
   SPACE_QUOTA_FIELDS,

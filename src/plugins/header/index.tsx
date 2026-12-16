@@ -9,6 +9,7 @@ import { Slot } from '@/shell/slot.tsx'
 import { useScopeState, type ScopeState } from '@/shell/scope-service.ts'
 import type { ThemeMode } from '@/shell/theme-service.ts'
 import { toneTagColor } from '@/shell/components/feedback.tsx'
+import { clusterIsRestricted } from '@/domain/cluster-grain'
 import type { RoleIdentities, UserAccount, KubeResource, ClusterInfo } from '@/types/api'
 import './header.css'
 
@@ -154,6 +155,8 @@ function clusterLabel(item: ClusterInfo): string {
 function ScopeFields({ ctx, scope, drawer = false }: { ctx: Context; scope: ScopeState; drawer?: boolean }) {
   const t = useT()
   const activeClusters = scope.clusters.filter((item) => item.status === 'normal' || !item.status)
+  const currentCluster = scope.clusters.find((item) => item.clusterName === scope.cluster)
+  const restrictedNamespace = clusterIsRestricted(currentCluster)
   const set = (field: 'tenant' | 'project' | 'cluster' | 'namespace', value: string) => {
     if (field === 'tenant') void ctx.scope.setTenant(value)
     if (field === 'project') void ctx.scope.setProject(value)
@@ -201,14 +204,20 @@ function ScopeFields({ ctx, scope, drawer = false }: { ctx: Context; scope: Scop
       {field(
         t('header.scope_cluster'),
         scope.cluster,
-        activeClusters.map((item) => ({ label: clusterLabel(item), value: item.clusterName })),
+        activeClusters.map((item) => ({
+          label: `${clusterLabel(item)}${clusterIsRestricted(item) ? '（受限）' : ''}`,
+          value: item.clusterName,
+        })),
         false,
         (value) => set('cluster', value),
       )}
       {field(
         t('header.scope_namespace'),
         scope.namespace,
-        scope.namespaces.map((item) => ({ label: item.metadata.name, value: item.metadata.name })),
+        scope.namespaces.map((item) => ({
+          label: `${item.metadata.name}${restrictedNamespace ? '（受限）' : ''}`,
+          value: item.metadata.name,
+        })),
         !scope.cluster,
         (value) => set('namespace', value),
       )}
@@ -234,8 +243,12 @@ function ScopeBar({ ctx }: { ctx: Context }) {
   const mobile = useMobileScope()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const currentCluster = scope.clusters.find((item) => item.clusterName === scope.cluster)
-  const clusterText = currentCluster ? clusterLabel(currentCluster) : scope.cluster || t('header.scope_unselected')
-  const summary = `${clusterText} / ${scope.namespace || t('header.scope_unselected')}`
+  const restricted = clusterIsRestricted(currentCluster)
+  const clusterText = currentCluster
+    ? `${clusterLabel(currentCluster)}${restricted ? '（受限）' : ''}`
+    : scope.cluster || t('header.scope_unselected')
+  const namespaceText = scope.namespace ? `${scope.namespace}${restricted ? '（受限）' : ''}` : t('header.scope_unselected')
+  const summary = `${clusterText} / ${namespaceText}`
 
   return (
     <>

@@ -27,16 +27,14 @@ import { ErrorState, StatusBadge, toneTagColor } from '@/shell/components/feedba
 import { CodeBlock, FieldGrid, Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { useFeatureState } from '@/shell/feature-service'
 import type { ClusterInfo, OnboardCommand } from '@/types/api'
+import { CLUSTER_RESTRICTED_HINT, CLUSTER_RESTRICTED_LABEL, clusterIsRestricted } from '@/domain/cluster-grain'
 import { record, userFacingError } from '../shared'
 import { clusterDefinition } from './definitions'
 import {
   CLUSTER_NODE_COUNT_HINT,
-  CLUSTER_RESTRICTED_HINT,
-  CLUSTER_RESTRICTED_LABEL,
   CLUSTER_SPACE_COUNT_HINT,
   clusterActions,
   clusterCredentialKind,
-  clusterIsRestricted,
   clusterNodeCountLabel,
   clusterOnboardMode,
   clusterSpaceCountLabel,

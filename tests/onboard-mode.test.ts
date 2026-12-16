@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { ClusterInfo } from '@/types/api'
+import { CLUSTER_RESTRICTED_LABEL, clusterIsRestricted } from '@/domain/cluster-grain'
 import {
-  CLUSTER_RESTRICTED_LABEL,
   clusterActions,
   clusterCredentialKind,
-  clusterIsRestricted,
   clusterNodeCountLabel,
   clusterOnboardMode,
   clusterSpaceCountLabel,

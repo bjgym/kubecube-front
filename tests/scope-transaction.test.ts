@@ -7,7 +7,7 @@ import { RouterService } from '@/shell/router'
 import { ScopeService } from '@/shell/scope-service'
 
 vi.mock('@/api/cluster', () => ({
-  clusterApi: { list: vi.fn() },
+  clusterApi: { list: vi.fn(), subnamespaces: vi.fn() },
   namespaceApi: { list: vi.fn() },
 }))
 
@@ -109,5 +109,67 @@ describe('scope changes and leave guards', () => {
     expect(ctx.scope.namespace).toBe('ns-b')
     expect(ctx.router.path).toBe('/control/deployments/list')
     expect(ctx.router.search).toContain('namespace=ns-b')
+  })
+})
+
+describe('namespace-grain workspace', () => {
+  it('uses the grain-aware inventory instead of a cluster-wide namespace list', async () => {
+    window.history.replaceState(null, '', '/control/deployments/list?tenant=t1&project=p1&cluster=sit-98&namespace=gym')
+    vi.mocked(clusterApi.list).mockResolvedValue({
+      items: [
+        {
+          clusterName: 'sit-98',
+          isMemberCluster: true,
+          status: 'normal',
+          accessScope: 'namespace',
+          managedNamespace: 'gym',
+        },
+      ],
+    } as never)
+    vi.mocked(clusterApi.subnamespaces).mockResolvedValue({
+      items: [
+        {
+          namespace: 'gym',
+          cluster: 'sit-98',
+          unmanaged: true,
+          namespaceBody: { metadata: { name: 'gym' }, status: { phase: 'Active' } },
+        },
+      ],
+      total: 1,
+    } as never)
+    vi.mocked(namespaceApi.list).mockClear()
+
+    const ctx = await createContext()
+    await ctx.scope.initialize()
+
+    expect(ctx.scope.cluster).toBe('sit-98')
+    expect(ctx.scope.list().namespaces.map((item) => item.metadata.name)).toEqual(['gym'])
+    expect(ctx.scope.namespace).toBe('gym')
+    expect(namespaceApi.list).not.toHaveBeenCalled()
+    expect(clusterApi.subnamespaces).toHaveBeenCalledWith({ cluster: 'sit-98', pageNum: 1, pageSize: 10000 })
+  })
+
+  it('does not invent a namespace for a grain when the inventory answers none', async () => {
+    window.history.replaceState(null, '', '/control/deployments/list?tenant=t1&project=p1&cluster=sit-98&namespace=gym')
+    vi.mocked(clusterApi.list).mockResolvedValue({
+      items: [
+        {
+          clusterName: 'sit-98',
+          isMemberCluster: true,
+          status: 'normal',
+          accessScope: 'namespace',
+          managedNamespace: 'gym',
+        },
+      ],
+    } as never)
+    vi.mocked(clusterApi.subnamespaces).mockResolvedValue({ items: [], total: 0 } as never)
+    vi.mocked(namespaceApi.list).mockClear()
+
+    const ctx = await createContext()
+    await ctx.scope.initialize()
+
+    expect(ctx.scope.list().namespaces).toEqual([])
+    expect(ctx.scope.namespace).toBe('')
+    expect(namespaceApi.list).not.toHaveBeenCalled()
   })
 })

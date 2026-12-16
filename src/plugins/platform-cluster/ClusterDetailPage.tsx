@@ -15,6 +15,7 @@ import { Panel, PanelBody } from '@/shell/components/primitives.tsx'
 import { StatusBadge } from '@/shell/components/feedback.tsx'
 import { Contribution, useSlot } from '@/shell/slot'
 import type { KubeResource } from '@/types/api'
+import { CLUSTER_RESTRICTED_HINT, CLUSTER_RESTRICTED_LABEL, clusterIsRestricted } from '@/domain/cluster-grain'
 import { formatDate } from '@/utils/format'
 import { toYAML } from '@/utils/yaml'
 import { record, userFacingError, YamlEditorModal } from '../shared'
@@ -26,10 +27,7 @@ import {
   storageClassDefinition,
 } from './definitions'
 import {
-  CLUSTER_RESTRICTED_HINT,
-  CLUSTER_RESTRICTED_LABEL,
   clusterCredentialKind,
-  clusterIsRestricted,
   clusterNodeCountLabel,
   clusterOnboardMode,
   clusterSpaceCountLabel,

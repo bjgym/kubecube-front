@@ -833,6 +833,27 @@ export const mockAdapter: AxiosAdapter = async (config) => {
 
   if (path === '/api/v1/cube/clusters/subnamespaces') {
     if (method !== 'GET') fail(config, 501, '本地 mock 不支持通过空间列表路径写入')
+    const requestedCluster = text(params.cluster)
+    const grain = clusters.find((cluster) => cluster.clusterName === requestedCluster && cluster.accessScope === 'namespace')
+    if (grain) {
+      // A namespace-grain member can only inventory its managed namespace; the
+      // cluster-wide namespace list would be refused. Mirror that answer here so
+      // the console's scope selector and overview see the same grain workspace.
+      const managed = grain.managedNamespace || ''
+      const items = managed
+        ? [
+            spaceView({
+              apiVersion: 'v1',
+              kind: 'Namespace',
+              metadata: { name: managed },
+              status: { phase: 'Active' },
+              cluster: grain.clusterName,
+              unmanaged: true,
+            }),
+          ]
+        : []
+      return response(config, { items, total: items.length })
+    }
     const items = namespaces.map(spaceView)
     return response(config, { items, total: items.length })
   }

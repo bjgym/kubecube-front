@@ -1,11 +1,12 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Alert, Button, Input, Select, Table, Typography } from 'antd'
+import { Alert, Button, Input, Select, Table, Tag, Tooltip, Typography } from 'antd'
 import { ArrowRight, Boxes, Building2, FolderKanban, Layers3, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
 import type { TableColumnsType } from 'antd'
 import { clusterApi, namespaceApi } from '@/api/cluster.ts'
 import { scopeApi } from '@/api/scope.ts'
+import { CLUSTER_RESTRICTED_HINT, CLUSTER_RESTRICTED_LABEL, clusterIsRestricted } from '@/domain/cluster-grain'
 import { namespaceLabelSelector, namespaceProject, namespaceTenant, workspaceNamespace } from '@/domain/tenancy'
 import { clusterOptions, filterWorkspaces } from '@/domain/workspace-filter'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
@@ -18,6 +19,7 @@ import type { ClusterInfo, KubeResource, NamespaceInfo } from '@/types/api'
 interface OverviewNamespace extends NamespaceInfo {
   cluster: string
   clusterLabel: string
+  restricted: boolean
 }
 
 interface OverviewData {
@@ -59,6 +61,26 @@ async function loadOverview(scope: ScopeState): Promise<OverviewData> {
   const labelSelector = namespaceLabelSelector(scope.tenant, scope.project)
   const namespaceResults = await Promise.allSettled(
     clusters.map(async (cluster) => {
+      if (clusterIsRestricted(cluster)) {
+        // A namespace-grain member cannot list namespaces cluster-wide. Its
+        // grain-aware inventory answers with the one managed namespace for a
+        // platform administrator and with nothing for other users, so the
+        // overview shows that namespace only where the API says it is usable.
+        const response = await clusterApi.subnamespaces({
+          cluster: cluster.clusterName,
+          pageNum: 1,
+          pageSize: 10000,
+        })
+        return (response.items || [])
+          .map((item) => item.namespaceBody)
+          .filter((namespace) => workspaceNamespace(namespace.metadata.labels))
+          .map((namespace) => ({
+            ...namespace,
+            cluster: cluster.clusterName,
+            clusterLabel: clusterLabel(cluster),
+            restricted: true,
+          }))
+      }
       const response = await namespaceApi.list(cluster.clusterName, { labelSelector })
       return (response.items || [])
         .filter((namespace) => workspaceNamespace(namespace.metadata.labels))
@@ -66,6 +88,7 @@ async function loadOverview(scope: ScopeState): Promise<OverviewData> {
           ...namespace,
           cluster: cluster.clusterName,
           clusterLabel: clusterLabel(cluster),
+          restricted: false,
         }))
     }),
   )
@@ -126,8 +149,8 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
       name: row.metadata.name,
       cluster: row.cluster,
       clusterLabel: row.clusterLabel,
-      tenant: tenantOf(row) || scope.tenant,
-      project: projectOf(row) || scope.project,
+      tenant: row.restricted ? '' : tenantOf(row) || scope.tenant,
+      project: row.restricted ? '' : projectOf(row) || scope.project,
       row,
     })),
     { keyword, cluster: clusterFilter },
@@ -141,10 +164,24 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
     namespaces.map((row) => ({ name: row.metadata.name, cluster: row.cluster, clusterLabel: row.clusterLabel })),
   )
   const columns: TableColumnsType<OverviewNamespace> = [
-    { title: '空间', dataIndex: 'name', key: 'name', render: (_value, row) => <strong>{row.metadata.name}</strong> },
+    {
+      title: '空间',
+      dataIndex: 'name',
+      key: 'name',
+      render: (_value, row) => (
+        <span className="inline-flex items-center gap-1.5">
+          <strong>{row.metadata.name}</strong>
+          {row.restricted ? (
+            <Tooltip title={CLUSTER_RESTRICTED_HINT}>
+              <Tag color="warning">{CLUSTER_RESTRICTED_LABEL}</Tag>
+            </Tooltip>
+          ) : null}
+        </span>
+      ),
+    },
     { title: '集群', key: 'cluster', render: (_value, row) => row.clusterLabel },
-    { title: '租户', key: 'tenant', render: (_value, row) => tenantOf(row) || scope.tenant },
-    { title: '项目', key: 'project', render: (_value, row) => projectOf(row) || scope.project },
+    { title: '租户', key: 'tenant', render: (_value, row) => (row.restricted ? '—' : tenantOf(row) || scope.tenant) },
+    { title: '项目', key: 'project', render: (_value, row) => (row.restricted ? '—' : projectOf(row) || scope.project) },
     { title: '状态', key: 'status', render: (_value, row) => <StatusBadge status={row.status?.phase} /> },
     {
       title: '操作',

@@ -1,4 +1,5 @@
 import type { ClusterInfo, CredentialKind, OnboardCapabilities, OnboardMode } from '@/types/api'
+import { clusterAccessScope } from '@/domain/cluster-grain'
 
 /** The paths a cluster can take into the platform. */
 export type OnboardPath = 'push' | 'register' | 'namespace'
@@ -42,23 +43,8 @@ export function onboardPathHint(path: OnboardPath): string {
   return MODE_HINT[path]
 }
 
-/** The grain a record carries: a namespace-grain member owns one namespace only. */
-export function clusterAccessScope(cluster: ClusterInfo | undefined): 'cluster' | 'namespace' {
-  return cluster?.accessScope === 'namespace' ? 'namespace' : 'cluster'
-}
-
 export const CLUSTER_NODE_COUNT_HINT = '正常节点数 / 节点总数；命名空间粒度成员无法读取集群节点，显示 —'
 export const CLUSTER_SPACE_COUNT_HINT = '纳管空间数 / 空间总数；命名空间粒度成员只能统计被管辖命名空间，总数显示 —'
-export const CLUSTER_RESTRICTED_LABEL = '受限'
-export const CLUSTER_RESTRICTED_HINT = '命名空间粒度成员：仅管理被管辖命名空间，节点和集群级空间总数不可读，控制台操作仅限平台管理员'
-
-/**
- * 命名空间粒度成员是受限成员：即使状态显示正常，也只代表心跳和能力上报正常，
- * 不代表平台拥有整个集群。列表与详情用“受限”标记把它和完整集群区分开。
- */
-export function clusterIsRestricted(cluster: ClusterInfo | undefined): boolean {
-  return clusterAccessScope(cluster) === 'namespace'
-}
 
 /**
  * 节点列：正常节点数量 / 节点总数。

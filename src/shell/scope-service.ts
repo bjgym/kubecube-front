@@ -2,6 +2,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import { clusterApi, namespaceApi } from '@/api/cluster'
 import { userApi } from '@/api/auth'
+import { clusterAccessScope } from '@/domain/cluster-grain'
 import { namespaceLabelSelector, workspaceNamespace } from '@/domain/tenancy'
 import { mergeScopeQuery } from '@/router/scope-query'
 import { scopeChangePath, scopeChangeQuery, type ScopeField } from '@/router/scope-transition'
@@ -295,17 +296,39 @@ export class ScopeService extends Service {
       return
     }
     try {
-      const response = await namespaceApi.list(this.state.cluster, {
-        labelSelector: namespaceLabelSelector(this.state.tenant, this.state.project),
-      })
-      const namespaces = (response.items || [])
-        .filter((item) => workspaceNamespace(item.metadata.labels))
-        .map((item) => ({ ...item, cluster: this.state.cluster }))
+      const cluster = this.state.clusters.find((item) => item.clusterName === this.state.cluster)
+      const namespaces =
+        clusterAccessScope(cluster) === 'namespace' ? await this.loadNamespaceGrainNamespaces() : await this.loadTenancyNamespaces()
       const selected = choose(namespaces, requested || this.state.namespace, (item) => item.metadata.name)
       this.update({ namespaces, namespace: selected?.metadata.name || '' })
     } catch {
       this.update({ namespaces: [], namespace: '' })
     }
+  }
+
+  /**
+   * A namespace-grain member's credential can read only its managed namespace.
+   * The proxy namespace list is cluster-scoped and forbidden for that
+   * credential, so the grain-aware inventory endpoint answers instead. It
+   * returns the managed namespace only to a platform administrator, which is
+   * also the only console user the pivot admits to the member.
+   */
+  private async loadNamespaceGrainNamespaces(): Promise<NamespaceInfo[]> {
+    const response = await clusterApi.subnamespaces({
+      cluster: this.state.cluster,
+      pageNum: 1,
+      pageSize: 10000,
+    })
+    return (response.items || []).map((item) => ({ ...item.namespaceBody, cluster: this.state.cluster }))
+  }
+
+  private async loadTenancyNamespaces(): Promise<NamespaceInfo[]> {
+    const response = await namespaceApi.list(this.state.cluster, {
+      labelSelector: namespaceLabelSelector(this.state.tenant, this.state.project),
+    })
+    return (response.items || [])
+      .filter((item) => workspaceNamespace(item.metadata.labels))
+      .map((item) => ({ ...item, cluster: this.state.cluster }))
   }
 
   private async loadPermissions(): Promise<void> {
