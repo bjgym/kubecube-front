@@ -75,6 +75,21 @@ describe('the token vocabulary', () => {
     expect(gradients[1]).toBe('linear-gradient(180deg, #1f2329 0%, #1c2028 52%, #1c1b28 100%)')
     expect(shellCss).toMatch(/\.shell-main\s*\{[^}]*background:\s*var\(--gradient-shell\)/s)
   })
+
+  it('coordinates the rail and sidebar with the workspace and keeps navigation readable', () => {
+    const valueOf = (role: string, appearance = 0) => {
+      const matches = [...tokensCss.matchAll(new RegExp(`--${role}:\\s*([^;]+);`, 'g'))]
+      return matches[appearance]?.[1].replace(/\s+/g, ' ')
+    }
+    expect(valueOf('gradient-rail')).toBe('linear-gradient(180deg, #f4f6fa 0%, #edf0f8 45%, #dce4f8 100%)')
+    expect(valueOf('gradient-sidebar')).toBe('linear-gradient(180deg, #f3f5f9 0%, #f1f2f8 32%, #e4e9f7 58%, #d4ddf7 100%)')
+    expect(shellCss).toMatch(/\.shell-rail\s*\{[^}]*background:\s*var\(--gradient-rail\)/s)
+    expect(shellCss).toMatch(/\.shell-sidebar\s*\{[^}]*background:\s*var\(--gradient-sidebar\)/s)
+    expect(shellCss).toMatch(/\.shell-nav-item\s*\{[^}]*color:\s*var\(--color-sidebar-text\)/s)
+    const bottom = valueOf('gradient-sidebar')?.match(/(#[0-9a-f]+) 100%\)/)?.[1]
+    expect(bottom).toBeDefined()
+    expect(contrast(valueOf('color-sidebar-text') ?? '', bottom ?? '')).toBeGreaterThanOrEqual(4.5)
+  })
 })
 
 describe('the utility mapping', () => {
