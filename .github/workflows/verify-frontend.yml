@@ -53,8 +53,9 @@ jobs:
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
 
-      # The committed visual baselines are Windows snapshots. CI runs the
-      # behavioural mock suite; visual baselines stay a local, reviewed check.
+      # Visual baselines are host-specific. CI runs the behavioural mock suite;
+      # visual baselines stay a local, reviewed check on the platform they
+      # were generated for.
       - name: Mock E2E (behavioural, no OS-specific visual baselines)
         run: npx playwright test --grep-invert "visual regression"
 

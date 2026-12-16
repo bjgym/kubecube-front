@@ -16,8 +16,8 @@ test.describe('visual regression extras', () => {
     await login(page)
     await page.goto('/control/lens/normal?tenant=digital-retail&project=online-business&cluster=production-shanghai&namespace=online-shop')
     await expect(page.getByRole('heading', { name: '日志查询', exact: true })).toBeVisible()
-    await page.getByRole('button', { name: '查询', exact: true }).click()
-    await expect(page.locator('.log-table').getByText('upstream request timeout', { exact: false }).first()).toBeVisible()
+    await page.getByRole('button', { name: '检索', exact: true }).click()
+    await expect(page.getByText('upstream request timeout', { exact: false }).first()).toBeVisible()
     await expect(page).toHaveScreenshot('log-search-desktop.png', { animations: 'disabled', maxDiffPixelRatio: 0.01 })
   })
 

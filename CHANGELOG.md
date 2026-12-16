@@ -35,6 +35,8 @@
 - finish the three console capabilities the restore left as client methods with no caller, each of which the plan's walkthrough names and the backend already served: the 资源组 table expands in place into the group's member list (GET `/resourcegroups/:ns/:name/members`) — a declared row says 由人声明, a derived row says 自动纳入 and names the owner it was reached through, which is the answer "why is this object in here" that three counts never gave; 会话 gains the 新建会话 dialog (the create answers 202 and states that the controller advances the phase and the token is revealed once); and the 新建授权 dialog binds a group — the field whose absence made every real submit a 400 — and adds 对象类型 and 标签选择 inputs, so kinds and matchLabels are no longer unreachable. The mock adapter serves the member list and mirrors the platform's exactly-one-reference validation, and three Playwright tests walk each flow against it
 - polish the normalized design system with neutral surface hierarchy, accessible text and status contrast, subtle panel depth, combined KPI groups, compact token-backed tables, clearer navigation and keyboard focus, and consistent Panel/Toolbar framing on the workspace and OpenAPI pages
 - align the colour language with the `release/v0.0.1` reference console: ink brand actions, neutral selection and focus surfaces, inverse dark-theme brand tokens, semantic green, amber, red and blue status palettes, and its green-led chart series
+- restore the UI contract checker's className/inline-style colour-literal scan and cover it with fixture-based regression tests
+- regenerate reviewed visual baselines with a fixed zh-CN browser locale, add workspace and dark-theme coverage, and repair stale visual-test selectors
 
 ## Build
 

@@ -106,6 +106,14 @@ the native netmgmt and agentenv plugins, built-in plugin deactivation/reactivati
 ESM install/uninstall. Use `npx playwright test --grep-invert "visual regression"` for that
 subset; it starts both Vite and the Plugin Center service.
 
+Visual baselines are host-rendered and reviewed by eye. The committed snapshots were generated
+with Chromium on macOS; after an intentional styling change, regenerate and review them on
+your platform with:
+
+```shell
+npx playwright test e2e/visual.spec.ts e2e/visual-extra.spec.ts --update-snapshots
+```
+
 The Live suite exercises the same UI against a running KubeCube API. Start the console
 with a live target (for example through an SSH tunnel), then set the account explicitly:
 

@@ -9,6 +9,10 @@ async function login(page: Page) {
   await page.waitForTimeout(500)
 }
 
+async function useDarkTheme(page: Page) {
+  await page.addInitScript(() => localStorage.setItem('kubecube-cordis.theme', 'dark'))
+}
+
 test.describe('visual regression', () => {
   test.use({ viewport: { width: 1440, height: 900 } })
 
@@ -33,6 +37,32 @@ test.describe('visual regression', () => {
     await expect(page).toHaveScreenshot('users-desktop.png', { animations: 'disabled', maxDiffPixelRatio: 0.01 })
   })
 
+  test('user table dark baseline', async ({ page }) => {
+    await useDarkTheme(page)
+    await login(page)
+    await page.goto('/platform/user/list')
+    await expect(page.getByRole('heading', { name: '用户管理', exact: true })).toBeVisible()
+    await expect(page.locator('.ant-table').first()).toBeVisible()
+    await expect(page).toHaveScreenshot('users-desktop-dark.png', { animations: 'disabled', maxDiffPixelRatio: 0.01 })
+  })
+
+  test('workspace overview desktop baseline', async ({ page }) => {
+    await login(page)
+    await page.goto('/namespace')
+    await expect(page.getByRole('heading', { name: '空间总览', exact: true }).first()).toBeVisible()
+    await expect(page.getByText('online-shop', { exact: true }).first()).toBeVisible()
+    await expect(page).toHaveScreenshot('workspace-desktop.png', { animations: 'disabled', maxDiffPixelRatio: 0.01 })
+  })
+
+  test('workspace overview dark baseline', async ({ page }) => {
+    await useDarkTheme(page)
+    await login(page)
+    await page.goto('/namespace')
+    await expect(page.getByRole('heading', { name: '空间总览', exact: true }).first()).toBeVisible()
+    await expect(page.getByText('online-shop', { exact: true }).first()).toBeVisible()
+    await expect(page).toHaveScreenshot('workspace-desktop-dark.png', { animations: 'disabled', maxDiffPixelRatio: 0.01 })
+  })
+
   test('create tenant dialog baseline', async ({ page }) => {
     await login(page)
     await page.goto('/platform/tenant/tenant')
@@ -42,7 +72,7 @@ test.describe('visual regression', () => {
     await expect(page).toHaveScreenshot('tenant-dialog.png', { animations: 'disabled', maxDiffPixelRatio: 0.01 })
   })
 
-  test('namespace cards mobile baseline', async ({ page }) => {
+  test('workspace overview mobile baseline', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await login(page)
     await page.goto('/namespace')
@@ -88,10 +118,10 @@ test.describe('visual regression', () => {
     await page.getByRole('button', { name: '当前工作空间', exact: true }).click()
     const drawer = page.getByRole('dialog')
     await expect(drawer).toBeVisible()
-    await expect(drawer.getByText('租户', { exact: true })).toBeVisible()
-    await expect(drawer.getByText('项目', { exact: true })).toBeVisible()
-    await expect(drawer.getByText('集群', { exact: true })).toBeVisible()
-    await expect(drawer.getByText('空间', { exact: true })).toBeVisible()
+    await expect(drawer.locator('.scope-drawer-field').filter({ hasText: '租户' })).toBeVisible()
+    await expect(drawer.locator('.scope-drawer-field').filter({ hasText: '项目' })).toBeVisible()
+    await expect(drawer.locator('.scope-drawer-field').filter({ hasText: '集群' })).toBeVisible()
+    await expect(drawer.locator('.scope-drawer-field').filter({ hasText: '空间' })).toBeVisible()
     await expect(page).toHaveScreenshot('scope-drawer-mobile.png', { animations: 'disabled', maxDiffPixelRatio: 0.01 })
   })
 })
