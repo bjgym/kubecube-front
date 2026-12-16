@@ -1,12 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Col, Row, Segmented, Select, Space, Statistic, Typography } from 'antd'
+import { Alert, Button, Segmented, Select, Space, Typography } from 'antd'
 import { RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import { monitorApi } from '@/api/observability'
 import { useScopeState } from '@/shell/scope-service'
 import { ErrorState, EmptyState, LoadingState } from '@/shell/components/feedback.tsx'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
+import { Metric, MetricGroup, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import {
   buildChartDefinitions,
   buildMetricDefinitions,
@@ -143,21 +143,23 @@ export function DashboardPage() {
       <Typography.Text type="secondary" className="mt-2 mb-2 block">
         以下为内置指标视图，作为 Dashboard 定义缺失或不可用时的兜底。
       </Typography.Text>
-      <Row gutter={[12, 12]}>
-        {(query.data?.metrics || []).map((metric) => {
-          const formatted = formatMetric(metric.value, metric.unit)
-          return (
-            <Col key={metric.key} xs={24} sm={12} xl={6}>
-              <Panel>
-                <PanelBody>
-                  <Statistic title={metric.label} value={formatted.value} suffix={formatted.unit} loading={query.isLoading} />
-                  <Typography.Text type="secondary">{metric.caption}</Typography.Text>
-                </PanelBody>
-              </Panel>
-            </Col>
-          )
-        })}
-      </Row>
+      {query.data?.metrics.length ? (
+        <MetricGroup aria-label="核心指标">
+          {query.data.metrics.map((metric) => {
+            const formatted = formatMetric(metric.value, metric.unit)
+            return (
+              <Metric
+                key={metric.key}
+                label={metric.label}
+                value={formatted.value}
+                suffix={formatted.unit}
+                caption={metric.caption}
+                loading={query.isLoading}
+              />
+            )
+          })}
+        </MetricGroup>
+      ) : null}
       <div className="mt-4 grid gap-4 xl:grid-cols-2">
         {(query.data?.charts || []).map(({ definition, state }) => (
           <Panel key={definition.key}>

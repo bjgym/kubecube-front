@@ -8,9 +8,9 @@
     "nav_expand": "展开导航",
     "nav_home": "工作台",
     "nav_settings": "设置",
-    "area_workspace": "空间总览",
+    "area_workspace": "工作空间",
     "area_control": "资源控制台",
-    "area_platform": "运维管理",
+    "area_platform": "平台治理",
     "area_settings": "系统设置",
     "scope": "资源范围",
     "redirecting_login": "正在跳转到登录页",
@@ -41,9 +41,9 @@
     "theme_system": "跟随系统"
   },
   "nav": {
-    "workspace": "空间总览",
+    "workspace": "工作空间",
     "control": "资源控制台",
-    "platform": "运维管理",
+    "platform": "平台治理",
     "settings": "系统设置"
   }
 }

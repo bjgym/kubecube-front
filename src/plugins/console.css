@@ -11,9 +11,17 @@
   border-radius: 50%;
   background: var(--color-surface);
   color: var(--color-accent-deep);
-  box-shadow: var(--shadow-pop);
+  box-shadow: var(--shadow-card);
   cursor: grab;
+  transition:
+    background var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
   touch-action: none;
+}
+
+.plugin-console-fab:hover {
+  background: var(--color-hover);
+  box-shadow: var(--shadow-hover);
 }
 
 .plugin-console-fab:active {

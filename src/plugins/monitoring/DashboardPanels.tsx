@@ -1,10 +1,10 @@
-import { Alert, Segmented, Select, Space, Statistic, Table, Tag, Typography } from 'antd'
+import { Alert, Button, Segmented, Select, Space, Statistic, Table, Typography } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { monitorApi } from '@/api/observability'
-import { ErrorState, EmptyState, LoadingState, toneTagColor } from '@/shell/components/feedback.tsx'
+import { ErrorState, EmptyState, LoadingState } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
-import { chartOption, statLink, tableCell, tableColumnLabel, tableLink } from '@/domain/dashboard/charts'
+import { chartOption, formatMetric, statLink, tableCell, tableColumnLabel, tableLink } from '@/domain/dashboard/charts'
 import {
   buildVariableOptions,
   hasDashboardRows,
@@ -222,17 +222,20 @@ export function DashboardPanels({
       <div className="flex flex-wrap gap-2">
         {rows
           .flatMap((row) => row.panels)
-          .map((panel) => (
-            <span key={panel.id} className="text-xs text-ink-weak">
-              <Tag
-                className="cursor-pointer"
-                color={hiddenPanels[panel.id] === false ? toneTagColor('info') : undefined}
+          .map((panel) => {
+            const visible = hiddenPanels[panel.id] !== false
+            return (
+              <Button
+                key={panel.id}
+                size="small"
+                type={visible ? 'primary' : 'default'}
+                aria-pressed={visible}
                 onClick={() => setHiddenPanels((current) => ({ ...current, [panel.id]: current[panel.id] === false ? true : false }))}
               >
                 {panel.title}
-              </Tag>
-            </span>
-          ))}
+              </Button>
+            )
+          })}
       </div>
       {panelQuery.isError ? (
         <div className="mt-3 mb-3">
@@ -331,11 +334,12 @@ function DashStats({ panel, values }: { panel: DynamicPanel; values: Record<stri
     <Space wrap>
       {panel.stats.map((stat) => {
         const href = stat.value === null ? '' : statLink(panel, stat.value, values)
+        const formatted = formatMetric(stat.value, panel.unit)
         const body = (
           <Statistic
             title={stat.name}
-            value={stat.value === null ? '无数据' : stat.value}
-            suffix={stat.value === null ? undefined : panel.unit}
+            value={stat.value === null ? '无数据' : formatted.value}
+            suffix={stat.value === null ? undefined : formatted.unit}
           />
         )
         return href ? (

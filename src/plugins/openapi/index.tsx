@@ -5,6 +5,7 @@ import type { TableColumnsType } from 'antd'
 import { KeyRound, Plus, RefreshCw } from 'lucide-react'
 import { userApi } from '@/api/auth.ts'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
+import { Panel, PanelToolbar, SectionTitle } from '@/shell/components/primitives.tsx'
 import type { NavMenuProps } from '@/shell/ui-service.ts'
 
 interface AccessKey {
@@ -158,20 +159,28 @@ function OpenApiPage() {
       {keysQuery.isError && keysQuery.data ? (
         <Alert className="mb-4" type="error" showIcon message="密钥列表刷新失败，当前仍显示上次成功加载的数据。" />
       ) : null}
-      <Table
-        rowKey="accessKey"
-        loading={keysQuery.isLoading}
-        columns={columns}
-        dataSource={rows}
-        scroll={{ x: 760 }}
-        pagination={{ pageSize: 10, hideOnSinglePage: true }}
-        locale={{ emptyText: keysQuery.isError ? '密钥列表加载失败，请检查网络后重试。' : '暂无 API 密钥。' }}
-      />
-      <div className="mt-3">
-        <Button icon={<RefreshCw size={14} />} loading={keysQuery.isFetching} onClick={() => void keysQuery.refetch()}>
-          刷新
-        </Button>
-      </div>
+      <Panel>
+        <PanelToolbar
+          start={<SectionTitle>访问凭证</SectionTitle>}
+          end={
+            <>
+              <Typography.Text type="secondary">{rows.length} 个密钥</Typography.Text>
+              <Button icon={<RefreshCw size={14} />} loading={keysQuery.isFetching} onClick={() => void keysQuery.refetch()}>
+                刷新
+              </Button>
+            </>
+          }
+        />
+        <Table
+          rowKey="accessKey"
+          loading={keysQuery.isLoading}
+          columns={columns}
+          dataSource={rows}
+          scroll={{ x: 760 }}
+          pagination={{ pageSize: 10, hideOnSinglePage: true }}
+          locale={{ emptyText: keysQuery.isError ? '密钥列表加载失败，请检查网络后重试。' : '暂无 API 密钥。' }}
+        />
+      </Panel>
     </div>
   )
 }
@@ -199,7 +208,12 @@ function SettingsNavEntry({ navProps, path }: { navProps: NavMenuProps; path: st
   const { current, activate } = navProps
   const active = current === path
   return (
-    <button className={`shell-nav-item${active ? ' active' : ''}`} type="button" onClick={() => path && activate(path)}>
+    <button
+      className={`shell-nav-item${active ? ' active' : ''}`}
+      type="button"
+      aria-current={active ? 'page' : undefined}
+      onClick={() => path && activate(path)}
+    >
       <KeyRound size={14} />
       <span>密钥管理</span>
     </button>

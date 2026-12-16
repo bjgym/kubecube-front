@@ -1,6 +1,6 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Alert, Button, Col, Input, Row, Select, Statistic, Table, Typography } from 'antd'
+import { Alert, Button, Input, Select, Table, Typography } from 'antd'
 import { ArrowRight, Boxes, Building2, FolderKanban, Layers3, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
 import type { TableColumnsType } from 'antd'
@@ -10,7 +10,7 @@ import { namespaceLabelSelector, namespaceProject, namespaceTenant, workspaceNam
 import { clusterOptions, filterWorkspaces } from '@/domain/workspace-filter'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
 import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
-import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
+import { Metric, MetricGroup, Panel, PanelToolbar, SectionTitle } from '@/shell/components/primitives.tsx'
 import { useAuthState } from '@/shell/auth-service.ts'
 import { useScopeState, type ScopeState } from '@/shell/scope-service.ts'
 import type { ClusterInfo, KubeResource, NamespaceInfo } from '@/types/api'
@@ -189,64 +189,45 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
         </div>
       ) : null}
       {data?.error ? <Alert className="mb-4" type="warning" showIcon message={data.error} /> : null}
-      <Row gutter={[12, 12]} className="mb-5">
-        <Col xs={24} sm={12} xl={6}>
-          <Panel>
-            <PanelBody>
-              <Statistic title="当前租户" value={resourceLabel(currentTenant)} prefix={<Building2 size={16} />} />
-              <Typography.Text type="secondary">{quotaSummary(data?.quotas || [], scope.tenant)}</Typography.Text>
-            </PanelBody>
-          </Panel>
-        </Col>
-        <Col xs={24} sm={12} xl={6}>
-          <Panel>
-            <PanelBody>
-              <Statistic title="当前项目" value={resourceLabel(currentProject)} prefix={<FolderKanban size={16} />} />
-            </PanelBody>
-          </Panel>
-        </Col>
-        <Col xs={24} sm={12} xl={6}>
-          <Panel>
-            <PanelBody>
-              <Statistic title="可见集群" value={data?.clusters.length || 0} prefix={<Layers3 size={16} />} loading={query.isLoading} />
-            </PanelBody>
-          </Panel>
-        </Col>
-        <Col xs={24} sm={12} xl={6}>
-          <Panel>
-            <PanelBody>
-              <Statistic title="可见空间" value={namespaces.length} prefix={<Boxes size={16} />} loading={query.isLoading} />
-            </PanelBody>
-          </Panel>
-        </Col>
-      </Row>
-      <Section
-        title="可见空间"
-        extra={
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="w-[min(240px,42vw)]">
-              <Input
+      <MetricGroup className="mb-5" aria-label="工作空间摘要">
+        <Metric
+          label="当前租户"
+          value={resourceLabel(currentTenant)}
+          icon={<Building2 size={15} />}
+          caption={quotaSummary(data?.quotas || [], scope.tenant)}
+        />
+        <Metric label="当前项目" value={resourceLabel(currentProject)} icon={<FolderKanban size={15} />} />
+        <Metric label="可见集群" value={data?.clusters.length || 0} icon={<Layers3 size={15} />} loading={query.isLoading} />
+        <Metric label="可见空间" value={namespaces.length} icon={<Boxes size={15} />} loading={query.isLoading} />
+      </MetricGroup>
+      <Panel>
+        <PanelToolbar
+          start={<SectionTitle>可见空间</SectionTitle>}
+          end={
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="w-[min(240px,42vw)]">
+                <Input
+                  allowClear
+                  prefix={<Search size={14} />}
+                  placeholder="搜索空间、集群或集群别名"
+                  value={keyword}
+                  onChange={(event) => setKeyword(event.target.value)}
+                />
+              </div>
+              <Select
                 allowClear
-                prefix={<Search size={14} />}
-                placeholder="搜索空间、集群或集群别名"
-                value={keyword}
-                onChange={(event) => setKeyword(event.target.value)}
+                className="min-w-[160px]"
+                placeholder="全部集群"
+                value={clusterFilter || undefined}
+                options={clusters}
+                onChange={(value) => setClusterFilter(value || '')}
               />
+              <Typography.Text type="secondary">
+                {visible.length === namespaces.length ? `${namespaces.length} 个空间` : `${visible.length} / ${namespaces.length} 个空间`}
+              </Typography.Text>
             </div>
-            <Select
-              allowClear
-              className="min-w-[160px]"
-              placeholder="全部集群"
-              value={clusterFilter || undefined}
-              options={clusters}
-              onChange={(value) => setClusterFilter(value || '')}
-            />
-            <Typography.Text type="secondary">
-              {visible.length === namespaces.length ? `${namespaces.length} 个空间` : `${visible.length} / ${namespaces.length} 个空间`}
-            </Typography.Text>
-          </div>
-        }
-      >
+          }
+        />
         <Table
           rowKey={(row) => `${row.cluster}/${row.metadata.name}`}
           loading={query.isLoading}
@@ -255,7 +236,7 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
           scroll={{ x: 760 }}
           pagination={{ pageSize: 10, hideOnSinglePage: true }}
         />
-      </Section>
+      </Panel>
     </div>
   )
 }

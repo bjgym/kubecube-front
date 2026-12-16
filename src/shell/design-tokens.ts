@@ -112,7 +112,29 @@ export function seedTokensFor(isDark: boolean): SeedTokens {
 export const componentTokens: ThemeConfig['components'] = {
   Table: {
     headerBg: 'transparent',
-    headerColor: 'var(--color-text-sub)',
+    headerColor: 'var(--color-text-weak)',
+    headerSplitColor: 'transparent',
+    borderColor: 'var(--color-line-soft)',
+    rowHoverBg: 'var(--color-hover)',
+    cellPaddingBlock: 12,
+    cellPaddingInline: 16,
+    cellPaddingBlockMD: 10,
+    cellPaddingBlockSM: 8,
+  },
+  Button: {
+    fontWeight: 500,
+  },
+  Segmented: {
+    trackBg: 'var(--color-lane)',
+    trackPadding: 2,
+    itemColor: 'var(--color-text-weak)',
+    itemHoverColor: 'var(--color-text)',
+    itemHoverBg: 'var(--color-hover)',
+    itemSelectedBg: 'var(--color-surface-raised)',
+    itemSelectedColor: 'var(--color-text)',
+  },
+  Statistic: {
+    contentFontSize: 'var(--font-size-xl)',
   },
   Drawer: { zIndexPopup: 1000 },
 }

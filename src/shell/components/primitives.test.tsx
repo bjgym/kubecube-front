@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { CodeBlock, Field, FieldGrid, Panel, PanelBody, PanelToolbar, RowGrid, Section } from './primitives.tsx'
+import { CodeBlock, Field, FieldGrid, Metric, MetricGroup, Panel, PanelBody, PanelToolbar, RowGrid, Section } from './primitives.tsx'
 
 afterEach(cleanup)
 
@@ -57,5 +57,26 @@ describe('primitives forward DOM attributes', () => {
     const block = screen.getByText('y')
     expect(block.style.color).toBe('var(--color-text)')
     expect(block.style.maxHeight).toBe('18rem')
+  })
+
+  it('composes metrics in one panel and forwards their DOM attributes', () => {
+    render(
+      <MetricGroup data-testid="metrics" aria-label="资源摘要">
+        <Metric data-testid="metric" label="CPU 使用" value={42} suffix="%" caption="最近 1 小时" icon={<span>icon</span>} />
+      </MetricGroup>,
+    )
+    const group = screen.getByLabelText('资源摘要')
+    expect(group.className).toContain('shadow-card')
+    expect(screen.getByTestId('metric')).toBeTruthy()
+    expect(screen.getByText('CPU 使用')).toBeTruthy()
+    expect(screen.getByText('42')).toBeTruthy()
+    expect(screen.getByText('%')).toBeTruthy()
+    expect(screen.getByText('最近 1 小时')).toBeTruthy()
+  })
+
+  it('keeps a metric label visible while its value loads', () => {
+    render(<Metric label="可见空间" value={12} loading />)
+    expect(screen.getByText('可见空间')).toBeTruthy()
+    expect(screen.queryByText('12')).toBeNull()
   })
 })

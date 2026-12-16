@@ -1,4 +1,4 @@
-import { Button, Divider, Input, Space, Typography } from 'antd'
+import { Button, Divider, Input, Skeleton, Space, Typography } from 'antd'
 import { Plus, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { cn } from './cn.ts'
@@ -23,7 +23,7 @@ import { cn } from './cn.ts'
 
 export function Panel({ className, children, ...rest }: { className?: string; children: ReactNode } & React.HTMLAttributes<HTMLElement>) {
   return (
-    <section className={cn('overflow-hidden rounded-lg border border-line-soft bg-surface', className)} {...rest}>
+    <section className={cn('overflow-hidden rounded-lg border border-line-soft bg-surface shadow-card', className)} {...rest}>
       {children}
     </section>
   )
@@ -46,6 +46,66 @@ export function PanelBody({
 }
 
 /**
+ * A KPI row in one frame. The 1px grid gaps are the separators, so four
+ * numbers read as one summary instead of four unrelated floating cards. The
+ * columns auto-fit: a two-metric component dashboard and a four-metric tenant
+ * overview use the same primitive without a page-specific grid.
+ */
+export function MetricGroup({
+  className,
+  children,
+  ...rest
+}: { className?: string; children: ReactNode } & React.HTMLAttributes<HTMLElement>) {
+  return (
+    <Panel className={className} {...rest}>
+      <div className="grid gap-px bg-line-soft [grid-template-columns:repeat(auto-fit,minmax(180px,1fr))]">{children}</div>
+    </Panel>
+  )
+}
+
+/** One label, value, optional unit and supporting line inside `MetricGroup`. */
+export function Metric({
+  label,
+  value,
+  suffix,
+  caption,
+  icon,
+  loading = false,
+  className,
+  ...rest
+}: {
+  label: ReactNode
+  value: ReactNode
+  suffix?: ReactNode
+  caption?: ReactNode
+  icon?: ReactNode
+  loading?: boolean
+  className?: string
+} & React.HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div className={cn('min-w-0 bg-surface p-4', className)} {...rest}>
+      <div className="flex min-w-0 items-center justify-between gap-3">
+        <span className="min-w-0 text-xs font-medium text-ink-weak">{label}</span>
+        {icon ? (
+          <span className="grid size-7 shrink-0 place-items-center rounded-md bg-lane text-ink-weak" aria-hidden>
+            {icon}
+          </span>
+        ) : null}
+      </div>
+      {loading ? (
+        <Skeleton active paragraph={false} title={{ width: '64%' }} />
+      ) : (
+        <div className="mt-2 flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+          <span className="min-w-0 break-words text-xl font-semibold tabular-nums text-ink">{value}</span>
+          {suffix ? <span className="text-xs text-ink-sub">{suffix}</span> : null}
+        </div>
+      )}
+      {caption ? <div className="mt-1 text-xs text-ink-sub">{caption}</div> : null}
+    </div>
+  )
+}
+
+/**
  * A smaller bordered block inside a panel: one entry of a repeating editor
  * list, a preview card, a nested form section. The panel is the page's frame;
  * a card is the frame of one thing inside it.
@@ -62,7 +122,7 @@ export function Card({
   children: ReactNode
 } & React.HTMLAttributes<HTMLDivElement>) {
   return (
-    <div className={cn('rounded-md border border-line-soft p-3', tone === 'sunken' && 'bg-lane', className)} {...rest}>
+    <div className={cn('rounded-md border border-line-soft p-3', tone === 'sunken' ? 'bg-lane' : 'bg-surface', className)} {...rest}>
       {children}
     </div>
   )

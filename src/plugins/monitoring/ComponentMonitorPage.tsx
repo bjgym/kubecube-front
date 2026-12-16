@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
-import { Button, Input, Select, Statistic, Typography } from 'antd'
+import { Button, Input, Select, Typography } from 'antd'
 import { RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
 import { monitorApi } from '@/api/observability'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { EmptyState, ErrorState, LoadingState } from '@/shell/components/feedback.tsx'
-import { Panel, PanelBody, PanelToolbar, Section } from '@/shell/components/primitives.tsx'
+import { Metric, MetricGroup, Panel, PanelBody, PanelToolbar, Section } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import type { KubeResource } from '@/types/api'
 import { record, userFacingError } from '../shared'
@@ -171,18 +171,22 @@ export function ComponentMonitorPage() {
               node: '',
             }}
           />
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-            {(panelsQuery.data?.metrics || []).map((metric) => {
-              const formatted = formatMetric(metric.value, metric.unit)
-              return (
-                <Panel key={metric.key}>
-                  <PanelBody>
-                    <Statistic title={metric.label} value={formatted.value} suffix={formatted.unit} loading={panelsQuery.isLoading} />
-                  </PanelBody>
-                </Panel>
-              )
-            })}
-          </div>
+          {panelsQuery.data?.metrics.length ? (
+            <MetricGroup aria-label="组件核心指标">
+              {panelsQuery.data.metrics.map((metric) => {
+                const formatted = formatMetric(metric.value, metric.unit)
+                return (
+                  <Metric
+                    key={metric.key}
+                    label={metric.label}
+                    value={formatted.value}
+                    suffix={formatted.unit}
+                    loading={panelsQuery.isLoading}
+                  />
+                )
+              })}
+            </MetricGroup>
+          ) : null}
           <div className="mt-4 grid gap-4 xl:grid-cols-2">
             {(panelsQuery.data?.charts || []).map(({ chart, state }) => (
               <Panel key={chart.key}>

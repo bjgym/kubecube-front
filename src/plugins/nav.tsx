@@ -43,7 +43,10 @@ function RailButton({ definition, navProps }: { definition: RailDefinition; navP
   const scope = useScopeState()
   if (definition.area === 'platform' && !hasAnyRole(auth.identities, managerRoles)) return null
   const Icon = definition.icon
-  const active = navProps.current === `/${definition.area}` || navProps.current.startsWith(`/${definition.area}/`)
+  const active =
+    definition.area === 'workspace'
+      ? navProps.current === '/' || navProps.current === '/namespace'
+      : navProps.current === `/${definition.area}` || navProps.current.startsWith(`/${definition.area}/`)
   const path =
     definition.area === 'platform'
       ? platformLanding(auth.identities)
@@ -58,6 +61,7 @@ function RailButton({ definition, navProps }: { definition: RailDefinition; navP
         className={`rail-button rail-btn${active ? ' active' : ''}`}
         type="button"
         aria-label={t(definition.labelKey)}
+        aria-current={active ? 'page' : undefined}
         onClick={() => navProps.activate(path)}
       >
         {active ? (

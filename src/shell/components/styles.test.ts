@@ -9,6 +9,16 @@ const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.m
 const tokensCss = read('../tokens.css')
 const tailwindCss = read('../tailwind.css')
 
+function contrast(foreground: string, background: string): number {
+  const luminance = (hex: string) => {
+    const channels = hex.match(/[0-9a-f]{2}/gi)?.map((channel) => Number.parseInt(channel, 16) / 255) ?? []
+    const [r = 0, g = 0, b = 0] = channels.map((channel) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4))
+    return r * 0.2126 + g * 0.7152 + b * 0.0722
+  }
+  const [high, low] = [luminance(foreground), luminance(background)].sort((a, b) => b - a)
+  return (high + 0.05) / (low + 0.05)
+}
+
 /** Roles the token file declares, light and dark, as bare names. */
 const declaredRoles = new Set(
   [...tokensCss.matchAll(/^\s+--([a-z0-9-]+)\s*:/gm)].map((match) => match[1]).filter((name): name is string => Boolean(name)),
@@ -150,7 +160,7 @@ describe('the Ant Design bridge', () => {
     expect(light.colorPrimary).toBe('#0f6f75')
     expect(light.colorText).not.toBe('rgba(0,0,0,0.88)')
     expect(light.colorBgContainer).toBe('#ffffff')
-    expect(light.colorBorder).toBe('#d7e0e3')
+    expect(light.colorBorder).toBe('#d8dfe3')
     expect(dark.colorPrimary).not.toBe('#000000')
     expect(dark.colorBgContainer).toBe('#1a2326')
     expect(dark.colorText).not.toBe('rgba(0,0,0,0.88)')
@@ -191,7 +201,7 @@ describe('the Ant Design bridge', () => {
     // their outline.
     const light = antdTheme.getDesignToken(antdThemeConfig(false))
     const dark = antdTheme.getDesignToken(antdThemeConfig(true))
-    expect(light.colorSuccess).toBe('#17835c')
+    expect(light.colorSuccess).toBe('#147854')
     expect(light.colorSuccessBg).toBe('#ecf5f2')
     expect(light.colorSuccessBorder).toBe('#a7d0c1')
     expect(light.colorWarningBg).toBe('#faf4ec')
@@ -200,18 +210,40 @@ describe('the Ant Design bridge', () => {
     expect(light.colorErrorBorder).toBe('#eab5b5')
     expect(light.colorWarningBorder).toBe('#e7cca7')
     expect(light.colorInfoBorder).toBe('#b1c7db')
-    expect(dark.colorSuccessBg).toBe('#24413a')
+    expect(dark.colorSuccessBg).toBe('#1c352e')
     expect(dark.colorSuccessBorder).toBe('#326955')
-    expect(dark.colorWarningBg).toBe('#3e3b2d')
-    expect(dark.colorErrorBg).toBe('#403235')
-    expect(dark.colorInfoBg).toBe('#2c3c47')
+    expect(dark.colorWarningBg).toBe('#353124')
+    expect(dark.colorErrorBg).toBe('#2c2225')
+    expect(dark.colorInfoBg).toBe('#1f2c37')
     expect(dark.colorErrorBorder).toBe('#734648')
     expect(dark.colorWarningBorder).toBe('#6e5b36')
     expect(dark.colorInfoBorder).toBe('#455d73')
   })
 
   it('keeps the component corrections by role', () => {
-    expect(componentTokens?.Table?.headerColor).toBe('var(--color-text-sub)')
+    expect(componentTokens?.Table?.headerColor).toBe('var(--color-text-weak)')
     expect(componentTokens?.Table?.headerBg).toBe('transparent')
+    expect(componentTokens?.Table?.headerSplitColor).toBe('transparent')
+    expect(componentTokens?.Table?.rowHoverBg).toBe('var(--color-hover)')
+    expect(componentTokens?.Segmented?.trackBg).toBe('var(--color-lane)')
+    expect(componentTokens?.Segmented?.itemSelectedBg).toBe('var(--color-surface-raised)')
+    expect(componentTokens?.Statistic?.contentFontSize).toBe('var(--font-size-xl)')
+  })
+
+  it('keeps small text and status foregrounds readable in both appearances', () => {
+    for (const isDark of [false, true]) {
+      const tokens = antdTheme.getDesignToken(antdThemeConfig(isDark))
+      const appearance = isDark ? 'dark' : 'light'
+      expect(contrast(tokens.colorTextTertiary, tokens.colorBgContainer), `${appearance} tertiary text`).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(tokens.colorTextTertiary, tokens.colorBgLayout), `${appearance} page tertiary text`).toBeGreaterThanOrEqual(4.5)
+      for (const [foreground, background] of [
+        [tokens.colorSuccess, tokens.colorSuccessBg],
+        [tokens.colorWarning, tokens.colorWarningBg],
+        [tokens.colorError, tokens.colorErrorBg],
+        [tokens.colorInfo, tokens.colorInfoBg],
+      ]) {
+        expect(contrast(foreground, background), `${appearance} ${foreground} on ${background}`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
   })
 })

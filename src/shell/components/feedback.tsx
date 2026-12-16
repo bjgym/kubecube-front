@@ -154,8 +154,9 @@ const successStates = new Set([
   'enabled',
   'success',
 ])
-const warningStates = new Set(['pending', 'creating', 'updating', 'progressing', 'degraded', 'incomplete', 'notready'])
+const warningStates = new Set(['pending', 'creating', 'updating', 'progressing', 'degraded', 'incomplete', 'notready', 'deleting'])
 const dangerStates = new Set(['failed', 'crashloopbackoff', 'error', 'abnormal', 'unhealthy', 'denied', 'blocked', 'forbidden'])
+const infoStates = new Set(['processing'])
 
 export function statusTone(status: string | null | undefined): Tone {
   const normalized = String(status ?? '')
@@ -164,13 +165,26 @@ export function statusTone(status: string | null | undefined): Tone {
   if (successStates.has(normalized)) return 'success'
   if (warningStates.has(normalized)) return 'warning'
   if (dangerStates.has(normalized)) return 'danger'
+  if (infoStates.has(normalized)) return 'info'
   return 'neutral'
+}
+
+const toneDot: Record<Tone, string> = {
+  success: 'bg-online',
+  warning: 'bg-warning',
+  danger: 'bg-danger',
+  info: 'bg-info',
+  neutral: 'bg-ink-sub',
 }
 
 export function StatusBadge({ status, tone, children }: { status?: string | null; tone?: Tone; children?: ReactNode }) {
   const resolved = tone ?? statusTone(status)
   return (
-    <Tag variant="filled" color={toneTag[resolved]}>
+    <Tag
+      variant="filled"
+      color={toneTag[resolved]}
+      icon={<span className={cn('inline-block size-1.5 rounded-full', toneDot[resolved])} aria-hidden />}
+    >
       {children ?? status ?? 'Unknown'}
     </Tag>
   )

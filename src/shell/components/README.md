@@ -50,6 +50,12 @@ pairs), and `design-tokens.ts` pins `colorSuccessBg`/`Border`,
 them. `Tag`'s status variants and `Alert` read those tokens, so a status role edit
 moves the tag fill, the tag text and the alert together.
 
+Neutral page, container and lane roles carry the layout; the accent is reserved
+for interaction and status roles for meaning. Tertiary text and each status
+foreground keep at least 4.5:1 contrast on the surface where small text renders,
+in both appearances; `styles.test.ts` checks those pairs so a palette polish
+cannot silently make a label unreadable.
+
 ## 2. Utilities: `src/shell/tailwind.css`
 
 Utility names are aliases, never values. `bg-brand` is `var(--color-accent)`, so
@@ -97,6 +103,7 @@ positioning only.
 | Import                                                           | Replaces                                                                                                                                                         |
 | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Panel`, `PanelBody`, `PanelToolbar`                             | `console-panel`, `console-panel-body`, `console-toolbar`, `agentenv-section`, and the ad-hoc `rounded border border-[var(--color-line-soft)] p-3` blocks         |
+| `MetricGroup`, `Metric`                                          | a KPI row in one frame, with grid-gap separators, auto-fit columns, one value scale and an optional icon/caption                                                 |
 | `Card`                                                           | the smaller bordered block inside a panel (repeating editor entry, preview card, nested form section); `tone="sunken"` fills it with the lane colour             |
 | `Section`, `SectionTitle`                                        | `console-section` + a hand-rolled `Typography.Title` heading, and the repeated h3 class string a toolbar wrote by hand                                           |
 | `Field`, `FieldGrid`, `RowGrid`                                  | `console-form-field`, `console-form-grid`, `console-key-value-row`, `console-inline-row`                                                                         |
@@ -108,6 +115,11 @@ positioning only.
 | `LoadingState`, `ErrorState`, `EmptyState`                       | both `StateBlock` copies and every bare `Spin`/`Empty` block (`ErrorState.tone` carries the caller's severity, `alertTypeOf` maps it to Alert)                   |
 | `StatusBadge`, `statusTone`, `toneTagColor`, `toneTimelineColor` | ad-hoc `Tag color={...}` status mapping and Ant Design preset names (`green`, `orange`, …); a tone maps to the token-backed status palette and to a Timeline dot |
 | `EChart`                                                         | the two chart wrappers (monitoring, netmgmt); theme comes from `ThemeContext` via `useThemeDark`, not a `ctx` prop                                               |
+
+`StatusBadge` carries a tone dot as well as colour and readable text. Shell-owned
+native buttons share an accent `:focus-visible` ring and respect reduced motion;
+an interactive filter is a native `Button` with `aria-pressed`, not a clickable
+status `Tag`.
 
 ## 4. What the check rejects
 

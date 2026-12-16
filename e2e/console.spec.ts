@@ -99,6 +99,16 @@ test('login, redirect guard, History API shell geometry and logout', async ({ pa
   expect(geometry.columns.split(' ')).toEqual(['64px', '240px', expect.any(String)])
   expect(geometry.rows.startsWith('44px')).toBe(true)
   expect(geometry.headerHeight).toBe('44px')
+  await expect(page.locator('.shell-main h1')).toHaveText('空间总览')
+  await expect(page.locator('.shell-sidebar-title')).not.toHaveText('空间总览')
+  await expect(page.locator('.rail-btn[aria-current=page]')).toBeVisible()
+
+  const firstRail = page.locator('.rail-btn').first()
+  await firstRail.focus()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Shift+Tab')
+  await expect(firstRail).toBeFocused()
+  await expect(firstRail).toHaveCSS('outline-style', 'solid')
 
   await page.locator('.header-account-button').click()
   await page.getByText('安全退出', { exact: true }).click()
@@ -291,6 +301,15 @@ test('platform administration, audit, monitoring and log search pages render', a
       await expect(page.getByRole('button', { name: '修改角色', exact: true }).first()).toBeVisible()
       await expect(page.getByRole('button', { name: /禁用账号|启用账号/, exact: true }).first()).toBeVisible()
       await expect(page.getByRole('button', { name: '移除成员', exact: true }).first()).toBeVisible()
+    }
+    if (path === '/control/dashboard') {
+      const panelToggle = page.getByRole('button', { name: 'CPU 使用趋势', exact: true })
+      await expect(panelToggle).toHaveAttribute('aria-pressed', 'true')
+      await panelToggle.focus()
+      await page.keyboard.press('Space')
+      await expect(panelToggle).toHaveAttribute('aria-pressed', 'false')
+      await page.keyboard.press('Enter')
+      await expect(panelToggle).toHaveAttribute('aria-pressed', 'true')
     }
   }
 

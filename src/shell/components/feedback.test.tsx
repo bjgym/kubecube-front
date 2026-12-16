@@ -84,6 +84,18 @@ describe('the status tone palette', () => {
     expect(tagOf('待确认').classList.contains('ant-tag-warning')).toBe(true)
     expect(statusTone('enabled')).toBe('success')
   })
+
+  it('classifies asynchronous cluster states instead of painting them neutral', () => {
+    expect(statusTone('processing')).toBe('info')
+    expect(statusTone('deleting')).toBe('warning')
+  })
+
+  it('carries a shape as well as colour and text', () => {
+    render(<StatusBadge status="processing">接入中</StatusBadge>)
+    const tag = tagOf('接入中')
+    expect(tag.classList.contains('ant-tag-processing')).toBe(true)
+    expect(tag.querySelector('.bg-info')).toBeTruthy()
+  })
 })
 
 /**

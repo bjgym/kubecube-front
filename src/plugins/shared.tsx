@@ -129,6 +129,7 @@ export function NavItem({
     <button
       className={`shell-nav-item${active ? ' active' : ''}${depth ? ' nested' : ''}`}
       type="button"
+      aria-current={active ? 'page' : undefined}
       style={depth ? { paddingLeft: `${18 + depth * 14}px` } : undefined}
       onClick={() => navProps.activate(path)}
     >

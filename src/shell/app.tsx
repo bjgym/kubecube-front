@@ -182,7 +182,7 @@ function AppContent({ ctx, auth }: { ctx: Context; auth: AuthState }) {
       activeId={activeId}
       header={<Header ctx={ctx} />}
       rail={<Rail ctx={ctx} navProps={navProps} />}
-      sidebar={<Sidebar ctx={ctx} navProps={navProps} page={page} area={area} />}
+      sidebar={<Sidebar ctx={ctx} navProps={navProps} area={area} />}
       scopeBar={<Slot ctx={ctx} name="header.scopebar" />}
       showScope={Boolean(page?.showScope)}
       floating={<Slot ctx={ctx} name="floating" />}
@@ -224,17 +224,7 @@ function Rail({ ctx, navProps }: { ctx: Context; navProps: NavMenuProps }) {
   )
 }
 
-export function Sidebar({
-  ctx,
-  navProps,
-  page,
-  area,
-}: {
-  ctx: Context
-  navProps: NavMenuProps
-  page?: UiContribution<PageProps>
-  area?: string
-}) {
+export function Sidebar({ ctx, navProps, area }: { ctx: Context; navProps: NavMenuProps; area?: string }) {
   const t = useT()
   useFeatureState()
   usePolicyRevision(ctx)
@@ -245,10 +235,7 @@ export function Sidebar({
   const items = isSettings ? settingsItems : menuItems.filter((entry) => !entry.area || !area || entry.area === area)
   const visibleItems = useMemo(() => filterMenuItems(items, ctx), [ctx, items])
   const visible = useMemo(() => renderMenuTree(visibleItems, navProps), [navProps, visibleItems])
-  const title =
-    page?.label ||
-    visibleItems.find((entry) => navProps.current === entry.path)?.label ||
-    (isSettings ? t('shell.nav_settings') : areaLabel(area, t))
+  const title = areaLabel(area, t)
 
   const toggle = () => {
     const next = !collapsed
@@ -264,7 +251,7 @@ export function Sidebar({
     <aside className={`shell-sidebar${collapsed ? ' collapsed' : ''}`} aria-hidden={collapsed}>
       <div className="shell-sidebar-content">
         <div className="shell-sidebar-head">
-          <h1 className="shell-sidebar-title">{title}</h1>
+          <h2 className="shell-sidebar-title">{title}</h2>
           <button className="rail-button" title={t('shell.nav_collapse')} aria-label={t('shell.nav_collapse')} onClick={toggle}>
             <PanelLeftClose />
           </button>
