@@ -122,6 +122,13 @@ native buttons share a neutral `:focus-visible` ring and respect reduced motion;
 an interactive filter is a native `Button` with `aria-pressed`, not a clickable
 status `Tag`.
 
+Tables stay on Ant Design `Table`. It already owns sorting, selection, pagination
+and the empty slot, and each plugin keeps those data contracts. The agentenv
+plugin's private `AgentEnvTable` handles one dense-list overflow convention that
+no other plugin needs, so the shell does not wrap `Table` in a second component.
+Reconsider a shared thin wrapper when a second plugin needs the same column
+overflow behavior.
+
 ## 4. What the check rejects
 
 | Rejected                                                                | Because                                                                                                |
