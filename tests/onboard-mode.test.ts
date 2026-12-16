@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { ClusterInfo } from '@/types/api'
 import {
+  CLUSTER_RESTRICTED_LABEL,
   clusterActions,
   clusterCredentialKind,
+  clusterIsRestricted,
   clusterNodeCountLabel,
   clusterOnboardMode,
   clusterSpaceCountLabel,
@@ -111,6 +113,15 @@ describe('cluster count labels', () => {
     const cluster = member({ status: 'normal', nodeCount: 3, namespaceCount: 12 })
     expect(clusterNodeCountLabel(cluster)).toBe('—')
     expect(clusterSpaceCountLabel(cluster)).toBe('—')
+  })
+})
+
+describe('restricted membership', () => {
+  it('marks namespace-grain members as restricted and leaves whole clusters unmarked', () => {
+    expect(CLUSTER_RESTRICTED_LABEL).toBe('受限')
+    expect(clusterIsRestricted(member({ accessScope: 'namespace' }))).toBe(true)
+    expect(clusterIsRestricted(member({ accessScope: 'cluster' }))).toBe(false)
+    expect(clusterIsRestricted(member({}))).toBe(false)
   })
 })
 

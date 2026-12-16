@@ -31,9 +31,12 @@ import { record, userFacingError } from '../shared'
 import { clusterDefinition } from './definitions'
 import {
   CLUSTER_NODE_COUNT_HINT,
+  CLUSTER_RESTRICTED_HINT,
+  CLUSTER_RESTRICTED_LABEL,
   CLUSTER_SPACE_COUNT_HINT,
   clusterActions,
   clusterCredentialKind,
+  clusterIsRestricted,
   clusterNodeCountLabel,
   clusterOnboardMode,
   clusterSpaceCountLabel,
@@ -259,13 +262,20 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
       {
         title: '状态',
         key: 'status',
-        width: 118,
+        width: 170,
         render: (_value, cluster) => (
-          <Tooltip title={cluster.statusReason || undefined}>
-            <span>
-              <StatusBadge status={clusterStatusTone(cluster)}>{clusterStatusLabel(cluster)}</StatusBadge>
-            </span>
-          </Tooltip>
+          <Space size={4} wrap>
+            <Tooltip title={cluster.statusReason || undefined}>
+              <span>
+                <StatusBadge status={clusterStatusTone(cluster)}>{clusterStatusLabel(cluster)}</StatusBadge>
+              </span>
+            </Tooltip>
+            {clusterIsRestricted(cluster) ? (
+              <Tooltip title={CLUSTER_RESTRICTED_HINT}>
+                <Tag color="warning">{CLUSTER_RESTRICTED_LABEL}</Tag>
+              </Tooltip>
+            ) : null}
+          </Space>
         ),
       },
       { title: '角色', key: 'role', width: 100, render: (_value, cluster) => <Tag>{roleLabel(cluster)}</Tag> },
@@ -405,7 +415,7 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
           loading={query.isLoading}
           columns={columns}
           dataSource={clusters}
-          scroll={{ x: 1180 }}
+          scroll={{ x: 1240 }}
           pagination={{ pageSize: 10, hideOnSinglePage: true }}
           locale={{ emptyText: keyword ? '没有匹配的集群' : '暂无集群' }}
         />

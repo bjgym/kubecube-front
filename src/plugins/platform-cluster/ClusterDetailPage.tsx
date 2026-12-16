@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Descriptions, Modal, Space, Table, Tabs, Tag, Typography, message } from 'antd'
+import { Alert, Button, Descriptions, Modal, Space, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { FileCode2, RefreshCw, Server } from 'lucide-react'
 import { useState } from 'react'
@@ -26,7 +26,10 @@ import {
   storageClassDefinition,
 } from './definitions'
 import {
+  CLUSTER_RESTRICTED_HINT,
+  CLUSTER_RESTRICTED_LABEL,
   clusterCredentialKind,
+  clusterIsRestricted,
   clusterNodeCountLabel,
   clusterOnboardMode,
   clusterSpaceCountLabel,
@@ -187,6 +190,11 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
               children: (
                 <Space size={6} wrap>
                   <StatusBadge status={clusterStatusTone(cluster)}>{clusterStatusLabel(cluster)}</StatusBadge>
+                  {clusterIsRestricted(cluster) ? (
+                    <Tooltip title={CLUSTER_RESTRICTED_HINT}>
+                      <Tag color="warning">{CLUSTER_RESTRICTED_LABEL}</Tag>
+                    </Tooltip>
+                  ) : null}
                   {cluster.statusReason ? <Typography.Text type="secondary">{cluster.statusReason}</Typography.Text> : null}
                 </Space>
               ),
@@ -205,6 +213,7 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
             // cluster-grain members, whose verification is the state machine.
             ...(cluster.accessScope === 'namespace'
               ? [
+                  { key: 'restricted', label: '访问范围', children: '受限（仅被管辖命名空间）' },
                   { key: 'managedNs', label: '管辖命名空间', children: cluster.managedNamespace || '—' },
                   {
                     key: 'verified',
