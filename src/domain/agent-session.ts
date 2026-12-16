@@ -64,6 +64,21 @@ export function sessionProblem(form: { name: string; mode: SessionInput['mode'];
   return ttlProblem(form.ttl || '')
 }
 
+/**
+ * Why a session cannot be connected to an AI client yet, or null when it can.
+ *
+ * Token issuance is only legal for a Ready session. Saying "wait for Ready" on
+ * an expired or revoked row hides the real answer — those sessions can never
+ * become Ready again, so the operator has to create a new one.
+ */
+export function sessionConnectBlockedReason(phase: string | undefined): string | null {
+  if (phase === 'Ready') return null
+  if (phase === 'Pending') return '会话还在准备中，就绪后才能接入 AI'
+  if (phase === 'Expired') return '会话已过期，不能再签发令牌；请新建会话'
+  if (phase === 'Revoked') return '会话已撤销，不能接入；请新建会话'
+  return '只有就绪的会话可以接入 AI'
+}
+
 /** The two effects an authorisation can carry. */
 export const PERMISSION_EFFECTS: Array<{ value: AgentPermissionInput['effect']; label: string; hint: string }> = [
   { value: 'Allow', label: '允许', hint: '会话可以操作命中的对象' },

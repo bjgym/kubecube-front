@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, Typography, message } from 'antd'
+import { Alert, Button, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, Tooltip, Typography, message } from 'antd'
 import { KeyRound, Plus, RefreshCw, RotateCcw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
@@ -8,7 +8,14 @@ import { EmptyState, LoadingState, StatusBadge, toneTagColor } from '@/shell/com
 import { Panel, PanelToolbar, SectionTitle } from '@/shell/components/primitives.tsx'
 import type { AgentSession, ResourceGroup } from '@/types/agent'
 import { sessionCreateDenied } from '@/domain/agent-access'
-import { sessionInput, sessionProblem, SESSION_MODES, SESSION_TTL_OPTIONS, validTtl } from '@/domain/agent-session'
+import {
+  sessionConnectBlockedReason,
+  sessionInput,
+  sessionProblem,
+  SESSION_MODES,
+  SESSION_TTL_OPTIONS,
+  validTtl,
+} from '@/domain/agent-session'
 import { agentMcpClientConfigs, agentMcpEndpoint } from '@/domain/agent-onboarding'
 import { userFacingError } from '../../shared'
 import { formatDate, fromNow } from '@/utils/format'
@@ -141,36 +148,51 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
     })
   }
 
-  const sessionActions = (record: AgentSession) => (
-    <Space wrap>
+  const sessionActions = (record: AgentSession) => {
+    const blockedReason = sessionConnectBlockedReason(record.status?.phase || 'Pending')
+    const connectButton = (
       <Button
         size="small"
         type="link"
         icon={<KeyRound size={13} />}
         data-test={`issue-token-${record.metadata.name}`}
-        disabled={record.status?.phase !== 'Ready' || issueToken.isPending}
-        title={record.status?.phase !== 'Ready' ? '会话就绪后才能接入 AI' : undefined}
+        disabled={Boolean(blockedReason) || issueToken.isPending}
         onClick={() => requestIssueToken(record)}
       >
         接入 AI
       </Button>
-      {record.status?.phase !== 'Revoked' ? (
-        <Popconfirm
-          title={`撤销会话 ${record.metadata.name}？`}
-          description="撤销后该会话的令牌立即失效。"
-          okText="撤销"
-          cancelText="取消"
-          onConfirm={() => revoke.mutate(record)}
-        >
-          <Button size="small" type="link" danger icon={<RotateCcw size={13} />}>
-            撤销
-          </Button>
-        </Popconfirm>
-      ) : null}
-    </Space>
-  )
+    )
+    return (
+      <Space wrap>
+        {blockedReason ? (
+          <Tooltip title={blockedReason}>
+            <span>{connectButton}</span>
+          </Tooltip>
+        ) : (
+          connectButton
+        )}
+        {record.status?.phase !== 'Revoked' ? (
+          <Popconfirm
+            title={`撤销会话 ${record.metadata.name}？`}
+            description="撤销后该会话的令牌立即失效。"
+            okText="撤销"
+            cancelText="取消"
+            onConfirm={() => revoke.mutate(record)}
+          >
+            <Button size="small" type="link" danger icon={<RotateCcw size={13} />}>
+              撤销
+            </Button>
+          </Popconfirm>
+        ) : null}
+      </Space>
+    )
+  }
 
   const sessionItems = sessions.data?.items ?? []
+  const staleOnly =
+    !sessions.isLoading &&
+    sessionItems.length > 0 &&
+    sessionItems.every((session) => ['Expired', 'Revoked'].includes(session.status?.phase || ''))
 
   return (
     <div>
@@ -198,6 +220,19 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
           showIcon
           title={`正在等待会话 ${autoOnboard} 就绪`}
           description="页面会自动刷新，就绪后签发一次性令牌并打开接入向导，最长等待 35 秒。"
+        />
+      ) : null}
+      {staleOnly ? (
+        <Alert
+          className="mb-3"
+          type="info"
+          showIcon
+          title="当前没有可接入的会话"
+          description={
+            createDenied
+              ? '列表中的会话已经过期或被撤销，不能再签发令牌；当前账号也没有新建会话的权限，请联系管理员。'
+              : '列表中的会话已经过期或被撤销，不能再签发令牌。点击「新建会话」，就绪后会自动打开接入向导，也可以稍后在会话行点击「接入 AI」。'
+          }
         />
       ) : null}
       <Panel>

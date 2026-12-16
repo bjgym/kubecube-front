@@ -9,6 +9,7 @@ import {
   PERMISSION_EFFECTS,
   SESSION_MODES,
   SESSION_TTL_OPTIONS,
+  sessionConnectBlockedReason,
   sessionInput,
   sessionProblem,
   TTL_OPTIONS,
@@ -45,6 +46,18 @@ describe('session input', () => {
     expect(TTL_OPTIONS.map((entry) => entry.value)).toEqual(['', '30m', '2h', '8h', '24h', '168h'])
     expect(SESSION_TTL_OPTIONS.map((entry) => entry.value)).toEqual(['', '30m', '2h', '8h'])
     expect(SESSION_MODES.find((entry) => entry.value === 'sandbox')?.hint).toContain('变更单')
+  })
+})
+
+describe('session connect availability', () => {
+  it('allows only a ready session and explains every blocked phase', () => {
+    expect(sessionConnectBlockedReason('Ready')).toBeNull()
+    expect(sessionConnectBlockedReason('Pending')).toContain('准备中')
+    expect(sessionConnectBlockedReason('Expired')).toContain('已过期')
+    expect(sessionConnectBlockedReason('Expired')).toContain('新建会话')
+    expect(sessionConnectBlockedReason('Revoked')).toContain('已撤销')
+    expect(sessionConnectBlockedReason('Revoked')).toContain('新建会话')
+    expect(sessionConnectBlockedReason(undefined)).toContain('只有就绪')
   })
 })
 

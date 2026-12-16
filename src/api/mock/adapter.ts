@@ -1107,7 +1107,12 @@ export const mockAdapter: AxiosAdapter = async (config) => {
           tokenJTI: `jti-${session.metadata.name}`,
         }
       }
-      const items = agentSessions.filter((session) => session.metadata.namespace === ns && session.spec.groupRef?.name === group)
+      const stale = typeof window !== 'undefined' && window.localStorage.getItem('kubecube-mock-stale-sessions') === '1'
+      const items = agentSessions
+        .filter((session) => session.metadata.namespace === ns && session.spec.groupRef?.name === group)
+        .map((session, index) =>
+          stale ? { ...session, status: { ...session.status, phase: index % 2 === 0 ? 'Expired' : 'Revoked' } } : session,
+        )
       return response(config, { items: clone(items), total: items.length })
     }
     if (method === 'POST') {

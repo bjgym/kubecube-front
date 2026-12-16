@@ -1012,6 +1012,23 @@ test('agent session flow creates a session and reveals its token once', async ({
   await screenshot(page, 'agent-sessions')
 })
 
+test('an expired or revoked session explains why it cannot connect', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('kubecube-mock-stale-sessions', '1'))
+  await login(page, `/control/agent/resource-groups/online-shop/shop-web?${scope}`)
+  await expect(page.getByText('当前没有可接入的会话', { exact: true })).toBeVisible()
+  const actions = page.getByRole('button', { name: '接入 AI', exact: true })
+  await expect(actions).toHaveCount(2)
+  for (const action of await actions.all()) await expect(action).toBeDisabled()
+
+  // The disabled action carries the real phase, not a generic "wait for Ready"
+  // that would leave an expired session looking like it only needs more time.
+  await actions.first().locator('xpath=..').hover()
+  await expect(page.getByText('会话已过期，不能再签发令牌；请新建会话', { exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: '新建会话', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: /新建会话/ })).toBeVisible()
+})
+
 test('agent session actions remain reachable on a narrow screen', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await login(page, `/control/agent/resource-groups/online-shop/shop-web?${scope}`)
