@@ -17,6 +17,8 @@ interface EChartClick {
   data?: Record<string, unknown>
 }
 
+const ALL_NAMESPACES = '__all__'
+
 export function GraphView({
   api,
   cluster,
@@ -59,7 +61,10 @@ export function GraphView({
   const namespaceOptions = useMemo(() => {
     const names = (namespaces.data ?? []).map((item) => item.name)
     if (fixedNamespace && !names.includes(fixedNamespace)) names.push(fixedNamespace)
-    return names.sort((left, right) => left.localeCompare(right)).map((name) => ({ label: name, value: name }))
+    return [
+      { label: '全部命名空间', value: ALL_NAMESPACES },
+      ...names.sort((left, right) => left.localeCompare(right)).map((name) => ({ label: name, value: name })),
+    ]
   }, [fixedNamespace, namespaces.data])
 
   return (
@@ -86,11 +91,11 @@ export function GraphView({
             size="small"
             className="min-w-52"
             placeholder="全部命名空间"
-            value={effectiveNamespace || undefined}
+            value={effectiveNamespace || ALL_NAMESPACES}
             loading={namespaces.isLoading}
             options={namespaceOptions}
             onChange={(value) => {
-              setNamespaceFilter(value ?? '')
+              setNamespaceFilter(value === ALL_NAMESPACES ? '' : (value ?? ''))
               setSelectedNode(null)
               setSelectedEdge(null)
             }}
