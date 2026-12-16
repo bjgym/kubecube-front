@@ -1,7 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { userApi } from '@/api/auth'
+import { OpenApiPage } from '@/plugins/openapi/index'
 import { UserListPage } from '@/plugins/platform-org/UserListPage'
 
 vi.mock('@/api/auth', () => ({
@@ -13,6 +15,9 @@ vi.mock('@/api/auth', () => ({
     downloadTemplate: vi.fn(),
     importUsers: vi.fn(),
     downloadKubeconfigs: vi.fn(),
+    keys: vi.fn(),
+    createKey: vi.fn(),
+    deleteKey: vi.fn(),
   },
 }))
 
@@ -23,17 +28,14 @@ const admin = {
   spec: { displayName: '平台管理员', state: 'normal', loginType: 'normal', email: 'admin@example.com' },
 }
 
-function renderPage() {
+function renderPage(node: ReactNode = <UserListPage ctx={{} as never} />) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
-  return render(
-    <QueryClientProvider client={client}>
-      <UserListPage ctx={{} as never} />
-    </QueryClientProvider>,
-  )
+  return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>)
 }
 
 beforeEach(() => {
   vi.mocked(userApi.list).mockReset()
+  vi.mocked(userApi.keys).mockReset()
 })
 
 afterEach(cleanup)
@@ -67,5 +69,16 @@ describe('main-list empty and failure states', () => {
     fireEvent.click(screen.getByRole('button', { name: '清空筛选' }))
     expect(await screen.findByText('admin')).toBeTruthy()
     expect((input as HTMLInputElement).value).toBe('')
+  })
+
+  it('offers retry on a failed read and explains an empty OpenAPI key list', async () => {
+    vi.mocked(userApi.keys).mockRejectedValueOnce(new Error('密钥服务不可用')).mockResolvedValueOnce({ items: [], total: 0 })
+    renderPage(<OpenApiPage />)
+
+    expect(await screen.findByText('密钥列表加载失败')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }))
+
+    expect(await screen.findByText('暂无 API 密钥')).toBeTruthy()
+    expect(screen.getByText('创建密钥后，可在此查看访问凭证与最近使用情况。')).toBeTruthy()
   })
 })

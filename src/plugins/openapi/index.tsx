@@ -46,7 +46,7 @@ function formatDate(value: string): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
 }
 
-function OpenApiPage() {
+export function OpenApiPage() {
   const queryClient = useQueryClient()
   const keysQuery = useQuery({ queryKey: ['openapi-keys'], queryFn: userApi.keys })
   const createMutation = useMutation({

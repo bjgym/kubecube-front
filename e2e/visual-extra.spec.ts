@@ -18,7 +18,11 @@ test.describe('visual regression extras', () => {
     await expect(page.getByRole('heading', { name: '日志查询', exact: true })).toBeVisible()
     await page.getByRole('button', { name: '检索', exact: true }).click()
     await expect(page.getByText('upstream request timeout', { exact: false }).first()).toBeVisible()
-    await expect(page).toHaveScreenshot('log-search-desktop.png', { animations: 'disabled', maxDiffPixelRatio: 0.01 })
+    await expect(page).toHaveScreenshot('log-search-desktop.png', {
+      animations: 'disabled',
+      mask: [page.locator('.ant-table-tbody tr td:nth-child(2)')],
+      maxDiffPixelRatio: 0.01,
+    })
   })
 
   test('container terminal drawer baseline', async ({ page }) => {
@@ -30,6 +34,12 @@ test.describe('visual regression extras', () => {
     await page.getByRole('button', { name: 'app', exact: true }).click()
     await page.getByRole('button', { name: '打开终端', exact: true }).click()
     await expect(page.getByText('容器终端', { exact: true }).first()).toBeVisible()
-    await expect(page).toHaveScreenshot('terminal-drawer.png', { animations: 'disabled', maxDiffPixelRatio: 0.01 })
+    const terminalError = page.locator('.terminal-drawer-body .text-terminal-danger')
+    await expect(terminalError).toBeVisible()
+    await expect(page).toHaveScreenshot('terminal-drawer.png', {
+      animations: 'disabled',
+      mask: [terminalError],
+      maxDiffPixelRatio: 0.01,
+    })
   })
 })

@@ -23,19 +23,6 @@ test('workspace filters distinguish no matches and let the operator clear them',
   await expect(page.getByText('online-shop', { exact: true }).first()).toBeVisible()
 })
 
-test('deleting the last OpenAPI key leaves an explanatory empty state', async ({ page }) => {
-  await login(page, '/settings/openapi')
-  const row = page.locator('tr').filter({ hasText: 'ak_prod_9f27c1a684f24bd2' }).first()
-  await expect(row).toBeVisible()
-  await row.getByRole('button', { name: '删除', exact: true }).click()
-  const confirm = page.locator('.ant-modal-confirm')
-  await expect(confirm).toBeVisible()
-  await confirm.getByRole('button', { name: '确认删除', exact: true }).click()
-
-  await expect(page.getByText('暂无 API 密钥', { exact: true })).toBeVisible()
-  await expect(page.getByText('创建密钥后，可在此查看访问凭证与最近使用情况。', { exact: true })).toBeVisible()
-})
-
 test('an alert-rule filter offers clearing when nothing matches', async ({ page }) => {
   await login(page, `/control/PrometheusRule/list?${scope}`)
   const search = page.getByPlaceholder('搜索规则名称')
