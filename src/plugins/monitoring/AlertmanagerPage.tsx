@@ -8,7 +8,7 @@ import { clusterApi } from '@/api/cluster'
 import { resourceApi } from '@/api/resource'
 import { alertNamespace, alertNamespaceHint, projectNamespaceOf } from '@/domain/alert-namespace'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { ErrorState } from '@/shell/components/feedback.tsx'
+import { EmptyState, ErrorState } from '@/shell/components/feedback.tsx'
 import { FieldGrid, Panel, PanelBody, PanelToolbar, Section } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import type { KubeResource } from '@/types/api'
@@ -63,7 +63,9 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
       ),
     enabled: Boolean(targetCluster && namespace),
   })
-  const configs = (configsQuery.data?.items || []).filter((item) => item.metadata.name.toLowerCase().includes(keyword.trim().toLowerCase()))
+  const term = keyword.trim()
+  const configs = (configsQuery.data?.items || []).filter((item) => item.metadata.name.toLowerCase().includes(term.toLowerCase()))
+  const failedWithoutData = configsQuery.isError && !configsQuery.data
   const saveMutation = useMutation({
     mutationFn: async (values: ConfigFormValues) => {
       // Both edits and creates land on the spec the config already has: an
@@ -215,7 +217,7 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
           </>
         }
       />
-      {configsQuery.isError ? (
+      {configsQuery.isError && configsQuery.data ? (
         <div className="mb-3">
           <ErrorState
             title="告警配置读取失败"
@@ -250,7 +252,23 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
           dataSource={configs}
           scroll={{ x: 820 }}
           pagination={{ pageSize: 10, hideOnSinglePage: true }}
-          locale={{ emptyText: keyword ? '没有匹配的告警配置' : '暂无告警配置' }}
+          locale={{
+            emptyText: failedWithoutData ? (
+              <ErrorState
+                title="告警配置加载失败"
+                description={userFacingError(configsQuery.error)}
+                onRetry={() => void configsQuery.refetch()}
+              />
+            ) : term ? (
+              <EmptyState
+                text="没有匹配的告警配置"
+                hint={`未找到与“${term}”匹配的配置名称。`}
+                action={<Button onClick={() => setKeyword('')}>清空筛选</Button>}
+              />
+            ) : (
+              <EmptyState text="暂无告警配置" hint={targetCluster ? '新增告警配置后，可在此管理路由与接收人。' : '请先选择集群。'} />
+            ),
+          }}
         />
       </Panel>
       <Modal

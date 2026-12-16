@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react'
 import { resourceApi, type ResourceDefinition } from '@/api/resource'
 import { clusterApi } from '@/api/cluster'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { ErrorState, toneTagColor } from '@/shell/components/feedback.tsx'
+import { EmptyState, ErrorState, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Field, FieldGrid, Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import type { KubeResource } from '@/types/api'
@@ -119,7 +119,9 @@ export function AlertRuleListPage({ ctx, platform }: { ctx: Context; platform: b
       resourceApi.list(prometheusRuleDefinition, { cluster: targetCluster, namespace }, { pageNum: 1, pageSize: 1000 }, { silent: true }),
     enabled: Boolean(targetCluster && namespace),
   })
-  const rules = (rulesQuery.data?.items || []).filter((rule) => rule.metadata.name.toLowerCase().includes(keyword.trim().toLowerCase()))
+  const term = keyword.trim()
+  const rules = (rulesQuery.data?.items || []).filter((rule) => rule.metadata.name.toLowerCase().includes(term.toLowerCase()))
+  const failedWithoutData = rulesQuery.isError && !rulesQuery.data
   const deleteMutation = useMutation({
     mutationFn: (rule: KubeResource) =>
       resourceApi.delete(prometheusRuleDefinition, { cluster: targetCluster, namespace, name: rule.metadata.name }),
@@ -227,7 +229,7 @@ export function AlertRuleListPage({ ctx, platform }: { ctx: Context; platform: b
           </>
         }
       />
-      {rulesQuery.isError ? (
+      {rulesQuery.isError && rulesQuery.data ? (
         <div className="mb-3">
           <ErrorState
             title="告警规则读取失败，当前仍显示上次成功加载的数据。"
@@ -261,7 +263,23 @@ export function AlertRuleListPage({ ctx, platform }: { ctx: Context; platform: b
           dataSource={rules}
           scroll={{ x: 850 }}
           pagination={{ pageSize: 10, hideOnSinglePage: true }}
-          locale={{ emptyText: keyword ? '没有匹配的告警规则' : '暂无告警规则' }}
+          locale={{
+            emptyText: failedWithoutData ? (
+              <ErrorState
+                title="告警规则加载失败"
+                description={userFacingError(rulesQuery.error)}
+                onRetry={() => void rulesQuery.refetch()}
+              />
+            ) : term ? (
+              <EmptyState
+                text="没有匹配的告警规则"
+                hint={`未找到与“${term}”匹配的规则名称。`}
+                action={<Button onClick={() => setKeyword('')}>清空筛选</Button>}
+              />
+            ) : (
+              <EmptyState text="暂无告警规则" hint={targetCluster ? '创建告警规则后，可在此管理规则组。' : '请先选择集群与项目。'} />
+            ),
+          }}
         />
       </Panel>
     </div>

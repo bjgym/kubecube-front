@@ -37,6 +37,7 @@
 - align the colour language with the `release/v0.0.1` reference console: ink brand actions, neutral selection and focus surfaces, inverse dark-theme brand tokens, semantic green, amber, red and blue status palettes, and its green-led chart series
 - restore the UI contract checker's className/inline-style colour-literal scan and cover it with fixture-based regression tests
 - regenerate reviewed visual baselines with a fixed zh-CN browser locale, add workspace and dark-theme coverage, and repair stale visual-test selectors
+- distinguish failed, filtered-empty and genuinely empty states on the user, alert-rule, alert-config, workspace-overview and OpenAPI lists, with retry and clear-filter actions where they apply
 
 ## Build
 

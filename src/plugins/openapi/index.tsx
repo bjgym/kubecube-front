@@ -5,6 +5,7 @@ import type { TableColumnsType } from 'antd'
 import { KeyRound, Plus, RefreshCw } from 'lucide-react'
 import { userApi } from '@/api/auth.ts'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
+import { EmptyState, ErrorState } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar, SectionTitle } from '@/shell/components/primitives.tsx'
 import type { NavMenuProps } from '@/shell/ui-service.ts'
 
@@ -94,6 +95,7 @@ function OpenApiPage() {
     },
   })
   const rows = (keysQuery.data?.items || []).map(normalizeAccessKey).filter((item) => item.accessKey)
+  const failedWithoutData = keysQuery.isError && !keysQuery.data
 
   const confirmDelete = (key: AccessKey) => {
     Modal.confirm({
@@ -157,7 +159,13 @@ function OpenApiPage() {
       />
       <Alert className="mb-4" type="warning" showIcon message="请勿在代码仓库、日志或聊天工具中泄露密钥。" />
       {keysQuery.isError && keysQuery.data ? (
-        <Alert className="mb-4" type="error" showIcon message="密钥列表刷新失败，当前仍显示上次成功加载的数据。" />
+        <div className="mb-4">
+          <ErrorState
+            title="密钥列表刷新失败，当前仍显示上次成功加载的数据。"
+            description={keysQuery.error instanceof Error ? keysQuery.error.message : String(keysQuery.error)}
+            onRetry={() => void keysQuery.refetch()}
+          />
+        </div>
       ) : null}
       <Panel>
         <PanelToolbar
@@ -178,7 +186,17 @@ function OpenApiPage() {
           dataSource={rows}
           scroll={{ x: 760 }}
           pagination={{ pageSize: 10, hideOnSinglePage: true }}
-          locale={{ emptyText: keysQuery.isError ? '密钥列表加载失败，请检查网络后重试。' : '暂无 API 密钥。' }}
+          locale={{
+            emptyText: failedWithoutData ? (
+              <ErrorState
+                title="密钥列表加载失败"
+                description={keysQuery.error instanceof Error ? keysQuery.error.message : String(keysQuery.error)}
+                onRetry={() => void keysQuery.refetch()}
+              />
+            ) : (
+              <EmptyState text="暂无 API 密钥" hint="创建密钥后，可在此查看访问凭证与最近使用情况。" />
+            ),
+          }}
         />
       </Panel>
     </div>

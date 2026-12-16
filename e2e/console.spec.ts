@@ -692,15 +692,17 @@ test('member management can change a role, disable the account and remove the me
   const addDialog = page.getByRole('dialog', { name: '添加成员' })
   await expect(addDialog.getByRole('textbox').first()).toHaveValue(/项目 /)
   await addDialog.getByRole('combobox', { name: '成员账号' }).click()
-  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: 'li.na' }).first().click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: 'admin' }).first().click()
   await addDialog.getByRole('combobox', { name: '角色' }).click()
   await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: 'project-viewer' }).first().click()
   await addDialog.getByRole('button', { name: '确认添加', exact: true }).click()
   await expect(page.getByText('成员添加成功')).toBeVisible()
+  await expect(page.locator('tr').filter({ hasText: 'admin' }).first()).toContainText('project-viewer')
 
   // Change role: the backend has no verb that rewrites a binding, so the row is
   // revoked and re-granted; the table must show the new role, not both.
-  await page.getByRole('button', { name: '修改角色', exact: true }).first().click()
+  const liRow = page.locator('tr').filter({ hasText: 'li.na' }).first()
+  await liRow.getByRole('button', { name: '修改角色', exact: true }).click()
   const roleDialog = page.getByRole('dialog', { name: '修改成员角色' })
   await expect(roleDialog.getByRole('textbox').nth(2)).toHaveValue('project-viewer')
   await roleDialog.getByRole('combobox', { name: '新角色' }).click()
@@ -711,20 +713,20 @@ test('member management can change a role, disable the account and remove the me
 
   // Disable: an account action, so the confirmation must say it reaches past
   // this project before the page reports the account as disabled.
-  await page.getByRole('button', { name: '禁用账号', exact: true }).first().click()
+  await liRow.getByRole('button', { name: '禁用账号', exact: true }).click()
   const disableDialog = page.getByRole('dialog', { name: '禁用账号' })
   await expect(disableDialog).toContainText('这不只影响项目')
   await disableDialog.getByRole('button', { name: '确认禁用', exact: true }).click()
   await expect(page.getByText(/已禁用/)).toBeVisible()
-  await expect(page.getByRole('button', { name: '启用账号', exact: true }).first()).toBeVisible()
-  await page.getByRole('button', { name: '启用账号', exact: true }).first().click()
+  await expect(liRow.getByRole('button', { name: '启用账号', exact: true })).toBeVisible()
+  await liRow.getByRole('button', { name: '启用账号', exact: true }).click()
   await page.getByRole('dialog', { name: '启用账号' }).getByRole('button', { name: '确认启用', exact: true }).click()
   await expect(page.getByText(/已启用/)).toBeVisible()
 
   // Remove: the binding is deleted by the name the cluster holds, so the member
   // actually disappears instead of the delete reporting success over a name
   // that never existed.
-  await page.getByRole('button', { name: '移除成员', exact: true }).first().click()
+  await liRow.getByRole('button', { name: '移除成员', exact: true }).click()
   await page.getByRole('button', { name: '确认移除', exact: true }).click()
   await expect(page.getByText('成员已移除')).toBeVisible()
   await expect(page.locator('tr').filter({ hasText: 'li.na' })).toHaveCount(0)

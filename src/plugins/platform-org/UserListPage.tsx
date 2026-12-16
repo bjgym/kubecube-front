@@ -6,7 +6,7 @@ import { Download, MoreHorizontal, Plus, RefreshCw, Search, Upload as UploadIcon
 import { useState } from 'react'
 import { userApi } from '@/api/auth'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
+import { EmptyState, ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import type { KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
@@ -172,6 +172,12 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
 
   const rows = usersQuery.data?.items || []
   const total = usersQuery.data?.total ?? rows.length
+  const failedWithoutData = usersQuery.isError && !usersQuery.data
+  const clearSearch = () => {
+    setSearchInput('')
+    setSearch('')
+    setPagination((current) => ({ ...current, pageNum: 1 }))
+  }
   const columns: TableColumnsType<KubeResource> = [
     {
       title: '登录账号',
@@ -258,7 +264,7 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
           </>
         }
       />
-      {usersQuery.isError ? (
+      {usersQuery.isError && usersQuery.data ? (
         <div className="mb-3">
           <ErrorState
             title="用户列表刷新失败，当前仍显示上次成功加载的数据。"
@@ -316,7 +322,23 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
             showSizeChanger: true,
             onChange: (pageNum, pageSize) => setPagination({ pageNum, pageSize }),
           }}
-          locale={{ emptyText: search ? '没有匹配的用户' : '暂无用户' }}
+          locale={{
+            emptyText: failedWithoutData ? (
+              <ErrorState
+                title="用户列表加载失败"
+                description={userFacingError(usersQuery.error)}
+                onRetry={() => void usersQuery.refetch()}
+              />
+            ) : search ? (
+              <EmptyState
+                text="没有匹配的用户"
+                hint={`未找到与“${search}”匹配的登录账号。`}
+                action={<Button onClick={clearSearch}>清空筛选</Button>}
+              />
+            ) : (
+              <EmptyState text="暂无用户" hint="新增用户后，可在此维护账号信息与状态。" />
+            ),
+          }}
         />
       </Panel>
 

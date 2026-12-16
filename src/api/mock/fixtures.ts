@@ -489,7 +489,7 @@ export const resources: Record<string, KubeResource[]> = {
     {
       apiVersion: 'monitoring.coreos.com/v1',
       kind: 'PrometheusRule',
-      metadata: metadata('shop-service-alerts'),
+      metadata: metadata('shop-service-alerts', 'online-business'),
       spec: {
         groups: [
           {
@@ -511,7 +511,7 @@ export const resources: Record<string, KubeResource[]> = {
     {
       apiVersion: 'monitoring.coreos.com/v1alpha1',
       kind: 'AlertmanagerConfig',
-      metadata: metadata('shop-notifications'),
+      metadata: metadata('shop-notifications', 'online-business'),
       spec: { route: { receiver: 'feishu-oncall' }, receivers: [{ name: 'feishu-oncall' }] },
     },
   ],

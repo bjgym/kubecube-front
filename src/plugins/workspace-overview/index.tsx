@@ -9,7 +9,7 @@ import { scopeApi } from '@/api/scope.ts'
 import { namespaceLabelSelector, namespaceProject, namespaceTenant, workspaceNamespace } from '@/domain/tenancy'
 import { clusterOptions, filterWorkspaces } from '@/domain/workspace-filter'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
-import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
+import { EmptyState, ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { Metric, MetricGroup, Panel, PanelToolbar, SectionTitle } from '@/shell/components/primitives.tsx'
 import { useAuthState } from '@/shell/auth-service.ts'
 import { useScopeState, type ScopeState } from '@/shell/scope-service.ts'
@@ -132,6 +132,11 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
     })),
     { keyword, cluster: clusterFilter },
   )
+  const hasFilters = Boolean(keyword.trim() || clusterFilter.trim())
+  const clearFilters = () => {
+    setKeyword('')
+    setClusterFilter('')
+  }
   const clusters = clusterOptions(
     namespaces.map((row) => ({ name: row.metadata.name, cluster: row.cluster, clusterLabel: row.clusterLabel })),
   )
@@ -179,7 +184,7 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
           </Button>
         }
       />
-      {query.isError ? (
+      {query.isError && data ? (
         <div className="mb-4">
           <ErrorState
             title="空间总览刷新失败，当前仍显示上次成功加载的数据。"
@@ -235,6 +240,24 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
           dataSource={visible.map((entry) => entry.row)}
           scroll={{ x: 760 }}
           pagination={{ pageSize: 10, hideOnSinglePage: true }}
+          locale={{
+            emptyText:
+              query.isError && !data ? (
+                <ErrorState
+                  title="空间总览加载失败"
+                  description={query.error instanceof Error ? query.error.message : String(query.error)}
+                  onRetry={() => void query.refetch()}
+                />
+              ) : hasFilters ? (
+                <EmptyState
+                  text="没有匹配的空间"
+                  hint="当前搜索词或集群筛选没有匹配的空间。"
+                  action={<Button onClick={clearFilters}>清空筛选</Button>}
+                />
+              ) : (
+                <EmptyState text="暂无可查看的空间" hint="当前租户与项目范围内没有可查看的空间。" />
+              ),
+          }}
         />
       </Panel>
     </div>
