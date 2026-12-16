@@ -7,14 +7,8 @@
   padding: 48px 20px;
   background:
     linear-gradient(var(--color-line-soft) 1px, transparent 1px), linear-gradient(90deg, var(--color-line-soft) 1px, transparent 1px),
-    radial-gradient(ellipse 75% 65% at 0% 0%, var(--color-login-glow) 0%, transparent 72%),
-    radial-gradient(ellipse 65% 60% at 100% 15%, var(--color-login-glow) 0%, transparent 76%), var(--color-bg);
-  background-size:
-    42px 42px,
-    42px 42px,
-    auto,
-    auto,
-    auto;
+    var(--color-bg);
+  background-size: 42px 42px;
 }
 
 .login-page::before {

@@ -20,6 +20,9 @@
   --color-lane: #fbfcfe;
   --color-hover: #f2f4f7;
 
+  /* Cool blue-purple workspace backdrop sampled from the release task page. */
+  --gradient-shell: linear-gradient(180deg, #f9fafe 0%, #f2f6fe 52%, #ecf1fd 100%);
+
   /* Lines. `soft` separates blocks, `line` outlines interactive edges. */
   --color-line-soft: #ebedf0;
   --color-line: #e5e7eb;
@@ -29,9 +32,6 @@
   --color-accent-deep: #111418;
   --color-accent-soft: #f2f4f7;
   --color-accent-fg: #ffffff;
-
-  /* Login backdrop. The release purple, softened into a decorative glow. */
-  --color-login-glow: rgba(126, 34, 206, 0.28);
 
   /* Text, in three readable levels. `sub` is the tertiary level. */
   --color-text: #1f2329;
@@ -121,13 +121,13 @@ html.dark {
   --color-surface-raised: #22262c;
   --color-lane: #22262c;
   --color-hover: #2a2e34;
+  --gradient-shell: linear-gradient(180deg, #1f2329 0%, #1c2028 52%, #1c1b28 100%);
   --color-line-soft: #33383f;
   --color-line: #3a3f46;
   --color-accent: #e6e8eb;
   --color-accent-deep: #f2f4f7;
   --color-accent-soft: #2a2e34;
   --color-accent-fg: #17191e;
-  --color-login-glow: rgba(168, 85, 247, 0.18);
   --color-text: #e6e8eb;
   --color-text-weak: #9da3ac;
   --color-text-sub: #8a8f99;

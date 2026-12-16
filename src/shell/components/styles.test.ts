@@ -8,7 +8,7 @@ const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.m
 
 const tokensCss = read('../tokens.css')
 const tailwindCss = read('../tailwind.css')
-const loginCss = read('../../plugins/auth/login.css')
+const shellCss = read('../app.css')
 
 function contrast(foreground: string, background: string): number {
   const luminance = (hex: string) => {
@@ -66,10 +66,10 @@ describe('the token vocabulary', () => {
     }
   })
 
-  it('keeps the login purple glow tokenised in both themes', () => {
-    expect(tokensCss).toMatch(/--color-login-glow:\s*rgba\(126, 34, 206, 0\.28\)/)
-    expect(tokensCss).toMatch(/--color-login-glow:\s*rgba\(168, 85, 247, 0\.18\)/)
-    expect(loginCss).toMatch(/radial-gradient\([^;]*var\(--color-login-glow\)/)
+  it('keeps the release cool blue-purple backdrop on the main workspace', () => {
+    expect(tokensCss).toMatch(/--gradient-shell:\s*linear-gradient\(180deg, #f9fafe 0%, #f2f6fe 52%, #ecf1fd 100%\)/)
+    expect(tokensCss).toMatch(/--gradient-shell:\s*linear-gradient\(180deg, #1f2329 0%, #1c2028 52%, #1c1b28 100%\)/)
+    expect(shellCss).toMatch(/\.shell-main\s*\{[^}]*background:\s*var\(--gradient-shell\)/s)
   })
 })
 

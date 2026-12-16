@@ -334,6 +334,7 @@ select {
   min-height: 0;
   overflow: auto;
   padding: 20px 24px;
+  background: var(--gradient-shell);
 }
 
 .shell[data-page-layout='full-width'] .shell-rail {
