@@ -48,6 +48,7 @@
 
 ## Bug fix
 
+- correct what the session dialog's 有效期 means: the field is 沙箱有效期 (`spec.sandbox.ttl`), shown only for sandbox sessions, while the session's own expiry is written by the controller from the platform default (2 hours in the current deployment) and the resource group's cap (8 hours maximum) and cannot be extended after creation; the earlier 有效期 label could be read as extending the session itself
 - give the namespace filter an explicit 全部命名空间 option, so a selected namespace can return to the cluster-wide graph without clearing the field
 - spell out what 添加成员 asks for: 对象 means an existing Kubernetes resource in the group's namespace (for example a Deployment named `web`), not an image or an application name; the dialog says so with examples, asks for the resource type before the API version and matches Deployment/StatefulSet to `apps/v1` and ConfigMap/Service to `v1` automatically
 - explain why a session's 接入 AI action is disabled: only a Ready session can issue a token, so expired and revoked sessions now say so in a banner above the list and in each disabled action's tooltip, and point the operator to 新建会话 instead of showing the same grey button with no reason

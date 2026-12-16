@@ -47,6 +47,7 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
   const [createOpen, setCreateOpen] = useState(false)
   const [autoOnboard, setAutoOnboard] = useState('')
   const [form] = Form.useForm<SessionForm>()
+  const selectedMode = Form.useWatch('mode', form) || group.spec.agent?.defaultMode || 'readonly'
   const namespace = group.metadata.namespace || ''
   const name = group.metadata.name
 
@@ -406,7 +407,7 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
           showIcon
           className="mb-3"
           title="创建后由控制器准备会话"
-          description="创建回答 202，此时还没有令牌。会话就绪后会自动打开接入向导；也可以在会话行点击「接入 AI」随时签发新令牌。"
+          description="创建回答 202，此时还没有令牌。会话就绪后会自动打开接入向导；也可以在会话行点击「接入 AI」。会话到期或撤销后不能再接入，只能新建会话。"
         />
         <Form form={form} layout="vertical" initialValues={{ mode: group.spec.agent?.defaultMode || 'readonly' }}>
           <Form.Item name="name" label="会话名称" rules={[{ required: true, message: '会话名称不能为空' }]}>
@@ -418,23 +419,27 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
           <Form.Item name="client" label="AI 客户端（可选）">
             <Input placeholder="例如 claude-code；留空使用默认客户端" />
           </Form.Item>
-          <Form.Item
-            name="ttl"
-            label="有效期（可选）"
-            rules={[
-              {
-                validator: async (_rule, value) => {
-                  if (!validTtl(String(value || ''))) throw new Error('请选择或填写 30m、8h 这样的时长')
+          {selectedMode === 'sandbox' ? (
+            <Form.Item
+              name="ttl"
+              preserve={false}
+              label="沙箱有效期（可选）"
+              extra="仅沙箱会话使用；会话本身的有效期由平台与资源组上限决定（当前部署默认 2 小时，最长 8 小时），到期后只能新建。"
+              rules={[
+                {
+                  validator: async (_rule, value) => {
+                    if (!validTtl(String(value || ''))) throw new Error('请选择或填写 30m、8h 这样的时长')
+                  },
                 },
-              },
-            ]}
-          >
-            <Select
-              allowClear
-              placeholder="不限制"
-              options={SESSION_TTL_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
-            />
-          </Form.Item>
+              ]}
+            >
+              <Select
+                allowClear
+                placeholder="不限制"
+                options={SESSION_TTL_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
+              />
+            </Form.Item>
+          ) : null}
         </Form>
       </Modal>
     </div>
