@@ -18,6 +18,8 @@ import {
   releaseIsAdministratorOnly,
   spaceActionStates,
   spaceLevelLabel,
+  spaceMatchesManagement,
+  spaceOwnership,
   spaceRow,
   structural,
   type SpaceRow,
@@ -264,6 +266,29 @@ describe('space level policy', () => {
   })
 })
 
+describe('namespace-grain member space', () => {
+  const grain = spaceRow({
+    namespace: 'gym',
+    cluster: 'sit-98',
+    clusterName: '98',
+    unmanaged: true,
+    namespaceBody: { metadata: { name: 'gym' }, status: { phase: 'Active' } },
+  })
+
+  // The backend marks a namespace-grain member's one namespace unmanaged
+  // because no tenant or project owns it. The console still counts it as the
+  // managed namespace the cluster record holds, and marks it restricted so it
+  // is not offered as an adoptable namespace.
+  it('presents the grain managed namespace as restricted and keeps it under 已纳管', () => {
+    expect(spaceOwnership(grain, true)).toBe('restricted')
+    expect(spaceOwnership(grain, false)).toBe('unmanaged')
+    expect(spaceMatchesManagement(grain, true, 'managed')).toBe(true)
+    expect(spaceMatchesManagement(grain, true, 'unmanaged')).toBe(false)
+    expect(spaceMatchesManagement(grain, true, '')).toBe(true)
+    expect(spaceMatchesManagement(grain, false, 'unmanaged')).toBe(true)
+  })
+})
+
 // Every row answers every action: the menu keeps a refused action visible and
 // greyed, so the reasons are part of the contract rather than a decoration.
 const admin: SpaceViewer = { platformAdmin: true }
@@ -390,5 +415,20 @@ describe('spaceActionStates', () => {
   it('offers an administrator the same actions unchanged', () => {
     expect(reasons(unmanaged, admin).onboard).toBe('')
     expect(reasons(managed, admin).offboard).toBe('')
+  })
+
+  it('keeps every tenancy action refused on a namespace-grain managed namespace', () => {
+    const grain = spaceRow({
+      namespace: 'gym',
+      cluster: 'sit-98',
+      unmanaged: true,
+      namespaceBody: { metadata: { name: 'gym' } },
+    })
+    const grainAdmin: SpaceViewer = { platformAdmin: true, namespaceGrain: true }
+    const states = spaceActionStates(grain, grainAdmin)
+    expect(states.map((state) => state.action)).toEqual([...SPACE_ACTIONS])
+    for (const state of states) {
+      expect(state.reason).toContain('命名空间粒度成员')
+    }
   })
 })

@@ -105,6 +105,47 @@ export const SPACE_ACTION_LABELS: Record<SpaceAction, string> = {
 }
 
 /**
+ * A namespace-grain member's managed namespace is not at any tenancy level:
+ * no tenant or project owns it. The console still shows it as the namespace the
+ * member's cluster record manages, marked 受限, instead of as an unowned
+ * namespace that an operator could adopt. The tenancy space actions do not
+ * apply to it — the backend refuses onboarding, release and quota management
+ * for the grain — so every row action names that refusal.
+ */
+export const NAMESPACE_GRAIN_SPACE_HINT =
+  '命名空间粒度成员：平台只被授权管理其被管辖命名空间，它不归属租户或项目，不参与空间纳管、配额与释放'
+
+export const NAMESPACE_GRAIN_ACTION_REASONS: Record<SpaceAction, string> = {
+  onboard: '命名空间粒度成员只管理其被管辖命名空间，不支持纳入租户或项目',
+  offboard: '命名空间粒度成员只管理其被管辖命名空间，不支持取消纳管',
+  edit: '命名空间粒度成员不参与空间配额管理',
+  metadata: '命名空间粒度成员的元信息不在空间管理中编辑，请使用成员集群的 kubectl 账号',
+  delete: '命名空间粒度成员不通过空间管理删除其被管辖命名空间',
+}
+
+/**
+ * How the inventory presents a row's management state. `restricted` is the
+ * managed namespace of a namespace-grain member: the cluster record manages
+ * it, so the console counts it under 已纳管, but it is not a tenant/project
+ * space and every tenancy operation is refused.
+ */
+export type SpaceOwnership = 'managed' | 'unmanaged' | 'restricted'
+
+/** The page's 纳管状态 filter; an empty value means no filter. */
+export type SpaceManagementFilter = '' | 'managed' | 'unmanaged'
+
+export function spaceOwnership(row: SpaceRow, namespaceGrain: boolean): SpaceOwnership {
+  if (namespaceGrain) return 'restricted'
+  return row.unmanaged ? 'unmanaged' : 'managed'
+}
+
+export function spaceMatchesManagement(row: SpaceRow, namespaceGrain: boolean, filter: SpaceManagementFilter): boolean {
+  if (!filter) return true
+  const ownership = spaceOwnership(row, namespaceGrain)
+  return filter === 'unmanaged' ? ownership === 'unmanaged' : ownership !== 'unmanaged'
+}
+
+/**
  * SpaceViewer is who is asking. It is only the platform-administrator bit
  * because that is the one role the adoption endpoints check, and it is passed in
  * rather than read from a service so this stays a pure function the tests can
@@ -112,6 +153,8 @@ export const SPACE_ACTION_LABELS: Record<SpaceAction, string> = {
  */
 export interface SpaceViewer {
   platformAdmin: boolean
+  /** The row is the managed namespace of a namespace-grain member. */
+  namespaceGrain?: boolean
 }
 
 /**
@@ -146,6 +189,10 @@ export const releaseIsAdministratorOnly = '取消纳管需要平台管理员权�
  * it from being stranded with no action at all.
  */
 export function spaceActionStates(row: SpaceRow, viewer: SpaceViewer): SpaceActionState[] {
+  if (viewer.namespaceGrain) {
+    return SPACE_ACTIONS.map((action) => ({ action, reason: NAMESPACE_GRAIN_ACTION_REASONS[action] }))
+  }
+
   const admin = viewer.platformAdmin
   const owned = !row.unmanaged
 

@@ -34,6 +34,7 @@ import type { ClusterInfo, KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { record, userFacingError } from '../shared'
 import { namespaceDefinition } from './definitions'
+import { CLUSTER_RESTRICTED_LABEL, clusterIsRestricted } from './onboard-mode'
 import {
   PROTECTED_SPACE_LABELS,
   SPACE_QUOTA_FIELDS,
@@ -48,13 +49,17 @@ import {
   type SpaceQuotaForm,
 } from './space-quota'
 import {
+  NAMESPACE_GRAIN_SPACE_HINT,
   SPACE_ACTION_LABELS,
   adoptionIsAdministratorOnly,
   spaceActionStates,
+  spaceMatchesManagement,
   spaceLevelLabel,
+  spaceOwnership,
   spaceRow,
   structural,
   type SpaceAction,
+  type SpaceManagementFilter,
   type SpaceRow,
 } from './space-row'
 
@@ -172,7 +177,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   // own tenancy lives.
   const [clusterFilter, setClusterFilter] = useState('')
   const [tenantFilter, setTenantFilter] = useState('')
-  const [manageFilter, setManageFilter] = useState('')
+  const [manageFilter, setManageFilter] = useState<SpaceManagementFilter>('')
   const [keyword, setKeyword] = useState('')
 
   const [formMode, setFormMode] = useState<'create' | 'onboard'>('create')
@@ -225,6 +230,19 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   // operator explicitly asking for every cluster, so it must not fall back.
   const defaultCluster = scope.cluster || control
   const activeCluster = clusterFilter === ALL_CLUSTERS ? '' : clusterFilter || defaultCluster
+  const activeClusterInfo = clusters.find((cluster) => cluster.clusterName === activeCluster)
+  const activeRestricted = clusterIsRestricted(activeClusterInfo)
+  // A namespace-grain member is not offered as a space target and its one
+  // managed namespace is not an adoptable, unowned namespace. Both facts come
+  // from the cluster record's grain, not from the row: the backend answers the
+  // member's namespace as unmanaged because no tenant or project owns it.
+  const restrictedClusters = new Set(clusters.filter((cluster) => clusterIsRestricted(cluster)).map((cluster) => cluster.clusterName))
+  const rowIsNamespaceGrain = (row: SpaceRow) => restrictedClusters.has(row.cluster)
+  const writableClusters = clusters.filter((cluster) => !clusterIsRestricted(cluster))
+  const defaultFormCluster =
+    [activeCluster, scope.cluster, control].find((name) => name && writableClusters.some((cluster) => cluster.clusterName === name)) ||
+    writableClusters[0]?.clusterName ||
+    ''
 
   const tenantsQuery = useQuery({
     queryKey: ['namespace-tenants', control],
@@ -250,7 +268,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   // spaces the platform created and bounded to zero extra requests.
   // A structural namespace is not asked about at all: it is not a space, so "no
   // quota" is its normal state rather than a gap to report.
-  const quotaTargets = spaceRows.filter((row) => !row.unmanaged && !row.quotaMissing && !structural(row))
+  const quotaTargets = spaceRows.filter((row) => !row.unmanaged && !row.quotaMissing && !structural(row) && !rowIsNamespaceGrain(row))
   // `resourcequotas` is namespaced, so there is no cluster-wide list to ask for:
   // each space's quota is read in its own namespace. The requests are capped and
   // memoised on the set of spaces, which is what keeps one page of rows behind a
@@ -276,7 +294,9 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
     enabled: formMode === 'onboard' && !spacePinned && Boolean(formCluster),
     placeholderData: keepPreviousData,
   })
-  const adoptable = (adoptableQuery.data?.items || []).map(spaceRow).filter((row) => row.unmanaged && row.cluster === formCluster)
+  const adoptable = (adoptableQuery.data?.items || [])
+    .map(spaceRow)
+    .filter((row) => row.unmanaged && row.cluster === formCluster && !rowIsNamespaceGrain(row))
 
   const tenants = tenantsQuery.data?.items || []
   const projects = projectsQuery.data?.items || []
@@ -285,7 +305,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   const matching = rows.filter(
     (row) =>
       (!tenantFilter || row.tenant === tenantFilter) &&
-      (!manageFilter || (manageFilter === 'unmanaged') === row.unmanaged) &&
+      spaceMatchesManagement(row, rowIsNamespaceGrain(row), manageFilter) &&
       `${row.namespace} ${row.cluster} ${row.tenant} ${row.project}`.toLowerCase().includes(keyword.trim().toLowerCase()),
   )
   // 空间和结构命名空间分开列：前者是工作负载待的地方，后者是树的中间层——
@@ -320,10 +340,10 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
     spaceForm.resetFields()
     spaceForm.setFieldsValue({
       mode,
-      // In the cross-cluster view there is no cluster to inherit, so the form
-      // falls back to the control cluster rather than offering every cluster as
-      // a place a space could be created in.
-      cluster: row?.cluster || activeCluster || defaultCluster,
+      // In the cross-cluster view there is no cluster to inherit, and a
+      // namespace-grain member cannot host the tenancy space the form writes,
+      // so the form starts on a whole-cluster target.
+      cluster: row?.cluster || (activeCluster && !activeRestricted ? activeCluster : '') || defaultFormCluster,
       namespace: row?.namespace || '',
       // An unmanaged namespace has no tenant yet — that is what adoption decides —
       // so the dialog starts on the first tenant as a convenience the operator is
@@ -550,8 +570,10 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   const selectedProject = Form.useWatch('project', spaceForm)
   const tenantProjects = projects.filter((project) => projectTenant(project) === selectedTenant)
   const clusterOptions = clusters.map((cluster) => ({ value: cluster.clusterName, label: clusterTitle(cluster) }))
+  const formClusterOptions = writableClusters.map((cluster) => ({ value: cluster.clusterName, label: clusterTitle(cluster) }))
   // The filter's first entry is the cross-cluster view; the form's Select must
-  // never offer it, because a space is always created in one cluster.
+  // never offer it, or a namespace-grain member, because a space is created in
+  // one whole-cluster target.
   const clusterFilterOptions = [{ value: ALL_CLUSTERS, label: '全部集群' }, ...clusterOptions]
 
   const columns: TableColumnsType<SpaceRow> = [
@@ -593,15 +615,29 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
       title: '层级',
       key: 'level',
       width: 110,
-      render: (_value, row) => <Tag>{row.unmanaged ? '未纳管' : spaceLevelLabel(row.level)}</Tag>,
+      render: (_value, row) =>
+        spaceOwnership(row, rowIsNamespaceGrain(row)) === 'restricted' ? (
+          <Tooltip title={NAMESPACE_GRAIN_SPACE_HINT}>
+            <Tag color="warning">{CLUSTER_RESTRICTED_LABEL}</Tag>
+          </Tooltip>
+        ) : (
+          <Tag>{row.unmanaged ? '未纳管' : spaceLevelLabel(row.level)}</Tag>
+        ),
     },
     {
       title: '纳管状态',
       key: 'unmanaged',
       width: 110,
-      render: (_value, row) => (
-        <StatusBadge tone={row.unmanaged ? 'warning' : 'success'}>{row.unmanaged ? '待纳管' : '已纳管'}</StatusBadge>
-      ),
+      render: (_value, row) =>
+        spaceOwnership(row, rowIsNamespaceGrain(row)) === 'restricted' ? (
+          <Tooltip title="由命名空间粒度成员凭据直接管理，不归属租户或项目">
+            <span>
+              <StatusBadge tone="success">已纳管</StatusBadge>
+            </span>
+          </Tooltip>
+        ) : (
+          <StatusBadge tone={row.unmanaged ? 'warning' : 'success'}>{row.unmanaged ? '待纳管' : '已纳管'}</StatusBadge>
+        ),
     },
     { title: '租户', key: 'tenant', width: 140, dataIndex: 'tenant', render: (_value, row) => row.tenant || '—' },
     { title: '项目', key: 'project', width: 140, dataIndex: 'project', render: (_value, row) => row.project || '—' },
@@ -611,6 +647,9 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
       key: 'quota',
       minWidth: 230,
       render: (_value, row) => {
+        if (spaceOwnership(row, rowIsNamespaceGrain(row)) === 'restricted') {
+          return <Typography.Text type="secondary">受限成员不参与配额</Typography.Text>
+        }
         if (row.unmanaged) return <Typography.Text type="secondary">未纳管</Typography.Text>
         // A structural namespace holds no quota of its own by design; reporting it
         // as "未配置" would read as a space somebody forgot to bound.
@@ -636,7 +675,8 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
       width: 150,
       fixed: 'right',
       render: (_value, row) => {
-        const states = spaceActionStates(row, { platformAdmin })
+        const states = spaceActionStates(row, { platformAdmin, namespaceGrain: rowIsNamespaceGrain(row) })
+        const metadataState = states.find((state) => state.action === 'metadata')
         const items: MenuProps['items'] = states.map((state) => {
           const label = SPACE_ACTION_LABELS[state.action]
           return {
@@ -662,9 +702,13 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
         })
         return (
           <Space size={0}>
-            <Button type="link" size="small" onClick={() => void openMetadata(row)}>
-              元信息
-            </Button>
+            <Tooltip title={metadataState?.reason || undefined}>
+              <span>
+                <Button type="link" size="small" disabled={Boolean(metadataState?.reason)} onClick={() => void openMetadata(row)}>
+                  元信息
+                </Button>
+              </span>
+            </Tooltip>
             <Dropdown menu={{ items }} trigger={['click']} placement="bottomRight">
               <Button type="text" size="small" aria-label={`${row.namespace} 更多操作`}>
                 <MoreHorizontal size={15} />
@@ -675,6 +719,8 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
       },
     },
   ]
+
+  const adoptionReason = activeRestricted ? NAMESPACE_GRAIN_SPACE_HINT : platformAdmin ? '' : adoptionIsAdministratorOnly
 
   return (
     <div>
@@ -696,21 +742,31 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
                 from "this deployment does not offer it". A disabled antd button
                 swallows the pointer events its own tooltip needs, hence the
                 wrapper span. */}
-            <Tooltip title={platformAdmin ? undefined : adoptionIsAdministratorOnly}>
+            <Tooltip title={adoptionReason || undefined}>
               <span>
                 <Button
                   icon={<Upload size={14} />}
-                  disabled={!control || !platformAdmin}
+                  disabled={!control || !platformAdmin || activeRestricted}
                   onClick={() => openSpace('onboard')}
-                  title={platformAdmin ? undefined : adoptionIsAdministratorOnly}
+                  title={adoptionReason || undefined}
                 >
                   纳管空间
                 </Button>
               </span>
             </Tooltip>
-            <Button type="primary" icon={<Plus size={14} />} disabled={!control} onClick={() => openSpace('create')}>
-              创建空间
-            </Button>
+            <Tooltip title={activeRestricted ? NAMESPACE_GRAIN_SPACE_HINT : undefined}>
+              <span>
+                <Button
+                  type="primary"
+                  icon={<Plus size={14} />}
+                  disabled={!control || activeRestricted || !writableClusters.length}
+                  onClick={() => openSpace('create')}
+                  title={activeRestricted ? NAMESPACE_GRAIN_SPACE_HINT : undefined}
+                >
+                  创建空间
+                </Button>
+              </span>
+            </Tooltip>
           </>
         }
       />
@@ -743,6 +799,15 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
               重试
             </Button>
           }
+        />
+      ) : null}
+      {activeRestricted && activeClusterInfo ? (
+        <Alert
+          className="mb-3"
+          type="warning"
+          showIcon
+          message={`${clusterTitle(activeClusterInfo)} 是命名空间粒度成员（受限）`}
+          description={`平台只被授权管理命名空间「${activeClusterInfo.managedNamespace || '—'}」。它不归属任何租户或项目，本页把它显示为受限空间；租户/项目空间纳管、配额与释放不适用，且只有平台管理员可查看。`}
         />
       ) : null}
       <Panel>
@@ -780,7 +845,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
                 ]}
                 placeholder="全部纳管状态"
                 value={manageFilter || undefined}
-                onChange={(value) => setManageFilter(value || '')}
+                onChange={(value) => setManageFilter((value || '') as SpaceManagementFilter)}
               />
               <div className="w-[min(320px,48vw)]">
                 <Input
@@ -812,6 +877,10 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
               '空间加载失败，请检查连接后重试'
             ) : matching.length ? (
               <EmptyState text="没有匹配的空间" action={<Button onClick={resetFilters}>清空筛选</Button>} />
+            ) : activeRestricted && rows.length === 0 ? (
+              <EmptyState
+                text={platformAdmin ? '该命名空间粒度成员没有可展示的被管辖命名空间' : '命名空间粒度成员仅平台管理员可查看其被管辖命名空间'}
+              />
             ) : (
               <EmptyState
                 text={activeCluster ? '该集群暂无空间' : '暂无可纳管的空间'}
@@ -869,7 +938,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
           </Form.Item>
           <FieldGrid>
             <Form.Item name="cluster" label="集群" rules={[{ required: true, message: '请选择集群' }]}>
-              <Select showSearch disabled={spacePinned} options={clusterOptions} />
+              <Select showSearch disabled={spacePinned} options={formClusterOptions} />
             </Form.Item>
             <Form.Item
               name="namespace"
