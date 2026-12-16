@@ -27,7 +27,9 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { extname, join, relative, resolve } from 'node:path'
 
-const repoRoot = resolve(import.meta.dirname, '..')
+// An explicit root lets the checker's own regression tests exercise it against a
+// fixture without touching the application tree. `npm run check:ui` passes none.
+const repoRoot = resolve(process.argv[2] || join(import.meta.dirname, '..'))
 const srcRoot = join(repoRoot, 'src')
 const tokenFile = join(srcRoot, 'shell', 'tokens.css')
 
@@ -213,7 +215,7 @@ for (const file of walk(srcRoot, new Set(['.tsx']))) {
 // Scoped to components: a chart palette assembled in a domain module is a
 // deliberate, named constant (canvas renderers cannot resolve a CSS variable),
 // and it is declared as one list rather than scattered at call sites.
-for (const file of (walk(srcRoot, new Set(['.tsx'])) && []) || walk(srcRoot, new Set(['.tsx']))) {
+for (const file of walk(srcRoot, new Set(['.tsx']))) {
   const text = readFileSync(file, 'utf8')
   for (const match of text.matchAll(/className=["'`][^"'`]*(#[0-9a-fA-F]{3,8}|rgba?\(|hsla?\()/g)) {
     report(file, text, match.index, `puts the literal ${match[1]} in a className; map it to a token role`)
