@@ -1,4 +1,4 @@
-import type { ResourceGroup } from '@/types/agent'
+import type { AgentCondition, ResourceGroup } from '@/types/agent'
 
 /**
  * What a resource group's detail page states.
@@ -18,6 +18,44 @@ export interface GroupOverviewFact {
 }
 
 const ENVIRONMENT_LABELS: Record<string, string> = { prod: '生产', staging: '预发', dev: '开发' }
+
+export interface GroupCondition {
+  type: string
+  status: string
+  reason: string
+  message: string
+}
+
+/** The console word for an agent condition type, with the controller's own name kept. */
+const CONDITION_TYPE_LABELS: Record<string, string> = {
+  Ready: '就绪',
+  MembershipStripped: '成员标签丢失',
+  InventoryConflicted: '清单冲突',
+}
+
+/** The console word for a condition reason, with the controller's own name kept. */
+const CONDITION_REASON_LABELS: Record<string, string> = {
+  NoMembers: '尚无成员',
+  MembersDeclared: '成员已声明',
+  InventoryDegraded: '清单不可信',
+  MemberLostLabel: '成员丢失标签',
+  AllMembersLabelled: '成员标签完好',
+  MembershipConflict: '成员归属冲突',
+  NoConflict: '无冲突',
+}
+
+/** Conditions whose True means the group is broken, not healthy. */
+const NEGATIVE_CONDITION_TYPES = new Set(['MembershipStripped', 'InventoryConflicted'])
+
+const CONDITION_MESSAGES: Record<string, string> = {
+  NoMembers: '还没有成员。请声明一个成员（给已有对象打上本组标签），组随后会就绪。',
+  MembersDeclared: '成员已声明；它们及其派生对象构成了组的可达清单。',
+  InventoryDegraded: '清单不可信：有成员丢失了本组标签，或对象归属与其他资源组冲突。请查看「成员标签丢失」与「清单冲突」条件。',
+  MemberLostLabel: '有声明成员丢失了本组标签，已不再属于本组。请查看条件消息中的对象明细。',
+  AllMembersLabelled: '所有已声明成员仍带有本组标签。',
+  MembershipConflict: '有对象的归属与其他资源组冲突，派生链在此中断。请查看条件消息中的对象明细。',
+  NoConflict: '没有对象的归属与其他资源组冲突。',
+}
 
 /** The environment word the console shows, or the raw value when it is unknown. */
 export function environmentLabel(environment: string | undefined): string {
@@ -73,7 +111,7 @@ function statusGroupUid(group: ResourceGroup): string {
 }
 
 /** The conditions a detail page lists, in the words the console uses. */
-export function groupConditions(group: ResourceGroup): Array<{ type: string; status: string; reason: string; message: string }> {
+export function groupConditions(group: ResourceGroup): GroupCondition[] {
   const conditions = group.status?.conditions
   if (!Array.isArray(conditions)) return []
   return conditions.map((condition) => ({
@@ -82,6 +120,79 @@ export function groupConditions(group: ResourceGroup): Array<{ type: string; sta
     reason: String(condition.reason || ''),
     message: String(condition.message || ''),
   }))
+}
+
+/**
+ * The type and reason labels keep the controller's identifier beside the
+ * console word: an operator matching a row against `kubectl` or an MCP tool
+ * answer has to be able to find both words on the page.
+ */
+export function groupConditionTypeLabel(type: string): string {
+  const label = CONDITION_TYPE_LABELS[type]
+  return label ? `${label}（${type}）` : type || '—'
+}
+
+export function groupConditionReasonLabel(reason: string): string {
+  const label = CONDITION_REASON_LABELS[reason]
+  return label ? `${label}（${reason}）` : reason || '—'
+}
+
+/**
+ * Whether a condition is in its healthy state.
+ *
+ * `Ready` is healthy when it is True. The two inventory conditions are
+ * findings, so they are healthy when False; rendering their True as a green
+ * badge would read as success while the group is degraded.
+ */
+export function groupConditionHealthy(condition: AgentCondition): boolean | undefined {
+  if (condition.status !== 'True' && condition.status !== 'False') return undefined
+  if (!(condition.type in CONDITION_TYPE_LABELS)) return undefined
+  return NEGATIVE_CONDITION_TYPES.has(condition.type) ? condition.status === 'False' : condition.status === 'True'
+}
+
+export function groupConditionStatusLabel(condition: AgentCondition): string {
+  const healthy = groupConditionHealthy(condition)
+  if (healthy === undefined) return condition.status || '—'
+  return healthy ? '正常' : '异常'
+}
+
+/**
+ * The condition message as an operator reads it.
+ *
+ * The controller writes its conditions in English because the API is also read
+ * by people and models without the console. The console translates the known
+ * reasons and falls back to the controller's message when a reason is new, so
+ * the page never hides a fact it does not understand.
+ */
+export function groupConditionMessage(condition: AgentCondition): string {
+  return CONDITION_MESSAGES[condition.reason || ''] || condition.message || ''
+}
+
+/**
+ * The controller's own message when its detail names the objects that need
+ * inspection.
+ *
+ * A lost label or a conflicting owner names the objects in its prose; parsing
+ * that prose here would make the console depend on its wording. The console
+ * states the finding in Chinese and keeps this line for the names.
+ */
+export function groupConditionDetail(condition: AgentCondition): string {
+  if (condition.reason === 'MemberLostLabel' || condition.reason === 'MembershipConflict') return condition.message || ''
+  return ''
+}
+
+/**
+ * The Ready condition's reading under a group row.
+ *
+ * The phase is the summary; this sentence names the reason and what makes the
+ * group usable. It is Chinese in the Chinese console, including for a Pending
+ * group whose controller message was the English "declare a member" prose.
+ */
+export function groupReadyExplanation(group: ResourceGroup): string {
+  const ready = group.status?.conditions?.find((condition) => condition.type === 'Ready')
+  if (!ready) return ''
+  if (CONDITION_REASON_LABELS[ready.reason || '']) return groupConditionMessage(ready)
+  return ready.status === 'True' ? '成员已声明，清单可用' : ready.message || ''
 }
 
 /** Whether any condition is currently failing, which the page surfaces first. */

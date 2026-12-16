@@ -2,11 +2,18 @@ import { describe, expect, it } from 'vitest'
 import {
   canDeclareMember,
   environmentLabel,
+  groupConditionDetail,
+  groupConditionHealthy,
+  groupConditionMessage,
+  groupConditionReasonLabel,
+  groupConditionStatusLabel,
+  groupConditionTypeLabel,
   groupConditions,
   groupHasFailure,
   groupModeLabel,
   groupOverview,
   groupPhaseLabel,
+  groupReadyExplanation,
 } from '@/domain/agent-group'
 import type { ResourceGroup } from '@/types/agent'
 
@@ -79,5 +86,63 @@ describe('conditions', () => {
     const degraded = group({ status: { conditions: [{ type: 'Ready', status: 'False', reason: 'OwnerMissing' }] } })
     expect(groupHasFailure(degraded)).toBe(true)
     expect(groupConditions(group({ status: undefined }))).toEqual([])
+  })
+
+  it("reads a Pending group's reason in the console language", () => {
+    const pending = group({
+      status: {
+        phase: 'Pending',
+        groupUID: 'uid-1',
+        conditions: [
+          {
+            type: 'Ready',
+            status: 'False',
+            reason: 'NoMembers',
+            message: 'nothing has been declared into this group yet, so its members reach nothing',
+          },
+        ],
+      },
+    })
+    expect(groupReadyExplanation(pending)).toContain('还没有成员')
+    expect(groupReadyExplanation(pending)).toContain('声明一个成员')
+    expect(groupReadyExplanation(pending)).not.toContain('nothing has been declared')
+  })
+
+  it('keeps the controller identifier beside the console word', () => {
+    expect(groupConditionTypeLabel('Ready')).toBe('就绪（Ready）')
+    expect(groupConditionReasonLabel('NoMembers')).toBe('尚无成员（NoMembers）')
+    expect(groupConditionTypeLabel('FutureCondition')).toBe('FutureCondition')
+    expect(groupConditionReasonLabel('')).toBe('—')
+  })
+
+  it('marks a stripped-membership finding as abnormal rather than success', () => {
+    const stripped = { type: 'MembershipStripped', status: 'True', reason: 'MemberLostLabel' }
+    const allLabelled = { type: 'MembershipStripped', status: 'False', reason: 'AllMembersLabelled' }
+    expect(groupConditionHealthy(stripped)).toBe(false)
+    expect(groupConditionStatusLabel(stripped)).toBe('异常')
+    expect(groupConditionHealthy(allLabelled)).toBe(true)
+    expect(groupConditionStatusLabel(allLabelled)).toBe('正常')
+    expect(groupConditionStatusLabel({ type: 'Ready', status: 'False' })).toBe('异常')
+    expect(groupConditionHealthy({ type: 'FutureCondition', status: 'True' })).toBeUndefined()
+    expect(groupConditionStatusLabel({ type: 'FutureCondition', status: 'True' })).toBe('True')
+  })
+
+  it('keeps the controller detail that names the objects to inspect', () => {
+    const lost = {
+      type: 'MembershipStripped',
+      status: 'True',
+      reason: 'MemberLostLabel',
+      message: '1 declared member(s) no longer carry the label: Deployment demo/web',
+    }
+    expect(groupConditionMessage(lost)).toContain('丢失了本组标签')
+    expect(groupConditionDetail(lost)).toBe(lost.message)
+    expect(groupConditionDetail({ type: 'Ready', status: 'False', reason: 'NoMembers', message: 'nothing yet' })).toBe('')
+  })
+
+  it('falls back to the controller message for a reason the console does not know', () => {
+    const future = { type: 'Ready', status: 'False', reason: 'FutureReason', message: 'something new happened' }
+    const current = group({ status: { phase: 'Pending', groupUID: 'uid-1', conditions: [future] } })
+    expect(groupConditionMessage(future)).toBe('something new happened')
+    expect(groupReadyExplanation(current)).toBe('something new happened')
   })
 })

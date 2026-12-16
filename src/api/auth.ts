@@ -32,7 +32,8 @@ export const userApi = {
   tenants: (user: string) => request<ListResponse<KubeResource>>({ url: '/api/v1/cube/authorization/tenants', params: { user } }),
   projects: (user: string, tenant: string) =>
     request<ListResponse<KubeResource>>({ url: '/api/v1/cube/authorization/projects', params: { user, tenant } }),
-  permissions: (data: unknown) => request<Record<string, boolean>>({ url: '/api/v1/cube/authorization/resources', method: 'POST', data }),
+  permissions: (data: unknown, options: { silent?: boolean } = {}) =>
+    request<Record<string, boolean>>({ url: '/api/v1/cube/authorization/resources', method: 'POST', data, silent: options.silent }),
   roles: () => request<ListResponse<KubeResource>>({ url: '/api/v1/cube/authorization/roles' }),
   clusterRoles: (level?: string) =>
     request<ListResponse<KubeResource>>({ url: '/api/v1/cube/authorization/clusterroles', params: level ? { level } : undefined }),
@@ -50,4 +51,17 @@ export const userApi = {
 
 export function accountFromLogin(response: LoginResponse): UserAccount {
   return { AccountId: response.metadata.name, AccountDisplayName: response.spec.displayName }
+}
+
+/**
+ * Whether the signed-in account may create one resource in one namespace.
+ *
+ * The declaration endpoint authorizes `create resourcegroups/members`; asking
+ * this gate before offering the action keeps an unavailable action from ending
+ * in a bare 403. The scope panel asks the same gate for write access; its
+ * `write` operator maps to `create`.
+ */
+export async function canCreateResource(cluster: string, namespace: string, resource: string): Promise<boolean> {
+  const permissions = await userApi.permissions({ cluster, infos: [{ resource, operator: 'write', namespace }] }, { silent: true })
+  return permissions[resource] === true
 }

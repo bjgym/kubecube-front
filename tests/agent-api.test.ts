@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { http } from '@/api/http'
 import { agentApi, toAgentList } from '@/api/agent'
+import { canCreateResource } from '@/api/auth'
 import { mockAdapter } from '@/api/mock/adapter'
 
 const originalAdapter = http.defaults.adapter
@@ -19,6 +20,16 @@ describe('agent API contract', () => {
     expect(toAgentList([{ metadata: { name: 'a' } }])).toEqual({ items: [{ metadata: { name: 'a' } }], total: 1 })
     expect(toAgentList({ items: [1, 2], total: 5 })).toEqual({ items: [1, 2], total: 5 })
     expect(toAgentList(undefined)).toEqual({ items: [], total: 0 })
+  })
+
+  it('asks the authorization gate before offering a member declaration', async () => {
+    await expect(canCreateResource('production-shanghai', 'online-shop', 'resourcegroups/members')).resolves.toBe(true)
+    window.localStorage.setItem('kubecube-mock-deny-member-declare', '1')
+    try {
+      await expect(canCreateResource('production-shanghai', 'online-shop', 'resourcegroups/members')).resolves.toBe(false)
+    } finally {
+      window.localStorage.removeItem('kubecube-mock-deny-member-declare')
+    }
   })
 
   it('lists resource groups, sessions and authorizations the console renders', async () => {

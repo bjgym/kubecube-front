@@ -6,7 +6,18 @@ import { PageHeader } from '@/shell/components/PageHeader.tsx'
 import { ErrorState, LoadingState, StatusBadge, type Tone } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import type { ResourceGroup } from '@/types/agent'
-import { canDeclareMember, groupConditions, groupHasFailure, groupOverview, groupPhaseLabel } from '@/domain/agent-group'
+import {
+  groupConditionDetail,
+  groupConditionHealthy,
+  groupConditionMessage,
+  groupConditionReasonLabel,
+  groupConditionStatusLabel,
+  groupConditionTypeLabel,
+  groupConditions,
+  groupHasFailure,
+  groupOverview,
+  groupPhaseLabel,
+} from '@/domain/agent-group'
 import { userFacingError } from '../../shared'
 import { MemberList } from './ResourceGroupsView'
 
@@ -81,8 +92,8 @@ export function ResourceGroupDetailView({
               showIcon
               message="资源组当前未就绪"
               description={groupConditions(record)
-                .filter((condition) => condition.status === 'False')
-                .map((condition) => `${condition.type}: ${condition.reason || condition.message}`)
+                .filter((condition) => condition.status === 'False' && /ready|active/i.test(condition.type))
+                .map(groupConditionMessage)
                 .join('；')}
             />
           ) : null}
@@ -104,12 +115,6 @@ export function ResourceGroupDetailView({
                   {record.spec.description}
                 </Typography.Paragraph>
               ) : null}
-              {(() => {
-                const allowed = canDeclareMember(record)
-                return allowed.allowed ? null : (
-                  <Alert className="mt-3" type="info" showIcon message="暂时无法声明成员" description={allowed.reason} />
-                )
-              })()}
             </PanelBody>
           </Panel>
           {groupConditions(record).length ? (
@@ -122,14 +127,35 @@ export function ResourceGroupDetailView({
                     rowKey={(row) => row.type}
                     dataSource={groupConditions(record)}
                     columns={[
-                      { title: '类型', dataIndex: 'type' },
+                      { title: '类型', dataIndex: 'type', render: (value: string) => groupConditionTypeLabel(value) },
                       {
                         title: '状态',
                         dataIndex: 'status',
-                        render: (value: string) => <StatusBadge tone={value === 'True' ? 'success' : 'danger'}>{value}</StatusBadge>,
+                        render: (_value, row) => {
+                          const healthy = groupConditionHealthy(row)
+                          return (
+                            <StatusBadge
+                              tone={healthy === undefined ? (row.status === 'True' ? 'success' : 'danger') : healthy ? 'success' : 'danger'}
+                            >
+                              {groupConditionStatusLabel(row)}
+                            </StatusBadge>
+                          )
+                        },
                       },
-                      { title: '原因', dataIndex: 'reason' },
-                      { title: '消息', dataIndex: 'message' },
+                      { title: '原因', dataIndex: 'reason', render: (value: string) => groupConditionReasonLabel(value) },
+                      {
+                        title: '消息',
+                        dataIndex: 'message',
+                        render: (_, row) => {
+                          const detail = groupConditionDetail(row)
+                          return (
+                            <div>
+                              <div>{groupConditionMessage(row)}</div>
+                              {detail ? <div className="mt-1 text-xs text-ink-weak">控制器原文：{detail}</div> : null}
+                            </div>
+                          )
+                        },
+                      },
                     ]}
                   />
                 </Section>

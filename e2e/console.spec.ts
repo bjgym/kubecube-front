@@ -751,6 +751,11 @@ test('agent group page names the declared members and the derived ones', async (
 
   const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
   await expect(row).toContainText('声明 2')
+  // The controller writes its conditions in English; the console states the
+  // same reading in Chinese. The fixture carries the controller's message so
+  // this assertion fails if the translation stops running.
+  await expect(row).toContainText('成员已声明')
+  await expect(row).not.toContainText('declared member(s)')
   await row.locator('.ant-table-row-expand-icon').click()
 
   const list = page.locator('[data-test="member-list"]')
@@ -765,6 +770,20 @@ test('agent group page names the declared members and the derived ones', async (
   await expect(list.locator('tr[data-row-key^="ReplicaSet/"]').first()).toContainText('Deployment/shop-web')
 
   await screenshot(page, 'agent-members')
+})
+
+test('a caller without member-declaration permission sees why before the action', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('kubecube-mock-deny-member-declare', '1'))
+  await login(page, `/control/agent?${scope}`)
+  await page.locator('.ant-segmented-item', { hasText: '资源组' }).click()
+  const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
+  await row.locator('.ant-table-row-expand-icon').click()
+
+  const list = page.locator('[data-test="member-list"]')
+  await expect(list.getByText('没有声明成员的权限')).toBeVisible()
+  await expect(list.getByText('resourcegroups/members')).toBeVisible()
+  await expect(list.getByRole('button', { name: '声明成员', exact: true })).toBeDisabled()
+  await screenshot(page, 'agent-member-permission-denied')
 })
 
 test('a resource group has a page of its own with its observed facts', async ({ page }) => {

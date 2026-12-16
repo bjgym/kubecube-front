@@ -3,6 +3,7 @@ import { Alert, Button, Form, Input, Modal, Select, Table, Tag, Typography, mess
 import { Plus, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import type { ResourceGroup } from '@/types/agent'
+import { canCreateResource } from '@/api/auth'
 import type { AgentApi } from '@/api/agent'
 import type { AgentScope } from '../AgentConsole'
 import { userFacingError } from '../../shared'
@@ -10,12 +11,15 @@ import type { Tone } from '@/shell/components/feedback.tsx'
 import { ErrorState, StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { formatDate } from '@/utils/format'
+import { canDeclareMember, groupReadyExplanation } from '@/domain/agent-group'
 import {
   canRelease,
+  DECLARE_MEMBER_PERMISSION,
   DECLARE_MEMBER_HINT,
   MEMBER_API_VERSIONS,
   MEMBER_KINDS,
   memberFromForm,
+  memberDeclarationDenied,
   releaseMessage,
   validateMemberName,
 } from '@/domain/agent-member'
@@ -44,6 +48,21 @@ export function MemberList({ api, group }: { api: AgentApi; group: ResourceGroup
     queryKey: ['agent', 'members', namespace, group.metadata.name],
     queryFn: () => api.listMembers(namespace, group.metadata.name),
   })
+  const readiness = canDeclareMember(group)
+  const permission = useQuery({
+    queryKey: ['agent', 'declare-member-permission', group.spec.cluster, namespace],
+    queryFn: () => canCreateResource(group.spec.cluster, namespace, DECLARE_MEMBER_PERMISSION),
+    // A group without its UID cannot be declared into at all; asking the
+    // authorization gate then would only add a request that cannot help.
+    enabled: readiness.allowed && Boolean(group.spec.cluster && namespace),
+    // Permission can change while the page is open, so this check is not the
+    // tab's once-forever data. The operator can re-check it without a reload.
+    staleTime: 0,
+  })
+  const permissionDenied = permission.data === false
+  const checkingPermission = readiness.allowed && permission.isLoading
+  const blocked = !readiness.allowed || checkingPermission || permissionDenied
+  const unavailableReason = !readiness.allowed ? readiness.reason : permissionDenied ? memberDeclarationDenied(namespace) : ''
 
   const reload = () => queryClient.invalidateQueries({ queryKey: ['agent', 'members', namespace, group.metadata.name] })
 
@@ -97,10 +116,49 @@ export function MemberList({ api, group }: { api: AgentApi; group: ResourceGroup
     <div className="py-2" data-test="member-list">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <Typography.Text type="secondary">{DECLARE_MEMBER_HINT}</Typography.Text>
-        <Button size="small" icon={<Plus size={13} />} onClick={() => setDeclareOpen(true)}>
-          声明成员
-        </Button>
+        <div className="flex items-center gap-2">
+          {checkingPermission ? <Typography.Text type="secondary">正在检查声明权限…</Typography.Text> : null}
+          <Button
+            size="small"
+            icon={<Plus size={13} />}
+            disabled={blocked}
+            title={unavailableReason || (checkingPermission ? '正在检查声明权限' : undefined)}
+            onClick={() => setDeclareOpen(true)}
+          >
+            声明成员
+          </Button>
+        </div>
       </div>
+      {unavailableReason ? (
+        <Alert
+          className="mb-3"
+          type={readiness.allowed ? 'warning' : 'info'}
+          showIcon
+          title={readiness.allowed ? '没有声明成员的权限' : '暂时无法声明成员'}
+          description={unavailableReason}
+          action={
+            readiness.allowed ? (
+              <Button size="small" loading={permission.isFetching} onClick={() => void permission.refetch()}>
+                重新检查
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : null}
+      {readiness.allowed && permission.isError ? (
+        <Alert
+          className="mb-3"
+          type="warning"
+          showIcon
+          title="无法确认声明成员权限"
+          description="权限检查暂时失败；仍可尝试声明，服务端会再次校验。"
+          action={
+            <Button size="small" loading={permission.isFetching} onClick={() => void permission.refetch()}>
+              重新检查
+            </Button>
+          }
+        />
+      ) : null}
       {members.isLoading ? (
         <Typography.Text type="secondary">正在读取成员清单…</Typography.Text>
       ) : rows.length === 0 ? (
@@ -349,9 +407,7 @@ export function ResourceGroupsView({
                 // on its own, while a group's pending state ends only when
                 // someone declares a member. The ready condition's message says
                 // that, so the row does not leave the reader guessing.
-                const ready = record.status?.conditions?.find((condition) => condition.type === 'Ready')
-                const explanation =
-                  ready && ready.status !== 'True' && ready.message ? ready.message : ready?.status === 'True' ? '成员已声明，清单可用' : ''
+                const explanation = groupReadyExplanation(record)
                 const phase = record.status?.phase || 'Pending'
                 return (
                   <div>

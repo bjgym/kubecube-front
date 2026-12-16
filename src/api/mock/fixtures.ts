@@ -807,7 +807,7 @@ export const resourceGroups: ResourceGroup[] = [
           type: 'Ready',
           status: 'True',
           reason: 'MembersDeclared',
-          message: '2 个声明成员及其派生对象构成组的可达清单。',
+          message: "2 declared member(s) and their owner chains are the group's reach",
           lastTransitionTime: created(30),
         },
       ],

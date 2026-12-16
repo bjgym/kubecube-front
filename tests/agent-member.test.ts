@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { canRelease, memberFromForm, MEMBER_API_VERSIONS, MEMBER_KINDS, releaseMessage, validateMemberName } from '@/domain/agent-member'
+import {
+  canRelease,
+  DECLARE_MEMBER_PERMISSION,
+  memberDeclarationDenied,
+  memberFromForm,
+  MEMBER_API_VERSIONS,
+  MEMBER_KINDS,
+  releaseMessage,
+  validateMemberName,
+} from '@/domain/agent-member'
 
 describe('member name validation', () => {
   it('accepts the names Kubernetes itself accepts', () => {
@@ -49,5 +58,14 @@ describe('member release', () => {
     const message = releaseMessage('Deployment', 'shop-web')
     expect(message).toContain('Deployment/shop-web')
     expect(message).toContain('不会被删除')
+  })
+})
+
+describe('member declaration permission', () => {
+  it('names the auth item and the namespace a denied operator has to ask about', () => {
+    const message = memberDeclarationDenied('test-gym')
+    expect(message).toContain('test-gym')
+    expect(message).toContain(DECLARE_MEMBER_PERMISSION)
+    expect(message).toContain('平台管理员')
   })
 })

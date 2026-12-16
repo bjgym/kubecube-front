@@ -500,8 +500,17 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       items: projects.filter((project) => !params.tenant || record(project.metadata.labels)['kubecube.io/tenant'] === params.tenant),
       total: projects.length,
     })
-  if (path === '/api/v1/cube/authorization/resources')
-    return response(config, Object.fromEntries(Object.keys(resources).map((key) => [key, true])))
+  if (path === '/api/v1/cube/authorization/resources') {
+    const infos = Array.isArray(data.infos) ? data.infos : []
+    const requested = infos.map((info) => text(record(info).resource)).filter(Boolean)
+    // Answer the gate for what was asked. The scope panel sends a fixed list;
+    // the member dialog asks for the one authorization item the API will check.
+    // The localStorage switch lets the Playwright suite exercise the refusal
+    // without a real RBAC profile.
+    const deniedMemberDeclare = typeof window !== 'undefined' && window.localStorage.getItem('kubecube-mock-deny-member-declare') === '1'
+    const names = requested.length ? requested : Object.keys(resources)
+    return response(config, Object.fromEntries(names.map((name) => [name, !(deniedMemberDeclare && name === 'resourcegroups/members')])))
+  }
 
   if (path === '/api/v1/cube/authorization/catalogue') {
     if (method !== 'GET') fail(config, 501, '本地 mock 不支持修改权限目录')
@@ -913,7 +922,8 @@ export const mockAdapter: AxiosAdapter = async (config) => {
           type: 'Ready',
           status: 'False',
           reason: 'NoMembers',
-          message: '还没有任何对象声明进本组：声明一个成员（给已有对象打组标签）后组即就绪。',
+          message:
+            'nothing has been declared into this group yet, so its members reach nothing: declare a member (a label on an existing object) and the group becomes ready',
           lastTransitionTime: new Date().toISOString(),
         },
       ],

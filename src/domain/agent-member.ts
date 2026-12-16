@@ -16,6 +16,14 @@ export const MEMBER_KINDS = ['Deployment', 'StatefulSet', 'ConfigMap', 'Service'
 
 export const DECLARE_MEMBER_HINT = '声明只会给已存在的对象打上资源组标签，不会创建对象；一个对象最多属于一个资源组。'
 
+/** The RBAC resource the declaration endpoint authorizes before it labels an object. */
+export const DECLARE_MEMBER_PERMISSION = 'resourcegroups/members'
+
+/** Why a declaration is unavailable even though the group itself is observed. */
+export function memberDeclarationDenied(namespace: string): string {
+  return `当前账号没有在命名空间 ${namespace || '—'} 声明资源组成员的权限（${DECLARE_MEMBER_PERMISSION}）。请联系平台管理员或该空间的管理员授予权限。`
+}
+
 /** Kubernetes object names are DNS subdomain names: lowercase, digits, `-` and `.`. */
 export function validateMemberName(name: string): string | null {
   const trimmed = name.trim()

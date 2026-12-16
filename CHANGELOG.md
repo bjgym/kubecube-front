@@ -47,6 +47,7 @@
 
 ## Bug fix
 
+- make a resource group's conditions readable and its declaration action honest: the console translates the controller's known condition reasons into Chinese for the row, the failure alert and the conditions table while keeping the controller identifiers beside them, and it keeps the controller's prose only where that prose names the objects that need inspection; before offering 声明成员 it asks the same `create resourcegroups/members` authorization the API enforces, disables the action with the reason when the account lacks it, and offers a re-check instead of letting the operator walk into a 403. The API's phase and raw conditions stay unchanged for MCP and machine readers
 - split the cluster node and space counts into two columns: nodes show 正常节点数/节点总数 and spaces show 纳管空间数/空间总数. A namespace-grain member shows — for nodes and `1/—` for spaces because a namespace-only credential can neither read cluster-wide nodes nor list all namespaces; an uncollected cluster shows — instead of 0/0
 
 # V1.3.1
