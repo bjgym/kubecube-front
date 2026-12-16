@@ -66,6 +66,7 @@
   --color-terminal-status: var(--color-terminal-status);
   --color-terminal-status-bg: var(--color-terminal-status-bg);
   --color-terminal-danger: var(--color-terminal-danger);
+  --color-focus-ring: var(--color-focus-ring);
 
   --radius-*: initial;
   --radius-xs: var(--radius-xs);

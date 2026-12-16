@@ -441,7 +441,7 @@ select {
 .header-account-button:focus-visible,
 .scope-mobile-trigger:focus-visible,
 .plugin-console-fab:focus-visible {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--color-text-sub);
   outline-offset: 2px;
 }
 

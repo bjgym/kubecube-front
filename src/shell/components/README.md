@@ -50,8 +50,9 @@ pairs), and `design-tokens.ts` pins `colorSuccessBg`/`Border`,
 them. `Tag`'s status variants and `Alert` read those tokens, so a status role edit
 moves the tag fill, the tag text and the alert together.
 
-Neutral page, container and lane roles carry the layout; the accent is reserved
-for interaction and status roles for meaning. Tertiary text and each status
+Neutral page, container and lane roles carry the layout; the brand accent is
+ink in the light appearance and inverse ink in the dark appearance. Status
+colours remain semantic rather than becoming brand colours. Tertiary text and each status
 foreground keep at least 4.5:1 contrast on the surface where small text renders,
 in both appearances; `styles.test.ts` checks those pairs so a palette polish
 cannot silently make a label unreadable.
@@ -117,7 +118,7 @@ positioning only.
 | `EChart`                                                         | the two chart wrappers (monitoring, netmgmt); theme comes from `ThemeContext` via `useThemeDark`, not a `ctx` prop                                               |
 
 `StatusBadge` carries a tone dot as well as colour and readable text. Shell-owned
-native buttons share an accent `:focus-visible` ring and respect reduced motion;
+native buttons share a neutral `:focus-visible` ring and respect reduced motion;
 an interactive filter is a native `Button` with `aria-pressed`, not a clickable
 status `Tag`.
 
