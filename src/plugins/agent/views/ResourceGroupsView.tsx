@@ -18,7 +18,9 @@ import {
   DECLARE_MEMBER_RESOURCE,
   DECLARE_MEMBER_SUBRESOURCE,
   MEMBER_API_VERSIONS,
+  MEMBER_API_VERSION_BY_KIND,
   MEMBER_KINDS,
+  MEMBER_OBJECT_EXPLANATION,
   memberFromForm,
   memberDeclarationDenied,
   releaseMessage,
@@ -54,7 +56,11 @@ export function MemberList({
   const queryClient = useQueryClient()
   const [declareOpen, setDeclareOpen] = useState(false)
   const [declaring, setDeclaring] = useState(false)
-  const [form, setForm] = useState({ apiVersion: MEMBER_API_VERSIONS[0], kind: MEMBER_KINDS[0], name: '' })
+  const [form, setForm] = useState<{ apiVersion: string; kind: string; name: string }>({
+    apiVersion: MEMBER_API_VERSIONS[0],
+    kind: MEMBER_KINDS[0],
+    name: '',
+  })
   const [formError, setFormError] = useState('')
   const members = useQuery({
     queryKey: ['agent', 'members', namespace, group.metadata.name],
@@ -303,26 +309,41 @@ export function MemberList({
         onCancel={() => setDeclareOpen(false)}
         onOk={() => void declare()}
       >
-        <Alert className="mb-3" type="info" showIcon title={DECLARE_MEMBER_HINT} />
+        <Alert className="mb-3" type="info" showIcon title={DECLARE_MEMBER_HINT} description={MEMBER_OBJECT_EXPLANATION} />
         <Form layout="vertical">
-          <Form.Item label="API 版本" required>
+          <Form.Item
+            label="资源类型"
+            required
+            extra="可选 Deployment、StatefulSet、ConfigMap、Service；下面填写它在资源组命名空间里的名称。"
+          >
+            <Select
+              value={form.kind}
+              options={MEMBER_KINDS.map((value) => ({ label: value, value }))}
+              onChange={(value) =>
+                setForm((current) => ({
+                  ...current,
+                  kind: value,
+                  apiVersion: MEMBER_API_VERSION_BY_KIND[value] || current.apiVersion,
+                }))
+              }
+            />
+          </Form.Item>
+          <Form.Item label="API 版本" required extra="选择资源类型后会自动匹配；一般不需要手动修改。">
             <Select
               value={form.apiVersion}
               options={MEMBER_API_VERSIONS.map((value) => ({ label: value, value }))}
               onChange={(value) => setForm((current) => ({ ...current, apiVersion: value }))}
             />
           </Form.Item>
-          <Form.Item label="资源类型" required>
-            <Select
-              value={form.kind}
-              options={MEMBER_KINDS.map((value) => ({ label: value, value }))}
-              onChange={(value) => setForm((current) => ({ ...current, kind: value }))}
-            />
-          </Form.Item>
-          <Form.Item label="对象名称" required validateStatus={formError ? 'error' : undefined} help={formError || undefined}>
+          <Form.Item
+            label="对象名称"
+            required
+            validateStatus={formError ? 'error' : undefined}
+            help={formError || '该对象必须已经存在于资源组所在的命名空间；不确定时去对应资源列表查看名称。'}
+          >
             <Input
               maxLength={253}
-              placeholder="已存在于资源组命名空间的对象"
+              placeholder="例如 Deployment 的名称 web"
               value={form.name}
               onChange={(event) => {
                 setForm((current) => ({ ...current, name: event.target.value }))

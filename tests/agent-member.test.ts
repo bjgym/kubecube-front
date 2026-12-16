@@ -4,8 +4,10 @@ import {
   DECLARE_MEMBER_PERMISSION,
   memberDeclarationDenied,
   memberFromForm,
+  MEMBER_API_VERSION_BY_KIND,
   MEMBER_API_VERSIONS,
   MEMBER_KINDS,
+  MEMBER_OBJECT_EXPLANATION,
   releaseMessage,
   validateMemberName,
 } from '@/domain/agent-member'
@@ -45,6 +47,14 @@ describe('member form', () => {
   it('offers the four api versions and kinds the console documented', () => {
     expect(MEMBER_API_VERSIONS).toEqual(['apps/v1', 'v1', 'batch/v1', 'networking.k8s.io/v1'])
     expect(MEMBER_KINDS).toEqual(['Deployment', 'StatefulSet', 'ConfigMap', 'Service'])
+    expect(MEMBER_API_VERSION_BY_KIND).toEqual({
+      Deployment: 'apps/v1',
+      StatefulSet: 'apps/v1',
+      ConfigMap: 'v1',
+      Service: 'v1',
+    })
+    expect(MEMBER_OBJECT_EXPLANATION).toContain('Kubernetes 资源')
+    expect(MEMBER_OBJECT_EXPLANATION).toContain('不会新建对象')
   })
 })
 

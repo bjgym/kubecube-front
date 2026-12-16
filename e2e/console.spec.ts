@@ -520,6 +520,22 @@ test('netmgmt renders standalone and as the Cluster Detail network tab', async (
   await page.getByRole('tab', { name: '网络管理', exact: true }).click()
   await expect(page.getByTestId('netmgmt-console')).toBeVisible()
   await expect(page.getByText('集群 production-shanghai', { exact: true })).toBeVisible()
+
+  const graph = page.getByTestId('graph-view')
+  const namespaceSelect = graph.getByRole('combobox')
+  await expect(graph.locator('.ant-select-content')).toHaveText('全部命名空间')
+
+  await namespaceSelect.click()
+  const dropdown = page.locator('.ant-select-dropdown:visible')
+  await expect(dropdown.locator('.ant-select-item-option-content').filter({ hasText: '全部命名空间' })).toBeVisible()
+  await dropdown.locator('.ant-select-item-option-content').filter({ hasText: 'online-shop' }).click()
+  await expect(graph.locator('.ant-select-content')).toHaveText('online-shop')
+  await expect(graph.getByText('当前展示集群级派生连通关系', { exact: false })).toHaveCount(0)
+
+  await namespaceSelect.click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: '全部命名空间' }).click()
+  await expect(graph.locator('.ant-select-content')).toHaveText('全部命名空间')
+  await expect(graph.getByText('当前展示集群级派生连通关系', { exact: false })).toBeVisible()
 })
 
 test('agentenv restores a deleted environment', async ({ page }) => {
@@ -902,6 +918,7 @@ test('adding a member refreshes the group row and its member list', async ({ pag
   const list = page.locator('[data-test="member-list"]')
   await list.getByRole('button', { name: '添加成员', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '添加成员' })
+  await expect(dialog.getByText('对象是集群里已经存在的 Kubernetes 资源', { exact: false })).toBeVisible()
   await dialog.locator('[data-test="declare-member-name"]').fill('shop-extra')
   await dialog.getByRole('button', { name: '添加成员', exact: true }).click()
   await expect(page.getByText('已添加成员 Deployment/shop-extra，控制器观测后状态会更新')).toBeVisible()
