@@ -67,8 +67,12 @@ describe('the token vocabulary', () => {
   })
 
   it('keeps the release cool blue-purple backdrop on the main workspace', () => {
-    expect(tokensCss).toMatch(/--gradient-shell:\s*linear-gradient\(180deg, #f9fafe 0%, #f2f6fe 52%, #ecf1fd 100%\)/)
-    expect(tokensCss).toMatch(/--gradient-shell:\s*linear-gradient\(180deg, #1f2329 0%, #1c2028 52%, #1c1b28 100%\)/)
+    const gradients = [...tokensCss.matchAll(/--gradient-shell:\s*([^;]+);/g)].map((match) => match[1].replace(/\s+/g, ' '))
+    expect(gradients[0]).toContain('radial-gradient(ellipse 75% 70% at 50% 20%, #fbfcfe 0%, transparent 75%)')
+    expect(gradients[0]).toContain('radial-gradient(ellipse 70% 65% at 0% 100%, #eaf1fd 0%, transparent 72%)')
+    expect(gradients[0]).toContain('radial-gradient(ellipse 70% 65% at 100% 100%, #e9ebfa 0%, transparent 74%)')
+    expect(gradients[0]).toContain('linear-gradient(180deg, #f8faff 0%, #f0f2fc 100%)')
+    expect(gradients[1]).toBe('linear-gradient(180deg, #1f2329 0%, #1c2028 52%, #1c1b28 100%)')
     expect(shellCss).toMatch(/\.shell-main\s*\{[^}]*background:\s*var\(--gradient-shell\)/s)
   })
 })

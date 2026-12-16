@@ -20,8 +20,11 @@
   --color-lane: #fbfcfe;
   --color-hover: #f2f4f7;
 
-  /* Cool blue-purple workspace backdrop sampled from the release task page. */
-  --gradient-shell: linear-gradient(180deg, #f9fafe 0%, #f2f6fe 52%, #ecf1fd 100%);
+  /* Keep the centre near white, with cool blue and lavender at the lower corners. */
+  --gradient-shell:
+    radial-gradient(ellipse 75% 70% at 50% 20%, #fbfcfe 0%, transparent 75%),
+    radial-gradient(ellipse 70% 65% at 0% 100%, #eaf1fd 0%, transparent 72%),
+    radial-gradient(ellipse 70% 65% at 100% 100%, #e9ebfa 0%, transparent 74%), linear-gradient(180deg, #f8faff 0%, #f0f2fc 100%);
 
   /* Lines. `soft` separates blocks, `line` outlines interactive edges. */
   --color-line-soft: #ebedf0;
