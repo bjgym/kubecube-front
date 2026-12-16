@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Descriptions, Modal, Popconfirm, Space, Table, Typography, message } from 'antd'
+import { Alert, Button, Descriptions, Input, Modal, Popconfirm, Space, Table, Typography, message } from 'antd'
 import { Rocket, RefreshCw, XCircle } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import type { Tone } from '@/shell/components/feedback.tsx'
 import { StatusBadge } from '@/shell/components/feedback.tsx'
@@ -28,6 +28,27 @@ const phaseTone: Record<string, Tone> = {
  */
 const evidenceTone: Record<string, Tone> = { passed: 'success', failed: 'danger', 'not-run': 'neutral' }
 const evidenceLabel: Record<string, string> = { passed: '通过', failed: '未通过', 'not-run': '未执行' }
+
+/** Identify the exact record and change set confirmed by a terminal action. */
+function ChangeRequestIdentity({ change }: { change: AgentChangeRequest }) {
+  const cluster = change.spec.groupRef?.cluster
+  const group = change.spec.groupRef?.name
+  const digest = change.spec.changeSet?.digest
+  return (
+    <div className="mt-2 text-xs">
+      <div>
+        变更单：<Typography.Text code>{change.metadata.name}</Typography.Text>
+      </div>
+      {cluster ? <div>集群：{cluster}</div> : null}
+      {group ? <div>资源组：{group}</div> : null}
+      {digest ? (
+        <div className="break-all">
+          digest：<Typography.Text code>{digest}</Typography.Text>
+        </div>
+      ) : null}
+    </div>
+  )
+}
 
 function ChangeRequestDetail({ change }: { change: AgentChangeRequest }) {
   const evidence = change.spec.evidence
@@ -71,7 +92,7 @@ function ChangeRequestDetail({ change }: { change: AgentChangeRequest }) {
           {
             key: 'approvers',
             label: '审批进度',
-            children: `${change.status?.approvals?.length || 0} / ${change.status?.requiredApprovers || 2}（需双人在 prod 环境）`,
+            children: `${change.status?.approvals?.length || 0} / ${change.status?.requiredApprovers ?? 2}`,
           },
           { key: 'requester', label: '发起会话', children: change.spec.sessionRef?.name || '—' },
         ]}
@@ -80,38 +101,98 @@ function ChangeRequestDetail({ change }: { change: AgentChangeRequest }) {
         type="info"
         showIcon
         className="mt-3"
-        title="审批回答 202，落地由控制器推进"
-        description="审批通过只是记录一笔；第二人通过后变更单进入 Accepted，落地（land）把变更应用到生产。"
+        title="审批与落地确认都是记录"
+        description="审批只记录审批人的决定；达到这张变更单所需的审批人数后进入 Accepted。确认已落地只记录人已通过 Helm、流水线等外部通道完成落地，平台不会应用资源。"
       />
     </div>
   )
 }
 
-/** 变更单：AI 在沙箱产出的变更，由人审批后落地到生产。 */
+/** 变更单：AI 在沙箱产出的变更，由人审批并在外部通道落地后记录结果。 */
 export function ChangeRequestsView({ api }: { api: AgentApi }) {
   const queryClient = useQueryClient()
   const [detail, setDetail] = useState<AgentChangeRequest | null>(null)
+  const [rejectTarget, setRejectTarget] = useState<AgentChangeRequest | null>(null)
+  const [rejectReason, setRejectReason] = useState('')
 
-  const changes = useQuery({ queryKey: ['agent', 'changes'], queryFn: () => api.listChangeRequests() })
+  const changes = useQuery({
+    queryKey: ['agent', 'changes'],
+    queryFn: () => api.listChangeRequests(),
+    refetchInterval: (query) => {
+      const items = query.state.data?.items
+      if (!items?.some((change) => change.status?.phase === 'Pending')) return false
+      const attempts = query.state.dataUpdateCount + query.state.fetchFailureCount
+      return attempts < 12 ? 5000 : false
+    },
+  })
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['agent', 'changes'] })
 
-  const mutate = (action: 'approve' | 'land') => ({
-    mutationFn: async (change: AgentChangeRequest) => {
+  const mutate = (action: 'approve' | 'land' | 'reject' | 'cancel') => ({
+    mutationFn: async ({ change, reason }: { change: AgentChangeRequest; reason?: string }) => {
       const ns = change.metadata.namespace || ''
       if (action === 'approve') return api.approveChangeRequest(ns, change.metadata.name)
-      return api.landChangeRequest(ns, change.metadata.name)
+      if (action === 'land') return api.landChangeRequest(ns, change.metadata.name)
+      if (action === 'reject') return api.rejectChangeRequest(ns, change.metadata.name, reason?.trim())
+      return api.cancelChangeRequest(ns, change.metadata.name)
     },
     onSuccess: (receipt: AgentReceipt) => {
-      void message.success(`已受理：${receipt.phase || '已记录'}${receipt.nextAction === 'await' ? '（等待其他审批人）' : ''}`)
+      const actionLabel = { approve: '审批', land: '外部通道落地', reject: '驳回', cancel: '取消' }[action]
+      void message.success(
+        `${actionLabel}已记录：${receipt.phase || '已受理'}${receipt.nextAction === 'await' ? '（等待其他审批人）' : ''}`,
+      )
       invalidate()
       setDetail(null)
+      setRejectTarget(null)
+      setRejectReason('')
     },
     onError: (error: unknown) => void message.error(userFacingError(error)),
   })
 
   const approve = useMutation(mutate('approve'))
   const land = useMutation(mutate('land'))
+  const reject = useMutation(mutate('reject'))
+  const cancel = useMutation(mutate('cancel'))
+  const busy = approve.isPending || land.isPending || reject.isPending || cancel.isPending
+  const pendingActions = useRef(new Set<string>())
+
+  const runExclusive = (key: string, start: (onSettled: () => void) => void) => {
+    if (pendingActions.current.has(key)) return
+    pendingActions.current.add(key)
+    start(() => pendingActions.current.delete(key))
+  }
+
+  const submitRejection = () => {
+    if (!rejectTarget || reject.isPending) return
+    const reason = rejectReason.trim()
+    if (!reason) {
+      void message.error('请填写驳回理由')
+      return
+    }
+    runExclusive(`reject-${rejectTarget.metadata.uid || rejectTarget.metadata.name}`, (onSettled) =>
+      reject.mutate({ change: rejectTarget, reason }, { onSettled }),
+    )
+  }
+
+  const requestApproval = (change: AgentChangeRequest) => {
+    if (busy) return
+    Modal.confirm({
+      title: `审批通过变更单 ${change.metadata.name}？`,
+      content: (
+        <div>
+          审批只记录决定，不会应用资源；达到所需审批人数后由控制器推进阶段。
+          <ChangeRequestIdentity change={change} />
+        </div>
+      ),
+      okText: '确认审批',
+      cancelText: '返回',
+      onOk: () => {
+        if (!busy) {
+          runExclusive(`approve-${change.metadata.uid || change.metadata.name}`, (onSettled) => approve.mutate({ change }, { onSettled }))
+        }
+      },
+    })
+  }
 
   return (
     <div>
@@ -122,7 +203,7 @@ export function ChangeRequestsView({ api }: { api: AgentApi }) {
         <PanelToolbar
           start={
             <Typography.Text type="secondary">
-              沙箱里验证过的变更不会自动生效：两名审批人通过后才能落地生产，发起会话不计入审批人数。
+              沙箱里验证过的变更不会由平台自动应用：达到该变更单要求的审批人数后，可经外部通道执行，再回来确认已落地；发起会话不计入审批人数。
             </Typography.Text>
           }
           end={
@@ -169,33 +250,105 @@ export function ChangeRequestsView({ api }: { api: AgentApi }) {
               title: '审批',
               key: 'approvals',
               width: 100,
-              render: (_, record) => `${record.status?.approvals?.length || 0} / ${record.status?.requiredApprovers || 2}`,
+              render: (_, record) => `${record.status?.approvals?.length || 0} / ${record.status?.requiredApprovers ?? 2}`,
             },
             { title: '创建时间', key: 'created', width: 160, render: (_, record) => formatDate(record.metadata.creationTimestamp) },
             {
               title: '操作',
               key: 'actions',
-              width: 230,
+              width: 380,
               render: (_, record) => (
-                <Space>
+                <Space size={0} wrap>
                   <Button size="small" type="link" data-test={`detail-${record.metadata.name}`} onClick={() => setDetail(record)}>
                     详情
                   </Button>
                   {record.status?.phase === 'Pending' ? (
-                    <Button size="small" type="link" data-test={`approve-${record.metadata.name}`} onClick={() => approve.mutate(record)}>
-                      审批
-                    </Button>
+                    <>
+                      <Button
+                        size="small"
+                        type="link"
+                        data-test={`approve-${record.metadata.name}`}
+                        disabled={busy}
+                        loading={approve.isPending}
+                        onClick={() => requestApproval(record)}
+                      >
+                        审批
+                      </Button>
+                      <Button
+                        size="small"
+                        type="link"
+                        danger
+                        data-test={`reject-${record.metadata.name}`}
+                        disabled={busy}
+                        onClick={() => {
+                          setRejectTarget(record)
+                          setRejectReason('')
+                        }}
+                      >
+                        驳回
+                      </Button>
+                      <Popconfirm
+                        title={`取消变更单 ${record.metadata.name}？`}
+                        description={
+                          <div>
+                            取消后变更单进入 Cancelled，不能重新打开；它不会撤销任何已在外部通道执行的操作。
+                            <ChangeRequestIdentity change={record} />
+                          </div>
+                        }
+                        okText="确认取消"
+                        cancelText="返回"
+                        okButtonProps={{ danger: true, disabled: busy, loading: cancel.isPending }}
+                        onConfirm={() => {
+                          if (!busy) {
+                            runExclusive(`cancel-${record.metadata.uid || record.metadata.name}`, (onSettled) =>
+                              cancel.mutate({ change: record }, { onSettled }),
+                            )
+                          }
+                        }}
+                      >
+                        <Button
+                          size="small"
+                          type="link"
+                          danger
+                          data-test={`cancel-${record.metadata.name}`}
+                          disabled={busy}
+                          loading={cancel.isPending}
+                        >
+                          取消
+                        </Button>
+                      </Popconfirm>
+                    </>
                   ) : null}
                   {record.status?.phase === 'Accepted' ? (
                     <Popconfirm
-                      title={`落地变更单 ${record.metadata.name}？`}
-                      description="落地会把变更真正应用到生产集群。"
-                      okText="落地"
-                      cancelText="取消"
-                      onConfirm={() => land.mutate(record)}
+                      title={`确认变更单 ${record.metadata.name} 已在外部通道落地？`}
+                      description={
+                        <div>
+                          此操作只把变更单记录为 Applied，不会应用资源或写入生产集群。
+                          <ChangeRequestIdentity change={record} />
+                        </div>
+                      }
+                      okText="确认已落地"
+                      cancelText="返回"
+                      okButtonProps={{ danger: true, disabled: busy, loading: land.isPending }}
+                      onConfirm={() => {
+                        if (!busy) {
+                          runExclusive(`land-${record.metadata.uid || record.metadata.name}`, (onSettled) =>
+                            land.mutate({ change: record }, { onSettled }),
+                          )
+                        }
+                      }}
                     >
-                      <Button size="small" type="primary" danger icon={<Rocket size={13} />} data-test={`land-${record.metadata.name}`}>
-                        落地
+                      <Button
+                        size="small"
+                        type="primary"
+                        danger
+                        icon={<Rocket size={13} />}
+                        data-test={`land-${record.metadata.name}`}
+                        disabled={busy}
+                        loading={land.isPending}
+                      >
+                        确认已落地
                       </Button>
                     </Popconfirm>
                   ) : null}
@@ -215,7 +368,13 @@ export function ChangeRequestsView({ api }: { api: AgentApi }) {
               <Button icon={<XCircle size={13} />} onClick={() => setDetail(null)}>
                 关闭
               </Button>
-              <Button type="primary" data-test="approve-in-detail" onClick={() => detail && approve.mutate(detail)}>
+              <Button
+                type="primary"
+                data-test="approve-in-detail"
+                disabled={busy}
+                loading={approve.isPending}
+                onClick={() => detail && requestApproval(detail)}
+              >
                 审批通过
               </Button>
             </Space>
@@ -227,6 +386,45 @@ export function ChangeRequestsView({ api }: { api: AgentApi }) {
         data-test="change-detail-modal"
       >
         {detail ? <ChangeRequestDetail change={detail} /> : null}
+      </Modal>
+      <Modal
+        title={`驳回变更单 ${rejectTarget?.metadata.name || ''}？`}
+        open={Boolean(rejectTarget)}
+        onOk={submitRejection}
+        onCancel={() => {
+          if (!reject.isPending) {
+            setRejectTarget(null)
+            setRejectReason('')
+          }
+        }}
+        okText="确认驳回"
+        cancelText="返回"
+        confirmLoading={reject.isPending}
+        okButtonProps={{ danger: true, disabled: busy || !rejectReason.trim() }}
+        cancelButtonProps={{ disabled: reject.isPending }}
+        mask={{ closable: !reject.isPending }}
+        data-test="reject-change-modal"
+      >
+        {rejectTarget ? (
+          <>
+            <Typography.Paragraph>驳回后变更单进入 Rejected，不能重新打开。驳回理由为必填项。</Typography.Paragraph>
+            <ChangeRequestIdentity change={rejectTarget} />
+            <Typography.Text strong className="mt-3 block">
+              驳回理由（必填）
+            </Typography.Text>
+            <Input.TextArea
+              className="mt-2"
+              rows={3}
+              maxLength={500}
+              value={rejectReason}
+              disabled={reject.isPending}
+              placeholder="例如：证据已过期，请重新验证后再提交"
+              aria-label="驳回理由"
+              data-test="reject-change-reason"
+              onChange={(event) => setRejectReason(event.target.value)}
+            />
+          </>
+        ) : null}
       </Modal>
     </div>
   )

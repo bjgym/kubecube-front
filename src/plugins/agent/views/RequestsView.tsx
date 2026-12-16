@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Descriptions, Modal, Segmented, Space, Table, Tag, Typography, message } from 'antd'
+import { Alert, Button, Descriptions, Input, Modal, Segmented, Space, Spin, Table, Tag, Typography, message } from 'antd'
 import { CheckCircle2, Eye, RefreshCw, ShieldCheck, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
@@ -22,8 +22,31 @@ const phaseTone: Record<string, Tone> = {
 }
 
 type PhaseFilter = '' | 'Pending' | 'Approved' | 'Rejected'
+type Decision = 'approve' | 'reject'
 
-function RequestDetail({ view, resolved }: { view: AgentPermissionRequestView; resolved?: AgentPermissionResolved }) {
+interface RequestIdentity {
+  namespace: string
+  name: string
+}
+
+const REQUEST_POLL_INTERVAL_MS = 5_000
+const REQUEST_POLL_LIMIT = 12
+
+function RequestDetail({
+  view,
+  resolved,
+  previewLoading,
+  previewFailed,
+  previewError,
+  onRetryPreview,
+}: {
+  view: AgentPermissionRequestView
+  resolved?: AgentPermissionResolved
+  previewLoading: boolean
+  previewFailed: boolean
+  previewError: unknown
+  onRetryPreview: () => void
+}) {
   const request: AgentPermissionRequest = view.request
   return (
     <div data-test="permission-request-detail">
@@ -44,7 +67,7 @@ function RequestDetail({ view, resolved }: { view: AgentPermissionRequestView; r
           {
             key: 'approvers',
             label: '审批进度',
-            children: `${request.status?.approvals?.length || 0} / ${request.status?.requiredApprovers || 1}`,
+            children: `${request.status?.approvals?.length || 0} / ${request.status?.requiredApprovers ?? 1}`,
           },
           // The tenant is what turns "I cannot decide this" into "this belongs
           // to somebody who can": an administrator who sees a stuck request
@@ -60,11 +83,31 @@ function RequestDetail({ view, resolved }: { view: AgentPermissionRequestView; r
       {!view.decidable && view.why ? (
         <Alert type="info" showIcon className="mt-3" title="我不能审批这条申请" description={view.why} />
       ) : null}
-      {resolved ? (
-        <Section title="范围预览" className="mt-4">
+      <Section title="范围预览" className="mt-4">
+        {previewLoading ? (
+          <Space data-test="permission-request-preview-loading">
+            <Spin size="small" />
+            <Typography.Text type="secondary">正在加载范围预览，请稍候…</Typography.Text>
+          </Space>
+        ) : previewFailed ? (
+          <Alert
+            type="error"
+            showIcon
+            title="范围预览加载失败"
+            description={
+              <Space orientation="vertical" size="small">
+                <Typography.Text>{previewError ? userFacingError(previewError) : '未获取到授权范围，请重试。'}</Typography.Text>
+                <Typography.Text type="secondary">无法确认授权范围时不能同意申请，请重试或先驳回。</Typography.Text>
+                <Button size="small" data-test="retry-request-preview" onClick={onRetryPreview}>
+                  重试
+                </Button>
+              </Space>
+            }
+          />
+        ) : resolved ? (
           <ResolvedPreview resolved={resolved} />
-        </Section>
-      ) : null}
+        ) : null}
+      </Section>
       {view.decidable ? (
         <Alert
           type="info"
@@ -101,18 +144,55 @@ function AccessTag({ view }: { view: AgentPermissionRequestView }) {
 export function RequestsView({ api }: { api: AgentApi }) {
   const queryClient = useQueryClient()
   const [phase, setPhase] = useState<PhaseFilter>('')
-  const [detail, setDetail] = useState<AgentPermissionRequestView | null>(null)
+  const [detailKey, setDetailKey] = useState<RequestIdentity | null>(null)
+  const [decision, setDecision] = useState<Decision | null>(null)
+  const [rejectReason, setRejectReason] = useState('')
 
   const requests = useQuery({
     queryKey: ['agent', 'permission-requests', phase],
     queryFn: () => api.listPermissionRequests(phase ? { phase } : {}),
+    retry: false,
+    refetchInterval: (query) => {
+      const items = query.state.data?.items
+      if (!items?.some((row) => row.request.status?.phase === 'Pending')) return false
+      // Successful and failed reads both consume the budget. A transient
+      // failure therefore cannot turn a pending queue into an endless poll.
+      const attempts = query.state.dataUpdateCount + query.state.fetchFailureCount
+      return attempts < REQUEST_POLL_LIMIT ? REQUEST_POLL_INTERVAL_MS : false
+    },
   })
+
+  const rows = requests.data?.items ?? []
+  const detail = detailKey
+    ? (rows.find((row) => (row.request.metadata.namespace || '') === detailKey.namespace && row.request.metadata.name === detailKey.name) ??
+      null)
+    : null
+  const detailMissing = Boolean(detailKey && requests.data && !detail)
+  const canDecideDetail = Boolean(detail?.decidable && detail.request.status?.phase === 'Pending')
+
+  const openDetail = (view: AgentPermissionRequestView, nextDecision: Decision | null = null) => {
+    setDetailKey({ namespace: view.request.metadata.namespace || '', name: view.request.metadata.name })
+    setDecision(nextDecision)
+    setRejectReason('')
+  }
+
+  const closeDetail = () => {
+    setDetailKey(null)
+    setDecision(null)
+    setRejectReason('')
+  }
 
   // The preview is a second read rather than part of the row: it counts live
   // objects, which is the expensive question and not one the list should ask
   // for every request on the page.
   const preview = useQuery({
-    queryKey: ['agent', 'permission-request-preview', detail?.request.metadata.namespace, detail?.request.metadata.name],
+    queryKey: [
+      'agent',
+      'permission-request-preview',
+      detail?.request.metadata.namespace,
+      detail?.request.metadata.name,
+      detail?.request.metadata.resourceVersion,
+    ],
     queryFn: () => api.resolvePermissionRequest(detail!.request.metadata.namespace || '', detail!.request.metadata.name),
     enabled: Boolean(detail),
     retry: false,
@@ -125,23 +205,40 @@ export function RequestsView({ api }: { api: AgentApi }) {
     onSuccess: (receipt) => {
       void message.success(`已受理：${receipt.phase || '已记录'}${receipt.nextAction === 'await' ? '（等待其他审批人）' : ''}`)
       invalidate()
-      setDetail(null)
+      closeDetail()
     },
     onError: (error) => void message.error(userFacingError(error)),
   })
 
   const reject = useMutation({
-    mutationFn: (request: AgentPermissionRequest) =>
-      api.rejectPermissionRequest(request.metadata.namespace || '', request.metadata.name, '控制台驳回'),
+    mutationFn: ({ request, reason }: { request: AgentPermissionRequest; reason: string }) =>
+      api.rejectPermissionRequest(request.metadata.namespace || '', request.metadata.name, reason.trim()),
     onSuccess: () => {
       void message.success('已驳回')
       invalidate()
-      setDetail(null)
+      closeDetail()
     },
     onError: (error) => void message.error(userFacingError(error)),
   })
 
-  const rows = requests.data?.items || []
+  const decisionPending = approve.isPending || reject.isPending
+  const previewReady = Boolean(detail && preview.data && !preview.isError && !preview.isFetching)
+
+  const submitDecision = () => {
+    if (!detail || !decision || !canDecideDetail || decisionPending) return
+    if (decision === 'approve') {
+      if (!previewReady) return
+      approve.mutate(detail.request)
+      return
+    }
+    const reason = rejectReason.trim()
+    if (!reason) {
+      void message.warning('请填写驳回理由')
+      return
+    }
+    reject.mutate({ request: detail.request, reason })
+  }
+
   // The list is already filtered by the backend, so what the banner says is a
   // statement about the caller's own standing rather than a guess about
   // permissions: rows that came back decidable are the ones they may act on.
@@ -253,7 +350,7 @@ export function RequestsView({ api }: { api: AgentApi }) {
               title: '审批进度',
               key: 'approvals',
               width: 100,
-              render: (_, view) => `${view.request.status?.approvals?.length || 0} / ${view.request.status?.requiredApprovers || 1}`,
+              render: (_, view) => `${view.request.status?.approvals?.length || 0} / ${view.request.status?.requiredApprovers ?? 1}`,
             },
             {
               title: '我的权限',
@@ -272,7 +369,7 @@ export function RequestsView({ api }: { api: AgentApi }) {
                     size="small"
                     type="link"
                     data-test={`open-permission-request-${view.request.metadata.name}`}
-                    onClick={() => setDetail(view)}
+                    onClick={() => openDetail(view)}
                   >
                     详情
                   </Button>
@@ -287,7 +384,8 @@ export function RequestsView({ api }: { api: AgentApi }) {
                         type="link"
                         icon={<CheckCircle2 size={13} />}
                         data-test={`approve-request-${view.request.metadata.name}`}
-                        onClick={() => approve.mutate(view.request)}
+                        disabled={decisionPending}
+                        onClick={() => openDetail(view, 'approve')}
                       >
                         同意
                       </Button>
@@ -297,7 +395,8 @@ export function RequestsView({ api }: { api: AgentApi }) {
                         danger
                         icon={<XCircle size={13} />}
                         data-test={`reject-request-${view.request.metadata.name}`}
-                        onClick={() => reject.mutate(view.request)}
+                        disabled={decisionPending}
+                        onClick={() => openDetail(view, 'reject')}
                       >
                         驳回
                       </Button>
@@ -310,27 +409,110 @@ export function RequestsView({ api }: { api: AgentApi }) {
         />
       </Panel>
       <Modal
-        title={`权限申请 · ${detail?.request.metadata.name || ''}`}
-        open={Boolean(detail)}
-        onCancel={() => setDetail(null)}
+        title={`${decision && canDecideDetail ? (decision === 'approve' ? '确认同意' : '确认驳回') : ''}权限申请 · ${detail?.request.metadata.name || detailKey?.name || ''}`}
+        open={Boolean(detailKey)}
+        onCancel={closeDetail}
+        closable={!decisionPending}
+        mask={{ closable: !decisionPending }}
+        keyboard={!decisionPending}
         width={640}
         footer={
-          detail?.decidable && detail.request.status?.phase === 'Pending' ? (
-            <Space>
-              <Button danger onClick={() => detail && reject.mutate(detail.request)}>
-                驳回
-              </Button>
-              <Button type="primary" data-test="approve-in-detail" onClick={() => detail && approve.mutate(detail.request)}>
-                同意
-              </Button>
-            </Space>
+          canDecideDetail ? (
+            decision ? (
+              <Space>
+                <Button disabled={decisionPending} onClick={() => setDecision(null)}>
+                  返回
+                </Button>
+                <Button
+                  type="primary"
+                  danger={decision === 'reject'}
+                  data-test={`confirm-${decision}-request`}
+                  loading={decision === 'approve' ? approve.isPending : reject.isPending}
+                  disabled={decisionPending || (decision === 'approve' ? !previewReady : !rejectReason.trim())}
+                  onClick={submitDecision}
+                >
+                  {decision === 'approve' ? '确认同意' : '确认驳回'}
+                </Button>
+              </Space>
+            ) : (
+              <Space>
+                <Button danger data-test="reject-in-detail" disabled={decisionPending} onClick={() => setDecision('reject')}>
+                  驳回
+                </Button>
+                <Button type="primary" data-test="approve-in-detail" disabled={decisionPending} onClick={() => setDecision('approve')}>
+                  同意
+                </Button>
+              </Space>
+            )
           ) : (
-            <Button onClick={() => setDetail(null)}>关闭</Button>
+            <Button disabled={decisionPending} onClick={closeDetail}>
+              关闭
+            </Button>
           )
         }
         data-test="permission-request-modal"
       >
-        {detail ? <RequestDetail view={detail} resolved={preview.data} /> : null}
+        {detail ? (
+          <>
+            <RequestDetail
+              view={detail}
+              resolved={preview.data}
+              previewLoading={preview.isPending || preview.isFetching}
+              previewFailed={preview.isError || (!preview.isPending && !preview.isFetching && !preview.data)}
+              previewError={preview.error}
+              onRetryPreview={() => void preview.refetch()}
+            />
+            {decision && canDecideDetail ? (
+              <div data-test="request-decision-confirmation">
+                <Alert
+                  type={decision === 'approve' ? 'info' : 'warning'}
+                  showIcon
+                  className="mt-4"
+                  title={`确认${decision === 'approve' ? '同意' : '驳回'}申请 ${detail.request.metadata.name}？`}
+                  description={
+                    <>
+                      命名空间：<Typography.Text code>{detail.request.metadata.namespace || '—'}</Typography.Text>。
+                      {decision === 'approve' ? '请核对对象与范围预览后再确认。' : '该决定会连同驳回理由写入审批台账。'}
+                    </>
+                  }
+                />
+                {decision === 'reject' ? (
+                  <div className="mt-3">
+                    <label htmlFor="permission-request-reject-reason">
+                      <Typography.Text strong>驳回理由（必填）</Typography.Text>
+                    </label>
+                    <Input.TextArea
+                      id="permission-request-reject-reason"
+                      aria-label="驳回理由"
+                      value={rejectReason}
+                      onChange={(event) => setRejectReason(event.target.value)}
+                      placeholder="请说明驳回原因"
+                      autoSize={{ minRows: 3, maxRows: 5 }}
+                      maxLength={500}
+                      showCount
+                      required
+                      disabled={decisionPending}
+                      className="mt-2"
+                    />
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </>
+        ) : detailMissing ? (
+          <Alert
+            type="warning"
+            showIcon
+            data-test="permission-request-missing"
+            title="申请已不在当前列表中"
+            description={`命名空间 ${detailKey?.namespace || '—'} 下的申请 ${detailKey?.name || '—'} 可能已进入其他阶段或已被删除，请关闭后刷新列表。`}
+          />
+        ) : (
+          <Space>
+            <Spin size="small" />
+            <Typography.Text type="secondary">正在更新申请详情…</Typography.Text>
+          </Space>
+        )}
       </Modal>
     </div>
   )

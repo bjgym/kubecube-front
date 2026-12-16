@@ -348,7 +348,10 @@ export function PermissionsView({ api, scope }: { api: AgentApi; scope: AgentSco
   const [createOpen, setCreateOpen] = useState(false)
   const [preview, setPreview] = useState<{ name: string; resolved?: AgentPermissionResolved; failure?: string } | null>(null)
 
-  const permissions = useQuery({ queryKey: ['agent', 'permissions'], queryFn: () => api.listAgentPermissions() })
+  const permissions = useQuery({
+    queryKey: ['agent', 'permissions', scope.namespace],
+    queryFn: () => api.listAgentPermissions(scope.namespace),
+  })
 
   const resolve = useMutation({
     mutationFn: (permission: AgentPermission) => api.resolveAgentPermission(permission.metadata.namespace || '', permission.metadata.name),
@@ -555,7 +558,16 @@ export function PermissionsView({ api, scope }: { api: AgentApi; scope: AgentSco
           ]}
         />
       </Panel>
-      <CreatePermissionDialog api={api} scope={scope} open={createOpen} onClose={() => setCreateOpen(false)} />
+      {/* Remount the draft on every open or workspace transition. This resets
+          group, cluster, namespaces, effect, tools and TTL together instead of
+          letting a previous scope leak into the next submission. */}
+      <CreatePermissionDialog
+        key={`${createOpen}:${scope.cluster}:${scope.namespace}`}
+        api={api}
+        scope={scope}
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+      />
       <Modal
         title={`范围预览 · ${preview?.name || ''}`}
         open={Boolean(preview)}
