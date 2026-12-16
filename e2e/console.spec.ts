@@ -924,23 +924,47 @@ test('agent session flow creates a session and reveals its token once', async ({
   await expect(page.getByText(`会话 ${name} 已创建`)).toBeVisible()
   await expect(page.locator('tr').filter({ hasText: name }).first()).toContainText('Pending')
 
-  // A Ready fixture session is where the once-only token lives: reveal it,
-  // close it, and the string is gone from the page.
+  // The new session is polled to Ready and automatically opens a complete
+  // onboarding wizard rather than leaving the operator with a bare token.
+  const reveal = page.locator('.ant-modal').filter({ hasText: '接入 AI' })
+  await expect(reveal).toBeVisible({ timeout: 20_000 })
+  await expect(reveal.getByLabel('MCP 令牌明文')).toHaveValue(/mcp_/)
+  await expect(reveal.getByLabel('Claude Code 配置')).toHaveValue(/"url": "http:\/\/127\.0\.0\.1:4330\/mcp"/)
+  await reveal.getByRole('tab', { name: 'Codex' }).click()
+  await expect(reveal.getByLabel('Codex 配置')).toHaveValue(/bearer_token_env_var = "KUBECUBE_MCP_TOKEN"/)
+  await expect(reveal.getByText(/export KUBECUBE_MCP_TOKEN=/)).toBeVisible()
+  await reveal.getByRole('button', { name: '我已妥善保存', exact: true }).click()
+  await expect(page.locator('tr').filter({ hasText: name }).first()).toContainText('Ready')
+
+  // Re-issuing an existing token is an explicit rotation, not a silent break.
   const readyRow = page.locator('tr').filter({ hasText: 'sess-audit-readonly' }).first()
-  await readyRow.getByRole('button', { name: '签发令牌' }).click()
-  // antd puts data-test on the modal's portal root, which has zero height of
-  // its own; Playwright's visibility model reads that root as hidden even
-  // though the dialog inside is fully rendered. The dialog itself is matched
-  // by the title only the reveal carries.
-  const reveal = page.locator('.ant-modal').filter({ hasText: '仅显示一次' })
+  await readyRow.getByRole('button', { name: '轮换令牌' }).click()
+  await page.getByRole('button', { name: '确认轮换', exact: true }).click()
   await expect(reveal).toBeVisible()
-  const token = await reveal.locator('code').first().innerText()
+  const token = await reveal.getByLabel('MCP 令牌明文').inputValue()
   expect(token.length).toBeGreaterThan(10)
-  await reveal.getByRole('button', { name: '我已保存', exact: true }).click()
-  await expect(page.locator('.ant-modal').filter({ hasText: '仅显示一次' })).toHaveCount(0)
+  await reveal.getByRole('button', { name: '我已妥善保存', exact: true }).click()
+  await expect(page.locator('.ant-modal').filter({ hasText: '接入 AI' })).toHaveCount(0)
   await expect(page.getByText(token)).toHaveCount(0)
+  await expect(page.getByTestId('agent-tabs-mobile')).toBeHidden()
 
   await screenshot(page, 'agent-sessions')
+})
+
+test('agent session actions remain reachable on a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await login(page, `/control/agent?tab=sessions&group=shop-web&${scope}`)
+  const action = page.getByRole('button', { name: '轮换令牌', exact: true }).first()
+  await expect(action).toBeVisible()
+  const box = await action.boundingBox()
+  expect(box).not.toBeNull()
+  expect(box!.x).toBeGreaterThanOrEqual(0)
+  expect(box!.x + box!.width).toBeLessThanOrEqual(390)
+  await expect(page.getByRole('combobox', { name: '智能体申请中心页签' })).toBeVisible()
+  await expect(page.getByTestId('agent-tabs-desktop')).toBeHidden()
+  await action.click()
+  await expect(page.getByRole('button', { name: '确认轮换', exact: true })).toBeVisible()
+  await screenshot(page, 'agent-sessions-mobile')
 })
 
 test('agent permission dialog binds a group and submits a scope the backend accepts', async ({ page }) => {

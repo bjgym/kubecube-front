@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Segmented, Typography } from 'antd'
+import { Alert, Button, Segmented, Select, Typography } from 'antd'
 import type { AgentApi } from '@/api/agent'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
 import { LoadingState } from '@/shell/components/feedback.tsx'
@@ -93,13 +93,24 @@ export function AgentConsole({
           </>
         }
       />
-      <Segmented
-        block
-        value={activeTab}
-        options={tabs}
-        onChange={(value) => navigate(agentConsolePath(search, { tab: value as AgentTab }))}
-        className="mb-4"
-      />
+      <div className="hidden sm:block" data-testid="agent-tabs-desktop">
+        <Segmented
+          block
+          value={activeTab}
+          options={tabs}
+          onChange={(value) => navigate(agentConsolePath(search, { tab: value as AgentTab }))}
+          className="mb-4"
+        />
+      </div>
+      <div className="sm:hidden" data-testid="agent-tabs-mobile">
+        <Select
+          aria-label="智能体申请中心页签"
+          className="mb-4 w-full"
+          value={activeTab}
+          options={tabs}
+          onChange={(value) => navigate(agentConsolePath(search, { tab: value as AgentTab }))}
+        />
+      </div>
       {!workspaceReady && agentTabNeedsWorkspace(activeTab) ? (
         <Alert
           type="warning"
@@ -114,6 +125,18 @@ export function AgentConsole({
       {workspaceReady && activeTab === 'sessions' ? (
         groupName && groups.isLoading ? (
           <LoadingState text="正在读取资源组" />
+        ) : groupName && groups.isError ? (
+          <Alert
+            type="error"
+            showIcon
+            title="资源组加载失败"
+            description="无法确认这个资源组是否存在，请保留当前地址并重试。"
+            action={
+              <Button size="small" onClick={() => void groups.refetch()}>
+                重试
+              </Button>
+            }
+          />
         ) : activeGroup ? (
           <SessionsView api={api} group={activeGroup} />
         ) : (

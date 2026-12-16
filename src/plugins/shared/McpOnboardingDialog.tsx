@@ -1,0 +1,121 @@
+import { Alert, Button, Input, Modal, Tabs, Typography, message } from 'antd'
+import { Copy } from 'lucide-react'
+import type { ReactNode } from 'react'
+
+export interface McpClientConfig {
+  key: string
+  label: string
+  value: string
+  description?: string
+  setup?: string
+}
+
+async function copyText(value: string) {
+  try {
+    await navigator.clipboard.writeText(value)
+    void message.success('已复制到剪贴板')
+  } catch {
+    void message.error('复制失败，请手动选择文本复制')
+  }
+}
+
+/** One consistent, once-only secret reveal for every MCP token surface. */
+export function McpOnboardingDialog({
+  open,
+  title,
+  description,
+  endpoint,
+  token,
+  configs,
+  onClose,
+}: {
+  open: boolean
+  title: string
+  description?: ReactNode
+  endpoint: string
+  token: string
+  configs: McpClientConfig[]
+  onClose: () => void
+}) {
+  const requestClose = () => {
+    Modal.confirm({
+      title: '关闭后将无法再次查看令牌',
+      content: '请确认已经复制令牌和客户端配置。若尚未保存，请取消并继续复制。',
+      okText: '仍要关闭',
+      cancelText: '继续保存',
+      onOk: onClose,
+    })
+  }
+
+  return (
+    <Modal
+      open={open}
+      title={title}
+      width="min(780px, 96vw)"
+      destroyOnHidden
+      onCancel={requestClose}
+      footer={
+        <Button type="primary" onClick={onClose}>
+          我已妥善保存
+        </Button>
+      }
+      data-test="mcp-onboarding"
+    >
+      <div className="grid min-w-0 gap-3">
+        <Alert type="warning" showIcon title="令牌仅显示这一次；包含令牌的配置也应按凭据妥善保管。" />
+        {description ? <Typography.Paragraph type="secondary">{description}</Typography.Paragraph> : null}
+        <div>
+          <Typography.Text strong>MCP Endpoint</Typography.Text>
+          <div className="mt-2 break-all">
+            <Typography.Text code copyable>
+              {endpoint}
+            </Typography.Text>
+          </div>
+        </div>
+        <div>
+          <Typography.Text strong>一次性令牌</Typography.Text>
+          <Input.TextArea
+            aria-label="MCP 令牌明文"
+            className="mt-2 font-mono"
+            value={token}
+            autoSize={{ minRows: 2, maxRows: 4 }}
+            readOnly
+          />
+          <Button className="mt-2" size="small" icon={<Copy size={13} />} onClick={() => void copyText(token)}>
+            复制令牌
+          </Button>
+        </div>
+        <Tabs
+          items={configs.map((config) => ({
+            key: config.key,
+            label: config.label,
+            children: (
+              <div className="grid min-w-0 gap-2">
+                {config.description ? <Typography.Text type="secondary">{config.description}</Typography.Text> : null}
+                {config.setup ? (
+                  <div className="break-all">
+                    <Typography.Text code copyable>
+                      {config.setup}
+                    </Typography.Text>
+                  </div>
+                ) : null}
+                <Input.TextArea
+                  aria-label={`${config.label} 配置`}
+                  className="font-mono"
+                  value={config.value}
+                  autoSize={{ minRows: 7, maxRows: 16 }}
+                  readOnly
+                />
+                <div>
+                  <Button size="small" icon={<Copy size={13} />} onClick={() => void copyText(config.value)}>
+                    复制配置
+                  </Button>
+                </div>
+              </div>
+            ),
+          }))}
+        />
+      </div>
+    </Modal>
+  )
+}

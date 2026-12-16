@@ -8,6 +8,7 @@ import {
   permissionProblem,
   PERMISSION_EFFECTS,
   SESSION_MODES,
+  SESSION_TTL_OPTIONS,
   sessionInput,
   sessionProblem,
   TTL_OPTIONS,
@@ -39,9 +40,10 @@ describe('session input', () => {
     expect(sessionProblem({ name: 'shop-dev', mode: 'readonly', ttl: '8h' })).toBeNull()
   })
 
-  it('accepts the two modes and the six durations the console offers', () => {
+  it('offers only session durations the eight-hour API limit accepts', () => {
     expect(SESSION_MODES.map((entry) => entry.value)).toEqual(['readonly', 'sandbox'])
     expect(TTL_OPTIONS.map((entry) => entry.value)).toEqual(['', '30m', '2h', '8h', '24h', '168h'])
+    expect(SESSION_TTL_OPTIONS.map((entry) => entry.value)).toEqual(['', '30m', '2h', '8h'])
     expect(SESSION_MODES.find((entry) => entry.value === 'sandbox')?.hint).toContain('变更单')
   })
 })

@@ -28,6 +28,9 @@ export const TTL_OPTIONS = [
   { value: '168h', label: '7 天' },
 ] as const
 
+/** AgentSession sandbox lifetime is capped at eight hours by the human API. */
+export const SESSION_TTL_OPTIONS = TTL_OPTIONS.filter((option) => ['', '30m', '2h', '8h'].includes(option.value))
+
 /** Kubernetes-style duration, the shape the API and the controller read. */
 export function validTtl(value: string): boolean {
   const trimmed = value.trim()

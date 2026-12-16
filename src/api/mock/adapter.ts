@@ -1075,6 +1075,16 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     const ns = decode(groupMatch[1])
     const group = decode(groupMatch[2])
     if (method === 'GET') {
+      const now = Date.now()
+      for (const session of agentSessions) {
+        if (session.status?.phase !== 'Pending' || now - new Date(session.metadata.creationTimestamp || 0).getTime() <= 800) continue
+        session.status = {
+          ...session.status,
+          phase: 'Ready',
+          expiresAt: new Date(now + 90 * 60_000).toISOString(),
+          tokenJTI: `jti-${session.metadata.name}`,
+        }
+      }
       const items = agentSessions.filter((session) => session.metadata.namespace === ns && session.spec.groupRef?.name === group)
       return response(config, { items: clone(items), total: items.length })
     }
