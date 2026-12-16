@@ -45,9 +45,13 @@ tests.
 
 On 2026-12-14 and 15 the suite was run against a real single-cluster install
 (`https://10.211.55.5:30444`, k0s 1.28.15). It reads its workspace from
-`KUBECUBE_LIVE_*` and provisions the objects it inspects. The last full run
-(2026-12-15) reported **48 passed, 3 skipped and 0 failed**; the skipped cases
-need a reachable member cluster. The live-only defects found along the way were
+`KUBECUBE_LIVE_*` and provisions the objects it inspects. Earlier on 2026-12-15,
+with the test patch enabling logseer, the suite reported **48 passed, 3 skipped
+and 0 failed**. A rerun at 23:33 PST the same day reported 45 passed, 3 failed
+and 3 skipped: the three failures are the log-search, logconfig-wizard and
+log-stream cases because the shared VM's `kubecube-feature-config` then had
+`logseer=disabled`, so those pages answered 无权访问. The skipped cases need a
+reachable cluster-grain member with a workspace in the project. The live-only defects found along the way were
 fixed in the console (a Job's Pods dialog field selector the API rejects, a missing
 logseer plugin injection, the audit export reading a Blob as text, and a create
 editor that remounted while the scope was still loading, member management losing usernames because the users endpoint answers with a flat name, project grants recorded as tenant scope because the binding translation checked the parent tenant label first, project creation sending an empty required description, a member removal that looked up a stale RoleBinding list immediately after the role changed, a CSV import whose selected file was stored as a raw RcFile without originFileObj so the import button sent no request), in the audit service
@@ -62,7 +66,7 @@ Dockerfile for the build rows), not the removed Vue component names. The matrix
 carries `live:` evidence and `Live verified` on the rows whose operations the
 passing suite actually exercised (63 rows), and marks the two member-dependent
 rows (`Cluster switch`, `Quick start inline quota/member`) as `Blocked`. Rows the suite does not touch stay `Mock verified`; a page load alone
-does not promote a row. Three live cases still skip without a member cluster,
+does not promote a row. Three live cases still skip without a cluster-grain member with a workspace,
 and the chart, audit and KubeCube changes that unblock the run are not rolled out
 through Helm yet.
 

@@ -14,8 +14,10 @@ export const tenantName = process.env.KUBECUBE_LIVE_TENANT || 'digital-retail'
 export const projectName = process.env.KUBECUBE_LIVE_PROJECT || 'test001'
 export const workspace = process.env.KUBECUBE_LIVE_NAMESPACE || 'test-gym'
 
-// A second, normal member cluster for the cross-cluster tests. Empty means the
-// install has none, and those tests skip rather than fail on fixture absence.
+// A second, normal cluster-grain member cluster for the cross-cluster tests.
+// Empty means the install has none, and those tests skip rather than fail on
+// fixture absence. A namespace-grain member has no project workspace, so it
+// cannot satisfy them.
 export const memberCluster = process.env.KUBECUBE_LIVE_MEMBER_CLUSTER || ''
 export const memberNamespace = process.env.KUBECUBE_LIVE_MEMBER_NAMESPACE || ''
 

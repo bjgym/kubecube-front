@@ -85,7 +85,13 @@ async function findMemberWorkspace(page: Page): Promise<MemberTarget | null> {
   const response = await page.request.get('/api/v1/cube/clusters/info?prune=true')
   if (!response.ok()) return null
   const items = ((await response.json()) as { items?: Array<Record<string, any>> }).items || []
-  const normal = items.filter((item) => item.isMemberCluster && (item.status === 'normal' || !item.status))
+  // A namespace-grain member owns one externally managed namespace that is not
+  // adopted into any tenant/project, so it cannot satisfy the workspace scope
+  // these cross-cluster cases need. Its normal status must not shadow a
+  // cluster-grain member that can.
+  const normal = items.filter(
+    (item) => item.isMemberCluster && (item.status === 'normal' || !item.status) && item.accessScope !== 'namespace',
+  )
   const cluster = (memberCluster ? normal.find((item) => item.clusterName === memberCluster) : normal[0]) || null
   if (!cluster) return null
   let namespace = memberNamespace
@@ -1181,7 +1187,7 @@ test('live member-cluster pod list and detail', async ({ page }) => {
   test.setTimeout(180_000)
   await login(page)
   const member = await findMemberWorkspace(page)
-  test.skip(!member, 'No reachable member cluster with a workspace for this tenant/project')
+  test.skip(!member, 'No reachable cluster-grain member cluster with a workspace for this tenant/project')
   const base = `${proxyBase(member!.clusterName)}/api/v1/namespaces/${member!.namespace}`
   const response = await page.request.get(`${base}/pods?limit=100`)
   expect(response.ok()).toBeTruthy()
@@ -1737,7 +1743,7 @@ test('live cluster switch reloads namespaces and keeps the target scope', async 
   test.setTimeout(240_000)
   await login(page)
   const member = await findMemberWorkspace(page)
-  test.skip(!member, 'No reachable member cluster with a workspace for this tenant/project')
+  test.skip(!member, 'No reachable cluster-grain member cluster with a workspace for this tenant/project')
   await page.goto(`/control/deployments/list?${scope}`)
   await expect(page.locator('main').getByRole('heading', { name: 'Deployments', exact: true })).toBeVisible({ timeout: 90_000 })
   await page.locator('.scope-select').filter({ hasText: '集群' }).getByRole('combobox').click()
@@ -1942,7 +1948,7 @@ test('live quick start saves inline quota and member', async ({ page }) => {
   const project = 'live-quick-project'
   await login(page)
   const member = await findMemberWorkspace(page)
-  test.skip(!member, 'Quick start quota needs a reachable member cluster')
+  test.skip(!member, 'Quick start quota needs a reachable cluster-grain member cluster')
   await ensureLiveUser(page, 'live-quick-member', 'KubeCube@2026')
   try {
     await page.request.delete(`${control}/projects/${project}`)
