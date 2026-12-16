@@ -44,15 +44,19 @@ const environmentLabel: Record<string, string> = { prod: '生产', staging: '预
 export function MemberList({
   api,
   group,
+  cluster,
   onChanged,
   showHint = true,
 }: {
   api: AgentApi
   group: ResourceGroup
+  /** The workspace cluster; `<namespace>/<name>` alone is ambiguous once grain and cluster share a namespace. */
+  cluster?: string
   onChanged?: () => void
   showHint?: boolean
 }) {
   const namespace = group.metadata.namespace || ''
+  const groupCluster = cluster || group.spec.cluster || ''
   const queryClient = useQueryClient()
   const [declareOpen, setDeclareOpen] = useState(false)
   const [declaring, setDeclaring] = useState(false)
@@ -63,27 +67,27 @@ export function MemberList({
   })
   const [formError, setFormError] = useState('')
   const members = useQuery({
-    queryKey: ['agent', 'members', namespace, group.metadata.name],
-    queryFn: () => api.listMembers(namespace, group.metadata.name),
+    queryKey: ['agent', 'members', groupCluster, namespace, group.metadata.name],
+    queryFn: () => api.listMembers(namespace, group.metadata.name, groupCluster),
   })
   const readiness = canDeclareMember(group)
   const permission = useAgentAccess({
-    cluster: group.spec.cluster,
+    cluster: groupCluster,
     namespace,
     verb: 'create',
     resource: DECLARE_MEMBER_RESOURCE,
     subresource: DECLARE_MEMBER_SUBRESOURCE,
     // A group without its UID cannot be declared into at all; asking the
     // authorization gate then would only add a request that cannot help.
-    enabled: readiness.allowed && Boolean(group.spec.cluster && namespace),
+    enabled: readiness.allowed && Boolean(groupCluster && namespace),
   })
   const releasePermission = useAgentAccess({
-    cluster: group.spec.cluster,
+    cluster: groupCluster,
     namespace,
     verb: 'delete',
     resource: DECLARE_MEMBER_RESOURCE,
     subresource: DECLARE_MEMBER_SUBRESOURCE,
-    enabled: readiness.allowed && Boolean(group.spec.cluster && namespace),
+    enabled: readiness.allowed && Boolean(groupCluster && namespace),
   })
   const permissionDenied = permission.data === false
   const checkingPermission = readiness.allowed && permission.isLoading
@@ -102,11 +106,11 @@ export function MemberList({
 
   const reload = () =>
     Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['agent', 'members', namespace, group.metadata.name] }),
+      queryClient.invalidateQueries({ queryKey: ['agent', 'members', groupCluster, namespace, group.metadata.name] }),
       // The controller writes the group's phase, conditions and member counts
       // from the membership change; the row and detail page read those queries,
       // so refreshing only the member list would leave both showing old state.
-      queryClient.invalidateQueries({ queryKey: ['agent', 'group', namespace, group.metadata.name] }),
+      queryClient.invalidateQueries({ queryKey: ['agent', 'group', groupCluster, namespace, group.metadata.name] }),
       queryClient.invalidateQueries({ queryKey: ['agent', 'groups'] }),
     ])
 
@@ -125,7 +129,7 @@ export function MemberList({
     }
     setDeclaring(true)
     try {
-      await api.declareMember(namespace, group.metadata.name, member)
+      await api.declareMember(namespace, group.metadata.name, member, groupCluster)
       void message.success(`已添加成员 ${member.kind}/${member.name}，控制器观测后状态会更新`)
       setDeclareOpen(false)
       setForm({ apiVersion: MEMBER_API_VERSIONS[0], kind: MEMBER_KINDS[0], name: '' })
@@ -143,7 +147,7 @@ export function MemberList({
 
   const release = async (kind: string, name: string, apiVersion: string) => {
     try {
-      await api.releaseMember(namespace, group.metadata.name, kind, name, apiVersion)
+      await api.releaseMember(namespace, group.metadata.name, kind, name, apiVersion, groupCluster)
       void message.success(`已移除成员 ${kind}/${name}，控制器观测后状态会更新`)
       await reload()
       onChanged?.()
@@ -370,12 +374,15 @@ interface GroupForm {
 export function ResourceGroupsView({
   api,
   scope,
+  restricted = false,
   onOpenDetail,
   createOpen,
   onCreateOpenChange,
 }: {
   api: AgentApi
   scope: AgentScope
+  /** A namespace-grain workspace fixes the cluster and the readonly default mode. */
+  restricted?: boolean
   onOpenDetail: (group: ResourceGroup) => void
   createOpen: boolean
   onCreateOpenChange: (open: boolean) => void
@@ -390,12 +397,12 @@ export function ResourceGroupsView({
   const selectedCluster = Form.useWatch('cluster', form) || scope.cluster
 
   const groups = useQuery({
-    queryKey: ['agent', 'groups', scope.namespace],
-    queryFn: () => api.listResourceGroups(scope.namespace),
+    queryKey: ['agent', 'groups', scope.cluster, scope.namespace],
+    queryFn: () => api.listResourceGroups(scope.namespace, scope.cluster),
     refetchInterval: () => (Date.now() < watchUntil ? 3000 : false),
   })
   const createPermission = useAgentAccess({
-    cluster: selectedCluster,
+    cluster: restricted ? scope.cluster : selectedCluster,
     namespace: scope.namespace,
     verb: 'create',
     resource: 'resourcegroups',
@@ -422,8 +429,8 @@ export function ResourceGroupsView({
         name: values.name,
         displayName: values.displayName,
         description: values.description,
-        cluster: values.cluster || scope.cluster,
-        defaultMode: values.defaultMode,
+        cluster: restricted ? scope.cluster : values.cluster || scope.cluster,
+        defaultMode: restricted ? 'readonly' : values.defaultMode,
       })
       void message.success(`资源组 ${values.name} 已创建`)
       onCreateOpenChange(false)
@@ -470,7 +477,14 @@ export function ResourceGroupsView({
             // it beside the row for a quick look. The group's name opens the
             // group's page, where members, sessions and AI onboarding sit
             // together.
-            expandedRowRender: (record) => <MemberList api={api} group={record} onChanged={() => setWatchUntil(Date.now() + 35_000)} />,
+            expandedRowRender: (record) => (
+              <MemberList
+                api={api}
+                group={record}
+                cluster={record.spec.cluster || scope.cluster}
+                onChanged={() => setWatchUntil(Date.now() + 35_000)}
+              />
+            ),
             rowExpandable: () => true,
           }}
           columns={[
@@ -558,7 +572,11 @@ export function ResourceGroupsView({
           showIcon
           className="mb-3"
           title="资源组把要交给 AI 使用的对象圈在一起"
-          description={`例如把商城前端的 Deployment、ConfigMap 放进同一个组。创建后还需要在组里添加成员，组才会就绪、AI 会话才能读取它们。资源组将创建于 ${scope.cluster} / ${scope.namespace}。`}
+          description={
+            restricted
+              ? `例如把供应商门户的 Deployment、ConfigMap 放进同一个组。创建后还需要在组里添加成员，组才会就绪、只读会话才能读取它们。资源组将创建于受限工作空间 ${scope.cluster} / ${scope.namespace}。`
+              : `例如把商城前端的 Deployment、ConfigMap 放进同一个组。创建后还需要在组里添加成员，组才会就绪、AI 会话才能读取它们。资源组将创建于 ${scope.cluster} / ${scope.namespace}。`
+          }
         />
         {createDenied ? (
           <Alert
@@ -584,17 +602,32 @@ export function ResourceGroupsView({
           <Form.Item name="description" label="描述">
             <Input.TextArea rows={2} placeholder="这个资源组供什么会话使用" />
           </Form.Item>
-          <Form.Item name="cluster" label="集群" rules={[{ required: true }]}>
-            <Select options={scope.clusters} placeholder="选择集群" />
-          </Form.Item>
-          <Form.Item name="defaultMode" label="默认会话模式">
-            <Select
-              options={[
-                { value: 'readonly', label: '只读（readonly）' },
-                { value: 'sandbox', label: '沙箱（sandbox）' },
-              ]}
-            />
-          </Form.Item>
+          {restricted ? (
+            <>
+              <Form.Item label="集群" extra="受限工作空间固定在当前受限集群，不能切换。">
+                <Typography.Text code data-test="group-cluster-fixed">
+                  {scope.cluster}
+                </Typography.Text>
+              </Form.Item>
+              <Form.Item label="默认会话模式" extra="受限工作空间只支持只读会话，不提供沙箱模式。">
+                <Typography.Text data-test="group-default-mode-fixed">只读（readonly）</Typography.Text>
+              </Form.Item>
+            </>
+          ) : (
+            <>
+              <Form.Item name="cluster" label="集群" rules={[{ required: true }]}>
+                <Select options={scope.clusters} placeholder="选择集群" />
+              </Form.Item>
+              <Form.Item name="defaultMode" label="默认会话模式">
+                <Select
+                  options={[
+                    { value: 'readonly', label: '只读（readonly）' },
+                    { value: 'sandbox', label: '沙箱（sandbox）' },
+                  ]}
+                />
+              </Form.Item>
+            </>
+          )}
         </Form>
       </Modal>
     </div>

@@ -11,6 +11,7 @@ import {
   SESSION_TTL_OPTIONS,
   sessionConnectBlockedReason,
   sessionInput,
+  sessionModesFor,
   sessionProblem,
   TTL_OPTIONS,
   ttlProblem,
@@ -46,6 +47,13 @@ describe('session input', () => {
     expect(TTL_OPTIONS.map((entry) => entry.value)).toEqual(['', '30m', '2h', '8h', '24h', '168h'])
     expect(SESSION_TTL_OPTIONS.map((entry) => entry.value)).toEqual(['', '30m', '2h', '8h'])
     expect(SESSION_MODES.find((entry) => entry.value === 'sandbox')?.hint).toContain('变更单')
+  })
+
+  it('offers readonly only in a namespace-grain workspace', () => {
+    expect(sessionModesFor(true).map((entry) => entry.value)).toEqual(['readonly'])
+    expect(sessionModesFor(false).map((entry) => entry.value)).toEqual(['readonly', 'sandbox'])
+    // Callers may sort or filter the list without mutating the shared table.
+    expect(sessionModesFor(false)).not.toBe(SESSION_MODES)
   })
 })
 

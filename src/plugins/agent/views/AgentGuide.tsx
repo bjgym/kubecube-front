@@ -2,7 +2,7 @@ import { Button, Steps, Typography } from 'antd'
 import { ArrowRight, Plus } from 'lucide-react'
 import type { ResourceGroup } from '@/types/agent'
 import { Panel, PanelBody, SectionTitle } from '@/shell/components/primitives.tsx'
-import { AGENT_GUIDE_STEPS, agentGuideState } from '@/domain/agent-guide'
+import { agentGuideState, agentGuideSteps } from '@/domain/agent-guide'
 
 /**
  * The first screen of the agent centre explains the whole flow before asking
@@ -14,13 +14,17 @@ export function AgentGuide({
   groups,
   onCreateGroup,
   onOpenGroup,
+  restricted = false,
 }: {
   groups: ResourceGroup[] | undefined
   onCreateGroup: () => void
   onOpenGroup: (group: ResourceGroup) => void
+  /** A namespace-grain workspace shows the three-step readonly flow, not approvals. */
+  restricted?: boolean
 }) {
   if (!groups) return null
-  const state = agentGuideState(groups)
+  const state = agentGuideState(groups, { restricted })
+  const steps = agentGuideSteps(restricted)
   const open = () => {
     if (state.action.type === 'create') onCreateGroup()
     else onOpenGroup(state.action.group)
@@ -42,11 +46,7 @@ export function AgentGuide({
             {state.action.label}
           </Button>
         </div>
-        <Steps
-          size="small"
-          current={state.current}
-          items={AGENT_GUIDE_STEPS.map((step) => ({ title: step.title, description: step.description }))}
-        />
+        <Steps size="small" current={state.current} items={steps.map((step) => ({ title: step.title, description: step.description }))} />
       </PanelBody>
     </Panel>
   )

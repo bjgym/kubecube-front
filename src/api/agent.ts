@@ -31,6 +31,22 @@ function recordOf(value: unknown): Record<string, unknown> {
 }
 
 /**
+ * The query parameters of one agent request.
+ *
+ * `namespace` is always the logical member namespace (for example `gym` or
+ * `vendor-prod`), and `cluster` is the workspace the request is addressed to.
+ * A namespace-grain workspace is addressed by both halves because the platform
+ * stores its objects under a namespace derived from the pair. Cluster-grain
+ * callers may omit `cluster`, which keeps the legacy request working.
+ */
+function agentParams(namespace?: string, cluster?: string, extra: Record<string, string> = {}): Record<string, string> | undefined {
+  const params: Record<string, string> = { ...extra }
+  if (namespace) params.namespace = namespace
+  if (cluster) params.cluster = cluster
+  return Object.keys(params).length ? params : undefined
+}
+
+/**
  * previewSample renders one preview sample as a line a person can read.
  *
  * The backend answers the sample as the objects themselves (namespace,
@@ -179,69 +195,76 @@ function permissionBody(input: AgentPermissionInput): AgentPermission {
 
 export const agentApi = {
   // Resource groups and their declared members.
-  async listResourceGroups(namespace?: string): Promise<AgentList<ResourceGroup>> {
-    return toAgentList<ResourceGroup>(await request({ url: `${base}/resourcegroups`, params: namespace ? { namespace } : undefined }))
+  async listResourceGroups(namespace?: string, cluster?: string): Promise<AgentList<ResourceGroup>> {
+    return toAgentList<ResourceGroup>(await request({ url: `${base}/resourcegroups`, params: agentParams(namespace, cluster) }))
   },
   createResourceGroup: (input: ResourceGroupInput) =>
     request<ResourceGroup>({
       url: `${base}/resourcegroups`,
       method: 'POST',
-      params: { namespace: input.namespace },
+      params: agentParams(input.namespace, input.cluster),
       data: groupBody(input),
     }),
-  getResourceGroup: (namespace: string, name: string) =>
+  getResourceGroup: (namespace: string, name: string, cluster?: string) =>
     request<ResourceGroup>({
       url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
+      params: agentParams(undefined, cluster),
     }),
-  patchResourceGroup: (namespace: string, name: string, patch: Record<string, unknown>) =>
+  patchResourceGroup: (namespace: string, name: string, patch: Record<string, unknown>, cluster?: string) =>
     request<ResourceGroup>({
       url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
       method: 'PATCH',
+      params: agentParams(undefined, cluster),
       data: patch,
     }),
-  deleteResourceGroup: (namespace: string, name: string) =>
+  deleteResourceGroup: (namespace: string, name: string, cluster?: string) =>
     request<unknown>({
       url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
       method: 'DELETE',
+      params: agentParams(undefined, cluster),
     }),
-  declareMember: (namespace: string, group: string, member: AgentMemberRef & { namespace?: string }) =>
+  declareMember: (namespace: string, group: string, member: AgentMemberRef & { namespace?: string }, cluster?: string) =>
     request<unknown>({
       url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(group)}/members`,
       method: 'POST',
+      params: agentParams(undefined, cluster),
       data: { apiVersion: member.apiVersion, kind: member.kind, name: member.name },
     }),
-  releaseMember: (namespace: string, group: string, kind: string, name: string, apiVersion: string) =>
+  releaseMember: (namespace: string, group: string, kind: string, name: string, apiVersion: string, cluster?: string) =>
     request<unknown>({
       url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(group)}/members/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`,
       method: 'DELETE',
-      params: { apiVersion },
+      params: agentParams(undefined, cluster, { apiVersion }),
     }),
   /**
    * The group's member list, by name: what a person declared and what the
    * owner chain reached. The group's status carries counts; this answers
    * "which objects", which is the question a count cannot.
    */
-  async listMembers(namespace: string, group: string): Promise<AgentMemberList> {
+  async listMembers(namespace: string, group: string, cluster?: string): Promise<AgentMemberList> {
     const payload = await request<unknown>({
       url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(group)}/members`,
+      params: agentParams(undefined, cluster),
       silent: true,
     })
     return recordOf(payload) as unknown as AgentMemberList
   },
 
   // Sessions and the one token each may carry.
-  async listSessions(namespace: string, group: string): Promise<AgentList<AgentSession>> {
+  async listSessions(namespace: string, group: string, cluster?: string): Promise<AgentList<AgentSession>> {
     return toAgentList<AgentSession>(
       await request({
         url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(group)}/sessions`,
+        params: agentParams(undefined, cluster),
       }),
     )
   },
   /** A create answers 202 and the session's phase is the controller's to write. */
-  createSession: async (namespace: string, group: string, input: SessionInput): Promise<AgentSession> => {
+  createSession: async (namespace: string, group: string, input: SessionInput, cluster?: string): Promise<AgentSession> => {
     const payload = await request<unknown>({
       url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(group)}/sessions`,
       method: 'POST',
+      params: agentParams(undefined, cluster),
       data: {
         apiVersion: 'app.kubecube.io/v1',
         kind: 'AgentSession',
@@ -255,18 +278,23 @@ export const agentApi = {
     })
     return (recordOf(payload).session as AgentSession | undefined) || (payload as AgentSession)
   },
-  getSession: (namespace: string, name: string) =>
-    request<AgentSession>({ url: `${base}/agentsessions/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}` }),
-  revokeSession: (namespace: string, name: string) =>
+  getSession: (namespace: string, name: string, cluster?: string) =>
+    request<AgentSession>({
+      url: `${base}/agentsessions/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
+      params: agentParams(undefined, cluster),
+    }),
+  revokeSession: (namespace: string, name: string, cluster?: string) =>
     request<AgentSession>({
       url: `${base}/agentsessions/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
       method: 'DELETE',
+      params: agentParams(undefined, cluster),
     }),
   /** Only a Ready session gets a token; the string is answered once and never stored. */
-  async issueSessionToken(namespace: string, name: string): Promise<{ token: string; session: AgentSession }> {
+  async issueSessionToken(namespace: string, name: string, cluster?: string): Promise<{ token: string; session: AgentSession }> {
     const payload = await request<unknown>({
       url: `${base}/agentsessions/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/token`,
       method: 'POST',
+      params: agentParams(undefined, cluster),
     })
     const data = recordOf(payload)
     return { token: String(data.token || ''), session: (data.session as AgentSession | undefined) || (payload as AgentSession) }

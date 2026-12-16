@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 
 const pageErrors = new WeakMap<Page, string[]>()
+const normalScope = 'tenant=digital-retail&project=online-business&cluster=production-shanghai&namespace=online-shop'
+const grainPath = '/control/agent?cluster=vendor-suzhou&namespace=vendor-prod'
 
 test.beforeEach(async ({ page }) => {
   const errors: string[] = []
@@ -23,18 +25,208 @@ async function login(page: Page, next = '/namespace') {
   await expect(page).not.toHaveURL(/\/login/, { timeout: 20_000 })
 }
 
-// A namespace-grain workspace reaches the console's global scope now, but the
-// agent centre cannot store or run its objects for it: the member has no agent
-// machinery and the console cannot impersonate a user through that credential.
-// The centre must name that limit instead of offering a create form whose only
-// answer is the API's bare 403.
-test('a namespace-grain workspace names the agent centre limit instead of offering a create form', async ({ page }) => {
-  await login(page, '/control/agent?cluster=vendor-suzhou&namespace=vendor-prod')
+function grainNotice(page: Page) {
+  return page.locator('[data-test="agent-grain-reading-only-notice"]')
+}
 
-  const notice = page.locator('[data-test="agent-restricted-workspace"]')
+// A namespace-grain workspace used to be refused wholesale: the centre could
+// neither store groups nor impersonate the member, so the page named the limit
+// instead of showing forms. Grain now supports resource groups, declared
+// members and readonly sessions; the whole-page refusal is gone, the readonly
+// notice and the hidden authorization/approval tabs remain.
+test('a namespace-grain workspace opens the readonly agent centre instead of a whole-page refusal', async ({ page }) => {
+  await login(page, grainPath)
+
+  await expect(page.getByTestId('agent-console')).toBeVisible()
+  await expect(page.locator('[data-test="agent-restricted-workspace"]')).toHaveCount(0)
+  await expect(page.getByText('智能体申请中心不支持受限工作空间', { exact: true })).toHaveCount(0)
+
+  const notice = grainNotice(page)
   await expect(notice).toBeVisible()
-  await expect(notice.getByText('智能体申请中心不支持受限工作空间')).toBeVisible()
-  await expect(page.locator('[data-test="create-resource-group"]')).toHaveCount(0)
+  await expect(notice.getByText('受限工作空间仅支持只读智能体会话', { exact: true })).toBeVisible()
+  await expect(notice).toContainText('不支持 sandbox 写会话、变更请求、手动授权、权限申请和审批')
+  await expect(notice).toContainText('只读会话的读取范围仍由资源组与组默认授权决定')
+  await expect(notice).toContainText('不是账号缺少授权')
   await expect(page.locator('.scope-select').filter({ hasText: '集群' })).toContainText('供应商环境 · 苏州')
   await expect(page.locator('.scope-select').filter({ hasText: '空间' })).toContainText('vendor-prod')
+
+  // The authorization and approval tabs are not offered in grain. The single
+  // remaining surface is the group list.
+  const tabs = page.getByTestId('agent-tabs-desktop')
+  await expect(tabs).toBeVisible()
+  await expect(tabs.locator('.ant-segmented-item')).toHaveCount(1)
+  await expect(tabs.locator('.ant-segmented-item').first()).toContainText('资源组')
+  await expect(tabs.getByText('授权', { exact: true })).toHaveCount(0)
+  await expect(tabs.getByText('审批', { exact: true })).toHaveCount(0)
+
+  // The guide is data-aware and describes only the three readonly steps.
+  const guide = page.locator('[data-test="agent-guide"]')
+  await expect(guide).toBeVisible()
+  await expect(guide.locator('.ant-steps-item')).toHaveCount(3)
+  await expect(guide.getByText('建资源组', { exact: true })).toBeVisible()
+  await expect(guide.getByText('添加成员', { exact: true })).toBeVisible()
+  await expect(guide.getByText('建只读会话并接入 AI', { exact: true })).toBeVisible()
+  await expect(guide.getByText('按需授权与审批', { exact: true })).toHaveCount(0)
+  // The seeded grain group is ready, so the guide opens it for a readonly session.
+  await expect(guide.locator('[data-test="agent-guide-action"]')).toContainText('打开资源组，创建只读会话')
+
+  // The normal-cluster fixture group is not visible in the grain workspace.
+  const vendorRow = page.locator('tr').filter({ hasText: 'vendor-portal' }).first()
+  await expect(vendorRow).toBeVisible()
+  await expect(vendorRow).toContainText('供应商门户')
+  await expect(vendorRow).toContainText('手动 1')
+  await expect(page.locator('tr').filter({ hasText: 'shop-web' })).toHaveCount(0)
+})
+
+test('grain creates a group, declares a member and connects a readonly session', async ({ page }) => {
+  await login(page, grainPath)
+
+  // --- create a resource group: cluster fixed, default mode readonly only ---
+  await page.locator('[data-test="create-resource-group"]').click()
+  const groupDialog = page.getByRole('dialog', { name: '新建资源组' })
+  await expect(groupDialog).toBeVisible()
+  await expect(groupDialog.locator('[data-test="group-cluster-fixed"]')).toHaveText('vendor-suzhou')
+  await expect(groupDialog.locator('[data-test="group-default-mode-fixed"]')).toHaveText('只读（readonly）')
+  await expect(groupDialog.getByText('受限工作空间固定在当前受限集群，不能切换。')).toBeVisible()
+  await expect(groupDialog.getByText('受限工作空间只支持只读会话，不提供沙箱模式。')).toBeVisible()
+  // The grain dialog has no cluster or mode select, and so no sandbox option.
+  await expect(groupDialog.locator('.ant-select')).toHaveCount(0)
+  await expect(groupDialog.getByText('沙箱（sandbox）', { exact: false })).toHaveCount(0)
+  await expect(groupDialog.getByText('选择集群', { exact: false })).toHaveCount(0)
+
+  const groupName = `vendor-e2e-${Date.now().toString(36)}`
+  await groupDialog.getByPlaceholder('如 shop-web').fill(groupName)
+  await groupDialog.getByPlaceholder('如 在线商城').fill('供应商测试门户')
+  await groupDialog.getByPlaceholder('这个资源组供什么会话使用').fill('受限工作空间的端到端只读流程')
+  await groupDialog.getByRole('button', { name: /创\s*建/ }).click()
+  await expect(page.getByText(`资源组 ${groupName} 已创建`)).toBeVisible()
+  const groupRow = page.locator('tr').filter({ hasText: groupName }).first()
+  await expect(groupRow).toBeVisible()
+
+  // --- open the group: its page stays in the grain workspace ---
+  await page.locator(`[data-test="group-${groupName}"]`).click()
+  await expect(page).toHaveURL(new RegExp(`/control/agent/resource-groups/vendor-prod/${groupName}`))
+  const detailUrl = new URL(page.url())
+  expect(detailUrl.searchParams.get('cluster')).toBe('vendor-suzhou')
+  expect(detailUrl.searchParams.get('namespace')).toBe('vendor-prod')
+  await expect(page.getByRole('heading', { name: '供应商测试门户', exact: true })).toBeVisible()
+  await expect(grainNotice(page)).toBeVisible()
+  // Grain sessions are readonly only, so there is no sandbox column to read.
+  await expect(page.getByText('沙箱与到期', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('到期', { exact: true })).toBeVisible()
+
+  // --- declare a member and watch the group become ready ---
+  await page.getByRole('button', { name: '添加成员', exact: true }).click()
+  const memberDialog = page.getByRole('dialog', { name: '添加成员' })
+  await expect(memberDialog).toBeVisible()
+  const memberName = `vendor-portal-${Date.now().toString(36)}`
+  await memberDialog.locator('[data-test="declare-member-name"]').fill(memberName)
+  await memberDialog.getByRole('button', { name: '添加成员', exact: true }).click()
+  await expect(page.getByText(`已添加成员 Deployment/${memberName}，控制器观测后状态会更新`)).toBeVisible()
+  await expect(page.locator(`[data-test="member-list"] tr[data-row-key="Deployment/${memberName}"]`)).toBeVisible()
+  await expect(page.getByText('成员已添加', { exact: false }).first()).toBeVisible()
+
+  // --- create a readonly session: no sandbox option, no sandbox TTL ---
+  await page.locator('[data-test="create-session"]').click()
+  const sessionDialog = page.getByRole('dialog', { name: /新建会话/ })
+  await expect(sessionDialog).toBeVisible()
+  await expect(sessionDialog.getByText('受限工作空间仅支持只读会话', { exact: true })).toBeVisible()
+  await expect(sessionDialog.locator('[data-test="session-mode-fixed"]')).toHaveText('只读（readonly）')
+  await expect(sessionDialog.getByText('沙箱有效期（可选）', { exact: true })).toHaveCount(0)
+  // The restricted dialog has no mode or TTL select at all.
+  await expect(sessionDialog.locator('.ant-select')).toHaveCount(0)
+  await expect(sessionDialog.getByText('沙箱（sandbox）', { exact: false })).toHaveCount(0)
+
+  const sessionName = `sess-vendor-${Date.now().toString(36)}`
+  await sessionDialog.locator('[data-test="session-name"]').fill(sessionName)
+  await sessionDialog.getByRole('button', { name: /创\s*建/ }).click()
+  await expect(page.getByText(`会话 ${sessionName} 已创建`)).toBeVisible()
+
+  // The controller (mock) turns the session Ready and the page opens the
+  // onboarding dialog with a one-time token.
+  const reveal = page.locator('.ant-modal').filter({ hasText: '接入 AI' })
+  await expect(reveal).toBeVisible({ timeout: 20_000 })
+  await expect(reveal.getByLabel('MCP 令牌明文')).toHaveValue(/mcp_/)
+  await reveal.getByRole('button', { name: '我已妥善保存', exact: true }).click()
+  await expect(reveal).toHaveCount(0)
+
+  const sessionRow = page.locator('tr').filter({ hasText: sessionName }).first()
+  await expect(sessionRow).toContainText('就绪')
+  await expect(sessionRow).toContainText('只读')
+  await expect(page.locator(`[data-test="issue-token-${sessionName}"]:visible`)).toBeEnabled()
+
+  // --- back to the list: the created group is in the grain list ---
+  await page.getByRole('button', { name: '返回列表', exact: true }).click()
+  await expect(page).toHaveURL(/\/control\/agent/)
+  const createdRow = page.locator('tr').filter({ hasText: groupName }).first()
+  await expect(createdRow).toBeVisible()
+  await expect(createdRow).toContainText('手动 1')
+  await expect(createdRow).toContainText('就绪')
+})
+
+test('a grain URL for the hidden authorization or approval tabs shows an unsupported notice without a dead end', async ({ page }) => {
+  await login(page, `/control/agent?tab=permissions&cluster=vendor-suzhou&namespace=vendor-prod`)
+
+  await expect(page.getByTestId('agent-console')).toBeVisible()
+  await expect(grainNotice(page)).toBeVisible()
+  const unsupported = page.locator('[data-test="agent-grain-unsupported-tab"]')
+  await expect(unsupported).toBeVisible()
+  await expect(unsupported.getByText('受限工作空间不支持授权与权限申请', { exact: true })).toBeVisible()
+  await expect(unsupported).toContainText('不提供手动授权、权限申请、变更请求与审批')
+
+  // Nothing from the permission/approval views is rendered, and the tabs are
+  // not offered: no API read can have been fired for the hidden surface.
+  await expect(page.locator('[data-test="create-permission"]')).toHaveCount(0)
+  await expect(page.locator('[data-test="create-resource-group"]')).toHaveCount(0)
+  await expect(page.getByTestId('agent-tabs-desktop')).toHaveCount(0)
+  await expect(page.locator('[data-test="agent-approvals"]')).toHaveCount(0)
+  // If the unsupported API had been called, the mock's explicit refusal would
+  // surface as a toast; the unsupported screen must stay quiet.
+  await page.waitForTimeout(400)
+  await expect(page.locator('.ant-message').filter({ hasText: 'not supported in this workspace' })).toHaveCount(0)
+  await expect(page.getByText('权限列表加载失败', { exact: false })).toHaveCount(0)
+
+  // The way back lands on the group list with the workspace preserved.
+  await page.locator('[data-test="agent-grain-back-to-groups"]').click()
+  await expect(page).toHaveURL(/tab=groups/)
+  const backUrl = new URL(page.url())
+  expect(backUrl.searchParams.get('cluster')).toBe('vendor-suzhou')
+  expect(backUrl.searchParams.get('namespace')).toBe('vendor-prod')
+  await expect(page.getByTestId('agent-tabs-desktop')).toBeVisible()
+  await expect(page.getByTestId('agent-tabs-desktop').locator('.ant-segmented-item')).toHaveCount(1)
+  await expect(page.locator('tr').filter({ hasText: 'vendor-portal' }).first()).toBeVisible()
+
+  // The approval bookmark behaves the same way, including the legacy change tab.
+  await page.goto('/control/agent?tab=approvals&approval=change&cluster=vendor-suzhou&namespace=vendor-prod')
+  await expect(page.locator('[data-test="agent-grain-unsupported-tab"]')).toBeVisible()
+  await expect(page.getByText('受限工作空间不支持权限申请与审批', { exact: true })).toBeVisible()
+  await expect(page.locator('[data-test="agent-approvals"]')).toHaveCount(0)
+  await expect(page.locator('[data-test="agent-tabs-desktop"]')).toHaveCount(0)
+  await expect(page.locator('[data-test="agent-grain-back-to-groups"]')).toBeVisible()
+})
+
+test('a normal cluster keeps the full agent centre with authorization and approval tabs', async ({ page }) => {
+  await login(page, `/control/agent?${normalScope}`)
+
+  await expect(page.getByTestId('agent-console')).toBeVisible()
+  await expect(grainNotice(page)).toHaveCount(0)
+  const tabs = page.getByTestId('agent-tabs-desktop')
+  await expect(tabs.locator('.ant-segmented-item')).toHaveCount(3)
+  await expect(tabs.locator('.ant-segmented-item', { hasText: '授权' })).toBeVisible()
+  await expect(tabs.locator('.ant-segmented-item', { hasText: '审批' })).toBeVisible()
+
+  const guide = page.locator('[data-test="agent-guide"]')
+  await expect(guide.locator('.ant-steps-item')).toHaveCount(4)
+  await expect(guide.getByText('按需授权与审批', { exact: true })).toBeVisible()
+
+  await expect(page.locator('tr').filter({ hasText: 'shop-web' }).first()).toBeVisible()
+  await expect(page.locator('tr').filter({ hasText: 'vendor-portal' })).toHaveCount(0)
+
+  // The normal group dialog still lets the operator pick a cluster and a
+  // sandbox default: grain restrictions did not leak into normal clusters.
+  await page.locator('[data-test="create-resource-group"]').click()
+  const dialog = page.getByRole('dialog', { name: '新建资源组' })
+  await expect(dialog.locator('[data-test="group-cluster-fixed"]')).toHaveCount(0)
+  await expect(dialog.locator('.ant-select').first()).toBeVisible()
+  await dialog.getByRole('button', { name: /取\s*消/ }).click()
 })

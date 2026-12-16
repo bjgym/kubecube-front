@@ -818,6 +818,45 @@ export const resourceGroups: ResourceGroup[] = [
       { apiVersion: 'v1', kind: 'ConfigMap', name: 'shop-config' },
     ],
   },
+  // A namespace-grain workspace: the platform owns one namespace (vendor-prod)
+  // of a cluster it does not manage (vendor-suzhou). The group keeps the logical
+  // member namespace in metadata.namespace, exactly as the human API presents
+  // it, and its only session mode is readonly.
+  {
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'ResourceGroup',
+    metadata: {
+      name: 'vendor-portal',
+      namespace: 'vendor-prod',
+      uid: 'rg-vendor-portal-4c8e1d27',
+      creationTimestamp: created(12),
+      resourceVersion: '12',
+    },
+    spec: {
+      displayName: '供应商门户',
+      description: '供应商门户前端与配置；受限工作空间只提供只读会话，读取范围由资源组与组默认授权决定。',
+      cluster: 'vendor-suzhou',
+      scope: { deniedKinds: ['v1/Secret'] },
+      agent: { defaultMode: 'readonly', maxSessionTTL: '2h' },
+    },
+    status: {
+      phase: 'Ready',
+      groupUID: 'rg-vendor-portal-4c8e1d27',
+      environment: 'prod',
+      members: { declared: 1, derived: 0, unlabelledWarnings: 0 },
+      conditions: [
+        {
+          type: 'Ready',
+          status: 'True',
+          reason: 'MembersDeclared',
+          message: "1 declared member(s) and their owner chains are the group's reach",
+          lastTransitionTime: created(12),
+        },
+      ],
+      observedGeneration: 1,
+    },
+    members: [{ apiVersion: 'apps/v1', kind: 'Deployment', name: 'vendor-portal' }],
+  },
 ]
 
 /**

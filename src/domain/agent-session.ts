@@ -18,6 +18,17 @@ export const SESSION_MODES: Array<{ value: SessionInput['mode']; label: string; 
   { value: 'sandbox', label: '沙箱', hint: '会话可以在沙箱内写入，产出走变更单' },
 ]
 
+/**
+ * The modes one workspace offers.
+ *
+ * A namespace-grain workspace has no sandbox namespace and no member-side write
+ * webhook, so its session dialog offers readonly only; a group defaulting to
+ * sandbox appears there only as a value the caller has to override.
+ */
+export function sessionModesFor(restricted = false): Array<{ value: SessionInput['mode']; label: string; hint: string }> {
+  return restricted ? SESSION_MODES.filter((mode) => mode.value === 'readonly') : [...SESSION_MODES]
+}
+
 /** The durations the TTL fields offer, as the duration strings the API takes. */
 export const TTL_OPTIONS = [
   { value: '', label: '不限制' },

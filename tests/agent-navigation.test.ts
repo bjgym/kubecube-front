@@ -3,6 +3,7 @@ import {
   AGENT_TAB_OPTIONS,
   agentApprovalFromSearch,
   agentDefaultTab,
+  agentGrainUnsupportedTab,
   agentGroupFromSearch,
   agentSearchWith,
   agentTabFromSearch,
@@ -56,6 +57,28 @@ describe('agent tabs by identity', () => {
     expect(agentTabNeedsWorkspace('groups')).toBe(true)
     expect(agentTabNeedsWorkspace('permissions')).toBe(true)
     expect(agentTabNeedsWorkspace('approvals')).toBe(false)
+  })
+
+  it('keeps only the group surface in a namespace-grain workspace', () => {
+    expect(agentTabsFor(platformAdmin, { restricted: true })).toEqual(['groups'])
+    expect(agentDefaultTab(platformAdmin, { restricted: true })).toBe('groups')
+    expect(agentTabFromSearch('?tab=permissions', platformAdmin, { restricted: true })).toBe('groups')
+    expect(agentTabFromSearch('?tab=approvals', platformAdmin, { restricted: true })).toBe('groups')
+    // A session bookmark still lands on the group list, which grain has.
+    expect(agentTabFromSearch('?tab=sessions', platformAdmin, { restricted: true })).toBe('groups')
+  })
+})
+
+describe('unsupported grain tabs', () => {
+  it('names the authorization and approval tabs a grain URL still requests', () => {
+    expect(agentGrainUnsupportedTab('?tab=permissions&cluster=vendor-suzhou&namespace=vendor-prod')).toBe('permissions')
+    expect(agentGrainUnsupportedTab('?tab=approvals&approval=change')).toBe('approvals')
+    // Old request/change paths redirect onto the 审批 tab, so they name it too.
+    expect(agentGrainUnsupportedTab('?tab=requests')).toBe('approvals')
+    expect(agentGrainUnsupportedTab('?tab=changes')).toBe('approvals')
+    expect(agentGrainUnsupportedTab('?tab=groups')).toBeNull()
+    expect(agentGrainUnsupportedTab('?tab=sessions&group=cube-dev')).toBeNull()
+    expect(agentGrainUnsupportedTab('')).toBeNull()
   })
 })
 

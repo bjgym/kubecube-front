@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { http } from '@/api/http'
+import { http, request } from '@/api/http'
 import { agentApi, toAgentList } from '@/api/agent'
 import { canAccessResource } from '@/api/auth'
 import { mockAdapter } from '@/api/mock/adapter'
@@ -65,6 +65,37 @@ describe('agent API contract', () => {
     const resolved = await agentApi.resolveAgentPermission('online-shop', 'perm-shop-wide')
     expect(resolved).toMatchObject({ objects: 12, namespaces: 2, truncated: false })
     expect(resolved.sample?.length).toBeGreaterThan(0)
+  })
+
+  it('accepts a cluster query on normal-cluster calls and isolates groups per cluster', async () => {
+    const members = await agentApi.listMembers('online-shop', 'shop-web', 'production-shanghai')
+    expect(members.namespace).toBe('online-shop')
+    expect(members.declared.map((member) => member.name)).toContain('shop-web')
+
+    const sessions = await agentApi.listSessions('online-shop', 'shop-web', 'production-shanghai')
+    expect(sessions.items.map((session) => session.metadata.name)).toEqual(
+      expect.arrayContaining(['sess-audit-readonly', 'sess-sandbox-deploy']),
+    )
+    const ready = await agentApi.getSession('online-shop', 'sess-audit-readonly', 'production-shanghai')
+    expect(ready.status?.phase).toBe('Ready')
+
+    const name = `normal-group-${Date.now().toString(36)}`
+    const created = await agentApi.createResourceGroup({
+      namespace: 'online-shop',
+      name,
+      cluster: 'production-shanghai',
+      defaultMode: 'readonly',
+    })
+    expect(created.metadata.namespace).toBe('online-shop')
+    expect(created.spec.cluster).toBe('production-shanghai')
+    expect((await agentApi.listResourceGroups('online-shop', 'production-shanghai')).items.map((group) => group.metadata.name)).toContain(
+      name,
+    )
+    // The same namespace addressed in another cluster does not list it.
+    expect((await agentApi.listResourceGroups('online-shop', 'staging-hangzhou')).items.map((group) => group.metadata.name)).not.toContain(
+      name,
+    )
+    await agentApi.deleteResourceGroup('online-shop', name, 'production-shanghai')
   })
 
   it('creates a session with 202 and no token, then issues the token once it is Ready', async () => {
@@ -202,5 +233,205 @@ describe('agent API contract', () => {
     const receipt = await agentApi.approveChangeRequest('online-shop', 'cr-7a12c4e9d0b3')
     expect(receipt.kind).toBe('ChangeRequest')
     expect(['Pending', 'Accepted']).toContain(receipt.phase)
+  })
+})
+
+describe('namespace-grain agent workspaces', () => {
+  const grainCluster = 'vendor-suzhou'
+  const grainNamespace = 'vendor-prod'
+
+  it('addresses groups by cluster and logical member namespace and supports CRUD', async () => {
+    const grain = await agentApi.listResourceGroups(grainNamespace, grainCluster)
+    expect(grain.items.map((group) => group.metadata.name)).toContain('vendor-portal')
+    expect(grain.items.every((group) => group.spec.cluster === grainCluster && group.metadata.namespace === grainNamespace)).toBe(true)
+
+    const normal = await agentApi.listResourceGroups('online-shop', 'production-shanghai')
+    expect(normal.items.map((group) => group.metadata.name)).toContain('shop-web')
+    expect(normal.items.map((group) => group.metadata.name)).not.toContain('vendor-portal')
+    // Grain objects are addressed through their cluster context, never through
+    // the platform-wide list.
+    const platformWide = await agentApi.listResourceGroups()
+    expect(platformWide.items.map((group) => group.metadata.name)).toContain('shop-web')
+    expect(platformWide.items.map((group) => group.metadata.name)).not.toContain('vendor-portal')
+    // Without the cluster context even the logical namespace does not reach a
+    // grain object, mirroring its derived storage address.
+    expect((await agentApi.listResourceGroups(grainNamespace)).items).toHaveLength(0)
+    await expect(agentApi.getResourceGroup(grainNamespace, 'vendor-portal')).rejects.toMatchObject({ status: 404 })
+
+    const name = `grain-group-${Date.now().toString(36)}`
+    const created = await agentApi.createResourceGroup({
+      namespace: grainNamespace,
+      name,
+      cluster: grainCluster,
+      defaultMode: 'readonly',
+    })
+    expect(created.metadata.namespace).toBe(grainNamespace)
+    expect(created.spec.cluster).toBe(grainCluster)
+    expect(created.spec.agent?.defaultMode).toBe('readonly')
+    expect(created.status?.phase).toBe('Pending')
+
+    await expect(agentApi.getResourceGroup(grainNamespace, name, grainCluster)).resolves.toMatchObject({
+      metadata: { name, namespace: grainNamespace },
+      spec: { cluster: grainCluster },
+    })
+    await expect(agentApi.getResourceGroup(grainNamespace, name, 'production-shanghai')).rejects.toMatchObject({ status: 404 })
+
+    const patched = await agentApi.patchResourceGroup(grainNamespace, name, { spec: { displayName: '受限更新' } }, grainCluster)
+    expect(patched.spec.displayName).toBe('受限更新')
+    await expect(
+      agentApi.patchResourceGroup(grainNamespace, name, { spec: { agent: { defaultMode: 'sandbox' } } }, grainCluster),
+    ).rejects.toMatchObject({ status: 400 })
+    await expect(
+      agentApi.patchResourceGroup(grainNamespace, name, { spec: { cluster: 'production-shanghai' } }, grainCluster),
+    ).rejects.toMatchObject({ status: 400 })
+
+    await agentApi.deleteResourceGroup(grainNamespace, name, grainCluster)
+    await expect(agentApi.getResourceGroup(grainNamespace, name, grainCluster)).rejects.toMatchObject({ status: 404 })
+
+    // A grain group cannot default to sandbox, must stay on its grain cluster,
+    // and must live in the grain's one managed namespace.
+    await expect(
+      agentApi.createResourceGroup({ namespace: grainNamespace, name: `${name}-sandbox`, cluster: grainCluster, defaultMode: 'sandbox' }),
+    ).rejects.toMatchObject({ status: 400 })
+    await expect(
+      agentApi.createResourceGroup({ namespace: grainNamespace, name: `${name}-wrong-cluster`, cluster: 'production-shanghai' }),
+    ).rejects.toMatchObject({ status: 400 })
+    await expect(
+      agentApi.createResourceGroup({ namespace: 'online-shop', name: `${name}-wrong-ns`, cluster: grainCluster }),
+    ).rejects.toMatchObject({ status: 400 })
+  })
+
+  it('declares and releases members in a grain group while keeping the logical namespace', async () => {
+    const memberName = `grain-member-${Date.now().toString(36)}`
+    await expect(agentApi.listMembers(grainNamespace, 'vendor-portal')).rejects.toMatchObject({ status: 404 })
+    const before = await agentApi.listMembers(grainNamespace, 'vendor-portal', grainCluster)
+    expect(before.namespace).toBe(grainNamespace)
+    expect(before.groupUID).toBeTruthy()
+
+    await agentApi.declareMember(
+      grainNamespace,
+      'vendor-portal',
+      { apiVersion: 'apps/v1', kind: 'Deployment', name: memberName },
+      grainCluster,
+    )
+    const declared = await agentApi.listMembers(grainNamespace, 'vendor-portal', grainCluster)
+    expect(declared.declared.map((member) => member.name)).toContain(memberName)
+    expect(declared.declared.every((member) => member.class === 'declared')).toBe(true)
+
+    await agentApi.releaseMember(grainNamespace, 'vendor-portal', 'Deployment', memberName, 'apps/v1', grainCluster)
+    const after = await agentApi.listMembers(grainNamespace, 'vendor-portal', grainCluster)
+    expect(after.declared.map((member) => member.name)).not.toContain(memberName)
+  })
+
+  it('creates, lists, reads, connects and revokes readonly sessions in a grain group', async () => {
+    const sessionName = `grain-session-${Date.now().toString(36)}`
+
+    // Sandbox mode, a sandbox TTL and write tools are all refused explicitly.
+    await expect(
+      agentApi.createSession(grainNamespace, 'vendor-portal', { name: `${sessionName}-sandbox`, mode: 'sandbox' }, grainCluster),
+    ).rejects.toMatchObject({ status: 400 })
+    await expect(
+      agentApi.createSession(grainNamespace, 'vendor-portal', { name: `${sessionName}-ttl`, mode: 'readonly', ttl: '1h' }, grainCluster),
+    ).rejects.toMatchObject({ status: 400 })
+    await expect(
+      request({
+        url: '/api/v1/cube/resourcegroups/vendor-prod/vendor-portal/sessions',
+        method: 'POST',
+        params: { cluster: grainCluster },
+        data: {
+          apiVersion: 'app.kubecube.io/v1',
+          kind: 'AgentSession',
+          metadata: { name: `${sessionName}-tools`, namespace: grainNamespace },
+          spec: { mode: 'readonly', tools: ['sandbox_apply'] },
+        },
+      }),
+    ).rejects.toMatchObject({ status: 400 })
+
+    const created = await agentApi.createSession(
+      grainNamespace,
+      'vendor-portal',
+      { name: sessionName, mode: 'readonly', client: 'vitest' },
+      grainCluster,
+    )
+    expect(created.metadata.name).toBe(sessionName)
+    expect(created.metadata.namespace).toBe(grainNamespace)
+    expect(created.spec.groupRef).toMatchObject({ cluster: grainCluster, namespace: grainNamespace })
+    expect(created.spec.mode).toBe('readonly')
+    expect(created.spec.sandbox).toBeUndefined()
+    expect(created.status?.phase).toBe('Pending')
+    await expect(agentApi.getSession(grainNamespace, sessionName)).rejects.toMatchObject({ status: 404 })
+
+    // A Pending session still refuses a token.
+    await expect(agentApi.issueSessionToken(grainNamespace, sessionName, grainCluster)).rejects.toMatchObject({ status: 409 })
+
+    await wait(1000)
+    const ready = await agentApi.getSession(grainNamespace, sessionName, grainCluster)
+    expect(ready.status?.phase).toBe('Ready')
+    // The same logical namespace under another cluster cannot read it.
+    await expect(agentApi.getSession(grainNamespace, sessionName, 'production-shanghai')).rejects.toMatchObject({ status: 404 })
+
+    const listed = await agentApi.listSessions(grainNamespace, 'vendor-portal', grainCluster)
+    const row = listed.items.find((session) => session.metadata.name === sessionName)
+    expect(row?.metadata.namespace).toBe(grainNamespace)
+    expect(row?.spec.groupRef.namespace).toBe(grainNamespace)
+    expect(row?.spec.groupRef.cluster).toBe(grainCluster)
+    expect(row?.spec.mode).toBe('readonly')
+
+    const issued = await agentApi.issueSessionToken(grainNamespace, sessionName, grainCluster)
+    expect(issued.token).toMatch(/^mcp_/)
+    expect(issued.session.status?.tokenJTI).toBeTruthy()
+
+    const revoked = await agentApi.revokeSession(grainNamespace, sessionName, grainCluster)
+    expect(revoked.status?.phase).toBe('Revoked')
+  })
+
+  it('refuses the authorization and approval families in a grain workspace but keeps them for normal clusters', async () => {
+    for (const [path, expected] of [
+      ['/api/v1/cube/agentpermissions', 'manual authorizations'],
+      ['/api/v1/cube/permissionrequests', 'permission requests'],
+      ['/api/v1/cube/changerequests', 'change requests'],
+    ] as const) {
+      const failure = await request({ url: path, params: { cluster: grainCluster, namespace: grainNamespace } }).catch(
+        (caught: unknown) => caught,
+      )
+      expect(failure).toMatchObject({ status: 400 })
+      expect(String((failure as Error).message)).toContain(expected)
+    }
+    // Even without a cluster query, a grain namespace is not a normal queue.
+    await expect(agentApi.listAgentPermissions(grainNamespace)).rejects.toMatchObject({ status: 400 })
+
+    // Normal workspaces keep the queues they always had.
+    const permissions = await agentApi.listAgentPermissions('online-shop')
+    expect(permissions.items.map((permission) => permission.metadata.name)).toContain('perm-shop-wide')
+    await expect(agentApi.listPermissionRequests({ namespace: 'online-shop' })).resolves.toMatchObject({ total: 1 })
+    await expect(agentApi.listChangeRequests('online-shop')).resolves.toMatchObject({ total: 1 })
+  })
+
+  it('lets only a platform administrator operate a grain workspace', async () => {
+    await expect(
+      canAccessResource({
+        user: 'admin',
+        cluster: grainCluster,
+        namespace: grainNamespace,
+        verb: 'create',
+        resource: 'resourcegroups',
+      }),
+    ).resolves.toBe(true)
+
+    window.localStorage.setItem('kubecube-mock-role', 'tenant')
+    try {
+      await expect(
+        canAccessResource({
+          user: 'admin',
+          cluster: grainCluster,
+          namespace: grainNamespace,
+          verb: 'create',
+          resource: 'resourcegroups',
+        }),
+      ).resolves.toBe(false)
+      await expect(agentApi.listResourceGroups(grainNamespace, grainCluster)).rejects.toMatchObject({ status: 403 })
+    } finally {
+      window.localStorage.removeItem('kubecube-mock-role')
+    }
   })
 })

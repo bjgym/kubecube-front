@@ -28,21 +28,21 @@ function useRouterLocation(ctx: Context): { path: string; query: string } {
 // objects, so a reviewer can open the centre without a workspace selected. Each
 // view guards itself instead of the whole page refusing to render.
 //
-// A namespace-grain workspace is the one whole-page exception: the centre's
-// objects and sessions cannot be stored or executed for a member whose only
-// namespace is not part of platform tenancy. Showing forms there would end in a
-// permission error the operator cannot fix, so the page names the limit first.
+// A namespace-grain workspace opens the centre for resource groups, declared
+// members and readonly sessions. The views receive the grain flag from the
+// current cluster so they can hide the surfaces grain does not have (manual
+// authorizations, permission requests and change approvals) and state the
+// limit themselves; the page itself is no longer refused.
 function AgentStandalonePage({ ctx }: { ctx: Context }) {
   const scope = useScopeState()
   const router = useRouterLocation(ctx)
   const currentCluster = scope.clusters.find((cluster) => cluster.clusterName === scope.cluster)
-  if (clusterIsRestricted(currentCluster)) {
-    return <AgentRestrictedWorkspace cluster={scope.cluster} namespace={scope.namespace} />
-  }
   return (
     <AgentConsole
       api={agentApi}
       search={router.query}
+      restricted={clusterIsRestricted(currentCluster)}
+      scopeReady={scope.initialized || Boolean(scope.error)}
       onNavigate={(path) => void ctx.router.navigate(path)}
       scope={{
         cluster: scope.cluster,
@@ -57,36 +57,10 @@ function AgentStandalonePage({ ctx }: { ctx: Context }) {
   )
 }
 
-function AgentRestrictedWorkspace({ cluster, namespace }: { cluster: string; namespace: string }) {
-  return (
-    <div data-test="agent-restricted-workspace">
-      <Alert
-        type="warning"
-        showIcon
-        title="智能体申请中心不支持受限工作空间"
-        description={
-          <div>
-            <div>
-              当前工作空间 {cluster}
-              {namespace ? ` / ${namespace}` : ''}{' '}
-              属于命名空间粒度成员（受限）。智能体申请中心需要在平台侧保存资源组、会话和授权，并依赖成员侧的智能体组件与用户身份代理；这些能力不在受限粒度的范围内。
-            </div>
-            <div className="mt-1">这不是账号缺少授权。该命名空间内的资源控制台、YAML 编排等命名空间级功能仍可正常使用。</div>
-            <div className="mt-1">请切换到完整集群的工作空间后再使用智能体申请中心。</div>
-          </div>
-        }
-      />
-    </div>
-  )
-}
-
 /** The route wrapper: it owns the back navigation and the detail page's actions. */
 function ResourceGroupDetailRoute({ ctx, namespace, name }: { ctx: Context; namespace: string; name: string }) {
   const scope = useScopeState()
   const currentCluster = scope.clusters.find((cluster) => cluster.clusterName === scope.cluster)
-  if (clusterIsRestricted(currentCluster)) {
-    return <AgentRestrictedWorkspace cluster={scope.cluster} namespace={namespace} />
-  }
   if (!scope.cluster || !namespace || !name) {
     return (
       <Alert
@@ -102,6 +76,8 @@ function ResourceGroupDetailRoute({ ctx, namespace, name }: { ctx: Context; name
       api={agentApi}
       namespace={namespace}
       name={name}
+      cluster={scope.cluster}
+      restricted={clusterIsRestricted(currentCluster)}
       onBack={() => void ctx.router.navigate(`${AGENT_PATH}${ctx.router.search}`)}
     />
   )

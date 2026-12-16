@@ -481,6 +481,95 @@ function mockAccessDenied(verb: string, resource: string, subresource?: string):
   )
 }
 
+/**
+ * Whether the signed-in mock account is a platform administrator.
+ *
+ * The namespace-grain boundary is "platform administrators only": the member
+ * credential cannot impersonate a console user, so the pivot answers for it.
+ * The identity override the suite uses for the other profiles is the switch
+ * here too.
+ */
+function mockPlatformAdmin(): boolean {
+  if (typeof window === 'undefined') return true
+  const role = window.localStorage.getItem('kubecube-mock-role')
+  return !role || !['reviewer', 'tenant', 'project', 'user'].includes(role)
+}
+
+/** The namespace-grain cluster named by a cluster query, if it is one. */
+function grainClusterOf(cluster: string): (typeof clusters)[number] | undefined {
+  return clusters.find((entry) => entry.clusterName === cluster && entry.accessScope === 'namespace')
+}
+
+/**
+ * The namespace-grain workspace a request addresses, if any.
+ *
+ * A named cluster is authoritative: a normal cluster is never treated as grain
+ * even when it shares a namespace name with a grain member. Without a cluster
+ * query, only a namespace no normal cluster owns can identify the grain
+ * workspace, which keeps every legacy normal request working unchanged.
+ */
+function grainWorkspaceOf(cluster: string, namespace: string): (typeof clusters)[number] | undefined {
+  const direct = grainClusterOf(cluster)
+  if (direct) return direct
+  if (cluster || !namespace) return undefined
+  return clusters.find(
+    (entry) =>
+      entry.accessScope === 'namespace' &&
+      entry.managedNamespace === namespace &&
+      !namespaces.some(
+        (item) =>
+          resourceName(item) === namespace && Boolean(text(record(item).cluster)) && text(record(item).cluster) !== entry.clusterName,
+      ),
+  )
+}
+
+function grainOperator(config: MockConfig, grain: (typeof clusters)[number]): void {
+  if (!mockPlatformAdmin()) {
+    fail(config, 403, `namespace-grain workspace "${grain.clusterName}" can only be used from the console by a platform administrator`)
+  }
+}
+
+function grainNamespaceCheck(config: MockConfig, grain: (typeof clusters)[number], namespace: string): void {
+  if (namespace && namespace !== grain.managedNamespace) {
+    fail(
+      config,
+      400,
+      `cluster "${grain.clusterName}" is namespace-grain and manages only namespace "${grain.managedNamespace}", not "${namespace}"`,
+    )
+  }
+}
+
+/**
+ * Refuses one agent API family the namespace-grain workspaces do not offer.
+ *
+ * The platform refuses the whole authorization/approval family for a grain
+ * workspace, naming the limitation rather than answering a bare permission
+ * error. The console hides those views for grain, so this is the server half
+ * of the same rule.
+ */
+function rejectGrainUnsupported(config: MockConfig, what: string, cluster: string, namespace = ''): void {
+  const grain = grainWorkspaceOf(cluster, namespace)
+  if (!grain) return
+  grainOperator(config, grain)
+  fail(
+    config,
+    400,
+    `namespace-grain workspace "${grain.clusterName}" supports resource groups, declared members and readonly sessions; ${what} is not supported in this workspace`,
+  )
+}
+
+/** The tools a namespace-grain readonly session may carry, mirroring the backend. */
+const grainReadonlyTools = [
+  'list_group_resources',
+  'list_permissions',
+  'describe_group',
+  'get_resource',
+  'get_events',
+  'get_logs',
+  'render_member',
+  'list_chart_versions',
+]
+
 export const mockAdapter: AxiosAdapter = async (config) => {
   await wait()
   const url = `${config.baseURL || ''}${config.url || ''}`
@@ -536,9 +625,16 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     // without a real RBAC profile.
     const deniedMemberDeclare = typeof window !== 'undefined' && window.localStorage.getItem('kubecube-mock-deny-member-declare') === '1'
     const names = requested.length ? requested : Object.keys(resources)
+    // A grain member's RBAC cannot be read for a console user; the pivot-side
+    // platform-administrator boundary answers every item instead.
+    if (grainClusterOf(text(data.cluster))) {
+      const allowed = mockPlatformAdmin()
+      return response(config, Object.fromEntries(names.map((name) => [name, allowed])))
+    }
     return response(config, Object.fromEntries(names.map((name) => [name, !(deniedMemberDeclare && name === 'resourcegroups/members')])))
   }
   if (path === '/api/v1/cube/authorization/access') {
+    if (grainClusterOf(text(data.cluster))) return response(config, mockPlatformAdmin())
     const verb = text(data.verb)
     const resource = text(data.resource)
     const subresource = text(data.subresource) || undefined
@@ -839,19 +935,22 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       // A namespace-grain member can only inventory its managed namespace; the
       // cluster-wide namespace list would be refused. Mirror that answer here so
       // the console's scope selector and overview see the same grain workspace.
+      // Only platform administrators may operate the grain, so everybody else
+      // sees an empty inventory and never reaches the workspace.
       const managed = grain.managedNamespace || ''
-      const items = managed
-        ? [
-            spaceView({
-              apiVersion: 'v1',
-              kind: 'Namespace',
-              metadata: { name: managed },
-              status: { phase: 'Active' },
-              cluster: grain.clusterName,
-              unmanaged: true,
-            }),
-          ]
-        : []
+      const items =
+        managed && mockPlatformAdmin()
+          ? [
+              spaceView({
+                apiVersion: 'v1',
+                kind: 'Namespace',
+                metadata: { name: managed },
+                status: { phase: 'Active' },
+                cluster: grain.clusterName,
+                unmanaged: true,
+              }),
+            ]
+          : []
       return response(config, { items, total: items.length })
     }
     const items = namespaces.map(spaceView)
@@ -939,31 +1038,139 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       ...(message ? { message } : {}),
     })
 
+  // Agent objects are addressed by (cluster, logical member namespace). A
+  // request that names its cluster never sees another cluster's object in a
+  // namespace of the same name, and a grain object is only reachable through
+  // its cluster context.
+  const isGrainAgentGroup = (group: (typeof resourceGroups)[number]) => Boolean(grainClusterOf(group.spec.cluster))
+  const findAgentGroup = (namespace: string, name: string, cluster = '') =>
+    resourceGroups.find(
+      (group) =>
+        group.metadata.namespace === namespace &&
+        group.metadata.name === name &&
+        // A grain group lives in the pivot storage namespace derived from its
+        // cluster context; without that context it is not addressable.
+        (cluster ? group.spec.cluster === cluster : !isGrainAgentGroup(group)),
+    )
+  const derivedMembersOf = (group: (typeof resourceGroups)[number]) =>
+    agentDerivedMembers[`${group.spec.cluster}/${group.metadata.name}`] ?? agentDerivedMembers[group.metadata.name] ?? []
+
   if (path === '/api/v1/cube/resourcegroups' && method === 'GET') {
-    const ns = text(params.namespace)
+    const cluster = text(params.cluster)
+    let ns = text(params.namespace)
+    const grain = grainClusterOf(cluster)
+    if (grain) {
+      grainOperator(config, grain)
+      if (!ns) ns = grain.managedNamespace || ''
+      grainNamespaceCheck(config, grain, ns)
+    }
     const empty = typeof window !== 'undefined' && window.localStorage.getItem('kubecube-mock-no-groups') === '1'
-    const items = empty ? [] : resourceGroups.filter((group) => !ns || group.metadata.namespace === ns)
+    const items = empty
+      ? []
+      : resourceGroups.filter(
+          (group) =>
+            (!ns || group.metadata.namespace === ns) &&
+            // A grain workspace is addressed by cluster + logical namespace; a
+            // normal request that names its cluster must not see another
+            // cluster's group sharing that namespace.
+            (!cluster || group.spec.cluster === cluster) &&
+            // Grain objects are addressable only through their cluster context,
+            // never through the normal platform-wide list.
+            (grain ? true : !isGrainAgentGroup(group)),
+        )
     return response(config, { items: clone(items), total: items.length })
   }
   // A group read by name: the detail page treats a group as an object with its
   // own environment, UID, default mode and TTL, not as a list row.
   const singleGroupMatch = path.match(/^\/api\/v1\/cube\/resourcegroups\/([^/]+)\/([^/]+)$/)
-  if (singleGroupMatch && method === 'GET') {
+  if (singleGroupMatch) {
     const ns = decode(singleGroupMatch[1])
     const name = decode(singleGroupMatch[2])
-    const source = resourceGroups.find((group) => group.metadata.namespace === ns && group.metadata.name === name)
-    if (!source) fail(config, 404, `资源组 ${name} 不存在`, 'NotFound')
-    return response(config, clone(source))
+    const cluster = text(params.cluster)
+    const grain = grainClusterOf(cluster)
+    if (grain) {
+      grainOperator(config, grain)
+      grainNamespaceCheck(config, grain, ns)
+    }
+    const source = findAgentGroup(ns, name, cluster)
+    if (method === 'GET') {
+      if (!source) fail(config, 404, `资源组 ${name} 不存在`, 'NotFound')
+      return response(config, clone(source))
+    }
+    if (method === 'PATCH') {
+      if (!source) fail(config, 404, `资源组 ${name} 不存在`, 'NotFound')
+      if (grain) {
+        const patchSpec = record(data.spec)
+        if (text(patchSpec.cluster) && text(patchSpec.cluster) !== grain.clusterName)
+          fail(
+            config,
+            400,
+            `namespace-grain group in workspace ${grain.clusterName}/${grain.managedNamespace} names cluster "${text(patchSpec.cluster)}", and a group's cluster cannot change`,
+          )
+        const patchMode = text(record(record(patchSpec.agent)).defaultMode)
+        if (patchMode && patchMode !== 'readonly')
+          fail(
+            config,
+            400,
+            `namespace-grain workspace ${grain.clusterName}/${grain.managedNamespace} supports readonly sessions only; a group cannot default to sandbox`,
+          )
+      }
+      const patched = merge(source, data) as unknown as (typeof resourceGroups)[number]
+      patched.metadata = { ...source.metadata, ...patched.metadata, name, namespace: ns }
+      patched.metadata.resourceVersion = String(Number(source.metadata.resourceVersion || 0) + 1)
+      if (grain) {
+        const agent = { ...(patched.spec.agent || {}), defaultMode: 'readonly' as const }
+        delete (agent as { sandboxQuotaCap?: unknown }).sandboxQuotaCap
+        patched.spec = { ...patched.spec, cluster: grain.clusterName, agent }
+      }
+      const index = resourceGroups.indexOf(source)
+      if (index >= 0) resourceGroups[index] = patched
+      return response(config, clone(patched))
+    }
+    if (method === 'DELETE') {
+      if (!source) fail(config, 404, `资源组 ${name} 不存在`, 'NotFound')
+      const index = resourceGroups.indexOf(source)
+      if (index >= 0) resourceGroups.splice(index, 1)
+      return response(config, null)
+    }
+    fail(config, 501, `本地 mock 不支持资源组 ${method} 操作`)
   }
   if (path === '/api/v1/cube/resourcegroups' && method === 'POST') {
-    const ns = text(params.namespace)
+    const ns = text(params.namespace) || text(record(data.metadata).namespace)
     if (!ns) fail(config, 400, '创建资源组需要 namespace 参数')
-    if (mockAccessDenied('create', 'resourcegroups')) fail(config, 403, 'you have no permission to create resource groups', 'Forbidden')
+    const queryCluster = text(params.cluster)
+    const bodyCluster = text(record(data.spec).cluster)
+    if (!bodyCluster) fail(config, 400, 'the group names no cluster')
+    if (queryCluster && queryCluster !== bodyCluster)
+      fail(config, 400, `the request names cluster "${queryCluster}" and the body names "${bodyCluster}"`)
+    // A namespace that belongs to a grain workspace cannot be addressed by a
+    // normal cluster record: a group's cluster and namespace have to agree.
+    const grain = grainClusterOf(bodyCluster) || grainWorkspaceOf('', ns)
+    if (grain) {
+      grainOperator(config, grain)
+      grainNamespaceCheck(config, grain, ns)
+      if (bodyCluster !== grain.clusterName)
+        fail(
+          config,
+          400,
+          `namespace-grain workspace ${grain.clusterName}/${grain.managedNamespace} names cluster "${bodyCluster}", and a group's cluster cannot change`,
+        )
+      const defaultMode = text(record(record(record(data.spec).agent)).defaultMode)
+      if (defaultMode && defaultMode !== 'readonly')
+        fail(
+          config,
+          400,
+          `namespace-grain workspace ${grain.clusterName}/${grain.managedNamespace} supports readonly sessions only; a group cannot default to sandbox`,
+        )
+    } else if (mockAccessDenied('create', 'resourcegroups')) {
+      fail(config, 403, 'you have no permission to create resource groups', 'Forbidden')
+    }
     const name = text(record(data.metadata).name)
     if (!name) fail(config, 400, '资源组名称不能为空')
-    if (resourceGroups.some((group) => group.metadata.namespace === ns && group.metadata.name === name))
-      fail(config, 409, `资源组 ${name} 已存在`)
+    if (findAgentGroup(ns, name, bodyCluster)) fail(config, 409, `资源组 ${name} 已存在`)
     const createdGroup = clone(data) as unknown as (typeof resourceGroups)[number]
+    const agent = record(createdGroup.spec?.agent)
+    if (grain) delete (agent as ObjectRecord).sandboxQuotaCap
     createdGroup.metadata = {
       ...record(createdGroup.metadata),
       name,
@@ -971,6 +1178,11 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       uid: `rg-${name}-${Date.now().toString(36)}`,
       creationTimestamp: new Date().toISOString(),
     }
+    createdGroup.spec = {
+      ...record(createdGroup.spec),
+      cluster: bodyCluster,
+      agent: { ...agent, ...(grain ? { defaultMode: 'readonly' } : {}) },
+    } as unknown as typeof createdGroup.spec
     createdGroup.status = {
       phase: 'Pending',
       groupUID: createdGroup.metadata.uid,
@@ -996,32 +1208,34 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   // status carries. A declared row is one a person labelled; a derived row is
   // one the owner chain reached, and it names that owner.
   const groupMembersMatch = path.match(/^\/api\/v1\/cube\/resourcegroups\/([^/]+)\/([^/]+)\/members$/)
-  if (groupMembersMatch && method === 'GET') {
-    const group = resourceGroups.find(
-      (entry) => entry.metadata.namespace === decode(groupMembersMatch[1]) && entry.metadata.name === decode(groupMembersMatch[2]),
-    )
-    if (!group) fail(config, 404, '资源组不存在', 'NotFound')
-    const declared = (group.members || []).map((member) => ({ ...member, class: 'declared' as const }))
-    const derived = (agentDerivedMembers[decode(groupMembersMatch[2])] || []).map((member) => ({
-      ...member,
-      class: 'derived' as const,
-    }))
-    return response(config, {
-      group: group.metadata.name,
-      namespace: group.metadata.namespace,
-      groupUID: group.status?.groupUID,
-      declared,
-      derived,
-      conflicts: [],
-      counts: { declared: declared.length, derived: derived.length },
-    })
-  }
-  if (groupMembersMatch && method === 'POST') {
+  if (groupMembersMatch && (method === 'GET' || method === 'POST')) {
     const ns = decode(groupMembersMatch[1])
     const groupName = decode(groupMembersMatch[2])
-    const group = resourceGroups.find((entry) => entry.metadata.namespace === ns && entry.metadata.name === groupName)
+    const cluster = text(params.cluster)
+    const grain = grainClusterOf(cluster)
+    if (grain) {
+      grainOperator(config, grain)
+      grainNamespaceCheck(config, grain, ns)
+    }
+    const group = findAgentGroup(ns, groupName, cluster)
     if (!group) fail(config, 404, `资源组 ${groupName} 不存在`, 'NotFound')
-    if (mockAccessDenied('create', 'resourcegroups', 'members'))
+    if (method === 'GET') {
+      const declared = (group.members || []).map((member) => ({ ...member, class: 'declared' as const }))
+      const derived = derivedMembersOf(group).map((member) => ({
+        ...member,
+        class: 'derived' as const,
+      }))
+      return response(config, {
+        group: group.metadata.name,
+        namespace: group.metadata.namespace,
+        groupUID: group.status?.groupUID,
+        declared,
+        derived,
+        conflicts: [],
+        counts: { declared: declared.length, derived: derived.length },
+      })
+    }
+    if (mockAccessDenied('create', 'resourcegroups', 'members') && !grain)
       fail(config, 403, 'you have no permission to declare this member', 'Forbidden')
     const apiVersion = text(data.apiVersion)
     const kind = text(data.kind)
@@ -1032,7 +1246,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       declared.push({ apiVersion, kind, name: memberName })
     }
     group.members = declared
-    const derived = agentDerivedMembers[groupName]?.length ?? group.status?.members?.derived ?? 0
+    const derived = derivedMembersOf(group).length
     group.status = {
       ...group.status,
       phase: 'Ready',
@@ -1058,13 +1272,19 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     const groupName = decode(memberDeleteMatch[2])
     const kind = decode(memberDeleteMatch[3])
     const memberName = decode(memberDeleteMatch[4])
-    const group = resourceGroups.find((entry) => entry.metadata.namespace === ns && entry.metadata.name === groupName)
+    const cluster = text(params.cluster)
+    const grain = grainClusterOf(cluster)
+    if (grain) {
+      grainOperator(config, grain)
+      grainNamespaceCheck(config, grain, ns)
+    }
+    const group = findAgentGroup(ns, groupName, cluster)
     if (!group) fail(config, 404, `资源组 ${groupName} 不存在`, 'NotFound')
-    if (mockAccessDenied('delete', 'resourcegroups', 'members'))
+    if (mockAccessDenied('delete', 'resourcegroups', 'members') && !grain)
       fail(config, 403, 'you have no permission to release this member', 'Forbidden')
     const declared = (group.members || []).filter((member) => !(member.kind === kind && member.name === memberName))
     group.members = declared
-    const derived = agentDerivedMembers[groupName]?.length ?? group.status?.members?.derived ?? 0
+    const derived = derivedMembersOf(group).length
     group.status = {
       ...group.status,
       phase: declared.length ? 'Ready' : 'Pending',
@@ -1095,7 +1315,16 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   const groupMatch = path.match(/^\/api\/v1\/cube\/resourcegroups\/([^/]+)\/([^/]+)\/sessions$/)
   if (groupMatch) {
     const ns = decode(groupMatch[1])
-    const group = decode(groupMatch[2])
+    const groupName = decode(groupMatch[2])
+    const cluster = text(params.cluster)
+    const grain = grainClusterOf(cluster)
+    if (grain) {
+      grainOperator(config, grain)
+      grainNamespaceCheck(config, grain, ns)
+    }
+    const source = findAgentGroup(ns, groupName, cluster)
+    if (!source) fail(config, 404, `资源组 ${groupName} 不存在`, 'NotFound')
+    const sourceCluster = text(source.spec.cluster) || cluster
     if (method === 'GET') {
       const now = Date.now()
       for (const session of agentSessions) {
@@ -1109,22 +1338,53 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       }
       const stale = typeof window !== 'undefined' && window.localStorage.getItem('kubecube-mock-stale-sessions') === '1'
       const items = agentSessions
-        .filter((session) => session.metadata.namespace === ns && session.spec.groupRef?.name === group)
+        .filter(
+          (session) =>
+            session.metadata.namespace === ns &&
+            session.spec.groupRef?.name === groupName &&
+            (!sourceCluster || session.spec.groupRef?.cluster === sourceCluster),
+        )
         .map((session, index) =>
           stale ? { ...session, status: { ...session.status, phase: index % 2 === 0 ? 'Expired' : 'Revoked' } } : session,
         )
       return response(config, { items: clone(items), total: items.length })
     }
     if (method === 'POST') {
-      if (mockAccessDenied('create', 'agentsessions')) fail(config, 403, 'you have no permission to create sessions', 'Forbidden')
+      if (!grain && mockAccessDenied('create', 'agentsessions')) fail(config, 403, 'you have no permission to create sessions', 'Forbidden')
       const name = text(record(data.metadata).name)
       if (!name) fail(config, 400, '会话名称不能为空')
-      if (agentSessions.some((session) => session.metadata.namespace === ns && session.metadata.name === name))
+      if (
+        agentSessions.some(
+          (session) =>
+            session.metadata.namespace === ns && session.metadata.name === name && session.spec.groupRef?.cluster === sourceCluster,
+        )
+      )
         fail(config, 409, `会话 ${name} 已存在`)
-      const source = resourceGroups.find((entry) => entry.metadata.namespace === ns && entry.metadata.name === group)
-      if (!source) fail(config, 404, `资源组 ${group} 不存在`, 'NotFound')
       const uid = `sess-${name}-${Date.now().toString(36)}`
-      const client = text(record(record(data.spec).owner).client)
+      const spec = record(data.spec)
+      const requestedMode = text(spec.mode)
+      const requestedSandbox = record(spec.sandbox)
+      const requestedTools = Array.isArray(spec.tools) ? spec.tools.map((tool) => text(tool)).filter(Boolean) : []
+      if (grain) {
+        if (requestedMode && requestedMode !== 'readonly')
+          fail(config, 400, 'namespace-grain workspaces support readonly sessions only; sandbox is not available')
+        if (Object.keys(requestedSandbox).length)
+          fail(
+            config,
+            400,
+            "namespace-grain sessions have no sandbox, so sandbox.ttl does not apply; the session lifetime is bounded by the platform and the group's maxSessionTTL",
+          )
+        if (requestedTools.length) {
+          const disallowed = requestedTools.filter((tool) => !grainReadonlyTools.includes(tool))
+          if (disallowed.length)
+            fail(
+              config,
+              400,
+              `namespace-grain sessions support readonly tools only; the tool(s) ${disallowed.join(', ')} are not available in this workspace`,
+            )
+        }
+      }
+      const client = text(record(spec.owner).client)
       const createdSession: ObjectRecord = {
         apiVersion: 'app.kubecube.io/v1',
         kind: 'AgentSession',
@@ -1132,12 +1392,14 @@ export const mockAdapter: AxiosAdapter = async (config) => {
         spec: {
           owner: { user: 'admin', ...(client ? { client } : {}) },
           groupRef: {
-            name: group,
+            name: source.metadata.name,
             uid: text(record(source.status || {}).groupUID) || uid,
-            cluster: source.spec.cluster || 'production-shanghai',
+            cluster: sourceCluster || 'production-shanghai',
             namespace: ns,
           },
-          mode: text(record(data.spec).mode) || 'readonly',
+          mode: grain ? 'readonly' : requestedMode || source.spec.agent?.defaultMode || 'readonly',
+          ...(grain ? { tools: [...grainReadonlyTools] } : requestedTools.length ? { tools: requestedTools } : {}),
+          ...(grain ? {} : Object.keys(requestedSandbox).length ? { sandbox: requestedSandbox } : {}),
         },
         status: { phase: 'Pending', actions: 0 },
       }
@@ -1152,7 +1414,18 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     const ns = decode(sessionMatch[1])
     const name = decode(sessionMatch[2])
     const sub = sessionMatch[3]
-    const index = agentSessions.findIndex((session) => session.metadata.namespace === ns && session.metadata.name === name)
+    const cluster = text(params.cluster)
+    const grain = grainClusterOf(cluster)
+    if (grain) {
+      grainOperator(config, grain)
+      grainNamespaceCheck(config, grain, ns)
+    }
+    const index = agentSessions.findIndex(
+      (session) =>
+        session.metadata.namespace === ns &&
+        session.metadata.name === name &&
+        (cluster ? session.spec.groupRef?.cluster === cluster : !grainClusterOf(text(session.spec.groupRef?.cluster))),
+    )
     if (index < 0) fail(config, 404, `会话 ${name} 不存在`, 'NotFound')
     const session = agentSessions[index]
     if (sub === 'token') {
@@ -1181,11 +1454,13 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   }
   if (path === '/api/v1/cube/agentpermissions' && method === 'GET') {
     const ns = text(params.namespace)
+    rejectGrainUnsupported(config, 'manual authorizations and authorization previews', text(params.cluster), ns)
     const items = agentPermissions.filter((permission) => !ns || permission.metadata.namespace === ns)
     return response(config, { items: clone(items), total: items.length })
   }
   if (path === '/api/v1/cube/agentpermissions' && method === 'POST') {
     const ns = text(params.namespace)
+    rejectGrainUnsupported(config, 'manual authorizations and authorization previews', text(params.cluster), ns)
     if (mockAccessDenied('create', 'agentpermissions')) fail(config, 403, 'you have no permission to create authorizations', 'Forbidden')
     const name = text(record(data.metadata).name)
     if (!name) fail(config, 400, '授权名称不能为空')
@@ -1208,6 +1483,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     const ns = decode(permissionMatch[1])
     const name = decode(permissionMatch[2])
     const sub = permissionMatch[3]
+    rejectGrainUnsupported(config, 'manual authorizations and authorization previews', text(params.cluster), ns)
     const permission = agentPermissions.find((entry) => entry.metadata.namespace === ns && entry.metadata.name === name)
     if (!permission) fail(config, 404, `授权 ${name} 不存在`, 'NotFound')
     if (sub === 'resolved') {
@@ -1253,6 +1529,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   if (path === '/api/v1/cube/permissionrequests' && method === 'GET') {
     const ns = text(params.namespace)
     const phase = text(params.phase)
+    rejectGrainUnsupported(config, 'permission requests and approvals', text(params.cluster), ns)
     // The list answers one view per request, not the bare object: the backend
     // derives "may this caller decide it?" from the scope a caller can grant, and
     // the console must read that verdict rather than re-deriving it. The mock
@@ -1274,6 +1551,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     const ns = decode(permissionRequestMatch[1])
     const name = decode(permissionRequestMatch[2])
     const action = permissionRequestMatch[3]
+    rejectGrainUnsupported(config, 'permission requests and approvals', text(params.cluster), ns)
     const request = agentPermissionRequests.find((entry) => entry.metadata.namespace === ns && entry.metadata.name === name)
     if (!request) fail(config, 404, `权限申请 ${name} 不存在`, 'NotFound')
     if (action === 'approve') {
@@ -1311,6 +1589,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   }
   if (path === '/api/v1/cube/changerequests' && method === 'GET') {
     const ns = text(params.namespace)
+    rejectGrainUnsupported(config, 'change requests', text(params.cluster), ns)
     const items = agentChangeRequests.filter((entry) => !ns || entry.metadata.namespace === ns)
     return response(config, { items: clone(items), total: items.length })
   }
@@ -1319,6 +1598,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     const ns = decode(changeRequestMatch[1])
     const name = decode(changeRequestMatch[2])
     const action = changeRequestMatch[3]
+    rejectGrainUnsupported(config, 'change requests', text(params.cluster), ns)
     const change = agentChangeRequests.find((entry) => entry.metadata.namespace === ns && entry.metadata.name === name)
     if (!change) fail(config, 404, `变更单 ${name} 不存在`, 'NotFound')
     if (method !== 'POST' && action) fail(config, 405, '变更单操作仅支持 POST')

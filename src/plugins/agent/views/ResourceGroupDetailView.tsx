@@ -20,6 +20,7 @@ import {
   groupPhaseLabel,
 } from '@/domain/agent-group'
 import { userFacingError } from '../../shared'
+import { AgentGrainNotice } from '../GrainNotice'
 import { MemberList } from './ResourceGroupsView'
 import { SessionsView } from './SessionsView'
 
@@ -38,22 +39,30 @@ export function ResourceGroupDetailView({
   api,
   namespace,
   name,
+  cluster,
+  restricted = false,
   onBack,
 }: {
   api: AgentApi
   namespace: string
   name: string
+  /** The workspace cluster the page was opened in; the group's own cluster wins once read. */
+  cluster?: string
+  /** A namespace-grain workspace: only readonly sessions and declared members are available. */
+  restricted?: boolean
   onBack: () => void
 }) {
   const queryClient = useQueryClient()
   const [watchUntil, setWatchUntil] = useState(0)
+  const routeCluster = cluster || ''
   const group = useQuery({
-    queryKey: ['agent', 'group', namespace, name],
-    queryFn: () => api.getResourceGroup(namespace, name),
+    queryKey: ['agent', 'group', routeCluster, namespace, name],
+    queryFn: () => api.getResourceGroup(namespace, name, routeCluster),
     enabled: Boolean(namespace && name),
     refetchInterval: () => (Date.now() < watchUntil ? 3000 : false),
   })
   const record = group.data as ResourceGroup | undefined
+  const groupCluster = record?.spec.cluster || routeCluster
   const titleText = (record?.spec.displayName || record?.metadata.name || name).trim()
   const rawDescription = (record?.spec.description || '').trim()
   const descriptionText = rawDescription && rawDescription !== titleText && rawDescription !== name ? rawDescription : ''
@@ -62,8 +71,8 @@ export function ResourceGroupDetailView({
       group.refetch(),
       // Members and sessions are separate reads; refreshing the page refreshes
       // the three queries it displays.
-      queryClient.invalidateQueries({ queryKey: ['agent', 'members', namespace, name] }),
-      queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', namespace, name] }),
+      queryClient.invalidateQueries({ queryKey: ['agent', 'members', groupCluster, namespace, name] }),
+      queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', groupCluster, namespace, name] }),
     ])
   }
 
@@ -74,7 +83,9 @@ export function ResourceGroupDetailView({
         title={record?.spec.displayName || record?.metadata.name || name}
         description={
           record
-            ? '这是 AI 会话的可用范围：先添加组成员，让资源组就绪；再创建会话，把令牌和 MCP 配置接入 Claude Code、Codex 等客户端。'
+            ? restricted
+              ? '受限工作空间下，资源组定义只读会话的读取范围：先添加组成员，让资源组就绪；再创建只读会话，把令牌和 MCP 配置接入 Claude Code、Codex 等客户端。'
+              : '这是 AI 会话的可用范围：先添加组成员，让资源组就绪；再创建会话，把令牌和 MCP 配置接入 Claude Code、Codex 等客户端。'
             : '查看资源组的状态、成员、AI 会话与接入配置。'
         }
         actions={
@@ -88,6 +99,7 @@ export function ResourceGroupDetailView({
           </>
         }
       />
+      {restricted ? <AgentGrainNotice cluster={groupCluster} namespace={record?.metadata.namespace || namespace} /> : null}
       {group.isError ? (
         <ErrorState
           title="资源组加载失败"
@@ -143,12 +155,18 @@ export function ResourceGroupDetailView({
                 title="组成员"
                 description="AI 只能读取这里列出的对象及其下级对象。点击「添加成员」把一个已有对象加入组；它的下级对象会自动纳入，无需逐个添加。"
               >
-                <MemberList api={api} group={record} showHint={false} onChanged={() => setWatchUntil(Date.now() + 35_000)} />
+                <MemberList
+                  api={api}
+                  group={record}
+                  cluster={groupCluster}
+                  showHint={false}
+                  onChanged={() => setWatchUntil(Date.now() + 35_000)}
+                />
               </Section>
             </PanelBody>
           </Panel>
           <div className="mb-4">
-            <SessionsView api={api} group={record} />
+            <SessionsView api={api} group={record} cluster={groupCluster} restricted={restricted} />
           </div>
           {groupConditions(record).length ? (
             <Panel>

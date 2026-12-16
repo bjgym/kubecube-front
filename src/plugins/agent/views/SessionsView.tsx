@@ -11,8 +11,8 @@ import { sessionCreateDenied } from '@/domain/agent-access'
 import {
   sessionConnectBlockedReason,
   sessionInput,
+  sessionModesFor,
   sessionProblem,
-  SESSION_MODES,
   SESSION_TTL_OPTIONS,
   validTtl,
 } from '@/domain/agent-session'
@@ -41,23 +41,38 @@ interface SessionForm {
 }
 
 /** 会话：资源组下的 AI 会话记录，Ready 后才能签发一次性令牌。 */
-export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGroup }) {
+export function SessionsView({
+  api,
+  group,
+  cluster,
+  restricted = false,
+}: {
+  api: AgentApi
+  group: ResourceGroup
+  /** The workspace cluster; `<namespace>/<name>` alone is ambiguous once grain and cluster share a namespace. */
+  cluster?: string
+  /** A namespace-grain workspace: readonly sessions only, with no sandbox option or TTL. */
+  restricted?: boolean
+}) {
   const queryClient = useQueryClient()
   const [revealed, setRevealed] = useState<{ name: string; token: string } | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [autoOnboard, setAutoOnboard] = useState('')
   const [form] = Form.useForm<SessionForm>()
-  const selectedMode = Form.useWatch('mode', form) || group.spec.agent?.defaultMode || 'readonly'
+  const modes = sessionModesFor(restricted)
+  const watchedMode = Form.useWatch('mode', form)
+  const selectedMode = restricted ? 'readonly' : watchedMode || group.spec.agent?.defaultMode || 'readonly'
   const namespace = group.metadata.namespace || ''
   const name = group.metadata.name
+  const groupCluster = cluster || group.spec.cluster || ''
 
   const sessions = useQuery({
-    queryKey: ['agent', 'sessions', namespace, name],
-    queryFn: () => api.listSessions(namespace, name),
+    queryKey: ['agent', 'sessions', groupCluster, namespace, name],
+    queryFn: () => api.listSessions(namespace, name, groupCluster),
     refetchInterval: () => (autoOnboard ? 1000 : false),
   })
   const createPermission = useAgentAccess({
-    cluster: group.spec.cluster,
+    cluster: groupCluster,
     namespace,
     verb: 'create',
     resource: 'agentsessions',
@@ -65,11 +80,11 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
   const createDenied = createPermission.data === false
 
   const issueToken = useMutation({
-    mutationFn: (session: AgentSession) => api.issueSessionToken(namespace, session.metadata.name),
+    mutationFn: (session: AgentSession) => api.issueSessionToken(namespace, session.metadata.name, groupCluster),
     onSuccess: ({ token }, session) => {
       setRevealed({ name: session.metadata.name, token })
       setAutoOnboard('')
-      void queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', namespace, name] })
+      void queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', groupCluster, namespace, name] })
     },
     onError: (error) => {
       setAutoOnboard('')
@@ -78,26 +93,33 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
   })
 
   const revoke = useMutation({
-    mutationFn: (session: AgentSession) => api.revokeSession(namespace, session.metadata.name),
+    mutationFn: (session: AgentSession) => api.revokeSession(namespace, session.metadata.name, groupCluster),
     onSuccess: () => {
       void message.success('会话已撤销')
-      void queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', namespace, name] })
+      void queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', groupCluster, namespace, name] })
     },
     onError: (error) => void message.error(userFacingError(error)),
   })
 
   const create = useMutation({
     mutationFn: (values: SessionForm) => {
-      const input = sessionInput(values)
-      if (!input) throw new Error(sessionProblem(values) || '会话参数不完整')
-      return api.createSession(namespace, name, input)
+      // A grain workspace has no sandbox: the dialog offers readonly only, and
+      // the payload drops a TTL even if a stale form value carried one.
+      const normalized = {
+        ...values,
+        mode: restricted ? ('readonly' as const) : values.mode || ('readonly' as const),
+        ttl: restricted ? '' : values.ttl,
+      }
+      const input = sessionInput(normalized)
+      if (!input) throw new Error(sessionProblem(normalized) || '会话参数不完整')
+      return api.createSession(namespace, name, input, groupCluster)
     },
     onSuccess: (session) => {
       void message.success(`会话 ${session.metadata.name} 已创建，就绪后将自动打开接入向导`)
       setCreateOpen(false)
       form.resetFields()
       setAutoOnboard(session.metadata.name)
-      void queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', namespace, name] })
+      void queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', groupCluster, namespace, name] })
     },
     onError: (error) => void message.error(userFacingError(error)),
   })
@@ -242,8 +264,9 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
             <div className="min-w-0">
               <SectionTitle>AI 会话与接入</SectionTitle>
               <Typography.Text type="secondary">
-                一个会话对应一份 AI 接入配置：新建会话并等待就绪，再点「接入 AI」获取一次性令牌，按向导把 MCP 配置复制到 Claude Code 或
-                Codex。
+                {restricted
+                  ? '一个只读会话对应一份 AI 接入配置：新建只读会话并等待就绪，再点「接入 AI」获取一次性令牌，按向导把 MCP 配置复制到 Claude Code 或 Codex。'
+                  : '一个会话对应一份 AI 接入配置：新建会话并等待就绪，再点「接入 AI」获取一次性令牌，按向导把 MCP 配置复制到 Claude Code 或 Codex。'}
               </Typography.Text>
             </div>
           }
@@ -340,10 +363,17 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
                 },
               },
               {
-                title: '沙箱与到期',
+                title: restricted ? '到期' : '沙箱与到期',
                 key: 'sandbox',
                 width: 160,
                 render: (_, record) => {
+                  if (restricted) {
+                    return record.status?.expiresAt ? (
+                      <span className="text-xs text-ink-weak">到期 {fromNow(record.status.expiresAt)}</span>
+                    ) : (
+                      <span>—</span>
+                    )
+                  }
                   const sandbox =
                     record.status?.sandboxNamespace || (record.spec.mode === 'sandbox' ? record.spec.sandbox?.ttl || '—' : '—')
                   return (
@@ -402,24 +432,40 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
         destroyOnHidden
         data-test="create-session-modal"
       >
-        <Alert
-          type="info"
-          showIcon
-          className="mb-3"
-          title="创建后由控制器准备会话"
-          description="创建回答 202，此时还没有令牌。会话就绪后会自动打开接入向导；也可以在会话行点击「接入 AI」。会话到期或撤销后不能再接入，只能新建会话。"
-        />
-        <Form form={form} layout="vertical" initialValues={{ mode: group.spec.agent?.defaultMode || 'readonly' }}>
+        {restricted ? (
+          <Alert
+            type="info"
+            showIcon
+            className="mb-3"
+            title="受限工作空间仅支持只读会话"
+            description="受限工作空间不提供沙箱会话与写工具；只读会话的读取范围由资源组与组默认授权决定。创建回答 202，就绪后会自动打开接入向导。"
+          />
+        ) : (
+          <Alert
+            type="info"
+            showIcon
+            className="mb-3"
+            title="创建后由控制器准备会话"
+            description="创建回答 202，此时还没有令牌。会话就绪后会自动打开接入向导；也可以在会话行点击「接入 AI」。会话到期或撤销后不能再接入，只能新建会话。"
+          />
+        )}
+        <Form form={form} layout="vertical" initialValues={{ mode: restricted ? 'readonly' : group.spec.agent?.defaultMode || 'readonly' }}>
           <Form.Item name="name" label="会话名称" rules={[{ required: true, message: '会话名称不能为空' }]}>
             <Input placeholder="如 sess-readonly-1" data-test="session-name" />
           </Form.Item>
-          <Form.Item name="mode" label="模式">
-            <Select options={SESSION_MODES.map((entry) => ({ value: entry.value, label: `${entry.label}：${entry.hint}` }))} />
-          </Form.Item>
+          {restricted ? (
+            <Form.Item label="模式" extra="受限工作空间只支持只读会话，不提供沙箱模式。">
+              <Typography.Text data-test="session-mode-fixed">{`${modes[0]?.label || '只读'}（readonly）`}</Typography.Text>
+            </Form.Item>
+          ) : (
+            <Form.Item name="mode" label="模式">
+              <Select options={modes.map((entry) => ({ value: entry.value, label: `${entry.label}：${entry.hint}` }))} />
+            </Form.Item>
+          )}
           <Form.Item name="client" label="AI 客户端（可选）">
             <Input placeholder="例如 claude-code；留空使用默认客户端" />
           </Form.Item>
-          {selectedMode === 'sandbox' ? (
+          {!restricted && selectedMode === 'sandbox' ? (
             <Form.Item
               name="ttl"
               preserve={false}
