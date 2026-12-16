@@ -20,6 +20,13 @@ const phaseTone: Record<string, Tone> = {
   Rejected: 'danger',
   Cancelled: 'neutral',
 }
+const phaseLabel: Record<string, string> = {
+  Pending: '待审批',
+  Accepted: '已通过',
+  Applied: '已落地',
+  Rejected: '已驳回',
+  Cancelled: '已取消',
+}
 
 /**
  * Evidence is a three-way answer, not a Kubernetes status: `not-run` means the
@@ -220,43 +227,52 @@ export function ChangeRequestsView({ api }: { api: AgentApi }) {
           size="small"
           locale={{ emptyText: '暂无变更单' }}
           columns={[
-            { title: '变更单', dataIndex: ['metadata', 'name'], width: 200 },
-            { title: '摘要', key: 'summary', render: (_, record) => <span className="line-clamp-1">{record.spec.summary || '—'}</span> },
             {
-              title: '阶段',
-              key: 'phase',
-              width: 110,
+              title: '变更单与摘要',
+              key: 'summary',
               render: (_, record) => {
-                const phase = record.status?.phase || 'Pending'
-                return <StatusBadge tone={phaseTone[phase]}>{phase}</StatusBadge>
+                return (
+                  <div className="min-w-0">
+                    <Typography.Text strong>{record.metadata.name}</Typography.Text>
+                    <div className="line-clamp-2 text-xs text-ink-weak">{record.spec.summary || '—'}</div>
+                  </div>
+                )
               },
             },
             {
-              title: '证据',
-              key: 'evidence',
+              title: '阶段与验证',
+              key: 'state',
+              width: 190,
               render: (_, record) => {
+                const phase = record.status?.phase || 'Pending'
                 const evidence = record.spec.evidence
-                if (!evidence) return <span className="text-ink-sub">—</span>
                 return (
-                  <Space size={4}>
-                    <StatusBadge tone={evidenceTone[evidence.dryRun || 'not-run']}>干跑</StatusBadge>
-                    <StatusBadge tone={evidenceTone[evidence.policy || 'not-run']}>策略</StatusBadge>
-                    <StatusBadge tone={evidenceTone[evidence.smokeTest || 'not-run']}>冒烟</StatusBadge>
-                  </Space>
+                  <div>
+                    <StatusBadge tone={phaseTone[phase]}>{phaseLabel[phase] || phase}</StatusBadge>
+                    {evidence ? (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        <StatusBadge tone={evidenceTone[evidence.dryRun || 'not-run']}>干跑</StatusBadge>
+                        <StatusBadge tone={evidenceTone[evidence.policy || 'not-run']}>策略</StatusBadge>
+                        <StatusBadge tone={evidenceTone[evidence.smokeTest || 'not-run']}>冒烟</StatusBadge>
+                      </div>
+                    ) : (
+                      <div className="text-xs text-ink-weak">未提供验证证据</div>
+                    )}
+                  </div>
                 )
               },
             },
             {
               title: '审批',
               key: 'approvals',
-              width: 100,
+              width: 80,
               render: (_, record) => `${record.status?.approvals?.length || 0} / ${record.status?.requiredApprovers ?? 2}`,
             },
-            { title: '创建时间', key: 'created', width: 160, render: (_, record) => formatDate(record.metadata.creationTimestamp) },
+            { title: '创建时间', key: 'created', width: 150, render: (_, record) => formatDate(record.metadata.creationTimestamp) },
             {
               title: '操作',
               key: 'actions',
-              width: 380,
+              width: 240,
               render: (_, record) => (
                 <Space size={0} wrap>
                   <Button size="small" type="link" data-test={`detail-${record.metadata.name}`} onClick={() => setDetail(record)}>

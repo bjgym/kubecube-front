@@ -884,11 +884,14 @@ test('the agent centre keeps its selected tab in the URL', async ({ page }) => {
   await expect(page).toHaveURL(/[?&]tab=approvals(?:&|$)/)
   const approvals = page.locator('[data-test="agent-approvals"]')
   await expect(approvals.getByText('这里处理 AI 的两类请求', { exact: true })).toBeVisible()
+  await screenshot(page, 'agent-approval-requests')
   await approvals.locator('.ant-segmented-item', { hasText: '变更单' }).click()
   await expect(page).toHaveURL(/[?&]approval=change(?:&|$)/)
   await page.reload()
   await expect(approvals.getByText('cr-7a12c4e9d0b3', { exact: false }).first()).toBeVisible()
+  await expect(approvals.locator('tr').filter({ hasText: 'cr-7a12c4e9d0b3' }).first()).toContainText('待审批')
   await expect(approvals.locator('.ant-segmented-item-selected').filter({ hasText: '变更单' })).toBeVisible()
+  await screenshot(page, 'agent-approval-changes')
 })
 
 test('adding a member refreshes the group row and its member list', async ({ page }) => {
@@ -961,7 +964,9 @@ test('a reviewer-only account lands on its permission request queue without a wo
   await expect(tabs.first()).toContainText('审批')
   await expect(page.getByText('这里处理 AI 的权限申请', { exact: true })).toBeVisible()
   await expect(page.getByText('请先选择集群与命名空间', { exact: true })).toHaveCount(0)
-  await expect(page.locator('tr').filter({ hasText: 'pr-3d91c4a0b7f18e22' }).first()).toBeVisible()
+  const requestRow = page.locator('tr').filter({ hasText: 'pr-3d91c4a0b7f18e22' }).first()
+  await expect(requestRow).toBeVisible()
+  await expect(requestRow).toContainText('待审批')
   await expect(page.getByRole('button', { name: '新建资源组', exact: true })).toHaveCount(0)
 })
 
@@ -1031,6 +1036,11 @@ test('agent session actions remain reachable on a narrow screen', async ({ page 
 test('agent permission dialog binds a group and submits a scope the backend accepts', async ({ page }) => {
   await login(page, `/control/agent?${scope}`)
   await page.locator('.ant-segmented-item', { hasText: '授权' }).click()
+  // A baseline's reach is the group's members, not a namespace list; the row
+  // says so instead of showing an empty scope beside the group-default tag.
+  const baselineRow = page.locator('tr').filter({ hasText: 'perm-shop-label' }).first()
+  await expect(baselineRow).toContainText('组默认')
+  await expect(baselineRow).toContainText('资源组 shop-web 的成员')
 
   await page.getByRole('button', { name: '新建授权', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新建授权' })

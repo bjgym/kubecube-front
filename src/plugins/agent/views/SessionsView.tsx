@@ -270,27 +270,30 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
             size="small"
             locale={{ emptyText: '该资源组下暂无会话' }}
             columns={[
-              { title: '会话', dataIndex: ['metadata', 'name'], width: 220 },
               {
-                title: '模式',
-                key: 'mode',
-                width: 90,
+                title: '会话',
+                key: 'session',
                 render: (_, record) => (
-                  <Tag color={record.spec.mode === 'sandbox' ? toneTagColor('info') : undefined}>
-                    {modeLabel[record.spec.mode || 'readonly'] || record.spec.mode}
-                  </Tag>
+                  <div className="min-w-0">
+                    <Typography.Text strong className="break-all">
+                      {record.metadata.name}
+                    </Typography.Text>
+                    <div className="mt-1 flex flex-wrap items-center gap-1 text-xs text-ink-weak">
+                      <Tag color={record.spec.mode === 'sandbox' ? toneTagColor('info') : undefined}>
+                        {modeLabel[record.spec.mode || 'readonly'] || record.spec.mode}
+                      </Tag>
+                      <span>
+                        {record.spec.owner?.user || '—'}
+                        {record.spec.owner?.client ? ` · ${record.spec.owner.client}` : ''}
+                      </span>
+                    </div>
+                  </div>
                 ),
-              },
-              {
-                title: '使用者',
-                key: 'owner',
-                render: (_, record) =>
-                  `${record.spec.owner?.user || '—'}${record.spec.owner?.client ? ` · ${record.spec.owner.client}` : ''}`,
               },
               {
                 title: '状态',
                 key: 'phase',
-                width: 100,
+                width: 80,
                 render: (_, record) => {
                   const phase = record.status?.phase || 'Pending'
                   return (
@@ -301,29 +304,40 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
                 },
               },
               {
-                title: '沙箱',
+                title: '沙箱与到期',
                 key: 'sandbox',
-                render: (_, record) =>
-                  record.status?.sandboxNamespace || (record.spec.mode === 'sandbox' ? record.spec.sandbox?.ttl || '—' : '—'),
-              },
-              {
-                title: '到期',
-                key: 'expires',
                 width: 160,
-                render: (_, record) => (record.status?.expiresAt ? fromNow(record.status.expiresAt) : '—'),
+                render: (_, record) => {
+                  const sandbox =
+                    record.status?.sandboxNamespace || (record.spec.mode === 'sandbox' ? record.spec.sandbox?.ttl || '—' : '—')
+                  return (
+                    <div>
+                      <div>{sandbox}</div>
+                      {record.status?.expiresAt ? (
+                        <div className="text-xs text-ink-weak">到期 {fromNow(record.status.expiresAt)}</div>
+                      ) : null}
+                    </div>
+                  )
+                },
               },
-              { title: '调用', dataIndex: ['status', 'actions'], width: 70 },
               {
-                title: '最近使用',
-                key: 'lastUsed',
-                width: 150,
-                render: (_, record) => (record.status?.lastUsedAt ? fromNow(record.status.lastUsedAt) : '—'),
+                title: '使用情况',
+                key: 'usage',
+                width: 140,
+                render: (_, record) => (
+                  <div>
+                    <div>调用 {record.status?.actions ?? 0} 次</div>
+                    <div className="text-xs text-ink-weak">
+                      {record.status?.lastUsedAt ? `最近 ${fromNow(record.status.lastUsedAt)}` : '尚未使用'}
+                    </div>
+                  </div>
+                ),
               },
-              { title: '创建时间', key: 'created', width: 160, render: (_, record) => formatDate(record.metadata.creationTimestamp) },
+              { title: '创建时间', key: 'created', width: 150, render: (_, record) => formatDate(record.metadata.creationTimestamp) },
               {
                 title: '操作',
                 key: 'actions',
-                width: 190,
+                width: 170,
                 render: (_, record) => sessionActions(record),
               },
             ]}

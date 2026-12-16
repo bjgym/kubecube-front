@@ -54,6 +54,9 @@ export function ResourceGroupDetailView({
     refetchInterval: () => (Date.now() < watchUntil ? 3000 : false),
   })
   const record = group.data as ResourceGroup | undefined
+  const titleText = (record?.spec.displayName || record?.metadata.name || name).trim()
+  const rawDescription = (record?.spec.description || '').trim()
+  const descriptionText = rawDescription && rawDescription !== titleText && rawDescription !== name ? rawDescription : ''
   const refresh = async () => {
     await Promise.all([
       group.refetch(),
@@ -127,9 +130,9 @@ export function ResourceGroupDetailView({
                   children: fact.value,
                 }))}
               />
-              {record.spec.description ? (
+              {descriptionText ? (
                 <Typography.Paragraph type="secondary" className="mt-3 mb-0">
-                  {record.spec.description}
+                  {descriptionText}
                 </Typography.Paragraph>
               ) : null}
             </PanelBody>

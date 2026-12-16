@@ -17,7 +17,7 @@ export const AGENT_GUIDE_STEPS: readonly AgentGuideStep[] = [
   },
   {
     title: '建会话并接入 AI',
-    description: '创建会话，Ready 后获取一次性令牌和 MCP 配置。',
+    description: '创建会话，就绪后按向导获取令牌并接入 Claude Code 或 Codex。',
   },
   {
     title: '按需授权与审批',

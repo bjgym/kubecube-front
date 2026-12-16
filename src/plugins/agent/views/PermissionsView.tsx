@@ -460,15 +460,26 @@ export function PermissionsView({ api, scope }: { api: AgentApi; scope: AgentSco
             {
               title: '可读范围',
               key: 'scope',
-              render: (_, record) => (
-                <div className="min-w-[150px]">
-                  <div>{(record.spec.namespaces || []).join('、') || '—'}</div>
-                  <div className="text-xs text-ink-weak">
-                    {(record.spec.target?.kinds || []).length || '全部'} 类对象
-                    {(record.spec.tools || []).length ? ` · ${(record.spec.tools || []).length} 个工具` : ' · 全部读工具'}
+              render: (_, record) => {
+                if (isBaseline(record)) {
+                  return (
+                    <div className="min-w-[150px]">
+                      <div>{record.spec.groupRef?.name ? `资源组 ${record.spec.groupRef.name} 的成员` : '资源组成员'}</div>
+                      <div className="text-xs text-ink-weak">手动添加和自动纳入的对象</div>
+                    </div>
+                  )
+                }
+                const kinds = (record.spec.target?.kinds || []).length
+                return (
+                  <div className="min-w-[150px]">
+                    <div>{(record.spec.namespaces || []).join('、') || '—'}</div>
+                    <div className="text-xs text-ink-weak">
+                      {kinds ? `${kinds} 类对象` : '全部对象类型'}
+                      {(record.spec.tools || []).length ? ` · ${(record.spec.tools || []).length} 个工具` : ' · 全部读工具'}
+                    </div>
                   </div>
-                </div>
-              ),
+                )
+              },
             },
             {
               title: '覆盖关系',

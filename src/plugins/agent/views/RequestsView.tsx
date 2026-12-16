@@ -20,6 +20,13 @@ const phaseTone: Record<string, Tone> = {
   Expired: 'neutral',
   Cancelled: 'neutral',
 }
+const phaseLabel: Record<string, string> = {
+  Pending: '待审批',
+  Approved: '已通过',
+  Rejected: '已驳回',
+  Expired: '已过期',
+  Cancelled: '已取消',
+}
 
 type PhaseFilter = '' | 'Pending' | 'Approved' | 'Rejected'
 type Decision = 'approve' | 'reject'
@@ -323,46 +330,53 @@ export function RequestsView({ api }: { api: AgentApi }) {
           size="small"
           locale={{ emptyText: '暂无与当前身份相关的申请' }}
           columns={[
-            { title: '申请', key: 'name', width: 220, render: (_, view) => view.request.metadata.name },
             {
-              title: '发起会话',
-              key: 'session',
-              width: 200,
-              render: (_, view) => view.request.spec.sessionRef?.name || '—',
+              title: '申请与会话',
+              key: 'name',
+              render: (_, view) => {
+                return (
+                  <div className="min-w-0">
+                    <Typography.Text strong>{view.request.metadata.name}</Typography.Text>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-weak">
+                      <span>
+                        会话 <Typography.Text code>{view.request.spec.sessionRef?.name || '—'}</Typography.Text>
+                      </span>
+                      {view.tenant ? (
+                        <span>
+                          租户 <Typography.Text code>{view.tenant}</Typography.Text>
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                )
+              },
             },
             { title: '申请原因', key: 'reason', ellipsis: true, render: (_, view) => view.request.spec.reason || '—' },
             {
-              title: '所属租户',
-              key: 'tenant',
-              width: 130,
-              render: (_, view) => (view.tenant ? <Typography.Text code>{view.tenant}</Typography.Text> : '—'),
-            },
-            {
-              title: '阶段',
+              title: '状态与权限',
               key: 'phase',
-              width: 110,
+              width: 160,
               render: (_, view) => {
                 const status = view.request.status?.phase || 'Pending'
-                return <StatusBadge tone={phaseTone[status]}>{status}</StatusBadge>
+                return (
+                  <div className="flex flex-col gap-1">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <StatusBadge tone={phaseTone[status]}>{phaseLabel[status] || status}</StatusBadge>
+                      <span className="text-xs text-ink-weak">
+                        审批{' '}
+                        <span>{`${view.request.status?.approvals?.length || 0} / ${view.request.status?.requiredApprovers ?? 1}`}</span>
+                      </span>
+                    </div>
+                    <AccessTag view={view} />
+                  </div>
+                )
               },
             },
-            {
-              title: '审批进度',
-              key: 'approvals',
-              width: 100,
-              render: (_, view) => `${view.request.status?.approvals?.length || 0} / ${view.request.status?.requiredApprovers ?? 1}`,
-            },
-            {
-              title: '我的权限',
-              key: 'access',
-              width: 110,
-              render: (_, view) => <AccessTag view={view} />,
-            },
-            { title: '创建时间', key: 'created', width: 160, render: (_, view) => formatDate(view.request.metadata.creationTimestamp) },
+            { title: '创建时间', key: 'created', width: 150, render: (_, view) => formatDate(view.request.metadata.creationTimestamp) },
             {
               title: '操作',
               key: 'actions',
-              width: 190,
+              width: 180,
               render: (_, view) => (
                 <Space>
                   <Button
