@@ -50,6 +50,20 @@ describe('the token vocabulary', () => {
       expect(declaredRoles.has(role)).toBe(true)
     }
   })
+
+  it('keeps every chart series on the release reference palette in both themes', () => {
+    const palette = {
+      'chart-1': '#166534',
+      'chart-2': '#16a34a',
+      'chart-3': '#0ea5e9',
+      'chart-4': '#f59e0b',
+      'chart-5': '#8b5cf6',
+      'chart-6': '#ef4444',
+    }
+    for (const [role, value] of Object.entries(palette)) {
+      expect([...tokensCss.matchAll(new RegExp(`--${role}:\\s*${value}`, 'gi'))], role).toHaveLength(2)
+    }
+  })
 })
 
 describe('the utility mapping', () => {
