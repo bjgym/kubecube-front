@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { userApi } from '@/api/auth'
 import { clusterApi, namespaceApi } from '@/api/cluster'
 import { scopeApi } from '@/api/scope'
+import { clusterTargetOption, clusterTargetUnavailable } from '@/domain/cluster-target'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState } from '@/shell/components/feedback.tsx'
 import { FieldGrid, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
@@ -85,8 +86,9 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
   const selectedTenantName = selectedTenant || resourceName(tenants[0])
   const projectsInTenant = projects.filter((project) => projectTenant(project) === selectedTenantName)
   const selectedProjectName = selectedProject || resourceName(projectsInTenant[0])
-  const memberClusters = clusters.filter((cluster) => cluster.isMemberCluster && (cluster.status === 'normal' || !cluster.status))
-  const currentCluster = selectedCluster || memberClusters[0]?.clusterName || ''
+  const memberClusters = clusters.filter((cluster) => cluster.isMemberCluster)
+  const selectableMemberClusters = memberClusters.filter((cluster) => !clusterTargetUnavailable(cluster))
+  const currentCluster = selectedCluster || selectableMemberClusters[0]?.clusterName || ''
   const steps = useMemo(
     () => [
       { key: 'tenant' as const, title: '创建租户', description: '建立组织与资源边界' },
@@ -318,10 +320,9 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                     showSearch
                     value={currentCluster}
                     placeholder="选择成员集群"
-                    options={memberClusters.map((cluster) => ({
-                      label: cluster.clusterDisplayName || cluster.clusterName,
-                      value: cluster.clusterName,
-                    }))}
+                    options={memberClusters.map((cluster) =>
+                      clusterTargetOption(cluster, cluster.clusterDisplayName || cluster.clusterName),
+                    )}
                     onChange={setSelectedCluster}
                   />
                 </Space>
@@ -391,10 +392,9 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                   <Form.Item name="cluster" label="目标集群" rules={[{ required: true, message: '请选择目标集群' }]}>
                     <Select
                       showSearch
-                      options={memberClusters.map((cluster) => ({
-                        label: cluster.clusterDisplayName || cluster.clusterName,
-                        value: cluster.clusterName,
-                      }))}
+                      options={memberClusters.map((cluster) =>
+                        clusterTargetOption(cluster, cluster.clusterDisplayName || cluster.clusterName),
+                      )}
                       onChange={setSelectedCluster}
                     />
                   </Form.Item>
@@ -433,7 +433,11 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                     onChange={setSelectedProject}
                   />
                 </Space>
-                <Button type="primary" htmlType="submit" disabled={!selectedTenantName || !selectedProjectName || !memberClusters.length}>
+                <Button
+                  type="primary"
+                  htmlType="submit"
+                  disabled={!selectedTenantName || !selectedProjectName || !selectableMemberClusters.length}
+                >
                   创建空间与配额
                 </Button>
               </Form>

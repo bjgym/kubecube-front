@@ -173,3 +173,21 @@ describe('namespace-grain workspace', () => {
     expect(namespaceApi.list).not.toHaveBeenCalled()
   })
 })
+
+describe('abnormal cluster targets', () => {
+  it('does not make an abnormal cluster the active scope', async () => {
+    vi.mocked(clusterApi.list).mockResolvedValue({
+      items: [
+        { clusterName: 'pivot-cluster', isMemberCluster: false, status: 'normal' },
+        { clusterName: 'edge-qingdao', isMemberCluster: true, status: 'processing' },
+      ],
+    } as never)
+    window.history.replaceState(null, '', '/control/deployments/list?tenant=t1&project=p1&cluster=edge-qingdao')
+
+    const explicit = await createContext()
+    await explicit.scope.initialize()
+
+    expect(explicit.scope.cluster).toBe('pivot-cluster')
+    expect(explicit.scope.activeClusters.map((item) => item.clusterName)).toEqual(['pivot-cluster'])
+  })
+})

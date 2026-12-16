@@ -7,6 +7,7 @@ import { useState } from 'react'
 import { clusterApi } from '@/api/cluster'
 import { resourceApi } from '@/api/resource'
 import { alertNamespace, alertNamespaceHint, projectNamespaceOf } from '@/domain/alert-namespace'
+import { clusterTargetOption } from '@/domain/cluster-target'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { EmptyState, ErrorState } from '@/shell/components/feedback.tsx'
 import { FieldGrid, Panel, PanelBody, PanelToolbar, Section } from '@/shell/components/primitives.tsx'
@@ -204,7 +205,7 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
                 className="min-w-[190px]"
                 value={targetCluster || undefined}
                 placeholder="选择集群"
-                options={clusters.map((item) => ({ label: item.clusterDisplayName || item.clusterName, value: item.clusterName }))}
+                options={clusters.map((item) => clusterTargetOption(item, item.clusterDisplayName || item.clusterName))}
                 onChange={setCluster}
               />
             ) : null}

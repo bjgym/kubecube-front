@@ -6,6 +6,7 @@ import { Pencil, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
 import { clusterApi } from '@/api/cluster'
 import { scopeApi } from '@/api/scope'
+import { clusterTargetOption } from '@/domain/cluster-target'
 import { quantityForForm, quantityFromForm } from '@/domain/kube-quantity'
 import { quotaTight, quotaUsageRows } from '@/domain/quota-usage'
 import { PageHeader } from '@/shell/components/PageHeader'
@@ -266,7 +267,7 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
                 allowClear
                 value={clusterFilter || undefined}
                 placeholder="全部集群"
-                options={clusters.map((cluster) => ({ label: clusterName(cluster), value: cluster.clusterName }))}
+                options={clusters.map((cluster) => clusterTargetOption(cluster, clusterName(cluster)))}
                 onChange={(value) => setClusterFilter(value || '')}
               />
               <div className="w-[min(320px,48vw)]">

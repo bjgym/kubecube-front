@@ -33,7 +33,7 @@ export type { AgentTab } from '@/domain/agent-navigation'
 export interface AgentScope {
   cluster: string
   namespace: string
-  clusters: Array<{ value: string; label: string }>
+  clusters: Array<{ value: string; label: string; disabled?: boolean; title?: string }>
   namespaces: string[]
 }
 

@@ -26,6 +26,7 @@ import { ApiError } from '@/api/http'
 import { resourceApi } from '@/api/resource'
 import { scopeApi } from '@/api/scope'
 import { CLUSTER_RESTRICTED_LABEL, clusterIsRestricted } from '@/domain/cluster-grain'
+import { clusterTargetOption, clusterTargetUnavailable } from '@/domain/cluster-target'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { EmptyState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { FieldGrid, Panel, PanelBody, PanelToolbar, RowGrid, Section, SectionTitle } from '@/shell/components/primitives.tsx'
@@ -239,9 +240,12 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   const restrictedClusters = new Set(clusters.filter((cluster) => clusterIsRestricted(cluster)).map((cluster) => cluster.clusterName))
   const rowIsNamespaceGrain = (row: SpaceRow) => restrictedClusters.has(row.cluster)
   const writableClusters = clusters.filter((cluster) => !clusterIsRestricted(cluster))
+  const selectableWritableClusters = writableClusters.filter((cluster) => !clusterTargetUnavailable(cluster))
   const defaultFormCluster =
-    [activeCluster, scope.cluster, control].find((name) => name && writableClusters.some((cluster) => cluster.clusterName === name)) ||
-    writableClusters[0]?.clusterName ||
+    [activeCluster, scope.cluster, control].find((name) =>
+      name ? selectableWritableClusters.some((cluster) => cluster.clusterName === name) : false,
+    ) ||
+    selectableWritableClusters[0]?.clusterName ||
     ''
 
   const tenantsQuery = useQuery({
@@ -569,11 +573,12 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   const selectedTenant = Form.useWatch('tenant', spaceForm)
   const selectedProject = Form.useWatch('project', spaceForm)
   const tenantProjects = projects.filter((project) => projectTenant(project) === selectedTenant)
-  const clusterOptions = clusters.map((cluster) => ({ value: cluster.clusterName, label: clusterTitle(cluster) }))
-  const formClusterOptions = writableClusters.map((cluster) => ({ value: cluster.clusterName, label: clusterTitle(cluster) }))
+  const clusterOptions = clusters.map((cluster) => clusterTargetOption(cluster, clusterTitle(cluster)))
+  const formClusterOptions = writableClusters.map((cluster) => clusterTargetOption(cluster, clusterTitle(cluster)))
   // The filter's first entry is the cross-cluster view; the form's Select must
   // never offer it, or a namespace-grain member, because a space is created in
-  // one whole-cluster target.
+  // one whole-cluster target. A whole-cluster target that is abnormal stays in
+  // the list, disabled, so the operator can see it exists without selecting it.
   const clusterFilterOptions = [{ value: ALL_CLUSTERS, label: '全部集群' }, ...clusterOptions]
 
   const columns: TableColumnsType<SpaceRow> = [

@@ -3,6 +3,7 @@ import { createContext, useContext, useSyncExternalStore } from 'react'
 import { clusterApi, namespaceApi } from '@/api/cluster'
 import { userApi } from '@/api/auth'
 import { clusterAccessScope } from '@/domain/cluster-grain'
+import { clusterTargetUnavailable } from '@/domain/cluster-target'
 import { namespaceLabelSelector, workspaceNamespace } from '@/domain/tenancy'
 import { mergeScopeQuery } from '@/router/scope-query'
 import { scopeChangePath, scopeChangeQuery, type ScopeField } from '@/router/scope-transition'
@@ -112,7 +113,7 @@ export class ScopeService extends Service {
   }
 
   get activeClusters(): ClusterInfo[] {
-    return this.state.clusters.filter((item) => item.status === 'normal' || !item.status)
+    return this.state.clusters.filter((item) => !clusterTargetUnavailable(item))
   }
 
   get currentTenant(): KubeResource | undefined {
@@ -285,7 +286,9 @@ export class ScopeService extends Service {
   private async loadClusters(requested?: string): Promise<void> {
     const response = await clusterApi.list({ prune: true })
     const clusters = response.items || []
-    const selectable = clusters.filter((item) => item.status === 'normal' || !item.status)
+    // Abnormal clusters stay in the scope picker as disabled options, but the
+    // scope itself still lands only on a cluster that can be used.
+    const selectable = clusters.filter((item) => !clusterTargetUnavailable(item))
     const selected = choose(selectable, requested || this.state.cluster, (item) => item.clusterName)
     this.update({ clusters, cluster: selected?.clusterName || '' })
   }

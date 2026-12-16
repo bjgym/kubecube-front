@@ -6,6 +6,7 @@ import { Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { resourceApi, type ResourceDefinition } from '@/api/resource'
 import { clusterApi } from '@/api/cluster'
+import { clusterTargetOption } from '@/domain/cluster-target'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { EmptyState, ErrorState, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Field, FieldGrid, Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
@@ -211,7 +212,7 @@ export function AlertRuleListPage({ ctx, platform }: { ctx: Context; platform: b
                 className="min-w-[190px]"
                 value={targetCluster || undefined}
                 placeholder="选择集群"
-                options={clusters.map((item) => ({ label: item.clusterDisplayName || item.clusterName, value: item.clusterName }))}
+                options={clusters.map((item) => clusterTargetOption(item, item.clusterDisplayName || item.clusterName))}
                 onChange={setCluster}
               />
             ) : null}

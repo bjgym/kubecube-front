@@ -3,6 +3,7 @@ import { Button, Input, Select, Typography } from 'antd'
 import { RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
 import { monitorApi } from '@/api/observability'
+import { clusterTargetOption } from '@/domain/cluster-target'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { EmptyState, ErrorState, LoadingState } from '@/shell/components/feedback.tsx'
 import { Metric, MetricGroup, Panel, PanelBody, PanelToolbar, Section } from '@/shell/components/primitives.tsx'
@@ -97,7 +98,7 @@ export function ComponentMonitorPage() {
               className="min-w-[190px]"
               value={targetCluster || undefined}
               placeholder="选择管控集群"
-              options={clusters.map((item) => ({ label: item.clusterDisplayName || item.clusterName, value: item.clusterName }))}
+              options={clusters.map((item) => clusterTargetOption(item, item.clusterDisplayName || item.clusterName))}
               onChange={setCluster}
             />
             <Button icon={<RefreshCw size={14} />} loading={dashboardsQuery.isFetching} onClick={() => void dashboardsQuery.refetch()}>

@@ -5,6 +5,7 @@ import { useSyncExternalStore } from 'react'
 import { AgentConsole } from './AgentConsole'
 import { agentApi } from '@/api/agent'
 import { clusterIsRestricted } from '@/domain/cluster-grain'
+import { clusterTargetOption } from '@/domain/cluster-target'
 import { useScopeState } from '@/shell/scope-service'
 import { NavItem } from '../shared'
 import type { PageProps } from '@/shell/ui-service'
@@ -47,10 +48,7 @@ function AgentStandalonePage({ ctx }: { ctx: Context }) {
       scope={{
         cluster: scope.cluster,
         namespace: scope.namespace,
-        clusters: scope.clusters.map((cluster) => ({
-          value: cluster.clusterName,
-          label: cluster.clusterDisplayName || cluster.clusterName,
-        })),
+        clusters: scope.clusters.map((cluster) => clusterTargetOption(cluster, cluster.clusterDisplayName || cluster.clusterName)),
         namespaces: scope.namespaces.map((namespace) => namespace.metadata.name),
       }}
     />

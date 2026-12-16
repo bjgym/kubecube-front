@@ -181,6 +181,32 @@ test('workspace overview and four-level ScopeBar switches use History API URLs',
   await screenshot(page, 'workspace-history-scope')
 })
 
+test('scope filters keep abnormal clusters visible but disabled', async ({ page }) => {
+  await login(page, `/control/deployments/list?${scope}`)
+  await page.locator('.scope-select').filter({ hasText: '集群' }).getByRole('combobox').click()
+  const dropdown = page.locator('.ant-select-dropdown:visible')
+  await expect(dropdown).toBeVisible()
+
+  const abnormal = dropdown.locator('.ant-select-item-option').filter({ hasText: '边缘集群 · 青岛（接入停滞）' })
+  await expect(abnormal).toBeVisible()
+  await expect(abnormal).toHaveClass(/ant-select-item-option-disabled/)
+
+  // A restricted target is still a permitted one: it stays selectable and is
+  // only marked 受限, not greyed like an abnormal target.
+  const restricted = dropdown.locator('.ant-select-item-option').filter({ hasText: '供应商环境 · 苏州（受限）' })
+  await expect(restricted).toBeVisible()
+  await expect(restricted).not.toHaveClass(/ant-select-item-option-disabled/)
+  await page.keyboard.press('Escape')
+
+  await page.goto('/namespace?tenant=digital-retail&project=online-business')
+  await expect(page.getByRole('heading', { name: '空间总览', exact: true }).first()).toBeVisible()
+  await page.locator('.ant-select').filter({ hasText: '全部集群' }).click()
+  const overviewDropdown = page.locator('.ant-select-dropdown:visible')
+  await expect(overviewDropdown.locator('.ant-select-item-option').filter({ hasText: '边缘集群 · 青岛（接入停滞）' })).toHaveClass(
+    /ant-select-item-option-disabled/,
+  )
+})
+
 test('a dirty editor asks before a scope change and keeps its form on refusal', async ({ page }) => {
   await login(page, `/control/deployments/create?${scope}`)
   await expect(page.getByRole('heading', { name: '部署应用', exact: true })).toBeVisible()

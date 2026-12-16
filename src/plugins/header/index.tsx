@@ -10,6 +10,7 @@ import { useScopeState, type ScopeState } from '@/shell/scope-service.ts'
 import type { ThemeMode } from '@/shell/theme-service.ts'
 import { toneTagColor } from '@/shell/components/feedback.tsx'
 import { clusterIsRestricted } from '@/domain/cluster-grain'
+import { clusterTargetOption, namespaceTargetOption } from '@/domain/cluster-target'
 import type { RoleIdentities, UserAccount, KubeResource, ClusterInfo } from '@/types/api'
 import './header.css'
 
@@ -154,7 +155,6 @@ function clusterLabel(item: ClusterInfo): string {
 
 function ScopeFields({ ctx, scope, drawer = false }: { ctx: Context; scope: ScopeState; drawer?: boolean }) {
   const t = useT()
-  const activeClusters = scope.clusters.filter((item) => item.status === 'normal' || !item.status)
   const currentCluster = scope.clusters.find((item) => item.clusterName === scope.cluster)
   const restrictedNamespace = clusterIsRestricted(currentCluster)
   const set = (field: 'tenant' | 'project' | 'cluster' | 'namespace', value: string) => {
@@ -166,7 +166,7 @@ function ScopeFields({ ctx, scope, drawer = false }: { ctx: Context; scope: Scop
   const field = (
     label: ReactNode,
     value: string,
-    options: Array<{ label: ReactNode; value: string }>,
+    options: Array<{ label: ReactNode; value: string; disabled?: boolean; title?: string }>,
     disabled: boolean,
     onChange: (value: string) => void,
   ) => (
@@ -204,20 +204,14 @@ function ScopeFields({ ctx, scope, drawer = false }: { ctx: Context; scope: Scop
       {field(
         t('header.scope_cluster'),
         scope.cluster,
-        activeClusters.map((item) => ({
-          label: `${clusterLabel(item)}${clusterIsRestricted(item) ? '（受限）' : ''}`,
-          value: item.clusterName,
-        })),
+        scope.clusters.map((item) => clusterTargetOption(item, `${clusterLabel(item)}${clusterIsRestricted(item) ? '（受限）' : ''}`)),
         false,
         (value) => set('cluster', value),
       )}
       {field(
         t('header.scope_namespace'),
         scope.namespace,
-        scope.namespaces.map((item) => ({
-          label: `${item.metadata.name}${restrictedNamespace ? '（受限）' : ''}`,
-          value: item.metadata.name,
-        })),
+        scope.namespaces.map((item) => namespaceTargetOption(item, `${item.metadata.name}${restrictedNamespace ? '（受限）' : ''}`)),
         !scope.cluster,
         (value) => set('namespace', value),
       )}
@@ -245,7 +239,7 @@ function ScopeBar({ ctx }: { ctx: Context }) {
   const currentCluster = scope.clusters.find((item) => item.clusterName === scope.cluster)
   const restricted = clusterIsRestricted(currentCluster)
   const clusterText = currentCluster
-    ? `${clusterLabel(currentCluster)}${restricted ? '（受限）' : ''}`
+    ? clusterTargetOption(currentCluster, `${clusterLabel(currentCluster)}${restricted ? '（受限）' : ''}`).label
     : scope.cluster || t('header.scope_unselected')
   const namespaceText = scope.namespace ? `${scope.namespace}${restricted ? '（受限）' : ''}` : t('header.scope_unselected')
   const summary = `${clusterText} / ${namespaceText}`

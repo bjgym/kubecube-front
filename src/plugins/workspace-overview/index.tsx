@@ -8,7 +8,8 @@ import { clusterApi, namespaceApi } from '@/api/cluster.ts'
 import { scopeApi } from '@/api/scope.ts'
 import { CLUSTER_RESTRICTED_HINT, CLUSTER_RESTRICTED_LABEL, clusterIsRestricted } from '@/domain/cluster-grain'
 import { namespaceLabelSelector, namespaceProject, namespaceTenant, workspaceNamespace } from '@/domain/tenancy'
-import { clusterOptions, filterWorkspaces } from '@/domain/workspace-filter'
+import { clusterTargetOption } from '@/domain/cluster-target'
+import { filterWorkspaces } from '@/domain/workspace-filter'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
 import { EmptyState, ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { Metric, MetricGroup, Panel, PanelToolbar, SectionTitle } from '@/shell/components/primitives.tsx'
@@ -160,9 +161,10 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
     setKeyword('')
     setClusterFilter('')
   }
-  const clusters = clusterOptions(
-    namespaces.map((row) => ({ name: row.metadata.name, cluster: row.cluster, clusterLabel: row.clusterLabel })),
-  )
+  // Every visible cluster belongs in the cluster filter, including one whose
+  // spaces cannot be read right now: an abnormal cluster stays listed, greyed,
+  // instead of making the filter look smaller than the visible-cluster count.
+  const clusters = (data?.clusters || []).map((cluster) => clusterTargetOption(cluster, clusterLabel(cluster)))
   const columns: TableColumnsType<OverviewNamespace> = [
     {
       title: '空间',
