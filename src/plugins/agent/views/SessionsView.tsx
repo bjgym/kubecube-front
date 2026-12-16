@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import type { Tone } from '@/shell/components/feedback.tsx'
 import { EmptyState, LoadingState, StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
-import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
+import { Panel, PanelToolbar, SectionTitle } from '@/shell/components/primitives.tsx'
 import type { AgentSession, ResourceGroup } from '@/types/agent'
 import { sessionCreateDenied } from '@/domain/agent-access'
 import { sessionInput, sessionProblem, SESSION_MODES, SESSION_TTL_OPTIONS, validTtl } from '@/domain/agent-session'
@@ -21,6 +21,7 @@ import { McpOnboardingDialog } from '../../shared/McpOnboardingDialog'
  * while the colour comes from the shell's tone palette.
  */
 const phaseTone: Record<string, Tone> = { Ready: 'success', Pending: 'warning', Expired: 'neutral', Revoked: 'danger' }
+const phaseLabel: Record<string, string> = { Ready: '就绪', Pending: '等待中', Expired: '已过期', Revoked: '已撤销' }
 const modeLabel: Record<string, string> = { readonly: '只读', sandbox: '沙箱' }
 
 interface SessionForm {
@@ -84,7 +85,7 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
       return api.createSession(namespace, name, input)
     },
     onSuccess: (session) => {
-      void message.success(`会话 ${session.metadata.name} 已创建，Ready 后将自动打开接入向导`)
+      void message.success(`会话 ${session.metadata.name} 已创建，就绪后将自动打开接入向导`)
       setCreateOpen(false)
       form.resetFields()
       setAutoOnboard(session.metadata.name)
@@ -97,7 +98,7 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
     if (!autoOnboard) return
     const timer = window.setTimeout(() => {
       setAutoOnboard('')
-      void message.warning(`等待会话 ${autoOnboard} Ready 超时，请检查资源组状态后手动刷新`)
+      void message.warning(`等待会话 ${autoOnboard} 就绪超时，请检查资源组状态后手动刷新`)
     }, 35_000)
     return () => window.clearTimeout(timer)
   }, [autoOnboard])
@@ -131,9 +132,9 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
       return
     }
     Modal.confirm({
-      title: `轮换会话 ${session.metadata.name} 的令牌？`,
-      content: '新令牌签发后，旧令牌会立即失效，正在使用旧令牌的客户端需要更新配置。',
-      okText: '确认轮换',
+      title: `重新接入会话 ${session.metadata.name}？`,
+      content: '将为这个会话签发新令牌；旧令牌会立即失效，正在使用旧令牌的 AI 客户端需要更新配置。',
+      okText: '重新接入',
       okButtonProps: { danger: true },
       cancelText: '取消',
       onOk: () => issueToken.mutate(session),
@@ -148,9 +149,10 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
         icon={<KeyRound size={13} />}
         data-test={`issue-token-${record.metadata.name}`}
         disabled={record.status?.phase !== 'Ready' || issueToken.isPending}
+        title={record.status?.phase !== 'Ready' ? '会话就绪后才能接入 AI' : undefined}
         onClick={() => requestIssueToken(record)}
       >
-        {record.status?.tokenJTI ? '轮换令牌' : '签发令牌'}
+        接入 AI
       </Button>
       {record.status?.phase !== 'Revoked' ? (
         <Popconfirm
@@ -194,17 +196,20 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
           className="mb-3"
           type="info"
           showIcon
-          title={`等待会话 ${autoOnboard} Ready`}
-          description="页面会自动刷新，Ready 后签发一次性令牌并打开接入向导，最长等待 35 秒。"
+          title={`正在等待会话 ${autoOnboard} 就绪`}
+          description="页面会自动刷新，就绪后签发一次性令牌并打开接入向导，最长等待 35 秒。"
         />
       ) : null}
       <Panel>
         <PanelToolbar
           start={
-            <Typography.Text type="secondary">
-              资源组 <Typography.Text code>{name}</Typography.Text>
-              下的会话；创建后的会话由控制器推进到 Ready，令牌只在 Ready 后签发一次。
-            </Typography.Text>
+            <div className="min-w-0">
+              <SectionTitle>AI 会话与接入</SectionTitle>
+              <Typography.Text type="secondary">
+                一个会话对应一份 AI 接入配置：新建会话并等待就绪，再点「接入 AI」获取一次性令牌，按向导把 MCP 配置复制到 Claude Code 或
+                Codex。
+              </Typography.Text>
+            </div>
           }
           end={
             <>
@@ -238,7 +243,9 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
                       <Typography.Text strong className="break-all">
                         {session.metadata.name}
                       </Typography.Text>
-                      <StatusBadge status={phase} tone={phaseTone[phase]} />
+                      <StatusBadge status={phase} tone={phaseTone[phase]}>
+                        {phaseLabel[phase] || phase}
+                      </StatusBadge>
                     </div>
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ink-weak">
                       <Tag color={session.spec.mode === 'sandbox' ? toneTagColor('info') : undefined}>
@@ -275,18 +282,22 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
                 ),
               },
               {
-                title: '发起方',
+                title: '使用者',
                 key: 'owner',
                 render: (_, record) =>
                   `${record.spec.owner?.user || '—'}${record.spec.owner?.client ? ` · ${record.spec.owner.client}` : ''}`,
               },
               {
-                title: '阶段',
+                title: '状态',
                 key: 'phase',
                 width: 100,
                 render: (_, record) => {
                   const phase = record.status?.phase || 'Pending'
-                  return <StatusBadge status={phase} tone={phaseTone[phase]} />
+                  return (
+                    <StatusBadge status={phase} tone={phaseTone[phase]}>
+                      {phaseLabel[phase] || phase}
+                    </StatusBadge>
+                  )
                 },
               },
               {
@@ -345,22 +356,22 @@ export function SessionsView({ api, group }: { api: AgentApi; group: ResourceGro
           type="info"
           showIcon
           className="mb-3"
-          title="创建回答 202，不携带令牌"
-          description="会话由控制器推进到 Ready；Ready 之后才能签发令牌，令牌只显示一次。"
+          title="创建后由控制器准备会话"
+          description="创建回答 202，此时还没有令牌。会话就绪后会自动打开接入向导；也可以在会话行点击「接入 AI」随时签发新令牌。"
         />
         <Form form={form} layout="vertical" initialValues={{ mode: group.spec.agent?.defaultMode || 'readonly' }}>
-          <Form.Item name="name" label="名称" rules={[{ required: true, message: '会话名称不能为空' }]}>
+          <Form.Item name="name" label="会话名称" rules={[{ required: true, message: '会话名称不能为空' }]}>
             <Input placeholder="如 sess-readonly-1" data-test="session-name" />
           </Form.Item>
           <Form.Item name="mode" label="模式">
             <Select options={SESSION_MODES.map((entry) => ({ value: entry.value, label: `${entry.label}：${entry.hint}` }))} />
           </Form.Item>
-          <Form.Item name="client" label="属主客户端（可选）">
-            <Input placeholder="例如 claude-code；留空由控制器写入默认值" />
+          <Form.Item name="client" label="AI 客户端（可选）">
+            <Input placeholder="例如 claude-code；留空使用默认客户端" />
           </Form.Item>
           <Form.Item
             name="ttl"
-            label="沙箱有效期（可选）"
+            label="有效期（可选）"
             rules={[
               {
                 validator: async (_rule, value) => {

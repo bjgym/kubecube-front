@@ -36,21 +36,21 @@ describe('group overview', () => {
       '组 UID',
       '默认会话模式',
       '会话最长有效期',
-      '声明成员',
-      '派生成员',
+      '手动添加',
+      '自动纳入',
       '标签丢失告警',
     ])
     expect(facts.find((fact) => fact.label === '资源组')?.value).toBe('online-shop / shop-agents')
     expect(facts.find((fact) => fact.label === '环境')?.value).toBe('生产')
-    expect(facts.find((fact) => fact.label === '声明成员')?.value).toBe('2')
-    expect(facts.find((fact) => fact.label === '派生成员')?.value).toBe('5')
+    expect(facts.find((fact) => fact.label === '手动添加')?.value).toBe('2')
+    expect(facts.find((fact) => fact.label === '自动纳入')?.value).toBe('5')
   })
 
   it('shows a dash rather than omitting what the controller has not written', () => {
     const facts = groupOverview(group({ status: undefined }))
     expect(facts.find((fact) => fact.label === '组 UID')?.value).toBe('—')
     expect(facts.find((fact) => fact.label === '环境')?.value).toBe('—')
-    expect(facts.find((fact) => fact.label === '声明成员')?.value).toBe('0')
+    expect(facts.find((fact) => fact.label === '手动添加')?.value).toBe('0')
   })
 
   it('labels the environment and the mode in the console words', () => {
@@ -128,7 +128,7 @@ describe('conditions', () => {
       },
     })
     expect(groupReadyExplanation(pending)).toContain('还没有成员')
-    expect(groupReadyExplanation(pending)).toContain('声明一个成员')
+    expect(groupReadyExplanation(pending)).toContain('添加成员')
     expect(groupReadyExplanation(pending)).not.toContain('nothing has been declared')
   })
 

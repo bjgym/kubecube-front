@@ -19,7 +19,7 @@ export function permissionCreateDenied(namespace: string): string {
 }
 
 export function memberReleaseDenied(namespace: string): string {
-  return `当前账号没有在命名空间 ${namespace || '—'} 释放成员的权限（resourcegroups/members 的 delete 权限）。请联系平台管理员或该空间的管理员授予权限。`
+  return `当前账号没有在命名空间 ${namespace || '—'} 移除成员的权限（resourcegroups/members 的 delete 权限）。请联系平台管理员或该空间的管理员授予权限。`
 }
 
 export function accessCheckFailedMessage(action: string): string {

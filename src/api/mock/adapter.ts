@@ -920,7 +920,8 @@ export const mockAdapter: AxiosAdapter = async (config) => {
 
   if (path === '/api/v1/cube/resourcegroups' && method === 'GET') {
     const ns = text(params.namespace)
-    const items = resourceGroups.filter((group) => !ns || group.metadata.namespace === ns)
+    const empty = typeof window !== 'undefined' && window.localStorage.getItem('kubecube-mock-no-groups') === '1'
+    const items = empty ? [] : resourceGroups.filter((group) => !ns || group.metadata.namespace === ns)
     return response(config, { items: clone(items), total: items.length })
   }
   // A group read by name: the detail page treats a group as an object with its

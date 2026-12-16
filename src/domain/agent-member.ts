@@ -14,7 +14,8 @@ import type { AgentMemberRef } from '@/types/agent'
 export const MEMBER_API_VERSIONS = ['apps/v1', 'v1', 'batch/v1', 'networking.k8s.io/v1'] as const
 export const MEMBER_KINDS = ['Deployment', 'StatefulSet', 'ConfigMap', 'Service'] as const
 
-export const DECLARE_MEMBER_HINT = '声明只会给已存在的对象打上资源组标签，不会创建对象；一个对象最多属于一个资源组。'
+export const DECLARE_MEMBER_HINT =
+  '添加只会给已存在的对象打上本组标签，不会创建新对象；它的下级对象会自动加入。一个对象最多属于一个资源组。'
 
 /** The RBAC resource and subresource the declaration endpoint authorizes. */
 export const DECLARE_MEMBER_RESOURCE = 'resourcegroups'
@@ -23,7 +24,7 @@ export const DECLARE_MEMBER_PERMISSION = `${DECLARE_MEMBER_RESOURCE}/${DECLARE_M
 
 /** Why a declaration is unavailable even though the group itself is observed. */
 export function memberDeclarationDenied(namespace: string): string {
-  return `当前账号没有在命名空间 ${namespace || '—'} 声明资源组成员的权限（${DECLARE_MEMBER_PERMISSION}）。请联系平台管理员或该空间的管理员授予权限。`
+  return `当前账号没有在命名空间 ${namespace || '—'} 添加资源组成员的权限（${DECLARE_MEMBER_PERMISSION}）。请联系平台管理员或该空间的管理员授予权限。`
 }
 
 /** Kubernetes object names are DNS subdomain names: lowercase, digits, `-` and `.`. */
@@ -55,5 +56,5 @@ export function canRelease(memberClass: 'declared' | 'derived'): boolean {
 
 /** The message a release asks before it proceeds. */
 export function releaseMessage(kind: string, name: string): string {
-  return `释放后将移除 ${kind}/${name} 的资源组标签，对象本身不会被删除。确定继续吗？`
+  return `移除后将去掉 ${kind}/${name} 的本组标签，对象本身不会被删除。确定继续吗？`
 }

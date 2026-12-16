@@ -224,8 +224,9 @@ export class RouterService extends Service {
       const queryStart = redirect.entry.to.indexOf('?')
       const targetPath = substitutePath(queryStart >= 0 ? redirect.entry.to.slice(0, queryStart) : redirect.entry.to, redirect.params)
       // A redirect that names its own query keys (an old tab path landing on
-      // `?tab=sessions`) still has to carry the current scope and page query:
-      // dropping them would turn a bookmarked workspace link into a bare page.
+      // `?tab=approvals&approval=change`) still has to carry the current scope
+      // and page query: dropping them would turn a bookmarked workspace link
+      // into a bare page.
       const targetQuery = queryStart >= 0 ? mergeSearch(current.query, redirect.entry.to.slice(queryStart)) : current.query
       current = { path: targetPath, query: targetQuery, full: `${targetPath}${targetQuery}` }
     }

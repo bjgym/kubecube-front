@@ -67,17 +67,17 @@ describe('legacy deep links', () => {
 
     const legacy = [
       ['/control/agent/resource-groups', '/control/agent?tab=groups'],
-      ['/control/agent/sessions', '/control/agent?tab=sessions'],
+      ['/control/agent/sessions', '/control/agent?tab=groups'],
       ['/control/agent/permissions', '/control/agent?tab=permissions'],
-      ['/control/agent/change-requests', '/control/agent?tab=changes'],
-      ['/control/agent/requests', '/control/agent?tab=requests'],
+      ['/control/agent/change-requests', '/control/agent?tab=approvals&approval=change'],
+      ['/control/agent/requests', '/control/agent?tab=approvals&approval=permission'],
     ]
     for (const [path, target] of legacy) {
       expect(ctx.router.redirectTarget(path)).toBe(target)
     }
     // A bookmarked old tab path carries its workspace query onto the new URL.
     expect(ctx.router.redirectTarget('/control/agent/sessions?tenant=digital-retail&cluster=pivot-cluster')).toBe(
-      '/control/agent?tenant=digital-retail&cluster=pivot-cluster&tab=sessions',
+      '/control/agent?tenant=digital-retail&cluster=pivot-cluster&tab=groups',
     )
     // A group is an object with its own page again, so this path is served
     // rather than redirected: it resolves to the detail route.
@@ -109,7 +109,7 @@ describe('legacy deep links', () => {
     // /control/agent/requests -> /control/agent is a registered page, so the
     // redirect chain must stop there instead of bouncing on /control.
     const target = ctx.router.redirectTarget('/control/agent/requests')
-    expect(target).toBe('/control/agent?tab=requests')
+    expect(target).toBe('/control/agent?tab=approvals&approval=permission')
     expect(ctx.router.redirectTarget(target!)).toBeNull()
 
     // A bare workload path first hits the tab redirect, then resolves.

@@ -36,7 +36,7 @@ const CONDITION_TYPE_LABELS: Record<string, string> = {
 /** The console word for a condition reason, with the controller's own name kept. */
 const CONDITION_REASON_LABELS: Record<string, string> = {
   NoMembers: '尚无成员',
-  MembersDeclared: '成员已声明',
+  MembersDeclared: '成员已添加',
   InventoryDegraded: '清单不可信',
   MemberLostLabel: '成员丢失标签',
   AllMembersLabelled: '成员标签完好',
@@ -48,11 +48,11 @@ const CONDITION_REASON_LABELS: Record<string, string> = {
 const NEGATIVE_CONDITION_TYPES = new Set(['MembershipStripped', 'InventoryConflicted'])
 
 const CONDITION_MESSAGES: Record<string, string> = {
-  NoMembers: '还没有成员。请声明一个成员（给已有对象打上本组标签），组随后会就绪。',
-  MembersDeclared: '成员已声明；它们及其派生对象构成了组的可达清单。',
+  NoMembers: '还没有成员。点击「添加成员」，把已有对象加入资源组，组随后会就绪。',
+  MembersDeclared: '成员已添加；它们及其下级对象构成了组的可达清单。',
   InventoryDegraded: '清单不可信：有成员丢失了本组标签，或对象归属与其他资源组冲突。请查看「成员标签丢失」与「清单冲突」条件。',
-  MemberLostLabel: '有声明成员丢失了本组标签，已不再属于本组。请查看条件消息中的对象明细。',
-  AllMembersLabelled: '所有已声明成员仍带有本组标签。',
+  MemberLostLabel: '有已添加的成员丢失了本组标签，已不再属于本组。请查看条件消息中的对象明细。',
+  AllMembersLabelled: '所有已添加的成员仍带有本组标签。',
   MembershipConflict: '有对象的归属与其他资源组冲突，派生链在此中断。请查看条件消息中的对象明细。',
   NoConflict: '没有对象的归属与其他资源组冲突。',
 }
@@ -104,8 +104,8 @@ export function groupOverview(group: ResourceGroup): GroupOverviewFact[] {
     { label: '组 UID', value: status.groupUID || '—' },
     { label: '默认会话模式', value: groupModeLabel(spec.agent?.defaultMode) },
     { label: '会话最长有效期', value: spec.agent?.maxSessionTTL || '—' },
-    { label: '声明成员', value: String(statusMembers?.declared ?? 0) },
-    { label: '派生成员', value: String(statusMembers?.derived ?? 0) },
+    { label: '手动添加', value: String(statusMembers?.declared ?? 0) },
+    { label: '自动纳入', value: String(statusMembers?.derived ?? 0) },
     { label: '标签丢失告警', value: String(statusMembers?.unlabelledWarnings ?? 0) },
   ]
 }
@@ -120,7 +120,7 @@ export function groupOverview(group: ResourceGroup): GroupOverviewFact[] {
  */
 export function canDeclareMember(group: ResourceGroup): { allowed: boolean; reason: string } {
   if (statusGroupUid(group)) return { allowed: true, reason: '' }
-  return { allowed: false, reason: '控制器还没有观测到这个资源组（组 UID 为空），暂时无法声明成员；请稍后刷新。' }
+  return { allowed: false, reason: '控制器还没有观测到这个资源组（组 UID 为空），暂时无法添加成员；请稍后刷新。' }
 }
 
 function statusGroupUid(group: ResourceGroup): string {
@@ -209,7 +209,7 @@ export function groupReadyExplanation(group: ResourceGroup): string {
   const ready = group.status?.conditions?.find((condition) => condition.type === 'Ready')
   if (!ready) return ''
   if (CONDITION_REASON_LABELS[ready.reason || '']) return groupConditionMessage(ready)
-  return ready.status === 'True' ? '成员已声明，清单可用' : ready.message || ''
+  return ready.status === 'True' ? '成员已添加，清单可用' : ready.message || ''
 }
 
 /** Whether any condition is currently failing, which the page surfaces first. */

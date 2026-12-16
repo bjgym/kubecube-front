@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Descriptions, Table, Typography } from 'antd'
-import { ArrowLeft, MessageSquare, RefreshCw } from 'lucide-react'
+import { ArrowLeft, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
@@ -21,31 +21,29 @@ import {
 } from '@/domain/agent-group'
 import { userFacingError } from '../../shared'
 import { MemberList } from './ResourceGroupsView'
+import { SessionsView } from './SessionsView'
 
 const phaseTone: Record<string, Tone> = { Ready: 'success', Pending: 'warning', Degraded: 'danger' }
 
 /**
- * A resource group as an object rather than a list row.
+ * A resource group is the place where an AI gets its scope and its connection.
  *
- * `/control/agent/resource-groups/:namespace/:name` was its own page in the Vue
- * console: the overview the controller observed, then the member tab. The
- * rewrite folded every agent surface into one page with tabs and redirected this
- * path to it, so a group had no page of its own -- no environment, no group UID,
- * no default session mode or maximum TTL, and no way to reach the group's own
- * sessions.
+ * The old five-tab centre kept the group's members on one surface and its
+ * sessions on another, so "how do I use this group?" required knowing that
+ * pressing a group's name jumped to a different tab with a preselected group.
+ * This page now keeps the workflow together: what the group is, who is in it,
+ * and the sessions that turn it into a working AI connection.
  */
 export function ResourceGroupDetailView({
   api,
   namespace,
   name,
   onBack,
-  onOpenSessions,
 }: {
   api: AgentApi
   namespace: string
   name: string
   onBack: () => void
-  onOpenSessions: () => void
 }) {
   const queryClient = useQueryClient()
   const [watchUntil, setWatchUntil] = useState(0)
@@ -59,25 +57,27 @@ export function ResourceGroupDetailView({
   const refresh = async () => {
     await Promise.all([
       group.refetch(),
-      // The member list is a separate read; refreshing the page refreshes both
-      // facts the page shows.
+      // Members and sessions are separate reads; refreshing the page refreshes
+      // the three queries it displays.
       queryClient.invalidateQueries({ queryKey: ['agent', 'members', namespace, name] }),
+      queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', namespace, name] }),
     ])
   }
 
   return (
     <div>
       <PageHeader
-        breadcrumbs={['应用中心', '资源组']}
+        breadcrumbs={['智能体申请中心', '资源组']}
         title={record?.spec.displayName || record?.metadata.name || name}
-        description="查看资源组的成员计数与条件，声明或释放成员；进入该组的会话列表签发令牌。"
+        description={
+          record
+            ? '这是 AI 会话的可用范围：先添加组成员，让资源组就绪；再创建会话，把令牌和 MCP 配置接入 Claude Code、Codex 等客户端。'
+            : '查看资源组的状态、成员、AI 会话与接入配置。'
+        }
         actions={
           <>
             <Button icon={<ArrowLeft size={14} />} onClick={onBack}>
               返回列表
-            </Button>
-            <Button icon={<MessageSquare size={14} />} onClick={onOpenSessions}>
-              查看会话
             </Button>
             <Button icon={<RefreshCw size={14} />} loading={group.isFetching} onClick={() => void refresh()}>
               刷新
@@ -107,7 +107,7 @@ export function ResourceGroupDetailView({
               className="mb-4"
               type="warning"
               showIcon
-              message="资源组当前未就绪"
+              title="资源组还没有就绪"
               description={groupConditions(record)
                 .filter((condition) => condition.status === 'False' && /ready|active/i.test(condition.type))
                 .map(groupConditionMessage)
@@ -134,10 +134,23 @@ export function ResourceGroupDetailView({
               ) : null}
             </PanelBody>
           </Panel>
+          <Panel className="mb-4">
+            <PanelBody>
+              <Section
+                title="组成员"
+                description="AI 只能读取这里列出的对象及其下级对象。点击「添加成员」把一个已有对象加入组；它的下级对象会自动纳入，无需逐个添加。"
+              >
+                <MemberList api={api} group={record} showHint={false} onChanged={() => setWatchUntil(Date.now() + 35_000)} />
+              </Section>
+            </PanelBody>
+          </Panel>
+          <div className="mb-4">
+            <SessionsView api={api} group={record} />
+          </div>
           {groupConditions(record).length ? (
-            <Panel className="mb-4">
+            <Panel>
               <PanelBody>
-                <Section title="状态条件">
+                <Section title="状态条件" description="资源组控制器写入的排障信息；组未就绪时先看这里。">
                   <Table
                     size="small"
                     pagination={false}
@@ -179,13 +192,6 @@ export function ResourceGroupDetailView({
               </PanelBody>
             </Panel>
           ) : null}
-          <Panel>
-            <PanelBody>
-              <Section title="成员">
-                <MemberList api={api} group={record} onChanged={() => setWatchUntil(Date.now() + 35_000)} />
-              </Section>
-            </PanelBody>
-          </Panel>
         </>
       ) : null}
     </div>
@@ -197,7 +203,7 @@ function PanelToolbarRow({ record }: { record: ResourceGroup }) {
   const phase = record.status?.phase
   return (
     <div className="flex items-center gap-2 border-b border-line-soft px-3 py-2">
-      <Typography.Text type="secondary">阶段</Typography.Text>
+      <Typography.Text type="secondary">状态</Typography.Text>
       <StatusBadge status={phase} tone={phaseTone[String(phase)]}>
         {groupPhaseLabel(phase)}
       </StatusBadge>

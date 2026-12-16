@@ -29,7 +29,8 @@ import { useAgentAccess } from '../use-access'
  * different tones.
  */
 const phaseTone: Record<string, Tone> = { Active: 'success', Pending: 'warning', Expired: 'neutral', Revoked: 'danger' }
-const sourceLabel: Record<string, string> = { Baseline: '基线', Manual: '人工', Request: '申请' }
+const phaseLabel: Record<string, string> = { Active: '生效中', Pending: '等待中', Expired: '已过期', Revoked: '已撤销' }
+const sourceLabel: Record<string, string> = { Baseline: '组默认', Manual: '手动添加', Request: '申请生成' }
 
 /**
  * The annotation a revocation of a group's baseline is recorded on.
@@ -91,8 +92,8 @@ export function ResolvedPreview({ resolved }: { resolved: AgentPermissionResolve
       <Typography.Paragraph className="!mb-1" data-test="resolved-reach">
         {baseline ? (
           <>
-            组成员 <Typography.Text strong>{resolved.members}</Typography.Text> 个（声明成员及其派生对象）
-            <Tooltip title="基线不保存范围，它的可达集合是组成员，因此这里的数字是成员快照，不是实时匹配数">
+            组成员 <Typography.Text strong>{resolved.members}</Typography.Text> 个（手动添加及其自动纳入的下级对象）
+            <Tooltip title="组默认授权不保存固定范围，它的可读集合就是组成员；这里的数字是成员快照，不是实时匹配数">
               <Tag className="ml-2">成员快照</Tag>
             </Tooltip>
           </>
@@ -122,8 +123,8 @@ export function ResolvedPreview({ resolved }: { resolved: AgentPermissionResolve
           type="info"
           showIcon
           className="!mt-2 !mb-2"
-          title={`已被 ${resolved.absorbedBy} 吸收`}
-          description="更宽的授权完整覆盖了这个范围，判定由吸收方作出；这条授权仍然在册。"
+          title={`已被 ${resolved.absorbedBy} 覆盖`}
+          description="更宽的授权完整覆盖了这个范围，判定以覆盖方为准；这条授权仍然保留在列表里。"
         />
       ) : null}
 
@@ -260,8 +261,8 @@ function CreatePermissionDialog({ api, scope, open, onClose }: { api: AgentApi; 
         type="info"
         showIcon
         className="mb-3"
-        title="在当前工作空间创建"
-        description={`授权挂在 ${scope.namespace}；工具是这批授权能做什么，资源组与命名空间决定它能读到哪。`}
+        title="手动追加一条额外授权"
+        description={`资源组默认范围不需要在这里配置。只有 AI 需要读取组内成员之外的对象时，才手动追加授权；会话发起的权限申请经审批后也会生成一条授权。授权创建在 ${scope.namespace}，工具决定它能做什么，资源组与命名空间决定它能读到哪。`}
       />
       {createDenied ? (
         <Alert
@@ -395,9 +396,18 @@ export function PermissionsView({ api, scope }: { api: AgentApi; scope: AgentSco
       {permissions.isError ? (
         <Alert type="error" showIcon title="授权列表加载失败" description={userFacingError(permissions.error)} className="mb-3" />
       ) : null}
+      <Alert
+        className="mb-3"
+        type="info"
+        showIcon
+        title="授权决定 AI 能读取哪些对象"
+        description="每个会话默认能读所在资源组的成员（组默认）。AI 想读组外更多对象时会提交权限申请，审批通过后生成授权；也可以在这里手动追加授权、查看范围和暂停组默认授权。"
+      />
       <Panel>
         <PanelToolbar
-          start={<Typography.Text type="secondary">更宽的授权会吸收同键更窄的授权；被吸收的授权保留在列表里并标注吸收方。</Typography.Text>}
+          start={
+            <Typography.Text type="secondary">更宽的范围会覆盖同键更窄的授权；被覆盖的授权仍保留在列表里，并标注覆盖方。</Typography.Text>
+          }
           end={
             <>
               <Button icon={<RefreshCw size={14} />} onClick={() => void permissions.refetch()} loading={permissions.isFetching}>
@@ -417,59 +427,60 @@ export function PermissionsView({ api, scope }: { api: AgentApi; scope: AgentSco
           size="small"
           locale={{ emptyText: '暂无授权' }}
           columns={[
-            { title: '授权', dataIndex: ['metadata', 'name'], width: 220 },
             {
-              title: '来源',
-              key: 'source',
-              width: 90,
-              render: (_, record) => <Tag>{sourceLabel[record.spec.source] || record.spec.source}</Tag>,
-            },
-            {
-              title: '阶段',
-              key: 'phase',
-              width: 100,
-              render: (_, record) =>
-                isPaused(record) ? (
-                  <Tooltip title="有人暂停了这个组对 AI 的读取。组里仍有会话，所以控制器会把阶段算成 Active；这条暂停记录才是那个决定。">
-                    <StatusBadge tone="danger">已暂停</StatusBadge>
-                  </Tooltip>
-                ) : record.status?.phase ? (
-                  <StatusBadge tone={phaseTone[record.status.phase]}>{record.status.phase}</StatusBadge>
-                ) : (
-                  // An authorization whose phase was never written is not Pending:
-                  // nothing decided it, and the decision side reads an empty phase as
-                  // "in force". Inventing Pending here told an operator a grant was
-                  // waiting to take effect while agents were already using it.
-                  <Tooltip title="这条授权的阶段从未被写入；判定侧按「生效」处理，是否过期取决于它的 TTL">
-                    <StatusBadge tone="neutral">未记录</StatusBadge>
-                  </Tooltip>
-                ),
-            },
-            {
-              title: '范围',
-              key: 'scope',
+              title: '授权',
+              key: 'permission',
+              width: 250,
               render: (_, record) => (
-                <span>
-                  {(record.spec.namespaces || []).join('、') || '—'}
-                  <span className="text-ink-weak">
-                    {' '}
-                    · {(record.spec.target?.kinds || []).length || '全部'} 类
-                    {(record.spec.tools || []).length ? ` · ${(record.spec.tools || []).length} 工具` : ' · 全部读工具'}
-                  </span>
-                </span>
+                <div>
+                  <Typography.Text strong>{record.metadata.name}</Typography.Text>
+                  <div className="mt-1 flex flex-wrap items-center gap-1">
+                    <Tag>{sourceLabel[record.spec.source] || record.spec.source}</Tag>
+                    {isPaused(record) ? (
+                      <Tooltip title="有人暂停了这个组对 AI 的读取。组里仍有会话，所以控制器会把阶段算成 Active；这条暂停记录才是那个决定。">
+                        <StatusBadge tone="danger">已暂停</StatusBadge>
+                      </Tooltip>
+                    ) : record.status?.phase ? (
+                      <StatusBadge tone={phaseTone[record.status.phase]}>
+                        {phaseLabel[record.status.phase] || record.status.phase}
+                      </StatusBadge>
+                    ) : (
+                      // An authorization whose phase was never written is not Pending:
+                      // nothing decided it, and the decision side reads an empty phase as
+                      // "in force". Inventing Pending here told an operator a grant was
+                      // waiting to take effect while agents were already using it.
+                      <Tooltip title="这条授权的阶段从未被写入；判定侧按「生效」处理，是否过期取决于它的 TTL">
+                        <StatusBadge tone="neutral">未记录</StatusBadge>
+                      </Tooltip>
+                    )}
+                  </div>
+                </div>
               ),
             },
             {
-              title: '吸收',
+              title: '可读范围',
+              key: 'scope',
+              render: (_, record) => (
+                <div className="min-w-[150px]">
+                  <div>{(record.spec.namespaces || []).join('、') || '—'}</div>
+                  <div className="text-xs text-ink-weak">
+                    {(record.spec.target?.kinds || []).length || '全部'} 类对象
+                    {(record.spec.tools || []).length ? ` · ${(record.spec.tools || []).length} 个工具` : ' · 全部读工具'}
+                  </div>
+                </div>
+              ),
+            },
+            {
+              title: '覆盖关系',
               key: 'absorb',
               width: 160,
               render: (_, record) =>
                 record.status?.absorbedBy ? (
-                  <Tooltip title={`本授权的范围被 ${record.status.absorbedBy} 完全覆盖，判定由吸收方作出`}>
-                    <Tag color={toneTagColor('info')}>被 {record.status.absorbedBy} 吸收</Tag>
+                  <Tooltip title={`本授权的范围被 ${record.status.absorbedBy} 完全覆盖，判定以覆盖方为准`}>
+                    <Tag color={toneTagColor('info')}>被 {record.status.absorbedBy} 覆盖</Tag>
                   </Tooltip>
                 ) : record.status?.absorbedCount ? (
-                  <Tag color={toneTagColor('info')}>吸收 {record.status.absorbedCount} 条</Tag>
+                  <Tag color={toneTagColor('info')}>覆盖 {record.status.absorbedCount} 条</Tag>
                 ) : (
                   <span className="text-ink-sub">—</span>
                 ),

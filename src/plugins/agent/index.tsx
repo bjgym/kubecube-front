@@ -8,7 +8,7 @@ import { useScopeState } from '@/shell/scope-service'
 import { NavItem } from '../shared'
 import type { PageProps } from '@/shell/ui-service'
 import { ResourceGroupDetailView } from './views/ResourceGroupDetailView'
-import { AGENT_PATH, agentSessionsPath } from './paths'
+import { AGENT_PATH } from './paths'
 
 export { AGENT_PATH } from './paths'
 
@@ -65,8 +65,7 @@ function ResourceGroupDetailRoute({ ctx, namespace, name }: { ctx: Context; name
       api={agentApi}
       namespace={namespace}
       name={name}
-      onBack={() => void ctx.router.navigate(AGENT_PATH)}
-      onOpenSessions={() => void ctx.router.navigate(agentSessionsPath(ctx.router.search, name))}
+      onBack={() => void ctx.router.navigate(`${AGENT_PATH}${ctx.router.search}`)}
     />
   )
 }
@@ -84,17 +83,18 @@ export const agentPlugin: Plugin.Object<void> = {
       component: (navProps) => <NavItem navProps={navProps} path={AGENT_PATH} label="智能体申请中心" icon={ShieldCheck} />,
     })
 
-    // The five surfaces used to be five routes. They are one page with URL tabs
-    // now, and every old bookmark comes back to the tab it named instead of
-    // landing on the first one.
+    // The five surfaces used to be five routes; the console now has three tabs
+    // and a group page, so every old bookmark lands on the surface that owns its
+    // content: sessions belong to a group, and the two request queues are
+    // switches inside 审批.
     const legacyRoutes: Array<[string, string]> = [
-      ['/control/agent/resource-groups', 'groups'],
-      ['/control/agent/sessions', 'sessions'],
-      ['/control/agent/permissions', 'permissions'],
-      ['/control/agent/change-requests', 'changes'],
-      ['/control/agent/requests', 'requests'],
+      ['/control/agent/resource-groups', `${AGENT_PATH}?tab=groups`],
+      ['/control/agent/sessions', `${AGENT_PATH}?tab=groups`],
+      ['/control/agent/permissions', `${AGENT_PATH}?tab=permissions`],
+      ['/control/agent/change-requests', `${AGENT_PATH}?tab=approvals&approval=change`],
+      ['/control/agent/requests', `${AGENT_PATH}?tab=approvals&approval=permission`],
     ]
-    for (const [path, tab] of legacyRoutes) ctx.router.registerRedirect(path, `${AGENT_PATH}?tab=${tab}`)
+    for (const [path, target] of legacyRoutes) ctx.router.registerRedirect(path, target)
 
     // The group detail path is a page again: a group is an object with its own
     // environment, UID, default mode and TTL, not a row that opens a tab.

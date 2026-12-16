@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   AGENT_TAB_OPTIONS,
+  agentApprovalFromSearch,
   agentDefaultTab,
   agentGroupFromSearch,
   agentSearchWith,
@@ -8,7 +9,7 @@ import {
   agentTabsFor,
   agentTabNeedsWorkspace,
 } from '@/domain/agent-navigation'
-import { agentConsolePath, agentGroupDetailPath, agentSessionsPath } from '@/plugins/agent/paths'
+import { agentConsolePath, agentGroupDetailPath } from '@/plugins/agent/paths'
 
 const platformAdmin = { platformAdmin: true }
 const tenantAdmin = { tenantAdmin: true }
@@ -16,49 +17,74 @@ const projectAdmin = { projectAdmin: true }
 const reviewer = { reviewer: true }
 
 describe('agent tabs by identity', () => {
-  it('gives every manager all five tabs', () => {
+  it('gives every manager the three surfaces', () => {
     for (const identities of [platformAdmin, tenantAdmin, projectAdmin]) {
       expect(agentTabsFor(identities)).toEqual(AGENT_TAB_OPTIONS.map((option) => option.value))
+      expect(agentTabsFor(identities)).toEqual(['groups', 'permissions', 'approvals'])
     }
   })
 
-  it('gives a reviewer-only account the request queue and lands on it', () => {
-    expect(agentTabsFor(reviewer)).toEqual(['requests'])
-    expect(agentDefaultTab(reviewer)).toBe('requests')
-    expect(agentTabFromSearch('', reviewer)).toBe('requests')
+  it('gives a reviewer-only account the approval queue and lands on it', () => {
+    expect(agentTabsFor(reviewer)).toEqual(['approvals'])
+    expect(agentDefaultTab(reviewer)).toBe('approvals')
+    expect(agentTabFromSearch('', reviewer)).toBe('approvals')
     // A bookmark naming a manager tab cannot pull the reviewer onto a view its
     // role cannot read.
-    expect(agentTabFromSearch('?tab=groups', reviewer)).toBe('requests')
+    expect(agentTabFromSearch('?tab=groups', reviewer)).toBe('approvals')
   })
 
   it('keeps a reviewer who is also a manager on the manager default', () => {
     const both = { ...reviewer, platformAdmin: true }
-    expect(agentTabsFor(both)).toHaveLength(5)
+    expect(agentTabsFor(both)).toHaveLength(3)
     expect(agentDefaultTab(both)).toBe('groups')
   })
 
   it('accepts an allowed tab from the URL and ignores an unknown one', () => {
     expect(agentTabFromSearch('?tab=permissions&tenant=t', platformAdmin)).toBe('permissions')
+    expect(agentTabFromSearch('?tab=approvals', platformAdmin)).toBe('approvals')
     expect(agentTabFromSearch('?tab=unknown', platformAdmin)).toBe('groups')
     expect(agentTabFromSearch('', platformAdmin)).toBe('groups')
   })
 
+  it('maps the removed tabs onto the surfaces that now own their content', () => {
+    expect(agentTabFromSearch('?tab=sessions&group=cube-dev', platformAdmin)).toBe('groups')
+    expect(agentTabFromSearch('?tab=changes', platformAdmin)).toBe('approvals')
+    expect(agentTabFromSearch('?tab=requests', platformAdmin)).toBe('approvals')
+  })
+
   it('says which tabs need a workspace', () => {
     expect(agentTabNeedsWorkspace('groups')).toBe(true)
-    expect(agentTabNeedsWorkspace('sessions')).toBe(true)
     expect(agentTabNeedsWorkspace('permissions')).toBe(true)
-    expect(agentTabNeedsWorkspace('changes')).toBe(false)
-    expect(agentTabNeedsWorkspace('requests')).toBe(false)
+    expect(agentTabNeedsWorkspace('approvals')).toBe(false)
+  })
+})
+
+describe('approval queue selection', () => {
+  it('defaults to permission requests and opens the change queue from the URL', () => {
+    expect(agentApprovalFromSearch('', platformAdmin)).toBe('permission')
+    expect(agentApprovalFromSearch('?tab=approvals', platformAdmin)).toBe('permission')
+    expect(agentApprovalFromSearch('?tab=approvals&approval=permission', platformAdmin)).toBe('permission')
+    expect(agentApprovalFromSearch('?tab=approvals&approval=change', platformAdmin)).toBe('change')
+  })
+
+  it('keeps old bookmarks pointing at the queue they named', () => {
+    expect(agentApprovalFromSearch('?tab=changes', platformAdmin)).toBe('change')
+    expect(agentApprovalFromSearch('?tab=requests', platformAdmin)).toBe('permission')
+  })
+
+  it('never opens the change queue for a reviewer-only account', () => {
+    expect(agentApprovalFromSearch('?tab=approvals&approval=change', reviewer)).toBe('permission')
+    expect(agentApprovalFromSearch('?tab=changes', reviewer)).toBe('permission')
   })
 })
 
 describe('agent URL state', () => {
   it('rewrites named keys while keeping the scope and the rest of the query', () => {
     const search = '?tenant=digital-retail&project=test001&cluster=pivot-cluster&namespace=test-gym&keyword=web'
-    expect(agentSearchWith(search, { tab: 'sessions', group: 'cube-dev' })).toBe(
-      '?tenant=digital-retail&project=test001&cluster=pivot-cluster&namespace=test-gym&keyword=web&tab=sessions&group=cube-dev',
+    expect(agentSearchWith(search, { tab: 'approvals', approval: 'change' })).toBe(
+      '?tenant=digital-retail&project=test001&cluster=pivot-cluster&namespace=test-gym&keyword=web&tab=approvals&approval=change',
     )
-    expect(agentSearchWith(search, { group: null })).not.toContain('group=')
+    expect(agentSearchWith(search, { approval: null })).not.toContain('approval=')
     expect(agentSearchWith('', { tab: 'groups' })).toBe('?tab=groups')
     expect(agentSearchWith('?tab=groups', { tab: null })).toBe('')
   })
@@ -70,12 +96,9 @@ describe('agent URL state', () => {
 
   it('builds console and detail paths without losing the scope query', () => {
     const scope = '?tenant=digital-retail&project=test001&cluster=pivot-cluster&namespace=test-gym'
-    expect(agentConsolePath(scope, { tab: 'requests' })).toBe(
-      '/control/agent?tenant=digital-retail&project=test001&cluster=pivot-cluster&namespace=test-gym&tab=requests',
+    expect(agentConsolePath(scope, { tab: 'approvals', approval: 'change' })).toBe(
+      '/control/agent?tenant=digital-retail&project=test001&cluster=pivot-cluster&namespace=test-gym&tab=approvals&approval=change',
     )
-    expect(agentSessionsPath(scope, 'cube-dev')).toContain('/control/agent?')
-    expect(agentSessionsPath(scope, 'cube-dev')).toContain('tab=sessions')
-    expect(agentSessionsPath(scope, 'cube-dev')).toContain('group=cube-dev')
     expect(agentGroupDetailPath('test-gym', 'cube-dev', scope)).toBe(
       '/control/agent/resource-groups/test-gym/cube-dev?tenant=digital-retail&project=test001&cluster=pivot-cluster&namespace=test-gym',
     )

@@ -35,11 +35,21 @@ const environmentLabel: Record<string, string> = { prod: '生产', staging: '预
  * It is fetched when the row opens, because most readers only ever need one
  * group's membership and the answer walks the group's whole namespace. The two
  * halves stay two lists: a declared row was brought in by a person, a derived
- * row appeared because of its owner, and the table says which is which in the
- * same words the plan uses — 声明成员 and 派生成员 are the platform's own
- * vocabulary here, so the counts above and the rows below answer to each other.
+ * row appeared because of its owner. The console says 手动添加 and 自动纳入 for
+ * the two classes, and the overview uses the same words so the counts above and
+ * the rows below answer to each other.
  */
-export function MemberList({ api, group, onChanged }: { api: AgentApi; group: ResourceGroup; onChanged?: () => void }) {
+export function MemberList({
+  api,
+  group,
+  onChanged,
+  showHint = true,
+}: {
+  api: AgentApi
+  group: ResourceGroup
+  onChanged?: () => void
+  showHint?: boolean
+}) {
   const namespace = group.metadata.namespace || ''
   const queryClient = useQueryClient()
   const [declareOpen, setDeclareOpen] = useState(false)
@@ -110,7 +120,7 @@ export function MemberList({ api, group, onChanged }: { api: AgentApi; group: Re
     setDeclaring(true)
     try {
       await api.declareMember(namespace, group.metadata.name, member)
-      void message.success(`已声明成员 ${member.kind}/${member.name}，控制器观测后状态会更新`)
+      void message.success(`已添加成员 ${member.kind}/${member.name}，控制器观测后状态会更新`)
       setDeclareOpen(false)
       setForm({ apiVersion: MEMBER_API_VERSIONS[0], kind: MEMBER_KINDS[0], name: '' })
       setFormError('')
@@ -128,7 +138,7 @@ export function MemberList({ api, group, onChanged }: { api: AgentApi; group: Re
   const release = async (kind: string, name: string, apiVersion: string) => {
     try {
       await api.releaseMember(namespace, group.metadata.name, kind, name, apiVersion)
-      void message.success(`已释放成员 ${kind}/${name}，控制器观测后状态会更新`)
+      void message.success(`已移除成员 ${kind}/${name}，控制器观测后状态会更新`)
       await reload()
       onChanged?.()
     } catch (error) {
@@ -145,17 +155,17 @@ export function MemberList({ api, group, onChanged }: { api: AgentApi; group: Re
   return (
     <div className="py-2" data-test="member-list">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <Typography.Text type="secondary">{DECLARE_MEMBER_HINT}</Typography.Text>
+        {showHint ? <Typography.Text type="secondary">{DECLARE_MEMBER_HINT}</Typography.Text> : <span />}
         <div className="flex items-center gap-2">
-          {checkingPermission ? <Typography.Text type="secondary">正在检查声明权限…</Typography.Text> : null}
+          {checkingPermission ? <Typography.Text type="secondary">正在检查添加权限…</Typography.Text> : null}
           <Button
             size="small"
             icon={<Plus size={13} />}
             disabled={blocked}
-            title={unavailableReason || (checkingPermission ? '正在检查声明权限' : undefined)}
+            title={unavailableReason || (checkingPermission ? '正在检查添加权限' : undefined)}
             onClick={() => setDeclareOpen(true)}
           >
-            声明成员
+            添加成员
           </Button>
         </div>
       </div>
@@ -164,7 +174,7 @@ export function MemberList({ api, group, onChanged }: { api: AgentApi; group: Re
           className="mb-3"
           type={readiness.allowed ? 'warning' : 'info'}
           showIcon
-          title={readiness.allowed ? '没有声明成员的权限' : '暂时无法声明成员'}
+          title={readiness.allowed ? '没有添加成员的权限' : '暂时无法添加成员'}
           description={unavailableReason}
           action={
             readiness.allowed ? (
@@ -180,8 +190,8 @@ export function MemberList({ api, group, onChanged }: { api: AgentApi; group: Re
           className="mb-3"
           type="warning"
           showIcon
-          title="无法确认声明成员权限"
-          description="权限检查暂时失败；仍可尝试声明，服务端会再次校验。"
+          title="无法确认添加成员权限"
+          description="权限检查暂时失败；仍可尝试添加，服务端会再次校验。"
           action={
             <Button size="small" loading={permission.isFetching} onClick={() => void permission.refetch()}>
               重新检查
@@ -194,7 +204,7 @@ export function MemberList({ api, group, onChanged }: { api: AgentApi; group: Re
           className="mb-3"
           type="warning"
           showIcon
-          title="没有释放成员的权限"
+          title="没有移除成员的权限"
           description={memberReleaseDenied(namespace)}
           action={
             <Button size="small" loading={releasePermission.isFetching} onClick={() => void releasePermission.refetch()}>
@@ -207,7 +217,7 @@ export function MemberList({ api, group, onChanged }: { api: AgentApi; group: Re
         <Typography.Text type="secondary">正在读取成员清单…</Typography.Text>
       ) : rows.length === 0 ? (
         <Typography.Text type="secondary">
-          该组还没有成员。用「声明成员」把一个已有对象放进组里；它的下级对象会自动跟着进来。
+          该组还没有成员。用「添加成员」把一个已有对象放进组里；它的下级对象会自动跟着进来。
         </Typography.Text>
       ) : (
         <Table
@@ -222,7 +232,7 @@ export function MemberList({ api, group, onChanged }: { api: AgentApi; group: Re
               width: 110,
               render: (_, row) => (
                 <Tag color={row.class === 'declared' ? toneTagColor('info') : undefined}>
-                  {row.class === 'declared' ? '由人声明' : '自动纳入'}
+                  {row.class === 'declared' ? '手动添加' : '自动纳入'}
                 </Tag>
               ),
             },
@@ -241,10 +251,10 @@ export function MemberList({ api, group, onChanged }: { api: AgentApi; group: Re
               key: 'why',
               render: (_, row) =>
                 row.class === 'declared' ? (
-                  <span className="text-ink-weak">有人给它打上了本组的标签</span>
+                  <span className="text-ink-weak">手动加入：给它打上了本组标签</span>
                 ) : (
                   <span className="text-ink-weak">
-                    它是 <Typography.Text code>{row.derivedFrom || '上级对象'}</Typography.Text> 的下级，随上级自动进入本组，无需声明
+                    它是 <Typography.Text code>{row.derivedFrom || '上级对象'}</Typography.Text> 的下级，随上级自动进入本组，无需手动添加
                   </span>
                 ),
             },
@@ -262,15 +272,15 @@ export function MemberList({ api, group, onChanged }: { api: AgentApi; group: Re
                       disabled={releaseBlocked}
                       onClick={() =>
                         Modal.confirm({
-                          title: '释放成员',
+                          title: '移除成员',
                           content: releaseMessage(row.kind, row.name),
-                          okText: '确认释放',
+                          okText: '确认移除',
                           okButtonProps: { danger: true },
                           onOk: () => release(row.kind, row.name, row.apiVersion),
                         })
                       }
                     >
-                      释放
+                      移除
                     </Button>
                   </Tooltip>
                 ) : (
@@ -286,8 +296,8 @@ export function MemberList({ api, group, onChanged }: { api: AgentApi; group: Re
       )}
       <Modal
         open={declareOpen}
-        title="声明成员"
-        okText="声明成员"
+        title="添加成员"
+        okText="添加成员"
         cancelText="取消"
         confirmLoading={declaring}
         onCancel={() => setDeclareOpen(false)}
@@ -335,20 +345,21 @@ interface GroupForm {
   defaultMode?: 'readonly' | 'sandbox'
 }
 
-/** 资源组：一个空间内被声明为 AI 会话作用范围的对象集合。 */
+/** 资源组：一个空间内被划定为 AI 会话可用范围的对象集合。 */
 export function ResourceGroupsView({
   api,
   scope,
-  onOpenGroup,
   onOpenDetail,
+  createOpen,
+  onCreateOpenChange,
 }: {
   api: AgentApi
   scope: AgentScope
-  onOpenGroup: (group: ResourceGroup) => void
   onOpenDetail: (group: ResourceGroup) => void
+  createOpen: boolean
+  onCreateOpenChange: (open: boolean) => void
 }) {
   const queryClient = useQueryClient()
-  const [createOpen, setCreateOpen] = useState(false)
   // The controller advances a group's phase, conditions and counts on its own
   // pass after a membership change; poll briefly after one so the row settles
   // without an operator reload, then stop (an old empty group must not poll
@@ -394,7 +405,7 @@ export function ResourceGroupsView({
         defaultMode: values.defaultMode,
       })
       void message.success(`资源组 ${values.name} 已创建`)
-      setCreateOpen(false)
+      onCreateOpenChange(false)
       form.resetFields()
       void queryClient.invalidateQueries({ queryKey: ['agent', 'groups'] })
     } catch (error) {
@@ -411,14 +422,16 @@ export function ResourceGroupsView({
       <Panel>
         <PanelToolbar
           start={
-            <Typography.Text type="secondary">AI 会话只在资源组的授权范围内读取或沙箱验证；一个对象最多属于一个资源组。</Typography.Text>
+            <Typography.Text type="secondary">
+              资源组圈定 AI 能读取的对象范围。点击资源组名称，进入它的组成员、会话和 AI 接入配置。
+            </Typography.Text>
           }
           end={
             <>
               <Button icon={<RefreshCw size={14} />} onClick={refresh} loading={groups.isFetching}>
                 刷新
               </Button>
-              <Button type="primary" icon={<Plus size={14} />} data-test="create-resource-group" onClick={() => setCreateOpen(true)}>
+              <Button type="primary" icon={<Plus size={14} />} data-test="create-resource-group" onClick={() => onCreateOpenChange(true)}>
                 新建资源组
               </Button>
             </>
@@ -432,12 +445,10 @@ export function ResourceGroupsView({
           size="small"
           locale={{ emptyText: '暂无资源组' }}
           expandable={{
-            // The member list is the group's own fact, so it opens beside the
-            // group rather than replacing the row: a reader comparing groups
-            // keeps the table while reading one group's members. The row itself
-            // carries no click: the expand icon opens this list, and the group's
-            // name is the way into its sessions — one control, one job, so
-            // opening the list cannot throw the reader to another tab.
+            // The member list is the group's own fact, so the expand icon opens
+            // it beside the row for a quick look. The group's name opens the
+            // group's page, where members, sessions and AI onboarding sit
+            // together.
             expandedRowRender: (record) => <MemberList api={api} group={record} onChanged={() => setWatchUntil(Date.now() + 35_000)} />,
             rowExpandable: () => true,
           }}
@@ -452,7 +463,7 @@ export function ResourceGroupsView({
                     size="small"
                     className="!px-0"
                     data-test={`group-${record.metadata.name}`}
-                    onClick={() => onOpenGroup(record)}
+                    onClick={() => onOpenDetail(record)}
                   >
                     {record.metadata.name}
                   </Button>
@@ -471,7 +482,7 @@ export function ResourceGroupsView({
               ),
             },
             {
-              title: '阶段',
+              title: '状态',
               key: 'phase',
               width: 220,
               render: (_, record) => {
@@ -496,8 +507,8 @@ export function ResourceGroupsView({
               key: 'members',
               render: (_, record) => (
                 <span className="whitespace-nowrap">
-                  声明 {record.status?.members?.declared ?? 0}
-                  <span className="text-ink-weak"> · 派生 {record.status?.members?.derived ?? 0}</span>
+                  手动 {record.status?.members?.declared ?? 0}
+                  <span className="text-ink-weak"> · 自动 {record.status?.members?.derived ?? 0}</span>
                   {record.status?.members?.unlabelledWarnings ? (
                     <Tag color="warning" className="ml-1">
                       {record.status.members.unlabelledWarnings} 个标签丢失
@@ -507,22 +518,6 @@ export function ResourceGroupsView({
               ),
             },
             { title: '创建时间', key: 'created', width: 170, render: (_, record) => formatDate(record.metadata.creationTimestamp) },
-            {
-              title: '操作',
-              key: 'actions',
-              width: 80,
-              render: (_, record) => (
-                <Button
-                  size="small"
-                  type="link"
-                  className="!px-0"
-                  data-test={`group-detail-${record.metadata.name}`}
-                  onClick={() => onOpenDetail(record)}
-                >
-                  详情
-                </Button>
-              ),
-            },
           ]}
         />
       </Panel>
@@ -530,7 +525,7 @@ export function ResourceGroupsView({
         title="新建资源组"
         open={createOpen}
         onOk={submit}
-        onCancel={() => setCreateOpen(false)}
+        onCancel={() => onCreateOpenChange(false)}
         okText="创建"
         cancelText="取消"
         okButtonProps={{ disabled: createDenied }}
@@ -541,8 +536,8 @@ export function ResourceGroupsView({
           type="info"
           showIcon
           className="mb-3"
-          title="在当前工作空间创建"
-          description={`资源组将创建于 ${scope.cluster} / ${scope.namespace}；要换位置请先用页面顶部的范围选择器切换工作空间。`}
+          title="资源组把要交给 AI 使用的对象圈在一起"
+          description={`例如把商城前端的 Deployment、ConfigMap 放进同一个组。创建后还需要在组里添加成员，组才会就绪、AI 会话才能读取它们。资源组将创建于 ${scope.cluster} / ${scope.namespace}。`}
         />
         {createDenied ? (
           <Alert
