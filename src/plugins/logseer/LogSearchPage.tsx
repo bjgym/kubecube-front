@@ -151,6 +151,11 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
     return () => document.removeEventListener('visibilitychange', onVisibility)
   }, [])
 
+  const changeMode = (next: LogMode) => {
+    setMode(next)
+    setAutoRefresh(next === 'stream')
+  }
+
   const persistSaved = (next: SavedLogQuery[]) => {
     setSaved(next)
     window.localStorage.setItem(SAVED_QUERY_KEY, JSON.stringify(next))
@@ -179,6 +184,7 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
     setLevel(query.level)
     setPod(query.pod)
     setMode('normal')
+    setAutoRefresh(false)
     setSubmitted((value) => value + 1)
   }
   const exportCsv = () => {
@@ -335,7 +341,7 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
       <Panel className="mb-4">
         <PanelBody>
           <div className="mb-3 flex flex-wrap items-center gap-2">
-            <Segmented value={mode} options={LOG_MODES} onChange={(value) => setMode(value as LogMode)} />
+            <Segmented value={mode} options={LOG_MODES} onChange={(value) => changeMode(value as LogMode)} />
             {saved.length ? (
               <>
                 <Typography.Text type="secondary">已保存查询</Typography.Text>
@@ -388,7 +394,18 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
               <DatePicker.RangePicker showTime value={range} onChange={(value) => setRange(value as RangeValue)} />
             </Field>
             <Space align="end" wrap>
-              <Switch checked={autoRefresh} onChange={setAutoRefresh} checkedChildren="自动" unCheckedChildren="暂停" />
+              <Switch
+                checked={mode === 'stream' && autoRefresh}
+                onChange={setAutoRefresh}
+                disabled={mode !== 'stream'}
+                checkedChildren="自动"
+                unCheckedChildren="暂停"
+              />
+              {mode !== 'stream' ? (
+                <Typography.Text type="secondary" className="text-xs">
+                  仅实时流模式可用
+                </Typography.Text>
+              ) : null}
               <Select
                 className="w-[130px]"
                 value={refreshMs}
@@ -399,8 +416,8 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
               <Button icon={<Star size={14} />} onClick={saveCurrent}>
                 收藏
               </Button>
-              <Button icon={<Download size={14} />} disabled={!searchQuery.data?.items.length} onClick={exportCsv}>
-                导出
+              <Button icon={<Download size={14} />} disabled={!searchQuery.data?.items.length} title="仅导出当前页结果" onClick={exportCsv}>
+                导出当前页{searchQuery.data?.items.length ? `（${searchQuery.data.items.length} 条）` : ''}
               </Button>
               <Button
                 icon={<RefreshCw size={14} />}

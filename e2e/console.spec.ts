@@ -1220,7 +1220,6 @@ test('group default read and session extra grants stay with the objects they bel
     .filter({ hasText: '暂停组默认读取？' })
     .getByRole('button', { name: /暂\s*停/ })
     .click()
-  await expect(page.getByText('组默认读取已暂停')).toBeVisible()
   await expect(defaultScope).toContainText('已暂停')
   await defaultScope.locator('[data-test="restore-group-default"]').click()
   await page
@@ -1228,7 +1227,6 @@ test('group default read and session extra grants stay with the objects they bel
     .filter({ hasText: '恢复组默认读取？' })
     .getByRole('button', { name: /恢\s*复/ })
     .click()
-  await expect(page.getByText('组默认读取已恢复')).toBeVisible()
   await expect(defaultScope).toContainText('已启用')
 
   // A session row owns its extra grants; the group baseline is not one of them.

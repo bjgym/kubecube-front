@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Typography, message } from 'antd'
+import { Alert, Button, Collapse, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Typography, message } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { Bell, Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { useState } from 'react'
@@ -10,7 +10,7 @@ import { alertNamespace, alertNamespaceHint, projectNamespaceOf } from '@/domain
 import { clusterTargetOption } from '@/domain/cluster-target'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { EmptyState, ErrorState } from '@/shell/components/feedback.tsx'
-import { FieldGrid, Panel, PanelBody, PanelToolbar, Section } from '@/shell/components/primitives.tsx'
+import { FieldGrid, Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
 import type { KubeResource } from '@/types/api'
 import {
@@ -40,6 +40,7 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<KubeResource>()
   const [form] = Form.useForm<ConfigFormValues>()
+  const receiverNameValue = Form.useWatch('receiverName', form) || ''
   const clustersQuery = useQuery({
     queryKey: ['alertmanager-clusters'],
     queryFn: () => clusterApi.list({ prune: true }),
@@ -146,6 +147,12 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
     })
     setOpen(true)
   }
+  const existingReceivers = editing
+    ? (Array.isArray(record(editing.spec).receivers) ? (record(editing.spec).receivers as Record<string, unknown>[]) : [])
+        .map((receiver) => String(receiver.name || ''))
+        .filter(Boolean)
+    : []
+  const routeReceiverOptions = Array.from(new Set([receiverNameValue, ...existingReceivers].filter(Boolean)))
   const columns: TableColumnsType<KubeResource> = [
     { title: '配置名称', key: 'name', minWidth: 200, render: (_value, item) => <strong>{item.metadata.name}</strong> },
     { title: '默认接收人', key: 'receiver', render: (_value, item) => String(record(record(item.spec).route).receiver || '—') },
@@ -197,7 +204,7 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
       <PageHeader
         breadcrumbs={platform ? ['平台治理', '告警管理'] : ['资源控制台', '告警管理']}
         title={platform ? '全局告警配置' : '告警策略组'}
-        description={`${alertNamespaceHint(namespace || '当前空间', platform)} 管理其中的 AlertmanagerConfig 路由与接收人。`}
+        description={`${alertNamespaceHint(namespace || '当前空间', platform)}。管理其中的告警路由与接收人。`}
         actions={
           <>
             {platform ? (
@@ -294,7 +301,14 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
           form.submit()
         }}
       >
-        <Form form={form} layout="vertical" onFinish={(values) => saveMutation.mutate(values)}>
+        <Form
+          form={form}
+          layout="vertical"
+          onFinish={(values) => saveMutation.mutate(values)}
+          onValuesChange={(changed) => {
+            if (changed.receiverName !== undefined) form.setFieldsValue({ routeReceiver: changed.receiverName })
+          }}
+        >
           <FieldGrid>
             <Form.Item
               name="name"
@@ -307,35 +321,46 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
               <Input disabled={Boolean(editing)} />
             </Form.Item>
             <Form.Item name="receiverName" label="接收人名称" rules={[{ required: true, message: '请输入接收人名称' }]}>
-              <Input />
+              <Input disabled={Boolean(editing)} />
             </Form.Item>
             <Form.Item name="routeReceiver" label="默认路由接收人" rules={[{ required: true, message: '请选择路由接收人' }]}>
-              <Input />
+              <Select
+                showSearch
+                optionFilterProp="label"
+                placeholder="选择接收人"
+                options={routeReceiverOptions.map((name) => ({ label: name, value: name }))}
+              />
             </Form.Item>
           </FieldGrid>
-          <Panel className="mb-3">
-            <PanelBody>
-              <Section title="路由分组">
-                <FieldGrid>
-                  <Form.Item name={['route', 'groupBy']} label="分组键 groupBy（逗号分隔）">
-                    <Select mode="tags" placeholder="alertname, namesapce" />
-                  </Form.Item>
-                  <Form.Item name={['route', 'matchers']} label="匹配条件 matchers（每行一个）">
-                    <Select mode="tags" placeholder="kubecube_io_owner=platform" />
-                  </Form.Item>
-                  <Form.Item name={['route', 'groupWait']} label="首次等待 groupWait">
-                    <Input placeholder="30s" />
-                  </Form.Item>
-                  <Form.Item name={['route', 'groupInterval']} label="分组间隔 groupInterval">
-                    <Input placeholder="5m" />
-                  </Form.Item>
-                  <Form.Item name={['route', 'repeatInterval']} label="重复间隔 repeatInterval">
-                    <Input placeholder="4h" />
-                  </Form.Item>
-                </FieldGrid>
-              </Section>
-            </PanelBody>
-          </Panel>
+          <Collapse
+            size="small"
+            className="mb-3"
+            items={[
+              {
+                key: 'route',
+                label: '路由分组与时间（可选）',
+                children: (
+                  <FieldGrid>
+                    <Form.Item name={['route', 'groupBy']} label="分组键 groupBy">
+                      <Select mode="tags" tokenSeparators={[',', '，', '\n']} placeholder="输入后回车，如 alertname" />
+                    </Form.Item>
+                    <Form.Item name={['route', 'matchers']} label="匹配条件 matchers">
+                      <Select mode="tags" tokenSeparators={[',', '，', '\n']} placeholder="输入后回车，如 kube_io_owner=platform" />
+                    </Form.Item>
+                    <Form.Item name={['route', 'groupWait']} label="首次等待 groupWait">
+                      <Input placeholder="30s" />
+                    </Form.Item>
+                    <Form.Item name={['route', 'groupInterval']} label="分组间隔 groupInterval">
+                      <Input placeholder="5m" />
+                    </Form.Item>
+                    <Form.Item name={['route', 'repeatInterval']} label="重复间隔 repeatInterval">
+                      <Input placeholder="4h" />
+                    </Form.Item>
+                  </FieldGrid>
+                ),
+              },
+            ]}
+          />
           <Form.List name="channels">
             {(fields, { add, remove }) => (
               <Space orientation="vertical" className="w-full">

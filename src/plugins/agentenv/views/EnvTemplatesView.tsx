@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tag, message } from 'antd'
+import { Alert, Button, Collapse, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tag, message } from 'antd'
 import { Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
@@ -347,7 +347,9 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
               title: '网络策略',
               key: 'network',
               width: 150,
-              render: (_value, row) => <Tag>{row.network_policy_spec?.mode || 'standard'}</Tag>,
+              render: (_value, row) => (
+                <Tag>{(row.network_policy_spec?.mode || 'standard') === 'strict_no_egress' ? '禁止出站' : '标准'}</Tag>
+              ),
             },
             {
               title: '中间件',
@@ -388,6 +390,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
         open={editorOpen}
         title={editingBase?.id ? '编辑环境模板' : '新建环境模板'}
         width="min(900px, 96vw)"
+        styles={{ body: { maxHeight: 'calc(100vh - 190px)', overflowY: 'auto' } }}
         destroyOnHidden
         okText="保存模板"
         cancelText="取消"
@@ -430,61 +433,75 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
             </Form.Item>
           </div>
 
-          <Panel className="mb-3">
-            <PanelBody>
-              <Section title="Browser Sidecar">
-                <div className="grid gap-3 md:grid-cols-2">
-                  <Form.Item name="browser_enabled" label="启用 Browser" valuePropName="checked">
-                    <Switch />
-                  </Form.Item>
-                  <Form.Item name="enable_novnc" label="启用 noVNC">
-                    <Switch />
-                  </Form.Item>
-                  <Form.Item name="shm_size" label="Browser 共享内存">
-                    <Input placeholder="1Gi" />
-                  </Form.Item>
-                </div>
-              </Section>
-            </PanelBody>
-          </Panel>
+          <Collapse
+            size="small"
+            className="mb-3"
+            items={[
+              {
+                key: 'browser',
+                label: 'Browser Sidecar（可选）',
+                children: (
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <Form.Item name="browser_enabled" label="启用 Browser" valuePropName="checked">
+                      <Switch />
+                    </Form.Item>
+                    <Form.Item name="enable_novnc" label="启用 noVNC">
+                      <Switch />
+                    </Form.Item>
+                    <Form.Item name="shm_size" label="Browser 共享内存">
+                      <Input placeholder="1Gi" />
+                    </Form.Item>
+                  </div>
+                ),
+              },
+            ]}
+          />
 
-          <Panel className="mb-3">
-            <PanelBody>
-              <Section title="Git 与 Bootstrap">
-                <div className="grid gap-3 md:grid-cols-2">
-                  <Form.Item name={['git_config', 'repo_url']} label="Git 仓库地址">
-                    <Input placeholder="https://..." />
-                  </Form.Item>
-                  <Form.Item name={['git_config', 'branch']} label="分支">
-                    <Input placeholder="main" />
-                  </Form.Item>
-                  <Form.Item name={['git_config', 'commit']} label="Commit">
-                    <Input placeholder="可选" />
-                  </Form.Item>
-                  <Form.Item name={['git_config', 'subdir']} label="子目录">
-                    <Input placeholder="可选" />
-                  </Form.Item>
-                  <Form.Item name={['git_config', 'auth_secret_name']} label="Git 凭据 Secret">
-                    <Input placeholder="可选 Secret 名称" />
-                  </Form.Item>
-                  <Form.Item name="wait_tcp_targets" label="等待 TCP 目标">
-                    <Input.TextArea rows={2} placeholder={'每行一个 host:port'} />
-                  </Form.Item>
-                </div>
-                <Form.Item name="sql_scripts_json" label="SQL Seed 脚本（JSON 数组）">
-                  <Input.TextArea rows={3} placeholder='[{"alias":"main","script":"SELECT 1"}]' />
-                </Form.Item>
-                <div className="grid gap-3 md:grid-cols-2">
-                  <Form.Item name="bootstrap_script" label="Bootstrap 脚本">
-                    <Input.TextArea rows={6} />
-                  </Form.Item>
-                  <Form.Item name="reset_script" label="Reset 脚本">
-                    <Input.TextArea rows={6} />
-                  </Form.Item>
-                </div>
-              </Section>
-            </PanelBody>
-          </Panel>
+          <Collapse
+            size="small"
+            className="mb-3"
+            items={[
+              {
+                key: 'git',
+                label: 'Git 与 Bootstrap（可选）',
+                children: (
+                  <>
+                    <div className="grid gap-3 md:grid-cols-2">
+                      <Form.Item name={['git_config', 'repo_url']} label="Git 仓库地址">
+                        <Input placeholder="https://..." />
+                      </Form.Item>
+                      <Form.Item name={['git_config', 'branch']} label="分支">
+                        <Input placeholder="main" />
+                      </Form.Item>
+                      <Form.Item name={['git_config', 'commit']} label="Commit">
+                        <Input placeholder="可选" />
+                      </Form.Item>
+                      <Form.Item name={['git_config', 'subdir']} label="子目录">
+                        <Input placeholder="可选" />
+                      </Form.Item>
+                      <Form.Item name={['git_config', 'auth_secret_name']} label="Git 凭据 Secret">
+                        <Input placeholder="可选 Secret 名称" />
+                      </Form.Item>
+                      <Form.Item name="wait_tcp_targets" label="等待 TCP 目标">
+                        <Input.TextArea rows={2} placeholder={'每行一个 host:port'} />
+                      </Form.Item>
+                    </div>
+                    <Form.Item name="sql_scripts_json" label="SQL Seed 脚本（JSON 数组）">
+                      <Input.TextArea rows={3} placeholder='[{"alias":"main","script":"SELECT 1"}]' />
+                    </Form.Item>
+                    <div className="grid gap-3 md:grid-cols-2">
+                      <Form.Item name="bootstrap_script" label="Bootstrap 脚本">
+                        <Input.TextArea rows={6} />
+                      </Form.Item>
+                      <Form.Item name="reset_script" label="Reset 脚本">
+                        <Input.TextArea rows={6} />
+                      </Form.Item>
+                    </div>
+                  </>
+                ),
+              },
+            ]}
+          />
 
           <Panel className="mb-3">
             <PanelBody>
@@ -557,8 +574,8 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                             <Form.Item name={[field.name, 'mode']} label="模式">
                               <Select
                                 options={[
-                                  { value: 'dedicated', label: 'dedicated 独占' },
-                                  { value: 'shared_attached', label: 'shared_attached 共享' },
+                                  { value: 'dedicated', label: '独占（dedicated）' },
+                                  { value: 'shared_attached', label: '共享挂载（shared_attached）' },
                                 ]}
                               />
                             </Form.Item>
@@ -606,93 +623,111 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
             </PanelBody>
           </Panel>
 
-          <Panel className="mb-3">
-            <PanelBody>
-              <Section title="动态中间件策略">
-                <div className="grid gap-3 md:grid-cols-2">
-                  <Form.Item name={['dynamic_middleware_policy', 'enabled']} label="允许运行时动态创建/挂载中间件" valuePropName="checked">
-                    <Switch />
-                  </Form.Item>
-                  <Form.Item
-                    name={['dynamic_middleware_policy', 'allow_pod_self_mutate']}
-                    label="允许 Pod 内 Agent 自主变更"
-                    valuePropName="checked"
-                  >
-                    <Switch />
-                  </Form.Item>
-                  <Form.Item name={['dynamic_middleware_policy', 'allow_shared_attach']} label="允许挂载共享实例" valuePropName="checked">
-                    <Switch />
-                  </Form.Item>
-                  <Form.Item
-                    name={['dynamic_middleware_policy', 'allowed_templates']}
-                    label="允许的 Kit 模板白名单"
-                    extra="留空表示允许全部中间件模板。"
-                  >
-                    <Select
-                      mode="multiple"
-                      allowClear
-                      loading={middlewareKits.isLoading}
-                      placeholder="全部模板"
-                      options={(middlewareKits.data?.items ?? []).map((item) => ({
-                        value: item.name,
-                        label: `${item.name} (${item.type} ${item.version})`,
-                      }))}
-                    />
-                  </Form.Item>
-                  <Form.Item name={['dynamic_middleware_policy', 'max_instances']} label="最大中间件实例数">
-                    <InputNumber min={1} max={100} className="w-full" />
-                  </Form.Item>
-                  <Form.Item name={['dynamic_middleware_policy', 'max_cpu_millicores']} label="CPU 配额（millicores）">
-                    <InputNumber min={1} step={500} className="w-full" />
-                  </Form.Item>
-                  <Form.Item name={['dynamic_middleware_policy', 'max_memory_mb']} label="内存配额（MiB）">
-                    <InputNumber min={1} step={1024} className="w-full" />
-                  </Form.Item>
-                </div>
-              </Section>
-            </PanelBody>
-          </Panel>
+          <Collapse
+            size="small"
+            className="mb-3"
+            items={[
+              {
+                key: 'dynamic',
+                label: '动态中间件策略（可选）',
+                children: (
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <Form.Item
+                      name={['dynamic_middleware_policy', 'enabled']}
+                      label="允许运行时动态创建/挂载中间件"
+                      valuePropName="checked"
+                    >
+                      <Switch />
+                    </Form.Item>
+                    <Form.Item
+                      name={['dynamic_middleware_policy', 'allow_pod_self_mutate']}
+                      label="允许 Pod 内 Agent 自主变更"
+                      valuePropName="checked"
+                    >
+                      <Switch />
+                    </Form.Item>
+                    <Form.Item name={['dynamic_middleware_policy', 'allow_shared_attach']} label="允许挂载共享实例" valuePropName="checked">
+                      <Switch />
+                    </Form.Item>
+                    <Form.Item
+                      name={['dynamic_middleware_policy', 'allowed_templates']}
+                      label="允许的 Kit 模板白名单"
+                      extra="留空表示允许全部中间件模板。"
+                    >
+                      <Select
+                        mode="multiple"
+                        allowClear
+                        loading={middlewareKits.isLoading}
+                        placeholder="全部模板"
+                        options={(middlewareKits.data?.items ?? []).map((item) => ({
+                          value: item.name,
+                          label: `${item.name} (${item.type} ${item.version})`,
+                        }))}
+                      />
+                    </Form.Item>
+                    <Form.Item name={['dynamic_middleware_policy', 'max_instances']} label="最大中间件实例数">
+                      <InputNumber min={1} max={100} className="w-full" />
+                    </Form.Item>
+                    <Form.Item name={['dynamic_middleware_policy', 'max_cpu_millicores']} label="CPU 配额（millicores）">
+                      <InputNumber min={1} step={500} className="w-full" />
+                    </Form.Item>
+                    <Form.Item name={['dynamic_middleware_policy', 'max_memory_mb']} label="内存配额（MiB）">
+                      <InputNumber min={1} step={1024} className="w-full" />
+                    </Form.Item>
+                  </div>
+                ),
+              },
+            ]}
+          />
 
-          <Panel className="mb-3">
-            <PanelBody>
-              <Section title="网络策略与模型">
-                <div className="grid gap-3 md:grid-cols-2">
-                  <Form.Item name={['network_policy_spec', 'mode']} label="网络策略模式">
-                    <Select
-                      options={[
-                        { value: 'standard', label: 'standard' },
-                        { value: 'strict_no_egress', label: 'strict_no_egress' },
-                      ]}
-                    />
-                  </Form.Item>
-                  <Form.Item name="llm_provider_id" label="绑定 LLM Provider">
-                    <Select
-                      allowClear
-                      options={(providers.data?.items ?? []).map((item) => ({
-                        value: item.id,
-                        label: `${item.name} (${llmProviderRouteLabel(item)})`,
-                      }))}
-                    />
-                  </Form.Item>
-                  <Form.Item name={['network_policy_spec', 'denied_cidrs_text']} label="禁止访问 CIDR">
-                    <Input.TextArea rows={2} placeholder="每行一个 CIDR" />
-                  </Form.Item>
-                  <Form.Item name={['network_policy_spec', 'allowed_egress_cidrs_text']} label="允许出站 CIDR">
-                    <Input.TextArea rows={2} placeholder="每行一个 CIDR" />
-                  </Form.Item>
-                  <Form.Item name={['network_policy_spec', 'allowed_namespaces_text']} label="允许访问命名空间">
-                    <Input.TextArea rows={2} placeholder="每行一个命名空间" />
-                  </Form.Item>
-                  <Form.Item name="allow_secret_override" label="允许用户自带模型密钥" valuePropName="checked">
-                    <Switch />
-                  </Form.Item>
-                </div>
-                <Form.Item name="runtime_resources_json" label="Runtime Resources（JSON 对象）">
-                  <Input.TextArea rows={2} placeholder='{"requests":{"cpu":"500m","memory":"1Gi"}}' />
-                </Form.Item>
-              </Section>
-            </PanelBody>
-          </Panel>
+          <Collapse
+            size="small"
+            className="mb-3"
+            items={[
+              {
+                key: 'network',
+                label: '网络策略与模型（可选）',
+                children: (
+                  <>
+                    <div className="grid gap-3 md:grid-cols-2">
+                      <Form.Item name={['network_policy_spec', 'mode']} label="网络策略模式">
+                        <Select
+                          options={[
+                            { value: 'standard', label: '标准（standard）' },
+                            { value: 'strict_no_egress', label: '禁止出站（strict_no_egress）' },
+                          ]}
+                        />
+                      </Form.Item>
+                      <Form.Item name="llm_provider_id" label="绑定 LLM Provider">
+                        <Select
+                          allowClear
+                          options={(providers.data?.items ?? []).map((item) => ({
+                            value: item.id,
+                            label: `${item.name} (${llmProviderRouteLabel(item)})`,
+                          }))}
+                        />
+                      </Form.Item>
+                      <Form.Item name={['network_policy_spec', 'denied_cidrs_text']} label="禁止访问 CIDR">
+                        <Input.TextArea rows={2} placeholder="每行一个 CIDR" />
+                      </Form.Item>
+                      <Form.Item name={['network_policy_spec', 'allowed_egress_cidrs_text']} label="允许出站 CIDR">
+                        <Input.TextArea rows={2} placeholder="每行一个 CIDR" />
+                      </Form.Item>
+                      <Form.Item name={['network_policy_spec', 'allowed_namespaces_text']} label="允许访问命名空间">
+                        <Input.TextArea rows={2} placeholder="每行一个命名空间" />
+                      </Form.Item>
+                      <Form.Item name="allow_secret_override" label="允许用户自带模型密钥" valuePropName="checked">
+                        <Switch />
+                      </Form.Item>
+                    </div>
+                    <Form.Item name="runtime_resources_json" label="Runtime Resources（JSON 对象）">
+                      <Input.TextArea rows={2} placeholder='{"requests":{"cpu":"500m","memory":"1Gi"}}' />
+                    </Form.Item>
+                  </>
+                ),
+              },
+            ]}
+          />
         </Form>
       </Modal>
     </section>

@@ -32,6 +32,25 @@ interface AuditRow {
   raw: Record<string, unknown>
 }
 
+interface AuditFilters {
+  userName: string
+  resourceName: string
+  eventName: string
+  status?: string
+  rangeKey: string
+}
+
+const DEFAULT_FILTERS: AuditFilters = { userName: '', resourceName: '', eventName: '', rangeKey: '24h' }
+
+function auditFilterParams(filters: AuditFilters): Record<string, string> {
+  return {
+    ...(filters.userName.trim() ? { userName: filters.userName.trim() } : {}),
+    ...(filters.resourceName.trim() ? { resourceName: filters.resourceName.trim() } : {}),
+    ...(filters.eventName.trim() ? { eventName: filters.eventName.trim() } : {}),
+    ...(filters.status ? { responseStatus: filters.status } : {}),
+  }
+}
+
 function value(event: Record<string, unknown>, ...keys: string[]): unknown {
   const key = keys.find((candidate) => event[candidate] !== undefined && event[candidate] !== null && event[candidate] !== '')
   return key ? event[key] : undefined
@@ -112,30 +131,29 @@ export function AuditPage({ ctx: _ctx }: { ctx: Context }) {
   const [eventName, setEventName] = useState('')
   const [status, setStatus] = useState<string>()
   const [rangeKey, setRangeKey] = useState('24h')
+  const [applied, setApplied] = useState<AuditFilters>(DEFAULT_FILTERS)
   const [sortAsc, setSortAsc] = useState(false)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
   const [exporting, setExporting] = useState(false)
-  const [queryRevision, setQueryRevision] = useState(0)
-  const params = {
-    ...(userName.trim() ? { userName: userName.trim() } : {}),
-    ...(resourceName.trim() ? { resourceName: resourceName.trim() } : {}),
-    ...(eventName.trim() ? { eventName: eventName.trim() } : {}),
-    ...(status ? { responseStatus: status } : {}),
-    ...auditWindowParams(),
-    page,
-    size: pageSize,
-    ...auditSort(sortAsc),
+  const appliedParams = {
+    ...auditFilterParams(applied),
+    ...auditWindowParams(applied.rangeKey),
   }
   const query = useQuery({
-    queryKey: ['audit-list', queryRevision, page, pageSize, rangeKey, sortAsc],
-    queryFn: async () => normalizeAudit(await auditApi.list(params)),
+    queryKey: ['audit-list', applied, page, pageSize, sortAsc],
+    queryFn: async () => normalizeAudit(await auditApi.list({ ...appliedParams, page, size: pageSize, ...auditSort(sortAsc) })),
     placeholderData: keepPreviousData,
   })
   const exportCsv = async () => {
     setExporting(true)
     try {
-      const response = await auditApi.export({ ...params, page: undefined, size: undefined })
+      const response = await auditApi.export({
+        ...appliedParams,
+        ...auditSort(sortAsc),
+        page: undefined,
+        size: undefined,
+      })
       // The export's own filename carries the window it covers; a locally
       // invented name loses it. A proxy that answers in JSON is turned into CSV
       // rather than saved as `[object Object]`.
@@ -157,8 +175,8 @@ export function AuditPage({ ctx: _ctx }: { ctx: Context }) {
     }
   }
   const submit = () => {
+    setApplied({ userName, resourceName, eventName, status, rangeKey })
     setPage(1)
-    setQueryRevision((value) => value + 1)
   }
   const reset = () => {
     setUserName('')
@@ -166,9 +184,9 @@ export function AuditPage({ ctx: _ctx }: { ctx: Context }) {
     setEventName('')
     setStatus(undefined)
     setRangeKey('24h')
+    setApplied(DEFAULT_FILTERS)
     setSortAsc(false)
     setPage(1)
-    setQueryRevision((value) => value + 1)
   }
   const columns: TableColumnsType<AuditRow> = [
     { title: '账号', dataIndex: 'user', key: 'user', width: 140, fixed: 'left' },

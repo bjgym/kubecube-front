@@ -28,7 +28,12 @@ export const userApi = {
   changePassword: (data: unknown) => request<void>({ url: '/api/v1/cube/user/pwd', method: 'PUT', data }),
   downloadTemplate: () => requestResponse<Blob>({ url: '/api/v1/cube/user/template', responseType: 'blob' }),
   importUsers: (data: unknown) => request<void>({ url: '/api/v1/cube/user/users', method: 'POST', data }),
-  downloadKubeconfigs: () => requestResponse<Blob>({ url: '/api/v1/cube/user/kubeconfigs', responseType: 'blob' }),
+  downloadKubeconfigs: (cluster?: string) =>
+    requestResponse<Blob>({
+      url: '/api/v1/cube/user/kubeconfigs',
+      params: cluster ? { cluster } : undefined,
+      responseType: 'blob',
+    }),
   tenants: (user: string) => request<ListResponse<KubeResource>>({ url: '/api/v1/cube/authorization/tenants', params: { user } }),
   projects: (user: string, tenant: string) =>
     request<ListResponse<KubeResource>>({ url: '/api/v1/cube/authorization/projects', params: { user, tenant } }),

@@ -218,13 +218,27 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
     () => (credentials.data?.items ?? []).filter((item: IntegrationCredential) => item.type === 'container_registry'),
     [credentials.data?.items],
   )
-  const applyPreset = (preset: ProjectPreset) => {
+  const applyPresetValues = (preset: ProjectPreset) => {
     form.setFieldsValue({
       project_type: preset.type,
       stages: preset.stages.map(stageFormValue),
       deploy_spec: cloneValue(preset.deploy_spec),
     })
     setPreviewText(localDockerfilePreview({ ...form.getFieldsValue(true), project_type: preset.type, deploy_spec: preset.deploy_spec }))
+  }
+  const applyPreset = (preset: ProjectPreset) => {
+    if (!editingProject) {
+      applyPresetValues(preset)
+      return
+    }
+    Modal.confirm({
+      title: `应用预设「${preset.display_name}」？`,
+      content: '当前项目的流水线阶段与部署配置会被预设内容替换。',
+      okText: '替换',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: () => applyPresetValues(preset),
+    })
   }
 
   const save = useMutation({

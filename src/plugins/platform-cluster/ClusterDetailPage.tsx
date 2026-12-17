@@ -85,6 +85,13 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
     queryFn: () => clusterApi.list({ cluster: clusterName }),
   })
   const cluster = (summaryQuery.data?.items || []).find((item) => item.clusterName === clusterName)
+  const refresh = async () => {
+    await Promise.all([
+      summaryQuery.refetch(),
+      queryClient.invalidateQueries({ queryKey: ['cluster-resources', clusterName] }),
+      queryClient.invalidateQueries({ queryKey: ['cluster-monitor-overview', clusterName] }),
+    ])
+  }
   const accessibleDynamicTabs = dynamicTabs.filter(
     (entry) =>
       entry.tabKey && ctx.policy.canAccessPath(`/platform/cluster/${encodeURIComponent(clusterName)}/${encodeURIComponent(entry.tabKey)}`),
@@ -281,7 +288,7 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
         actions={
           <>
             <Button onClick={() => void ctx.router.navigate('/platform/cluster/list')}>返回列表</Button>
-            <Button icon={<RefreshCw size={14} />} loading={summaryQuery.isFetching} onClick={() => void summaryQuery.refetch()}>
+            <Button icon={<RefreshCw size={14} />} loading={summaryQuery.isFetching} onClick={() => void refresh()}>
               刷新
             </Button>
           </>
@@ -343,11 +350,15 @@ function ClusterMonitor({ cluster, label }: { cluster: string; label: string }) 
         return (
           <Panel key={definition.label}>
             <PanelBody>
-              <Typography.Text type="secondary">{definition.label}</Typography.Text>
+              <div className="flex items-center justify-between gap-2">
+                <Typography.Text type="secondary">{definition.label}</Typography.Text>
+                <Tooltip title={definition.query}>
+                  <Typography.Text type="secondary" className="cursor-help text-xs">
+                    查看查询
+                  </Typography.Text>
+                </Tooltip>
+              </div>
               <strong className="mt-2 block text-xl">{query.isLoading ? '…' : display}</strong>
-              <Typography.Text type="secondary" className="break-all">
-                {definition.query}
-              </Typography.Text>
             </PanelBody>
           </Panel>
         )

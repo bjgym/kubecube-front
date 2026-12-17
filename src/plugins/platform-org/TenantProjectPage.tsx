@@ -13,7 +13,8 @@ import type { ClusterInfo, KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { record, userFacingError } from '../shared'
 import { deletionNoticedAt, namespaceHealthOf, rebuildPatch } from './namespace-health'
-import { projectCreateResource } from './tenant-project'
+import { projectTenant } from './member-row'
+import { projectCreateResource, projectsForTenant } from './tenant-project'
 
 type ManagementTab = 'tenant' | 'project'
 type ScopeKind = 'tenants' | 'projects'
@@ -31,10 +32,6 @@ function name(resource?: KubeResource): string {
 
 function displayName(resource: KubeResource): string {
   return String(record(resource.spec).displayName || name(resource))
-}
-
-function projectTenant(project: KubeResource): string {
-  return String(project.metadata.labels?.['kubecube.io/tenant'] || record(project.spec).tenant || '')
 }
 
 function tenantNamespace(resource: KubeResource): string {
@@ -79,8 +76,8 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
 
   const tenants = tenantsQuery.data?.items || []
   const projects = projectsQuery.data?.items || []
-  const selectedTenantName = selectedTenant || name(tenants[0])
-  const projectsInTenant = projects.filter((project) => projectTenant(project) === selectedTenantName)
+  const selectedTenantName = selectedTenant
+  const projectsInTenant = projectsForTenant(projects, selectedTenantName)
   const currentTabResources = tab === 'project' ? projectsInTenant : tenants
   const filteredResources = currentTabResources.filter((resource) =>
     `${name(resource)} ${displayName(resource)}`.toLowerCase().includes(keyword.trim().toLowerCase()),
@@ -312,7 +309,13 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
         description={`${control ? `管控集群：${control}` : '正在加载管控集群'}，集中维护租户与项目的资源边界。`}
         actions={
           <>
-            <Button icon={<RefreshCw size={14} />} loading={clustersQuery.isFetching} onClick={() => void clustersQuery.refetch()}>
+            <Button
+              icon={<RefreshCw size={14} />}
+              loading={clustersQuery.isFetching || tenantsQuery.isFetching || projectsQuery.isFetching || namespacesQuery.isFetching}
+              onClick={() =>
+                void Promise.all([clustersQuery.refetch(), tenantsQuery.refetch(), projectsQuery.refetch(), namespacesQuery.refetch()])
+              }
+            >
               刷新
             </Button>
             <Button type="primary" icon={<Plus size={14} />} onClick={() => openCreate(tab === 'project' ? 'projects' : 'tenants')}>

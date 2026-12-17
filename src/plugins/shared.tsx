@@ -186,6 +186,7 @@ export function YamlEditorModal({
   title,
   value,
   readOnly = false,
+  readOnlyReason,
   error,
   submitting = false,
   onChange,
@@ -197,6 +198,7 @@ export function YamlEditorModal({
   title: ReactNode
   value: string
   readOnly?: boolean
+  readOnlyReason?: ReactNode
   error?: string
   submitting?: boolean
   onChange?: (value: string) => void
@@ -211,8 +213,8 @@ export function YamlEditorModal({
       destroyOnHidden
       mask={{ closable: false }}
       confirmLoading={submitting}
-      okText={readOnly ? '关闭' : '保存并应用'}
-      cancelText="取消"
+      okText="保存并应用"
+      cancelText={readOnly ? '关闭' : '取消'}
       onCancel={onCancel}
       onOk={() => {
         if (readOnly) onCancel()
@@ -221,6 +223,7 @@ export function YamlEditorModal({
       okButtonProps={{ style: readOnly ? { display: 'none' } : undefined }}
     >
       <Space orientation="vertical" size={12} className="w-full">
+        {readOnly && readOnlyReason ? <Alert type="info" showIcon message={readOnlyReason} /> : null}
         {error ? <Alert type="error" showIcon message={error} /> : null}
         <MonacoYamlEditor
           ctx={ctx}

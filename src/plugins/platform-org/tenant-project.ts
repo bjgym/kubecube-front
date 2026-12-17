@@ -1,4 +1,5 @@
 import type { KubeResource } from '@/types/api'
+import { projectTenant } from './member-row'
 
 export interface ProjectCreateInput {
   name: string
@@ -28,4 +29,14 @@ export function projectCreateResource(input: ProjectCreateInput): KubeResource {
       ...(description ? { description } : {}),
     },
   }
+}
+
+/**
+ * Projects shown under the project tab. An empty tenant is the explicit
+ * “全部租户” choice, not “fall back to the first tenant”: an operator who clears
+ * the filter expects to see every project again.
+ */
+export function projectsForTenant(projects: readonly KubeResource[], tenant: string): KubeResource[] {
+  if (!tenant) return [...projects]
+  return projects.filter((project) => projectTenant(project) === tenant)
 }

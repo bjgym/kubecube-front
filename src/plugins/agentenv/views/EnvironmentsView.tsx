@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Checkbox, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Tag, message } from 'antd'
+import { Alert, Button, Checkbox, Collapse, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Tag, message } from 'antd'
 import { Eye, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
@@ -9,7 +9,7 @@ import { AgentEnvTable } from '../components/AgentEnvTable'
 import { EnvironmentInspector } from '../components/EnvironmentInspector'
 import { StateBlock } from '../components/StateBlock'
 import { toneTagColor, type Tone } from '@/shell/components/feedback.tsx'
-import { Card, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
+import { Card, Section } from '@/shell/components/primitives.tsx'
 
 interface CreateEnvironmentForm {
   name: string
@@ -294,7 +294,7 @@ export function EnvironmentsView({
               title: '状态',
               dataIndex: 'status',
               width: 110,
-              render: (value: string) => <Tag color={toneTagColor(environmentStatusTone(value))}>{value}</Tag>,
+              render: (value: string) => <Tag color={toneTagColor(environmentStatusTone(value))}>{environmentStatusLabel(value)}</Tag>,
             },
             { title: '过期时间', dataIndex: 'expires_at', width: 190 },
             {
@@ -334,7 +334,7 @@ export function EnvironmentsView({
                         disabled={row.status !== 'running'}
                         onClick={() => setResetTarget(row)}
                       >
-                        Reset
+                        重置
                       </Button>
                       <Popconfirm
                         title={`销毁环境 ${row.name}？`}
@@ -361,6 +361,7 @@ export function EnvironmentsView({
         open={createOpen}
         title="创建运行时实例"
         width={680}
+        styles={{ body: { maxHeight: 'calc(100vh - 190px)', overflowY: 'auto' } }}
         destroyOnHidden
         okText="创建并编排"
         cancelText="取消"
@@ -423,8 +424,8 @@ export function EnvironmentsView({
             <Form.Item name="isolation_mode" label="隔离模式">
               <Select
                 options={[
-                  { value: 'space_shared', label: 'space_shared（共享空间前缀）' },
-                  { value: 'dedicated_ns', label: 'dedicated_ns（独占命名空间）' },
+                  { value: 'space_shared', label: '共享空间（space_shared）' },
+                  { value: 'dedicated_ns', label: '独占命名空间（dedicated_ns）' },
                 ]}
               />
             </Form.Item>
@@ -434,45 +435,67 @@ export function EnvironmentsView({
             <Form.Item name="use_own_llm_key" label="模型密钥模式" valuePropName="checked">
               <Checkbox>允许使用模板绑定的用户自带密钥</Checkbox>
             </Form.Item>
-            <Form.Item name="git_branch" label="Git 分支覆盖">
-              <Input placeholder={selectedTemplate?.git_config?.branch || '使用模板分支'} />
-            </Form.Item>
-            <Form.Item name="git_commit" label="Git Commit 覆盖">
-              <Input placeholder="可选 Commit" />
-            </Form.Item>
-            <Form.Item name="llm_provider_id" label="绑定 LLM Provider">
-              <Select
-                allowClear
-                loading={providers.isLoading}
-                placeholder="启动前签发环境虚拟 Key 并配置 CLI"
-                options={(providers.data?.items ?? []).map((item) => ({
-                  value: item.id,
-                  label: `${item.name} (${llmProviderRouteLabel(item)})`,
-                }))}
-                onChange={() => createForm.setFieldValue('llm_model', undefined)}
-              />
-            </Form.Item>
-            <Form.Item name="llm_model" label="运行模型">
-              <Select
-                allowClear
-                disabled={!selectedProvider}
-                placeholder={selectedProvider?.default_model || '使用 Provider 默认模型'}
-                options={(selectedProvider?.models ?? []).map((model) => ({
-                  value: model.id,
-                  label: `${model.display_name || model.id}${model.context_window ? ` · ${model.context_window} tokens` : ''}`,
-                }))}
-              />
-            </Form.Item>
-            <Form.Item noStyle shouldUpdate={(prev, next) => prev.llm_provider_id !== next.llm_provider_id}>
-              {({ getFieldValue }) =>
-                getFieldValue('llm_provider_id') ? (
-                  <Form.Item name="llm_max_tokens" label="虚拟 Key Token 配额">
-                    <InputNumber min={0} step={100000} className="w-full" />
-                  </Form.Item>
-                ) : null
-              }
-            </Form.Item>
           </div>
+          <Collapse
+            size="small"
+            className="mb-3"
+            items={[
+              {
+                key: 'git',
+                label: 'Git 覆盖（可选）',
+                children: (
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <Form.Item name="git_branch" label="Git 分支">
+                      <Input placeholder={selectedTemplate?.git_config?.branch || '使用模板分支'} />
+                    </Form.Item>
+                    <Form.Item name="git_commit" label="Git Commit">
+                      <Input placeholder="可选 Commit" />
+                    </Form.Item>
+                  </div>
+                ),
+              },
+              {
+                key: 'llm',
+                label: '模型接入（可选）',
+                children: (
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <Form.Item name="llm_provider_id" label="LLM Provider">
+                      <Select
+                        allowClear
+                        loading={providers.isLoading}
+                        placeholder="启动前签发虚拟 Key 并配置 CLI"
+                        options={(providers.data?.items ?? []).map((item) => ({
+                          value: item.id,
+                          label: `${item.name} (${llmProviderRouteLabel(item)})`,
+                        }))}
+                        onChange={() => createForm.setFieldValue('llm_model', undefined)}
+                      />
+                    </Form.Item>
+                    <Form.Item name="llm_model" label="运行模型">
+                      <Select
+                        allowClear
+                        disabled={!selectedProvider}
+                        placeholder={selectedProvider?.default_model || '使用 Provider 默认模型'}
+                        options={(selectedProvider?.models ?? []).map((model) => ({
+                          value: model.id,
+                          label: `${model.display_name || model.id}${model.context_window ? ` · ${model.context_window} tokens` : ''}`,
+                        }))}
+                      />
+                    </Form.Item>
+                    <Form.Item noStyle shouldUpdate={(prev, next) => prev.llm_provider_id !== next.llm_provider_id}>
+                      {({ getFieldValue }) =>
+                        getFieldValue('llm_provider_id') ? (
+                          <Form.Item name="llm_max_tokens" label="虚拟 Key Token 配额">
+                            <InputNumber min={0} step={100000} className="w-full" />
+                          </Form.Item>
+                        ) : null
+                      }
+                    </Form.Item>
+                  </div>
+                ),
+              },
+            ]}
+          />
           {selectedTemplate ? (
             <div className="mb-6" data-testid="agentenv-create-template-summary">
               <Alert
@@ -568,101 +591,109 @@ export function EnvironmentsView({
               </Form.Item>
             </Section>
           </div>
-          <Panel className="mt-3">
-            <PanelBody>
-              <Section title="初始动态中间件（可选）">
-                {selectedTemplate ? (
-                  <Form.Item name="replace_template_presets" valuePropName="checked">
-                    <Checkbox>替换模板预设中间件（关闭时追加或按 Alias 覆盖）</Checkbox>
-                  </Form.Item>
-                ) : null}
-                <Form.List name="middlewares">
-                  {(fields, { add, remove }) => (
-                    <>
-                      {fields.map((field) => (
-                        <Card className="mb-2" tone="sunken" key={field.key}>
-                          <div className="grid gap-3 md:grid-cols-2">
-                            <Form.Item
-                              name={[field.name, 'alias']}
-                              label="Alias"
-                              rules={[{ required: true, message: '请输入中间件 Alias' }]}
-                            >
-                              <Input placeholder="mysql / redis" />
-                            </Form.Item>
-                            <Form.Item name={[field.name, 'mode']} label="模式" rules={[{ required: true }]}>
-                              <Select
-                                options={[
-                                  { value: 'dedicated', label: '新建独占实例' },
-                                  { value: 'shared_attached', label: '挂载共享实例' },
-                                ]}
-                              />
-                            </Form.Item>
-                            <Form.Item noStyle shouldUpdate>
-                              {({ getFieldValue }) =>
-                                getFieldValue(['middlewares', field.name, 'mode']) === 'shared_attached' ? (
-                                  <Form.Item
-                                    name={[field.name, 'shared_instance_id']}
-                                    label="共享实例"
-                                    rules={[{ required: true, message: '请选择共享实例' }]}
-                                  >
-                                    <Select
-                                      options={(middlewareInstances.data?.items ?? [])
-                                        .filter((item) => item.shareable)
-                                        .map((item) => ({
-                                          value: item.id,
-                                          label: `#${item.id} ${item.name} (${item.share_scope || 'tenant'})`,
-                                        }))}
-                                    />
-                                  </Form.Item>
-                                ) : (
-                                  <Form.Item
-                                    name={[field.name, 'template_name']}
-                                    label="中间件模板"
-                                    rules={[{ required: true, message: '请选择中间件模板' }]}
-                                  >
-                                    <Select
-                                      showSearch
-                                      loading={middlewareTemplates.isLoading}
-                                      optionFilterProp="label"
-                                      options={(middlewareTemplates.data?.items ?? []).map((item) => ({
-                                        value: item.name,
-                                        label: `${item.name} (${item.type} ${item.version})`,
-                                      }))}
-                                    />
-                                  </Form.Item>
-                                )
-                              }
-                            </Form.Item>
-                            <Form.Item name={[field.name, 'reset_hook']} label="Reset Hook（可选）">
-                              <Input />
-                            </Form.Item>
-                          </div>
-                          <Button danger size="small" onClick={() => remove(field.name)}>
-                            移除中间件
+          <Collapse
+            size="small"
+            className="mt-3"
+            items={[
+              {
+                key: 'middlewares',
+                label: '初始动态中间件（可选）',
+                children: (
+                  <>
+                    {selectedTemplate ? (
+                      <Form.Item name="replace_template_presets" valuePropName="checked">
+                        <Checkbox>替换模板预设中间件（关闭时追加或按 Alias 覆盖）</Checkbox>
+                      </Form.Item>
+                    ) : null}
+                    <Form.List name="middlewares">
+                      {(fields, { add, remove }) => (
+                        <>
+                          {fields.map((field) => (
+                            <Card className="mb-2" tone="sunken" key={field.key}>
+                              <div className="grid gap-3 md:grid-cols-2">
+                                <Form.Item
+                                  name={[field.name, 'alias']}
+                                  label="Alias"
+                                  rules={[{ required: true, message: '请输入中间件 Alias' }]}
+                                >
+                                  <Input placeholder="mysql / redis" />
+                                </Form.Item>
+                                <Form.Item name={[field.name, 'mode']} label="模式" rules={[{ required: true }]}>
+                                  <Select
+                                    options={[
+                                      { value: 'dedicated', label: '新建独占实例' },
+                                      { value: 'shared_attached', label: '挂载共享实例' },
+                                    ]}
+                                  />
+                                </Form.Item>
+                                <Form.Item noStyle shouldUpdate>
+                                  {({ getFieldValue }) =>
+                                    getFieldValue(['middlewares', field.name, 'mode']) === 'shared_attached' ? (
+                                      <Form.Item
+                                        name={[field.name, 'shared_instance_id']}
+                                        label="共享实例"
+                                        rules={[{ required: true, message: '请选择共享实例' }]}
+                                      >
+                                        <Select
+                                          options={(middlewareInstances.data?.items ?? [])
+                                            .filter((item) => item.shareable)
+                                            .map((item) => ({
+                                              value: item.id,
+                                              label: `#${item.id} ${item.name} (${item.share_scope || 'tenant'})`,
+                                            }))}
+                                        />
+                                      </Form.Item>
+                                    ) : (
+                                      <Form.Item
+                                        name={[field.name, 'template_name']}
+                                        label="中间件模板"
+                                        rules={[{ required: true, message: '请选择中间件模板' }]}
+                                      >
+                                        <Select
+                                          showSearch
+                                          loading={middlewareTemplates.isLoading}
+                                          optionFilterProp="label"
+                                          options={(middlewareTemplates.data?.items ?? []).map((item) => ({
+                                            value: item.name,
+                                            label: `${item.name} (${item.type} ${item.version})`,
+                                          }))}
+                                        />
+                                      </Form.Item>
+                                    )
+                                  }
+                                </Form.Item>
+                                <Form.Item name={[field.name, 'reset_hook']} label="Reset Hook（可选）">
+                                  <Input />
+                                </Form.Item>
+                              </div>
+                              <Button danger size="small" onClick={() => remove(field.name)}>
+                                移除中间件
+                              </Button>
+                            </Card>
+                          ))}
+                          <Button
+                            size="small"
+                            icon={<Plus size={13} />}
+                            onClick={() => add({ alias: '', mode: 'dedicated', template_name: middlewareTemplates.data?.items[0]?.name })}
+                          >
+                            添加初始中间件
                           </Button>
-                        </Card>
-                      ))}
-                      <Button
-                        size="small"
-                        icon={<Plus size={13} />}
-                        onClick={() => add({ alias: '', mode: 'dedicated', template_name: middlewareTemplates.data?.items[0]?.name })}
-                      >
-                        添加初始中间件
-                      </Button>
-                    </>
-                  )}
-                </Form.List>
-              </Section>
-            </PanelBody>
-          </Panel>
+                        </>
+                      )}
+                    </Form.List>
+                  </>
+                ),
+              },
+            ]}
+          />
         </Form>
       </Modal>
 
       <Modal
         open={Boolean(resetTarget)}
-        title={resetTarget ? `Reset 环境：${resetTarget.name}` : 'Reset 环境'}
+        title={resetTarget ? `重置环境：${resetTarget.name}` : '重置环境'}
         destroyOnHidden
-        okText="执行 Reset"
+        okText="执行重置"
         cancelText="取消"
         confirmLoading={reset.isPending}
         onCancel={() => setResetTarget(null)}
@@ -683,7 +714,7 @@ export function EnvironmentsView({
             <Checkbox>重置 Git 工作区</Checkbox>
           </Form.Item>
           <Form.Item name="reset_middlewares" valuePropName="checked">
-            <Checkbox>重跑中间件 Seed</Checkbox>
+            <Checkbox>重跑中间件初始化</Checkbox>
           </Form.Item>
           <Form.Item name="reset_browser" valuePropName="checked">
             <Checkbox>清空浏览器状态</Checkbox>
@@ -701,4 +732,16 @@ function environmentStatusTone(status: string): Tone {
   if (status === 'failed') return 'danger'
   if (status === 'deleted') return 'neutral'
   return 'warning'
+}
+
+function environmentStatusLabel(status: string): string {
+  const labels: Record<string, string> = {
+    running: '运行中',
+    stopped: '已停止',
+    failed: '失败',
+    creating: '创建中',
+    pending: '等待中',
+    deleted: '已删除',
+  }
+  return labels[status] || status
 }

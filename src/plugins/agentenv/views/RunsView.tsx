@@ -55,6 +55,7 @@ export function RunsView({
       ),
     enabled: Boolean(context.scope.cluster),
   })
+  const selectedEnvironment = environments.data?.items.find((item: EnvironmentInstance) => item.id === selectedEnvId)
   const runs = useQuery({
     queryKey: ['agentenv', 'runs', selectedEnvId],
     queryFn: ({ signal }) => context.api.listRuns(selectedEnvId, { signal }),
@@ -165,7 +166,7 @@ export function RunsView({
               title: '状态',
               dataIndex: 'status',
               width: 100,
-              render: (value: string) => <Tag color={toneTagColor(runStatusTone(value))}>{value}</Tag>,
+              render: (value: string) => <Tag color={toneTagColor(runStatusTone(value))}>{runStatusLabel(value)}</Tag>,
             },
             { title: '退出码', dataIndex: 'exit_code', width: 80, render: (value?: number | null) => value ?? '-' },
             { title: '创建时间', dataIndex: 'created_at', width: 190 },
@@ -185,7 +186,7 @@ export function RunsView({
                     size="small"
                     icon={<Ban size={13} />}
                     disabled={row.status !== 'queued' && row.status !== 'running'}
-                    loading={cancel.isPending}
+                    loading={cancel.isPending && cancel.variables === row.id}
                     onClick={() => cancel.mutate(row.id)}
                   >
                     取消
@@ -199,7 +200,7 @@ export function RunsView({
 
       <Modal
         open={startOpen}
-        title="下发非交互 Agent CLI E2E 任务"
+        title={selectedEnvironment ? `下发 E2E 任务 · ${selectedEnvironment.name}` : '下发 E2E 任务'}
         width="min(640px, 96vw)"
         destroyOnHidden
         okText="立即执行"
@@ -209,6 +210,12 @@ export function RunsView({
         onOk={() => form.submit()}
       >
         {dialogError ? <Alert className="mb-3" type="error" showIcon title={dialogError} /> : null}
+        {selectedEnvironment ? (
+          <div className="mb-3 text-sm text-ink-sub">
+            目标环境：<strong className="text-ink">{selectedEnvironment.name}</strong>{' '}
+            <span className="font-mono text-xs">{selectedEnvironment.id}</span>
+          </div>
+        ) : null}
         <Form form={form} layout="vertical" onFinish={(values) => start.mutate(values)}>
           <div className="grid gap-3 md:grid-cols-2">
             <Form.Item name="cli_name" label="Agent CLI">
@@ -246,8 +253,8 @@ function RunDetail({ context, run, onRefresh }: { context: AgentEnvContext; run:
   return (
     <div className="grid min-w-0 gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Tag color={toneTagColor(runStatusTone(run.status))}>{run.status}</Tag>
-        <span className="font-mono">Exit Code: {run.exit_code ?? '-'}</span>
+        <Tag color={toneTagColor(runStatusTone(run.status))}>{runStatusLabel(run.status)}</Tag>
+        <span className="font-mono">退出码：{run.exit_code ?? '-'}</span>
         <Button className="ml-auto" size="small" icon={<RefreshCw size={13} />} onClick={onRefresh}>
           刷新
         </Button>
@@ -302,4 +309,17 @@ function runStatusTone(status: string): Tone {
   if (status === 'failed' || status === 'timeout') return 'danger'
   if (status === 'cancelled') return 'neutral'
   return 'warning'
+}
+
+function runStatusLabel(status: string): string {
+  const labels: Record<string, string> = {
+    queued: '排队中',
+    running: '执行中',
+    succeeded: '已成功',
+    passed: '已通过',
+    failed: '失败',
+    timeout: '超时',
+    cancelled: '已取消',
+  }
+  return labels[status] || status
 }

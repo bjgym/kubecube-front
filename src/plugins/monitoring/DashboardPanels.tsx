@@ -1,6 +1,6 @@
 import { Alert, Button, Segmented, Select, Space, Statistic, Table, Typography } from 'antd'
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { monitorApi } from '@/api/observability'
 import { ErrorState, EmptyState, LoadingState } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
@@ -75,6 +75,7 @@ export function DashboardPanels({
   rangeMinutes,
   refreshMs,
   contextValues,
+  fallback,
 }: {
   contextKind: DashboardContextKind
   cluster: string
@@ -84,6 +85,8 @@ export function DashboardPanels({
   rangeMinutes: number
   refreshMs: number
   contextValues: Record<string, string>
+  /** Rendered only when the Dashboard definition is missing, empty or failed. */
+  fallback?: ReactNode
 }) {
   const resource = dashboardResourceName({ contextKind, workload, component })
   const definition = useQuery({
@@ -183,16 +186,31 @@ export function DashboardPanels({
   if (definition.isLoading) return <LoadingState text="正在加载 Dashboard 定义" minHeight={200} />
   if (definition.isError) {
     return (
-      <Alert
-        className="mb-4"
-        type="warning"
-        showIcon
-        message={fallbackNotice('failed', String((definition.error as Error)?.message || ''))}
-      />
+      <>
+        <Alert
+          className="mb-4"
+          type="warning"
+          showIcon
+          message={fallbackNotice('failed', String((definition.error as Error)?.message || ''))}
+        />
+        {fallback}
+      </>
     )
   }
-  if (!spec) return <Alert className="mb-4" type="info" showIcon message={fallbackNotice('missing')} />
-  if (!hasDashboardRows(rows)) return <Alert className="mb-4" type="info" showIcon message={fallbackNotice('empty')} />
+  if (!spec)
+    return (
+      <>
+        <Alert className="mb-4" type="info" showIcon message={fallbackNotice('missing')} />
+        {fallback}
+      </>
+    )
+  if (!hasDashboardRows(rows))
+    return (
+      <>
+        <Alert className="mb-4" type="info" showIcon message={fallbackNotice('empty')} />
+        {fallback}
+      </>
+    )
 
   return (
     <>

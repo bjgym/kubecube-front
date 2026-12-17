@@ -3,7 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Alert,
   Button,
+  Collapse,
   Descriptions,
+  Dropdown,
   InputNumber,
   Modal,
   Segmented,
@@ -16,8 +18,8 @@ import {
   Typography,
   message,
 } from 'antd'
-import type { TableColumnsType } from 'antd'
-import { ExternalLink, FileCode2, Pencil, RefreshCw, RotateCcw, ScrollText, TerminalSquare } from 'lucide-react'
+import type { MenuProps, TableColumnsType } from 'antd'
+import { ExternalLink, FileCode2, MoreHorizontal, Pencil, RefreshCw, RotateCcw, ScrollText, TerminalSquare } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { resourceApi, type ExternalAccessPort } from '@/api/resource'
 import { useResourceDefinition } from '@/api/resource-catalog'
@@ -501,7 +503,62 @@ export function ResourceDetailPage({
       void message.success('资源已删除')
       await ctx.router.navigate(scopedPath(ctx, `/control/${config.key}/list`))
     },
+    onError: (error) => void message.error(userFacingError(error)),
   })
+  const protectedResource = Boolean(resource && protectedSecret(resource))
+  const confirmEvict = () => {
+    Modal.confirm({
+      title: '驱逐 Pod',
+      content: `驱逐会终止 Pod ${name}，并由其控制器重建；确定继续吗？`,
+      okText: '确认驱逐',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        try {
+          await resourceApi.evictPod(scope.cluster, scope.namespace, name, {
+            apiVersion: 'policy/v1',
+            kind: 'Eviction',
+            metadata: { name, namespace: scope.namespace },
+          })
+          void message.success('已提交驱逐请求')
+          await queryClient.invalidateQueries({ queryKey: ['resource-detail', config.key] })
+        } catch (error) {
+          void message.error(userFacingError(error))
+        }
+      },
+    })
+  }
+  const confirmDelete = () => {
+    if (protectedResource) return
+    Modal.confirm({
+      title: '删除资源',
+      content: `删除后无法恢复，确定删除 ${name} 吗？`,
+      okText: '确认删除',
+      okButtonProps: { danger: true },
+      onOk: () => deleteMutation.mutateAsync(),
+    })
+  }
+  const moreActions: MenuProps['items'] = [
+    ...(config.key === 'pods' && writeAllowed ? [{ key: 'evict', danger: true, label: '驱逐 Pod', onClick: confirmEvict }] : []),
+    ...(writeAllowed
+      ? [
+          {
+            key: 'delete',
+            danger: true,
+            label: '删除资源',
+            disabled: protectedResource,
+            title: protectedResource ? '默认镜像拉取凭据不可在此删除' : undefined,
+            onClick: confirmDelete,
+          },
+        ]
+      : []),
+  ]
+  const yamlReadOnly = config.key === 'pods' || !writeAllowed
+  const yamlReadOnlyReason =
+    config.key === 'pods'
+      ? 'Pod 由控制器管理，不支持在此直接修改 YAML。'
+      : !writeAllowed
+        ? '当前账号没有修改该资源的权限，仅可查看。'
+        : undefined
 
   const eventRows = eventsQuery.data || []
   const conditions: Array<Record<string, any>> = Array.isArray(record(resource?.status).conditions)
@@ -682,6 +739,11 @@ export function ResourceDetailPage({
                 打开终端
               </Button>
             ) : null}
+            {moreActions?.length ? (
+              <Dropdown menu={{ items: moreActions }} trigger={['click']} placement="bottomRight">
+                <Button icon={<MoreHorizontal size={14} />}>更多</Button>
+              </Dropdown>
+            ) : null}
           </>
         }
       />
@@ -763,9 +825,17 @@ export function ResourceDetailPage({
                         />
                       </Section>
                     ) : null}
-                    <Section title="Spec 与 Status" className="mt-4">
-                      <CodeBlock>{toYAML({ spec: resource?.spec, status: resource?.status })}</CodeBlock>
-                    </Section>
+                    <Collapse
+                      size="small"
+                      className="mt-4"
+                      items={[
+                        {
+                          key: 'raw',
+                          label: 'Spec 与 Status（YAML）',
+                          children: <CodeBlock>{toYAML({ spec: resource?.spec, status: resource?.status })}</CodeBlock>,
+                        },
+                      ]}
+                    />
                     {config.key === 'pods' && resource ? (
                       <Section
                         title="容器"
@@ -1275,62 +1345,13 @@ export function ResourceDetailPage({
         open={yamlOpen}
         title={`${name} · YAML`}
         value={yamlContent}
-        readOnly={config.key === 'pods' || !writeAllowed}
+        readOnly={yamlReadOnly}
+        readOnlyReason={yamlReadOnlyReason}
         submitting={yamlSaving}
         onChange={setYamlContent}
         onCancel={() => setYamlOpen(false)}
         onSubmit={saveYaml}
       />
-      {config.key === 'pods' ? (
-        <Button
-          className="mt-3"
-          danger
-          onClick={() => {
-            const eviction = () =>
-              resourceApi
-                .evictPod(scope.cluster, scope.namespace, name, {
-                  apiVersion: 'policy/v1',
-                  kind: 'Eviction',
-                  metadata: { name, namespace: scope.namespace },
-                })
-                .then(async () => {
-                  void message.success('已提交驱逐请求')
-                  await queryClient.invalidateQueries({ queryKey: ['resource-detail', config.key] })
-                })
-            Modal.confirm({
-              title: '驱逐 Pod',
-              content: `驱逐会终止 Pod ${name}，并由其控制器重建；确定继续吗？`,
-              okText: '确认驱逐',
-              okButtonProps: { danger: true },
-              onOk: eviction,
-            })
-          }}
-        >
-          驱逐 Pod
-        </Button>
-      ) : null}
-      {writeAllowed || config.canEdit ? (
-        <Button
-          className="mt-3 ml-2"
-          danger
-          // The image-pull secret every workload in the cluster depends on is
-          // not deletable here; the list already refused it and the detail
-          // page must not offer a shorter path to the same damage.
-          disabled={Boolean(resource && protectedSecret(resource))}
-          title={resource && protectedSecret(resource) ? '默认镜像拉取凭据不可在此删除' : undefined}
-          onClick={() =>
-            Modal.confirm({
-              title: '删除资源',
-              content: `删除后无法恢复，确定删除 ${name} 吗？`,
-              okText: '确认删除',
-              okButtonProps: { danger: true },
-              onOk: () => deleteMutation.mutateAsync(),
-            })
-          }
-        >
-          删除资源
-        </Button>
-      ) : null}
     </div>
   )
 }

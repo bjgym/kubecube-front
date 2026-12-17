@@ -193,6 +193,12 @@ export function validateDraft(draft: PolicyDraft): string[] {
   if (draft.policyTypes.length === 0) {
     errors.push('至少选择一种策略类型（Ingress 或 Egress）。')
   }
+  if (draft.ingress.length > 0 && !draft.policyTypes.includes('Ingress')) {
+    errors.push('已填写入站规则，但未启用 Ingress 策略类型。')
+  }
+  if (draft.egress.length > 0 && !draft.policyTypes.includes('Egress')) {
+    errors.push('已填写出站规则，但未启用 Egress 策略类型。')
+  }
   draft.ingress.forEach((rule, index) => {
     errors.push(...validateRule(rule, `入站规则 ${index + 1}`))
   })

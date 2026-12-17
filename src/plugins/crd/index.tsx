@@ -384,6 +384,24 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
   const crd = crdQuery.data
   const definition = instanceDefinition(crd, version)
   const ready = Boolean(scope.cluster && definition && (!definition.namespaced || scope.namespace))
+  const openCrdYaml = () => {
+    if (!crd) return
+    setYamlMode('crd')
+    setYamlTitle(`${crd.metadata.name} · CRD 定义 YAML`)
+    setYamlContent(toYAML(crd))
+    setYamlOpen(true)
+  }
+  const editCrdDefinition = () => {
+    if (!crd) return
+    Modal.confirm({
+      title: '编辑 CRD 定义',
+      content: 'CRD 是集群级定义；修改会影响该类型的所有实例，并可能导致现有实例失效。',
+      okText: '继续编辑',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: openCrdYaml,
+    })
+  }
   const instanceQuery = useQuery({
     queryKey: ['crd-instances', scope.cluster, scope.namespace, name, version, pagination.pageNum, pagination.pageSize, sort],
     queryFn: () =>
@@ -521,19 +539,6 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
             >
               刷新
             </Button>
-            <Button
-              icon={<FileCode2 size={14} />}
-              disabled={!crd}
-              onClick={() => {
-                if (!crd) return
-                setYamlMode('crd')
-                setYamlTitle(`${crd.metadata.name} · CRD YAML`)
-                setYamlContent(toYAML(crd))
-                setYamlOpen(true)
-              }}
-            >
-              YAML 设置
-            </Button>
             <Button type="primary" icon={<Plus size={14} />} disabled={!ready} onClick={createInstance}>
               创建 {definition?.kind || '实例'}
             </Button>
@@ -553,7 +558,14 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
       {crd ? (
         <Panel className="mb-4">
           <PanelBody>
-            <Section title="定义信息">
+            <Section
+              title="定义信息"
+              extra={
+                <Button size="small" icon={<FileCode2 size={13} />} disabled={!crd} onClick={editCrdDefinition}>
+                  编辑 CRD 定义
+                </Button>
+              }
+            >
               <FieldGrid>
                 {[
                   ['API 组', crd.spec?.group || '—'],

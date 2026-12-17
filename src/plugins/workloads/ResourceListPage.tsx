@@ -555,6 +555,13 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
         title={`${yamlTarget?.metadata.name || ''} · YAML`}
         value={yamlContent}
         readOnly={config.key === 'pods' || !writeAllowed}
+        readOnlyReason={
+          config.key === 'pods'
+            ? 'Pod 由控制器管理，不支持在此直接修改 YAML。'
+            : !writeAllowed
+              ? '当前账号没有修改该资源的权限，仅可查看。'
+              : undefined
+        }
         submitting={yamlSaving}
         onChange={setYamlContent}
         onCancel={() => setYamlOpen(false)}

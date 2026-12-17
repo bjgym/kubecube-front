@@ -43,6 +43,8 @@ interface PermissionRow extends CatalogueItem {
   write: boolean
 }
 
+type PermissionDraft = Record<string, { read: boolean; write: boolean }>
+
 const identities: Array<{ value: RoleIdentity; label: string }> = [
   { value: 'platform', label: '平台角色' },
   { value: 'tenant', label: '租户角色' },
@@ -83,7 +85,7 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
   const queryClient = useQueryClient()
   const [selected, setSelected] = useState('')
   const [keyword, setKeyword] = useState('')
-  const [draft, setDraft] = useState<Record<string, { read: boolean; write: boolean }>>({})
+  const [draft, setDraft] = useState<{ role: string; items: PermissionDraft }>({ role: '', items: {} })
   const [createOpen, setCreateOpen] = useState(false)
   const [createForm] = Form.useForm<{ name: string; mode: 'empty' | 'inherit' }>()
 
@@ -120,30 +122,36 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
     enabled: Boolean(effectiveSelected),
   })
   const detail = detailQuery.data ? parseDetail(detailQuery.data) : undefined
+  // Edits belong to the role they were made on. If the selected role changes,
+  // the old draft is not consulted for the new role's rows or its save.
+  const draftItems = draft.role === effectiveSelected ? draft.items : {}
+  const hasDraft = Object.keys(draftItems).length > 0
   // Who actually holds this role: the bindings are the authority, and the page
   // gives the count and the names from the same list so they cannot disagree.
   const selectedSubjects = subjectsOfRole(bindings, effectiveSelected)
 
   const saveMutation = useMutation({
-    mutationFn: async () => {
-      if (!selectedRole || !detail) throw new Error('角色权限尚未加载')
+    mutationFn: async (payload: { roleName: string; identity: RoleIdentity; detail: RoleDetail; draft: PermissionDraft }) => {
       const items: Record<string, PermissionVerb> = {}
-      for (const item of catalogue.filter((entry) => entry.levels.includes(currentIdentity))) {
-        const verb = detail.items[item.name]
-        const permission = draft[item.name] || { read: verb === 'read' || verb === 'all', write: verb === 'write' || verb === 'all' }
+      for (const item of catalogue.filter((entry) => entry.levels.includes(payload.identity))) {
+        const verb = payload.detail.items[item.name]
+        const permission = payload.draft[item.name] || {
+          read: verb === 'read' || verb === 'all',
+          write: verb === 'write' || verb === 'all',
+        }
         if (permission?.read && permission.write) items[item.name] = 'all'
         else if (permission?.write) items[item.name] = 'write'
         else if (permission?.read) items[item.name] = 'read'
       }
-      await userApi.saveRoleItems(selectedRole.metadata.name, { scope: currentIdentity, items })
+      await userApi.saveRoleItems(payload.roleName, { scope: payload.identity, items })
     },
-    onSuccess: async () => {
+    onSuccess: async (_result, payload) => {
       void message.success('角色权限已保存')
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['roles', currentIdentity] }),
-        queryClient.invalidateQueries({ queryKey: ['role-detail', effectiveSelected] }),
+        queryClient.invalidateQueries({ queryKey: ['roles', payload.identity] }),
+        queryClient.invalidateQueries({ queryKey: ['role-detail', payload.roleName] }),
       ])
-      setDraft({})
+      setDraft((current) => (current.role === payload.roleName ? { role: '', items: {} } : current))
     },
   })
 
@@ -157,6 +165,7 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
       setCreateOpen(false)
       createForm.resetFields()
       setSelected(values.name)
+      setDraft({ role: '', items: {} })
       await queryClient.invalidateQueries({ queryKey: ['roles', currentIdentity] })
     },
   })
@@ -166,13 +175,14 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
     onSuccess: async () => {
       void message.success('角色已删除')
       setSelected('')
+      setDraft({ role: '', items: {} })
       await queryClient.invalidateQueries({ queryKey: ['roles', currentIdentity] })
     },
   })
 
   const rows: PermissionRow[] = catalogue.map((item) => {
     const verb = detail?.items[item.name]
-    const permission = draft[item.name] || { read: verb === 'read' || verb === 'all', write: verb === 'write' || verb === 'all' }
+    const permission = draftItems[item.name] || { read: verb === 'read' || verb === 'all', write: verb === 'write' || verb === 'all' }
     return { ...item, ...permission }
   })
   const columns: TableColumnsType<PermissionRow> = [
@@ -185,12 +195,16 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
         <Checkbox
           checked={row.read}
           disabled={!row.levels.includes(currentIdentity)}
-          onChange={(event) =>
-            setDraft((current) => ({
-              ...current,
-              [row.name]: { read: event.target.checked, write: event.target.checked ? current[row.name]?.write || false : false },
-            }))
-          }
+          onChange={(event) => {
+            const existing = draftItems[row.name] || { read: row.read, write: row.write }
+            setDraft({
+              role: effectiveSelected,
+              items: {
+                ...draftItems,
+                [row.name]: { read: event.target.checked, write: event.target.checked ? existing.write : false },
+              },
+            })
+          }}
         />
       ),
     },
@@ -201,12 +215,16 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
         <Checkbox
           checked={row.write}
           disabled={!row.levels.includes(currentIdentity)}
-          onChange={(event) =>
-            setDraft((current) => ({
-              ...current,
-              [row.name]: { read: event.target.checked ? true : current[row.name]?.read || false, write: event.target.checked },
-            }))
-          }
+          onChange={(event) => {
+            const existing = draftItems[row.name] || { read: row.read, write: row.write }
+            setDraft({
+              role: effectiveSelected,
+              items: {
+                ...draftItems,
+                [row.name]: { read: event.target.checked ? true : existing.read, write: event.target.checked },
+              },
+            })
+          }}
         />
       ),
     },
@@ -242,7 +260,11 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
         className="mb-4"
         value={currentIdentity}
         options={identities}
-        onChange={(value) => void ctx.router.navigate(`/platform/role/${String(value)}${ctx.router.search}`)}
+        onChange={(value) => {
+          setSelected('')
+          setDraft({ role: '', items: {} })
+          void ctx.router.navigate(`/platform/role/${String(value)}${ctx.router.search}`)
+        }}
       />
       <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
         <Panel>
@@ -261,7 +283,10 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                     className={`flex w-full items-start justify-between gap-3 rounded-md px-3 py-3 text-left ${
                       active ? 'bg-brand-soft' : 'hover:bg-hover'
                     }`}
-                    onClick={() => setSelected(roleName(role))}
+                    onClick={() => {
+                      setSelected(roleName(role))
+                      setDraft({ role: '', items: {} })
+                    }}
                   >
                     <span className="min-w-0">
                       <strong className="block">{String(record(role.spec).displayName || roleName(role))}</strong>
@@ -283,9 +308,12 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                 start={
                   <div>
                     <SectionTitle>{String(record(selectedRole.spec).displayName || roleName(selectedRole))}</SectionTitle>
-                    <Typography.Text type="secondary">
-                      {roleBuiltIn(selectedRole, detail) ? '内置角色只读' : subjectSummary(selectedSubjects)}
-                    </Typography.Text>
+                    <Space size={6}>
+                      <Typography.Text type="secondary">
+                        {roleBuiltIn(selectedRole, detail) ? '内置角色只读' : subjectSummary(selectedSubjects)}
+                      </Typography.Text>
+                      {hasDraft ? <Tag color={toneTagColor('warning')}>未保存</Tag> : null}
+                    </Space>
                   </div>
                 }
                 end={
@@ -312,9 +340,17 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                     ) : null}
                     <Button
                       type="primary"
-                      disabled={!detail || roleBuiltIn(selectedRole, detail)}
+                      disabled={!detail || roleBuiltIn(selectedRole, detail) || !hasDraft}
                       loading={saveMutation.isPending}
-                      onClick={() => saveMutation.mutate()}
+                      onClick={() => {
+                        if (!detail) return
+                        saveMutation.mutate({
+                          roleName: roleName(selectedRole),
+                          identity: currentIdentity,
+                          detail,
+                          draft: draftItems,
+                        })
+                      }}
                     >
                       保存权限
                     </Button>
@@ -330,9 +366,9 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                 locale={{ emptyText: '权限目录为空' }}
               />
               <div className="mt-5">
-                <Typography.Text strong>绑定主体</Typography.Text>
+                <Typography.Text strong>当前持有成员</Typography.Text>
                 <Typography.Paragraph type="secondary" className="!mb-2 text-xs">
-                  这些对象正通过 RoleBinding 持有该角色；删除角色前必须先解除绑定。
+                  删除角色前，需要先移除下列成员。
                 </Typography.Paragraph>
                 <Table
                   size="small"

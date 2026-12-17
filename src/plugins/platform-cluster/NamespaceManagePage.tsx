@@ -732,7 +732,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
       <PageHeader
         breadcrumbs={['平台治理', '资源管理']}
         title="空间管理"
-        description="跨集群查看空间的归属、层级、资源配额与元信息，或把已有命名空间纳入项目治理。"
+        description="查看空间的归属、配额与元信息，或纳管已有命名空间。"
         actions={
           <>
             <Button
@@ -812,7 +812,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
           type="warning"
           showIcon
           message={`${clusterTitle(activeClusterInfo)} 是命名空间粒度成员（受限）`}
-          description={`平台只被授权管理命名空间「${activeClusterInfo.managedNamespace || '—'}」。它不归属任何租户或项目，本页把它显示为受限空间；租户/项目空间纳管、配额与释放不适用，且只有平台管理员可查看。`}
+          description={`平台仅管理命名空间「${activeClusterInfo.managedNamespace || '—'}」，不归属租户或项目；纳管、配额与释放不适用，且只有平台管理员可查看。`}
         />
       ) : null}
       <Panel>
@@ -901,10 +901,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
         />
         {structuralRows.length ? (
           <PanelBody className="mt-4 border-t border-line pt-3.5">
-            <Section
-              title="结构命名空间"
-              description="平台为租户与项目自动创建，是空间树的中间层。工作负载请放在空间里：这些命名空间没有独立配额，其中的工作负载不会被租户账本统计，成员集群也会拒绝在此创建。"
-            >
+            <Section title="结构命名空间" description="平台自动创建，仅用于承载租户与项目层级；不要在这里部署工作负载，也不计入空间配额。">
               <Table
                 rowKey="key"
                 columns={columns.filter((column) => column.key !== 'actions')}
@@ -1004,7 +1001,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
           <Section
             title="初始资源配额"
             extra={<Switch checked={limited} checkedChildren="设置配额" unCheckedChildren="不设配额" onChange={setLimited} />}
-            description="CPU 单位为 Cores，内存和存储单位为 GiB；0 表示不设置该项限制。关闭“设置配额”时，空间不会创建 ResourceQuota。"
+            description="CPU 单位为 Cores，内存和存储单位为 GiB；0 表示不限制。"
           >
             {limited ? (
               <FieldGrid>

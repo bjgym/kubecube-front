@@ -63,9 +63,9 @@ function ToolsPage({ ctx }: { ctx: Context }) {
     setDownloading(true)
     setDownloadError('')
     try {
-      const response = await userApi.downloadKubeconfigs()
+      const response = await userApi.downloadKubeconfigs(scope.cluster || undefined)
       const content = await readKubeconfig(response.data)
-      downloadText(content, 'config.yaml')
+      downloadText(content, scope.cluster ? `kubeconfig-${scope.cluster}.yaml` : 'kubeconfig-all-clusters.yaml')
       void message.success('kubeconfig 已下载，请按配置步骤完成安装')
     } catch (reason) {
       setDownloadError(userFacingError(reason))
@@ -90,7 +90,7 @@ function ToolsPage({ ctx }: { ctx: Context }) {
       <PageHeader
         breadcrumbs={['资源管理', '常用工具']}
         title="常用工具"
-        description="下载专属 kubeconfig，在本地终端或浏览器中管理已授权的 Kubernetes 资源。"
+        description="下载当前账户的 kubeconfig，在本地使用 kubectl 管理已授权资源。"
         actions={
           <Button href="https://kubernetes.io/zh-cn/docs/tasks/tools/" target="_blank" rel="noopener noreferrer" icon={<Link size={14} />}>
             kubectl 官方文档
@@ -106,7 +106,7 @@ function ToolsPage({ ctx }: { ctx: Context }) {
             <div>
               <Space wrap className="mb-3">
                 <SectionTitle>kubeconfig</SectionTitle>
-                <Tag>{scope.cluster || '未选择集群'}</Tag>
+                <Tag>{scope.cluster || '全部集群'}</Tag>
                 {scope.namespace ? <Tag>{scope.namespace}</Tag> : null}
               </Space>
               <Typography.Paragraph type="secondary">
@@ -120,9 +120,11 @@ function ToolsPage({ ctx }: { ctx: Context }) {
                   loading={downloading}
                   onClick={() => void downloadKubeconfig()}
                 >
-                  {downloading ? '正在生成…' : '下载 kubeconfig'}
+                  {downloading ? '正在生成…' : scope.cluster ? '下载当前集群 kubeconfig' : '下载全部集群 kubeconfig'}
                 </Button>
-                <Typography.Text type="secondary">文件名：config.yaml</Typography.Text>
+                <Typography.Text type="secondary">
+                  文件名：{scope.cluster ? `kubeconfig-${scope.cluster}.yaml` : 'kubeconfig-all-clusters.yaml'}
+                </Typography.Text>
               </Space>
             </div>
             <div>

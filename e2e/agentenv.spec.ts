@@ -380,7 +380,7 @@ test('agentenv creates Multica environment with an integration credential refere
   await screenshot(page, 'agentenv-multica-create-credential-ref')
   await createDialog.getByRole('button', { name: '创建并编排', exact: true }).click()
   const environmentRow = page.getByRole('row').filter({ hasText: 'multica-credential-e2e' })
-  await expect(environmentRow).toContainText('running')
+  await expect(environmentRow).toContainText('运行中')
   await expect(createDialog).toBeHidden()
   const namespaceCell = environmentRow.getByRole('cell').nth(1)
   await expect(namespaceCell).toHaveCSS('white-space', 'nowrap')
@@ -649,7 +649,7 @@ test('agentenv manages a templateless environment, dynamic middleware, sharing, 
   await expect(createDialog.getByLabel('Runtime 镜像（可选）')).toHaveAttribute('placeholder', '留空使用内置 Agent Runtime 镜像')
   await createDialog.getByRole('button', { name: '创建并编排', exact: true }).click()
   const environmentRow = page.getByRole('row').filter({ hasText: 'dynamic-e2e' })
-  await expect(environmentRow).toContainText('running')
+  await expect(environmentRow).toContainText('运行中')
   expect(createPayload).not.toBeNull()
   expect(createPayload).not.toHaveProperty('template_id')
 

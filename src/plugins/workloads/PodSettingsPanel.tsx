@@ -428,9 +428,6 @@ export function PodSettingsPanel({
           <Field label="失败重试上限（backoffLimit）">
             <InputNumber min={0} value={pod.jobBackoffLimit ?? 6} onChange={(value) => patch({ jobBackoffLimit: Number(value ?? 0) })} />
           </Field>
-          <Field label="并发策略">
-            <Typography.Text type="secondary">Job 不会被调度器重复触发，此项仅 CronJob 使用。</Typography.Text>
-          </Field>
         </>
       ) : null}
 

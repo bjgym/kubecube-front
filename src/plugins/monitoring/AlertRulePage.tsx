@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Card, Input, Modal, Segmented, Select, Space, Table, Tag, Typography, message } from 'antd'
+import { Alert, Button, Card, Collapse, Input, Modal, Segmented, Select, Space, Table, Tag, Typography, message } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -606,45 +606,59 @@ export function AlertRuleEditorPage({
                       />
                     </Field>
                   )}
-                  {rule.kind === 'alert' ? (
-                    <>
-                      <FieldGrid className="mt-4">
-                        <Field label="摘要 summary">
-                          <Input
-                            value={rule.summary}
-                            placeholder="例如 {{ $labels.instance }} CPU 过高"
-                            onChange={(event) => updateRule(group.id, rule.id, { summary: event.target.value })}
-                          />
-                        </Field>
-                        <Field label="Runbook URL">
-                          <Input
-                            value={rule.runbookUrl}
-                            placeholder="https://…"
-                            onChange={(event) => updateRule(group.id, rule.id, { runbookUrl: event.target.value })}
-                          />
-                        </Field>
-                      </FieldGrid>
-                      <Field label="描述 description">
-                        <Input.TextArea
-                          rows={2}
-                          value={rule.description}
-                          onChange={(event) => updateRule(group.id, rule.id, { description: event.target.value })}
-                        />
-                      </Field>
-                    </>
-                  ) : null}
-                  <FieldGrid className="mt-4">
-                    <RuleKeyValueField
-                      label="额外 Labels（每行 key=value）"
-                      rows={rule.labels}
-                      onChange={(labels) => updateRule(group.id, rule.id, { labels })}
-                    />
-                    <RuleKeyValueField
-                      label="额外 Annotations（每行 key=value）"
-                      rows={rule.annotations}
-                      onChange={(annotations) => updateRule(group.id, rule.id, { annotations })}
-                    />
-                  </FieldGrid>
+                  <Collapse
+                    size="small"
+                    className="mt-4"
+                    items={[
+                      {
+                        key: 'details',
+                        label: '告警说明与额外标签（可选）',
+                        children: (
+                          <>
+                            {rule.kind === 'alert' ? (
+                              <>
+                                <FieldGrid>
+                                  <Field label="摘要 summary">
+                                    <Input
+                                      value={rule.summary}
+                                      placeholder="例如 {{ $labels.instance }} CPU 过高"
+                                      onChange={(event) => updateRule(group.id, rule.id, { summary: event.target.value })}
+                                    />
+                                  </Field>
+                                  <Field label="Runbook URL">
+                                    <Input
+                                      value={rule.runbookUrl}
+                                      placeholder="https://…"
+                                      onChange={(event) => updateRule(group.id, rule.id, { runbookUrl: event.target.value })}
+                                    />
+                                  </Field>
+                                </FieldGrid>
+                                <Field label="描述 description">
+                                  <Input.TextArea
+                                    rows={2}
+                                    value={rule.description}
+                                    onChange={(event) => updateRule(group.id, rule.id, { description: event.target.value })}
+                                  />
+                                </Field>
+                              </>
+                            ) : null}
+                            <FieldGrid>
+                              <RuleKeyValueField
+                                label="额外 Labels（每行 key=value）"
+                                rows={rule.labels}
+                                onChange={(labels) => updateRule(group.id, rule.id, { labels })}
+                              />
+                              <RuleKeyValueField
+                                label="额外 Annotations（每行 key=value）"
+                                rows={rule.annotations}
+                                onChange={(annotations) => updateRule(group.id, rule.id, { annotations })}
+                              />
+                            </FieldGrid>
+                          </>
+                        ),
+                      },
+                    ]}
+                  />
                   <div className="mt-3 flex justify-end">
                     <Button
                       type="text"

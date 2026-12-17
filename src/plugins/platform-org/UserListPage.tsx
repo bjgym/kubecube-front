@@ -284,6 +284,7 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
                   placeholder="搜索登录账号"
                   value={searchInput}
                   onChange={(event) => setSearchInput(event.target.value)}
+                  onClear={clearSearch}
                   onPressEnter={() => {
                     setSearch(searchInput.trim())
                     setPagination((current) => ({ ...current, pageNum: 1 }))

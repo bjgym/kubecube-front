@@ -221,8 +221,8 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
               columns={[
                 { title: 'ID', dataIndex: 'id', width: 70 },
                 { title: '网关名', dataIndex: 'name', minWidth: 150 },
-                { title: '类型', dataIndex: 'type', width: 100 },
-                { title: '方向', dataIndex: 'direction', width: 120 },
+                { title: '类型', dataIndex: 'type', width: 110, render: (value: string) => gatewayTypeLabel(value) },
+                { title: '方向', dataIndex: 'direction', width: 120, render: (value: string) => directionLabel(value) },
                 {
                   title: '源服务与端口',
                   key: 'target',
@@ -236,10 +236,22 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
                   fixed: 'right',
                   render: (_value, row) => (
                     <Space size={0}>
-                      <Button type="link" size="small" loading={deploy.isPending} onClick={() => deploy.mutate(row)}>
+                      <Button
+                        type="link"
+                        size="small"
+                        loading={deploy.isPending && deploy.variables?.id === row.id}
+                        disabled={undeploy.isPending && undeploy.variables?.id === row.id}
+                        onClick={() => deploy.mutate(row)}
+                      >
                         部署
                       </Button>
-                      <Button type="link" size="small" loading={undeploy.isPending} onClick={() => undeploy.mutate(row)}>
+                      <Button
+                        type="link"
+                        size="small"
+                        loading={undeploy.isPending && undeploy.variables?.id === row.id}
+                        disabled={deploy.isPending && deploy.variables?.id === row.id}
+                        onClick={() => undeploy.mutate(row)}
+                      >
                         下线
                       </Button>
                       <Popconfirm
@@ -294,13 +306,15 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
                 { title: '网关 ID', dataIndex: 'gateway_id', width: 85 },
                 { title: '实例 ID', dataIndex: 'instance_id', width: 85 },
                 { title: '目标集群', dataIndex: 'service_cluster', width: 140 },
-                { title: '方向', dataIndex: 'direction', width: 120 },
+                { title: '方向', dataIndex: 'direction', width: 120, render: (value: string) => directionLabel(value) },
                 { title: '端点', dataIndex: 'endpoint', minWidth: 200 },
                 {
                   title: '状态',
                   dataIndex: 'status',
                   width: 100,
-                  render: (value: string) => <Tag color={value === 'active' ? 'success' : 'warning'}>{value}</Tag>,
+                  render: (value: string) => (
+                    <Tag color={value === 'active' ? 'success' : value === 'failed' ? 'error' : 'warning'}>{routeStatusLabel(value)}</Tag>
+                  ),
                 },
                 {
                   title: '操作',
@@ -309,8 +323,14 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
                   fixed: 'right',
                   render: (_value, row) => (
                     <Space size={0}>
-                      <Button type="link" size="small" loading={activate.isPending} onClick={() => activate.mutate(row.id)}>
-                        激活
+                      <Button
+                        type="link"
+                        size="small"
+                        disabled={row.status === 'active'}
+                        loading={activate.isPending && activate.variables === row.id}
+                        onClick={() => activate.mutate(row.id)}
+                      >
+                        {row.status === 'active' ? '已激活' : '激活'}
                       </Button>
                       <Popconfirm
                         title={`删除路由 #${row.id}？`}
@@ -364,10 +384,22 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
               <Input />
             </Form.Item>
             <Form.Item name="type" label="网关类型">
-              <Select options={[{ value: 'nodeport' }, { value: 'ingress' }, { value: 'proxy' }]} />
+              <Select
+                options={[
+                  { value: 'nodeport', label: 'NodePort' },
+                  { value: 'ingress', label: 'Ingress' },
+                  { value: 'proxy', label: 'Proxy' },
+                ]}
+              />
             </Form.Item>
             <Form.Item name="direction" label="流量方向">
-              <Select options={[{ value: 'b_to_a' }, { value: 'a_to_b' }, { value: 'bidirectional' }]} />
+              <Select
+                options={[
+                  { value: 'b_to_a', label: 'B → A' },
+                  { value: 'a_to_b', label: 'A → B' },
+                  { value: 'bidirectional', label: '双向' },
+                ]}
+              />
             </Form.Item>
             {gatewayType === 'proxy' ? (
               <Form.Item name="proxy_remote_host" label="远端主机" rules={[{ required: true, message: '请输入远端主机' }]}>
@@ -445,7 +477,13 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
               <Input />
             </Form.Item>
             <Form.Item name="direction" label="方向">
-              <Select options={[{ value: 'b_to_a' }, { value: 'a_to_b' }, { value: 'bidirectional' }]} />
+              <Select
+                options={[
+                  { value: 'b_to_a', label: 'B → A' },
+                  { value: 'a_to_b', label: 'A → B' },
+                  { value: 'bidirectional', label: '双向' },
+                ]}
+              />
             </Form.Item>
             <Form.Item name="endpoint" label="访问端点" rules={[{ required: true, message: '请输入访问端点' }]}>
               <Input placeholder="192.0.2.21:31000" />
@@ -463,6 +501,18 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
 function specString(gateway: GatewayItem, key: string): string {
   const value = gateway.spec?.[key]
   return typeof value === 'string' ? value : ''
+}
+
+function gatewayTypeLabel(type: string): string {
+  return type === 'nodeport' ? 'NodePort' : type === 'ingress' ? 'Ingress' : type === 'proxy' ? 'Proxy' : type
+}
+
+function directionLabel(direction: string): string {
+  return direction === 'b_to_a' ? 'B → A' : direction === 'a_to_b' ? 'A → B' : direction === 'bidirectional' ? '双向' : direction
+}
+
+function routeStatusLabel(status: string): string {
+  return status === 'active' ? '已激活' : status === 'failed' ? '激活失败' : status === 'pending' ? '待激活' : status
 }
 
 function specNumber(gateway: GatewayItem, key: string): number {

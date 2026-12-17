@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Segmented, Select, Space, Typography } from 'antd'
 import { RefreshCw } from 'lucide-react'
 import { useState } from 'react'
@@ -67,10 +67,64 @@ async function queryDashboard(context: PrometheusContext, rangeMinutes: number):
   }
 }
 
+function BuiltInDashboard({ context, rangeMinutes, refreshMs }: { context: PrometheusContext; rangeMinutes: number; refreshMs: number }) {
+  const query = useQuery({
+    queryKey: ['monitoring-dashboard', context.cluster, context.namespace, rangeMinutes],
+    queryFn: () => queryDashboard(context, rangeMinutes),
+    enabled: Boolean(context.cluster && context.namespace),
+    refetchInterval: refreshMs || false,
+  })
+  return (
+    <>
+      {query.isError ? (
+        <div className="mb-4">
+          <ErrorState title="内置指标加载失败。" description={userFacingError(query.error)} onRetry={() => void query.refetch()} />
+        </div>
+      ) : null}
+      {query.data?.metrics.length ? (
+        <MetricGroup aria-label="核心指标">
+          {query.data.metrics.map((metric) => {
+            const formatted = formatMetric(metric.value, metric.unit)
+            return (
+              <Metric
+                key={metric.key}
+                label={metric.label}
+                value={formatted.value}
+                suffix={formatted.unit}
+                caption={metric.caption}
+                loading={query.isLoading}
+              />
+            )
+          })}
+        </MetricGroup>
+      ) : null}
+      <div className="mt-4 grid gap-4 xl:grid-cols-2">
+        {(query.data?.charts || []).map(({ definition, state }) => (
+          <Panel key={definition.key}>
+            <PanelBody>
+              <Section title={definition.title} description={definition.description}>
+                {state.series.length ? (
+                  <EChart option={chartOption(definition, state)} ariaLabel={definition.title} />
+                ) : query.isLoading ? (
+                  <LoadingState text="正在加载监控数据" minHeight={280} />
+                ) : (
+                  <EmptyState text="暂无监控数据" minHeight={280} />
+                )}
+              </Section>
+            </PanelBody>
+          </Panel>
+        ))}
+      </div>
+    </>
+  )
+}
+
 export function DashboardPage() {
   const scope = useScopeState()
+  const queryClient = useQueryClient()
   const [rangeMinutes, setRangeMinutes] = useState(60)
   const [refreshMs, setRefreshMs] = useState(0)
+  const [refreshing, setRefreshing] = useState(false)
   const ready = Boolean(scope.cluster && scope.namespace)
   const context: PrometheusContext = {
     contextKind: 'namespace',
@@ -80,9 +134,8 @@ export function DashboardPage() {
     instance: '',
     node: '',
   }
-  // The platform's own Dashboard CR is the first source: its rows and panels
-  // are what the console shipped, and the built-in metric view is the fallback
-  // when a context has no definition.
+  // The platform's Dashboard CR is the source; the built-in metric view is
+  // rendered inside DashboardPanels only when that definition is unavailable.
   const dashboardValues = {
     tenant: scope.tenant,
     project: scope.project,
@@ -92,12 +145,19 @@ export function DashboardPage() {
     workload: '',
     node: '',
   }
-  const query = useQuery({
-    queryKey: ['monitoring-dashboard', scope.cluster, scope.namespace, rangeMinutes],
-    queryFn: () => queryDashboard(context, rangeMinutes),
-    enabled: ready,
-    refetchInterval: refreshMs || false,
-  })
+  const refresh = async () => {
+    setRefreshing(true)
+    try {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['monitoring-dashboard', scope.cluster, scope.namespace] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard-definition', scope.cluster] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard-variables', scope.cluster] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard-panels', scope.cluster, scope.namespace] }),
+      ])
+    } finally {
+      setRefreshing(false)
+    }
+  }
 
   return (
     <div>
@@ -106,7 +166,7 @@ export function DashboardPage() {
         title="资源监控"
         description={`${scope.namespace || (scope.allNamespaces ? '全部空间' : '当前空间')} · ${scope.cluster || '未选择集群'}，查看资源用量与趋势。`}
         actions={
-          <Button icon={<RefreshCw size={14} />} loading={query.isFetching} disabled={!ready} onClick={() => void query.refetch()}>
+          <Button icon={<RefreshCw size={14} />} loading={refreshing} disabled={!ready} onClick={() => void refresh()}>
             立即刷新
           </Button>
         }
@@ -126,15 +186,6 @@ export function DashboardPage() {
       ) : !scope.namespace ? (
         <Alert className="mb-4" type="warning" showIcon message="请选择一个空间查看资源监控" />
       ) : null}
-      {query.isError ? (
-        <div className="mb-4">
-          <ErrorState
-            title="监控刷新失败，当前仍显示上次成功加载的数据。"
-            description={userFacingError(query.error)}
-            onRetry={() => void query.refetch()}
-          />
-        </div>
-      ) : null}
       {ready ? (
         <DashboardPanels
           contextKind="namespace"
@@ -143,48 +194,8 @@ export function DashboardPage() {
           rangeMinutes={rangeMinutes}
           refreshMs={refreshMs}
           contextValues={dashboardValues}
+          fallback={<BuiltInDashboard context={context} rangeMinutes={rangeMinutes} refreshMs={refreshMs} />}
         />
-      ) : null}
-      {ready ? (
-        <>
-          <Typography.Text type="secondary" className="mt-2 mb-2 block">
-            以下为内置指标视图，作为 Dashboard 定义缺失或不可用时的兜底。
-          </Typography.Text>
-          {query.data?.metrics.length ? (
-            <MetricGroup aria-label="核心指标">
-              {query.data.metrics.map((metric) => {
-                const formatted = formatMetric(metric.value, metric.unit)
-                return (
-                  <Metric
-                    key={metric.key}
-                    label={metric.label}
-                    value={formatted.value}
-                    suffix={formatted.unit}
-                    caption={metric.caption}
-                    loading={query.isLoading}
-                  />
-                )
-              })}
-            </MetricGroup>
-          ) : null}
-          <div className="mt-4 grid gap-4 xl:grid-cols-2">
-            {(query.data?.charts || []).map(({ definition, state }) => (
-              <Panel key={definition.key}>
-                <PanelBody>
-                  <Section title={definition.title} description={definition.description}>
-                    {state.series.length ? (
-                      <EChart option={chartOption(definition, state)} ariaLabel={definition.title} />
-                    ) : query.isLoading ? (
-                      <LoadingState text="正在加载监控数据" minHeight={280} />
-                    ) : (
-                      <EmptyState text="暂无监控数据" minHeight={280} />
-                    )}
-                  </Section>
-                </PanelBody>
-              </Panel>
-            ))}
-          </div>
-        </>
       ) : null}
     </div>
   )

@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Input, Select, Typography } from 'antd'
 import { RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
@@ -55,10 +55,12 @@ async function queryComponentPanels(context: PrometheusContext) {
 
 export function ComponentMonitorPage() {
   const scope = useScopeState()
+  const queryClient = useQueryClient()
   const platformControlCluster = scope.clusters.find((item) => !item.isMemberCluster)?.clusterName || ''
   const [cluster, setCluster] = useState(platformControlCluster)
   const [selected, setSelected] = useState('')
   const [keyword, setKeyword] = useState('')
+  const [refreshing, setRefreshing] = useState(false)
   const clusters = scope.clusters.filter((item) => !item.isMemberCluster)
   const targetCluster = cluster || platformControlCluster || clusters[0]?.clusterName || ''
   const dashboardsQuery = useQuery({
@@ -79,12 +81,20 @@ export function ComponentMonitorPage() {
     instance: '',
     node: '',
   }
-  const panelsQuery = useQuery({
-    queryKey: ['component-panels', targetCluster, active?.metadata.name],
-    queryFn: () => queryComponentPanels(context),
-    enabled: Boolean(targetCluster && active),
-    refetchInterval: 60_000,
-  })
+  const refresh = async () => {
+    setRefreshing(true)
+    try {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['component-dashboards', targetCluster] }),
+        queryClient.invalidateQueries({ queryKey: ['component-panels', targetCluster] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard-definition', targetCluster] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard-variables', targetCluster] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard-panels', targetCluster] }),
+      ])
+    } finally {
+      setRefreshing(false)
+    }
+  }
 
   return (
     <div>
@@ -102,17 +112,17 @@ export function ComponentMonitorPage() {
               onChange={setCluster}
               popupMatchSelectWidth={false}
             />
-            <Button icon={<RefreshCw size={14} />} loading={dashboardsQuery.isFetching} onClick={() => void dashboardsQuery.refetch()}>
+            <Button icon={<RefreshCw size={14} />} loading={refreshing} onClick={() => void refresh()}>
               刷新
             </Button>
           </>
         }
       />
-      {dashboardsQuery.isError || panelsQuery.isError ? (
+      {dashboardsQuery.isError ? (
         <div className="mb-3">
           <ErrorState
             title="组件监控数据加载失败"
-            description={userFacingError(dashboardsQuery.error || panelsQuery.error)}
+            description={userFacingError(dashboardsQuery.error)}
             onRetry={() => void dashboardsQuery.refetch()}
           />
         </div>
@@ -172,38 +182,8 @@ export function ComponentMonitorPage() {
               workload: '',
               node: '',
             }}
+            fallback={<ComponentBuiltInPanels context={context} component={active.metadata.name} />}
           />
-          {panelsQuery.data?.metrics.length ? (
-            <MetricGroup aria-label="组件核心指标">
-              {panelsQuery.data.metrics.map((metric) => {
-                const formatted = formatMetric(metric.value, metric.unit)
-                return (
-                  <Metric
-                    key={metric.key}
-                    label={metric.label}
-                    value={formatted.value}
-                    suffix={formatted.unit}
-                    loading={panelsQuery.isLoading}
-                  />
-                )
-              })}
-            </MetricGroup>
-          ) : null}
-          <div className="mt-4 grid gap-4 xl:grid-cols-2">
-            {(panelsQuery.data?.charts || []).map(({ chart, state }) => (
-              <Panel key={chart.key}>
-                <PanelBody>
-                  <Section title={chart.title} description={chart.description}>
-                    {state.series.length ? (
-                      <EChart option={chartOption(chart, state)} ariaLabel={chart.title} />
-                    ) : (
-                      <EmptyState text="暂无监控数据" minHeight={240} />
-                    )}
-                  </Section>
-                </PanelBody>
-              </Panel>
-            ))}
-          </div>
         </>
       ) : (
         <Panel>
@@ -213,6 +193,49 @@ export function ComponentMonitorPage() {
         </Panel>
       )}
     </div>
+  )
+}
+
+function ComponentBuiltInPanels({ context, component }: { context: PrometheusContext; component: string }) {
+  const query = useQuery({
+    queryKey: ['component-panels', context.cluster, component],
+    queryFn: () => queryComponentPanels(context),
+    enabled: Boolean(context.cluster && component),
+    refetchInterval: 60_000,
+  })
+  return (
+    <>
+      {query.isError ? (
+        <div className="mb-3">
+          <ErrorState title="组件监控数据加载失败" description={userFacingError(query.error)} onRetry={() => void query.refetch()} />
+        </div>
+      ) : null}
+      {query.data?.metrics.length ? (
+        <MetricGroup aria-label="组件核心指标">
+          {query.data.metrics.map((metric) => {
+            const formatted = formatMetric(metric.value, metric.unit)
+            return (
+              <Metric key={metric.key} label={metric.label} value={formatted.value} suffix={formatted.unit} loading={query.isLoading} />
+            )
+          })}
+        </MetricGroup>
+      ) : null}
+      <div className="mt-4 grid gap-4 xl:grid-cols-2">
+        {(query.data?.charts || []).map(({ chart, state }) => (
+          <Panel key={chart.key}>
+            <PanelBody>
+              <Section title={chart.title} description={chart.description}>
+                {state.series.length ? (
+                  <EChart option={chartOption(chart, state)} ariaLabel={chart.title} />
+                ) : (
+                  <EmptyState text="暂无监控数据" minHeight={240} />
+                )}
+              </Section>
+            </PanelBody>
+          </Panel>
+        ))}
+      </div>
+    </>
   )
 }
 

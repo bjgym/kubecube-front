@@ -482,7 +482,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
         <Button icon={<ChevronLeft size={14} />} disabled={active === 0} onClick={() => setActive((value) => Math.max(0, value - 1))}>
           上一步
         </Button>
-        <Typography.Text type="secondary">未完成的步骤不会自动跳过。</Typography.Text>
+        <Typography.Text type="secondary">可点击步骤切换。</Typography.Text>
         {active < steps.length - 1 ? (
           <Button type="primary" onClick={() => setActive((value) => Math.min(steps.length - 1, value + 1))}>
             下一步 <ChevronRight size={14} />

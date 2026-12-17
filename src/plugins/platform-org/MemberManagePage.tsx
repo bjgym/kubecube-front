@@ -343,7 +343,7 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
       <PageHeader
         breadcrumbs={['平台治理', '组织管理']}
         title="成员管理"
-        description={`${control ? `管控集群：${control}` : '正在加载管控集群'}，按租户或项目维护成员及角色授权。成员数据来自账号的 scopeBindings，角色变更与移除由授权绑定接口执行。`}
+        description={`${control ? `管控集群：${control}` : '正在加载管控集群'}，按租户或项目维护成员与角色。`}
         actions={
           <>
             <Button
@@ -359,10 +359,7 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
               disabled={!scopeName}
               onClick={() => {
                 setEditingMember(undefined)
-                addForm.setFieldsValue({
-                  user: name(users[0]),
-                  role: roleOptions.find((role) => role === `${memberScope}-admin`) || roleOptions[0],
-                })
+                addForm.resetFields()
                 setMemberOpen(true)
               }}
             >
@@ -377,7 +374,7 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
           className="mb-3"
           type="error"
           showIcon
-          message="授权绑定读取失败，成员列表仍显示账号中的授权记录，但修改角色与移除成员已暂停。"
+          message="角色绑定读取失败，暂时不能修改角色或移除成员。"
           description={bindingProblem}
         />
       ) : null}
@@ -476,11 +473,17 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
             <Select
               showSearch
               optionFilterProp="label"
+              placeholder="选择成员账号"
               options={users.map((user) => ({ label: `${displayName(user)} (${name(user)})`, value: name(user) }))}
             />
           </Form.Item>
           <Form.Item name="role" label="角色" rules={[{ required: true, message: '请选择角色' }]}>
-            <Select showSearch optionFilterProp="label" options={roleOptions.map((role) => ({ label: role, value: role }))} />
+            <Select
+              showSearch
+              optionFilterProp="label"
+              placeholder="选择角色"
+              options={roleOptions.map((role) => ({ label: role, value: role }))}
+            />
           </Form.Item>
         </Form>
       </Modal>
@@ -519,7 +522,7 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
             name="role"
             label="新角色"
             rules={[{ required: true, message: '请选择新角色' }]}
-            extra="修改会先撤销当前角色的授权绑定，再按新角色重新授权。"
+            extra="修改后，该成员在此范围的角色会替换为新角色。"
           >
             <Select showSearch optionFilterProp="label" options={roleOptions.map((role) => ({ label: role, value: role }))} />
           </Form.Item>

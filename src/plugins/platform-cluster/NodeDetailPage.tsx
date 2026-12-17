@@ -133,7 +133,11 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
             <Button icon={<FileCode2 size={14} />} disabled={!node} onClick={() => setYamlOpen(true)}>
               只读 YAML
             </Button>
-            <Button icon={<RefreshCw size={14} />} loading={nodeQuery.isFetching} onClick={() => void nodeQuery.refetch()}>
+            <Button
+              icon={<RefreshCw size={14} />}
+              loading={nodeQuery.isFetching || podsQuery.isFetching}
+              onClick={() => void Promise.all([nodeQuery.refetch(), podsQuery.refetch()])}
+            >
               刷新
             </Button>
           </>

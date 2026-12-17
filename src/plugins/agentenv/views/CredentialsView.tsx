@@ -212,6 +212,7 @@ export function CredentialsView({
 }) {
   const queryClient = useQueryClient()
   const [section, setSection] = useState<'mcp' | 'models' | 'integrations' | 'registry'>('mcp')
+  const envScoped = section === 'mcp' || section === 'models'
   const [providerOpen, setProviderOpen] = useState(false)
   const [integrationOpen, setIntegrationOpen] = useState(false)
   const [editingProvider, setEditingProvider] = useState<LLMProvider | null>(null)
@@ -602,23 +603,38 @@ export function CredentialsView({
 
   return (
     <section className="grid min-w-0 gap-3" data-testid="agentenv-credentials-view">
+      <Tabs
+        activeKey={section}
+        onChange={(key) => setSection(key as typeof section)}
+        items={[
+          { key: 'mcp', label: 'MCP 接入' },
+          { key: 'models', label: '模型与虚拟 Key' },
+          { key: 'integrations', label: '集成凭据' },
+          { key: 'registry', label: '内置镜像仓' },
+        ]}
+      />
+
       <div className="flex flex-wrap items-center gap-2">
-        <Typography.Text strong>目标环境</Typography.Text>
-        <Select
-          className="w-80"
-          value={selectedEnvId || undefined}
-          placeholder="选择环境实例"
-          loading={environments.isLoading}
-          options={(environments.data?.items ?? []).map((item: EnvironmentInstance) => ({
-            value: item.id,
-            label: `${item.name} (${item.id})`,
-          }))}
-          onChange={(value) => {
-            onSelectEnvironment(value)
-            setIssued(null)
-            setIssuedMcp(null)
-          }}
-        />
+        {envScoped ? (
+          <>
+            <Typography.Text strong>当前环境</Typography.Text>
+            <Select
+              className="w-80"
+              value={selectedEnvId || undefined}
+              placeholder="选择环境实例"
+              loading={environments.isLoading}
+              options={(environments.data?.items ?? []).map((item: EnvironmentInstance) => ({
+                value: item.id,
+                label: `${item.name} (${item.id})`,
+              }))}
+              onChange={(value) => {
+                onSelectEnvironment(value)
+                setIssued(null)
+                setIssuedMcp(null)
+              }}
+            />
+          </>
+        ) : null}
         <Button
           className="ml-auto"
           icon={<RefreshCw size={14} />}
@@ -645,17 +661,6 @@ export function CredentialsView({
           刷新
         </Button>
       </div>
-
-      <Tabs
-        activeKey={section}
-        onChange={(key) => setSection(key as typeof section)}
-        items={[
-          { key: 'mcp', label: 'MCP 接入' },
-          { key: 'models', label: '模型与虚拟 Key' },
-          { key: 'integrations', label: '集成凭据' },
-          { key: 'registry', label: '内置镜像仓' },
-        ]}
-      />
 
       {section === 'mcp' && sessions.error ? (
         <Alert type="error" showIcon title="MCP 会话加载失败" description={errorMessage(sessions.error)} />
@@ -865,6 +870,27 @@ export function CredentialsView({
                       render: (value: MCPGatewayToken['scope_type']) => (
                         <Tag>{value === 'ci' ? 'CI 流水线' : value === 'env' ? '环境' : '个人 Agent'}</Tag>
                       ),
+                    },
+                    {
+                      title: '工具权限',
+                      dataIndex: 'allowed_tools',
+                      width: 160,
+                      render: (tools?: string[]) => {
+                        const list = tools || []
+                        const readOnly = list.length > 0 && list.every((tool) => gatewayReadTools.includes(tool))
+                        return (
+                          <Tag
+                            color={list.length === 0 || !readOnly ? 'warning' : 'success'}
+                            title={list.length ? list.join('、') : '未限制工具，包含写入与删除'}
+                          >
+                            {list.length === 0
+                              ? '全部工具（含写入）'
+                              : readOnly
+                                ? `只读 · ${list.length} 项`
+                                : `含写入 · ${list.length} 项`}
+                          </Tag>
+                        )
+                      },
                     },
                     {
                       title: '租户/项目',
@@ -1161,7 +1187,7 @@ export function CredentialsView({
                             danger
                             size="small"
                             disabled={row.status !== 'active'}
-                            loading={revokeKey.isPending}
+                            loading={revokeKey.isPending && revokeKey.variables === row.id}
                             onClick={() => revokeKey.mutate(row.id)}
                           >
                             吊销

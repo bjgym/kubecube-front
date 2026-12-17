@@ -122,6 +122,15 @@ function EditorSession({
     preview?.admission.mutatingWebhookState === 'clear' &&
     (mode === 'delete' ? confirmDelete : candidateObject !== null)
   const blocks = Boolean(preview && !preview.coverage.writeEligible)
+  const impactSummary = preview
+    ? `连通对差异 ${
+        preview.impact.added.length + preview.impact.removed.length + preview.impact.changed.length
+      } 项 · 同一工作负载内 ${preview.impact.intraWorkload.length} 项 · 外部 CIDR ${
+        preview.impact.externalCidrs.added.length +
+        preview.impact.externalCidrs.removed.length +
+        preview.impact.externalCidrs.changed.length
+      } 项`
+    : ''
 
   const validateCandidate = () => {
     setFormErrors([])
@@ -302,17 +311,20 @@ function EditorSession({
               >
                 计算连通性影响预览 (Preview & Dry-Run)
               </Button>
-              {preview ? <ImpactPreview preview={preview} stale={previewStale} /> : null}
               {preview ? (
-                <div className="flex flex-wrap items-center gap-3">
-                  <Checkbox checked={confirmDelete} onChange={(event) => setConfirmDelete(event.target.checked)}>
-                    我已确认删除该策略，并已保存变更前对象
-                  </Checkbox>
-                  <Button danger icon={<Save size={14} />} disabled={!canWrite} loading={writing} onClick={() => void runWrite()}>
-                    确认提交写入
-                  </Button>
-                </div>
+                <Space orientation="vertical" size={12} className="w-full">
+                  <Typography.Text type="secondary">{impactSummary}</Typography.Text>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Checkbox checked={confirmDelete} onChange={(event) => setConfirmDelete(event.target.checked)}>
+                      我已确认删除该策略，并已保存变更前对象
+                    </Checkbox>
+                    <Button danger icon={<Save size={14} />} disabled={!canWrite} loading={writing} onClick={() => void runWrite()}>
+                      确认提交写入
+                    </Button>
+                  </div>
+                </Space>
               ) : null}
+              {preview ? <ImpactPreview preview={preview} stale={previewStale} /> : null}
             </>
           ) : (
             <>
@@ -354,9 +366,9 @@ function EditorSession({
               >
                 计算连通性影响预览 (Preview & Dry-Run)
               </Button>
-              {preview ? <ImpactPreview preview={preview} stale={previewStale} /> : null}
               {preview ? (
                 <Space orientation="vertical" size={12} className="w-full">
+                  <Typography.Text type="secondary">{impactSummary}</Typography.Text>
                   {blocks ? <Alert type="warning" showIcon message="当前预览不具备写入资格，只能作为只读参考。" /> : null}
                   <Button
                     type={mode === 'create' ? 'primary' : 'default'}
@@ -369,6 +381,7 @@ function EditorSession({
                   </Button>
                 </Space>
               ) : null}
+              {preview ? <ImpactPreview preview={preview} stale={previewStale} /> : null}
             </>
           )}
         </div>

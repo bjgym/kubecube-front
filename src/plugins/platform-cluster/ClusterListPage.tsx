@@ -323,32 +323,52 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
         fixed: 'right',
         render: (_value, cluster) => {
           const actions = clusterActions(cluster)
+          const editReason = !actions.canEdit
+            ? cluster.status === 'deleting'
+              ? '集群正在移除，暂时不能编辑'
+              : '集群接入处理中，暂时不能编辑'
+            : ''
+          const removeReason = !actions.canRemove
+            ? !cluster.isMemberCluster
+              ? '管控集群不能移除'
+              : cluster.status === 'deleting'
+                ? '移除正在进行'
+                : '集群接入处理中，暂时不能移除'
+            : ''
           return (
             <Space size={0}>
-              <Button
-                type="link"
-                size="small"
-                icon={<Pencil size={13} />}
-                disabled={!actions.canEdit}
-                onClick={() => {
-                  setEditing(cluster)
-                  editForm.setFieldsValue({
-                    clusterDisplayName: clusterTitle(cluster),
-                    description: cluster.clusterDescription || '',
-                    networkType: String(record(cluster).networkType || 'cilium'),
-                  })
-                }}
-              >
-                编辑
-              </Button>
+              <Tooltip title={editReason || undefined}>
+                <span>
+                  <Button
+                    type="link"
+                    size="small"
+                    icon={<Pencil size={13} />}
+                    disabled={!actions.canEdit}
+                    onClick={() => {
+                      setEditing(cluster)
+                      editForm.setFieldsValue({
+                        clusterDisplayName: clusterTitle(cluster),
+                        description: cluster.clusterDescription || '',
+                        networkType: String(record(cluster).networkType || 'cilium'),
+                      })
+                    }}
+                  >
+                    编辑
+                  </Button>
+                </span>
+              </Tooltip>
               {actions.canRetry ? (
                 <Button type="link" size="small" onClick={() => retryMutation.mutate(cluster.clusterName)}>
                   重试接入
                 </Button>
               ) : null}
-              <Button type="link" size="small" danger disabled={!actions.canRemove} onClick={() => setRemoving(cluster)}>
-                移除
-              </Button>
+              <Tooltip title={removeReason || undefined}>
+                <span>
+                  <Button type="link" size="small" danger disabled={!actions.canRemove} onClick={() => setRemoving(cluster)}>
+                    移除
+                  </Button>
+                </span>
+              </Tooltip>
             </Space>
           )
         },

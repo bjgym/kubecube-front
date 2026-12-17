@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { projectCreateResource } from '@/plugins/platform-org/tenant-project'
+import { projectCreateResource, projectsForTenant } from '@/plugins/platform-org/tenant-project'
+import type { KubeResource } from '@/types/api'
 
 describe('projectCreateResource', () => {
   it('omits an empty description instead of sending the invalid empty string', () => {
@@ -22,5 +23,18 @@ describe('projectCreateResource', () => {
   it('omits whitespace-only descriptions', () => {
     const project = projectCreateResource({ name: 'gym', tenant: 'retail', displayName: 'Gym', description: '   ' })
     expect(project.spec).toEqual({ displayName: 'Gym' })
+  })
+})
+
+describe('projectsForTenant', () => {
+  const project = (name: string, tenant: string): KubeResource => ({
+    metadata: { name, labels: { 'kubecube.io/tenant': tenant } },
+    spec: { displayName: name },
+  })
+
+  it('treats an empty tenant as 全部租户 instead of falling back to the first tenant', () => {
+    const projects = [project('shop', 'retail'), project('data', 'data-ai')]
+    expect(projectsForTenant(projects, '').map((item) => item.metadata.name)).toEqual(['shop', 'data'])
+    expect(projectsForTenant(projects, 'data-ai').map((item) => item.metadata.name)).toEqual(['data'])
   })
 })
