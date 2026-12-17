@@ -306,7 +306,14 @@ function CreatePermissionDialog({ api, scope, open, onClose }: { api: AgentApi; 
           />
         </Form.Item>
         <Form.Item label="集群">
-          <Select value={cluster} onChange={setCluster} options={scope.clusters} placeholder="集群" data-test="permission-cluster" />
+          <Select
+            value={cluster}
+            onChange={setCluster}
+            options={scope.clusters}
+            placeholder="集群"
+            data-test="permission-cluster"
+            popupMatchSelectWidth={false}
+          />
         </Form.Item>
         <Form.Item label="命名空间" required extra="至少一个；逗号或空格分隔，默认填当前工作空间。">
           <Input placeholder="如 online-shop, shop-staging" value={namespaces} onChange={(event) => setNamespaces(event.target.value)} />

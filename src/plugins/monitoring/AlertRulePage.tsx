@@ -214,6 +214,7 @@ export function AlertRuleListPage({ ctx, platform }: { ctx: Context; platform: b
                 placeholder="选择集群"
                 options={clusters.map((item) => clusterTargetOption(item, item.clusterDisplayName || item.clusterName))}
                 onChange={setCluster}
+                popupMatchSelectWidth={false}
               />
             ) : null}
             <Button icon={<RefreshCw size={14} />} loading={rulesQuery.isFetching} onClick={() => void rulesQuery.refetch()}>

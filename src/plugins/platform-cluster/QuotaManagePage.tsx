@@ -269,6 +269,7 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
                 placeholder="全部集群"
                 options={clusters.map((cluster) => clusterTargetOption(cluster, clusterName(cluster)))}
                 onChange={(value) => setClusterFilter(value || '')}
+                popupMatchSelectWidth={false}
               />
               <div className="w-[min(320px,48vw)]">
                 <Input

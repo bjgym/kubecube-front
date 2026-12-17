@@ -269,6 +269,7 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
                 value={clusterFilter || undefined}
                 options={clusters}
                 onChange={(value) => setClusterFilter(value || '')}
+                popupMatchSelectWidth={false}
               />
               <Typography.Text type="secondary">
                 {visible.length === namespaces.length ? `${namespaces.length} 个空间` : `${visible.length} / ${namespaces.length} 个空间`}

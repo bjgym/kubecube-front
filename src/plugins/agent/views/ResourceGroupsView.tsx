@@ -616,7 +616,7 @@ export function ResourceGroupsView({
           ) : (
             <>
               <Form.Item name="cluster" label="集群" rules={[{ required: true }]}>
-                <Select options={scope.clusters} placeholder="选择集群" />
+                <Select options={scope.clusters} placeholder="选择集群" popupMatchSelectWidth={false} />
               </Form.Item>
               <Form.Item name="defaultMode" label="默认会话模式">
                 <Select

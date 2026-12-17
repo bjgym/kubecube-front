@@ -830,6 +830,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
                 optionFilterProp="label"
                 value={clusterFilter || defaultCluster || undefined}
                 onChange={(value) => setClusterFilter(value || '')}
+                popupMatchSelectWidth={false}
               />
               <Select
                 allowClear
@@ -943,7 +944,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
           </Form.Item>
           <FieldGrid>
             <Form.Item name="cluster" label="集群" rules={[{ required: true, message: '请选择集群' }]}>
-              <Select showSearch disabled={spacePinned} options={formClusterOptions} />
+              <Select showSearch disabled={spacePinned} options={formClusterOptions} popupMatchSelectWidth={false} />
             </Form.Item>
             <Form.Item
               name="namespace"

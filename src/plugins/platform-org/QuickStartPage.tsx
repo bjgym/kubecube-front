@@ -324,6 +324,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                       clusterTargetOption(cluster, cluster.clusterDisplayName || cluster.clusterName),
                     )}
                     onChange={setSelectedCluster}
+                    popupMatchSelectWidth={false}
                   />
                 </Space>
                 {quotaQuery.isLoading ? (
@@ -396,6 +397,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                         clusterTargetOption(cluster, cluster.clusterDisplayName || cluster.clusterName),
                       )}
                       onChange={setSelectedCluster}
+                      popupMatchSelectWidth={false}
                     />
                   </Form.Item>
                   <Form.Item

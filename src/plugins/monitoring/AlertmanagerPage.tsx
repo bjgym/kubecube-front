@@ -207,6 +207,7 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
                 placeholder="选择集群"
                 options={clusters.map((item) => clusterTargetOption(item, item.clusterDisplayName || item.clusterName))}
                 onChange={setCluster}
+                popupMatchSelectWidth={false}
               />
             ) : null}
             <Button icon={<RefreshCw size={14} />} loading={configsQuery.isFetching} onClick={() => void configsQuery.refetch()}>

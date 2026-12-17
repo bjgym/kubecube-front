@@ -181,6 +181,7 @@ function ScopeFields({ ctx, scope, drawer = false }: { ctx: Context; scope: Scop
         onChange={onChange}
         showSearch
         optionFilterProp="label"
+        popupMatchSelectWidth={false}
       />
     </label>
   )

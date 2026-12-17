@@ -100,6 +100,7 @@ export function ComponentMonitorPage() {
               placeholder="选择管控集群"
               options={clusters.map((item) => clusterTargetOption(item, item.clusterDisplayName || item.clusterName))}
               onChange={setCluster}
+              popupMatchSelectWidth={false}
             />
             <Button icon={<RefreshCw size={14} />} loading={dashboardsQuery.isFetching} onClick={() => void dashboardsQuery.refetch()}>
               刷新
