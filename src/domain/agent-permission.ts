@@ -58,3 +58,15 @@ export function sessionGrantsForSession(permissions: readonly AgentPermission[],
     return ref.name === session.metadata.name && (!ref.namespace || ref.namespace === namespace)
   })
 }
+
+/** The extra grants that apply to every session of one group. */
+export function groupGrantsForGroup(permissions: readonly AgentPermission[], group: ResourceGroup): AgentPermission[] {
+  const groupUID = String(group.metadata.uid || group.status?.groupUID || '')
+  return permissions.filter((permission) => {
+    if (isBaselinePermission(permission)) return false
+    const ref = permission.spec.groupRef
+    if (!ref) return false
+    if (ref.uid && groupUID) return ref.uid === groupUID
+    return ref.name === group.metadata.name && (!ref.namespace || ref.namespace === group.metadata.namespace)
+  })
+}

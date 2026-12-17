@@ -39,6 +39,17 @@
 - restore the UI contract checker's className/inline-style colour-literal scan and cover it with fixture-based regression tests
 - regenerate reviewed visual baselines with a fixed zh-CN browser locale, add workspace and dark-theme coverage, and repair stale visual-test selectors
 - distinguish failed, filtered-empty and genuinely empty states on the user, alert-rule, alert-config, workspace-overview and OpenAPI lists, with retry and clear-filter actions where they apply
+- configure agent authorizations as tasks or as advanced grants: a session or
+  group grant can allow reading, creating/updating, deleting, executing in a Pod
+  and the older read tools, with an explicit execution environment, exec
+  container/command/timeout constraints, labels, annotations, exact objects
+  with optional UID, exclusions and TTL. Mutating tasks require an execution
+  choice and a high-risk confirmation before submit; the full authorization
+  can also be edited in the Monaco YAML mode. Session grants and group-wide
+  grants are listed where they belong, each row previews the platform's
+  resolved reach, and the group page gains a permission simulator plus a
+  sandbox-network panel with closed, group-internal and custom CIDR presets
+  that write the sandbox network policy the controller reads
 
 ## Build
 

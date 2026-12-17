@@ -77,6 +77,7 @@ function ResourceGroupDetailRoute({ ctx, namespace, name }: { ctx: Context; name
       name={name}
       cluster={scope.cluster}
       restricted={clusterIsRestricted(currentCluster)}
+      ctx={ctx}
       onBack={() => void ctx.router.navigate(`${AGENT_PATH}${ctx.router.search}`)}
     />
   )
@@ -84,7 +85,7 @@ function ResourceGroupDetailRoute({ ctx, namespace, name }: { ctx: Context; name
 
 export const agentPlugin: Plugin.Object<void> = {
   name: 'kubecube-agent',
-  inject: ['ui', 'router', 'policy', 'scope'],
+  inject: ['ui', 'router', 'policy', 'scope', 'theme'],
   apply(ctx: Context) {
     ctx.ui.place('nav.menu', {
       id: 'ctrl-agent',

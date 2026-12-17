@@ -1275,3 +1275,72 @@ test('session extra grant creation explains a missing permission before submit',
   await expect(addDialog.getByText('没有创建授权的权限')).toBeVisible()
   await expect(addDialog.getByRole('button', { name: /创\s*建/ })).toBeDisabled()
 })
+
+test('authorization tasks cover operations, direct execution, preview and the group simulator', async ({ page }) => {
+  await login(page, `/control/agent/resource-groups/online-shop/shop-web?${scope}`)
+
+  // A group-scoped extra grant applies to every session of the group.
+  const groupPanel = page.locator('[data-test="group-extra-permissions"]')
+  await groupPanel.getByRole('button', { name: '追加组授权' }).click()
+  const groupDialog = page.getByRole('dialog', { name: '追加资源组授权 · shop-web' })
+  const groupName = `perm-group-e2e-${Date.now().toString(36)}`
+  await groupDialog.getByPlaceholder('如 perm-shop-readonly').fill(groupName)
+  await groupDialog.getByRole('button', { name: /创\s*建/ }).click()
+  await expect(page.getByText(`额外授权 ${groupName} 已创建`)).toBeVisible()
+  await expect(groupPanel.locator('tr').filter({ hasText: groupName })).toContainText('查看对象（含 YAML）')
+  await groupPanel.getByRole('button', { name: '追加组授权' }).click()
+  const secondGroupDialog = page.getByRole('dialog', { name: '追加资源组授权 · shop-web' })
+  await secondGroupDialog.getByRole('button', { name: 'YAML 模式' }).click()
+  const yamlDialog = page.getByRole('dialog', { name: 'YAML 模式 · AgentPermission' })
+  await expect(yamlDialog).toBeVisible()
+  await yamlDialog.getByRole('button', { name: /取\s*消/ }).click()
+  await secondGroupDialog.getByRole('button', { name: /取\s*消/ }).click()
+
+  // The simulator reads the loaded permissions and a member snapshot.
+  const simulator = page.locator('[data-test="permission-simulator"]')
+  await simulator.locator('[data-test="simulator-name"]').fill('web')
+  await simulator.locator('[data-test="run-simulator"]').click()
+  await expect(simulator.locator('[data-test="simulator-result"]')).toContainText('允许')
+  await expect(simulator.locator('[data-test="simulator-result"]')).toContainText(groupName)
+
+  // A session grant with a mutating task requires an explicit execution mode
+  // and a second confirmation before it is created.
+  await page.goto(`/control/agent/resource-groups/online-shop/shop-web?${scope}`)
+  const sessionRow = page.locator('tr').filter({ hasText: 'sess-sandbox-deploy' }).first()
+  await sessionRow.getByRole('button', { name: /额外授权/ }).click()
+  const permissionsDialog = page.getByRole('dialog', { name: '额外授权 · sess-sandbox-deploy' })
+  await permissionsDialog.getByRole('button', { name: '追加授权', exact: true }).click()
+  const addDialog = page.getByRole('dialog', { name: '追加授权 · sess-sandbox-deploy' })
+  const name = `perm-ops-e2e-${Date.now().toString(36)}`
+  await addDialog.getByPlaceholder('如 perm-shop-readonly').fill(name)
+  await addDialog.locator('label.ant-radio-wrapper').filter({ hasText: '创建 / 删除对象' }).click()
+  await expect(addDialog.getByText('请选择执行环境')).toBeVisible()
+  await addDialog.locator('label.ant-radio-wrapper').filter({ hasText: '直接执行（高风险）' }).click()
+  await expect(addDialog.getByText('直接执行会写入生产')).toBeVisible()
+  await addDialog.getByRole('button', { name: /创\s*建/ }).click()
+  const riskConfirm = page.locator('.ant-modal-confirm').filter({ hasText: '确认高风险授权' })
+  await expect(riskConfirm).toBeVisible()
+  await riskConfirm.getByRole('button', { name: /确认创建|确\s*认\s*创\s*建/ }).click()
+  await expect(page.getByText(`额外授权 ${name} 已创建`)).toBeVisible()
+  const row = permissionsDialog.locator('tr').filter({ hasText: name }).first()
+  await expect(row).toContainText('创建 / 更新对象')
+  await expect(row).toContainText('直接执行（高风险）')
+
+  // The resolved preview is a read of the platform's sample, not a decision.
+  await row.getByRole('button', { name: '预览', exact: true }).click()
+  const previewDialog = page.getByRole('dialog', { name: `有效范围预览 · ${name}` })
+  await expect(previewDialog).toBeVisible()
+  await expect(previewDialog).toContainText('预览不是判定')
+  await previewDialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await permissionsDialog.getByRole('button', { name: '关闭', exact: true }).click()
+
+  // Sandbox network presets write the group policy the controller reads.
+  const networkPanel = page.locator('[data-test="group-sandbox-network"]')
+  await networkPanel.getByRole('button', { name: '配置网络' }).click()
+  const networkDialog = page.getByRole('dialog', { name: '配置沙箱网络 · shop-web' })
+  await networkDialog.locator('[data-test="sandbox-preset-group"]').click()
+  await networkDialog.locator('[data-test="save-sandbox-network"]').click()
+  await expect(page.getByText('沙箱网络策略已保存')).toBeVisible()
+  await expect(networkPanel).toContainText('资源组命名空间')
+  await expect(networkPanel).toContainText('集群 DNS')
+})

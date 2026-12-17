@@ -122,8 +122,9 @@ describe('session extra authorizations', () => {
       name: 'perm-new',
       cluster: 'production-shanghai',
       session: { name: 'sess-a', namespace: 'online-shop', uid: 'session-a-uid' },
+      scope: 'session',
       namespaces: ['online-shop'],
-      tools: ['get_resource', 'get_events'],
+      operations: ['get', 'list', 'events', 'logs'],
       effect: 'Allow',
       matchLabels: {},
     })

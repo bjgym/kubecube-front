@@ -6,12 +6,18 @@ import type {
   AgentMemberRef,
   AgentMemberList,
   AgentPermission,
+  AgentPermissionConstraints,
+  AgentPermissionExecution,
+  AgentPermissionOperation,
   AgentPermissionRequestView,
   AgentPermissionResolved,
+  AgentSandboxNetworkPolicy,
+  AgentSandboxNetworkPolicySpec,
   AgentReceipt,
   AgentSession,
   AgentSessionMode,
   AgentTool,
+  AgentTargetObject,
   ResourceGroup,
 } from '@/types/agent'
 
@@ -147,11 +153,20 @@ export interface AgentPermissionInput {
   cluster: string
   /** The session this extra authorization belongs to. */
   session?: { name: string; namespace: string; uid?: string }
+  /** A group-scoped manual grant is written instead of a session grant. */
+  scope?: 'session' | 'group'
+  group?: { name: string; namespace: string; uid?: string; cluster?: string }
   namespaces: string[]
   kinds?: string[]
   matchLabels?: Record<string, string>
-  objects?: Array<{ namespace?: string; apiVersion?: string; kind?: string; name?: string }>
+  matchAnnotations?: Record<string, string>
+  objects?: AgentTargetObject[]
+  excludeKinds?: string[]
+  excludeObjects?: AgentTargetObject[]
   tools?: AgentTool[]
+  operations?: AgentPermissionOperation[]
+  execution?: AgentPermissionExecution
+  constraints?: AgentPermissionConstraints
   effect?: 'Allow' | 'Deny'
   ttl?: string
 }
@@ -173,21 +188,38 @@ function groupBody(input: ResourceGroupInput): ResourceGroup {
   }
 }
 
-function permissionBody(input: AgentPermissionInput): AgentPermission {
+export function permissionBody(input: AgentPermissionInput): AgentPermission {
+  const groupScoped = input.scope === 'group' && Boolean(input.group)
   return {
     apiVersion: 'app.kubecube.io/v1',
     kind: 'AgentPermission',
     metadata: { name: input.name, namespace: input.namespace },
     spec: {
       cluster: input.cluster,
-      ...(input.session ? { sessionRef: input.session } : {}),
+      ...(groupScoped
+        ? {
+            groupRef: {
+              name: input.group?.name || '',
+              namespace: input.group?.namespace || input.namespace,
+              uid: input.group?.uid || '',
+              cluster: input.group?.cluster || input.cluster,
+            },
+          }
+        : input.session
+          ? { sessionRef: input.session }
+          : {}),
       namespaces: input.namespaces,
       target: {
         ...(input.kinds?.length ? { kinds: input.kinds } : {}),
         ...(input.matchLabels && Object.keys(input.matchLabels).length ? { matchLabels: input.matchLabels } : {}),
+        ...(input.matchAnnotations && Object.keys(input.matchAnnotations).length ? { matchAnnotations: input.matchAnnotations } : {}),
         ...(input.objects?.length ? { objects: input.objects } : {}),
+        ...(input.excludeKinds?.length ? { excludeKinds: input.excludeKinds } : {}),
+        ...(input.excludeObjects?.length ? { excludeObjects: input.excludeObjects } : {}),
       },
-      tools: input.tools || [],
+      ...(input.operations?.length ? { operations: input.operations } : { tools: input.tools || [] }),
+      ...(input.execution ? { execution: input.execution } : {}),
+      ...(input.constraints ? { constraints: input.constraints } : {}),
       effect: input.effect || 'Allow',
       ...(input.ttl ? { ttl: input.ttl } : {}),
       source: 'Manual',
@@ -327,6 +359,14 @@ export const agentApi = {
       params: { namespace: input.namespace },
       data: permissionBody(input),
     }),
+  /** A YAML-authored authorization is posted as the object it describes. */
+  createAgentPermissionObject: (permission: AgentPermission) =>
+    request<AgentPermission>({
+      url: `${base}/agentpermissions`,
+      method: 'POST',
+      params: { namespace: permission.metadata.namespace || '' },
+      data: permission,
+    }),
   getAgentPermission: (namespace: string, name: string) =>
     request<AgentPermission>({
       url: `${base}/agentpermissions/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
@@ -353,6 +393,39 @@ export const agentApi = {
     request<AgentPermission>({
       url: `${base}/agentpermissions/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/restore`,
       method: 'POST',
+    }),
+  /** The group's sandbox network policy, or null when the closed default is in force. */
+  async getSandboxNetworkPolicy(namespace: string, group: string, cluster?: string): Promise<AgentSandboxNetworkPolicy | null> {
+    const payload = await request<unknown>({
+      url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(group)}/sandbox-network-policy`,
+      params: agentParams(undefined, cluster),
+    })
+    const policy = recordOf(payload).policy
+    return policy && typeof policy === 'object' ? (policy as AgentSandboxNetworkPolicy) : null
+  },
+  async putSandboxNetworkPolicy(
+    namespace: string,
+    group: string,
+    input: AgentSandboxNetworkPolicySpec,
+    cluster?: string,
+  ): Promise<AgentSandboxNetworkPolicy> {
+    const payload = await request<unknown>({
+      url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(group)}/sandbox-network-policy`,
+      method: 'PUT',
+      params: agentParams(undefined, cluster),
+      data: {
+        dnsAllowed: Boolean(input.dnsAllowed),
+        allowAllEgress: Boolean(input.allowAllEgress),
+        egress: input.egress || [],
+      },
+    })
+    return (recordOf(payload).policy || payload) as AgentSandboxNetworkPolicy
+  },
+  deleteSandboxNetworkPolicy: (namespace: string, group: string, cluster?: string) =>
+    request<unknown>({
+      url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(group)}/sandbox-network-policy`,
+      method: 'DELETE',
+      params: agentParams(undefined, cluster),
     }),
   /** The preview answers the count a reviewer reads; it is never the decision. */
   async resolveAgentPermission(namespace: string, name: string): Promise<AgentPermissionResolved> {

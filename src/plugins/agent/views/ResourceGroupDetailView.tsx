@@ -1,3 +1,4 @@
+import type { Context } from '@deepseek-ai/cordis'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Descriptions, Table, Typography } from 'antd'
 import { ArrowLeft, RefreshCw } from 'lucide-react'
@@ -22,6 +23,9 @@ import {
 import { userFacingError } from '../../shared'
 import { AgentGrainNotice } from '../GrainNotice'
 import { GroupDefaultScope } from './GroupDefaultScope'
+import { GroupExtraPermissions } from './GroupPermissions'
+import { GroupSandboxNetwork } from './GroupSandboxNetwork'
+import { PermissionSimulator } from './PermissionSimulator'
 import { MemberList } from './ResourceGroupsView'
 import { SessionsView } from './SessionsView'
 
@@ -42,6 +46,7 @@ export function ResourceGroupDetailView({
   name,
   cluster,
   restricted = false,
+  ctx,
   onBack,
 }: {
   api: AgentApi
@@ -51,6 +56,7 @@ export function ResourceGroupDetailView({
   cluster?: string
   /** A namespace-grain workspace: only readonly sessions and declared members are available. */
   restricted?: boolean
+  ctx?: Context
   onBack: () => void
 }) {
   const queryClient = useQueryClient()
@@ -152,6 +158,9 @@ export function ResourceGroupDetailView({
             </PanelBody>
           </Panel>
           {!restricted ? <GroupDefaultScope api={api} group={record} /> : null}
+          {!restricted ? <GroupExtraPermissions api={api} group={record} cluster={groupCluster} ctx={ctx} /> : null}
+          {!restricted ? <PermissionSimulator api={api} group={record} cluster={groupCluster} /> : null}
+          {!restricted ? <GroupSandboxNetwork api={api} group={record} cluster={groupCluster} /> : null}
           <Panel className="mb-4">
             <PanelBody>
               <Section
@@ -175,6 +184,7 @@ export function ResourceGroupDetailView({
               group={record}
               cluster={groupCluster}
               restricted={restricted}
+              ctx={ctx}
             />
           </div>
           {groupConditions(record).length ? (

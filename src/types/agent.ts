@@ -12,13 +12,16 @@ export type AgentSessionPhase = 'Pending' | 'Ready' | 'Expired' | 'Revoked'
 export type AgentPermissionPhase = 'Pending' | 'Active' | 'Expired' | 'Revoked'
 export type AgentPermissionEffect = 'Allow' | 'Deny'
 export type AgentPermissionSource = 'Baseline' | 'Manual' | 'Request'
+export type AgentPermissionOperation =
+  'get' | 'list' | 'events' | 'logs' | 'exec' | 'apply' | 'delete' | 'render' | 'validate' | 'chart_versions'
+export type AgentPermissionExecution = 'direct' | 'sandbox' | 'change-request'
 export type AgentPermissionRequestPhase = 'Pending' | 'Approved' | 'Rejected' | 'Expired' | 'Cancelled'
 export type AgentChangeRequestPhase = 'Pending' | 'Accepted' | 'Rejected' | 'Applied' | 'Cancelled'
 export type AgentEvidenceResult = 'passed' | 'failed' | 'not-run'
 export type AgentEnvironment = 'prod' | 'staging' | 'dev'
 export type AgentResourceGroupPhase = 'Pending' | 'Ready' | 'Degraded'
 
-/** One of the 19 tools a session may carry (§4.4). */
+/** One of the tools a session may carry. */
 export type AgentTool =
   | 'list_group_resources'
   | 'list_permissions'
@@ -29,20 +32,25 @@ export type AgentTool =
   | 'await_request'
   | 'cancel_request'
   | 'get_resource'
+  | 'list_resources'
   | 'get_events'
   | 'get_logs'
   | 'render_member'
   | 'validate_change'
   | 'list_chart_versions'
+  | 'resource_apply'
+  | 'resource_delete'
+  | 'pod_exec'
   | 'sandbox_apply'
   | 'sandbox_rollback'
   | 'run_smoke_test'
   | 'destroy_sandbox'
   | 'propose_change'
 
-/** The six group-reading tools an AgentPermission may narrow (§4.4 R 类). */
+/** The group-reading tools an AgentPermission may narrow. */
 export const agentReadTools: AgentTool[] = [
   'get_resource',
+  'list_resources',
   'get_events',
   'get_logs',
   'render_member',
@@ -68,6 +76,7 @@ export interface AgentTargetObject {
   apiVersion?: string
   kind?: string
   name?: string
+  uid?: string
 }
 
 export interface AgentPermissionTarget {
@@ -75,6 +84,19 @@ export interface AgentPermissionTarget {
   matchLabels?: Record<string, string>
   matchAnnotations?: Record<string, string>
   objects?: AgentTargetObject[]
+  excludeKinds?: string[]
+  excludeObjects?: AgentTargetObject[]
+}
+
+export interface AgentExecConstraint {
+  containers?: string[]
+  commands?: string[]
+  timeout?: string
+  interactive?: boolean
+}
+
+export interface AgentPermissionConstraints {
+  exec?: AgentExecConstraint
 }
 
 export interface AgentPermissionResolved {
@@ -90,6 +112,8 @@ export interface AgentPermissionResolved {
   sample?: string[]
   /** What the scope permits, stated as data rather than left to the reader. */
   tools?: string[]
+  operations?: string[]
+  execution?: AgentPermissionExecution
   kinds?: string[]
   matchLabels?: Record<string, string>
   matchAnnotations?: Record<string, string>
@@ -242,9 +266,36 @@ export interface AgentPermissionSpec {
   namespaces?: string[]
   target?: AgentPermissionTarget
   tools?: AgentTool[]
+  operations?: AgentPermissionOperation[]
+  execution?: AgentPermissionExecution
+  constraints?: AgentPermissionConstraints
   effect: AgentPermissionEffect
   ttl?: string
   source: AgentPermissionSource
+}
+
+/** One allowed egress destination for a sandbox network policy. */
+export interface AgentSandboxEgressRule {
+  groupNamespace?: boolean
+  cidr?: string
+  ports?: number[]
+  protocols?: Array<'TCP' | 'UDP' | 'SCTP'>
+}
+
+export interface AgentSandboxNetworkPolicySpec {
+  cluster?: string
+  groupRef?: AgentGroupRef
+  sessionRef?: AgentObjectRef
+  dnsAllowed?: boolean
+  allowAllEgress?: boolean
+  egress?: AgentSandboxEgressRule[]
+}
+
+export interface AgentSandboxNetworkPolicy {
+  apiVersion?: string
+  kind?: string
+  metadata: KubeMetadata
+  spec: AgentSandboxNetworkPolicySpec
 }
 
 export interface AgentPermissionStatus {

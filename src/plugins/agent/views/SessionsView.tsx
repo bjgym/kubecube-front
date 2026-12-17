@@ -1,3 +1,4 @@
+import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Form, Input, Modal, Popconfirm, Segmented, Select, Space, Table, Tag, Tooltip, Typography, message } from 'antd'
 import { KeyRound, Plus, RefreshCw, RotateCcw } from 'lucide-react'
@@ -51,6 +52,7 @@ export function SessionsView({
   group,
   cluster,
   restricted = false,
+  ctx,
 }: {
   api: AgentApi
   group: ResourceGroup
@@ -58,6 +60,7 @@ export function SessionsView({
   cluster?: string
   /** A namespace-grain workspace: readonly sessions only, with no sandbox option or TTL. */
   restricted?: boolean
+  ctx?: Context
 }) {
   const queryClient = useQueryClient()
   const [revealed, setRevealed] = useState<{ name: string; token: string } | null>(null)
@@ -538,6 +541,7 @@ export function SessionsView({
           group={group}
           cluster={groupCluster}
           session={permissionSession}
+          ctx={ctx}
           onClose={() => setPermissionSession(null)}
         />
       ) : null}

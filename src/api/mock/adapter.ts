@@ -570,6 +570,9 @@ const grainReadonlyTools = [
   'list_chart_versions',
 ]
 
+/** One mock sandbox network policy per (namespace, group, cluster). */
+const mockSandboxNetworkPolicies = new Map<string, ObjectRecord>()
+
 export const mockAdapter: AxiosAdapter = async (config) => {
   await wait()
   const url = `${config.baseURL || ''}${config.url || ''}`
@@ -1384,6 +1387,61 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     }
     return response(config, null)
   }
+  const sandboxNetworkMatch = path.match(/^\/api\/v1\/cube\/resourcegroups\/([^/]+)\/([^/]+)\/sandbox-network-policy$/)
+  if (sandboxNetworkMatch) {
+    const ns = decode(sandboxNetworkMatch[1])
+    const groupName = decode(sandboxNetworkMatch[2])
+    const cluster = text(params.cluster)
+    const grain = grainClusterOf(cluster)
+    if (grain) {
+      grainOperator(config, grain)
+      rejectGrainUnsupported(config, 'sandbox network policies', cluster, ns)
+    }
+    if (method === 'GET' && mockAccessDenied('get', 'resourcegroups'))
+      fail(config, 403, 'you have no permission to read resource groups', 'Forbidden')
+    if (method !== 'GET' && method !== 'PUT' && method !== 'DELETE') fail(config, 405, `本地 mock 不支持沙箱网络策略 ${method} 操作`)
+    if (method !== 'GET' && mockAccessDenied('patch', 'resourcegroups'))
+      fail(config, 403, 'you have no permission to configure sandbox networks', 'Forbidden')
+    const source = findAgentGroup(ns, groupName, cluster)
+    if (!source) fail(config, 404, `资源组 ${groupName} 不存在`, 'NotFound')
+    const sourceCluster = text(source.spec.cluster) || cluster
+    const key = `${ns}/${groupName}/${sourceCluster}`
+    if (method === 'GET') {
+      const policy = mockSandboxNetworkPolicies.get(key)
+      return response(config, { policy: policy ? clone(policy) : null })
+    }
+    if (method === 'DELETE') {
+      mockSandboxNetworkPolicies.delete(key)
+      return response(config, { deleted: true })
+    }
+    const egress = Array.isArray(data.egress) ? data.egress : []
+    for (const [index, rawRule] of egress.entries()) {
+      const rule = record(rawRule)
+      if (Boolean(rule.groupNamespace) === Boolean(rule.cidr))
+        fail(config, 400, `egress rule ${index} names exactly one of groupNamespace and cidr`)
+      if (rule.cidr && !/^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/.test(text(rule.cidr)))
+        fail(config, 400, `egress rule ${index} has an invalid CIDR`)
+    }
+    const sourceUID = text(record(source.metadata).uid) || text(record(source.status || {}).groupUID)
+    const policy = {
+      apiVersion: 'app.kubecube.io/v1',
+      kind: 'AgentSandboxNetworkPolicy',
+      metadata: {
+        name: `sandbox-network-${sourceUID || groupName}`.slice(0, 63),
+        namespace: ns,
+        uid: `sandbox-network-${groupName}`,
+      },
+      spec: {
+        cluster: sourceCluster,
+        groupRef: { name: groupName, namespace: ns, cluster: sourceCluster, uid: sourceUID },
+        dnsAllowed: Boolean(data.dnsAllowed),
+        allowAllEgress: Boolean(data.allowAllEgress),
+        egress,
+      },
+    }
+    mockSandboxNetworkPolicies.set(key, policy)
+    return response(config, { policy: clone(policy) })
+  }
   const groupMatch = path.match(/^\/api\/v1\/cube\/resourcegroups\/([^/]+)\/([^/]+)\/sessions$/)
   if (groupMatch) {
     const ns = decode(groupMatch[1])
@@ -1539,8 +1597,12 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     const spec = record(data.spec)
     if ((spec.sessionRef == null) === (spec.groupRef == null))
       fail(config, 400, 'an authorization names exactly one of a session and a group')
-    if (!Array.isArray(spec.tools) || !spec.tools.length)
-      fail(config, 400, 'an authorization names at least one tool, or it grants nothing')
+    const operations = Array.isArray(spec.operations) ? spec.operations.map((operation) => text(operation)).filter(Boolean) : []
+    const tools = Array.isArray(spec.tools) ? spec.tools.map((tool) => text(tool)).filter(Boolean) : []
+    if (!tools.length && !operations.length)
+      fail(config, 400, 'an authorization names at least one tool or operation, or it grants nothing')
+    if (operations.some((operation) => ['apply', 'delete', 'exec'].includes(operation)) && !text(spec.execution))
+      fail(config, 400, 'an apply, delete or exec authorization has to name its execution mode')
     if (agentPermissions.some((permission) => permission.metadata.namespace === ns && permission.metadata.name === name))
       fail(config, 409, `授权 ${name} 已存在`)
     const createdPermission = clone(data) as unknown as (typeof agentPermissions)[number]
@@ -1564,9 +1626,18 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     const permission = agentPermissions.find((entry) => entry.metadata.namespace === ns && entry.metadata.name === name)
     if (!permission) fail(config, 404, `授权 ${name} 不存在`, 'NotFound')
     if (sub === 'resolved') {
-      const resolved = agentPermissionResolved[name]
-      if (!resolved) fail(config, 404, `授权 ${name} 没有可解析的范围预览`, 'NotFound')
-      return response(config, clone(resolved))
+      const fixture = agentPermissionResolved[name]
+      if (fixture) return response(config, clone(fixture))
+      const spec = record(permission.spec)
+      return response(config, {
+        objects: 0,
+        namespaces: Array.isArray(spec.namespaces) ? spec.namespaces.length : 0,
+        truncated: false,
+        tools: Array.isArray(spec.tools) ? spec.tools : [],
+        ...(Array.isArray(spec.operations) ? { operations: spec.operations } : {}),
+        ...(spec.execution ? { execution: spec.execution } : {}),
+        source: spec.source,
+      })
     }
     if (sub === 'revoke') {
       if (method !== 'POST') fail(config, 405, '撤销仅支持 POST')
