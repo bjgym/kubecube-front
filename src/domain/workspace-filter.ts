@@ -1,4 +1,5 @@
-import type { KubeResource } from '@/types/api'
+import type { ClusterInfo, KubeResource } from '@/types/api'
+import { clusterTargetUnavailable } from '@/domain/cluster-target'
 
 /**
  * The workspace overview's search and cluster filter.
@@ -37,6 +38,22 @@ export function clusterOptions(items: WorkspaceFilterable[]): Array<{ value: str
   const seen = new Map<string, string>()
   for (const item of items) if (item.cluster && !seen.has(item.cluster)) seen.set(item.cluster, item.clusterLabel || item.cluster)
   return [...seen].map(([value, label]) => ({ value, label }))
+}
+
+/**
+ * The clusters the overview's cluster filter offers.
+ *
+ * The visible list is authoritative for clusters with readable spaces. An
+ * abnormal cluster can be missing from it because it never reported readable
+ * namespaces (a member that failed to initialise never joins the live registry),
+ * even though the operator can still see it in the scope picker. Keep those
+ * permitted targets listed — the option layer disables them — without exposing
+ * normal clusters the visibility endpoint did not return.
+ */
+export function overviewClusterFilter(visible: ClusterInfo[], all: ClusterInfo[]): ClusterInfo[] {
+  const kept = new Set(visible.map((cluster) => cluster.clusterName))
+  for (const cluster of all) if (clusterTargetUnavailable(cluster)) kept.add(cluster.clusterName)
+  return all.filter((cluster) => kept.has(cluster.clusterName))
 }
 
 /**

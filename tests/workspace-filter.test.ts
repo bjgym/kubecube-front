@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { clusterOptions, filterWorkspaces, matchesWorkspace, quotaPair } from '@/domain/workspace-filter'
-import type { KubeResource } from '@/types/api'
+import { clusterOptions, filterWorkspaces, matchesWorkspace, overviewClusterFilter, quotaPair } from '@/domain/workspace-filter'
+import type { ClusterInfo, KubeResource } from '@/types/api'
 
 const spaces = [
   { name: 'online-shop', cluster: 'production-shanghai', clusterLabel: '上海生产' },
@@ -45,5 +45,27 @@ describe('quota pair', () => {
     } as KubeResource
     expect(quotaPair(quota, 'requests.cpu')).toEqual({ used: 3, hard: 8 })
     expect(quotaPair(quota, 'requests.memory')).toBeNull()
+  })
+})
+
+describe('overview cluster filter', () => {
+  const cluster = (clusterName: string, status?: string): ClusterInfo => ({
+    clusterName,
+    isMemberCluster: true,
+    status,
+  })
+
+  it('keeps visible clusters and adds abnormal targets the visible endpoint cannot report', () => {
+    const pivot = cluster('pivot-cluster', 'normal')
+    const visible = cluster('sit-98', 'normal')
+    const abnormal = cluster('member-arm64-6002', 'abnormal')
+    const invisibleNormal = cluster('not-visible', 'normal')
+    expect(overviewClusterFilter([pivot, visible], [pivot, visible, abnormal, invisibleNormal])).toEqual([pivot, visible, abnormal])
+  })
+
+  it('keeps every cluster when the visibility endpoint reports none', () => {
+    const pivot = cluster('pivot-cluster', 'normal')
+    const abnormal = cluster('member-arm64-6002', 'initFailed')
+    expect(overviewClusterFilter([pivot, abnormal], [pivot, abnormal])).toEqual([pivot, abnormal])
   })
 })

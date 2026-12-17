@@ -9,7 +9,7 @@ import { scopeApi } from '@/api/scope.ts'
 import { CLUSTER_RESTRICTED_HINT, CLUSTER_RESTRICTED_LABEL, clusterIsRestricted } from '@/domain/cluster-grain'
 import { namespaceLabelSelector, namespaceProject, namespaceTenant, workspaceNamespace } from '@/domain/tenancy'
 import { clusterTargetOption } from '@/domain/cluster-target'
-import { filterWorkspaces } from '@/domain/workspace-filter'
+import { filterWorkspaces, overviewClusterFilter } from '@/domain/workspace-filter'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
 import { EmptyState, ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { Metric, MetricGroup, Panel, PanelToolbar, SectionTitle } from '@/shell/components/primitives.tsx'
@@ -25,6 +25,8 @@ interface OverviewNamespace extends NamespaceInfo {
 
 interface OverviewData {
   clusters: ClusterInfo[]
+  /** Clusters the filter offers: every readable cluster plus abnormal targets. */
+  filterClusters: ClusterInfo[]
   namespaces: OverviewNamespace[]
   quotas: KubeResource[]
   error: string | null
@@ -59,6 +61,7 @@ async function loadOverview(scope: ScopeState): Promise<OverviewData> {
     (visibleResponse.items || []).map((item) => (typeof item === 'string' ? item : item.clusterName)).filter(Boolean),
   )
   const clusters = visibleNames.size ? allClusters.filter((cluster) => visibleNames.has(cluster.clusterName)) : allClusters
+  const filterClusters = overviewClusterFilter(clusters, allClusters)
   const labelSelector = namespaceLabelSelector(scope.tenant, scope.project)
   const namespaceResults = await Promise.allSettled(
     clusters.map(async (cluster) => {
@@ -112,6 +115,7 @@ async function loadOverview(scope: ScopeState): Promise<OverviewData> {
   }
   return {
     clusters,
+    filterClusters,
     namespaces,
     quotas,
     error: namespaceErrors.length ? `部分空间加载失败：${namespaceErrors.join('；')}` : null,
@@ -164,7 +168,7 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
   // Every visible cluster belongs in the cluster filter, including one whose
   // spaces cannot be read right now: an abnormal cluster stays listed, greyed,
   // instead of making the filter look smaller than the visible-cluster count.
-  const clusters = (data?.clusters || []).map((cluster) => clusterTargetOption(cluster, clusterLabel(cluster)))
+  const clusters = (data?.filterClusters || []).map((cluster) => clusterTargetOption(cluster, clusterLabel(cluster)))
   const columns: TableColumnsType<OverviewNamespace> = [
     {
       title: '空间',
@@ -241,7 +245,7 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
           caption={quotaSummary(data?.quotas || [], scope.tenant)}
         />
         <Metric label="当前项目" value={resourceLabel(currentProject)} icon={<FolderKanban size={15} />} />
-        <Metric label="可见集群" value={data?.clusters.length || 0} icon={<Layers3 size={15} />} loading={query.isLoading} />
+        <Metric label="可见集群" value={data?.filterClusters.length || 0} icon={<Layers3 size={15} />} loading={query.isLoading} />
         <Metric label="可见空间" value={namespaces.length} icon={<Boxes size={15} />} loading={query.isLoading} />
       </MetricGroup>
       <Panel>
