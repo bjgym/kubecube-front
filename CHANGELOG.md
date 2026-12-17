@@ -2,6 +2,7 @@
 
 ## Feature
 
+- give a resource group an "AI 工作环境" card: choose 只读分析 or 试用副本试改 and a lifetime, see preparing/ready/failed/stopped states, retry, stop, renew or remove the environment, and open an AI workbench that runs plain-language tasks inside the prepared environment. The card talks to the agentenv `ai-environments` API, hides every template, token, MCP and namespace detail, shows the plain-language failure reason, and only appears when the agentenv feature is enabled. Advanced users keep the existing group session and permission surfaces.
 - rebuild the console with Cordis, React 19, Ant Design 6, TanStack Query 5, Tailwind CSS 4 and the History API while preserving the existing KubeCube API, session, route and workspace-context contracts
 - unify responsive application navigation, workspace selection, resource lists and details, forms, monitoring, logs, YAML editing and browser terminals under one design system
 - add backend-independent UI preview data and unit coverage for Kubernetes API paths, YAML processing, scope query inheritance and readable resource status
