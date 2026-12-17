@@ -242,7 +242,7 @@ export function GroupSandboxNetwork({ api, group, cluster }: { api: AgentApi; gr
             {rows.map((row, index) => (
               <div
                 key={row.id}
-                className="mb-2 grid items-start gap-2 rounded border border-line-soft p-2 md:grid-cols-[130px_1fr_140px_210px_32px]"
+                className="mb-2 grid items-start gap-2 rounded-sm border border-line-soft p-2 md:grid-cols-[130px_1fr_140px_210px_32px]"
               >
                 <Select
                   value={row.kind}

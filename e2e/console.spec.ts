@@ -159,7 +159,9 @@ test('login rejects an external next target and protected routes redirect to log
 test('workspace overview and four-level ScopeBar switches use History API URLs', async ({ page }) => {
   await login(page)
   await expect(page.getByRole('heading', { name: '空间总览', exact: true }).first()).toBeVisible()
-  await expect(page.locator('.scope-select')).toHaveCount(4)
+  // The overview lists spaces across visible clusters and owns its own
+  // cluster filter, so the shared bar only offers tenant/project here.
+  await expect(page.locator('.scope-select')).toHaveCount(2)
   await expect(page.getByRole('heading', { name: '可见空间', exact: true })).toBeVisible()
   await expect(page.getByText('online-shop').first()).toBeVisible()
 
@@ -173,6 +175,9 @@ test('workspace overview and four-level ScopeBar switches use History API URLs',
   await chooseScope(page, '项目', '线上业务')
   await expect(page).toHaveURL(/project=online-business/)
 
+  await page.goto(`/control/deployments/list?${scope}`)
+  await expect(page.getByRole('heading', { name: 'Deployments', exact: true }).first()).toBeVisible()
+  await expect(page.locator('.scope-select')).toHaveCount(4)
   await chooseScope(page, '集群', '预发集群 · 杭州')
   await expect(page).toHaveURL(/cluster=staging-hangzhou/)
   await chooseScope(page, '空间', 'shop-staging')
@@ -185,7 +190,7 @@ test('workspace overview and four-level ScopeBar switches use History API URLs',
   await expect(page.locator('.scope-select').filter({ hasText: '空间' })).toContainText('全部空间')
 
   await page.reload()
-  await expect(page.getByRole('heading', { name: '空间总览', exact: true }).first()).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Deployments', exact: true }).first()).toBeVisible()
   await expect(page.locator('.scope-select').filter({ hasText: '空间' })).toContainText('全部空间')
   await expect(page).toHaveURL(/namespace=__all__/)
 
@@ -342,6 +347,7 @@ test('platform administration, audit, monitoring and log search pages render', a
     ['/platform/audit', '操作审计'],
     ['/platform/monitor/list', '组件监控'],
     ['/control/dashboard', '资源监控'],
+    ['/control/bootstrap', '常用工具'],
     ['/control/lens/normal', '日志查询'],
   ]
   for (const [path, heading] of pages) {
@@ -767,8 +773,17 @@ test('mobile workspace remains inside the viewport and exposes the four scope le
   const drawer = page.getByRole('dialog')
   await expect(drawer.locator('.scope-drawer-field').filter({ hasText: '租户' })).toBeVisible()
   await expect(drawer.locator('.scope-drawer-field').filter({ hasText: '项目' })).toBeVisible()
-  await expect(drawer.locator('.scope-drawer-field').filter({ hasText: '集群' })).toBeVisible()
-  await expect(drawer.locator('.scope-drawer-field').filter({ hasText: '空间' })).toBeVisible()
+  await expect(drawer.locator('.scope-drawer-field').filter({ hasText: '集群' })).toHaveCount(0)
+  await expect(drawer.locator('.scope-drawer-field').filter({ hasText: '空间' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  await page.goto(`/control/deployments/list?${scope}`)
+  await page.getByRole('button', { name: '当前工作空间', exact: true }).click()
+  const controlDrawer = page.getByRole('dialog')
+  await expect(controlDrawer.locator('.scope-drawer-field').filter({ hasText: '租户' })).toBeVisible()
+  await expect(controlDrawer.locator('.scope-drawer-field').filter({ hasText: '项目' })).toBeVisible()
+  await expect(controlDrawer.locator('.scope-drawer-field').filter({ hasText: '集群' })).toBeVisible()
+  await expect(controlDrawer.locator('.scope-drawer-field').filter({ hasText: '空间' })).toBeVisible()
 })
 
 test('member management can change a role, disable the account and remove the member', async ({ page }) => {

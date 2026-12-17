@@ -15,6 +15,7 @@ import type { KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { normalDimensions, normalOperators, normalRuleExpression } from '@/domain/alert-rule'
 import { alertNamespace, alertNamespaceHint, projectNamespaceOf } from '@/domain/alert-namespace'
+import { statusLabel } from '@/domain/status-label'
 import {
   blankGroup,
   blankRule,
@@ -160,7 +161,7 @@ export function AlertRuleListPage({ ctx, platform }: { ctx: Context; platform: b
         <Space wrap>
           {severities(rule).map((severity) => (
             <Tag key={severity} color={toneTagColor(severity === 'critical' ? 'danger' : severity === 'warning' ? 'warning' : 'info')}>
-              {severity}
+              {statusLabel(severity)}
             </Tag>
           ))}
         </Space>
@@ -406,24 +407,28 @@ export function AlertRuleEditorPage({
             </Button>
           }
         >
-          <Space wrap className="mb-4">
-            <Input
-              value={group.name}
-              placeholder="规则组名称"
-              onChange={(event) =>
-                setGroupsValue((current) => current.map((item) => (item.id === group.id ? { ...item, name: event.target.value } : item)))
-              }
-            />
-            <Input
-              value={group.interval}
-              placeholder="评估间隔，例如 30s"
-              onChange={(event) =>
-                setGroupsValue((current) =>
-                  current.map((item) => (item.id === group.id ? { ...item, interval: event.target.value } : item)),
-                )
-              }
-            />
-          </Space>
+          <FieldGrid className="mb-4">
+            <Field label="规则组名称">
+              <Input
+                value={group.name}
+                placeholder="规则组名称"
+                onChange={(event) =>
+                  setGroupsValue((current) => current.map((item) => (item.id === group.id ? { ...item, name: event.target.value } : item)))
+                }
+              />
+            </Field>
+            <Field label="评估间隔">
+              <Input
+                value={group.interval}
+                placeholder="例如 30s"
+                onChange={(event) =>
+                  setGroupsValue((current) =>
+                    current.map((item) => (item.id === group.id ? { ...item, interval: event.target.value } : item)),
+                  )
+                }
+              />
+            </Field>
+          </FieldGrid>
           <div className="grid gap-3">
             {group.rules.map((rule) => (
               <Panel key={rule.id}>
@@ -453,7 +458,7 @@ export function AlertRuleEditorPage({
                         <Field label="告警级别">
                           <Select
                             value={rule.severity}
-                            options={['info', 'warning', 'critical'].map((value) => ({ label: value, value }))}
+                            options={['info', 'warning', 'critical'].map((value) => ({ label: statusLabel(value), value }))}
                             onChange={(value) => updateRule(group.id, rule.id, { severity: value })}
                           />
                         </Field>

@@ -22,6 +22,7 @@ import {
 import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
+import { statusLabel } from '@/domain/status-label'
 import { useScopeState } from '@/shell/scope-service'
 import type { PageProps } from '@/shell/ui-service'
 import type { KubeResource, PaginationQuery } from '@/types/api'
@@ -289,6 +290,11 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
   }
 
   const moreActions = (resource: KubeResource): MenuProps['items'] => [
+    {
+      key: 'yaml',
+      label: '查看 YAML',
+      onClick: () => void openYaml(resource),
+    },
     config.canRestart
       ? {
           key: 'restart',
@@ -344,7 +350,7 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
             </Space>
           </Button>
         ) : column.kind === 'status' ? (
-          <StatusBadge status={valueForColumn(row, column)} children={valueForColumn(row, column)} />
+          <StatusBadge status={valueForColumn(row, column)}>{statusLabel(valueForColumn(row, column))}</StatusBadge>
         ) : column.kind === 'date' ? (
           formatDate(valueForColumn(row, column))
         ) : (
@@ -372,15 +378,6 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
               设置
             </Button>
           ) : null}
-          <Button
-            type="link"
-            size="small"
-            icon={<FileCode2 size={13} />}
-            aria-label={`${resource.metadata.name} YAML`}
-            onClick={() => void openYaml(resource)}
-          >
-            YAML
-          </Button>
           {config.canScale ? (
             <Button
               type="link"

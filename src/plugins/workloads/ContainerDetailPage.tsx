@@ -2,11 +2,13 @@ import type { Context } from '@deepseek-ai/cordis'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Descriptions, Space, Table, Tag, Typography, message } from 'antd'
 import { RefreshCw, ScrollText, TerminalSquare } from 'lucide-react'
+import { useState } from 'react'
 import { resourceApi } from '@/api/resource'
 import { containerPorts } from '@/domain/pod-containers'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { CodeBlock, Panel, PanelBody, Section, SectionTitle } from '@/shell/components/primitives.tsx'
+import { statusLabel } from '@/domain/status-label'
 import { useScopeState } from '@/shell/scope-service'
 import type { KubeResource } from '@/types/api'
 import { asText, formatDate } from '@/utils/format'
@@ -66,6 +68,7 @@ function probeRow(label: string, probeValue: unknown) {
 export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Context; podName: string; containerName: string }) {
   const scope = useScopeState()
   const queryClient = useQueryClient()
+  const [logsOpen, setLogsOpen] = useState(false)
   const ready = scopeReady(scope, podDefinition)
   const podQuery = useQuery({
     queryKey: ['container-pod', scope.cluster, scope.namespace, podName],
@@ -81,16 +84,16 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
     .find((item: Record<string, any>) => item.name === containerName)
   const state = record(containerStatus?.state)
   const statusText = state.running
-    ? `Running · ${formatDate(record(state.running).startedAt, true)}`
+    ? `运行中 · ${formatDate(record(state.running).startedAt, true)}`
     : state.waiting
-      ? `Waiting · ${record(state.waiting).reason || '等待中'}`
+      ? `等待中${record(state.waiting).reason ? ` · ${record(state.waiting).reason}` : ''}`
       : state.terminated
-        ? `Terminated · ${record(state.terminated).reason || '已退出'}`
+        ? `已退出${record(state.terminated).reason ? ` · ${record(state.terminated).reason}` : ''}`
         : '未知'
   const logsQuery = useQuery({
     queryKey: ['container-logs', scope.cluster, scope.namespace, podName, containerName],
     queryFn: () => resourceApi.podLogs(scope.cluster, scope.namespace, podName, podLogQuery(containerName, 500)),
-    enabled: ready && Boolean(container),
+    enabled: ready && Boolean(container) && logsOpen,
   })
   const mounts: Array<{ name: string; mountPath: string; source: string; readOnly: string }> = (
     Array.isArray(container?.volumeMounts) ? container.volumeMounts : []
@@ -139,9 +142,6 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
             <Button onClick={() => void ctx.router.navigate(scopedPath(ctx, `/control/pods/${encodeURIComponent(podName)}/info`))}>
               返回
             </Button>
-            <Button icon={<RefreshCw size={14} />} loading={logsQuery.isFetching} onClick={() => void logsQuery.refetch()}>
-              刷新日志
-            </Button>
             {ctx.actions.has('shell') ? (
               <Button type="primary" icon={<TerminalSquare size={14} />} onClick={openShell}>
                 打开终端
@@ -156,7 +156,9 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
           <Space className="mb-3" wrap>
             <SectionTitle>容器配置</SectionTitle>
             <Tag>{asText(container?.image)}</Tag>
-            <StatusBadge status={containerStatus?.ready ? 'Running' : 'NotReady'} />
+            <StatusBadge status={containerStatus?.ready ? 'Running' : 'NotReady'}>
+              {statusLabel(containerStatus?.ready ? 'Running' : 'NotReady')}
+            </StatusBadge>
           </Space>
           <Descriptions
             bordered
@@ -262,26 +264,41 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
             className="mt-4"
             extra={
               <>
-                <Button size="small" onClick={() => void copyLogs()}>
-                  复制日志
+                <Button size="small" icon={<ScrollText size={13} />} onClick={() => setLogsOpen((value) => !value)}>
+                  {logsOpen ? '收起日志' : '查看日志'}
                 </Button>
-                <Button
-                  size="small"
-                  icon={<ScrollText size={13} />}
-                  loading={logsQuery.isFetching}
-                  onClick={() => queryClient.invalidateQueries({ queryKey: ['container-logs'] }).then(() => logsQuery.refetch())}
-                >
-                  刷新
-                </Button>
+                {logsOpen ? (
+                  <>
+                    <Button size="small" onClick={() => void copyLogs()}>
+                      复制日志
+                    </Button>
+                    <Button
+                      size="small"
+                      icon={<RefreshCw size={13} />}
+                      loading={logsQuery.isFetching}
+                      onClick={() => queryClient.invalidateQueries({ queryKey: ['container-logs'] }).then(() => logsQuery.refetch())}
+                    >
+                      刷新
+                    </Button>
+                  </>
+                ) : null}
               </>
             }
           >
-            {logsQuery.isError ? (
-              <div className="mb-3">
-                <ErrorState title="日志加载失败" description={userFacingError(logsQuery.error)} />
-              </div>
-            ) : null}
-            <CodeBlock>{logsQuery.data ? formatPodLogs(logsQuery.data, true) : '暂无日志'}</CodeBlock>
+            {!logsOpen ? (
+              <Typography.Text type="secondary">展开后加载该容器最近 500 行日志。</Typography.Text>
+            ) : (
+              <>
+                {logsQuery.isError ? (
+                  <div className="mb-3">
+                    <ErrorState title="日志加载失败" description={userFacingError(logsQuery.error)} />
+                  </div>
+                ) : null}
+                <CodeBlock>
+                  {logsQuery.isLoading ? '正在加载日志…' : logsQuery.data ? formatPodLogs(logsQuery.data, true) : '暂无日志'}
+                </CodeBlock>
+              </>
+            )}
           </Section>
         </PanelBody>
       </Panel>

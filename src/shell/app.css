@@ -22,6 +22,13 @@ body {
   color: var(--color-text);
 }
 
+/* A repeating editor row: flexible fields, with its remove control kept in the
+ * narrow final track instead of consuming a whole flexible column. */
+.console-row-grid > button:last-child {
+  grid-column: -2;
+  grid-row: 1;
+}
+
 button,
 input,
 textarea,

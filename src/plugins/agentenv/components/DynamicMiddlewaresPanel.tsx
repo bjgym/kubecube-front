@@ -6,8 +6,10 @@ import { toneTagColor, type Tone } from '@/shell/components/feedback.tsx'
 import { Section } from '@/shell/components/primitives.tsx'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage } from '../domain/helpers'
+import { middlewareModeLabel } from '../domain/labels'
 import type { DynamicMiddlewareResult, EnvironmentInstance, EnvironmentStatus, MiddlewareBinding } from '../domain/types'
 import { buildNestedSpec, DynamicField, middlewareSpecDefaults } from './MiddlewareSpecFields'
+import { statusLabel } from '@/domain/status-label'
 
 interface AttachFormValues {
   alias?: string
@@ -232,7 +234,12 @@ export function DynamicMiddlewaresPanel({
                 return <Tag color={toneTagColor(tone)}>{label}</Tag>
               },
             },
-            { title: '模式', dataIndex: ['binding', 'mode'], width: 140 },
+            {
+              title: '模式',
+              dataIndex: ['binding', 'mode'],
+              width: 140,
+              render: (value: string) => middlewareModeLabel(value),
+            },
             {
               title: '实例名',
               key: 'instance_name',
@@ -243,7 +250,11 @@ export function DynamicMiddlewaresPanel({
               title: '状态',
               key: 'status',
               width: 100,
-              render: (_value, row) => <Tag color={row.middleware?.live ? 'success' : 'warning'}>{row.middleware?.status || '未知'}</Tag>,
+              render: (_value, row) => (
+                <Tag color={row.middleware?.live ? 'success' : 'warning'}>
+                  {row.middleware?.status ? statusLabel(row.middleware.status) : '未知'}
+                </Tag>
+              ),
             },
             {
               title: '注入环境变量前缀',

@@ -392,7 +392,7 @@ describe('baseline views', () => {
     expect(await screen.findByText('registry.kubecube-system.svc.cluster.local:5000')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '一键启用内置镜像仓' }))
     await waitFor(() => expect(api.enableBuiltinRegistry).toHaveBeenCalledTimes(1))
-    expect(await screen.findByText('Ready')).toBeTruthy()
+    expect(await screen.findByText('就绪')).toBeTruthy()
   })
 
   it('keeps single-environment MCP failures visible and confirms revocation', async () => {

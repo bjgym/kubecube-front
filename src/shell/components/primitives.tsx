@@ -293,10 +293,15 @@ export function FieldGrid({
 export function RowGrid({
   children,
   className,
+  style,
   ...rest
 }: { children: ReactNode; className?: string } & React.HTMLAttributes<HTMLDivElement>) {
   return (
-    <div className={cn('grid items-center gap-2 [grid-template-columns:repeat(auto-fit,minmax(140px,1fr))_auto]', className)} {...rest}>
+    <div
+      className={cn('console-row-grid grid items-center gap-2', className)}
+      style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr)) 32px', ...style }}
+      {...rest}
+    >
       {children}
     </div>
   )

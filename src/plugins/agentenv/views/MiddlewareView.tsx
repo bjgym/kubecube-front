@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Form, Input, Modal, Popconfirm, Select, Space, Switch, Tag, Tooltip, message } from 'antd'
-import { Eye, PackagePlus, RefreshCw, Rocket, Trash2 } from 'lucide-react'
+import { PackagePlus, RefreshCw, Rocket, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage } from '../domain/helpers'
+import { middlewareKindLabel, shareScopeLabel } from '../domain/labels'
 import type {
   MiddlewareConnectionInfo,
   MiddlewareInstance,
@@ -11,6 +12,7 @@ import type {
   MiddlewareTemplate,
   UpdateInstanceSharingPayload,
 } from '../domain/types'
+import { statusLabel } from '@/domain/status-label'
 import { JsonPreview } from '../components/JsonPreview'
 import { StateBlock } from '../components/StateBlock'
 import { toneTagColor } from '@/shell/components/feedback.tsx'
@@ -85,7 +87,7 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
     mutationFn: (id: number) => context.api.deployMiddlewareInstance(id),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'middleware-instances'] })
-      void message.success('实例已重新调谐')
+      void message.success('实例已重新部署')
     },
     onError: (error) => void message.error(errorMessage(error)),
   })
@@ -206,7 +208,7 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
             scroll={{ x: 900 }}
             columns={[
               { title: '套件名', dataIndex: 'name', minWidth: 180, fixed: 'left' },
-              { title: '分类', dataIndex: 'type', width: 130 },
+              { title: '分类', dataIndex: 'type', width: 130, render: (value: string) => middlewareKindLabel(value) },
               { title: '版本', dataIndex: 'version', width: 90 },
               { title: '说明', dataIndex: 'description', minWidth: 280 },
               {
@@ -216,11 +218,8 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
                 fixed: 'right',
                 render: (_value, row) => (
                   <Space size={0}>
-                    <Button type="link" size="small" icon={<Eye size={13} />} onClick={() => openDeploy(row)}>
-                      YAML 预览
-                    </Button>
                     <Button type="link" size="small" icon={<Rocket size={13} />} onClick={() => openDeploy(row)}>
-                      动态部署
+                      部署
                     </Button>
                   </Space>
                 ),
@@ -254,7 +253,7 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
                 title: '状态',
                 dataIndex: 'status',
                 width: 105,
-                render: (value: string) => <Tag color={value === 'running' ? 'success' : 'warning'}>{value}</Tag>,
+                render: (value: string) => <Tag color={value === 'running' ? 'success' : 'warning'}>{statusLabel(value)}</Tag>,
               },
               {
                 title: '共享状态',
@@ -263,7 +262,7 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
                 render: (_value, row) =>
                   row.shareable ? (
                     <Tooltip title={row.share_description || undefined}>
-                      <Tag color={toneTagColor('info')}>允许共享 ({row.share_scope || 'tenant'})</Tag>
+                      <Tag color={toneTagColor('info')}>允许共享（{shareScopeLabel(row.share_scope || 'tenant')}）</Tag>
                     </Tooltip>
                   ) : (
                     <Tag>私有</Tag>
@@ -272,7 +271,7 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
               {
                 title: '操作',
                 key: 'actions',
-                width: 370,
+                width: 300,
                 fixed: 'right',
                 render: (_value, row) => (
                   <Space size={0}>
@@ -282,8 +281,13 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
                     <Button type="link" size="small" onClick={() => void showStatus(row)}>
                       状态与连接
                     </Button>
-                    <Button type="link" size="small" loading={reconcile.isPending} onClick={() => reconcile.mutate(row.id)}>
-                      Reconcile
+                    <Button
+                      type="link"
+                      size="small"
+                      loading={reconcile.isPending && reconcile.variables === row.id}
+                      onClick={() => reconcile.mutate(row.id)}
+                    >
+                      重新部署
                     </Button>
                     <Popconfirm title={`卸载实例 ${row.name}？`} okText="卸载" cancelText="取消" onConfirm={() => remove.mutate(row.id)}>
                       <Button type="link" danger size="small" icon={<Trash2 size={13} />}>

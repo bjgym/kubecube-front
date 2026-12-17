@@ -21,6 +21,7 @@ import type { FitAddon } from '@xterm/addon-fit'
 import type { Terminal } from '@xterm/xterm'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage } from '../domain/helpers'
+import { gatewayTypeLabel, middlewareModeLabel } from '../domain/labels'
 import type { EnvironmentInstance, EnvironmentStatus, ExposedEndpoint } from '../domain/types'
 import { DynamicMiddlewaresPanel } from './DynamicMiddlewaresPanel'
 import { StateBlock } from './StateBlock'
@@ -228,7 +229,12 @@ function OverviewPanel({
               locale={{ emptyText: '未绑定中间件' }}
               columns={[
                 { title: 'Alias', dataIndex: 'alias', width: 130 },
-                { title: '模式', dataIndex: 'mode', width: 150 },
+                {
+                  title: '模式',
+                  dataIndex: 'mode',
+                  width: 150,
+                  render: (value: string) => middlewareModeLabel(value),
+                },
                 { title: '实例', dataIndex: 'instance_name', minWidth: 160 },
                 { title: '模板', dataIndex: 'template_name', minWidth: 140 },
                 {
@@ -312,7 +318,7 @@ function OverviewPanel({
               columns={[
                 { title: 'ID', dataIndex: 'id', width: 130, render: (value: string) => <span className="font-mono">{value}</span> },
                 { title: '目标', dataIndex: 'target', width: 140 },
-                { title: '网关', dataIndex: 'gateway_type', width: 100 },
+                { title: '网关', dataIndex: 'gateway_type', width: 100, render: (value: string) => gatewayTypeLabel(value) },
                 { title: '内部地址', dataIndex: 'internal_host', minWidth: 180 },
                 {
                   title: '外部地址',

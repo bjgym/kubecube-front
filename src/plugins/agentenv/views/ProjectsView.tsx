@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
 import { objectJSON, parseObjectJSON, parseStringMapJSON, projectTypeLabel, projectTypeOptions, stringMapJSON } from '../domain/baseline'
 import { cloneValue, errorMessage } from '../domain/helpers'
+import { stageKindLabel } from '../domain/labels'
 import { ApiError } from '../domain/api'
 import type {
   IntegrationCredential,
@@ -542,15 +543,10 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
                                 </Form.Item>
                                 <Form.Item name={[field.name, 'kind']} label="类型">
                                   <Select
-                                    options={[
-                                      { value: 'git' },
-                                      { value: 'build' },
-                                      { value: 'test' },
-                                      { value: 'image_build' },
-                                      { value: 'hook' },
-                                      { value: 'deploy' },
-                                      { value: 'custom_script' },
-                                    ]}
+                                    options={['git', 'build', 'test', 'image_build', 'hook', 'deploy', 'custom_script'].map((value) => ({
+                                      value,
+                                      label: stageKindLabel(value),
+                                    }))}
                                   />
                                 </Form.Item>
                                 <Form.Item name={[field.name, 'image']} label="执行镜像">

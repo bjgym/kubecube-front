@@ -226,6 +226,7 @@ export function DashboardPanels({
                     <Select
                       className="min-w-[160px]"
                       value={values[variable.name]}
+                      disabled={!options.length}
                       placeholder={options.length ? '请选择' : '暂无可选值'}
                       options={options.map((option) => ({ value: option, label: option }))}
                       onChange={(next) => setSelected((current) => ({ ...current, [variable.name]: next }))}

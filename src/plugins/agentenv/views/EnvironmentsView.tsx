@@ -4,7 +4,9 @@ import { Eye, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage, llmProviderRouteLabel } from '../domain/helpers'
+import { middlewareModeLabel, networkModeLabel } from '../domain/labels'
 import type { EnvironmentInstance, MiddlewarePreset, ResetEnvironmentPayload } from '../domain/types'
+import { statusLabel } from '@/domain/status-label'
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { EnvironmentInspector } from '../components/EnvironmentInspector'
 import { StateBlock } from '../components/StateBlock'
@@ -294,7 +296,7 @@ export function EnvironmentsView({
               title: '状态',
               dataIndex: 'status',
               width: 110,
-              render: (value: string) => <Tag color={toneTagColor(environmentStatusTone(value))}>{environmentStatusLabel(value)}</Tag>,
+              render: (value: string) => <Tag color={toneTagColor(environmentStatusTone(value))}>{statusLabel(value)}</Tag>,
             },
             { title: '过期时间', dataIndex: 'expires_at', width: 190 },
             {
@@ -501,8 +503,12 @@ export function EnvironmentsView({
               <Alert
                 type="info"
                 showIcon
-                title={`模板绑定中间件：${selectedTemplate.middleware_presets.map((item) => `${item.alias}(${item.mode})`).join('、') || '无'}`}
-                description={`模板网络策略 ${selectedTemplate.network_policy_spec.mode}；Git ${selectedTemplate.git_config.repo_url || '未配置'}。`}
+                title={`模板绑定中间件：${
+                  selectedTemplate.middleware_presets.map((item) => `${item.alias}(${middlewareModeLabel(item.mode)})`).join('、') || '无'
+                }`}
+                description={`模板网络策略 ${networkModeLabel(selectedTemplate.network_policy_spec.mode)}；Git ${
+                  selectedTemplate.git_config.repo_url || '未配置'
+                }。`}
               />
             </div>
           ) : null}
@@ -732,16 +738,4 @@ function environmentStatusTone(status: string): Tone {
   if (status === 'failed') return 'danger'
   if (status === 'deleted') return 'neutral'
   return 'warning'
-}
-
-function environmentStatusLabel(status: string): string {
-  const labels: Record<string, string> = {
-    running: '运行中',
-    stopped: '已停止',
-    failed: '失败',
-    creating: '创建中',
-    pending: '等待中',
-    deleted: '已删除',
-  }
-  return labels[status] || status
 }

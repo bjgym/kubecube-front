@@ -10,6 +10,7 @@ import { DashboardPanels } from '../monitoring/DashboardPanels'
 import { ErrorState, LoadingState } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody, PanelToolbar, Section, SectionTitle } from '@/shell/components/primitives.tsx'
 import { StatusBadge } from '@/shell/components/feedback.tsx'
+import { statusLabel } from '@/domain/status-label'
 import type { KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { toYAML } from '@/utils/yaml'
@@ -103,7 +104,14 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
   const podColumns: TableColumnsType<KubeResource> = [
     { title: 'Pod', key: 'name', dataIndex: ['metadata', 'name'] },
     { title: '空间', key: 'namespace', width: 180, render: (_value, pod) => pod.metadata.namespace || '—' },
-    { title: '状态', key: 'phase', width: 110, render: (_value, pod) => <StatusBadge status={String(record(pod.status).phase || '')} /> },
+    {
+      title: '状态',
+      key: 'phase',
+      width: 110,
+      render: (_value, pod) => (
+        <StatusBadge status={String(record(pod.status).phase || '')}>{statusLabel(record(pod.status).phase)}</StatusBadge>
+      ),
+    },
     { title: 'Pod IP', key: 'ip', width: 140, render: (_value, pod) => String(record(pod.status).podIP || '—') },
   ]
 

@@ -247,7 +247,7 @@ function ToolsPage({ ctx }: { ctx: Context }) {
 
 export const toolsPlugin: Plugin.Object<void> = {
   name: 'kubecube-tools',
-  inject: ['ui', 'scope'],
+  inject: ['ui', 'scope', 'actions'],
   apply(ctx: Context) {
     ctx.ui.place('nav.menu', {
       id: 'ctrl-tools',

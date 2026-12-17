@@ -10,6 +10,7 @@ import { CLUSTER_RESTRICTED_HINT, CLUSTER_RESTRICTED_LABEL, clusterIsRestricted 
 import { namespaceLabelSelector, namespaceProject, namespaceTenant, workspaceNamespace } from '@/domain/tenancy'
 import { clusterTargetOption } from '@/domain/cluster-target'
 import { filterWorkspaces, overviewClusterFilter } from '@/domain/workspace-filter'
+import { statusLabel } from '@/domain/status-label'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
 import { EmptyState, ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { Metric, MetricGroup, Panel, PanelToolbar, SectionTitle } from '@/shell/components/primitives.tsx'
@@ -188,7 +189,11 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
     { title: '集群', key: 'cluster', render: (_value, row) => row.clusterLabel },
     { title: '租户', key: 'tenant', render: (_value, row) => (row.restricted ? '—' : tenantOf(row) || scope.tenant) },
     { title: '项目', key: 'project', render: (_value, row) => (row.restricted ? '—' : projectOf(row) || scope.project) },
-    { title: '状态', key: 'status', render: (_value, row) => <StatusBadge status={row.status?.phase} /> },
+    {
+      title: '状态',
+      key: 'status',
+      render: (_value, row) => <StatusBadge status={row.status?.phase}>{statusLabel(row.status?.phase)}</StatusBadge>,
+    },
     {
       title: '操作',
       key: 'actions',

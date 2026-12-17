@@ -153,7 +153,31 @@ function clusterLabel(item: ClusterInfo): string {
   return item.clusterDisplayName || item.annotations?.['cluster.kubecube.io/cn-name'] || item.clusterName
 }
 
-function ScopeFields({ ctx, scope, drawer = false }: { ctx: Context; scope: ScopeState; drawer?: boolean }) {
+/**
+ * The space overview lists spaces across visible clusters and deliberately has
+ * its own cluster filter. On that page the shared bar owns only the
+ * tenant/project choice; showing cluster and namespace selectors there made two
+ * controls claim the same job while neither of the two actually filtered the
+ * list.
+ */
+function useRouterPath(ctx: Context): string {
+  return useSyncExternalStore(
+    (listener) => ctx.router.subscribe(listener),
+    () => ctx.router.path,
+  )
+}
+
+function ScopeFields({
+  ctx,
+  scope,
+  drawer = false,
+  tenantProjectOnly = false,
+}: {
+  ctx: Context
+  scope: ScopeState
+  drawer?: boolean
+  tenantProjectOnly?: boolean
+}) {
   const t = useT()
   const currentCluster = scope.clusters.find((item) => item.clusterName === scope.cluster)
   const restrictedNamespace = clusterIsRestricted(currentCluster)
@@ -202,22 +226,28 @@ function ScopeFields({ ctx, scope, drawer = false }: { ctx: Context; scope: Scop
         !scope.tenant,
         (value) => set('project', value),
       )}
-      {field(
-        t('header.scope_cluster'),
-        scope.cluster,
-        scope.clusters.map((item) => clusterTargetOption(item, `${clusterLabel(item)}${clusterIsRestricted(item) ? '（受限）' : ''}`)),
-        false,
-        (value) => set('cluster', value),
-      )}
-      {field(
-        t('header.scope_namespace'),
-        scope.allNamespaces ? ALL_NAMESPACES : scope.namespace,
-        [
-          { label: t('header.scope_all_namespaces'), value: ALL_NAMESPACES },
-          ...scope.namespaces.map((item) => namespaceTargetOption(item, `${item.metadata.name}${restrictedNamespace ? '（受限）' : ''}`)),
-        ],
-        !scope.cluster,
-        (value) => set('namespace', value),
+      {tenantProjectOnly ? null : (
+        <>
+          {field(
+            t('header.scope_cluster'),
+            scope.cluster,
+            scope.clusters.map((item) => clusterTargetOption(item, `${clusterLabel(item)}${clusterIsRestricted(item) ? '（受限）' : ''}`)),
+            false,
+            (value) => set('cluster', value),
+          )}
+          {field(
+            t('header.scope_namespace'),
+            scope.allNamespaces ? ALL_NAMESPACES : scope.namespace,
+            [
+              { label: t('header.scope_all_namespaces'), value: ALL_NAMESPACES },
+              ...scope.namespaces.map((item) =>
+                namespaceTargetOption(item, `${item.metadata.name}${restrictedNamespace ? '（受限）' : ''}`),
+              ),
+            ],
+            !scope.cluster,
+            (value) => set('namespace', value),
+          )}
+        </>
       )}
     </>
   )
@@ -239,8 +269,11 @@ function ScopeBar({ ctx }: { ctx: Context }) {
   const t = useT()
   const scope = useScopeState()
   const mobile = useMobileScope()
+  const tenantProjectOnly = useRouterPath(ctx) === '/namespace'
   const [drawerOpen, setDrawerOpen] = useState(false)
   const currentCluster = scope.clusters.find((item) => item.clusterName === scope.cluster)
+  const currentTenant = scope.tenants.find((item) => item.metadata.name === scope.tenant)
+  const currentProject = scope.projects.find((item) => item.metadata.name === scope.project)
   const restricted = clusterIsRestricted(currentCluster)
   const clusterText = currentCluster
     ? clusterTargetOption(currentCluster, `${clusterLabel(currentCluster)}${restricted ? '（受限）' : ''}`).label
@@ -250,12 +283,16 @@ function ScopeBar({ ctx }: { ctx: Context }) {
     : scope.allNamespaces
       ? t('header.scope_all_namespaces')
       : t('header.scope_unselected')
-  const summary = `${clusterText} / ${namespaceText}`
+  const summary = tenantProjectOnly
+    ? `${currentTenant ? resourceLabel(currentTenant) : t('header.scope_unselected')} / ${
+        currentProject ? resourceLabel(currentProject) : t('header.scope_unselected')
+      }`
+    : `${clusterText} / ${namespaceText}`
 
   return (
     <>
       <div className="scope-bar" aria-label={t('header.scope')}>
-        <ScopeFields ctx={ctx} scope={scope} />
+        <ScopeFields ctx={ctx} scope={scope} tenantProjectOnly={tenantProjectOnly} />
         <Tooltip title={t('header.scope_refresh')}>
           <button
             className="rail-button"
@@ -274,7 +311,7 @@ function ScopeBar({ ctx }: { ctx: Context }) {
       </button>
       <Drawer title={t('header.scope')} placement="bottom" size="86%" open={mobile && drawerOpen} onClose={() => setDrawerOpen(false)}>
         <div className="scope-drawer-fields">
-          <ScopeFields ctx={ctx} scope={scope} drawer />
+          <ScopeFields ctx={ctx} scope={scope} drawer tenantProjectOnly={tenantProjectOnly} />
         </div>
       </Drawer>
     </>

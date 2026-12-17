@@ -186,7 +186,7 @@ test('agentenv deploys and retains a PostgreSQL middleware instance', async ({ p
   const sidebar = page.locator('.shell-sidebar')
   const row = page.getByRole('row').filter({ hasText: 'postgresql' })
   await expect(row).toBeVisible()
-  await row.getByRole('button', { name: '动态部署', exact: true }).click()
+  await row.getByRole('button', { name: '部署', exact: true }).click()
 
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('实例名称').fill('postgresql-e2e-retained')
@@ -198,7 +198,7 @@ test('agentenv deploys and retains a PostgreSQL middleware instance', async ({ p
   await expect(page.getByTestId('agentenv-middleware-instances-view')).toBeVisible()
   expect(new URL(page.url()).pathname).toBe('/control/agentenv/middleware-instances')
   const instanceRow = page.getByRole('row').filter({ hasText: 'postgresql-e2e-retained' })
-  await expect(instanceRow).toContainText('running')
+  await expect(instanceRow).toContainText('运行中')
   await screenshot(page, 'agentenv-postgresql-instances')
 
   await instanceRow.getByRole('button', { name: '状态与连接', exact: true }).click()
@@ -211,7 +211,7 @@ test('agentenv deploys and retains a PostgreSQL middleware instance', async ({ p
   await page.keyboard.press('Escape')
 
   await page.reload()
-  await expect(page.getByRole('row').filter({ hasText: 'postgresql-e2e-retained' })).toContainText('running')
+  await expect(page.getByRole('row').filter({ hasText: 'postgresql-e2e-retained' })).toContainText('运行中')
   const agentenv = sidebar.getByRole('button', { name: '智能体环境', exact: true })
   await expect(agentenv).toHaveAttribute('aria-expanded', 'false')
   await agentenv.click()
@@ -684,7 +684,7 @@ test('agentenv manages a templateless environment, dynamic middleware, sharing, 
   await sharingDialog.getByRole('switch').click()
   await sharingDialog.getByLabel('用途说明').fill('给 CI 使用的共享缓存')
   await sharingDialog.getByRole('button', { name: '保存共享配置', exact: true }).click()
-  await expect(sharedRow).toContainText('允许共享 (tenant)')
+  await expect(sharedRow).toContainText('允许共享（租户内）')
   expect(sharingPayload).toMatchObject({ shareable: true, share_scope: 'tenant', share_description: '给 CI 使用的共享缓存' })
 
   await sidebar.getByRole('button', { name: 'MCP 与模型凭据', exact: true }).click()

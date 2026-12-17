@@ -115,7 +115,9 @@ test.describe('visual regression', () => {
   test('mobile workspace drawer exposes all four scope levels', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await login(page)
-    await page.goto('/namespace')
+    await page.goto(
+      '/control/deployments/list?tenant=digital-retail&project=online-business&cluster=production-shanghai&namespace=online-shop',
+    )
     await expect(page.locator('.scope-mobile-trigger')).toContainText('生产集群 · 上海')
     await expect(page.locator('.scope-mobile-trigger')).toContainText('online-shop')
     await page.getByRole('button', { name: '当前工作空间', exact: true }).click()

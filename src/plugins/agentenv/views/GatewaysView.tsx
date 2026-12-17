@@ -4,6 +4,7 @@ import { Link2, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage } from '../domain/helpers'
+import { gatewayTypeLabel } from '../domain/labels'
 import type { GatewayItem, NetworkRouteItem } from '../domain/types'
 import { StateBlock } from '../components/StateBlock'
 import { Panel, PanelBody, PanelToolbar, SectionTitle } from '@/shell/components/primitives.tsx'
@@ -501,10 +502,6 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
 function specString(gateway: GatewayItem, key: string): string {
   const value = gateway.spec?.[key]
   return typeof value === 'string' ? value : ''
-}
-
-function gatewayTypeLabel(type: string): string {
-  return type === 'nodeport' ? 'NodePort' : type === 'ingress' ? 'Ingress' : type === 'proxy' ? 'Proxy' : type
 }
 
 function directionLabel(direction: string): string {

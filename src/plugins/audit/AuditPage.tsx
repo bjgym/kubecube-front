@@ -18,6 +18,7 @@ import {
   auditSort,
   defaultAuditRange,
 } from '@/domain/audit-query'
+import { statusLabel as displayStatus } from '@/domain/status-label'
 
 interface AuditRow {
   id: string
@@ -107,7 +108,7 @@ export function normalizeAudit(response: unknown): { items: AuditRow[]; total: n
       statusLabel:
         Number.isFinite(numericStatus) && numericStatus >= 200
           ? `${numericStatus} ${numericStatus < 400 ? '成功' : '失败'}`
-          : String(status || '未知'),
+          : displayStatus(status),
       raw: event,
     }
   })

@@ -28,6 +28,7 @@ import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState, StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
 import { CodeBlock, Field, FieldGrid, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { containerDetailPath } from '@/domain/container-route'
+import { statusLabel } from '@/domain/status-label'
 import { podContainerRows, podHasRestartLoop } from '@/domain/pod-containers'
 import { filterPodsByRevision, revisionLabel, revisionRows } from '@/domain/deployment-revisions'
 import {
@@ -656,7 +657,12 @@ export function ResourceDetailPage({
         </Button>
       ),
     },
-    { title: '状态', render: (_value, pod) => <StatusBadge status={asText(record(pod.status).phase)} /> },
+    {
+      title: '状态',
+      render: (_value, pod) => (
+        <StatusBadge status={asText(record(pod.status).phase)}>{statusLabel(asText(record(pod.status).phase))}</StatusBadge>
+      ),
+    },
     { title: 'Pod IP', render: (_value, pod) => asText(record(pod.status).podIP) },
     { title: '节点', render: (_value, pod) => asText(record(pod.spec).nodeName) },
     { title: '创建时间', render: (_value, pod) => formatDate(pod.metadata.creationTimestamp) },
@@ -868,7 +874,10 @@ export function ResourceDetailPage({
                               width: 80,
                               render: (_value, row) => <Tag color={toneTagColor(row.kind === 'Init' ? 'warning' : 'info')}>{row.kind}</Tag>,
                             },
-                            { title: '状态', render: (_value, row) => <StatusBadge status={row.state} /> },
+                            {
+                              title: '状态',
+                              render: (_value, row) => <StatusBadge status={row.state}>{statusLabel(row.state)}</StatusBadge>,
+                            },
                             { title: '就绪', width: 70, render: (_value, row) => (row.ready ? '是' : '否') },
                             {
                               title: '重启次数',
@@ -986,7 +995,7 @@ export function ResourceDetailPage({
                         },
                         {
                           title: '状态',
-                          render: (_value, job) => <StatusBadge status={jobPhase(job)} />,
+                          render: (_value, job) => <StatusBadge status={jobPhase(job)}>{statusLabel(jobPhase(job))}</StatusBadge>,
                         },
                         { title: '创建时间', render: (_value, job) => formatDate(job.metadata.creationTimestamp) },
                         {
@@ -1094,7 +1103,11 @@ export function ResourceDetailPage({
                     pagination={false}
                     columns={[
                       { title: '类型', dataIndex: 'type' },
-                      { title: '状态', dataIndex: 'status', render: (value) => <StatusBadge status={String(value)} /> },
+                      {
+                        title: '状态',
+                        dataIndex: 'status',
+                        render: (value) => <StatusBadge status={String(value)}>{statusLabel(value)}</StatusBadge>,
+                      },
                       { title: '原因', dataIndex: 'reason' },
                       { title: '消息', dataIndex: 'message', ellipsis: true },
                       { title: '更新时间', dataIndex: 'lastTransitionTime', render: (value) => formatDate(String(value), true) },
@@ -1332,7 +1345,12 @@ export function ResourceDetailPage({
                 </Button>
               ),
             },
-            { title: '状态', render: (_value, pod) => <StatusBadge status={asText(record(pod.status).phase)} /> },
+            {
+              title: '状态',
+              render: (_value, pod) => (
+                <StatusBadge status={asText(record(pod.status).phase)}>{statusLabel(asText(record(pod.status).phase))}</StatusBadge>
+              ),
+            },
             { title: '节点', render: (_value, pod) => asText(record(pod.spec).nodeName) },
             { title: '创建时间', render: (_value, pod) => formatDate(pod.metadata.creationTimestamp) },
           ]}

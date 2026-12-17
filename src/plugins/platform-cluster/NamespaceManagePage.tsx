@@ -26,6 +26,7 @@ import { ApiError } from '@/api/http'
 import { resourceApi } from '@/api/resource'
 import { scopeApi } from '@/api/scope'
 import { CLUSTER_RESTRICTED_LABEL, clusterIsRestricted } from '@/domain/cluster-grain'
+import { statusLabel } from '@/domain/status-label'
 import { clusterTargetOption, clusterTargetUnavailable } from '@/domain/cluster-target'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { EmptyState, StatusBadge } from '@/shell/components/feedback.tsx'
@@ -646,7 +647,12 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
     },
     { title: '租户', key: 'tenant', width: 140, dataIndex: 'tenant', render: (_value, row) => row.tenant || '—' },
     { title: '项目', key: 'project', width: 140, dataIndex: 'project', render: (_value, row) => row.project || '—' },
-    { title: '状态', key: 'status', width: 100, render: (_value, row) => <StatusBadge status={row.status} /> },
+    {
+      title: '状态',
+      key: 'status',
+      width: 100,
+      render: (_value, row) => <StatusBadge status={row.status}>{statusLabel(row.status)}</StatusBadge>,
+    },
     {
       title: '配额（已用 / 上限）',
       key: 'quota',

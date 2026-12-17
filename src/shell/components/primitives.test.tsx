@@ -59,6 +59,12 @@ describe('primitives forward DOM attributes', () => {
     expect(block.style.maxHeight).toBe('18rem')
   })
 
+  it('keeps the key/value row usable by applying its grid template inline', () => {
+    render(<RowGrid data-testid="rg">w</RowGrid>)
+    expect(screen.getByTestId('rg').className).toContain('console-row-grid')
+    expect(screen.getByTestId('rg').style.gridTemplateColumns).toBe('repeat(auto-fit, minmax(140px, 1fr)) 32px')
+  })
+
   it('composes metrics in one panel and forwards their DOM attributes', () => {
     render(
       <MetricGroup data-testid="metrics" aria-label="资源摘要">

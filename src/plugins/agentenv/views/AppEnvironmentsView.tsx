@@ -23,6 +23,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
 import { endpointPrimaryUrl } from '../domain/baseline'
 import { errorMessage } from '../domain/helpers'
+import { gatewayTypeLabel, pipelineScopeLabel } from '../domain/labels'
 import type {
   ApplicationBlueprint,
   AppEnvironmentService,
@@ -34,6 +35,7 @@ import type {
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { StateBlock } from '../components/StateBlock'
 import { JsonPreview } from '../components/JsonPreview'
+import { statusLabel } from '@/domain/status-label'
 import { toneTagColor, toneTimelineColor, type Tone } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody, Section, ViewHeader } from '@/shell/components/primitives.tsx'
 
@@ -284,7 +286,7 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
               title: '状态',
               dataIndex: 'status',
               width: 70,
-              render: (value: string) => <Tag color={toneTagColor(pipelineRunStatusTone(value))}>{value}</Tag>,
+              render: (value: string) => <Tag color={toneTagColor(pipelineRunStatusTone(value))}>{statusLabel(value)}</Tag>,
             },
             {
               title: '服务分支',
@@ -357,7 +359,7 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
                     type="link"
                     size="small"
                     icon={row.runtime_enabled ? <CircleStop size={13} /> : <Play size={13} />}
-                    loading={runtime.isPending}
+                    loading={runtime.isPending && runtime.variables?.envId === row.id}
                     onClick={() => runtime.mutate({ envId: row.id, enabled: !row.runtime_enabled })}
                   >
                     {row.runtime_enabled ? '休眠 AI' : '唤醒 AI'}
@@ -596,7 +598,7 @@ function AppEnvironmentDetail({
         title={env.name}
         description={
           <Space size={[6, 6]} wrap>
-            <Tag color={toneTagColor(pipelineRunStatusTone(env.status))}>{env.status}</Tag>
+            <Tag color={toneTagColor(pipelineRunStatusTone(env.status))}>{statusLabel(env.status)}</Tag>
             <Tag>{appName(applications, env.app_id)}</Tag>
             <Tag className="font-mono">{env.cluster}</Tag>
             <Tag className="font-mono">{env.namespace}</Tag>
@@ -649,7 +651,12 @@ function AppEnvironmentDetail({
                     width: 150,
                     render: (value: string | undefined, row) => value || row.target || row.type || '-',
                   },
-                  { title: '网关', dataIndex: 'gateway_type', width: 100 },
+                  {
+                    title: '网关',
+                    dataIndex: 'gateway_type',
+                    width: 100,
+                    render: (value: string) => gatewayTypeLabel(value),
+                  },
                   {
                     title: '路径',
                     dataIndex: 'path',
@@ -710,7 +717,7 @@ function AppEnvironmentDetail({
                   title: '状态',
                   dataIndex: 'status',
                   width: 100,
-                  render: (value: string) => <Tag color={toneTagColor(pipelineRunStatusTone(value))}>{value}</Tag>,
+                  render: (value: string) => <Tag color={toneTagColor(pipelineRunStatusTone(value))}>{statusLabel(value)}</Tag>,
                 },
                 {
                   title: '镜像',
@@ -748,7 +755,7 @@ function AppEnvironmentDetail({
                 loading={runs.isLoading}
                 options={(runs.data?.items ?? []).map((run) => ({
                   value: run.id,
-                  label: `${run.id} (${run.scope} / ${run.status})`,
+                  label: `${run.id} (${pipelineScopeLabel(run.scope)} / ${statusLabel(run.status)})`,
                 }))}
                 onChange={setRunId}
               />
@@ -758,7 +765,7 @@ function AppEnvironmentDetail({
             {selectedRun ? (
               <>
                 <div className="mb-3 flex flex-wrap items-center gap-2">
-                  <Tag color={toneTagColor(pipelineRunStatusTone(selectedRun.status))}>{selectedRun.status}</Tag>
+                  <Tag color={toneTagColor(pipelineRunStatusTone(selectedRun.status))}>{statusLabel(selectedRun.status)}</Tag>
                   <Typography.Text type="secondary">
                     {selectedRun.trigger_source} · {selectedRun.trigger_actor} · {selectedRun.started_at || selectedRun.created_at}
                   </Typography.Text>
@@ -776,7 +783,7 @@ function AppEnvironmentDetail({
                           {stage.error ? <Typography.Text type="danger">{stage.error}</Typography.Text> : null}
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <Tag color={toneTagColor(pipelineRunStatusTone(stage.status))}>{stage.status || 'queued'}</Tag>
+                          <Tag color={toneTagColor(pipelineRunStatusTone(stage.status))}>{statusLabel(stage.status || 'queued')}</Tag>
                           <Button
                             type="link"
                             size="small"
@@ -867,7 +874,7 @@ function PipelineLogViewer({
           placeholder="选择阶段"
           options={stages.map((item) => ({
             value: item.id,
-            label: `${item.name || item.service_name || item.id} (${item.status || 'queued'})`,
+            label: `${item.name || item.service_name || item.id} (${statusLabel(item.status || 'queued')})`,
           }))}
           onChange={onStageChange}
         />

@@ -4,6 +4,7 @@ import { Box, Copy, GitBranch, KeyRound, Pencil, Plus, RefreshCw, ShieldCheck, T
 import { useEffect, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage, llmProviderRouteLabel } from '../domain/helpers'
+import { credentialScopeLabel, integrationCredentialTypeLabel, registryModeLabel } from '../domain/labels'
 import type {
   EnvironmentInstance,
   CreateMCPGatewayTokenPayload,
@@ -23,6 +24,7 @@ import { AgentEnvTable } from '../components/AgentEnvTable'
 import { McpOnboardingDialog } from '../../shared/McpOnboardingDialog'
 import { absoluteMcpEndpoint, mcpClientConfigs } from '@/domain/mcp-client-configs'
 import { formatDate } from '@/utils/format'
+import { statusLabel } from '@/domain/status-label'
 
 interface ProviderRouteForm {
   client_protocol: LLMProviderRoute['client_protocol']
@@ -740,8 +742,12 @@ export function CredentialsView({
                   dataSource={integrationCredentials.data?.items ?? []}
                   columns={[
                     { title: '名称', dataIndex: 'name' },
-                    { title: '类型', dataIndex: 'type', render: (value: string) => <Tag>{value}</Tag> },
-                    { title: '作用域', dataIndex: 'scope', width: 100 },
+                    {
+                      title: '类型',
+                      dataIndex: 'type',
+                      render: (value: string) => <Tag>{integrationCredentialTypeLabel(value)}</Tag>,
+                    },
+                    { title: '作用域', dataIndex: 'scope', width: 100, render: (value: string) => credentialScopeLabel(value) },
                     { title: '租户', dataIndex: 'tenant', render: (value: string) => value || '-' },
                     { title: '说明', dataIndex: 'description', render: (value: string) => value || '-' },
                     {
@@ -777,7 +783,7 @@ export function CredentialsView({
               extra={
                 <>
                   <Tag color={registryStatus.data?.ready ? 'success' : registryStatus.data?.builtin_enabled ? 'warning' : 'default'}>
-                    {registryStatus.data?.ready ? 'Ready' : registryStatus.data?.builtin_enabled ? '启用中' : '未启用'}
+                    {registryStatus.data?.ready ? statusLabel('Ready') : registryStatus.data?.builtin_enabled ? '启用中' : '未启用'}
                   </Tag>
                   {context.platformAdmin ? (
                     <Button
@@ -802,7 +808,7 @@ export function CredentialsView({
                 <div className="agentenv-registry-status">
                   <div>
                     <Typography.Text type="secondary">默认模式</Typography.Text>
-                    <div>{registryStatus.data.default_mode}</div>
+                    <div>{registryModeLabel(registryStatus.data.default_mode)}</div>
                   </div>
                   <div>
                     <Typography.Text type="secondary">构建推送地址</Typography.Text>
@@ -990,7 +996,7 @@ export function CredentialsView({
                       width: 160,
                       render: (value: LLMWireAPI) => wireAPILabel(value),
                     },
-                    { title: '作用域', dataIndex: 'scope', width: 100 },
+                    { title: '作用域', dataIndex: 'scope', width: 100, render: (value: string) => credentialScopeLabel(value) },
                     {
                       title: 'Base URL',
                       dataIndex: 'base_url',
@@ -1176,7 +1182,12 @@ export function CredentialsView({
                         width: 130,
                         render: (_value, row) => `${row.used_tokens} / ${row.max_tokens || '不限'}`,
                       },
-                      { title: '状态', dataIndex: 'status', width: 85 },
+                      {
+                        title: '状态',
+                        dataIndex: 'status',
+                        width: 85,
+                        render: (value: string) => credentialStatus[value]?.label || statusLabel(value),
+                      },
                       {
                         title: '操作',
                         key: 'actions',

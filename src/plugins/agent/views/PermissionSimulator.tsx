@@ -7,6 +7,7 @@ import { PERMISSION_OPERATIONS, OPERATION_LABELS } from '@/domain/agent-permissi
 import { parseMatchLabels } from '@/domain/agent-session'
 import { simulatePermissions, type SimulationResult } from '@/domain/agent-permission-simulate'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
+import { toneTagColor } from '@/shell/components/feedback.tsx'
 import type { ResourceGroup } from '@/types/agent'
 import { userFacingError } from '../../shared'
 import { useAgentPermissions } from '../use-permissions'
@@ -177,7 +178,9 @@ export function PermissionSimulator({ api, group, cluster }: { api: AgentApi; gr
                     {
                       title: '效果',
                       dataIndex: 'effect',
-                      render: (value: string) => <Tag color={value === 'Deny' ? 'red' : 'green'}>{value === 'Deny' ? '拒绝' : '允许'}</Tag>,
+                      render: (value: string) => (
+                        <Tag color={toneTagColor(value === 'Deny' ? 'danger' : 'success')}>{value === 'Deny' ? '拒绝' : '允许'}</Tag>
+                      ),
                     },
                     { title: '命中原因', dataIndex: 'reason' },
                   ]}

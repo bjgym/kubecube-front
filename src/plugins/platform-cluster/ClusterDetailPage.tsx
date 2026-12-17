@@ -16,6 +16,7 @@ import { StatusBadge } from '@/shell/components/feedback.tsx'
 import { Contribution, useSlot } from '@/shell/slot'
 import type { KubeResource } from '@/types/api'
 import { CLUSTER_RESTRICTED_HINT, CLUSTER_RESTRICTED_LABEL, clusterIsRestricted } from '@/domain/cluster-grain'
+import { statusLabel } from '@/domain/status-label'
 import { formatDate } from '@/utils/format'
 import { toYAML } from '@/utils/yaml'
 import { record, userFacingError, YamlEditorModal } from '../shared'
@@ -484,7 +485,11 @@ function ClusterResourceTable({
                 title: '状态',
                 key: 'phase',
                 width: 100,
-                render: (_value, resource) => <StatusBadge status={String(record(resource.status).phase || '')} />,
+                render: (_value, resource) => (
+                  <StatusBadge status={String(record(resource.status).phase || '')}>
+                    {statusLabel(record(resource.status).phase)}
+                  </StatusBadge>
+                ),
               },
               {
                 title: '容量',
