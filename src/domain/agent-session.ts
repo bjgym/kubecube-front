@@ -97,19 +97,19 @@ export function isSessionTerminal(phase: string | undefined): boolean {
 }
 
 /**
- * Splits a group's session records into what can still be used and what is kept
- * as history. The API returns both; the panel shows active records first and
- * folds revoked/expired records behind a history view instead of mixing
- * records that can no longer connect into the current list.
+ * Splits a group's session records into what can still be used and what the
+ * console keeps in its recycle bin. The API returns both; the panel shows active
+ * records first and moves revoked/expired records to a separate view instead of
+ * mixing records that can no longer connect into the current list.
  */
-export function sessionHistoryOf(items: readonly AgentSession[]): { active: AgentSession[]; history: AgentSession[] } {
+export function sessionBucketsOf(items: readonly AgentSession[]): { active: AgentSession[]; trashed: AgentSession[] } {
   const active: AgentSession[] = []
-  const history: AgentSession[] = []
+  const trashed: AgentSession[] = []
   for (const item of items) {
-    if (isSessionTerminal(item.status?.phase)) history.push(item)
+    if (isSessionTerminal(item.status?.phase)) trashed.push(item)
     else active.push(item)
   }
-  return { active, history }
+  return { active, trashed }
 }
 
 /** The two effects an authorisation can carry. */

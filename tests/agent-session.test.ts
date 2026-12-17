@@ -11,7 +11,7 @@ import {
   SESSION_MODES,
   SESSION_TTL_OPTIONS,
   sessionConnectBlockedReason,
-  sessionHistoryOf,
+  sessionBucketsOf,
   sessionInput,
   sessionModesFor,
   sessionProblem,
@@ -72,7 +72,7 @@ describe('session connect availability', () => {
   })
 })
 
-describe('session history', () => {
+describe('session recycle bin', () => {
   it('keeps terminal records out of the active session list', () => {
     expect(isSessionTerminal('Expired')).toBe(true)
     expect(isSessionTerminal('Revoked')).toBe(true)
@@ -81,14 +81,14 @@ describe('session history', () => {
     expect(isSessionTerminal(undefined)).toBe(false)
 
     const session = (name: string, phase?: string) => ({ metadata: { name }, status: { phase } }) as unknown as AgentSession
-    const { active, history } = sessionHistoryOf([
+    const { active, trashed } = sessionBucketsOf([
       session('ready', 'Ready'),
       session('revoked', 'Revoked'),
       session('pending', 'Pending'),
       session('expired', 'Expired'),
     ])
     expect(active.map((entry) => entry.metadata.name)).toEqual(['ready', 'pending'])
-    expect(history.map((entry) => entry.metadata.name)).toEqual(['revoked', 'expired'])
+    expect(trashed.map((entry) => entry.metadata.name)).toEqual(['revoked', 'expired'])
   })
 })
 

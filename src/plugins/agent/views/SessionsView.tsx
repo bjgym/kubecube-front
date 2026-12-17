@@ -11,7 +11,7 @@ import { sessionCreateDenied } from '@/domain/agent-access'
 import {
   isSessionTerminal,
   sessionConnectBlockedReason,
-  sessionHistoryOf,
+  sessionBucketsOf,
   sessionInput,
   sessionModesFor,
   sessionProblem,
@@ -60,7 +60,7 @@ export function SessionsView({
   const [revealed, setRevealed] = useState<{ name: string; token: string } | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [autoOnboard, setAutoOnboard] = useState('')
-  const [sessionView, setSessionView] = useState<'active' | 'history'>('active')
+  const [sessionView, setSessionView] = useState<'active' | 'trash'>('active')
   const [form] = Form.useForm<SessionForm>()
   const modes = sessionModesFor(restricted)
   const watchedMode = Form.useWatch('mode', form)
@@ -98,7 +98,7 @@ export function SessionsView({
   const revoke = useMutation({
     mutationFn: (session: AgentSession) => api.revokeSession(namespace, session.metadata.name, groupCluster),
     onSuccess: () => {
-      void message.success('会话已撤销，记录已保留在历史记录中')
+      void message.success('会话已撤销，已放入回收站')
       void queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', groupCluster, namespace, name] })
     },
     onError: (error) => void message.error(userFacingError(error)),
@@ -201,7 +201,7 @@ export function SessionsView({
         {record.status?.phase !== 'Revoked' ? (
           <Popconfirm
             title={`撤销会话 ${record.metadata.name}？`}
-            description="撤销后该会话的令牌立即失效；会话记录会保留在历史记录中用于审计。"
+            description="撤销后该会话的令牌立即失效；记录会放入回收站保留用于审计。"
             okText="撤销"
             cancelText="取消"
             onConfirm={() => revoke.mutate(record)}
@@ -216,11 +216,15 @@ export function SessionsView({
   }
 
   const sessionItems = sessions.data?.items ?? []
-  const { active: activeSessions, history: historySessions } = sessionHistoryOf(sessionItems)
-  const visibleSessions = sessionView === 'history' ? historySessions : activeSessions
-  const staleOnly = !sessions.isLoading && sessionView === 'active' && activeSessions.length === 0 && historySessions.length > 0
+  const { active: activeSessions, trashed: trashedSessions } = sessionBucketsOf(sessionItems)
+  const visibleSessions = sessionView === 'trash' ? trashedSessions : activeSessions
+  const staleOnly = !sessions.isLoading && sessionView === 'active' && activeSessions.length === 0 && trashedSessions.length > 0
   const emptyText =
-    sessionView === 'history' ? '暂无历史会话' : historySessions.length > 0 ? '暂无进行中的会话，可查看历史记录' : '该资源组下暂无会话'
+    sessionView === 'trash'
+      ? '回收站为空'
+      : trashedSessions.length > 0
+        ? '暂无进行中的会话，已撤销或过期的记录在回收站'
+        : '该资源组下暂无会话'
 
   return (
     <div>
@@ -258,8 +262,8 @@ export function SessionsView({
           title="当前没有可接入的会话"
           description={
             createDenied
-              ? '当前没有进行中的会话；历史记录中的会话已过期或已被撤销，不能再签发令牌；当前账号也没有新建会话的权限，请联系管理员。'
-              : '当前没有进行中的会话；历史记录中的会话已过期或已被撤销，不能再签发令牌。可切换到「历史记录」查看，或点击「新建会话」。'
+              ? '当前没有进行中的会话；回收站中的会话已过期或已被撤销，不能再签发令牌；当前账号也没有新建会话的权限，请联系管理员。'
+              : '当前没有进行中的会话；回收站中的会话已过期或已被撤销，不能再签发令牌。可切换到「回收站」查看，或点击「新建会话」。'
           }
         />
       ) : null}
@@ -292,22 +296,22 @@ export function SessionsView({
             </>
           }
         />
-        {historySessions.length > 0 ? (
+        {trashedSessions.length > 0 ? (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft px-3 py-2">
             <Typography.Text type="secondary" className="text-xs">
-              {sessionView === 'history'
-                ? '历史记录会保留用于审计，不能再接入；撤销只会停用令牌，不会删除记录。'
-                : '已撤销或过期的会话收在历史记录中，保留用于审计。'}
+              {sessionView === 'trash'
+                ? '回收站中的会话已撤销或过期，不能再接入；记录保留用于审计，不会出现在进行中列表。'
+                : '已撤销或过期的会话已放入回收站，保留用于审计，不影响进行中的会话。'}
             </Typography.Text>
             <Segmented
               size="small"
-              data-test="session-history-filter"
+              data-test="session-trash-filter"
               value={sessionView}
               options={[
                 { label: `进行中 (${activeSessions.length})`, value: 'active' },
-                { label: `历史记录 (${historySessions.length})`, value: 'history' },
+                { label: `回收站 (${trashedSessions.length})`, value: 'trash' },
               ]}
-              onChange={(value) => setSessionView(value === 'history' ? 'history' : 'active')}
+              onChange={(value) => setSessionView(value === 'trash' ? 'trash' : 'active')}
             />
           </div>
         ) : null}
