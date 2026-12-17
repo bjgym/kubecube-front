@@ -397,7 +397,8 @@ export function PermissionCreateDialog({
                   data-test="permission-execution"
                 />
                 <Typography.Paragraph type="secondary" className="!mt-1 !mb-0 text-xs">
-                  直接执行用于生产写入；仅沙箱与仅变更单不会开放直接工具，仍可保留授权记录由沙箱或变更单流程使用。
+                  只有「直接执行」会启用创建/更新、删除和 Pod exec
+                  这些直接工具。选择「仅沙箱」或「仅变更单」当前只记录意图，不会启用这些工具，也不会改变既有沙箱写入或变更单流程。
                 </Typography.Paragraph>
               </Form.Item>
             </>

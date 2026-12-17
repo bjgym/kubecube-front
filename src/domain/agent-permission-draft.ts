@@ -29,8 +29,8 @@ export const MUTATING_OPERATIONS: AgentPermissionOperation[] = ['exec', 'apply',
 
 export const EXECUTION_LABELS: Record<AgentPermissionExecution, string> = {
   direct: '直接执行（高风险）',
-  sandbox: '仅沙箱',
-  'change-request': '仅变更单',
+  sandbox: '仅沙箱（不启用直接工具）',
+  'change-request': '仅变更单（不启用直接工具）',
 }
 
 export const PERMISSION_TASKS: Array<{
