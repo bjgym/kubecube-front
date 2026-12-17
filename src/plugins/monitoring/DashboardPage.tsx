@@ -71,6 +71,7 @@ export function DashboardPage() {
   const scope = useScopeState()
   const [rangeMinutes, setRangeMinutes] = useState(60)
   const [refreshMs, setRefreshMs] = useState(0)
+  const ready = Boolean(scope.cluster && scope.namespace)
   const context: PrometheusContext = {
     contextKind: 'namespace',
     cluster: scope.cluster,
@@ -94,7 +95,7 @@ export function DashboardPage() {
   const query = useQuery({
     queryKey: ['monitoring-dashboard', scope.cluster, scope.namespace, rangeMinutes],
     queryFn: () => queryDashboard(context, rangeMinutes),
-    enabled: Boolean(scope.cluster),
+    enabled: ready,
     refetchInterval: refreshMs || false,
   })
 
@@ -103,9 +104,9 @@ export function DashboardPage() {
       <PageHeader
         breadcrumbs={['资源控制台', '可观测性']}
         title="资源监控"
-        description={`${scope.namespace || '当前空间'} · ${scope.cluster || '未选择集群'}，查看资源用量与趋势。`}
+        description={`${scope.namespace || (scope.allNamespaces ? '全部空间' : '当前空间')} · ${scope.cluster || '未选择集群'}，查看资源用量与趋势。`}
         actions={
-          <Button icon={<RefreshCw size={14} />} loading={query.isFetching} disabled={!scope.cluster} onClick={() => void query.refetch()}>
+          <Button icon={<RefreshCw size={14} />} loading={query.isFetching} disabled={!ready} onClick={() => void query.refetch()}>
             立即刷新
           </Button>
         }
@@ -120,7 +121,11 @@ export function DashboardPage() {
           </Space>
         </PanelBody>
       </Panel>
-      {!scope.cluster ? <Alert className="mb-4" type="warning" showIcon message="请先选择集群与空间" /> : null}
+      {!scope.cluster ? (
+        <Alert className="mb-4" type="warning" showIcon message="请先选择集群与空间" />
+      ) : !scope.namespace ? (
+        <Alert className="mb-4" type="warning" showIcon message="请选择一个空间查看资源监控" />
+      ) : null}
       {query.isError ? (
         <div className="mb-4">
           <ErrorState
@@ -130,7 +135,7 @@ export function DashboardPage() {
           />
         </div>
       ) : null}
-      {scope.cluster ? (
+      {ready ? (
         <DashboardPanels
           contextKind="namespace"
           cluster={scope.cluster}
@@ -140,43 +145,47 @@ export function DashboardPage() {
           contextValues={dashboardValues}
         />
       ) : null}
-      <Typography.Text type="secondary" className="mt-2 mb-2 block">
-        以下为内置指标视图，作为 Dashboard 定义缺失或不可用时的兜底。
-      </Typography.Text>
-      {query.data?.metrics.length ? (
-        <MetricGroup aria-label="核心指标">
-          {query.data.metrics.map((metric) => {
-            const formatted = formatMetric(metric.value, metric.unit)
-            return (
-              <Metric
-                key={metric.key}
-                label={metric.label}
-                value={formatted.value}
-                suffix={formatted.unit}
-                caption={metric.caption}
-                loading={query.isLoading}
-              />
-            )
-          })}
-        </MetricGroup>
+      {ready ? (
+        <>
+          <Typography.Text type="secondary" className="mt-2 mb-2 block">
+            以下为内置指标视图，作为 Dashboard 定义缺失或不可用时的兜底。
+          </Typography.Text>
+          {query.data?.metrics.length ? (
+            <MetricGroup aria-label="核心指标">
+              {query.data.metrics.map((metric) => {
+                const formatted = formatMetric(metric.value, metric.unit)
+                return (
+                  <Metric
+                    key={metric.key}
+                    label={metric.label}
+                    value={formatted.value}
+                    suffix={formatted.unit}
+                    caption={metric.caption}
+                    loading={query.isLoading}
+                  />
+                )
+              })}
+            </MetricGroup>
+          ) : null}
+          <div className="mt-4 grid gap-4 xl:grid-cols-2">
+            {(query.data?.charts || []).map(({ definition, state }) => (
+              <Panel key={definition.key}>
+                <PanelBody>
+                  <Section title={definition.title} description={definition.description}>
+                    {state.series.length ? (
+                      <EChart option={chartOption(definition, state)} ariaLabel={definition.title} />
+                    ) : query.isLoading ? (
+                      <LoadingState text="正在加载监控数据" minHeight={280} />
+                    ) : (
+                      <EmptyState text="暂无监控数据" minHeight={280} />
+                    )}
+                  </Section>
+                </PanelBody>
+              </Panel>
+            ))}
+          </div>
+        </>
       ) : null}
-      <div className="mt-4 grid gap-4 xl:grid-cols-2">
-        {(query.data?.charts || []).map(({ definition, state }) => (
-          <Panel key={definition.key}>
-            <PanelBody>
-              <Section title={definition.title} description={definition.description}>
-                {state.series.length ? (
-                  <EChart option={chartOption(definition, state)} ariaLabel={definition.title} />
-                ) : query.isLoading ? (
-                  <LoadingState text="正在加载监控数据" minHeight={280} />
-                ) : (
-                  <EmptyState text="暂无监控数据" minHeight={280} />
-                )}
-              </Section>
-            </PanelBody>
-          </Panel>
-        ))}
-      </div>
     </div>
   )
 }

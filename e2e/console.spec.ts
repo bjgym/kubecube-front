@@ -179,6 +179,20 @@ test('workspace overview and four-level ScopeBar switches use History API URLs',
   await expect(page).toHaveURL(/namespace=shop-staging/)
   await expect(page.url()).not.toContain('#')
   await screenshot(page, 'workspace-history-scope')
+
+  await chooseScope(page, '空间', '全部空间')
+  await expect(page).toHaveURL(/namespace=__all__/)
+  await expect(page.locator('.scope-select').filter({ hasText: '空间' })).toContainText('全部空间')
+
+  await page.reload()
+  await expect(page.getByRole('heading', { name: '空间总览', exact: true }).first()).toBeVisible()
+  await expect(page.locator('.scope-select').filter({ hasText: '空间' })).toContainText('全部空间')
+  await expect(page).toHaveURL(/namespace=__all__/)
+
+  const controlRail = page.getByRole('button', { name: '资源控制台', exact: true })
+  await controlRail.focus()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/namespace=__all__/)
 })
 
 test('scope filters keep abnormal clusters visible but disabled', async ({ page }) => {

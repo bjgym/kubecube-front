@@ -4,7 +4,7 @@ import { clusterApi, namespaceApi } from '@/api/cluster'
 import { userApi } from '@/api/auth'
 import { AuthService } from '@/shell/auth-service'
 import { RouterService } from '@/shell/router'
-import { ScopeService } from '@/shell/scope-service'
+import { ALL_NAMESPACES, ScopeService } from '@/shell/scope-service'
 
 vi.mock('@/api/cluster', () => ({
   clusterApi: { list: vi.fn(), subnamespaces: vi.fn() },
@@ -108,6 +108,42 @@ describe('scope changes and leave guards', () => {
     await ctx.scope.setNamespace('ns-b')
     expect(ctx.scope.namespace).toBe('ns-b')
     expect(ctx.router.path).toBe('/control/deployments/list')
+    expect(ctx.router.search).toContain('namespace=ns-b')
+  })
+})
+
+describe('all-namespaces scope', () => {
+  it('loads the all-namespaces sentinel from the URL without choosing a space', async () => {
+    window.history.replaceState(
+      null,
+      '',
+      `/control/deployments/list?tenant=t1&project=p1&cluster=pivot-cluster&namespace=${ALL_NAMESPACES}`,
+    )
+
+    const ctx = await createContext()
+    await ctx.scope.initialize()
+
+    expect(ctx.scope.list().allNamespaces).toBe(true)
+    expect(ctx.scope.namespace).toBe('')
+    expect(ctx.scope.query.namespace).toBe(ALL_NAMESPACES)
+  })
+
+  it('keeps the all-namespaces choice in the URL and can leave it', async () => {
+    const ctx = await createContext()
+    await ctx.scope.initialize()
+
+    await ctx.scope.setNamespace(ALL_NAMESPACES)
+    expect(ctx.scope.list().allNamespaces).toBe(true)
+    expect(ctx.scope.namespace).toBe('')
+    expect(ctx.router.search).toContain(`namespace=${ALL_NAMESPACES}`)
+
+    await ctx.scope.refresh()
+    expect(ctx.scope.list().allNamespaces).toBe(true)
+    expect(ctx.router.search).toContain(`namespace=${ALL_NAMESPACES}`)
+
+    await ctx.scope.setNamespace('ns-b')
+    expect(ctx.scope.list().allNamespaces).toBe(false)
+    expect(ctx.scope.namespace).toBe('ns-b')
     expect(ctx.router.search).toContain('namespace=ns-b')
   })
 })

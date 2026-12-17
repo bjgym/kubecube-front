@@ -6,7 +6,7 @@ import { hasAnyRole, managerRoles, platformLanding } from '@/config/access.ts'
 import { useAuthState } from '@/shell/auth-service.ts'
 import { useFeatureState } from '@/shell/feature-service.ts'
 import { useT } from '@/shell/i18n/react.tsx'
-import { useScopeState } from '@/shell/scope-service.ts'
+import { ALL_NAMESPACES, useScopeState } from '@/shell/scope-service.ts'
 import type { NavMenuProps } from '@/shell/ui-service.ts'
 
 interface RailDefinition {
@@ -31,8 +31,14 @@ function scopedPath(path: string, scope: Record<string, string>): string {
 }
 
 function scopeQuery(scope: ReturnType<typeof useScopeState>): Record<string, string> {
+  const values = {
+    tenant: scope.tenant,
+    project: scope.project,
+    cluster: scope.cluster,
+    namespace: scope.allNamespaces ? ALL_NAMESPACES : scope.namespace,
+  }
   return Object.fromEntries(
-    (['tenant', 'project', 'cluster', 'namespace'] as const).flatMap((key) => (scope[key] ? [[key, scope[key]]] : [])),
+    (['tenant', 'project', 'cluster', 'namespace'] as const).flatMap((key) => (values[key] ? [[key, values[key]]] : [])),
   )
 }
 

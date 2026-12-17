@@ -24,6 +24,9 @@ export interface ScopeQuery {
 }
 
 export interface ScopeState extends ScopeSnapshot {
+  // The operator chose 全部空间. namespace stays empty so namespace-bound
+  // views keep their existing 请选择空间 guard instead of querying for one.
+  allNamespaces: boolean
   tenants: KubeResource[]
   projects: KubeResource[]
   clusters: ClusterInfo[]
@@ -33,6 +36,9 @@ export interface ScopeState extends ScopeSnapshot {
   initialized: boolean
   error: string | null
 }
+
+// The URL value for 全部空间; a Kubernetes namespace name cannot contain underscores.
+export const ALL_NAMESPACES = '__all__'
 
 const scopeKeys = ['tenant', 'project', 'cluster', 'namespace'] as const
 const resourcePermissions = [
@@ -57,6 +63,7 @@ const EMPTY_STATE: ScopeState = Object.freeze({
   project: '',
   cluster: '',
   namespace: '',
+  allNamespaces: false,
   tenants: [],
   projects: [],
   clusters: [],
@@ -129,11 +136,16 @@ export class ScopeService extends Service {
   }
 
   get query(): ScopeQuery {
-    return Object.fromEntries(scopeKeys.flatMap((key) => (this.state[key] ? [[key, this.state[key]]] : [])))
+    return Object.fromEntries(
+      scopeKeys.flatMap((key) => {
+        const value = scopeStateValue(this.state, key)
+        return value ? [[key, value]] : []
+      }),
+    )
   }
 
   get key(): string {
-    return scopeKeys.map((key) => this.state[key]).join('/')
+    return scopeKeys.map((key) => scopeStateValue(this.state, key)).join('/')
   }
 
   list(): ScopeState {
@@ -151,7 +163,7 @@ export class ScopeService extends Service {
 
   applyRouteScope(query: ScopeQuery = readScopeQuery(this.ctx.root.router?.search ?? '')): Promise<void> {
     if (this.applying) return this.applying.then(() => this.applyRouteScope(query))
-    if (this.state.initialized && scopeKeys.every((key) => !query[key] || query[key] === this.state[key])) {
+    if (this.state.initialized && scopeKeys.every((key) => !query[key] || query[key] === scopeStateValue(this.state, key))) {
       return Promise.resolve()
     }
     const run = this.loadAll(query)
@@ -162,12 +174,7 @@ export class ScopeService extends Service {
   }
 
   refresh(): Promise<void> {
-    return this.loadAll({
-      tenant: this.state.tenant,
-      project: this.state.project,
-      cluster: this.state.cluster,
-      namespace: this.state.namespace,
-    })
+    return this.loadAll(this.query)
   }
 
   /**
@@ -295,17 +302,21 @@ export class ScopeService extends Service {
 
   private async loadNamespaces(requested?: string): Promise<void> {
     if (!this.state.cluster) {
-      this.update({ namespaces: [], namespace: '' })
+      this.update({ namespaces: [], namespace: '', allNamespaces: false })
       return
     }
     try {
       const cluster = this.state.clusters.find((item) => item.clusterName === this.state.cluster)
       const namespaces =
         clusterAccessScope(cluster) === 'namespace' ? await this.loadNamespaceGrainNamespaces() : await this.loadTenancyNamespaces()
+      if (requested === ALL_NAMESPACES) {
+        this.update({ namespaces, namespace: '', allNamespaces: true })
+        return
+      }
       const selected = choose(namespaces, requested || this.state.namespace, (item) => item.metadata.name)
-      this.update({ namespaces, namespace: selected?.metadata.name || '' })
+      this.update({ namespaces, namespace: selected?.metadata.name || '', allNamespaces: false })
     } catch {
-      this.update({ namespaces: [], namespace: '' })
+      this.update({ namespaces: [], namespace: '', allNamespaces: requested === ALL_NAMESPACES })
     }
   }
 
@@ -369,7 +380,7 @@ export class ScopeService extends Service {
       tenant: this.state.tenant,
       project: this.state.project,
       cluster: this.state.cluster,
-      namespace: this.state.namespace,
+      namespace: scopeStateValue(this.state, 'namespace'),
     })
     if (nextSearch === router.search) return
     this.lastSearch = nextSearch
@@ -402,6 +413,10 @@ export function useScopeState(): ScopeState {
 
 function choose<T>(items: T[], requested: string | undefined, value: (item: T) => string): T | undefined {
   return items.find((item) => value(item) === requested) ?? items[0]
+}
+
+function scopeStateValue(state: ScopeState, key: (typeof scopeKeys)[number]): string {
+  return key === 'namespace' && state.allNamespaces ? ALL_NAMESPACES : state[key]
 }
 
 function readScopeQuery(search: string): ScopeQuery {

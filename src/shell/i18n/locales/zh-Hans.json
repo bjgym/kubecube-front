@@ -34,6 +34,7 @@
     "scope_project": "项目",
     "scope_cluster": "集群",
     "scope_namespace": "空间",
+    "scope_all_namespaces": "全部空间",
     "scope_refresh": "刷新当前空间",
     "scope_unselected": "未选择",
     "theme_light": "浅色",

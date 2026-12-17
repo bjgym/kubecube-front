@@ -6,7 +6,7 @@ import { useAuthState } from '@/shell/auth-service.ts'
 import { useT } from '@/shell/i18n/react.tsx'
 import type { Locale } from '@/shell/i18n/i18n-service.ts'
 import { Slot } from '@/shell/slot.tsx'
-import { useScopeState, type ScopeState } from '@/shell/scope-service.ts'
+import { ALL_NAMESPACES, useScopeState, type ScopeState } from '@/shell/scope-service.ts'
 import type { ThemeMode } from '@/shell/theme-service.ts'
 import { toneTagColor } from '@/shell/components/feedback.tsx'
 import { clusterIsRestricted } from '@/domain/cluster-grain'
@@ -210,8 +210,13 @@ function ScopeFields({ ctx, scope, drawer = false }: { ctx: Context; scope: Scop
       )}
       {field(
         t('header.scope_namespace'),
-        scope.namespace,
-        scope.namespaces.map((item) => namespaceTargetOption(item, `${item.metadata.name}${restrictedNamespace ? '（受限）' : ''}`)),
+        scope.allNamespaces ? ALL_NAMESPACES : scope.namespace,
+        [
+          { label: t('header.scope_all_namespaces'), value: ALL_NAMESPACES },
+          ...scope.namespaces.map((item) =>
+            namespaceTargetOption(item, `${item.metadata.name}${restrictedNamespace ? '（受限）' : ''}`),
+          ),
+        ],
         !scope.cluster,
         (value) => set('namespace', value),
       )}
@@ -241,7 +246,11 @@ function ScopeBar({ ctx }: { ctx: Context }) {
   const clusterText = currentCluster
     ? clusterTargetOption(currentCluster, `${clusterLabel(currentCluster)}${restricted ? '（受限）' : ''}`).label
     : scope.cluster || t('header.scope_unselected')
-  const namespaceText = scope.namespace ? `${scope.namespace}${restricted ? '（受限）' : ''}` : t('header.scope_unselected')
+  const namespaceText = scope.namespace
+    ? `${scope.namespace}${restricted ? '（受限）' : ''}`
+    : scope.allNamespaces
+      ? t('header.scope_all_namespaces')
+      : t('header.scope_unselected')
   const summary = `${clusterText} / ${namespaceText}`
 
   return (

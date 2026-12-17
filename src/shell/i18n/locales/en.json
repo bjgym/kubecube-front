@@ -34,6 +34,7 @@
     "scope_project": "Project",
     "scope_cluster": "Cluster",
     "scope_namespace": "Namespace",
+    "scope_all_namespaces": "All namespaces",
     "scope_refresh": "Refresh scope",
     "scope_unselected": "Not selected",
     "theme_light": "Light",
