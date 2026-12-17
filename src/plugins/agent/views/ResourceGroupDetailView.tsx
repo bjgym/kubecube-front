@@ -65,6 +65,7 @@ export function ResourceGroupDetailView({
 }) {
   const queryClient = useQueryClient()
   const [watchUntil, setWatchUntil] = useState(0)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const routeCluster = cluster || ''
   const group = useQuery({
     queryKey: ['agent', 'group', routeCluster, namespace, name],
@@ -162,84 +163,100 @@ export function ResourceGroupDetailView({
             </PanelBody>
           </Panel>
           <GroupAIEnvironment group={record} cluster={groupCluster} restricted={restricted} />
-          {!restricted ? <GroupDefaultScope api={api} group={record} /> : null}
-          {!restricted ? (
-            <GroupExtraPermissions api={api} group={record} cluster={groupCluster} scopeNamespaces={scopeNamespaces} ctx={ctx} />
-          ) : null}
-          {!restricted ? <PermissionSimulator api={api} group={record} cluster={groupCluster} /> : null}
-          {!restricted ? <GroupSandboxNetwork api={api} group={record} cluster={groupCluster} /> : null}
-          <Panel className="mb-4">
-            <PanelBody>
-              <Section
-                title="组成员"
-                description="AI 只能读取这里列出的对象及其下级对象。点击「添加成员」把一个已有对象加入组；它的下级对象会自动纳入，无需逐个添加。"
-              >
-                <MemberList
+          {advancedOpen ? (
+            <>
+              {!restricted ? <GroupDefaultScope api={api} group={record} /> : null}
+              {!restricted ? (
+                <GroupExtraPermissions api={api} group={record} cluster={groupCluster} scopeNamespaces={scopeNamespaces} ctx={ctx} />
+              ) : null}
+              {!restricted ? <PermissionSimulator api={api} group={record} cluster={groupCluster} /> : null}
+              {!restricted ? <GroupSandboxNetwork api={api} group={record} cluster={groupCluster} /> : null}
+              <Panel className="mb-4">
+                <PanelBody>
+                  <Section
+                    title="组成员"
+                    description="AI 只能读取这里列出的对象及其下级对象。点击「添加成员」把一个已有对象加入组；它的下级对象会自动纳入，无需逐个添加。"
+                  >
+                    <MemberList
+                      api={api}
+                      group={record}
+                      cluster={groupCluster}
+                      showHint={false}
+                      onChanged={() => setWatchUntil(Date.now() + 35_000)}
+                    />
+                  </Section>
+                </PanelBody>
+              </Panel>
+              <div className="mb-4">
+                <SessionsView
+                  key={record.metadata.uid || `${groupCluster}/${record.metadata.name}`}
                   api={api}
                   group={record}
                   cluster={groupCluster}
-                  showHint={false}
-                  onChanged={() => setWatchUntil(Date.now() + 35_000)}
+                  scopeNamespaces={scopeNamespaces}
+                  restricted={restricted}
+                  ctx={ctx}
                 />
+              </div>
+              {groupConditions(record).length ? (
+                <Panel>
+                  <PanelBody>
+                    <Section title="状态条件" description="资源组控制器写入的排障信息；组未就绪时先看这里。">
+                      <Table
+                        size="small"
+                        pagination={false}
+                        rowKey={(row) => row.type}
+                        dataSource={groupConditions(record)}
+                        columns={[
+                          { title: '类型', dataIndex: 'type', render: (value: string) => groupConditionTypeLabel(value) },
+                          {
+                            title: '状态',
+                            dataIndex: 'status',
+                            render: (_value, row) => {
+                              const healthy = groupConditionHealthy(row)
+                              return (
+                                <StatusBadge
+                                  tone={
+                                    healthy === undefined ? (row.status === 'True' ? 'success' : 'danger') : healthy ? 'success' : 'danger'
+                                  }
+                                >
+                                  {groupConditionStatusLabel(row)}
+                                </StatusBadge>
+                              )
+                            },
+                          },
+                          { title: '原因', dataIndex: 'reason', render: (value: string) => groupConditionReasonLabel(value) },
+                          {
+                            title: '消息',
+                            dataIndex: 'message',
+                            render: (_, row) => {
+                              const detail = groupConditionDetail(row)
+                              return (
+                                <div>
+                                  <div>{groupConditionMessage(row)}</div>
+                                  {detail ? <div className="mt-1 text-xs text-ink-weak">控制器原文：{detail}</div> : null}
+                                </div>
+                              )
+                            },
+                          },
+                        ]}
+                      />
+                    </Section>
+                  </PanelBody>
+                </Panel>
+              ) : null}
+            </>
+          ) : null}
+          <Panel className="mb-4">
+            <PanelBody>
+              <Section
+                title="高级配置"
+                description="会话、组成员、授权、沙箱网络与状态条件，供技术人员使用；一般配置只需要上方的 AI 工作环境。"
+              >
+                <Button onClick={() => setAdvancedOpen((value) => !value)}>{advancedOpen ? '收起高级配置' : '展开高级配置'}</Button>
               </Section>
             </PanelBody>
           </Panel>
-          <div className="mb-4">
-            <SessionsView
-              key={record.metadata.uid || `${groupCluster}/${record.metadata.name}`}
-              api={api}
-              group={record}
-              cluster={groupCluster}
-              scopeNamespaces={scopeNamespaces}
-              restricted={restricted}
-              ctx={ctx}
-            />
-          </div>
-          {groupConditions(record).length ? (
-            <Panel>
-              <PanelBody>
-                <Section title="状态条件" description="资源组控制器写入的排障信息；组未就绪时先看这里。">
-                  <Table
-                    size="small"
-                    pagination={false}
-                    rowKey={(row) => row.type}
-                    dataSource={groupConditions(record)}
-                    columns={[
-                      { title: '类型', dataIndex: 'type', render: (value: string) => groupConditionTypeLabel(value) },
-                      {
-                        title: '状态',
-                        dataIndex: 'status',
-                        render: (_value, row) => {
-                          const healthy = groupConditionHealthy(row)
-                          return (
-                            <StatusBadge
-                              tone={healthy === undefined ? (row.status === 'True' ? 'success' : 'danger') : healthy ? 'success' : 'danger'}
-                            >
-                              {groupConditionStatusLabel(row)}
-                            </StatusBadge>
-                          )
-                        },
-                      },
-                      { title: '原因', dataIndex: 'reason', render: (value: string) => groupConditionReasonLabel(value) },
-                      {
-                        title: '消息',
-                        dataIndex: 'message',
-                        render: (_, row) => {
-                          const detail = groupConditionDetail(row)
-                          return (
-                            <div>
-                              <div>{groupConditionMessage(row)}</div>
-                              {detail ? <div className="mt-1 text-xs text-ink-weak">控制器原文：{detail}</div> : null}
-                            </div>
-                          )
-                        },
-                      },
-                    ]}
-                  />
-                </Section>
-              </PanelBody>
-            </Panel>
-          ) : null}
         </>
       ) : null}
     </div>
