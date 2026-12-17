@@ -38,6 +38,16 @@ describe('target options', () => {
     expect(option.label).toBe('98（接入停滞）')
   })
 
+  it('keeps a failed onboarding target visible and disabled with a readable status', () => {
+    const option = clusterTargetOption(cluster({ status: 'initFailed', statusReason: 'init failed' }), 'member-arm64-6002')
+    expect(option).toEqual({
+      value: 'sit-98',
+      label: 'member-arm64-6002（初始化失败）',
+      disabled: true,
+      title: '集群当前为「初始化失败」：init failed',
+    })
+  })
+
   it('treats an unknown status as usable and deleting as unavailable', () => {
     expect(clusterTargetUnavailable(cluster({ status: undefined }))).toBe(false)
     expect(clusterTargetUnavailable(cluster({ status: 'deleting' }))).toBe(true)

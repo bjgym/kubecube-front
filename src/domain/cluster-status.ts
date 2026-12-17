@@ -29,7 +29,16 @@ export function onboardingStuck(cluster: ClusterInfo, now: number = Date.now()):
 export function clusterStatusLabel(cluster: ClusterInfo, now: number = Date.now()): string {
   if (onboardingStuck(cluster, now)) return '接入停滞'
   return (
-    ({ normal: '正常', abnormal: '异常', processing: '接入中', deleting: '删除中' } as Record<string, string>)[cluster.status || ''] ||
+    (
+      {
+        normal: '正常',
+        abnormal: '异常',
+        processing: '接入中',
+        deleting: '删除中',
+        initFailed: '初始化失败',
+        reconnectedFailed: '重连失败',
+      } as Record<string, string>
+    )[cluster.status || ''] ||
     cluster.status ||
     '未知'
   )
@@ -38,5 +47,6 @@ export function clusterStatusLabel(cluster: ClusterInfo, now: number = Date.now(
 /** The tone the badge takes, which is why `接入停滞` is not reported as `processing`. */
 export function clusterStatusTone(cluster: ClusterInfo, now: number = Date.now()): string {
   if (onboardingStuck(cluster, now)) return 'abnormal'
+  if (cluster.status === 'initFailed' || cluster.status === 'reconnectedFailed') return 'abnormal'
   return cluster.status || ''
 }

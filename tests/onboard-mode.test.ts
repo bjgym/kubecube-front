@@ -72,6 +72,13 @@ describe('onboarding stall', () => {
     expect(clusterStatusLabel(member({ status: 'normal' }), now)).toBe('正常')
   })
 
+  it('labels the other failed states as abnormal', () => {
+    expect(clusterStatusLabel(member({ status: 'initFailed' }), now)).toBe('初始化失败')
+    expect(clusterStatusTone(member({ status: 'initFailed' }), now)).toBe('abnormal')
+    expect(clusterStatusLabel(member({ status: 'reconnectedFailed' }), now)).toBe('重连失败')
+    expect(clusterStatusTone(member({ status: 'reconnectedFailed' }), now)).toBe('abnormal')
+  })
+
   it('does not invent a stall when the record carries no creation time', () => {
     expect(onboardingStuck(member({ status: 'processing' }), now)).toBe(false)
     expect(onboardingStuck(member({ status: 'processing', createTime: 'not-a-date' }), now)).toBe(false)
