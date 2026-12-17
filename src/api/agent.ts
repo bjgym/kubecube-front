@@ -145,7 +145,8 @@ export interface AgentPermissionInput {
   name: string
   namespace: string
   cluster: string
-  group?: { name: string; uid: string; cluster: string; namespace: string }
+  /** The session this extra authorization belongs to. */
+  session?: { name: string; namespace: string; uid?: string }
   namespaces: string[]
   kinds?: string[]
   matchLabels?: Record<string, string>
@@ -179,7 +180,7 @@ function permissionBody(input: AgentPermissionInput): AgentPermission {
     metadata: { name: input.name, namespace: input.namespace },
     spec: {
       cluster: input.cluster,
-      ...(input.group ? { groupRef: input.group } : {}),
+      ...(input.session ? { sessionRef: input.session } : {}),
       namespaces: input.namespaces,
       target: {
         ...(input.kinds?.length ? { kinds: input.kinds } : {}),

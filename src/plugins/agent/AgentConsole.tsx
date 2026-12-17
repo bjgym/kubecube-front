@@ -23,7 +23,6 @@ import { agentConsolePath, agentGroupDetailPath } from './paths'
 import { agentGroupsQueryKey, agentListsAllNamespaces, listGroupsForScope, type AgentScope } from './scope'
 import { AgentGuide } from './views/AgentGuide'
 import { ApprovalsView } from './views/ApprovalsView'
-import { PermissionsView } from './views/PermissionsView'
 import { ResourceGroupsView } from './views/ResourceGroupsView'
 
 export type { AgentTab } from '@/domain/agent-navigation'
@@ -32,11 +31,10 @@ export type { AgentScope } from './scope'
 /**
  * 智能体申请中心.
  *
- * Three tabs tell one story: a resource group defines what an AI may read, an
- * authorization adds a scope beyond the group, and approvals is where the two
- * kinds of request are decided. Sessions live inside a group's own page next to
- * its members, so creating and connecting an AI does not require finding the
- * right group in another tab first.
+ * Two tabs tell one story: a resource group owns its members, default read
+ * scope and sessions, while approvals is where the two kinds of request are
+ * decided. Extra authorizations belong to the session that holds them, so they
+ * are managed from that session rather than from a separate top-level list.
  */
 export function AgentConsole({
   api,
@@ -136,8 +134,8 @@ export function AgentConsole({
         description={
           <>
             {restricted
-              ? '把要交给 AI 读取的资源圈进资源组，为只读会话签发接入配置；受限工作空间不提供手动授权、权限申请与审批。'
-              : '把要交给 AI 读取的资源圈进资源组，为会话签发接入配置，并在这里审批 AI 的额外权限申请和沙箱变更。'}
+              ? '把要交给 AI 读取的资源圈进资源组，为只读会话签发接入配置；受限工作空间不提供权限申请与审批。'
+              : '把要交给 AI 读取的资源圈进资源组，为会话签发接入配置；AI 的权限申请和沙箱变更在这里审批。'}
             {clusterReady ? (
               <>
                 {' '}
@@ -146,9 +144,7 @@ export function AgentConsole({
                 {allNamespaces ? (
                   <>
                     <Typography.Text strong>全部空间</Typography.Text>
-                    {restricted
-                      ? '。资源组与只读会话会列出当前范围的全部空间；新建前请先选择空间。'
-                      : '。资源组与授权会列出当前范围的全部空间；新建前请先选择空间。'}
+                    。资源组会列出当前范围的全部空间；新建前请先选择空间。
                   </>
                 ) : scope.namespace ? (
                   <>
@@ -161,17 +157,14 @@ export function AgentConsole({
             ) : restricted ? (
               ' 资源组与只读会话需要先在页面顶部选择集群。'
             ) : (
-              ' 资源组与授权需要先在页面顶部选择集群；审批可直接查看。'
+              ' 资源组需要先在页面顶部选择集群；审批可直接查看。'
             )}
           </>
         }
       />
       {restricted ? <AgentGrainNotice cluster={scope.cluster} namespace={scope.namespace} /> : null}
       {grainUnsupportedTab ? (
-        <AgentGrainUnsupportedTabNotice
-          tab={grainUnsupportedTab}
-          onBackToGroups={() => navigate(agentConsolePath(search, { tab: 'groups', approval: null }))}
-        />
+        <AgentGrainUnsupportedTabNotice onBackToGroups={() => navigate(agentConsolePath(search, { tab: 'groups', approval: null }))} />
       ) : (
         <>
           <div className="hidden sm:block" data-testid="agent-tabs-desktop">
@@ -194,7 +187,7 @@ export function AgentConsole({
               description={
                 restricted
                   ? '资源组与只读会话需要先在页面顶部的范围选择器中选择集群；选择后可查看该空间或全部空间。'
-                  : '资源组与授权需要先在页面顶部的范围选择器中选择集群；选择后可查看该空间或全部空间；审批可直接查看。'
+                  : '资源组需要先在页面顶部的范围选择器中选择集群；选择后可查看该空间或全部空间；审批可直接查看。'
               }
             />
           ) : null}
@@ -219,7 +212,6 @@ export function AgentConsole({
               />
             </>
           ) : null}
-          {!restricted && clusterReady && activeTab === 'permissions' ? <PermissionsView api={api} scope={scope} /> : null}
           {!restricted && activeTab === 'approvals' && (!workspaceRequested || scopeReady || workspaceReady) ? (
             <ApprovalsView
               api={api}

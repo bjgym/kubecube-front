@@ -1,14 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentApi } from '@/api/agent'
-import {
-  agentGroupsQueryKey,
-  agentListsAllNamespaces,
-  agentPermissionsQueryKey,
-  listGroupsForScope,
-  listPermissionsForScope,
-  type AgentScope,
-} from '@/plugins/agent/scope'
-import type { AgentPermission, ResourceGroup } from '@/types/agent'
+import { agentGroupsQueryKey, agentListsAllNamespaces, listGroupsForScope, type AgentScope } from '@/plugins/agent/scope'
+import type { ResourceGroup } from '@/types/agent'
 
 const selected: AgentScope = {
   cluster: 'production-shanghai',
@@ -22,13 +15,6 @@ const allSpaces: AgentScope = { ...selected, namespace: '', allNamespaces: true 
 
 function group(name: string, namespace: string): ResourceGroup {
   return { metadata: { name, namespace, uid: `uid-${namespace}-${name}` }, spec: { cluster: selected.cluster } }
-}
-
-function permission(name: string, namespace: string): AgentPermission {
-  return {
-    metadata: { name, namespace, uid: `uid-${namespace}-${name}` },
-    spec: { cluster: selected.cluster, namespaces: [namespace], tools: ['get_resource'], effect: 'Allow', source: 'Manual' },
-  }
 }
 
 describe('agent scope queries', () => {
@@ -69,33 +55,5 @@ describe('agent scope queries', () => {
     expect(result.items.map((item) => item.metadata.name)).toEqual(['group-online-shop', 'group-shop-staging'])
     expect(result.total).toBe(2)
     expect(agentGroupsQueryKey(allSpaces)).toEqual(['agent', 'groups', 'production-shanghai', '__all__', ['online-shop', 'shop-staging']])
-  })
-
-  it('aggregates authorizations across every namespace without changing the single-space key', async () => {
-    const api = {
-      listAgentPermissions: vi.fn((namespace?: string) =>
-        Promise.resolve({
-          items: [permission(`permission-${namespace}`, namespace || '')],
-          total: 1,
-        }),
-      ),
-    } as unknown as AgentApi
-
-    await listPermissionsForScope(api, selected)
-    expect(agentPermissionsQueryKey(selected)).toEqual(['agent', 'permissions', 'online-shop'])
-
-    const result = await listPermissionsForScope(api, allSpaces)
-    expect(api.listAgentPermissions).toHaveBeenCalledTimes(3)
-    expect(api.listAgentPermissions).toHaveBeenNthCalledWith(2, 'online-shop')
-    expect(api.listAgentPermissions).toHaveBeenNthCalledWith(3, 'shop-staging')
-    expect(result.items.map((item) => item.metadata.name)).toEqual(['permission-online-shop', 'permission-shop-staging'])
-    expect(result.total).toBe(2)
-    expect(agentPermissionsQueryKey(allSpaces)).toEqual([
-      'agent',
-      'permissions',
-      'production-shanghai',
-      '__all__',
-      ['online-shop', 'shop-staging'],
-    ])
   })
 })

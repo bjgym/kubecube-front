@@ -949,10 +949,28 @@ export const agentPermissions: AgentPermission[] = [
   {
     apiVersion: 'app.kubecube.io/v1',
     kind: 'AgentPermission',
-    metadata: { name: 'perm-shop-wide', namespace: agentNamespace, uid: 'perm-shop-wide-uid', creationTimestamp: created(20) },
+    metadata: {
+      name: 'baseline-shop-web',
+      namespace: agentNamespace,
+      uid: 'baseline-shop-web-uid',
+      creationTimestamp: created(31),
+      labels: { 'kubecube.io/agent-baseline': 'true' },
+    },
     spec: {
       cluster: agentCluster,
       groupRef: agentGroupRef,
+      effect: 'Allow',
+      source: 'Baseline',
+    },
+    status: { phase: 'Active', resolved: { objects: 5, namespaces: 1, truncated: false } },
+  },
+  {
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'AgentPermission',
+    metadata: { name: 'perm-shop-wide', namespace: agentNamespace, uid: 'perm-shop-wide-uid', creationTimestamp: created(20) },
+    spec: {
+      cluster: agentCluster,
+      sessionRef: { namespace: agentNamespace, name: 'sess-sandbox-deploy', uid: 'sess-sandbox-deploy-uid' },
       namespaces: [agentNamespace, 'shop-staging'],
       target: { kinds: ['apps/v1/Deployment', 'v1/ConfigMap'], matchLabels: { app: 'shop-web' } },
       tools: ['get_resource', 'get_events', 'get_logs'],
@@ -968,12 +986,12 @@ export const agentPermissions: AgentPermission[] = [
     metadata: { name: 'perm-shop-label', namespace: agentNamespace, uid: 'perm-shop-label-uid', creationTimestamp: created(26) },
     spec: {
       cluster: agentCluster,
-      groupRef: agentGroupRef,
+      sessionRef: { namespace: agentNamespace, name: 'sess-sandbox-deploy', uid: 'sess-sandbox-deploy-uid' },
       namespaces: [agentNamespace],
       target: { kinds: ['apps/v1/Deployment'], matchLabels: { app: 'shop-web' } },
       tools: ['get_resource'],
       effect: 'Allow',
-      source: 'Baseline',
+      source: 'Manual',
     },
     status: { phase: 'Active', absorbedBy: 'perm-shop-wide', resolved: { objects: 4, namespaces: 1, truncated: false } },
   },
@@ -987,8 +1005,8 @@ export const agentPermissions: AgentPermission[] = [
     metadata: { name: 'perm-shop-request', namespace: agentNamespace, uid: 'perm-shop-request-uid', creationTimestamp: created(30) },
     spec: {
       cluster: agentCluster,
-      groupRef: agentGroupRef,
-      namespaces: [agentNamespace],
+      sessionRef: { namespace: agentNamespace, name: 'sess-sandbox-deploy', uid: 'sess-sandbox-deploy-uid' },
+      namespaces: ['shop-staging'],
       target: { kinds: ['apps/v1/Deployment'] },
       tools: ['get_resource', 'get_logs'],
       effect: 'Allow',
@@ -1000,6 +1018,14 @@ export const agentPermissions: AgentPermission[] = [
 
 /** What `GET .../resolved` answers, keyed by authorization name. */
 export const agentPermissionResolved: Record<string, AgentPermissionResolved> = {
+  'baseline-shop-web': {
+    objects: 5,
+    members: 5,
+    namespaces: 1,
+    truncated: false,
+    tools: ['get_resource', 'get_events', 'get_logs', 'render_member', 'validate_change', 'list_chart_versions'],
+    source: 'Baseline',
+  },
   'perm-shop-wide': {
     objects: 12,
     namespaces: 2,
@@ -1020,7 +1046,7 @@ export const agentPermissionResolved: Record<string, AgentPermissionResolved> = 
     tools: ['get_resource'],
     kinds: ['apps/v1/Deployment'],
     matchLabels: { app: 'shop-web' },
-    source: 'Baseline',
+    source: 'Manual',
     byKind: { Deployment: 4 },
     absorbedBy: 'perm-shop-wide',
   },

@@ -67,6 +67,30 @@ describe('agent API contract', () => {
     expect(resolved.sample?.length).toBeGreaterThan(0)
   })
 
+  it('creates an extra authorization bound to the session that owns it', async () => {
+    const name = `perm-session-${Date.now().toString(36)}`
+    const created = await agentApi.createAgentPermission({
+      namespace: 'online-shop',
+      name,
+      cluster: 'production-shanghai',
+      session: { name: 'sess-sandbox-deploy', namespace: 'online-shop', uid: 'sess-sandbox-deploy-uid' },
+      namespaces: ['shop-staging'],
+      kinds: ['apps/v1/Deployment'],
+      tools: ['get_resource'],
+      effect: 'Allow',
+      ttl: '1h',
+    })
+    expect(created.spec.sessionRef).toEqual({
+      name: 'sess-sandbox-deploy',
+      namespace: 'online-shop',
+      uid: 'sess-sandbox-deploy-uid',
+    })
+    expect(created.spec.groupRef).toBeUndefined()
+    expect(created.spec.source).toBe('Manual')
+    expect((await agentApi.listAgentPermissions('online-shop')).items.map((item) => item.metadata.name)).toContain(name)
+    await agentApi.deleteAgentPermission('online-shop', name)
+  })
+
   it('accepts a cluster query on normal-cluster calls and isolates groups per cluster', async () => {
     const members = await agentApi.listMembers('online-shop', 'shop-web', 'production-shanghai')
     expect(members.namespace).toBe('online-shop')
@@ -186,6 +210,10 @@ describe('agent API contract', () => {
     // which hid from a reviewer that a wider grant already covers this scope.
     const preview = await agentApi.resolveAgentPermission('online-shop', 'perm-shop-label')
     expect(preview.absorbedBy).toBe('perm-shop-wide')
+
+    const baseline = await agentApi.resolveAgentPermission('online-shop', 'baseline-shop-web')
+    expect(baseline.source).toBe('Baseline')
+    expect(baseline.members).toBe(5)
   })
 
   it('reads both halves of a scope preview through one reader', async () => {

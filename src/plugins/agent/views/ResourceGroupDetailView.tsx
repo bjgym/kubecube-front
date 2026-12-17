@@ -21,6 +21,7 @@ import {
 } from '@/domain/agent-group'
 import { userFacingError } from '../../shared'
 import { AgentGrainNotice } from '../GrainNotice'
+import { GroupDefaultScope } from './GroupDefaultScope'
 import { MemberList } from './ResourceGroupsView'
 import { SessionsView } from './SessionsView'
 
@@ -69,10 +70,11 @@ export function ResourceGroupDetailView({
   const refresh = async () => {
     await Promise.all([
       group.refetch(),
-      // Members and sessions are separate reads; refreshing the page refreshes
-      // the three queries it displays.
+      // Members, sessions and authorizations are separate reads; refreshing the
+      // page refreshes every query it displays.
       queryClient.invalidateQueries({ queryKey: ['agent', 'members', groupCluster, namespace, name] }),
       queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', groupCluster, namespace, name] }),
+      queryClient.invalidateQueries({ queryKey: ['agent', 'permissions', namespace] }),
     ])
   }
 
@@ -84,8 +86,8 @@ export function ResourceGroupDetailView({
         description={
           record
             ? restricted
-              ? '受限工作空间下，资源组定义只读会话的读取范围：先添加组成员，让资源组就绪；再创建只读会话，把令牌和 MCP 配置接入 Claude Code、Codex 等客户端。'
-              : '这是 AI 会话的可用范围：先添加组成员，让资源组就绪；再创建会话，把令牌和 MCP 配置接入 Claude Code、Codex 等客户端。'
+              ? '先添加组成员，再创建只读会话并接入 AI；读取范围由组成员决定。'
+              : '先添加组成员，再创建会话并接入 AI；额外读取范围在对应会话中追加。'
             : '查看资源组的状态、成员、AI 会话与接入配置。'
         }
         actions={
@@ -149,6 +151,7 @@ export function ResourceGroupDetailView({
               ) : null}
             </PanelBody>
           </Panel>
+          {!restricted ? <GroupDefaultScope api={api} group={record} /> : null}
           <Panel className="mb-4">
             <PanelBody>
               <Section

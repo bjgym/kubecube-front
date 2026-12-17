@@ -964,11 +964,8 @@ test('a resource group opens from the list into a single workspace, and the old 
 test('the agent centre keeps its selected tab in the URL', async ({ page }) => {
   await login(page, `/control/agent?${scope}`)
   const topTabs = page.getByTestId('agent-tabs-desktop')
-  await topTabs.locator('.ant-segmented-item', { hasText: '授权' }).click()
-  await expect(page).toHaveURL(/[?&]tab=permissions(?:&|$)/)
-  await page.reload()
-  await expect(page.getByRole('button', { name: '新建授权', exact: true })).toBeVisible()
-  await expect(page.getByTestId('agent-console').locator('.ant-segmented-item-selected')).toContainText('授权')
+  await expect(topTabs.locator('.ant-segmented-item')).toHaveCount(2)
+  await expect(topTabs.getByText('授权', { exact: true })).toHaveCount(0)
 
   // The two approval queues live inside one 审批 tab; the switch is table
   // state in the URL, so a reload keeps the change queue open.
@@ -989,21 +986,14 @@ test('the agent centre keeps its selected tab in the URL', async ({ page }) => {
 test('the agent centre lists every space when 全部空间 is selected', async ({ page }) => {
   await login(page, '/control/agent?tenant=digital-retail&project=online-business&cluster=production-shanghai&namespace=__all__')
 
-  // 全部空间 is a readable scope for the two collections. The old warning that
+  // 全部空间 is a readable scope for the group list. The old warning that
   // demanded a namespace hid rows that the per-namespace API can already read.
   await expect(page.getByText('请先选择集群', { exact: true })).toHaveCount(0)
-  await expect(page.getByText('资源组与授权会列出当前范围的全部空间', { exact: false })).toBeVisible()
+  await expect(page.getByText('资源组会列出当前范围的全部空间', { exact: false })).toBeVisible()
   const groupRow = page.locator('tr').filter({ hasText: 'shop-web' }).first()
   await expect(groupRow).toBeVisible()
   await expect(groupRow).toContainText('online-shop')
   await expect(page.getByRole('button', { name: '新建资源组', exact: true })).toBeDisabled()
-
-  await page.getByTestId('agent-tabs-desktop').locator('.ant-segmented-item', { hasText: '授权' }).click()
-  const permissionRow = page.locator('tr').filter({ hasText: 'perm-shop-wide' }).first()
-  await expect(permissionRow).toBeVisible()
-  await expect(permissionRow).toContainText('production-shanghai')
-  await expect(permissionRow).toContainText('online-shop')
-  await expect(page.getByRole('button', { name: '新建授权', exact: true })).toBeDisabled()
 })
 
 test('adding a member refreshes the group row and its member list', async ({ page }) => {
@@ -1067,7 +1057,6 @@ test('write actions pre-check the authorization the API enforces', async ({ page
     localStorage.setItem('kubecube-mock-deny-member-release', '1')
     localStorage.setItem('kubecube-mock-deny-session-create', '1')
     localStorage.setItem('kubecube-mock-deny-group-create', '1')
-    localStorage.setItem('kubecube-mock-deny-permission-create', '1')
   })
   await login(page, `/control/agent?${scope}`)
 
@@ -1089,13 +1078,6 @@ test('write actions pre-check the authorization the API enforces', async ({ page
   await expect(page.getByText('没有新建会话的权限')).toBeVisible()
   await expect(page.getByRole('button', { name: '新建会话', exact: true })).toBeDisabled()
   await page.getByRole('button', { name: '返回列表', exact: true }).click()
-
-  // Authorization creation: the dialog states the missing permission too.
-  await page.getByTestId('agent-tabs-desktop').locator('.ant-segmented-item', { hasText: '授权' }).click()
-  await page.getByRole('button', { name: '新建授权', exact: true }).click()
-  const permissionDialog = page.getByRole('dialog', { name: '新建授权' })
-  await expect(permissionDialog.getByText('没有创建授权的权限')).toBeVisible()
-  await expect(permissionDialog.getByRole('button', { name: /创\s*建/ })).toBeDisabled()
 })
 
 test('a reviewer-only account lands on its permission request queue without a workspace', async ({ page }) => {
@@ -1106,9 +1088,8 @@ test('a reviewer-only account lands on its permission request queue without a wo
   await login(page, '/control/agent')
   await expect(page.getByTestId('agent-console')).toBeVisible()
 
-  // The reviewer role carries only the permission-request queue; the group,
-  // session and authorization tabs would be refused reads, so they are not
-  // offered at all.
+  // The reviewer role carries only the permission-request queue; the group and
+  // session surfaces would be refused reads, so they are not offered at all.
   const tabs = page.getByTestId('agent-console').locator('.ant-segmented').first().locator('.ant-segmented-item')
   await expect(tabs).toHaveCount(1)
   await expect(tabs.first()).toContainText('审批')
@@ -1226,41 +1207,73 @@ test('agent session actions remain reachable on a narrow screen', async ({ page 
   await screenshot(page, 'agent-sessions-mobile')
 })
 
-test('agent permission dialog binds a group and submits a scope the backend accepts', async ({ page }) => {
-  await login(page, `/control/agent?${scope}`)
-  await page.locator('.ant-segmented-item', { hasText: '授权' }).click()
-  // A baseline's reach is the group's members, not a namespace list; the row
-  // says so instead of showing an empty scope beside the group-default tag.
-  const baselineRow = page.locator('tr').filter({ hasText: 'perm-shop-label' }).first()
-  await expect(baselineRow).toContainText('组默认')
-  await expect(baselineRow).toContainText('资源组 shop-web 的成员')
+test('group default read and session extra grants stay with the objects they belong to', async ({ page }) => {
+  await login(page, `/control/agent/resource-groups/online-shop/shop-web?${scope}`)
 
-  await page.getByRole('button', { name: '新建授权', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: '新建授权' })
+  // The group page owns the default read scope (the baseline authorization).
+  const defaultScope = page.locator('[data-test="group-default-read-scope"]')
+  await expect(defaultScope).toContainText('组默认读取')
+  await expect(defaultScope).toContainText('已启用')
+  await defaultScope.locator('[data-test="pause-group-default"]').click()
+  await page
+    .getByRole('tooltip')
+    .filter({ hasText: '暂停组默认读取？' })
+    .getByRole('button', { name: /暂\s*停/ })
+    .click()
+  await expect(page.getByText('组默认读取已暂停')).toBeVisible()
+  await expect(defaultScope).toContainText('已暂停')
+  await defaultScope.locator('[data-test="restore-group-default"]').click()
+  await page
+    .getByRole('tooltip')
+    .filter({ hasText: '恢复组默认读取？' })
+    .getByRole('button', { name: /恢\s*复/ })
+    .click()
+  await expect(page.getByText('组默认读取已恢复')).toBeVisible()
+  await expect(defaultScope).toContainText('已启用')
 
-  // The backend refuses an authorization that names neither a session nor a
-  // group, so the dialog has to carry the group: this is the field whose
-  // absence made every real submit a 400.
-  await dialog.locator('[data-test="permission-group"]').click()
-  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: 'shop-web' }).first().click()
+  // A session row owns its extra grants; the group baseline is not one of them.
+  const sessionRow = page.locator('tr').filter({ hasText: 'sess-sandbox-deploy' }).first()
+  const permissionButton = sessionRow.getByRole('button', { name: /额外授权/ })
+  await expect(permissionButton).toContainText('(3)')
+  await permissionButton.click()
+  const dialog = page.getByRole('dialog', { name: '额外授权 · sess-sandbox-deploy' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('tr').filter({ hasText: 'perm-shop-wide' }).first()).toContainText('手动添加')
+  await expect(dialog.locator('tr').filter({ hasText: 'perm-shop-request' }).first()).toContainText('申请生成')
+  await expect(dialog.getByText('baseline-shop-web')).toHaveCount(0)
+  await screenshot(page, 'agent-session-permissions-modal')
 
+  await dialog.getByRole('button', { name: '追加授权', exact: true }).click()
+  const addDialog = page.getByRole('dialog', { name: '追加授权 · sess-sandbox-deploy' })
+  await expect(addDialog).toBeVisible()
   const name = `perm-e2e-${Date.now().toString(36)}`
-  await dialog.locator('input').first().fill(name)
-  await dialog.getByRole('button', { name: '创 建', exact: true }).click()
-  await expect(page.getByText(`授权 ${name} 已创建`)).toBeVisible()
-  await expect(page.locator('tr').filter({ hasText: name }).first()).toContainText('手动添加')
+  await addDialog.getByPlaceholder('如 perm-shop-readonly').fill(name)
+  await addDialog.getByRole('button', { name: '创 建', exact: true }).click()
+  await expect(page.getByText(`额外授权 ${name} 已创建`)).toBeVisible()
 
-  // The preview of the fixture baseline states its reach as members, not as
-  // "every kind": that copy was the reader-facing half of the same drift.
-  await page.getByRole('button', { name: '范围预览' }).first().click()
-  const preview = page.locator('[data-test="resolved-preview"]')
-  await expect(preview).toBeVisible()
-  await expect(preview).not.toContainText('全部命名空间类型')
-  // The preview modal renders no footer (footer={null}), so its only way out
-  // is the close icon in the header. antd labels it with aria-label="Close",
-  // but the accessible-name lookup inside getByRole('dialog') does not resolve
-  // it, while the class-scoped button does.
-  await page.locator('.ant-modal').filter({ hasText: '范围预览' }).locator('button.ant-modal-close').click()
+  const newRow = dialog.locator('tr').filter({ hasText: name }).first()
+  await expect(newRow).toContainText('手动添加')
+  await expect(newRow).toContainText('online-shop')
+  await newRow.getByRole('button', { name: '撤销', exact: true }).click()
+  await page
+    .getByRole('tooltip')
+    .filter({ hasText: `撤销授权 ${name}？` })
+    .getByRole('button', { name: /撤\s*销/ })
+    .click()
+  await expect(page.getByText('额外授权已撤销')).toBeVisible()
+  await expect(dialog.locator('tr').filter({ hasText: name }).first()).toContainText('已撤销')
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await screenshot(page, 'agent-session-permissions')
+})
 
-  await screenshot(page, 'agent-permissions')
+test('session extra grant creation explains a missing permission before submit', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('kubecube-mock-deny-permission-create', '1'))
+  await login(page, `/control/agent/resource-groups/online-shop/shop-web?${scope}`)
+  const sessionRow = page.locator('tr').filter({ hasText: 'sess-sandbox-deploy' }).first()
+  await sessionRow.getByRole('button', { name: /额外授权/ }).click()
+  const dialog = page.getByRole('dialog', { name: '额外授权 · sess-sandbox-deploy' })
+  await dialog.getByRole('button', { name: '追加授权', exact: true }).click()
+  const addDialog = page.getByRole('dialog', { name: '追加授权 · sess-sandbox-deploy' })
+  await expect(addDialog.getByText('没有创建授权的权限')).toBeVisible()
+  await expect(addDialog.getByRole('button', { name: /创\s*建/ })).toBeDisabled()
 })

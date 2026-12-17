@@ -1,17 +1,14 @@
 import type { RoleIdentities } from '@/types/api'
 
 /**
- * The agent centre's three primary surfaces, and which identity may open each.
+ * The agent centre's two primary surfaces, and which identity may open each.
  *
- * The five old surfaces were split by object type, so a person had to know that
- * sessions live under a group, that change requests and permission requests are
- * two separate queues, and that a reviewer cannot open the group tabs. The
- * console now keeps one workflow in view: a resource group is the container, an
- * authorization is an extra grant, and approvals is one queue for the two kinds
- * of request. The old tab values are still accepted from bookmarks and map onto
- * these surfaces.
+ * A group owns its members, its default read scope and its sessions; a
+ * session's extra authorizations live with the session. Approvals is the one
+ * cross-cutting queue for the requests themselves. The old tab values are
+ * still accepted from bookmarks and map onto these surfaces.
  */
-export type AgentTab = 'groups' | 'permissions' | 'approvals'
+export type AgentTab = 'groups' | 'approvals'
 
 /** The two request queues a manager can see inside 审批. */
 export type AgentApprovalKind = 'permission' | 'change'
@@ -33,7 +30,6 @@ export interface AgentTabOptions {
 
 export const AGENT_TAB_OPTIONS: readonly AgentTabOption[] = [
   { value: 'groups', label: '资源组' },
-  { value: 'permissions', label: '授权' },
   { value: 'approvals', label: '审批' },
 ]
 
@@ -63,14 +59,19 @@ export function agentDefaultTab(identities: RoleIdentities | undefined, options:
 /**
  * The active tab from `?tab=`, restricted to what the identity may open.
  *
- * Legacy values from the five-tab console keep working: `sessions` now belongs
- * to a resource group's own page and maps to the group list, while `changes` and
- * `requests` are the two queues inside 审批.
+ * Legacy values keep working: `permissions` now lives on the group and session
+ * pages and maps to the group list, `sessions` maps there too, and `changes`
+ * and `requests` are the two queues inside 审批.
  */
 export function agentTabFromSearch(search: string, identities: RoleIdentities | undefined, options: AgentTabOptions = {}): AgentTab {
   const allowed = agentTabsFor(identities, options)
   const requested = new URLSearchParams(search.replace(/^\?/, '')).get('tab')
-  const translated = requested === 'sessions' ? 'groups' : requested === 'changes' || requested === 'requests' ? 'approvals' : requested
+  const translated =
+    requested === 'permissions' || requested === 'sessions'
+      ? 'groups'
+      : requested === 'changes' || requested === 'requests'
+        ? 'approvals'
+        : requested
   if (translated && (allowed as string[]).includes(translated)) return translated as AgentTab
   const fallback = agentDefaultTab(identities, options)
   return allowed.includes(fallback) ? fallback : (allowed[0] ?? 'groups')
@@ -79,15 +80,14 @@ export function agentTabFromSearch(search: string, identities: RoleIdentities | 
 /**
  * The tab a URL names that a namespace-grain workspace cannot open, or null.
  *
- * `?tab=permissions` and `?tab=approvals` stay in old bookmarks, and the old
- * request/change paths redirect onto them. In a grain workspace the console
- * keeps the URL and states the limitation instead of calling an API the
- * backend refuses. `?tab=sessions` is not listed: sessions belong to a group's
- * page, which a grain workspace opens normally.
+ * `?tab=approvals` stays in old bookmarks, and the old request/change paths
+ * redirect onto it. In a grain workspace the console keeps the URL and states
+ * the limitation instead of calling an API the backend refuses. The legacy
+ * authorization and session tabs belong to the group list, which grain opens
+ * normally.
  */
 export function agentGrainUnsupportedTab(search: string): AgentTab | null {
   const requested = new URLSearchParams(search.replace(/^\?/, '')).get('tab')
-  if (requested === 'permissions') return 'permissions'
   if (requested === 'approvals' || requested === 'changes' || requested === 'requests') return 'approvals'
   return null
 }
@@ -124,5 +124,5 @@ export function agentSearchWith(search: string, updates: Record<string, string |
 
 /** Whether a tab needs a cluster selected in the workspace. */
 export function agentTabNeedsCluster(tab: AgentTab): boolean {
-  return tab === 'groups' || tab === 'permissions'
+  return tab === 'groups'
 }

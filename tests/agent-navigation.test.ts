@@ -18,10 +18,10 @@ const projectAdmin = { projectAdmin: true }
 const reviewer = { reviewer: true }
 
 describe('agent tabs by identity', () => {
-  it('gives every manager the three surfaces', () => {
+  it('gives every manager the two surfaces', () => {
     for (const identities of [platformAdmin, tenantAdmin, projectAdmin]) {
       expect(agentTabsFor(identities)).toEqual(AGENT_TAB_OPTIONS.map((option) => option.value))
-      expect(agentTabsFor(identities)).toEqual(['groups', 'permissions', 'approvals'])
+      expect(agentTabsFor(identities)).toEqual(['groups', 'approvals'])
     }
   })
 
@@ -36,18 +36,19 @@ describe('agent tabs by identity', () => {
 
   it('keeps a reviewer who is also a manager on the manager default', () => {
     const both = { ...reviewer, platformAdmin: true }
-    expect(agentTabsFor(both)).toHaveLength(3)
+    expect(agentTabsFor(both)).toHaveLength(2)
     expect(agentDefaultTab(both)).toBe('groups')
   })
 
   it('accepts an allowed tab from the URL and ignores an unknown one', () => {
-    expect(agentTabFromSearch('?tab=permissions&tenant=t', platformAdmin)).toBe('permissions')
+    expect(agentTabFromSearch('?tab=permissions&tenant=t', platformAdmin)).toBe('groups')
     expect(agentTabFromSearch('?tab=approvals', platformAdmin)).toBe('approvals')
     expect(agentTabFromSearch('?tab=unknown', platformAdmin)).toBe('groups')
     expect(agentTabFromSearch('', platformAdmin)).toBe('groups')
   })
 
   it('maps the removed tabs onto the surfaces that now own their content', () => {
+    expect(agentTabFromSearch('?tab=permissions', platformAdmin)).toBe('groups')
     expect(agentTabFromSearch('?tab=sessions&group=cube-dev', platformAdmin)).toBe('groups')
     expect(agentTabFromSearch('?tab=changes', platformAdmin)).toBe('approvals')
     expect(agentTabFromSearch('?tab=requests', platformAdmin)).toBe('approvals')
@@ -55,7 +56,6 @@ describe('agent tabs by identity', () => {
 
   it('says which tabs need a cluster', () => {
     expect(agentTabNeedsCluster('groups')).toBe(true)
-    expect(agentTabNeedsCluster('permissions')).toBe(true)
     expect(agentTabNeedsCluster('approvals')).toBe(false)
   })
 
@@ -70,8 +70,8 @@ describe('agent tabs by identity', () => {
 })
 
 describe('unsupported grain tabs', () => {
-  it('names the authorization and approval tabs a grain URL still requests', () => {
-    expect(agentGrainUnsupportedTab('?tab=permissions&cluster=vendor-suzhou&namespace=vendor-prod')).toBe('permissions')
+  it('names only the approval tab a grain URL still requests', () => {
+    expect(agentGrainUnsupportedTab('?tab=permissions&cluster=vendor-suzhou&namespace=vendor-prod')).toBeNull()
     expect(agentGrainUnsupportedTab('?tab=approvals&approval=change')).toBe('approvals')
     // Old request/change paths redirect onto the 审批 tab, so they name it too.
     expect(agentGrainUnsupportedTab('?tab=requests')).toBe('approvals')

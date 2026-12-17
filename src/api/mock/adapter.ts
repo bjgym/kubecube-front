@@ -1536,6 +1536,11 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     if (mockAccessDenied('create', 'agentpermissions')) fail(config, 403, 'you have no permission to create authorizations', 'Forbidden')
     const name = text(record(data.metadata).name)
     if (!name) fail(config, 400, '授权名称不能为空')
+    const spec = record(data.spec)
+    if ((spec.sessionRef == null) === (spec.groupRef == null))
+      fail(config, 400, 'an authorization names exactly one of a session and a group')
+    if (!Array.isArray(spec.tools) || !spec.tools.length)
+      fail(config, 400, 'an authorization names at least one tool, or it grants nothing')
     if (agentPermissions.some((permission) => permission.metadata.namespace === ns && permission.metadata.name === name))
       fail(config, 409, `授权 ${name} 已存在`)
     const createdPermission = clone(data) as unknown as (typeof agentPermissions)[number]

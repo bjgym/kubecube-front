@@ -95,14 +95,14 @@ export const agentPlugin: Plugin.Object<void> = {
       component: (navProps) => <NavItem navProps={navProps} path={AGENT_PATH} label="智能体申请中心" icon={ShieldCheck} />,
     })
 
-    // The five surfaces used to be five routes; the console now has three tabs
+    // The five surfaces used to be five routes; the console now has two tabs
     // and a group page, so every old bookmark lands on the surface that owns its
-    // content: sessions belong to a group, and the two request queues are
-    // switches inside 审批.
+    // content: sessions and authorizations belong to a group/session, and the
+    // two request queues are the switches inside 审批.
     const legacyRoutes: Array<[string, string]> = [
       ['/control/agent/resource-groups', `${AGENT_PATH}?tab=groups`],
       ['/control/agent/sessions', `${AGENT_PATH}?tab=groups`],
-      ['/control/agent/permissions', `${AGENT_PATH}?tab=permissions`],
+      ['/control/agent/permissions', `${AGENT_PATH}?tab=groups`],
       ['/control/agent/change-requests', `${AGENT_PATH}?tab=approvals&approval=change`],
       ['/control/agent/requests', `${AGENT_PATH}?tab=approvals&approval=permission`],
     ]

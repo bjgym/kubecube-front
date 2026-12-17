@@ -10,7 +10,7 @@ import { StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar, Section } from '@/shell/components/primitives.tsx'
 import { userFacingError } from '../../shared'
 import { formatDate } from '@/utils/format'
-import { ResolvedPreview } from './PermissionsView'
+import { ResolvedPreview } from './PermissionPreview'
 
 /** The request phases and the tone each one reads in. */
 const phaseTone: Record<string, Tone> = {

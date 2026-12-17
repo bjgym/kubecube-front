@@ -1,5 +1,5 @@
 import type { AgentApi } from '@/api/agent'
-import type { AgentList, AgentPermission, ResourceGroup } from '@/types/agent'
+import type { AgentList, ResourceGroup } from '@/types/agent'
 
 /** The workspace the centre acts on: the selected cluster and namespace, plus
  * the lists the create dialogs offer. They come from ScopeService so an operator
@@ -54,25 +54,6 @@ export async function listGroupsForScope(api: AgentApi, scope: AgentScope): Prom
     return api.listResourceGroups(scope.namespace, scope.cluster)
   }
   const pages = await Promise.all(scope.namespaces.map((namespace) => api.listResourceGroups(namespace, scope.cluster)))
-  return {
-    items: pages.flatMap((page) => page.items),
-    total: pages.reduce((total, page) => total + page.total, 0),
-  }
-}
-
-export function agentPermissionsQueryKey(scope: AgentScope): unknown[] {
-  if (agentListsAllNamespaces(scope)) {
-    return ['agent', 'permissions', scope.cluster, ALL_NAMESPACES_KEY, scope.namespaces]
-  }
-  return ['agent', 'permissions', scope.namespace]
-}
-
-/** Authorizations in the current scope, aggregated the same way as groups. */
-export async function listPermissionsForScope(api: AgentApi, scope: AgentScope): Promise<AgentList<AgentPermission>> {
-  if (!agentListsAllNamespaces(scope)) {
-    return api.listAgentPermissions(scope.namespace)
-  }
-  const pages = await Promise.all(scope.namespaces.map((namespace) => api.listAgentPermissions(namespace)))
   return {
     items: pages.flatMap((page) => page.items),
     total: pages.reduce((total, page) => total + page.total, 0),

@@ -8,6 +8,7 @@ import { EmptyState, LoadingState, StatusBadge, toneTagColor } from '@/shell/com
 import { Panel, PanelToolbar, SectionTitle } from '@/shell/components/primitives.tsx'
 import type { AgentSession, ResourceGroup } from '@/types/agent'
 import { sessionCreateDenied } from '@/domain/agent-access'
+import { sessionGrantsForSession } from '@/domain/agent-permission'
 import {
   isSessionTerminal,
   sessionConnectBlockedReason,
@@ -22,7 +23,9 @@ import { agentMcpClientConfigs, agentMcpEndpoint } from '@/domain/agent-onboardi
 import { userFacingError } from '../../shared'
 import { formatDate, fromNow } from '@/utils/format'
 import { useAgentAccess } from '../use-access'
+import { useAgentPermissions } from '../use-permissions'
 import { McpOnboardingDialog } from '../../shared/McpOnboardingDialog'
+import { SessionPermissionsDialog } from './SessionPermissions'
 
 /**
  * The lifecycle words a session can be in. `Readonly` and `sandbox` are modes, not
@@ -59,6 +62,7 @@ export function SessionsView({
   const queryClient = useQueryClient()
   const [revealed, setRevealed] = useState<{ name: string; token: string } | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
+  const [permissionSession, setPermissionSession] = useState<AgentSession | null>(null)
   const [autoOnboard, setAutoOnboard] = useState('')
   const [sessionView, setSessionView] = useState<'active' | 'trash'>('active')
   const [form] = Form.useForm<SessionForm>()
@@ -74,6 +78,7 @@ export function SessionsView({
     queryFn: () => api.listSessions(namespace, name, groupCluster),
     refetchInterval: () => (autoOnboard ? 1000 : false),
   })
+  const permissions = useAgentPermissions(api, namespace, !restricted)
   const createPermission = useAgentAccess({
     cluster: groupCluster,
     namespace,
@@ -177,6 +182,7 @@ export function SessionsView({
 
   const sessionActions = (record: AgentSession) => {
     const blockedReason = sessionConnectBlockedReason(record.status?.phase || 'Pending')
+    const grantCount = sessionGrantsForSession(permissions.data?.items ?? [], record).length
     const connectButton = (
       <Button
         size="small"
@@ -198,6 +204,16 @@ export function SessionsView({
         ) : (
           connectButton
         )}
+        {!restricted ? (
+          <Button
+            size="small"
+            type="link"
+            data-test={`session-permissions-${record.metadata.name}`}
+            onClick={() => setPermissionSession(record)}
+          >
+            {grantCount > 0 ? `额外授权 (${grantCount})` : '额外授权'}
+          </Button>
+        ) : null}
         {!isSessionTerminal(record.status?.phase) ? (
           <Popconfirm
             title={`撤销会话 ${record.metadata.name}？`}
@@ -431,7 +447,7 @@ export function SessionsView({
               {
                 title: '操作',
                 key: 'actions',
-                width: 170,
+                width: 260,
                 render: (_, record) => sessionActions(record),
               },
             ]}
@@ -516,6 +532,15 @@ export function SessionsView({
           ) : null}
         </Form>
       </Modal>
+      {permissionSession ? (
+        <SessionPermissionsDialog
+          api={api}
+          group={group}
+          cluster={groupCluster}
+          session={permissionSession}
+          onClose={() => setPermissionSession(null)}
+        />
+      ) : null}
     </div>
   )
 }

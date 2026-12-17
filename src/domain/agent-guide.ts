@@ -21,7 +21,7 @@ export const AGENT_GUIDE_STEPS: readonly AgentGuideStep[] = [
   },
   {
     title: '按需授权与审批',
-    description: 'AI 申请额外读取范围，或提交沙箱改动时在这里审批。',
+    description: '在会话中追加额外读取范围；权限申请和沙箱改动在这里审批。',
   },
 ]
 

@@ -1,0 +1,15 @@
+import { useQuery } from '@tanstack/react-query'
+import type { AgentApi } from '@/api/agent'
+
+/** The authorization records recorded in one namespace. */
+export function agentPermissionsQueryKey(namespace: string) {
+  return ['agent', 'permissions', namespace] as const
+}
+
+export function useAgentPermissions(api: AgentApi, namespace: string, enabled = true) {
+  return useQuery({
+    queryKey: agentPermissionsQueryKey(namespace),
+    queryFn: () => api.listAgentPermissions(namespace),
+    enabled: enabled && Boolean(namespace),
+  })
+}

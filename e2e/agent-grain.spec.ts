@@ -44,7 +44,7 @@ test('a namespace-grain workspace opens the readonly agent centre instead of a w
   const notice = grainNotice(page)
   await expect(notice).toBeVisible()
   await expect(notice.getByText('受限工作空间仅支持只读智能体会话', { exact: true })).toBeVisible()
-  await expect(notice).toContainText('不支持 sandbox 写会话、变更请求、手动授权、权限申请和审批')
+  await expect(notice).toContainText('不支持 sandbox 写会话、变更请求、手动追加授权、权限申请和审批')
   await expect(notice).toContainText('只读会话的读取范围仍由资源组与组默认授权决定')
   await expect(notice).toContainText('不是账号缺少授权')
   await expect(page.locator('.scope-select').filter({ hasText: '集群' })).toContainText('供应商环境 · 苏州')
@@ -168,6 +168,8 @@ test('grain picks a member from the namespace candidates and searches the member
   await login(page, grainPath)
   await page.locator('[data-test="group-vendor-portal"]').click()
   await expect(page).toHaveURL(/\/control\/agent\/resource-groups\/vendor-prod\/vendor-portal/)
+  await expect(page.locator('[data-test="group-default-read-scope"]')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /额外授权/ })).toHaveCount(0)
 
   const list = page.locator('[data-test="member-list"]')
   await expect(list.locator('tr[data-row-key="Deployment/vendor-portal"]')).toBeVisible()
@@ -207,27 +209,29 @@ test('grain picks a member from the namespace candidates and searches the member
   await expect(list.locator('tr[data-row-key="Deployment/vendor-portal"]')).toBeVisible()
 })
 
-test('a grain URL for the hidden authorization or approval tabs shows an unsupported notice without a dead end', async ({ page }) => {
+test('a grain approval bookmark shows an unsupported notice while the old authorization tab lands on groups', async ({ page }) => {
   await login(page, `/control/agent?tab=permissions&cluster=vendor-suzhou&namespace=vendor-prod`)
 
   await expect(page.getByTestId('agent-console')).toBeVisible()
   await expect(grainNotice(page)).toBeVisible()
+  // Authorizations now live on the group and session pages, so the old tab
+  // value opens the group list rather than a hidden surface.
+  await expect(page.locator('[data-test="agent-grain-unsupported-tab"]')).toHaveCount(0)
+  await expect(page.locator('tr').filter({ hasText: 'vendor-portal' }).first()).toBeVisible()
+  await expect(page.getByTestId('agent-tabs-desktop').locator('.ant-segmented-item')).toHaveCount(1)
+
+  // The approval bookmark, including the legacy change tab, is the unsupported one.
+  await page.goto('/control/agent?tab=approvals&approval=change&cluster=vendor-suzhou&namespace=vendor-prod')
   const unsupported = page.locator('[data-test="agent-grain-unsupported-tab"]')
   await expect(unsupported).toBeVisible()
-  await expect(unsupported.getByText('受限工作空间不支持授权与权限申请', { exact: true })).toBeVisible()
-  await expect(unsupported).toContainText('不提供手动授权、权限申请、变更请求与审批')
-
-  // Nothing from the permission/approval views is rendered, and the tabs are
-  // not offered: no API read can have been fired for the hidden surface.
-  await expect(page.locator('[data-test="create-permission"]')).toHaveCount(0)
-  await expect(page.locator('[data-test="create-resource-group"]')).toHaveCount(0)
-  await expect(page.getByTestId('agent-tabs-desktop')).toHaveCount(0)
+  await expect(page.getByText('受限工作空间不支持权限申请与审批', { exact: true })).toBeVisible()
+  await expect(unsupported).toContainText('不提供手动追加授权、权限申请、变更请求与审批')
   await expect(page.locator('[data-test="agent-approvals"]')).toHaveCount(0)
+  await expect(page.locator('[data-test="agent-tabs-desktop"]')).toHaveCount(0)
   // If the unsupported API had been called, the mock's explicit refusal would
   // surface as a toast; the unsupported screen must stay quiet.
   await page.waitForTimeout(400)
   await expect(page.locator('.ant-message').filter({ hasText: 'not supported in this workspace' })).toHaveCount(0)
-  await expect(page.getByText('权限列表加载失败', { exact: false })).toHaveCount(0)
 
   // The way back lands on the group list with the workspace preserved.
   await page.locator('[data-test="agent-grain-back-to-groups"]').click()
@@ -238,24 +242,16 @@ test('a grain URL for the hidden authorization or approval tabs shows an unsuppo
   await expect(page.getByTestId('agent-tabs-desktop')).toBeVisible()
   await expect(page.getByTestId('agent-tabs-desktop').locator('.ant-segmented-item')).toHaveCount(1)
   await expect(page.locator('tr').filter({ hasText: 'vendor-portal' }).first()).toBeVisible()
-
-  // The approval bookmark behaves the same way, including the legacy change tab.
-  await page.goto('/control/agent?tab=approvals&approval=change&cluster=vendor-suzhou&namespace=vendor-prod')
-  await expect(page.locator('[data-test="agent-grain-unsupported-tab"]')).toBeVisible()
-  await expect(page.getByText('受限工作空间不支持权限申请与审批', { exact: true })).toBeVisible()
-  await expect(page.locator('[data-test="agent-approvals"]')).toHaveCount(0)
-  await expect(page.locator('[data-test="agent-tabs-desktop"]')).toHaveCount(0)
-  await expect(page.locator('[data-test="agent-grain-back-to-groups"]')).toBeVisible()
 })
 
-test('a normal cluster keeps the full agent centre with authorization and approval tabs', async ({ page }) => {
+test('a normal cluster keeps the full agent centre with approval and no separate authorization tab', async ({ page }) => {
   await login(page, `/control/agent?${normalScope}`)
 
   await expect(page.getByTestId('agent-console')).toBeVisible()
   await expect(grainNotice(page)).toHaveCount(0)
   const tabs = page.getByTestId('agent-tabs-desktop')
-  await expect(tabs.locator('.ant-segmented-item')).toHaveCount(3)
-  await expect(tabs.locator('.ant-segmented-item', { hasText: '授权' })).toBeVisible()
+  await expect(tabs.locator('.ant-segmented-item')).toHaveCount(2)
+  await expect(tabs.getByText('授权', { exact: true })).toHaveCount(0)
   await expect(tabs.locator('.ant-segmented-item', { hasText: '审批' })).toBeVisible()
 
   const guide = page.locator('[data-test="agent-guide"]')

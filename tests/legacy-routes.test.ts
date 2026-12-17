@@ -68,7 +68,7 @@ describe('legacy deep links', () => {
     const legacy = [
       ['/control/agent/resource-groups', '/control/agent?tab=groups'],
       ['/control/agent/sessions', '/control/agent?tab=groups'],
-      ['/control/agent/permissions', '/control/agent?tab=permissions'],
+      ['/control/agent/permissions', '/control/agent?tab=groups'],
       ['/control/agent/change-requests', '/control/agent?tab=approvals&approval=change'],
       ['/control/agent/requests', '/control/agent?tab=approvals&approval=permission'],
     ]
