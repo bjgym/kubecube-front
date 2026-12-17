@@ -198,7 +198,7 @@ export function SessionsView({
         ) : (
           connectButton
         )}
-        {record.status?.phase !== 'Revoked' ? (
+        {!isSessionTerminal(record.status?.phase) ? (
           <Popconfirm
             title={`撤销会话 ${record.metadata.name}？`}
             description="撤销后该会话的令牌立即失效；记录会放入回收站保留用于审计。"

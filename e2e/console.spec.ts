@@ -1175,6 +1175,8 @@ test('an expired or revoked session explains why it cannot connect', async ({ pa
   await expect(page.getByText('回收站中的会话已撤销或过期', { exact: false })).toBeVisible()
   const actions = page.getByRole('button', { name: '接入 AI', exact: true })
   await expect(actions).toHaveCount(2)
+  // A terminal record has nothing left to revoke; the bin is read-only.
+  await expect(page.locator('tr').filter({ hasText: '已过期' }).first().getByRole('button', { name: '撤销', exact: true })).toHaveCount(0)
   for (const action of await actions.all()) await expect(action).toBeDisabled()
 
   // The disabled action carries the real phase, not a generic "wait for Ready"
