@@ -50,6 +50,14 @@
   resolved reach, and the group page gains a permission simulator plus a
   sandbox-network panel with closed, group-internal and custom CIDR presets
   that write the sandbox network policy the controller reads
+- make the authorization scope pickers searchable and selectable instead of
+  free text: namespaces come from the workspace scope; kinds, labels,
+  annotations and exact objects with UID come from the group's
+  permission-options read; the exclusion pickers reuse the same choices, and
+  every selector still accepts typed values for kinds or objects the account
+  cannot list. Selecting an exact object fills its namespace, apiVersion,
+  kind, name and UID together, while selecting a kind widens the object list
+  to include that kind's objects (including CRDs)
 
 ## Build
 

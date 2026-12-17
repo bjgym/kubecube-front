@@ -3,6 +3,7 @@ import {
   denyConfirmation,
   isSessionTerminal,
   parseKinds,
+  parseMatchLabelList,
   parseMatchLabels,
   parseNamespaces,
   parseTools,
@@ -125,6 +126,11 @@ describe('authorisation', () => {
     expect(parseMatchLabels('app=shop=web').labels.app).toBe('shop=web')
     expect(parseMatchLabels('app').problem).toContain('key=value')
     expect(parseMatchLabels('=shop').problem).toContain('key=value')
+    expect(parseMatchLabelList(['app=shop-web', 'note=hello, world'])).toEqual({
+      labels: { app: 'shop-web', note: 'hello, world' },
+      problem: null,
+    })
+    expect(parseMatchLabelList(['app']).problem).toContain('key=value')
     expect(permissionProblem({ name: 'read-shop', namespaces: ['Shop'], effect: 'Allow' })).toContain('命名空间')
     expect(permissionProblem({ name: 'read-shop', namespaces: ['shop'], effect: 'Allow', tools: [] })).toContain('工具')
     expect(permissionProblem({ name: 'read-shop', namespaces: ['shop'], effect: 'Allow', tools: ['get_logs'] })).toBeNull()

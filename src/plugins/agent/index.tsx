@@ -76,6 +76,7 @@ function ResourceGroupDetailRoute({ ctx, namespace, name }: { ctx: Context; name
       namespace={namespace}
       name={name}
       cluster={scope.cluster}
+      scopeNamespaces={scope.namespaces.map((namespace) => namespace.metadata.name)}
       restricted={clusterIsRestricted(currentCluster)}
       ctx={ctx}
       onBack={() => void ctx.router.navigate(`${AGENT_PATH}${ctx.router.search}`)}

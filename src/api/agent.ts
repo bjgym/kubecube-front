@@ -8,6 +8,7 @@ import type {
   AgentPermission,
   AgentPermissionConstraints,
   AgentPermissionExecution,
+  AgentPermissionOptions,
   AgentPermissionOperation,
   AgentPermissionRequestView,
   AgentPermissionResolved,
@@ -296,6 +297,30 @@ export const agentApi = {
       silent: true,
     })
     return recordOf(payload) as unknown as AgentMemberCandidateList
+  },
+  /**
+   * The kinds, objects, labels and annotations the manual-authorization editor
+   * can offer for the selected namespaces.
+   *
+   * The server gates the read with the same permission the create call needs
+   * and walks the member cluster as the logged-in user. The answer is a hint:
+   * manual entry stays available when a kind cannot be listed or an object is
+   * not returned.
+   */
+  async listPermissionOptions(
+    namespace: string,
+    group: string,
+    options: { cluster?: string; namespaces?: string[]; kinds?: string[] } = {},
+  ): Promise<AgentPermissionOptions> {
+    const extra: Record<string, string> = {}
+    if (options.namespaces?.length) extra.namespaces = options.namespaces.join(',')
+    if (options.kinds?.length) extra.kinds = options.kinds.join(',')
+    const payload = await request<unknown>({
+      url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(group)}/permission-options`,
+      params: agentParams(undefined, options.cluster, extra),
+      silent: true,
+    })
+    return recordOf(payload) as unknown as AgentPermissionOptions
   },
 
   // Sessions and the one token each may carry.

@@ -51,6 +51,7 @@ export function SessionsView({
   api,
   group,
   cluster,
+  scopeNamespaces,
   restricted = false,
   ctx,
 }: {
@@ -58,6 +59,8 @@ export function SessionsView({
   group: ResourceGroup
   /** The workspace cluster; `<namespace>/<name>` alone is ambiguous once grain and cluster share a namespace. */
   cluster?: string
+  /** Namespaces the workspace scope can currently reach; passed to session authorization pickers. */
+  scopeNamespaces?: string[]
   /** A namespace-grain workspace: readonly sessions only, with no sandbox option or TTL. */
   restricted?: boolean
   ctx?: Context
@@ -540,6 +543,7 @@ export function SessionsView({
           api={api}
           group={group}
           cluster={groupCluster}
+          scopeNamespaces={scopeNamespaces}
           session={permissionSession}
           ctx={ctx}
           onClose={() => setPermissionSession(null)}

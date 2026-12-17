@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { permissionBody, type AgentPermissionInput } from '@/api/agent'
 import {
+  isPermissionKindToken,
   operationSummary,
   operationsOfPermission,
+  parseTargetObjectList,
   parseTargetObjects,
+  permissionKindLabel,
+  permissionKindValue,
+  permissionObjectLabel,
+  permissionObjectValue,
+  permissionPairValue,
   permissionDraftProblem,
   permissionRiskReasons,
 } from '@/domain/agent-permission-draft'
@@ -47,6 +54,34 @@ describe('operation authorization drafts', () => {
       { namespace: 'online-shop', apiVersion: 'v1', kind: 'ConfigMap', name: 'app' },
     ])
     expect(parseTargetObjects('not enough fields').problem).toContain('namespace apiVersion Kind name')
+  })
+
+  it('builds selectable label/value tokens the saved authorization reads back', () => {
+    expect(permissionKindValue('apps/v1', 'Deployment')).toBe('apps/v1/Deployment')
+    expect(permissionKindLabel('apps/v1', 'Deployment')).toBe('无状态应用（Deployment · apps/v1）')
+    expect(permissionKindLabel('example.com/v1', 'Widget')).toBe('Widget（example.com/v1）')
+    expect(isPermissionKindToken('apps/v1/Deployment')).toBe(true)
+    expect(isPermissionKindToken('v1/ConfigMap')).toBe(true)
+    expect(isPermissionKindToken('Deployment')).toBe(false)
+    expect(isPermissionKindToken('apps/v1/Deployment/extra')).toBe(false)
+
+    const object = { namespace: 'online-shop', apiVersion: 'apps/v1', kind: 'Deployment', name: 'web', uid: 'dep-uid' }
+    expect(permissionObjectValue(object)).toBe('online-shop apps/v1 Deployment web dep-uid')
+    expect(permissionObjectLabel(object)).toBe('web（无状态应用 · online-shop）')
+    expect(permissionPairValue({ key: 'app', value: 'shop-web' })).toBe('app=shop-web')
+    expect(parseTargetObjectList([permissionObjectValue(object)]).objects).toEqual([object])
+  })
+
+  it('refuses a pasted kind that is not a version/Kind token', () => {
+    expect(
+      permissionDraftProblem({
+        name: 'perm-read',
+        namespaces: ['online-shop'],
+        operations: ['get'],
+        kinds: ['Deployment'],
+        execution: '',
+      }),
+    ).toContain('apps/v1/Deployment')
   })
 
   it('keeps a legacy tools grant readable through the operation vocabulary', () => {

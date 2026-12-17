@@ -99,6 +99,16 @@ describe('session extra authorizations', () => {
         ],
         total: 3,
       }),
+      listPermissionOptions: vi.fn().mockResolvedValue({
+        group: 'shop-web',
+        namespace: 'online-shop',
+        cluster: 'production-shanghai',
+        kinds: [{ apiVersion: 'apps/v1', kind: 'Deployment' }],
+        objects: [{ apiVersion: 'apps/v1', kind: 'Deployment', namespace: 'online-shop', name: 'shop-web', uid: 'deployment-shop-web' }],
+        labels: [{ key: 'app', value: 'shop-web' }],
+        annotations: [],
+        count: 1,
+      }),
       createAgentPermission: vi.fn().mockResolvedValue({}),
     } as unknown as AgentApi
 
@@ -127,6 +137,102 @@ describe('session extra authorizations', () => {
       operations: ['get', 'list', 'events', 'logs'],
       effect: 'Allow',
       matchLabels: {},
+    })
+  })
+
+  it('picks a kind, label, annotation and exact object for a manual grant', async () => {
+    const api = {
+      listAgentPermissions: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+      listPermissionOptions: vi.fn().mockResolvedValue({
+        group: 'shop-web',
+        namespace: 'online-shop',
+        cluster: 'production-shanghai',
+        kinds: [{ apiVersion: 'apps/v1', kind: 'Deployment' }],
+        objects: [
+          {
+            apiVersion: 'apps/v1',
+            kind: 'Deployment',
+            namespace: 'online-shop',
+            name: 'shop-web',
+            uid: 'deployment-shop-web',
+          },
+        ],
+        labels: [{ key: 'app', value: 'shop-web' }],
+        annotations: [{ key: 'owner', value: 'alice' }],
+        count: 1,
+      }),
+      createAgentPermission: vi.fn().mockResolvedValue({}),
+    } as unknown as AgentApi
+
+    render(
+      withClient(
+        <SessionPermissionsDialog
+          api={api}
+          group={group}
+          cluster="production-shanghai"
+          scopeNamespaces={['online-shop', 'shop-staging']}
+          session={session}
+          onClose={() => {}}
+        />,
+      ),
+    )
+
+    fireEvent.click(document.querySelector('[data-test="create-session-permission"]')!)
+    const addDialog = (await screen.findByText('追加授权 · sess-a')).closest('.ant-modal') as HTMLElement
+    fireEvent.change(within(addDialog).getByPlaceholderText('如 perm-shop-readonly'), { target: { value: 'perm-picked' } })
+    fireEvent.click(within(addDialog).getByText('高级范围：对象、类型、标签与排除'))
+    await waitFor(() =>
+      expect(api.listPermissionOptions).toHaveBeenCalledWith('online-shop', 'shop-web', {
+        cluster: 'production-shanghai',
+        namespaces: ['online-shop'],
+        kinds: [],
+      }),
+    )
+
+    const pick = async (field: string, label: string) => {
+      const select = await waitFor(
+        () => {
+          const element = document.querySelector(`[data-test="${field}"]`)
+          if (!(element instanceof HTMLElement)) throw new Error(`missing ${field}`)
+          return element
+        },
+        { timeout: 5000 },
+      )
+      fireEvent.mouseDown(select.querySelector('.ant-select-selector') || select)
+      const option = await waitFor(
+        () => {
+          const match = Array.from(document.querySelectorAll('.ant-select-item-option')).find((node) => node.textContent === label)
+          if (!(match instanceof HTMLElement)) throw new Error(`missing option ${label}`)
+          return match
+        },
+        { timeout: 5000 },
+      )
+      fireEvent.click(option)
+    }
+
+    await pick('permission-kinds', '无状态应用（Deployment · apps/v1）')
+    await pick('permission-labels', 'app=shop-web')
+    await pick('permission-annotations', 'owner=alice')
+    await pick('permission-objects', 'shop-web（无状态应用 · online-shop）')
+    fireEvent.click(within(addDialog).getByRole('button', { name: /创\s*建/ }))
+
+    await waitFor(() => expect(api.createAgentPermission).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(api.createAgentPermission).mock.calls[0]![0]).toMatchObject({
+      namespace: 'online-shop',
+      name: 'perm-picked',
+      namespaces: ['online-shop'],
+      kinds: ['apps/v1/Deployment'],
+      matchLabels: { app: 'shop-web' },
+      matchAnnotations: { owner: 'alice' },
+      objects: [
+        {
+          namespace: 'online-shop',
+          apiVersion: 'apps/v1',
+          kind: 'Deployment',
+          name: 'shop-web',
+          uid: 'deployment-shop-web',
+        },
+      ],
     })
   })
 })

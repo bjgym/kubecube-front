@@ -145,6 +145,49 @@ describe('agent API contract', () => {
     }
   })
 
+  it('offers permission target kinds, objects with UIDs and metadata pairs', async () => {
+    const options = await agentApi.listPermissionOptions('online-shop', 'shop-web', {
+      cluster: 'production-shanghai',
+      namespaces: ['online-shop'],
+      kinds: ['apps/v1/ReplicaSet'],
+    })
+    expect(options).toMatchObject({ group: 'shop-web', namespace: 'online-shop', cluster: 'production-shanghai' })
+    expect(options.kinds).toEqual(
+      expect.arrayContaining([
+        { apiVersion: 'apps/v1', kind: 'Deployment' },
+        { apiVersion: 'v1', kind: 'ConfigMap' },
+      ]),
+    )
+    expect(options.kinds?.some((kind) => kind.kind === 'Secret')).toBe(false)
+    expect(options.objects).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          apiVersion: 'apps/v1',
+          kind: 'Deployment',
+          namespace: 'online-shop',
+          name: 'shop-web',
+          uid: 'deployment-shop-web',
+        }),
+        expect.objectContaining({ kind: 'ReplicaSet', name: 'shop-web-6d8f', uid: 'replicaset-shop-web-6d8f' }),
+      ]),
+    )
+    expect(options.labels).toEqual(expect.arrayContaining([{ key: 'app', value: 'shop-web' }]))
+    expect(options.annotations).toEqual(expect.arrayContaining([{ key: 'deployment.kubernetes.io/revision', value: '2' }]))
+    expect(options.truncated).toBe(false)
+
+    window.localStorage.setItem('kubecube-mock-deny-permission-create', '1')
+    try {
+      await expect(
+        agentApi.listPermissionOptions('online-shop', 'shop-web', {
+          cluster: 'production-shanghai',
+          namespaces: ['online-shop'],
+        }),
+      ).rejects.toMatchObject({ status: 403 })
+    } finally {
+      window.localStorage.removeItem('kubecube-mock-deny-permission-create')
+    }
+  })
+
   it('creates a session with 202 and no token, then issues the token once it is Ready', async () => {
     const name = `sess-contract-${Date.now().toString(36)}`
     const created = await agentApi.createSession('online-shop', 'shop-web', { name, mode: 'readonly', client: 'vitest' })

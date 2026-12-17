@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Collapse, Form, Input, Modal, Radio, Select, Switch, Typography, message } from 'antd'
 import { useState } from 'react'
 import type { AgentApi, AgentPermissionInput } from '@/api/agent'
@@ -9,20 +9,28 @@ import {
   EXECUTION_LABELS,
   PERMISSION_OPERATIONS,
   PERMISSION_TASKS,
+  isPermissionKindToken,
   isMutatingOperation,
   parseCommaList,
   parseLineList,
-  parseTargetObjects,
+  parseTargetObjectList,
+  permissionKindLabel,
+  permissionKindValue,
+  permissionObjectLabel,
+  permissionObjectValue,
+  permissionPairValue,
   permissionDraftProblem,
   permissionRiskReasons,
   taskOfOperations,
   type PermissionDraft,
 } from '@/domain/agent-permission-draft'
-import { parseKinds, parseMatchLabels, parseNamespaces, TTL_OPTIONS } from '@/domain/agent-session'
+import { parseKinds, parseMatchLabelList, parseNamespaces, TTL_OPTIONS } from '@/domain/agent-session'
 import type {
   AgentGroupRef,
   AgentPermission,
   AgentPermissionExecution,
+  AgentPermissionOptionObject,
+  AgentPermissionOptionPair,
   AgentPermissionOperation,
   AgentSession,
   ResourceGroup,
@@ -55,6 +63,26 @@ function confirmHighRisk(reasons: string[]): Promise<boolean> {
   })
 }
 
+function permissionObjectChoices(objects: readonly AgentPermissionOptionObject[] | undefined): Array<{ value: string; label: string }> {
+  const unique = new Map<string, { value: string; label: string }>()
+  for (const object of objects ?? []) {
+    if (!object.namespace || !object.apiVersion || !object.kind || !object.name) continue
+    const value = permissionObjectValue(object)
+    if (!unique.has(value)) unique.set(value, { value, label: permissionObjectLabel(object) })
+  }
+  return Array.from(unique.values())
+}
+
+function permissionPairChoices(pairs: readonly AgentPermissionOptionPair[] | undefined): Array<{ value: string; label: string }> {
+  const unique = new Map<string, { value: string; label: string }>()
+  for (const pair of pairs ?? []) {
+    if (!pair.key || !pair.value) continue
+    const value = permissionPairValue(pair)
+    if (!unique.has(value)) unique.set(value, { value, label: value })
+  }
+  return Array.from(unique.values())
+}
+
 export function groupRefOf(group: ResourceGroup, cluster: string, namespace: string): AgentGroupRef {
   return {
     name: group.metadata.name,
@@ -78,6 +106,7 @@ export function PermissionCreateDialog({
   group,
   session,
   defaultScope = session ? 'session' : 'group',
+  scopeNamespaces,
   ctx,
   onClose,
 }: {
@@ -87,13 +116,15 @@ export function PermissionCreateDialog({
   group: ResourceGroup
   session?: AgentSession
   defaultScope?: 'session' | 'group'
+  /** Namespaces the workspace scope can currently reach; manual entry stays available for others. */
+  scopeNamespaces?: string[]
   ctx?: Context
   onClose: () => void
 }) {
   const queryClient = useQueryClient()
   const [scope, setScope] = useState<'session' | 'group'>(session ? defaultScope : 'group')
   const [name, setName] = useState('')
-  const [namespaces, setNamespaces] = useState(session?.metadata.namespace || namespace)
+  const [namespaces, setNamespaces] = useState<string[]>([session?.metadata.namespace || namespace])
   const [task, setTask] = useState<'read' | 'change' | 'exec' | 'custom'>('read')
   const [operations, setOperations] = useState<AgentPermissionOperation[]>(
     PERMISSION_TASKS.find((entry) => entry.value === 'read')?.operations || [],
@@ -101,12 +132,12 @@ export function PermissionCreateDialog({
   const [execution, setExecution] = useState<AgentPermissionExecution | ''>('')
   const [effect, setEffect] = useState<'Allow' | 'Deny'>('Allow')
   const [ttl, setTtl] = useState('')
-  const [kinds, setKinds] = useState('')
-  const [labels, setLabels] = useState('')
-  const [annotations, setAnnotations] = useState('')
-  const [objectsText, setObjectsText] = useState('')
-  const [excludeKinds, setExcludeKinds] = useState('')
-  const [excludeObjectsText, setExcludeObjectsText] = useState('')
+  const [kinds, setKinds] = useState<string[]>([])
+  const [labels, setLabels] = useState<string[]>([])
+  const [annotations, setAnnotations] = useState<string[]>([])
+  const [objects, setObjects] = useState<string[]>([])
+  const [excludeKinds, setExcludeKinds] = useState<string[]>([])
+  const [excludeObjects, setExcludeObjects] = useState<string[]>([])
   const [execContainers, setExecContainers] = useState('')
   const [execCommands, setExecCommands] = useState('')
   const [execTimeout, setExecTimeout] = useState('')
@@ -119,15 +150,54 @@ export function PermissionCreateDialog({
 
   const createPermission = useAgentAccess({ cluster, namespace, verb: 'create', resource: 'agentpermissions' })
   const createDenied = createPermission.data === false
-  const parsedNamespaces = parseNamespaces(namespaces)
-  const parsedKinds = parseKinds(kinds)
-  const parsedExcludeKinds = parseKinds(excludeKinds)
-  const labelParse = parseMatchLabels(labels)
-  const annotationParse = parseMatchLabels(annotations)
-  const objectsParse = parseTargetObjects(objectsText)
-  const excludeObjectsParse = parseTargetObjects(excludeObjectsText)
+  const parsedNamespaces = Array.from(new Set(namespaces.flatMap((value) => parseNamespaces(value))))
+  const parsedKinds = Array.from(new Set(parseKinds(kinds.join(','))))
+  const parsedExcludeKinds = Array.from(new Set(parseKinds(excludeKinds.join(','))))
+  const labelParse = parseMatchLabelList(labels)
+  const annotationParse = parseMatchLabelList(annotations)
+  const objectsParse = parseTargetObjectList(objects)
+  const excludeObjectsParse = parseTargetObjectList(excludeObjects)
   const mutating = operations.some(isMutatingOperation)
   const execSelected = operations.includes('exec')
+  const optionNamespaces = [...parsedNamespaces].sort()
+  const optionKinds = [...parsedKinds].filter(isPermissionKindToken).sort()
+
+  const optionsQuery = useQuery({
+    queryKey: ['agent', 'permission-options', cluster, namespace, group.metadata.name, optionNamespaces, optionKinds],
+    queryFn: () =>
+      api.listPermissionOptions(namespace, group.metadata.name, {
+        cluster,
+        namespaces: optionNamespaces,
+        kinds: optionKinds,
+      }),
+    enabled: !createDenied && parsedNamespaces.length > 0 && Boolean(cluster && namespace),
+    placeholderData: keepPreviousData,
+  })
+
+  const namespaceOptions = Array.from(new Set([...(scopeNamespaces || []), namespace, ...parsedNamespaces]))
+    .filter(Boolean)
+    .map((value) => ({ value, label: value }))
+  const kindChoices = new Map<string, { value: string; label: string }>()
+  for (const kind of optionsQuery.data?.kinds ?? []) {
+    if (!kind.apiVersion || !kind.kind) continue
+    const value = permissionKindValue(kind.apiVersion, kind.kind)
+    if (!kindChoices.has(value)) kindChoices.set(value, { value, label: permissionKindLabel(kind.apiVersion, kind.kind) })
+  }
+  const kindOptions = Array.from(kindChoices.values())
+  const objectOptions = permissionObjectChoices(optionsQuery.data?.objects)
+  const labelOptions = permissionPairChoices(optionsQuery.data?.labels)
+  const annotationOptions = permissionPairChoices(optionsQuery.data?.annotations)
+  const optionsLoading = optionsQuery.isFetching && !optionsQuery.data
+
+  const updateNamespaces = (next: string[]) => {
+    setNamespaces(Array.from(new Set(next.flatMap((value) => parseNamespaces(value)))))
+  }
+  const updateKinds = (next: string[]) => {
+    setKinds(Array.from(new Set(next.flatMap((value) => parseKinds(value)))))
+  }
+  const updateExcludeKinds = (next: string[]) => {
+    setExcludeKinds(Array.from(new Set(next.flatMap((value) => parseKinds(value)))))
+  }
 
   const draft: PermissionDraft = {
     name: name.trim(),
@@ -328,11 +398,19 @@ export function PermissionCreateDialog({
               </Form.Item>
             ) : null}
           </div>
-          <Form.Item label="可操作的命名空间" required extra="默认当前空间；多个用逗号分隔。">
-            <Input
-              placeholder="如 online-shop, shop-staging"
+          <Form.Item
+            label="可操作的命名空间"
+            required
+            extra="从当前工作空间选择；也可以输入其他命名空间后回车。默认当前空间，多个命名空间会分别列出可选对象。"
+          >
+            <Select
+              mode="tags"
               value={namespaces}
-              onChange={(event) => setNamespaces(event.target.value)}
+              options={namespaceOptions}
+              onChange={updateNamespaces}
+              tokenSeparators={[',', '，', '\n']}
+              placeholder="如 online-shop、shop-staging"
+              optionFilterProp="label"
               data-test="permission-namespaces"
             />
           </Form.Item>
@@ -451,6 +529,27 @@ export function PermissionCreateDialog({
                 label: '高级范围：对象、类型、标签与排除',
                 children: (
                   <>
+                    {optionsQuery.isError ? (
+                      <Alert
+                        className="mb-3"
+                        type="warning"
+                        showIcon
+                        title="候选项加载失败"
+                        description={`${userFacingError(optionsQuery.error)}。仍可手动输入对象类型、标签、注解和精确对象。`}
+                      />
+                    ) : optionsLoading ? (
+                      <Typography.Paragraph type="secondary" className="!mb-3">
+                        正在读取已选命名空间中的对象、类型和标签候选项…
+                      </Typography.Paragraph>
+                    ) : optionsQuery.data?.truncated || optionsQuery.data?.selectorsTruncated ? (
+                      <Alert
+                        className="mb-3"
+                        type="info"
+                        showIcon
+                        title="候选项较多"
+                        description="对象列表或标签/注解提示已达显示上限，未列出的内容仍可手动输入。"
+                      />
+                    ) : null}
                     <Form.Item label="效果">
                       <Select
                         value={effect}
@@ -464,39 +563,79 @@ export function PermissionCreateDialog({
                     </Form.Item>
                     <Form.Item
                       label="对象类型"
-                      extra="完整写法如 apps/v1/Deployment、serving.knative.dev/v1/Service；留空表示全部命名空间类型，包括 CRD 的一类对象，无需逐个打标签。"
+                      extra="从集群提供的命名空间类型中选择；留空表示全部命名空间类型，包括 CRD。也可输入完整写法后回车。"
                     >
-                      <Input
-                        placeholder="如 apps/v1/Deployment, v1/ConfigMap；留空表示全部"
+                      <Select
+                        mode="tags"
                         value={kinds}
-                        onChange={(event) => setKinds(event.target.value)}
+                        options={kindOptions}
+                        onChange={updateKinds}
+                        tokenSeparators={[',', '，', '\n']}
+                        placeholder="搜索并选择类型（如 Deployment）；留空表示全部"
+                        optionFilterProp="label"
+                        data-test="permission-kinds"
                       />
                     </Form.Item>
                     <div className="grid gap-x-4 md:grid-cols-2">
-                      <Form.Item label="标签选择" extra="key=value，多个用逗号分隔。">
-                        <Input placeholder="如 app=shop-web" value={labels} onChange={(event) => setLabels(event.target.value)} />
+                      <Form.Item label="标签选择" extra="从已选命名空间的对象中选择；也可输入 key=value 后回车。">
+                        <Select
+                          mode="tags"
+                          value={labels}
+                          options={labelOptions}
+                          onChange={(next: string[]) => setLabels(next)}
+                          placeholder="如 app=shop-web"
+                          optionFilterProp="label"
+                          data-test="permission-labels"
+                        />
                       </Form.Item>
-                      <Form.Item label="注解选择" extra="key=value，多个用逗号分隔。">
-                        <Input placeholder="如 team=shop" value={annotations} onChange={(event) => setAnnotations(event.target.value)} />
+                      <Form.Item label="注解选择" extra="从已选命名空间的对象中选择；也可输入 key=value 后回车。">
+                        <Select
+                          mode="tags"
+                          value={annotations}
+                          options={annotationOptions}
+                          onChange={(next: string[]) => setAnnotations(next)}
+                          placeholder="如 team=shop"
+                          optionFilterProp="label"
+                          data-test="permission-annotations"
+                        />
                       </Form.Item>
                     </div>
                     <Form.Item
                       label="精确对象"
-                      extra="每行一个：namespace apiVersion Kind name [uid]。建议带 UID，避免删除后同名重建的对象继承授权；可在对象详情中复制 UID。"
+                      extra="从已选命名空间的对象中选择，自动带出命名空间、类型、名称和 UID；也可输入 namespace apiVersion Kind name [uid] 后回车。"
                     >
-                      <Input.TextArea
-                        rows={3}
-                        placeholder={'online-shop apps/v1 Deployment web\nonline-shop v1 Pod web-0 0f5c…'}
-                        value={objectsText}
-                        onChange={(event) => setObjectsText(event.target.value)}
+                      <Select
+                        mode="tags"
+                        value={objects}
+                        options={objectOptions}
+                        onChange={(next: string[]) => setObjects(next)}
+                        placeholder="选择已有对象，或输入完整对象标识后回车"
+                        optionFilterProp="label"
                         data-test="permission-objects"
                       />
                     </Form.Item>
-                    <Form.Item label="排除对象类型" extra="完整写法；排除优先于命中。">
-                      <Input placeholder="如 v1/Secret" value={excludeKinds} onChange={(event) => setExcludeKinds(event.target.value)} />
+                    <Form.Item label="排除对象类型" extra="从同一组类型中选择；排除优先于命中，也可输入完整写法后回车。">
+                      <Select
+                        mode="tags"
+                        value={excludeKinds}
+                        options={kindOptions}
+                        onChange={updateExcludeKinds}
+                        tokenSeparators={[',', '，', '\n']}
+                        placeholder="选择要排除的类型，留空表示不排除"
+                        optionFilterProp="label"
+                        data-test="permission-exclude-kinds"
+                      />
                     </Form.Item>
-                    <Form.Item label="排除精确对象" extra="每行一个：namespace apiVersion Kind name [uid]。">
-                      <Input.TextArea rows={2} value={excludeObjectsText} onChange={(event) => setExcludeObjectsText(event.target.value)} />
+                    <Form.Item label="排除精确对象" extra="从同一批对象中选择；也可输入 namespace apiVersion Kind name [uid] 后回车。">
+                      <Select
+                        mode="tags"
+                        value={excludeObjects}
+                        options={objectOptions}
+                        onChange={(next: string[]) => setExcludeObjects(next)}
+                        placeholder="选择要排除的已有对象"
+                        optionFilterProp="label"
+                        data-test="permission-exclude-objects"
+                      />
                     </Form.Item>
                     <Form.Item label="有效期">
                       <Select

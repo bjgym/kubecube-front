@@ -191,8 +191,13 @@ export function parseTools(value: string): string[] {
  * keeps the draft from turning into a wider grant than the form says.
  */
 export function parseMatchLabels(value: string): { labels: Record<string, string>; problem: string | null } {
+  return parseMatchLabelList(value.split(/[,，\n]/))
+}
+
+/** Parse label/annotation entries the selector keeps as separate tags. */
+export function parseMatchLabelList(entries: readonly string[]): { labels: Record<string, string>; problem: string | null } {
   const labels: Record<string, string> = {}
-  for (const raw of value.split(/[,，\n]/)) {
+  for (const raw of entries) {
     const entry = raw.trim()
     if (!entry) continue
     const separator = entry.indexOf('=')

@@ -1130,6 +1130,132 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     })
   }
 
+  // The authorization editor needs the same objects with their UIDs plus the
+  // labels and annotations it can offer as selectors. The server gates this on
+  // create agentpermissions and walks as the caller; the mock mirrors both the
+  // gate and the bounded shape so the dialog is exercised end to end.
+  const permissionOptionsMatch = path.match(/^\/api\/v1\/cube\/resourcegroups\/([^/]+)\/([^/]+)\/permission-options$/)
+  if (permissionOptionsMatch && method === 'GET') {
+    const ns = decode(permissionOptionsMatch[1])
+    const groupName = decode(permissionOptionsMatch[2])
+    const cluster = text(params.cluster)
+    rejectGrainUnsupported(config, 'manual authorizations and authorization previews', cluster, ns)
+    const group = findAgentGroup(ns, groupName, cluster)
+    if (!group) fail(config, 404, `资源组 ${groupName} 不存在`, 'NotFound')
+    if (mockAccessDenied('create', 'agentpermissions')) fail(config, 403, 'you have no permission to create authorizations', 'Forbidden')
+
+    const requestedNamespaces = text(params.namespaces)
+      .split(/[,，\s]+/)
+      .map((value) => value.trim())
+      .filter(Boolean)
+    const namespaces = Array.from(new Set(requestedNamespaces.length ? requestedNamespaces : [group.metadata.namespace]))
+    if (namespaces.length > 8) fail(config, 400, 'the permission options reach more than 8 namespaces')
+    const selectedKinds = new Set(
+      text(params.kinds)
+        .split(/[,，\s]+/)
+        .map((value) => value.trim())
+        .filter(Boolean),
+    )
+
+    const defaultCandidateKinds = new Set([
+      'Deployment',
+      'StatefulSet',
+      'DaemonSet',
+      'Job',
+      'CronJob',
+      'ConfigMap',
+      'Service',
+      'Ingress',
+      'NetworkPolicy',
+      'Pod',
+    ])
+    const deniedPlatformKinds = new Set([
+      'ResourceGroup',
+      'AgentSession',
+      'AgentPermission',
+      'PermissionRequest',
+      'ChangeRequest',
+      'PodMetrics',
+      'NodeMetrics',
+      'Role',
+      'RoleBinding',
+      'ServiceAccount',
+      'Endpoints',
+      'ResourceQuota',
+      'LimitRange',
+      'EndpointSlice',
+    ])
+    const allowedKinds = group.spec.scope?.allowedKinds ?? []
+    const deniedKinds = new Set(group.spec.scope?.deniedKinds ?? [])
+    const scopeKind = (item: KubeResource): string => {
+      const apiVersion = item.apiVersion || ''
+      return apiVersion.includes('/') ? `${apiVersion.split('/')[0]}/${item.kind || ''}` : item.kind || ''
+    }
+    const kindKey = (item: KubeResource): string => `${item.apiVersion || ''}/${item.kind || ''}`
+    const all = Object.values(resources)
+      .flat()
+      .filter((item) => Boolean(item.metadata?.namespace) && Boolean(item.apiVersion) && Boolean(item.kind))
+      .filter((item) => item.kind !== 'Secret' && item.kind !== 'Event' && !deniedPlatformKinds.has(item.kind || ''))
+      .filter((item) => !deniedKinds.has(scopeKind(item)) && !deniedKinds.has(item.kind || ''))
+
+    const kinds = Array.from(
+      new Map(all.map((item) => [`${item.apiVersion}/${item.kind}`, { apiVersion: item.apiVersion, kind: item.kind }])).values(),
+    ).sort((left, right) =>
+      left.kind === right.kind
+        ? String(left.apiVersion).localeCompare(String(right.apiVersion))
+        : String(left.kind).localeCompare(String(right.kind)),
+    )
+
+    const objects = all
+      .filter((item) => namespaces.includes(item.metadata?.namespace || ''))
+      .filter((item) => {
+        const base = allowedKinds.length > 0 ? allowedKinds.includes(scopeKind(item)) : defaultCandidateKinds.has(item.kind || '')
+        return base || selectedKinds.has(kindKey(item))
+      })
+      .sort((left, right) => {
+        const leftKey = `${left.metadata?.namespace || ''}/${left.kind || ''}/${resourceName(left)}`
+        const rightKey = `${right.metadata?.namespace || ''}/${right.kind || ''}/${resourceName(right)}`
+        return leftKey.localeCompare(rightKey)
+      })
+    const objectsView = objects.map((item) => ({
+      apiVersion: item.apiVersion || '',
+      kind: item.kind || '',
+      namespace: item.metadata?.namespace || '',
+      name: resourceName(item),
+      ...(item.metadata?.uid ? { uid: item.metadata.uid } : {}),
+    }))
+
+    const pairMap = (field: 'labels' | 'annotations') => {
+      const pairs = new Map<string, { key: string; value: string }>()
+      for (const item of objects) {
+        const entries = field === 'labels' ? item.metadata?.labels : item.metadata?.annotations
+        for (const [key, value] of Object.entries(entries || {})) {
+          if (!key || !value) continue
+          pairs.set(`${key}\u0000${value}`, { key, value })
+        }
+      }
+      return Array.from(pairs.values()).sort((left, right) =>
+        left.key === right.key ? left.value.localeCompare(right.value) : left.key.localeCompare(right.key),
+      )
+    }
+    const limitPairs = (pairs: Array<{ key: string; value: string }>) => pairs.slice(0, 200)
+    const labels = pairMap('labels')
+    const annotations = pairMap('annotations')
+    return response(config, {
+      group: group.metadata.name,
+      namespace: group.metadata.namespace,
+      cluster: group.spec.cluster,
+      groupUID: group.status?.groupUID,
+      kinds,
+      objects: objectsView,
+      labels: limitPairs(labels),
+      annotations: limitPairs(annotations),
+      count: objectsView.length,
+      truncated: false,
+      selectorsTruncated: labels.length > 200 || annotations.length > 200,
+    })
+  }
+
   if (path === '/api/v1/cube/resourcegroups' && method === 'GET') {
     const cluster = text(params.cluster)
     let ns = text(params.namespace)

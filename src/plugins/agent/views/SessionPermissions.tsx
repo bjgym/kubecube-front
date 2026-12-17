@@ -65,6 +65,7 @@ export function SessionPermissionsDialog({
   api,
   group,
   cluster,
+  scopeNamespaces,
   session,
   ctx,
   onClose,
@@ -72,6 +73,7 @@ export function SessionPermissionsDialog({
   api: AgentApi
   group: ResourceGroup
   cluster: string
+  scopeNamespaces?: string[]
   session: AgentSession
   ctx?: Context
   onClose: () => void
@@ -250,6 +252,7 @@ export function SessionPermissionsDialog({
           cluster={cluster}
           group={group}
           session={session}
+          scopeNamespaces={scopeNamespaces}
           ctx={ctx}
           onClose={() => setCreateOpen(false)}
         />

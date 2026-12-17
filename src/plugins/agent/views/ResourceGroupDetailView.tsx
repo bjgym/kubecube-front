@@ -22,6 +22,7 @@ import {
 } from '@/domain/agent-group'
 import { userFacingError } from '../../shared'
 import { AgentGrainNotice } from '../GrainNotice'
+import { GroupAIEnvironment } from './GroupAIEnvironment'
 import { GroupDefaultScope } from './GroupDefaultScope'
 import { GroupExtraPermissions } from './GroupPermissions'
 import { GroupSandboxNetwork } from './GroupSandboxNetwork'
@@ -45,6 +46,7 @@ export function ResourceGroupDetailView({
   namespace,
   name,
   cluster,
+  scopeNamespaces,
   restricted = false,
   ctx,
   onBack,
@@ -54,6 +56,8 @@ export function ResourceGroupDetailView({
   name: string
   /** The workspace cluster the page was opened in; the group's own cluster wins once read. */
   cluster?: string
+  /** Namespaces the workspace scope can currently reach; passed to the authorization pickers. */
+  scopeNamespaces?: string[]
   /** A namespace-grain workspace: only readonly sessions and declared members are available. */
   restricted?: boolean
   ctx?: Context
@@ -157,8 +161,11 @@ export function ResourceGroupDetailView({
               ) : null}
             </PanelBody>
           </Panel>
+          <GroupAIEnvironment group={record} cluster={groupCluster} restricted={restricted} />
           {!restricted ? <GroupDefaultScope api={api} group={record} /> : null}
-          {!restricted ? <GroupExtraPermissions api={api} group={record} cluster={groupCluster} ctx={ctx} /> : null}
+          {!restricted ? (
+            <GroupExtraPermissions api={api} group={record} cluster={groupCluster} scopeNamespaces={scopeNamespaces} ctx={ctx} />
+          ) : null}
           {!restricted ? <PermissionSimulator api={api} group={record} cluster={groupCluster} /> : null}
           {!restricted ? <GroupSandboxNetwork api={api} group={record} cluster={groupCluster} /> : null}
           <Panel className="mb-4">
@@ -183,6 +190,7 @@ export function ResourceGroupDetailView({
               api={api}
               group={record}
               cluster={groupCluster}
+              scopeNamespaces={scopeNamespaces}
               restricted={restricted}
               ctx={ctx}
             />

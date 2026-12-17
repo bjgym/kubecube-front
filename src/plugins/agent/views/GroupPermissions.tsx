@@ -41,11 +41,13 @@ export function GroupExtraPermissions({
   api,
   group,
   cluster,
+  scopeNamespaces,
   ctx,
 }: {
   api: AgentApi
   group: ResourceGroup
   cluster: string
+  scopeNamespaces?: string[]
   ctx?: Context
 }) {
   const queryClient = useQueryClient()
@@ -213,6 +215,7 @@ export function GroupExtraPermissions({
           cluster={cluster}
           group={group}
           defaultScope="group"
+          scopeNamespaces={scopeNamespaces}
           ctx={ctx}
           onClose={() => setCreateOpen(false)}
         />

@@ -1,5 +1,12 @@
 import type { AgentPermissionInput } from '@/api/agent'
-import type { AgentPermissionExecution, AgentPermissionOperation, AgentPermissionTarget, AgentTargetObject } from '@/types/agent'
+import type {
+  AgentPermissionExecution,
+  AgentPermissionOperation,
+  AgentPermissionOptionObject,
+  AgentPermissionOptionPair,
+  AgentPermissionTarget,
+  AgentTargetObject,
+} from '@/types/agent'
 import { ttlProblem } from './agent-session'
 
 /** The operations an authorization can name, in the order the form shows them. */
@@ -101,10 +108,14 @@ export function isMutatingOperation(operation: string): boolean {
  * a slash that would split it.
  */
 export function parseTargetObjects(value: string): { objects: AgentTargetObject[]; problem: string | null } {
+  return parseTargetObjectList(value.split(/\r?\n/))
+}
+
+/** Parse exact-object entries the selector keeps as separate tags. */
+export function parseTargetObjectList(entries: readonly string[]): { objects: AgentTargetObject[]; problem: string | null } {
   const objects: AgentTargetObject[] = []
-  const lines = value.split(/\r?\n/)
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index].trim()
+  for (let index = 0; index < entries.length; index += 1) {
+    const line = entries[index].trim()
     if (!line) continue
     const parts = line.split(/\s+/)
     if (parts.length < 4 || parts.length > 5) {
@@ -120,6 +131,64 @@ export function parseTargetObjects(value: string): { objects: AgentTargetObject[
     objects.push({ namespace, apiVersion, kind, name, ...(uid ? { uid } : {}) })
   }
   return { objects, problem: null }
+}
+
+/** Friendly names for the kinds the picker most often offers. */
+export const KIND_DISPLAY_NAMES: Record<string, string> = {
+  Deployment: '无状态应用',
+  StatefulSet: '有状态应用',
+  DaemonSet: '守护进程集',
+  Job: '任务',
+  CronJob: '定时任务',
+  Pod: 'Pod',
+  Service: '服务',
+  ConfigMap: '配置项',
+  Ingress: '路由',
+  NetworkPolicy: '网络策略',
+  PersistentVolumeClaim: '存储卷声明',
+}
+
+/** The canonical target spelling for one selectable API type. */
+export function permissionKindValue(apiVersion: string, kind: string): string {
+  return `${apiVersion}/${kind}`
+}
+
+/**
+ * The select label for one API type: the Chinese role name when the console
+ * knows it, then the exact kind and API version the saved object will carry.
+ */
+export function permissionKindLabel(apiVersion: string, kind: string): string {
+  const friendly = KIND_DISPLAY_NAMES[kind]
+  return friendly && friendly !== kind ? `${friendly}（${kind} · ${apiVersion}）` : `${kind}（${apiVersion}）`
+}
+
+/**
+ * Whether a type is written in the CRD's `v1/ConfigMap` or
+ * `apps/v1/Deployment` spelling. The selector tags let a person paste an
+ * unlisted type, so the form checks that pasted spelling before submit.
+ */
+export function isPermissionKindToken(value: string): boolean {
+  const trimmed = value.trim()
+  if (!trimmed || /\s/.test(trimmed)) return false
+  const parts = trimmed.split('/')
+  if (parts.length < 2 || parts.length > 3) return false
+  return parts.every(Boolean)
+}
+
+/** The exact-object token the form parser reads. */
+export function permissionObjectValue(object: AgentPermissionOptionObject): string {
+  return [object.namespace || '', object.apiVersion, object.kind, object.name, ...(object.uid ? [object.uid] : [])].join(' ')
+}
+
+/** The select label for one exact object. */
+export function permissionObjectLabel(object: AgentPermissionOptionObject): string {
+  const kind = KIND_DISPLAY_NAMES[object.kind] || object.kind
+  return object.namespace ? `${object.name}（${kind} · ${object.namespace}）` : `${object.name}（${kind}）`
+}
+
+/** The `key=value` token both metadata forms save. */
+export function permissionPairValue(pair: AgentPermissionOptionPair): string {
+  return `${pair.key}=${pair.value}`
 }
 
 export function parseLineList(value: string): string[] {
@@ -173,6 +242,8 @@ export function permissionDraftProblem(draft: PermissionDraft): string | null {
   if (draft.operations.some((operation) => !PERMISSION_OPERATIONS.some((entry) => entry.value === operation))) {
     return '包含未知能力'
   }
+  const invalidKind = [...(draft.kinds || []), ...(draft.excludeKinds || [])].find((kind) => !isPermissionKindToken(kind))
+  if (invalidKind) return `对象类型「${invalidKind}」请写成 apps/v1/Deployment 或 v1/ConfigMap`
   if (draft.ttl && ttlProblem(draft.ttl)) return ttlProblem(draft.ttl)
   return null
 }

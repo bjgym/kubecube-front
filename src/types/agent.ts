@@ -190,6 +190,50 @@ export interface AgentMemberCandidateList {
   count?: number
 }
 
+/** One namespaced type an authorization editor can offer as a target kind. */
+export interface AgentPermissionOptionKind {
+  apiVersion: string
+  kind: string
+}
+
+/**
+ * One object an authorization can name exactly.
+ *
+ * The UID is present when the cluster supplied one. Selecting this object fills
+ * the namespace, type, name and UID together so a delete-and-recreate does not
+ * inherit the grant.
+ */
+export interface AgentPermissionOptionObject {
+  apiVersion: string
+  kind: string
+  namespace?: string
+  name: string
+  uid?: string
+}
+
+/** One label or annotation key=value pair observed on the selectable objects. */
+export interface AgentPermissionOptionPair {
+  key: string
+  value: string
+}
+
+/** The bounded picker data for one authorization editor. */
+export interface AgentPermissionOptions {
+  group?: string
+  namespace?: string
+  cluster?: string
+  groupUID?: string
+  kinds?: AgentPermissionOptionKind[]
+  objects?: AgentPermissionOptionObject[]
+  labels?: AgentPermissionOptionPair[]
+  annotations?: AgentPermissionOptionPair[]
+  count?: number
+  /** True when the object list stopped at the server's bound. */
+  truncated?: boolean
+  /** True when the label or annotation hint list stopped at its bound. */
+  selectorsTruncated?: boolean
+}
+
 export interface AgentGroupMemberSummary {
   declared?: number
   derived?: number
