@@ -22,12 +22,12 @@ function useRouterLocation(ctx: Context): { path: string; query: string } {
   )
 }
 
-// The application centre acts on one workspace: a resource group lives in a
-// namespace of a cluster, and the console must create and search them where the
-// operator is working. The workspace is needed by the group, session and
-// authorization views; the request queue and change requests read platform-wide
-// objects, so a reviewer can open the centre without a workspace selected. Each
-// view guards itself instead of the whole page refusing to render.
+// The application centre acts on the selected cluster and namespace. A
+// resource group lives in a namespace, but 全部空间 lists every namespace of the
+// cluster instead of requiring one; only creation waits for a single namespace.
+// The request queue and change requests read platform-wide objects, so a
+// reviewer can open the centre without a workspace selected. Each view guards
+// itself instead of the whole page refusing to render.
 //
 // A namespace-grain workspace opens the centre for resource groups, declared
 // members and readonly sessions. The views receive the grain flag from the
@@ -48,6 +48,7 @@ function AgentStandalonePage({ ctx }: { ctx: Context }) {
       scope={{
         cluster: scope.cluster,
         namespace: scope.namespace,
+        allNamespaces: scope.allNamespaces,
         clusters: scope.clusters.map((cluster) => clusterTargetOption(cluster, cluster.clusterDisplayName || cluster.clusterName)),
         namespaces: scope.namespaces.map((namespace) => namespace.metadata.name),
       }}
@@ -64,8 +65,8 @@ function ResourceGroupDetailRoute({ ctx, namespace, name }: { ctx: Context; name
       <Alert
         type="warning"
         showIcon
-        title="请先选择集群与命名空间"
-        description="资源组在所选工作空间内；请用页面顶部的范围选择器指定集群和命名空间，或从资源组列表进入。"
+        title="请先选择集群"
+        description="资源组在所选集群的空间内；请用页面顶部的范围选择器选择集群，或从资源组列表进入。"
       />
     )
   }

@@ -15,19 +15,23 @@ export function AgentGuide({
   onCreateGroup,
   onOpenGroup,
   restricted = false,
+  createDisabled = false,
 }: {
   groups: ResourceGroup[] | undefined
   onCreateGroup: () => void
   onOpenGroup: (group: ResourceGroup) => void
   /** A namespace-grain workspace shows the three-step readonly flow, not approvals. */
   restricted?: boolean
+  /** 全部空间 can list groups but cannot create one until a namespace is chosen. */
+  createDisabled?: boolean
 }) {
   if (!groups) return null
   const state = agentGuideState(groups, { restricted })
   const steps = agentGuideSteps(restricted)
   const open = () => {
-    if (state.action.type === 'create') onCreateGroup()
-    else onOpenGroup(state.action.group)
+    if (state.action.type === 'create') {
+      if (!createDisabled) onCreateGroup()
+    } else onOpenGroup(state.action.group)
   }
   return (
     <Panel className="mb-4" data-test="agent-guide">
@@ -41,6 +45,7 @@ export function AgentGuide({
             type="primary"
             icon={state.action.type === 'create' ? <Plus size={14} /> : <ArrowRight size={14} />}
             onClick={open}
+            disabled={state.action.type === 'create' && createDisabled}
             data-test="agent-guide-action"
           >
             {state.action.label}

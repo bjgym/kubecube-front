@@ -24,8 +24,8 @@ export interface ScopeQuery {
 }
 
 export interface ScopeState extends ScopeSnapshot {
-  // The operator chose 全部空间. namespace stays empty so namespace-bound
-  // views keep their existing 请选择空间 guard instead of querying for one.
+  // The operator chose 全部空间. namespace stays empty; views that only address
+  // one namespace keep their guard, while list views that can aggregate do so.
   allNamespaces: boolean
   tenants: KubeResource[]
   projects: KubeResource[]

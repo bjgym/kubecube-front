@@ -6,7 +6,7 @@ import type { AgentApi } from '@/api/agent'
 import { ChangeRequestsView } from '@/plugins/agent/views/ChangeRequestsView'
 import { PermissionsView } from '@/plugins/agent/views/PermissionsView'
 import type { AgentScope } from '@/plugins/agent/AgentConsole'
-import type { AgentChangeRequest, AgentChangeRequestPhase, AgentReceipt, ResourceGroup } from '@/types/agent'
+import type { AgentChangeRequest, AgentChangeRequestPhase, AgentPermission, AgentReceipt, ResourceGroup } from '@/types/agent'
 
 vi.mock('@/plugins/agent/use-access', () => ({
   useAgentAccess: vi.fn(() => ({ data: true, isFetching: false, refetch: vi.fn() })),
@@ -86,6 +86,7 @@ async function choose(name: string, optionText: string) {
 const scopeA: AgentScope = {
   cluster: 'cluster-a',
   namespace: 'ns-a',
+  allNamespaces: false,
   clusters: [
     { value: 'cluster-a', label: 'cluster-a' },
     { value: 'cluster-old', label: 'cluster-old' },
@@ -96,6 +97,7 @@ const scopeA: AgentScope = {
 const scopeB: AgentScope = {
   cluster: 'cluster-b',
   namespace: 'ns-b',
+  allNamespaces: false,
   clusters: [
     { value: 'cluster-b', label: 'cluster-b' },
     { value: 'cluster-old', label: 'cluster-old' },
@@ -108,6 +110,20 @@ function group(name: string, namespace: string, cluster: string): ResourceGroup 
     metadata: { name, namespace, uid: `uid-${name}` },
     spec: { cluster, displayName: `${name} display` },
     status: { groupUID: `uid-${name}` },
+  }
+}
+
+function permission(name: string, namespace: string, cluster: string): AgentPermission {
+  return {
+    metadata: { name, namespace, uid: `uid-${namespace}-${name}` },
+    spec: {
+      cluster,
+      namespaces: [namespace],
+      tools: ['get_resource'],
+      effect: 'Allow',
+      source: 'Manual',
+    },
+    status: { phase: 'Active' },
   }
 }
 
@@ -246,6 +262,32 @@ describe('permission scope and drafts', () => {
     rendered.rerender(page(scopeB))
     await waitFor(() => expect(api.listAgentPermissions).toHaveBeenCalledWith('ns-b'))
     expect(client.getQueryState(['agent', 'permissions', 'ns-b'])).toBeDefined()
+  })
+
+  it('aggregates authorizations across every space and disables creation until one is selected', async () => {
+    const api = permissionApi({
+      listAgentPermissions: vi.fn((namespace?: string) =>
+        Promise.resolve({
+          items: namespace ? [permission(`perm-${namespace}`, namespace, 'cluster-a')] : [],
+          total: namespace ? 1 : 0,
+        }),
+      ),
+    })
+    const allScope: AgentScope = {
+      ...scopeA,
+      namespace: '',
+      allNamespaces: true,
+      namespaces: ['ns-a', 'ns-b'],
+    }
+    render(withClient(queryClient(), <PermissionsView api={api} scope={allScope} />))
+
+    expect(await screen.findByText('perm-ns-a')).toBeTruthy()
+    expect(await screen.findByText('perm-ns-b')).toBeTruthy()
+    expect(api.listAgentPermissions).toHaveBeenCalledWith('ns-a')
+    expect(api.listAgentPermissions).toHaveBeenCalledWith('ns-b')
+    expect((screen.getByRole('button', { name: '新建授权' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText('集群 / 命名空间')).toBeTruthy()
+    expect(document.body.textContent).toContain('当前显示当前范围全部空间的授权')
   })
 
   it('resets every draft field on scope changes and reopening, then submits only the new scope', async () => {

@@ -986,6 +986,26 @@ test('the agent centre keeps its selected tab in the URL', async ({ page }) => {
   await screenshot(page, 'agent-approval-changes')
 })
 
+test('the agent centre lists every space when 全部空间 is selected', async ({ page }) => {
+  await login(page, '/control/agent?tenant=digital-retail&project=online-business&cluster=production-shanghai&namespace=__all__')
+
+  // 全部空间 is a readable scope for the two collections. The old warning that
+  // demanded a namespace hid rows that the per-namespace API can already read.
+  await expect(page.getByText('请先选择集群', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('资源组与授权会列出当前范围的全部空间', { exact: false })).toBeVisible()
+  const groupRow = page.locator('tr').filter({ hasText: 'shop-web' }).first()
+  await expect(groupRow).toBeVisible()
+  await expect(groupRow).toContainText('online-shop')
+  await expect(page.getByRole('button', { name: '新建资源组', exact: true })).toBeDisabled()
+
+  await page.getByTestId('agent-tabs-desktop').locator('.ant-segmented-item', { hasText: '授权' }).click()
+  const permissionRow = page.locator('tr').filter({ hasText: 'perm-shop-wide' }).first()
+  await expect(permissionRow).toBeVisible()
+  await expect(permissionRow).toContainText('production-shanghai')
+  await expect(permissionRow).toContainText('online-shop')
+  await expect(page.getByRole('button', { name: '新建授权', exact: true })).toBeDisabled()
+})
+
 test('adding a member refreshes the group row and its member list', async ({ page }) => {
   await login(page, `/control/agent?${scope}`)
   const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
@@ -1093,7 +1113,7 @@ test('a reviewer-only account lands on its permission request queue without a wo
   await expect(tabs).toHaveCount(1)
   await expect(tabs.first()).toContainText('审批')
   await expect(page.getByText('这里处理 AI 的权限申请', { exact: true })).toBeVisible()
-  await expect(page.getByText('请先选择集群与命名空间', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('请先选择集群', { exact: true })).toHaveCount(0)
   const requestRow = page.locator('tr').filter({ hasText: 'pr-3d91c4a0b7f18e22' }).first()
   await expect(requestRow).toBeVisible()
   await expect(requestRow).toContainText('待审批')

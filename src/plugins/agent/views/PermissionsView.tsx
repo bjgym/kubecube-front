@@ -7,7 +7,7 @@ import type { Tone } from '@/shell/components/feedback.tsx'
 import { StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { agentReadTools, type AgentPermission, type AgentPermissionResolved } from '@/types/agent'
-import type { AgentScope } from '../AgentConsole'
+import { agentListsAllNamespaces, agentPermissionsQueryKey, listPermissionsForScope, type AgentScope } from '../scope'
 import { userFacingError } from '../../shared'
 import { formatDate } from '@/utils/format'
 import { permissionCreateDenied } from '@/domain/agent-access'
@@ -166,7 +166,7 @@ function CreatePermissionDialog({ api, scope, open, onClose }: { api: AgentApi; 
   const groups = useQuery({
     queryKey: ['agent', 'groups', scope.namespace, 'for-permission'],
     queryFn: () => api.listResourceGroups(scope.namespace),
-    enabled: open,
+    enabled: open && Boolean(scope.namespace),
   })
   const createPermission = useAgentAccess({
     cluster,
@@ -193,6 +193,10 @@ function CreatePermissionDialog({ api, scope, open, onClose }: { api: AgentApi; 
 
   const submit = async () => {
     setAttempted(true)
+    if (!scope.namespace) {
+      void message.error('请先选择一个空间，授权创建在空间内')
+      return
+    }
     if (createDenied) {
       void message.error(permissionCreateDenied(scope.namespace))
       return
@@ -355,10 +359,12 @@ export function PermissionsView({ api, scope }: { api: AgentApi; scope: AgentSco
   const queryClient = useQueryClient()
   const [createOpen, setCreateOpen] = useState(false)
   const [preview, setPreview] = useState<{ name: string; resolved?: AgentPermissionResolved; failure?: string } | null>(null)
+  const listingAll = agentListsAllNamespaces(scope)
 
   const permissions = useQuery({
-    queryKey: ['agent', 'permissions', scope.namespace],
-    queryFn: () => api.listAgentPermissions(scope.namespace),
+    queryKey: agentPermissionsQueryKey(scope),
+    queryFn: () => listPermissionsForScope(api, scope),
+    enabled: Boolean(scope.cluster),
   })
 
   const resolve = useMutation({
@@ -413,27 +419,53 @@ export function PermissionsView({ api, scope }: { api: AgentApi; scope: AgentSco
       <Panel>
         <PanelToolbar
           start={
-            <Typography.Text type="secondary">更宽的范围会覆盖同键更窄的授权；被覆盖的授权仍保留在列表里，并标注覆盖方。</Typography.Text>
+            <Typography.Text type="secondary">
+              {listingAll
+                ? '当前显示当前范围全部空间的授权；新建授权前请先在页面顶部选择一个空间。更宽的范围会覆盖同键更窄的授权，被覆盖的授权仍保留在列表里，并标注覆盖方。'
+                : '更宽的范围会覆盖同键更窄的授权；被覆盖的授权仍保留在列表里，并标注覆盖方。'}
+            </Typography.Text>
           }
           end={
             <>
               <Button icon={<RefreshCw size={14} />} onClick={() => void permissions.refetch()} loading={permissions.isFetching}>
                 刷新
               </Button>
-              <Button type="primary" icon={<Plus size={14} />} data-test="create-permission" onClick={() => setCreateOpen(true)}>
+              <Button
+                type="primary"
+                icon={<Plus size={14} />}
+                data-test="create-permission"
+                disabled={!scope.namespace}
+                title={!scope.namespace ? '请先选择一个空间' : undefined}
+                onClick={() => setCreateOpen(true)}
+              >
                 新建授权
               </Button>
             </>
           }
         />
         <Table<AgentPermission>
-          rowKey={(permission) => permission.metadata.uid || permission.metadata.name}
+          rowKey={(permission) => permission.metadata.uid || `${permission.metadata.namespace || ''}/${permission.metadata.name}`}
           loading={permissions.isLoading}
           dataSource={permissions.data?.items}
           pagination={false}
           size="small"
           locale={{ emptyText: '暂无授权' }}
           columns={[
+            ...(listingAll
+              ? [
+                  {
+                    title: '集群 / 命名空间',
+                    key: 'location',
+                    width: 210,
+                    render: (_: unknown, record: AgentPermission) => (
+                      <span>
+                        <Typography.Text code>{record.spec.cluster}</Typography.Text>
+                        <span className="text-ink-weak"> / {record.metadata.namespace}</span>
+                      </span>
+                    ),
+                  },
+                ]
+              : []),
             {
               title: '授权',
               key: 'permission',

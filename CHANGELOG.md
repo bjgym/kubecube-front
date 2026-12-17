@@ -49,6 +49,7 @@
 ## Bug fix
 
 - give the workspace 空间 selector an explicit 全部空间 option: the choice is kept in the URL and the header, it survives reloads and navigation, and namespace-bound views keep their existing 请选择空间 safeguard instead of querying with an empty namespace
+- let the agent centre read 全部空间: the 资源组 and 授权 lists aggregate every namespace in the selected scope instead of stopping at a 请先选择集群与命名空间 banner, the authorization table gains a 集群 / 命名空间 column for the merged rows, and 新建资源组 / 新建授权 stay disabled until one namespace is selected
 - give the NetworkPolicy list an explicit 全部命名空间 filter option, aggregating the selected namespaces' policy lists and showing a namespace column so cross-namespace rows remain identifiable; 新建策略 stays disabled until one namespace is selected
 - correct what the session dialog's 有效期 means: the field is 沙箱有效期 (`spec.sandbox.ttl`), shown only for sandbox sessions, while the session's own expiry is written by the controller from the platform default (2 hours in the current deployment) and the resource group's cap (8 hours maximum) and cannot be extended after creation; the earlier 有效期 label could be read as extending the session itself
 - give the namespace filter an explicit 全部命名空间 option, so a selected namespace can return to the cluster-wide graph without clearing the field

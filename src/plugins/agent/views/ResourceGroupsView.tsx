@@ -4,7 +4,7 @@ import { Plus, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
 import type { ResourceGroup } from '@/types/agent'
 import type { AgentApi } from '@/api/agent'
-import type { AgentScope } from '../AgentConsole'
+import { agentGroupsQueryKey, agentListsAllNamespaces, listGroupsForScope, type AgentScope } from '../scope'
 import { userFacingError } from '../../shared'
 import type { Tone } from '@/shell/components/feedback.tsx'
 import { ErrorState, StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
@@ -455,10 +455,11 @@ export function ResourceGroupsView({
   const [watchUntil, setWatchUntil] = useState(0)
   const [form] = Form.useForm<GroupForm>()
   const selectedCluster = Form.useWatch('cluster', form) || scope.cluster
+  const listingAll = agentListsAllNamespaces(scope)
 
   const groups = useQuery({
-    queryKey: ['agent', 'groups', scope.cluster, scope.namespace],
-    queryFn: () => api.listResourceGroups(scope.namespace, scope.cluster),
+    queryKey: agentGroupsQueryKey(scope),
+    queryFn: () => listGroupsForScope(api, scope),
     refetchInterval: () => (Date.now() < watchUntil ? 3000 : false),
   })
   const createPermission = useAgentAccess({
@@ -478,6 +479,10 @@ export function ResourceGroupsView({
   }
 
   const submit = async () => {
+    if (!scope.namespace) {
+      void message.error('请先选择一个空间，资源组创建在空间内')
+      return
+    }
     if (createDenied) {
       void message.error(groupCreateDenied(scope.namespace))
       return
@@ -511,7 +516,9 @@ export function ResourceGroupsView({
         <PanelToolbar
           start={
             <Typography.Text type="secondary">
-              资源组圈定 AI 能读取的对象范围。点击资源组名称，进入它的组成员、会话和 AI 接入配置。
+              {listingAll
+                ? '当前显示当前范围全部空间的资源组；新建资源组前请先在页面顶部选择一个空间。点击资源组名称，进入它的组成员、会话和 AI 接入配置。'
+                : '资源组圈定 AI 能读取的对象范围。点击资源组名称，进入它的组成员、会话和 AI 接入配置。'}
             </Typography.Text>
           }
           end={
@@ -519,14 +526,21 @@ export function ResourceGroupsView({
               <Button icon={<RefreshCw size={14} />} onClick={refresh} loading={groups.isFetching}>
                 刷新
               </Button>
-              <Button type="primary" icon={<Plus size={14} />} data-test="create-resource-group" onClick={() => onCreateOpenChange(true)}>
+              <Button
+                type="primary"
+                icon={<Plus size={14} />}
+                data-test="create-resource-group"
+                disabled={!scope.namespace}
+                title={!scope.namespace ? '请先选择一个空间' : undefined}
+                onClick={() => onCreateOpenChange(true)}
+              >
                 新建资源组
               </Button>
             </>
           }
         />
         <Table<ResourceGroup>
-          rowKey={(group) => group.metadata.uid || group.metadata.name}
+          rowKey={(group) => group.metadata.uid || `${group.metadata.namespace || ''}/${group.metadata.name}`}
           loading={groups.isLoading}
           dataSource={groups.data?.items}
           pagination={false}

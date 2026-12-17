@@ -14,28 +14,20 @@ import {
   agentSearchWith,
   agentTabFromSearch,
   agentTabsFor,
-  agentTabNeedsWorkspace,
+  agentTabNeedsCluster,
   isAgentManager,
   type AgentTab,
 } from '@/domain/agent-navigation'
 import { AgentGrainNotice, AgentGrainUnsupportedTabNotice } from './GrainNotice'
 import { agentConsolePath, agentGroupDetailPath } from './paths'
+import { agentGroupsQueryKey, agentListsAllNamespaces, listGroupsForScope, type AgentScope } from './scope'
 import { AgentGuide } from './views/AgentGuide'
 import { ApprovalsView } from './views/ApprovalsView'
 import { PermissionsView } from './views/PermissionsView'
 import { ResourceGroupsView } from './views/ResourceGroupsView'
 
 export type { AgentTab } from '@/domain/agent-navigation'
-
-/** The workspace the centre acts on: the selected cluster and namespace, plus
- * the lists the create dialogs offer. They come from ScopeService so an operator
- * creates groups where they are actually working. */
-export interface AgentScope {
-  cluster: string
-  namespace: string
-  clusters: Array<{ value: string; label: string; disabled?: boolean; title?: string }>
-  namespaces: string[]
-}
+export type { AgentScope } from './scope'
 
 /**
  * 智能体申请中心.
@@ -79,7 +71,11 @@ export function AgentConsole({
   // still names one keeps its URL but opens an unsupported notice instead of
   // calling a read the backend would refuse.
   const grainUnsupportedTab = restricted ? agentGrainUnsupportedTab(search) : null
-  const workspaceReady = Boolean(scope.cluster && scope.namespace)
+  const clusterReady = Boolean(scope.cluster)
+  const allNamespaces = agentListsAllNamespaces(scope)
+  // The approval queue still waits for a workspace bookmark to finish loading.
+  // Under 全部空间 the namespace is empty, so only scopeReady releases it.
+  const workspaceReady = clusterReady && Boolean(scope.namespace)
   const [createGroupOpen, setCreateGroupOpen] = useState(false)
   const navigate = useCallback(
     (path: string) => {
@@ -114,9 +110,9 @@ export function AgentConsole({
   }, [legacySessions, legacyGroup, legacyNamespace, search, navigate])
 
   const groups = useQuery({
-    queryKey: ['agent', 'groups', scope.cluster, scope.namespace],
-    queryFn: () => api.listResourceGroups(scope.namespace, scope.cluster),
-    enabled: workspaceReady && activeTab === 'groups' && !legacySessions && !grainUnsupportedTab,
+    queryKey: agentGroupsQueryKey(scope),
+    queryFn: () => listGroupsForScope(api, scope),
+    enabled: clusterReady && activeTab === 'groups' && !legacySessions && !grainUnsupportedTab,
   })
   const openDetail = (group: ResourceGroup) =>
     navigate(agentGroupDetailPath(group.metadata.namespace || scope.namespace, group.metadata.name, search))
@@ -142,17 +138,30 @@ export function AgentConsole({
             {restricted
               ? '把要交给 AI 读取的资源圈进资源组，为只读会话签发接入配置；受限工作空间不提供手动授权、权限申请与审批。'
               : '把要交给 AI 读取的资源圈进资源组，为会话签发接入配置，并在这里审批 AI 的额外权限申请和沙箱变更。'}
-            {workspaceReady ? (
+            {clusterReady ? (
               <>
                 {' '}
-                当前工作空间 <Typography.Text code>{scope.cluster}</Typography.Text>
+                当前范围 <Typography.Text code>{scope.cluster}</Typography.Text>
                 <span className="text-ink-weak"> / </span>
-                <Typography.Text code>{scope.namespace}</Typography.Text>。
+                {allNamespaces ? (
+                  <>
+                    <Typography.Text strong>全部空间</Typography.Text>
+                    {restricted
+                      ? '。资源组与只读会话会列出当前范围的全部空间；新建前请先选择空间。'
+                      : '。资源组与授权会列出当前范围的全部空间；新建前请先选择空间。'}
+                  </>
+                ) : scope.namespace ? (
+                  <>
+                    <Typography.Text code>{scope.namespace}</Typography.Text>。
+                  </>
+                ) : (
+                  '未选择空间。'
+                )}
               </>
             ) : restricted ? (
-              ' 资源组与只读会话需要先在页面顶部选择集群与命名空间。'
+              ' 资源组与只读会话需要先在页面顶部选择集群。'
             ) : (
-              ' 资源组与授权需要先在页面顶部选择集群与命名空间；审批可直接查看。'
+              ' 资源组与授权需要先在页面顶部选择集群；审批可直接查看。'
             )}
           </>
         }
@@ -177,24 +186,25 @@ export function AgentConsole({
               onChange={(value) => selectTab(value as AgentTab)}
             />
           </div>
-          {!workspaceReady && agentTabNeedsWorkspace(activeTab) ? (
+          {!clusterReady && agentTabNeedsCluster(activeTab) ? (
             <Alert
               type="warning"
               showIcon
-              title="请先选择集群与命名空间"
+              title="请先选择集群"
               description={
                 restricted
-                  ? '资源组与只读会话在当前工作空间内创建和读取；请用页面顶部的范围选择器指定集群和命名空间。'
-                  : '资源组与授权在当前工作空间内创建和读取；请用页面顶部的范围选择器指定集群和命名空间。'
+                  ? '资源组与只读会话需要先在页面顶部的范围选择器中选择集群；选择后可查看该空间或全部空间。'
+                  : '资源组与授权需要先在页面顶部的范围选择器中选择集群；选择后可查看该空间或全部空间；审批可直接查看。'
               }
             />
           ) : null}
-          {workspaceReady && activeTab === 'groups' ? (
+          {clusterReady && activeTab === 'groups' ? (
             <>
               {manager ? (
                 <AgentGuide
                   groups={groups.data?.items}
                   restricted={restricted}
+                  createDisabled={!scope.namespace}
                   onCreateGroup={() => setCreateGroupOpen(true)}
                   onOpenGroup={openDetail}
                 />
@@ -209,7 +219,7 @@ export function AgentConsole({
               />
             </>
           ) : null}
-          {!restricted && workspaceReady && activeTab === 'permissions' ? <PermissionsView api={api} scope={scope} /> : null}
+          {!restricted && clusterReady && activeTab === 'permissions' ? <PermissionsView api={api} scope={scope} /> : null}
           {!restricted && activeTab === 'approvals' && (!workspaceRequested || scopeReady || workspaceReady) ? (
             <ApprovalsView
               api={api}

@@ -122,7 +122,7 @@ export function agentSearchWith(search: string, updates: Record<string, string |
   return next ? `?${next}` : ''
 }
 
-/** Whether a tab needs a cluster and namespace selected in the workspace. */
-export function agentTabNeedsWorkspace(tab: AgentTab): boolean {
+/** Whether a tab needs a cluster selected in the workspace. */
+export function agentTabNeedsCluster(tab: AgentTab): boolean {
   return tab === 'groups' || tab === 'permissions'
 }

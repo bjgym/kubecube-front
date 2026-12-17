@@ -8,7 +8,7 @@ import {
   agentSearchWith,
   agentTabFromSearch,
   agentTabsFor,
-  agentTabNeedsWorkspace,
+  agentTabNeedsCluster,
 } from '@/domain/agent-navigation'
 import { agentConsolePath, agentGroupDetailPath } from '@/plugins/agent/paths'
 
@@ -53,10 +53,10 @@ describe('agent tabs by identity', () => {
     expect(agentTabFromSearch('?tab=requests', platformAdmin)).toBe('approvals')
   })
 
-  it('says which tabs need a workspace', () => {
-    expect(agentTabNeedsWorkspace('groups')).toBe(true)
-    expect(agentTabNeedsWorkspace('permissions')).toBe(true)
-    expect(agentTabNeedsWorkspace('approvals')).toBe(false)
+  it('says which tabs need a cluster', () => {
+    expect(agentTabNeedsCluster('groups')).toBe(true)
+    expect(agentTabNeedsCluster('permissions')).toBe(true)
+    expect(agentTabNeedsCluster('approvals')).toBe(false)
   })
 
   it('keeps only the group surface in a namespace-grain workspace', () => {
