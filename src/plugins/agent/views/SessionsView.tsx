@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, Tooltip, Typography, message } from 'antd'
+import { Alert, Button, Form, Input, Modal, Popconfirm, Segmented, Select, Space, Table, Tag, Tooltip, Typography, message } from 'antd'
 import { KeyRound, Plus, RefreshCw, RotateCcw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
@@ -9,7 +9,9 @@ import { Panel, PanelToolbar, SectionTitle } from '@/shell/components/primitives
 import type { AgentSession, ResourceGroup } from '@/types/agent'
 import { sessionCreateDenied } from '@/domain/agent-access'
 import {
+  isSessionTerminal,
   sessionConnectBlockedReason,
+  sessionHistoryOf,
   sessionInput,
   sessionModesFor,
   sessionProblem,
@@ -58,6 +60,7 @@ export function SessionsView({
   const [revealed, setRevealed] = useState<{ name: string; token: string } | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [autoOnboard, setAutoOnboard] = useState('')
+  const [sessionView, setSessionView] = useState<'active' | 'history'>('active')
   const [form] = Form.useForm<SessionForm>()
   const modes = sessionModesFor(restricted)
   const watchedMode = Form.useWatch('mode', form)
@@ -95,7 +98,7 @@ export function SessionsView({
   const revoke = useMutation({
     mutationFn: (session: AgentSession) => api.revokeSession(namespace, session.metadata.name, groupCluster),
     onSuccess: () => {
-      void message.success('会话已撤销')
+      void message.success('会话已撤销，记录已保留在历史记录中')
       void queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', groupCluster, namespace, name] })
     },
     onError: (error) => void message.error(userFacingError(error)),
@@ -119,6 +122,7 @@ export function SessionsView({
       setCreateOpen(false)
       form.resetFields()
       setAutoOnboard(session.metadata.name)
+      setSessionView('active')
       void queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', groupCluster, namespace, name] })
     },
     onError: (error) => void message.error(userFacingError(error)),
@@ -137,7 +141,7 @@ export function SessionsView({
     if (!autoOnboard || issueToken.isPending) return
     const session = sessions.data?.items.find((item) => item.metadata.name === autoOnboard)
     if (session?.status?.phase === 'Ready') issueToken.mutate(session)
-    if (session && ['Expired', 'Revoked'].includes(session.status?.phase || '')) {
+    if (session && isSessionTerminal(session.status?.phase)) {
       const timer = window.setTimeout(() => setAutoOnboard(''), 0)
       return () => window.clearTimeout(timer)
     }
@@ -197,7 +201,7 @@ export function SessionsView({
         {record.status?.phase !== 'Revoked' ? (
           <Popconfirm
             title={`撤销会话 ${record.metadata.name}？`}
-            description="撤销后该会话的令牌立即失效。"
+            description="撤销后该会话的令牌立即失效；会话记录会保留在历史记录中用于审计。"
             okText="撤销"
             cancelText="取消"
             onConfirm={() => revoke.mutate(record)}
@@ -212,10 +216,11 @@ export function SessionsView({
   }
 
   const sessionItems = sessions.data?.items ?? []
-  const staleOnly =
-    !sessions.isLoading &&
-    sessionItems.length > 0 &&
-    sessionItems.every((session) => ['Expired', 'Revoked'].includes(session.status?.phase || ''))
+  const { active: activeSessions, history: historySessions } = sessionHistoryOf(sessionItems)
+  const visibleSessions = sessionView === 'history' ? historySessions : activeSessions
+  const staleOnly = !sessions.isLoading && sessionView === 'active' && activeSessions.length === 0 && historySessions.length > 0
+  const emptyText =
+    sessionView === 'history' ? '暂无历史会话' : historySessions.length > 0 ? '暂无进行中的会话，可查看历史记录' : '该资源组下暂无会话'
 
   return (
     <div>
@@ -253,8 +258,8 @@ export function SessionsView({
           title="当前没有可接入的会话"
           description={
             createDenied
-              ? '列表中的会话已经过期或被撤销，不能再签发令牌；当前账号也没有新建会话的权限，请联系管理员。'
-              : '列表中的会话已经过期或被撤销，不能再签发令牌。点击「新建会话」，就绪后会自动打开接入向导，也可以稍后在会话行点击「接入 AI」。'
+              ? '当前没有进行中的会话；历史记录中的会话已过期或已被撤销，不能再签发令牌；当前账号也没有新建会话的权限，请联系管理员。'
+              : '当前没有进行中的会话；历史记录中的会话已过期或已被撤销，不能再签发令牌。可切换到「历史记录」查看，或点击「新建会话」。'
           }
         />
       ) : null}
@@ -287,14 +292,33 @@ export function SessionsView({
             </>
           }
         />
+        {historySessions.length > 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft px-3 py-2">
+            <Typography.Text type="secondary" className="text-xs">
+              {sessionView === 'history'
+                ? '历史记录会保留用于审计，不能再接入；撤销只会停用令牌，不会删除记录。'
+                : '已撤销或过期的会话收在历史记录中，保留用于审计。'}
+            </Typography.Text>
+            <Segmented
+              size="small"
+              data-test="session-history-filter"
+              value={sessionView}
+              options={[
+                { label: `进行中 (${activeSessions.length})`, value: 'active' },
+                { label: `历史记录 (${historySessions.length})`, value: 'history' },
+              ]}
+              onChange={(value) => setSessionView(value === 'history' ? 'history' : 'active')}
+            />
+          </div>
+        ) : null}
         <div className="p-3 sm:hidden">
           {sessions.isLoading ? (
             <LoadingState text="正在读取会话" />
-          ) : sessionItems.length === 0 ? (
-            <EmptyState text="该资源组下暂无会话" />
+          ) : visibleSessions.length === 0 ? (
+            <EmptyState text={emptyText} />
           ) : (
             <div className="grid gap-2">
-              {sessionItems.map((session) => {
+              {visibleSessions.map((session) => {
                 const phase = session.status?.phase || 'Pending'
                 return (
                   <section key={session.metadata.uid || session.metadata.name} className="rounded-lg border border-line-soft p-3">
@@ -324,10 +348,10 @@ export function SessionsView({
           <Table<AgentSession>
             rowKey={(session) => session.metadata.uid || session.metadata.name}
             loading={sessions.isLoading}
-            dataSource={sessionItems}
+            dataSource={visibleSessions}
             pagination={false}
             size="small"
-            locale={{ emptyText: '该资源组下暂无会话' }}
+            locale={{ emptyText }}
             columns={[
               {
                 title: '会话',

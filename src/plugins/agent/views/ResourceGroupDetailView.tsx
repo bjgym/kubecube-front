@@ -166,7 +166,13 @@ export function ResourceGroupDetailView({
             </PanelBody>
           </Panel>
           <div className="mb-4">
-            <SessionsView api={api} group={record} cluster={groupCluster} restricted={restricted} />
+            <SessionsView
+              key={record.metadata.uid || `${groupCluster}/${record.metadata.name}`}
+              api={api}
+              group={record}
+              cluster={groupCluster}
+              restricted={restricted}
+            />
           </div>
           {groupConditions(record).length ? (
             <Panel>

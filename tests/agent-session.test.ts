@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   denyConfirmation,
+  isSessionTerminal,
   parseKinds,
   parseMatchLabels,
   parseNamespaces,
@@ -10,6 +11,7 @@ import {
   SESSION_MODES,
   SESSION_TTL_OPTIONS,
   sessionConnectBlockedReason,
+  sessionHistoryOf,
   sessionInput,
   sessionModesFor,
   sessionProblem,
@@ -17,6 +19,7 @@ import {
   ttlProblem,
   validTtl,
 } from '@/domain/agent-session'
+import type { AgentSession } from '@/types/agent'
 
 describe('session input', () => {
   it('carries the owning client and the sandbox TTL the dialog now collects', () => {
@@ -66,6 +69,26 @@ describe('session connect availability', () => {
     expect(sessionConnectBlockedReason('Revoked')).toContain('已撤销')
     expect(sessionConnectBlockedReason('Revoked')).toContain('新建会话')
     expect(sessionConnectBlockedReason(undefined)).toContain('只有就绪')
+  })
+})
+
+describe('session history', () => {
+  it('keeps terminal records out of the active session list', () => {
+    expect(isSessionTerminal('Expired')).toBe(true)
+    expect(isSessionTerminal('Revoked')).toBe(true)
+    expect(isSessionTerminal('Ready')).toBe(false)
+    expect(isSessionTerminal('Pending')).toBe(false)
+    expect(isSessionTerminal(undefined)).toBe(false)
+
+    const session = (name: string, phase?: string) => ({ metadata: { name }, status: { phase } }) as unknown as AgentSession
+    const { active, history } = sessionHistoryOf([
+      session('ready', 'Ready'),
+      session('revoked', 'Revoked'),
+      session('pending', 'Pending'),
+      session('expired', 'Expired'),
+    ])
+    expect(active.map((entry) => entry.metadata.name)).toEqual(['ready', 'pending'])
+    expect(history.map((entry) => entry.metadata.name)).toEqual(['revoked', 'expired'])
   })
 })
 

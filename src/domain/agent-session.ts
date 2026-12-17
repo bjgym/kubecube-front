@@ -1,5 +1,6 @@
 import type { SessionInput } from '@/api/agent'
 import type { AgentPermissionInput } from '@/api/agent'
+import type { AgentSession } from '@/types/agent'
 import { agentReadTools } from '@/types/agent'
 
 /**
@@ -88,6 +89,27 @@ export function sessionConnectBlockedReason(phase: string | undefined): string |
   if (phase === 'Expired') return '会话已过期，不能再签发令牌；请新建会话'
   if (phase === 'Revoked') return '会话已撤销，不能接入；请新建会话'
   return '只有就绪的会话可以接入 AI'
+}
+
+/** True for a phase that can never become usable again. */
+export function isSessionTerminal(phase: string | undefined): boolean {
+  return phase === 'Expired' || phase === 'Revoked'
+}
+
+/**
+ * Splits a group's session records into what can still be used and what is kept
+ * as history. The API returns both; the panel shows active records first and
+ * folds revoked/expired records behind a history view instead of mixing
+ * records that can no longer connect into the current list.
+ */
+export function sessionHistoryOf(items: readonly AgentSession[]): { active: AgentSession[]; history: AgentSession[] } {
+  const active: AgentSession[] = []
+  const history: AgentSession[] = []
+  for (const item of items) {
+    if (isSessionTerminal(item.status?.phase)) history.push(item)
+    else active.push(item)
+  }
+  return { active, history }
 }
 
 /** The two effects an authorisation can carry. */

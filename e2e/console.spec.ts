@@ -1166,6 +1166,13 @@ test('an expired or revoked session explains why it cannot connect', async ({ pa
   await page.addInitScript(() => localStorage.setItem('kubecube-mock-stale-sessions', '1'))
   await login(page, `/control/agent/resource-groups/online-shop/shop-web?${scope}`)
   await expect(page.getByText('当前没有可接入的会话', { exact: true })).toBeVisible()
+  // Records that can never connect again are folded into history; the active
+  // list does not look like it has rows that merely need more time.
+  await expect(page.getByRole('button', { name: '接入 AI', exact: true })).toHaveCount(0)
+  const historyFilter = page.locator('[data-test="session-history-filter"]')
+  await expect(historyFilter).toBeVisible()
+  await historyFilter.getByText('历史记录 (2)').click()
+  await expect(page.getByText('历史记录会保留用于审计', { exact: false })).toBeVisible()
   const actions = page.getByRole('button', { name: '接入 AI', exact: true })
   await expect(actions).toHaveCount(2)
   for (const action of await actions.all()) await expect(action).toBeDisabled()
@@ -1177,6 +1184,23 @@ test('an expired or revoked session explains why it cannot connect', async ({ pa
 
   await page.getByRole('button', { name: '新建会话', exact: true }).click()
   await expect(page.getByRole('dialog', { name: /新建会话/ })).toBeVisible()
+})
+
+test('revoking a session keeps its record in history instead of deleting it', async ({ page }) => {
+  await login(page, `/control/agent/resource-groups/online-shop/shop-web?${scope}`)
+  await expect(page.locator('tr').filter({ hasText: 'sess-sandbox-deploy' }).first()).toBeVisible()
+  const row = page.locator('tr').filter({ hasText: 'sess-sandbox-deploy' }).first()
+  await row.getByRole('button', { name: '撤销', exact: true }).click()
+  await page
+    .getByRole('tooltip')
+    .filter({ hasText: '撤销会话 sess-sandbox-deploy？' })
+    .getByRole('button', { name: /撤\s*销/ })
+    .click()
+  await expect(page.getByText('会话已撤销，记录已保留在历史记录中')).toBeVisible()
+  await expect(page.locator('tr').filter({ hasText: 'sess-sandbox-deploy' })).toHaveCount(0)
+  await page.locator('[data-test="session-history-filter"]').getByText('历史记录 (1)').click()
+  const historyRow = page.locator('tr').filter({ hasText: 'sess-sandbox-deploy' }).first()
+  await expect(historyRow).toContainText('已撤销')
 })
 
 test('agent session actions remain reachable on a narrow screen', async ({ page }) => {
