@@ -2,6 +2,7 @@ import { request } from './http'
 import type {
   AgentChangeRequest,
   AgentList,
+  AgentMemberCandidateList,
   AgentMemberRef,
   AgentMemberList,
   AgentPermission,
@@ -248,6 +249,20 @@ export const agentApi = {
       silent: true,
     })
     return recordOf(payload) as unknown as AgentMemberList
+  },
+  /**
+   * Objects in the group's namespace a person can declare next.
+   *
+   * The add-member picker uses this to offer a searchable list, while manual
+   * entry remains available for an object outside what the caller can list.
+   */
+  async listMemberCandidates(namespace: string, group: string, cluster?: string): Promise<AgentMemberCandidateList> {
+    const payload = await request<unknown>({
+      url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(group)}/members/candidates`,
+      params: agentParams(undefined, cluster),
+      silent: true,
+    })
+    return recordOf(payload) as unknown as AgentMemberCandidateList
   },
 
   // Sessions and the one token each may carry.

@@ -169,10 +169,10 @@ const containers = [
   },
 ]
 
-const workload = (kind: string, name: string, replicas: number, available = replicas): KubeResource => ({
+const workload = (kind: string, name: string, replicas: number, available = replicas, namespace = 'online-shop'): KubeResource => ({
   apiVersion: 'apps/v1',
   kind,
-  metadata: { ...metadata(name), ...(kind === 'Deployment' ? { uid: `deployment-${name}` } : {}) },
+  metadata: { ...metadata(name, namespace), ...(kind === 'Deployment' ? { uid: `deployment-${name}` } : {}) },
   spec: { replicas, selector: { matchLabels: { app: name } }, template: { metadata: { labels: { app: name } }, spec: { containers } } },
   status: { replicas, readyReplicas: available, availableReplicas: available, updatedReplicas: replicas, observedGeneration: 12 },
 })
@@ -323,6 +323,10 @@ export const resources: Record<string, KubeResource[]> = {
     workload('Deployment', 'payment-gateway', 3, 2),
     workload('Deployment', 'inventory-service', 3),
     workload('Deployment', 'search-api', 2),
+    // The namespace-grain vendor workspace has its own objects so its member
+    // picker can offer real candidates instead of only manual entry.
+    workload('Deployment', 'vendor-portal', 2, 2, 'vendor-prod'),
+    workload('Deployment', 'vendor-portal-api', 2, 2, 'vendor-prod'),
   ],
   statefulsets: [workload('StatefulSet', 'redis-cart', 3), workload('StatefulSet', 'postgresql-order', 2)],
   replicasets: [
@@ -415,6 +419,17 @@ export const resources: Record<string, KubeResource[]> = {
       metadata: metadata('payment-gateway'),
       spec: { type: 'NodePort', clusterIP: '10.96.20.16', ports: [{ port: 443, nodePort: 31443, protocol: 'TCP' }] },
     },
+    {
+      apiVersion: 'v1',
+      kind: 'Service',
+      metadata: metadata('vendor-portal', 'vendor-prod', 10),
+      spec: {
+        type: 'ClusterIP',
+        clusterIP: '10.96.24.12',
+        ports: [{ port: 80, targetPort: 8080, protocol: 'TCP' }],
+        selector: { app: 'vendor-portal' },
+      },
+    },
   ],
   endpoints: [
     {
@@ -447,6 +462,12 @@ export const resources: Record<string, KubeResource[]> = {
       kind: 'ConfigMap',
       metadata: metadata('shop-web-config'),
       data: { 'application.yaml': 'server:\n  port: 8080\nfeature:\n  recommendations: true', LOG_LEVEL: 'info' },
+    },
+    {
+      apiVersion: 'v1',
+      kind: 'ConfigMap',
+      metadata: metadata('vendor-portal-config', 'vendor-prod', 10),
+      data: { 'portal.yaml': 'title: 供应商门户\nlocale: zh-CN', ROUTE_PREFIX: '/vendor' },
     },
   ],
   secrets: [

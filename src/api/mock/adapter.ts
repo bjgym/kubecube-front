@@ -1055,6 +1055,78 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   const derivedMembersOf = (group: (typeof resourceGroups)[number]) =>
     agentDerivedMembers[`${group.spec.cluster}/${group.metadata.name}`] ?? agentDerivedMembers[group.metadata.name] ?? []
 
+  // The objects a person can declare into a group, so the add-member dialog can
+  // offer a searchable list instead of asking them to find names elsewhere.
+  const memberCandidatesMatch = path.match(/^\/api\/v1\/cube\/resourcegroups\/([^/]+)\/([^/]+)\/members\/candidates$/)
+  if (memberCandidatesMatch && method === 'GET') {
+    const ns = decode(memberCandidatesMatch[1])
+    const groupName = decode(memberCandidatesMatch[2])
+    const cluster = text(params.cluster)
+    const grain = grainClusterOf(cluster)
+    if (grain) {
+      grainOperator(config, grain)
+      grainNamespaceCheck(config, grain, ns)
+    }
+    const group = findAgentGroup(ns, groupName, cluster)
+    if (!group) fail(config, 404, `资源组 ${groupName} 不存在`, 'NotFound')
+    if (mockAccessDenied('create', 'resourcegroups', 'members') && !grain)
+      fail(config, 403, 'you have no permission to declare this member', 'Forbidden')
+
+    const taken = new Set([...(group.members || []), ...derivedMembersOf(group)].map((member) => `${member.kind}/${member.name}`))
+    // The backend reads common workload/config/routing/policy kinds by default
+    // and uses a group's allowedKinds when it has one; the picker mirrors that
+    // smaller, useful list instead of offering every custom resource.
+    const defaultCandidateKinds = new Set([
+      'Deployment',
+      'StatefulSet',
+      'DaemonSet',
+      'Job',
+      'CronJob',
+      'ConfigMap',
+      'Service',
+      'Ingress',
+      'NetworkPolicy',
+      'Pod',
+    ])
+    const allowedKinds = group.spec.scope?.allowedKinds ?? []
+    const deniedKinds = new Set(group.spec.scope?.deniedKinds ?? [])
+    const scopeKind = (item: KubeResource): string => {
+      const kind = item.kind || ''
+      const apiVersion = item.apiVersion || ''
+      return apiVersion.includes('/') ? `${apiVersion.split('/')[0]}/${kind}` : kind
+    }
+    const candidates = Object.values(resources)
+      .flat()
+      .filter((item) => item.metadata?.namespace === group.metadata.namespace)
+      .filter((item) => {
+        const key = scopeKind(item)
+        if (allowedKinds.length > 0 ? !allowedKinds.includes(key) : !defaultCandidateKinds.has(item.kind || '')) return false
+        return !deniedKinds.has(key) && !deniedKinds.has(item.kind || '')
+      })
+      // Children join through their owner, exactly as the backend's candidate
+      // walk filters them; a standalone Pod has no owner and stays selectable.
+      .filter((item) => {
+        const ownerReferences = item.metadata?.ownerReferences
+        return !(Array.isArray(ownerReferences) && ownerReferences.length > 0)
+      })
+      .map((item) => ({
+        apiVersion: item.apiVersion || '',
+        kind: item.kind || '',
+        namespace: item.metadata?.namespace || '',
+        name: resourceName(item),
+      }))
+      .filter((candidate) => candidate.apiVersion && candidate.kind && candidate.name && !taken.has(`${candidate.kind}/${candidate.name}`))
+      .sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind.localeCompare(b.kind)))
+    return response(config, {
+      group: group.metadata.name,
+      namespace: group.metadata.namespace,
+      cluster: group.spec.cluster,
+      groupUID: group.status?.groupUID,
+      candidates,
+      count: candidates.length,
+    })
+  }
+
   if (path === '/api/v1/cube/resourcegroups' && method === 'GET') {
     const cluster = text(params.cluster)
     let ns = text(params.namespace)

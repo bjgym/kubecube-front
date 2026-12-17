@@ -145,6 +145,27 @@ export interface AgentMemberList {
   counts: { declared: number; derived: number }
 }
 
+/**
+ * One object in a group's namespace that a person could declare next.
+ *
+ * The candidate list is a discovery aid, not stored membership: the picker
+ * uses it to fill a declaration, and an object disappears from the list once
+ * it is declared or reached through a declared member's owner chain.
+ */
+export interface AgentMemberCandidate extends AgentMemberRef {
+  namespace?: string
+}
+
+/** The candidate list a group answers with for its add-member picker. */
+export interface AgentMemberCandidateList {
+  group: string
+  namespace: string
+  cluster?: string
+  groupUID?: string
+  candidates: AgentMemberCandidate[]
+  count?: number
+}
+
 export interface AgentGroupMemberSummary {
   declared?: number
   derived?: number

@@ -164,6 +164,49 @@ test('grain creates a group, declares a member and connects a readonly session',
   await expect(createdRow).toContainText('就绪')
 })
 
+test('grain picks a member from the namespace candidates and searches the member list', async ({ page }) => {
+  await login(page, grainPath)
+  await page.locator('[data-test="group-vendor-portal"]').click()
+  await expect(page).toHaveURL(/\/control\/agent\/resource-groups\/vendor-prod\/vendor-portal/)
+
+  const list = page.locator('[data-test="member-list"]')
+  await expect(list.locator('tr[data-row-key="Deployment/vendor-portal"]')).toBeVisible()
+  await list.getByRole('button', { name: '添加成员', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '添加成员' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('[data-test="member-candidate-hint"]')).toContainText('可搜索或选择')
+
+  // The object can be found by typing its name and chosen from the list; the
+  // kind and API version follow the chosen object instead of being guessed.
+  const objectInput = dialog.locator('[data-test="declare-member-name"]')
+  await objectInput.click()
+  await objectInput.fill('vendor-portal-config')
+  const option = page
+    .locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+    .filter({ hasText: 'ConfigMap / vendor-portal-config' })
+    .first()
+  await expect(option).toBeVisible()
+  await option.click()
+  await expect(objectInput).toHaveValue('vendor-portal-config')
+  await expect(dialog.locator('[data-test="declare-member-kind"]')).toContainText('ConfigMap')
+  await expect(dialog.locator('[data-test="declare-member-api-version"]')).toContainText('v1')
+
+  await dialog.getByRole('button', { name: '添加成员', exact: true }).click()
+  await expect(page.getByText('已添加成员 ConfigMap/vendor-portal-config，控制器观测后状态会更新')).toBeVisible()
+  await expect(list.locator('tr[data-row-key="ConfigMap/vendor-portal-config"]')).toBeVisible()
+
+  // The member list itself is searchable, including by kind and class words.
+  const search = list.locator('[data-test="member-search"]')
+  await expect(search).toBeVisible()
+  await search.fill('ConfigMap')
+  await expect(list.locator('tr[data-row-key="ConfigMap/vendor-portal-config"]')).toBeVisible()
+  await expect(list.locator('tr[data-row-key="Deployment/vendor-portal"]')).toHaveCount(0)
+  await search.fill('不存在')
+  await expect(list.getByText('没有匹配「不存在」的成员')).toBeVisible()
+  await search.fill('')
+  await expect(list.locator('tr[data-row-key="Deployment/vendor-portal"]')).toBeVisible()
+})
+
 test('a grain URL for the hidden authorization or approval tabs shows an unsupported notice without a dead end', async ({ page }) => {
   await login(page, `/control/agent?tab=permissions&cluster=vendor-suzhou&namespace=vendor-prod`)
 

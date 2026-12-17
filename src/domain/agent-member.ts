@@ -1,4 +1,4 @@
-import type { AgentMemberRef } from '@/types/agent'
+import type { AgentMemberCandidate, AgentMemberRef, AgentMemberView } from '@/types/agent'
 
 /**
  * The member actions of a resource group.
@@ -19,7 +19,7 @@ export const DECLARE_MEMBER_HINT =
 
 /** What "对象" means when the dialog asks for a name. */
 export const MEMBER_OBJECT_EXPLANATION =
-  '对象是集群里已经存在的 Kubernetes 资源（如 Deployment、StatefulSet、ConfigMap、Service）。这里填它在资源组所在命名空间里的名称，例如 Deployment 下的 web；不会新建对象，也不是镜像名或应用名。'
+  '对象是集群里已经存在的 Kubernetes 资源（如 Deployment、StatefulSet、ConfigMap、Service）。可以从候选列表中搜索并选择，也可以直接输入它在资源组命名空间里的名称（例如 Deployment 下的 web）；不会新建对象，也不是镜像名或应用名。'
 
 /** The API version that belongs to each kind the dialog offers. */
 export const MEMBER_API_VERSION_BY_KIND: Record<string, string> = {
@@ -27,6 +27,102 @@ export const MEMBER_API_VERSION_BY_KIND: Record<string, string> = {
   StatefulSet: 'apps/v1',
   ConfigMap: 'v1',
   Service: 'v1',
+}
+
+/**
+ * The order the member picker reads candidates in.
+ *
+ * The declaration dialog used to offer only four kinds while the API accepts
+ * any namespaced kind outside the group's denylist. Candidates are offered by
+ * kind, with the objects a person usually declares first; a kind outside this
+ * list still appears after them instead of being hidden.
+ */
+const MEMBER_CANDIDATE_KIND_ORDER = [
+  'Deployment',
+  'StatefulSet',
+  'DaemonSet',
+  'Job',
+  'CronJob',
+  'ConfigMap',
+  'Service',
+  'Ingress',
+  'Pod',
+] as const
+
+/** The stable key one candidate is selected by; kind and name are unique in one namespace. */
+export function memberCandidateKey(candidate: AgentMemberRef): string {
+  return `${candidate.kind}/${candidate.name}`
+}
+
+/** The text a candidate reads as in the picker. */
+export function memberCandidateLabel(candidate: AgentMemberRef): string {
+  return `${candidate.kind} / ${candidate.name}`
+}
+
+/**
+ * Sorts candidates into the order the picker presents: usual member kinds
+ * first, then the rest by kind and name, so the same namespace always reads
+ * the same way and the API's discovery order cannot reorder the list.
+ */
+export function sortMemberCandidates<T extends AgentMemberRef>(candidates: readonly T[]): T[] {
+  const rank = (kind: string) => {
+    const index = (MEMBER_CANDIDATE_KIND_ORDER as readonly string[]).indexOf(kind)
+    return index < 0 ? MEMBER_CANDIDATE_KIND_ORDER.length : index
+  }
+  return [...candidates].sort((left, right) => {
+    const byKind = rank(left.kind) - rank(right.kind) || (left.kind < right.kind ? -1 : left.kind > right.kind ? 1 : 0)
+    if (byKind !== 0) return byKind
+    const byName = left.name < right.name ? -1 : left.name > right.name ? 1 : 0
+    if (byName !== 0) return byName
+    return left.apiVersion < right.apiVersion ? -1 : left.apiVersion > right.apiVersion ? 1 : 0
+  })
+}
+
+/** The candidates as AutoComplete options; the value is the candidate key. */
+export function memberCandidateOptions(candidates: readonly AgentMemberCandidate[]): Array<{ value: string; label: string }> {
+  return sortMemberCandidates(candidates).map((candidate) => ({
+    value: memberCandidateKey(candidate),
+    label: memberCandidateLabel(candidate),
+  }))
+}
+
+/** Finds the candidate an option value names. */
+export function memberCandidateByKey(candidates: readonly AgentMemberCandidate[], key: string): AgentMemberCandidate | undefined {
+  return candidates.find((candidate) => memberCandidateKey(candidate) === key)
+}
+
+/**
+ * Whether one candidate matches what the person typed.
+ *
+ * Every whitespace-separated token has to match the kind, name, API version or
+ * "Kind/name" spelling, so "deploy shop" and "config portal" both narrow the
+ * list the way a person expects.
+ */
+export function memberCandidateMatches(candidate: AgentMemberCandidate, query: string): boolean {
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (tokens.length === 0) return true
+  const haystack = `${candidate.kind} ${candidate.name} ${candidate.apiVersion} ${candidate.kind}/${candidate.name}`.toLowerCase()
+  return tokens.every((token) => haystack.includes(token))
+}
+
+/**
+ * Filters the member table by the same terms a person reads in it.
+ *
+ * A row's kind, name, owner and declared/derived class are searchable; the
+ * class words let "自动" or "手动" find one half of a long list.
+ */
+export function filterMemberRows<T extends Pick<AgentMemberView, 'kind' | 'name' | 'class' | 'derivedFrom'>>(
+  rows: readonly T[],
+  query: string,
+): T[] {
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (tokens.length === 0) return [...rows]
+  return rows.filter((row) => {
+    const haystack = [row.kind, row.name, row.derivedFrom || '', row.class === 'declared' ? '手动添加 手动' : '自动纳入 自动']
+      .join(' ')
+      .toLowerCase()
+    return tokens.every((token) => haystack.includes(token))
+  })
 }
 
 /** The RBAC resource and subresource the declaration endpoint authorizes. */

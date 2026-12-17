@@ -1005,6 +1005,43 @@ test('adding a member refreshes the group row and its member list', async ({ pag
   await expect(list.locator('tr[data-row-key="Deployment/shop-extra"]')).toBeVisible()
 })
 
+test('the add-member dialog offers searchable namespace candidates and the member list filters', async ({ page }) => {
+  await login(page, `/control/agent?${scope}`)
+  const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
+  await row.locator('.ant-table-row-expand-icon').click()
+  const list = page.locator('[data-test="member-list"]')
+  await list.getByRole('button', { name: '添加成员', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '添加成员' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('[data-test="member-candidate-hint"]')).toContainText('可搜索或选择')
+
+  const objectInput = dialog.locator('[data-test="declare-member-name"]')
+  await objectInput.click()
+  await objectInput.fill('shop-web-config')
+  const option = page
+    .locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+    .filter({ hasText: 'ConfigMap / shop-web-config' })
+    .first()
+  await expect(option).toBeVisible()
+  await option.click()
+  await expect(objectInput).toHaveValue('shop-web-config')
+  await expect(dialog.locator('[data-test="declare-member-kind"]')).toContainText('ConfigMap')
+  await expect(dialog.locator('[data-test="declare-member-api-version"]')).toContainText('v1')
+
+  await dialog.getByRole('button', { name: '添加成员', exact: true }).click()
+  await expect(page.getByText('已添加成员 ConfigMap/shop-web-config，控制器观测后状态会更新')).toBeVisible()
+  await expect(list.locator('tr[data-row-key="ConfigMap/shop-web-config"]')).toBeVisible()
+
+  const search = list.locator('[data-test="member-search"]')
+  await search.fill('自动')
+  await expect(list.locator('tr[data-row-key="ReplicaSet/shop-web-7f9d4b86c5"]')).toBeVisible()
+  await expect(list.locator('tr[data-row-key="Deployment/shop-web"]')).toHaveCount(0)
+  await search.fill('Deployment shop')
+  await expect(list.locator('tr[data-row-key="Deployment/shop-web"]')).toBeVisible()
+  await search.fill('无此成员')
+  await expect(list.getByText('没有匹配「无此成员」的成员')).toBeVisible()
+})
+
 test('write actions pre-check the authorization the API enforces', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('kubecube-mock-deny-member-release', '1')

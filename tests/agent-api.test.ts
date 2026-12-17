@@ -98,6 +98,29 @@ describe('agent API contract', () => {
     await agentApi.deleteResourceGroup('online-shop', name, 'production-shanghai')
   })
 
+  it('offers the namespace objects a person can declare next, excluding current members', async () => {
+    const candidates = await agentApi.listMemberCandidates('online-shop', 'shop-web', 'production-shanghai')
+    expect(candidates).toMatchObject({ group: 'shop-web', namespace: 'online-shop', cluster: 'production-shanghai' })
+    expect(candidates.count).toBe(candidates.candidates.length)
+    const keys = candidates.candidates.map((candidate) => `${candidate.kind}/${candidate.name}`)
+    expect(keys).toEqual(expect.arrayContaining(['Deployment/order-service', 'ConfigMap/shop-web-config', 'Service/shop-web']))
+    expect(keys).not.toContain('Deployment/shop-web')
+    expect(keys).not.toContain('ConfigMap/shop-config')
+    expect(keys.some((key) => key.startsWith('Secret/'))).toBe(false)
+    expect(candidates.candidates.every((candidate) => candidate.namespace === 'online-shop')).toBe(true)
+
+    // The candidate read is gated by the declaration permission, like the write
+    // it prepares for.
+    window.localStorage.setItem('kubecube-mock-deny-member-declare', '1')
+    try {
+      await expect(agentApi.listMemberCandidates('online-shop', 'shop-web', 'production-shanghai')).rejects.toMatchObject({
+        status: 403,
+      })
+    } finally {
+      window.localStorage.removeItem('kubecube-mock-deny-member-declare')
+    }
+  })
+
   it('creates a session with 202 and no token, then issues the token once it is Ready', async () => {
     const name = `sess-contract-${Date.now().toString(36)}`
     const created = await agentApi.createSession('online-shop', 'shop-web', { name, mode: 'readonly', client: 'vitest' })
@@ -321,6 +344,18 @@ describe('namespace-grain agent workspaces', () => {
     await agentApi.releaseMember(grainNamespace, 'vendor-portal', 'Deployment', memberName, 'apps/v1', grainCluster)
     const after = await agentApi.listMembers(grainNamespace, 'vendor-portal', grainCluster)
     expect(after.declared.map((member) => member.name)).not.toContain(memberName)
+  })
+
+  it('offers the grain namespace candidates under its logical address and excludes members', async () => {
+    const candidates = await agentApi.listMemberCandidates(grainNamespace, 'vendor-portal', grainCluster)
+    expect(candidates).toMatchObject({ group: 'vendor-portal', namespace: grainNamespace, cluster: grainCluster })
+    const keys = candidates.candidates.map((candidate) => `${candidate.kind}/${candidate.name}`)
+    expect(keys).toEqual(
+      expect.arrayContaining(['Deployment/vendor-portal-api', 'ConfigMap/vendor-portal-config', 'Service/vendor-portal']),
+    )
+    expect(keys).not.toContain('Deployment/vendor-portal')
+    expect(candidates.candidates.every((candidate) => candidate.namespace === grainNamespace)).toBe(true)
+    await expect(agentApi.listMemberCandidates(grainNamespace, 'vendor-portal')).rejects.toMatchObject({ status: 404 })
   })
 
   it('creates, lists, reads, connects and revokes readonly sessions in a grain group', async () => {

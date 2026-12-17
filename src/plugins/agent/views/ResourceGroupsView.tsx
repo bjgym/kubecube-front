@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, Modal, Select, Table, Tag, Tooltip, Typography, message } from 'antd'
-import { Plus, RefreshCw } from 'lucide-react'
+import { Alert, AutoComplete, Button, Form, Input, Modal, Select, Table, Tag, Tooltip, Typography, message } from 'antd'
+import { Plus, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
 import type { ResourceGroup } from '@/types/agent'
 import type { AgentApi } from '@/api/agent'
@@ -17,10 +17,14 @@ import {
   DECLARE_MEMBER_HINT,
   DECLARE_MEMBER_RESOURCE,
   DECLARE_MEMBER_SUBRESOURCE,
+  filterMemberRows,
   MEMBER_API_VERSIONS,
   MEMBER_API_VERSION_BY_KIND,
   MEMBER_KINDS,
   MEMBER_OBJECT_EXPLANATION,
+  memberCandidateByKey,
+  memberCandidateMatches,
+  memberCandidateOptions,
   memberFromForm,
   memberDeclarationDenied,
   releaseMessage,
@@ -66,11 +70,17 @@ export function MemberList({
     name: '',
   })
   const [formError, setFormError] = useState('')
+  const [memberQuery, setMemberQuery] = useState('')
   const members = useQuery({
     queryKey: ['agent', 'members', groupCluster, namespace, group.metadata.name],
     queryFn: () => api.listMembers(namespace, group.metadata.name, groupCluster),
   })
   const readiness = canDeclareMember(group)
+  const candidatesQuery = useQuery({
+    queryKey: ['agent', 'member-candidates', groupCluster, namespace, group.metadata.name],
+    queryFn: () => api.listMemberCandidates(namespace, group.metadata.name, groupCluster),
+    enabled: declareOpen && readiness.allowed,
+  })
   const permission = useAgentAccess({
     cluster: groupCluster,
     namespace,
@@ -103,16 +113,49 @@ export function MemberList({
         ? '正在检查释放权限'
         : ''
   const hasDeclared = Boolean(members.data?.declared?.length)
+  const candidateItems = candidatesQuery.data?.candidates ?? []
+  const candidateOptions = memberCandidateOptions(candidateItems)
+  const candidateKinds = Array.from(new Set<string>([...MEMBER_KINDS, ...candidateItems.map((candidate) => candidate.kind)]))
+  const candidateApiVersions = Array.from(
+    new Set<string>([...MEMBER_API_VERSIONS, ...candidateItems.map((candidate) => candidate.apiVersion)]),
+  )
+  const candidateHint = candidatesQuery.isLoading
+    ? '正在查找命名空间中的可选对象…'
+    : candidatesQuery.isError
+      ? `候选对象读取失败（${userFacingError(candidatesQuery.error)}），仍可手动填写资源类型与名称。`
+      : candidateItems.length > 0
+        ? `可搜索或选择 ${candidateItems.length} 个已有对象（不含随上级自动纳入的下级对象）；选择后自动填入资源类型与 API 版本，也可直接输入名称。`
+        : '没有找到可选的已有对象（Pod 等下级对象通常随上级自动纳入）；可直接填写资源类型与名称。'
 
   const reload = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: ['agent', 'members', groupCluster, namespace, group.metadata.name] }),
+      queryClient.invalidateQueries({ queryKey: ['agent', 'member-candidates', groupCluster, namespace, group.metadata.name] }),
       // The controller writes the group's phase, conditions and member counts
       // from the membership change; the row and detail page read those queries,
       // so refreshing only the member list would leave both showing old state.
       queryClient.invalidateQueries({ queryKey: ['agent', 'group', groupCluster, namespace, group.metadata.name] }),
       queryClient.invalidateQueries({ queryKey: ['agent', 'groups'] }),
     ])
+
+  const chooseObject = (value: string) => {
+    const candidate = memberCandidateByKey(candidateItems, value)
+    if (candidate) {
+      setForm({ apiVersion: candidate.apiVersion, kind: candidate.kind, name: candidate.name })
+    } else {
+      setForm((current) => ({ ...current, name: value }))
+    }
+    setFormError('')
+  }
+
+  const changeKind = (value: string) => {
+    const fallbackVersion = MEMBER_API_VERSION_BY_KIND[value] || candidateItems.find((candidate) => candidate.kind === value)?.apiVersion
+    setForm((current) => ({
+      ...current,
+      kind: value,
+      apiVersion: fallbackVersion || current.apiVersion,
+    }))
+  }
 
   const declare = async () => {
     // The name is validated before the call: the API rejects a malformed name
@@ -161,19 +204,35 @@ export function MemberList({
   }
 
   const rows = [...(members.data?.declared || []), ...(members.data?.derived || [])]
+  const visibleRows = filterMemberRows(rows, memberQuery)
 
   return (
     <div className="py-2" data-test="member-list">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         {showHint ? <Typography.Text type="secondary">{DECLARE_MEMBER_HINT}</Typography.Text> : <span />}
         <div className="flex items-center gap-2">
+          {rows.length > 0 ? (
+            <Input
+              allowClear
+              size="small"
+              prefix={<Search size={13} />}
+              placeholder="搜索成员名称或类型"
+              value={memberQuery}
+              onChange={(event) => setMemberQuery(event.target.value)}
+              className="w-52"
+              data-test="member-search"
+            />
+          ) : null}
           {checkingPermission ? <Typography.Text type="secondary">正在检查添加权限…</Typography.Text> : null}
           <Button
             size="small"
             icon={<Plus size={13} />}
             disabled={blocked}
             title={unavailableReason || (checkingPermission ? '正在检查添加权限' : undefined)}
-            onClick={() => setDeclareOpen(true)}
+            onClick={() => {
+              setFormError('')
+              setDeclareOpen(true)
+            }}
           >
             添加成员
           </Button>
@@ -232,9 +291,10 @@ export function MemberList({
       ) : (
         <Table
           rowKey={(row) => `${row.kind}/${row.name}`}
-          dataSource={rows}
+          dataSource={visibleRows}
           pagination={false}
           size="small"
+          locale={memberQuery.trim() ? { emptyText: `没有匹配「${memberQuery.trim()}」的成员` } : undefined}
           columns={[
             {
               title: '来源',
@@ -316,44 +376,44 @@ export function MemberList({
         <Alert className="mb-3" type="info" showIcon title={DECLARE_MEMBER_HINT} description={MEMBER_OBJECT_EXPLANATION} />
         <Form layout="vertical">
           <Form.Item
-            label="资源类型"
-            required
-            extra="可选 Deployment、StatefulSet、ConfigMap、Service；下面填写它在资源组命名空间里的名称。"
-          >
-            <Select
-              value={form.kind}
-              options={MEMBER_KINDS.map((value) => ({ label: value, value }))}
-              onChange={(value) =>
-                setForm((current) => ({
-                  ...current,
-                  kind: value,
-                  apiVersion: MEMBER_API_VERSION_BY_KIND[value] || current.apiVersion,
-                }))
-              }
-            />
-          </Form.Item>
-          <Form.Item label="API 版本" required extra="选择资源类型后会自动匹配；一般不需要手动修改。">
-            <Select
-              value={form.apiVersion}
-              options={MEMBER_API_VERSIONS.map((value) => ({ label: value, value }))}
-              onChange={(value) => setForm((current) => ({ ...current, apiVersion: value }))}
-            />
-          </Form.Item>
-          <Form.Item
-            label="对象名称"
+            label="对象"
             required
             validateStatus={formError ? 'error' : undefined}
-            help={formError || '该对象必须已经存在于资源组所在的命名空间；不确定时去对应资源列表查看名称。'}
+            help={formError || undefined}
+            extra={
+              <Typography.Text data-test="member-candidate-hint" type={candidatesQuery.isError ? 'warning' : 'secondary'}>
+                {candidateHint}
+              </Typography.Text>
+            }
           >
-            <Input
-              maxLength={253}
-              placeholder="例如 Deployment 的名称 web"
+            <AutoComplete
               value={form.name}
-              onChange={(event) => {
-                setForm((current) => ({ ...current, name: event.target.value }))
-                setFormError('')
+              options={candidateOptions}
+              onChange={chooseObject}
+              showSearch={{
+                filterOption: (input, option) => {
+                  const candidate = memberCandidateByKey(candidateItems, String(option?.value || ''))
+                  return candidate ? memberCandidateMatches(candidate, input) : true
+                },
               }}
-              data-test="declare-member-name"
+            >
+              <Input data-test="declare-member-name" maxLength={253} placeholder="输入名称或类型筛选，或选择已有对象" />
+            </AutoComplete>
+          </Form.Item>
+          <Form.Item label="资源类型" required extra="选择已有对象后自动匹配；也可以手动选择类型，再输入对象名称。">
+            <Select
+              value={form.kind}
+              options={candidateKinds.map((value) => ({ label: value, value }))}
+              onChange={changeKind}
+              data-test="declare-member-kind"
+            />
+          </Form.Item>
+          <Form.Item label="API 版本" required extra="选择资源类型或已有对象后会自动匹配；一般不需要手动修改。">
+            <Select
+              value={form.apiVersion}
+              options={candidateApiVersions.map((value) => ({ label: value, value }))}
+              onChange={(value) => setForm((current) => ({ ...current, apiVersion: value }))}
+              data-test="declare-member-api-version"
             />
           </Form.Item>
         </Form>
