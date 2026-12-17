@@ -213,9 +213,7 @@ function ScopeFields({ ctx, scope, drawer = false }: { ctx: Context; scope: Scop
         scope.allNamespaces ? ALL_NAMESPACES : scope.namespace,
         [
           { label: t('header.scope_all_namespaces'), value: ALL_NAMESPACES },
-          ...scope.namespaces.map((item) =>
-            namespaceTargetOption(item, `${item.metadata.name}${restrictedNamespace ? '（受限）' : ''}`),
-          ),
+          ...scope.namespaces.map((item) => namespaceTargetOption(item, `${item.metadata.name}${restrictedNamespace ? '（受限）' : ''}`)),
         ],
         !scope.cluster,
         (value) => set('namespace', value),
