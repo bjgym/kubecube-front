@@ -520,7 +520,7 @@ export function SessionsView({
               name="ttl"
               preserve={false}
               label="沙箱有效期（可选）"
-              extra="仅沙箱会话使用；会话本身的有效期由平台与资源组上限决定（当前部署默认 2 小时，最长 8 小时），到期后只能新建。"
+              extra="仅沙箱会话使用；会话本身的有效期由平台与资源组上限决定（当前部署默认 2 小时，最长 24 小时），到期后只能新建。"
               rules={[
                 {
                   validator: async (_rule, value) => {

@@ -2,6 +2,8 @@
 
 ## Feature
 
+- mark the current sandbox-network policy with a labelled, bold summary row on the resource-group page so the active egress configuration is visible at a glance
+- keep the AI working environment's lifetime choices at 2, 4, 8 and 24 hours and add 不限制, and show that choice instead of a far-future expiry date. The card reads the platform's 24-hour ceiling and still honours a group's shorter maxSessionTTL for the bounded choices; the sandbox session dialog now offers 24 hours too
 - give a resource group an "AI 工作环境" card: choose 只读分析 or 试用副本试改 and a lifetime, see preparing/ready/failed/stopped states, retry, stop, renew or remove the environment, and open an AI workbench that runs plain-language tasks inside the prepared environment. The card talks to the agentenv `ai-environments` API, hides every template, token, MCP and namespace detail, shows the plain-language failure reason, and only appears when the agentenv feature is enabled. The same page folds the advanced group sections (members, sessions, authorization, sandbox network and conditions) behind an explicit 高级配置 toggle, so the general view is the overview plus the AI working environment card.
 - rebuild the console with Cordis, React 19, Ant Design 6, TanStack Query 5, Tailwind CSS 4 and the History API while preserving the existing KubeCube API, session, route and workspace-context contracts
 - unify responsive application navigation, workspace selection, resource lists and details, forms, monitoring, logs, YAML editing and browser terminals under one design system

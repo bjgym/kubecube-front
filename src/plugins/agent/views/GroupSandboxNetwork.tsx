@@ -5,7 +5,7 @@ import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import type { AgentSandboxEgressRule } from '@/types/agent'
 import type { ResourceGroup } from '@/types/agent'
-import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
+import { Card, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { userFacingError } from '../../shared'
 
 interface EgressRow {
@@ -158,9 +158,14 @@ export function GroupSandboxNetwork({ api, group, cluster }: { api: AgentApi; gr
             {policy.isError ? (
               <Alert className="mb-3" type="error" showIcon title="沙箱网络策略加载失败" description={userFacingError(policy.error)} />
             ) : null}
-            <Typography.Text type={policy.data?.spec?.allowAllEgress ? 'danger' : 'secondary'}>
-              {policy.isLoading ? '读取中…' : networkSummary(policy.data || null)}
-            </Typography.Text>
+            <Card tone="sunken" className="flex flex-wrap items-center gap-2" data-test="sandbox-network-summary">
+              <Typography.Text type="secondary" className="text-xs">
+                当前配置
+              </Typography.Text>
+              <Typography.Text strong type={policy.data?.spec?.allowAllEgress ? 'danger' : undefined}>
+                {policy.isLoading ? '读取中…' : networkSummary(policy.data || null)}
+              </Typography.Text>
+            </Card>
           </Section>
         </PanelBody>
       </Panel>

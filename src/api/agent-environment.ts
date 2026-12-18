@@ -13,6 +13,7 @@ export interface AIEnvironmentRecord {
   group_namespace: string
   group_name: string
   preset: 'analyze' | 'sandbox' | string
+  /** Lifetime in seconds; -1 means the environment has no practical time limit. */
   ttl_seconds?: number
   session_namespace?: string
   session_name?: string
@@ -36,6 +37,7 @@ export interface AIEnvironmentOptions {
   presets: AIEnvironmentPresetOption[]
   defaultTTLSeconds: number
   maxTTLSeconds: number
+  unlimitedAllowed?: boolean
 }
 
 export interface AIEnvironmentGroup {

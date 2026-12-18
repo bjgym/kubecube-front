@@ -16,6 +16,7 @@ import { useFeatureState } from '@/shell/feature-service'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { StatusBadge, type Tone } from '@/shell/components/feedback.tsx'
 import type { ResourceGroup } from '@/types/agent'
+import { aiEnvironmentTtlChoices, UNLIMITED_TTL_SECONDS } from '@/domain/agent-environment'
 import { GroupAIWorkbench } from './GroupAIWorkbench'
 import { userFacingError } from '../../shared'
 
@@ -49,14 +50,6 @@ function formatExpiry(value?: string): string {
   if (Number.isNaN(date.getTime())) return value
   return date.toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
-
-const durationChoices = [
-  { minutes: 30, label: '30 分钟' },
-  { minutes: 60, label: '1 小时' },
-  { minutes: 120, label: '2 小时' },
-  { minutes: 240, label: '4 小时' },
-  { minutes: 480, label: '8 小时' },
-]
 
 /**
  * The resource group's one AI working environment. The page offers only what
@@ -100,20 +93,17 @@ export function GroupAIEnvironment({
     staleTime: 30_000,
   })
   const optionsData = options.data
-  const maxSeconds = optionsData?.maxTTLSeconds || 8 * 3600
+  const maxSeconds = optionsData?.maxTTLSeconds || 24 * 3600
   const defaultSeconds = optionsData?.defaultTTLSeconds || 2 * 3600
-  const choices = useMemo(() => {
-    const allowed = durationChoices.filter((choice) => choice.minutes * 60 <= maxSeconds)
-    return allowed.length
-      ? allowed
-      : [{ minutes: Math.max(1, Math.floor(maxSeconds / 60)), label: `${Math.max(1, Math.floor(maxSeconds / 60))} 分钟` }]
-  }, [maxSeconds])
+  const unlimitedAllowed = optionsData?.unlimitedAllowed === true
+  const choices = useMemo(() => aiEnvironmentTtlChoices(maxSeconds, unlimitedAllowed), [maxSeconds, unlimitedAllowed])
   const sandboxOption = optionsData?.presets?.find((item) => item.name === 'sandbox')
   const sandboxAvailable = !restricted && sandboxOption?.available !== false
   const initialDuration = useMemo(() => {
     if (ttlSeconds !== undefined) return ttlSeconds
-    const preferred = choices.find((choice) => choice.minutes * 60 >= defaultSeconds) || choices[choices.length - 1]
-    return preferred ? preferred.minutes * 60 : defaultSeconds
+    const bounded = choices.filter((choice) => choice.seconds > 0)
+    const preferred = bounded.find((choice) => choice.seconds >= defaultSeconds) || bounded[bounded.length - 1]
+    return preferred ? preferred.seconds : UNLIMITED_TTL_SECONDS
   }, [choices, defaultSeconds, ttlSeconds])
 
   const invalidate = () => {
@@ -223,7 +213,9 @@ export function GroupAIEnvironment({
               <div className="flex flex-wrap items-center gap-2">
                 <StatusBadge tone={stateTone[current.state]}>{stateLabel[current.state] || current.state}</StatusBadge>
                 <Typography.Text strong>{presetLabel[current.preset] || current.preset}</Typography.Text>
-                {current.expires_at ? (
+                {current.ttl_seconds === UNLIMITED_TTL_SECONDS ? (
+                  <Typography.Text type="secondary">有效期：不限制</Typography.Text>
+                ) : current.expires_at ? (
                   <Typography.Text type="secondary">有效期至 {formatExpiry(current.expires_at)}</Typography.Text>
                 ) : null}
                 {current.owner_user ? <Typography.Text type="secondary">授权人：{current.owner_user}</Typography.Text> : null}
@@ -367,7 +359,7 @@ export function GroupAIEnvironment({
               value={initialDuration}
               onChange={(value: number) => setTtlSeconds(value)}
               disabled={options.isLoading || options.isError}
-              options={choices.map((choice) => ({ value: choice.minutes * 60, label: choice.label }))}
+              options={choices.map((choice) => ({ value: choice.seconds, label: choice.label }))}
             />
           </div>
           <Typography.Text type="secondary">
