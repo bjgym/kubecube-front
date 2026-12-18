@@ -24,6 +24,12 @@ async function login(page: Page, next = '/namespace') {
   await expect(page).not.toHaveURL(/\/login/, { timeout: 20_000 })
 }
 
+async function expandAdvancedConfiguration(page: Page) {
+  // The group's advanced sections are folded behind an explicit toggle; the
+  // general view is the overview and the AI working environment card.
+  await page.getByRole('button', { name: '展开高级配置' }).click()
+}
+
 async function chooseOption(dialog: Locator, page: Page, field: string, label: string, search = label, open = true) {
   if (open) await dialog.locator(`[data-test="${field}"]`).click()
   await dialog.locator(`[data-test="${field}"] input`).first().fill(search)
@@ -33,6 +39,7 @@ async function chooseOption(dialog: Locator, page: Page, field: string, label: s
 
 test('authorization editor picks namespaces, kinds, metadata and exact objects', async ({ page }) => {
   await login(page, `/control/agent/resource-groups/online-shop/shop-web?${scope}`)
+  await expandAdvancedConfiguration(page)
 
   const groupPanel = page.locator('[data-test="group-extra-permissions"]')
   await groupPanel.getByRole('button', { name: '追加组授权' }).click()

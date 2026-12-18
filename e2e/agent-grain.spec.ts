@@ -25,6 +25,12 @@ async function login(page: Page, next = '/namespace') {
   await expect(page).not.toHaveURL(/\/login/, { timeout: 20_000 })
 }
 
+async function expandAdvancedConfiguration(page: Page) {
+  // The group's advanced sections are folded behind an explicit toggle; the
+  // general view is the overview and the AI working environment card.
+  await page.getByRole('button', { name: '展开高级配置' }).click()
+}
+
 function grainNotice(page: Page) {
   return page.locator('[data-test="agent-grain-reading-only-notice"]')
 }
@@ -110,6 +116,7 @@ test('grain creates a group, declares a member and connects a readonly session',
   expect(detailUrl.searchParams.get('cluster')).toBe('vendor-suzhou')
   expect(detailUrl.searchParams.get('namespace')).toBe('vendor-prod')
   await expect(page.getByRole('heading', { name: '供应商测试门户', exact: true })).toBeVisible()
+  await expandAdvancedConfiguration(page)
   await expect(grainNotice(page)).toBeVisible()
   // Grain sessions are readonly only, so there is no sandbox column to read.
   await expect(page.getByText('沙箱与到期', { exact: true })).toHaveCount(0)
@@ -168,6 +175,7 @@ test('grain picks a member from the namespace candidates and searches the member
   await login(page, grainPath)
   await page.locator('[data-test="group-vendor-portal"]').click()
   await expect(page).toHaveURL(/\/control\/agent\/resource-groups\/vendor-prod\/vendor-portal/)
+  await expandAdvancedConfiguration(page)
   await expect(page.locator('[data-test="group-default-read-scope"]')).toHaveCount(0)
   await expect(page.getByRole('button', { name: /额外授权/ })).toHaveCount(0)
 
