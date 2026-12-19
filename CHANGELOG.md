@@ -2,6 +2,7 @@
 
 ## Feature
 
+- add the AI modification centre at `/control/agent?tab=approvals&approval=modification`: an owner queue, target-authority queues and policy settings for owner, tenant, project and platform scopes. The primary card shows the server-generated typed change, target, quorum, deadline and `willExecute`; consent, approve, reject and cancel actions, approval progress, terminal, timeout and unknown states, polling and deep links all use server-derived `access`, `decidable` and `remainingApprovals`. Full YAML and diff stay in a collapsed read-only technical panel, and the page is reachable by an ordinary session owner without exposing queues or controls they cannot use.
 - when a resource group has a ready agent environment, the session's 接入 AI dialog now also shows the environment MCP endpoint and writes it into every generated client config as the `kubecube-agentenv` server, using the same session token (no second credential); the dialog also offers a curl check for that endpoint
 - mark the current sandbox-network policy with a labelled, bold summary row on the resource-group page so the active egress configuration is visible at a glance
 - keep the AI working environment's lifetime choices at 2, 4, 8 and 24 hours and add 不限制, and show that choice instead of a far-future expiry date. The card reads the platform's 24-hour ceiling and still honours a group's shorter maxSessionTTL for the bounded choices; the sandbox session dialog now offers 24 hours too
