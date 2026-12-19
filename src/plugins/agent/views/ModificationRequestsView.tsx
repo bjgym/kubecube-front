@@ -241,7 +241,7 @@ function TechnicalSnapshot({ technical }: { technical: AgentModificationTechnica
   const snapshot = technical.snapshot
   return (
     <div data-test="modification-technical">
-      {technical.note ? <Typography.Paragraph type="secondary">{technical.note}</Typography.Paragraph> : null}
+      {technical.note ? <Typography.Paragraph type="secondary">{modificationReasonLabel(technical.note)}</Typography.Paragraph> : null}
       {snapshot.truncated ? (
         <Alert
           className="mb-3"

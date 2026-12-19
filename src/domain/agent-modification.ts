@@ -111,6 +111,8 @@ const MODIFICATION_REASON_ZH: Record<string, string> = {
   'the decision deadline passed before the required approvals were reached': '决策期限已到，未达到所需审批人数',
   'the execution claim stopped reporting before a result was recorded; the outcome is unknown':
     '执行尝试在记录结果前停止上报，结果未知；平台不会自动重试',
+  'read-only server-generated snapshot; it is evidence for review only, never execution input':
+    '以只读方式展示提交时由服务端生成的技术快照，仅用于审阅，不是执行输入。',
 }
 
 export function modificationReasonLabel(reason: string | undefined): string {
