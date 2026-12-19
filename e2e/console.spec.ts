@@ -997,7 +997,7 @@ test('the agent centre keeps its selected tab in the URL', async ({ page }) => {
   await topTabs.locator('.ant-segmented-item', { hasText: '审批' }).click()
   await expect(page).toHaveURL(/[?&]tab=approvals(?:&|$)/)
   const approvals = page.locator('[data-test="agent-approvals"]')
-  await expect(approvals.getByText('这里处理 AI 的两类请求', { exact: true })).toBeVisible()
+  await expect(approvals.getByText('这里处理 AI 的请求与修改策略', { exact: true })).toBeVisible()
   await screenshot(page, 'agent-approval-requests')
   await approvals.locator('.ant-segmented-item', { hasText: '变更单' }).click()
   await expect(page).toHaveURL(/[?&]approval=change(?:&|$)/)

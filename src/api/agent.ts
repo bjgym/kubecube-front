@@ -5,6 +5,10 @@ import type {
   AgentMemberCandidateList,
   AgentMemberRef,
   AgentMemberList,
+  AgentModificationPolicy,
+  AgentModificationPolicySpec,
+  AgentModificationRequestView,
+  AgentModificationTechnical,
   AgentPermission,
   AgentPermissionConstraints,
   AgentPermissionExecution,
@@ -542,6 +546,84 @@ export const agentApi = {
       url: `${base}/changerequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/cancel`,
       method: 'POST',
       data: {},
+    }),
+
+  // Modification requests. Every decision answer is a server-derived view:
+  // the console reads `access`, `decidable`, `why`, `remainingApprovals`,
+  // `willExecute` and `actions` from it instead of re-deriving authority.
+  async listModificationRequests(params: { namespace?: string; phase?: string } = {}): Promise<AgentList<AgentModificationRequestView>> {
+    return toAgentList<AgentModificationRequestView>(
+      await request({
+        url: `${base}/modificationrequests`,
+        params: { ...(params.namespace ? { namespace: params.namespace } : {}), ...(params.phase ? { phase: params.phase } : {}) },
+        silent: true,
+      }),
+    )
+  },
+  getModificationRequest: (namespace: string, name: string) =>
+    request<AgentModificationRequestView>({
+      url: `${base}/modificationrequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
+      silent: true,
+    }),
+  /** Read-only YAML/diff stored at submission; never an execution input. */
+  getModificationRequestTechnical: (namespace: string, name: string) =>
+    request<AgentModificationTechnical>({
+      url: `${base}/modificationrequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/technical`,
+      silent: true,
+    }),
+  consentModificationRequest: (namespace: string, name: string, decision: 'approve' | 'reject', message?: string) =>
+    request<AgentModificationRequestView>({
+      url: `${base}/modificationrequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/consent`,
+      method: 'POST',
+      data: message ? { decision, message } : { decision },
+      silent: true,
+    }),
+  approveModificationRequest: (namespace: string, name: string) =>
+    request<AgentModificationRequestView>({
+      url: `${base}/modificationrequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/approve`,
+      method: 'POST',
+      data: {},
+      silent: true,
+    }),
+  rejectModificationRequest: (namespace: string, name: string, message?: string) =>
+    request<AgentModificationRequestView>({
+      url: `${base}/modificationrequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/reject`,
+      method: 'POST',
+      data: message ? { message } : {},
+      silent: true,
+    }),
+  cancelModificationRequest: (namespace: string, name: string, message?: string) =>
+    request<AgentModificationRequestView>({
+      url: `${base}/modificationrequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/cancel`,
+      method: 'POST',
+      data: message ? { message } : {},
+      silent: true,
+    }),
+
+  // Restrictive standing policies. Listing answers the policies this caller may
+  // manage; the server derives the allowed scope from governance and roles.
+  async listModificationPolicies(): Promise<AgentList<AgentModificationPolicy>> {
+    return toAgentList<AgentModificationPolicy>(await request({ url: `${base}/modificationapprovalpolicies`, silent: true }))
+  },
+  createModificationPolicy: (spec: AgentModificationPolicySpec) =>
+    request<AgentModificationPolicy>({
+      url: `${base}/modificationapprovalpolicies`,
+      method: 'POST',
+      data: { spec },
+      silent: true,
+    }),
+  updateModificationPolicy: (name: string, spec: AgentModificationPolicySpec) =>
+    request<AgentModificationPolicy>({
+      url: `${base}/modificationapprovalpolicies/${encodeURIComponent(name)}`,
+      method: 'PUT',
+      data: { spec },
+      silent: true,
+    }),
+  deleteModificationPolicy: (name: string) =>
+    request<unknown>({
+      url: `${base}/modificationapprovalpolicies/${encodeURIComponent(name)}`,
+      method: 'DELETE',
+      silent: true,
     }),
 }
 

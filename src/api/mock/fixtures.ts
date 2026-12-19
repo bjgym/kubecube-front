@@ -1,6 +1,11 @@
 import type { ClusterInfo, KubeResource } from '@/types/api'
 import type {
   AgentChangeRequest,
+  AgentModificationPolicy,
+  AgentModificationRequest,
+  AgentModificationTarget,
+  AgentModificationTechnical,
+  AgentObjectRef,
   AgentPermission,
   AgentPermissionRequest,
   AgentPermissionResolved,
@@ -1132,3 +1137,964 @@ export const agentChangeRequests: AgentChangeRequest[] = [
     status: { phase: 'Pending', requester: 'ai-assistant', approvals: [], requiredApprovers: 2 },
   },
 ]
+
+// ---- Modification requests, their read-only snapshots and standing policies ----
+//
+// A modification request is a content-bound human decision: the session owner
+// consents first, then a target-scope authority approves. The final approval
+// performs the one member write. The mock adapter derives every row's actions,
+// quorum and execution flag the way the backend does, so the console never
+// computes authority from roles or counters.
+//
+// The default mock account is `admin` with platform/tenant/project identities.
+// The mock stands in as the authority for the demo tenant `digital-retail` and
+// its project `online-business`; the `data-ai` row stays read-only. `admin` is
+// also the owner of the digital-retail requests, so the owner consent step and
+// the authority approval step are both reachable from the default mock role.
+const modificationNamespace = agentNamespace
+const modificationCluster = agentCluster
+const modificationPolicyNamespace = 'kubecube-system'
+const modificationPolicyRefs = {
+  ownerAdmin: 'map-owner-9a7824d9f5a0',
+  tenantDigitalRetail: 'map-tenant-b1cb3f6c2883',
+  tenantDataAi: 'map-tenant-faf7df0c5820',
+  projectOnlineBusiness: 'map-project-7f302126fa2a',
+  projectCustomerGrowth: 'map-project-55d692220b5b',
+  platform: 'map-platform-d032718b4345',
+} as const
+
+const modificationPolicyRef = (name: string): AgentObjectRef => ({
+  namespace: modificationPolicyNamespace,
+  name,
+  uid: `policy-${name}-uid`,
+})
+
+const modificationSnapshotRef = (name: string, namespace = modificationNamespace): AgentObjectRef => ({
+  namespace,
+  name: `${name}-tech`,
+  uid: `${name}-tech-uid`,
+})
+
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
+const minutesFromNow = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString()
+
+/**
+ * Restrictive standing policies the modification centre manages.
+ *
+ * The names use the backend's deterministic `map-<scope>-<hex>` shape (the mock
+ * computes the same names for the seeded scope keys). The set covers every
+ * scope and the three levers a policy owns: immediate rejection, a shorter
+ * decision window and a narrowed tool allowlist. Timeouts stay at or below the
+ * platform's 15-minute default, because a policy may only tighten it.
+ */
+export const agentModificationPolicies: AgentModificationPolicy[] = [
+  {
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'ModificationApprovalPolicy',
+    metadata: {
+      name: modificationPolicyRefs.ownerAdmin,
+      namespace: modificationPolicyNamespace,
+      uid: `policy-${modificationPolicyRefs.ownerAdmin}-uid`,
+      creationTimestamp: created(120),
+      resourceVersion: '1',
+    },
+    spec: {
+      scope: 'owner',
+      owner: 'admin',
+      defaultAction: 'Manual',
+      decisionTimeout: '14m',
+      allowedTools: ['request_scale_workload', 'request_set_container_image'],
+    },
+  },
+  {
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'ModificationApprovalPolicy',
+    metadata: {
+      name: modificationPolicyRefs.tenantDigitalRetail,
+      namespace: modificationPolicyNamespace,
+      uid: `policy-${modificationPolicyRefs.tenantDigitalRetail}-uid`,
+      creationTimestamp: created(110),
+      resourceVersion: '1',
+    },
+    spec: {
+      scope: 'tenant',
+      tenant: 'digital-retail',
+      defaultAction: 'Manual',
+      decisionTimeout: '12m',
+      // Restart is allowed, delete is not: the table shows the restriction as
+      // tags, and a delete request would be refused at submission.
+      allowedTools: ['request_scale_workload', 'request_set_container_image', 'request_restart_workload'],
+    },
+  },
+  {
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'ModificationApprovalPolicy',
+    metadata: {
+      name: modificationPolicyRefs.tenantDataAi,
+      namespace: modificationPolicyNamespace,
+      uid: `policy-${modificationPolicyRefs.tenantDataAi}-uid`,
+      creationTimestamp: created(80),
+      resourceVersion: '1',
+    },
+    spec: {
+      scope: 'tenant',
+      tenant: 'data-ai',
+      defaultAction: 'Manual',
+      decisionTimeout: '10m',
+      allowedTools: ['request_scale_workload'],
+    },
+  },
+  {
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'ModificationApprovalPolicy',
+    metadata: {
+      name: modificationPolicyRefs.projectOnlineBusiness,
+      namespace: modificationPolicyNamespace,
+      uid: `policy-${modificationPolicyRefs.projectOnlineBusiness}-uid`,
+      creationTimestamp: created(100),
+      resourceVersion: '1',
+    },
+    spec: {
+      scope: 'project',
+      project: 'online-business',
+      defaultAction: 'Manual',
+      decisionTimeout: '10m',
+    },
+  },
+  {
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'ModificationApprovalPolicy',
+    metadata: {
+      name: modificationPolicyRefs.projectCustomerGrowth,
+      namespace: modificationPolicyNamespace,
+      uid: `policy-${modificationPolicyRefs.projectCustomerGrowth}-uid`,
+      creationTimestamp: created(70),
+      resourceVersion: '1',
+    },
+    spec: {
+      scope: 'project',
+      project: 'customer-growth',
+      defaultAction: 'Reject',
+      decisionTimeout: '5m',
+    },
+  },
+  {
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'ModificationApprovalPolicy',
+    metadata: {
+      name: modificationPolicyRefs.platform,
+      namespace: modificationPolicyNamespace,
+      uid: `policy-${modificationPolicyRefs.platform}-uid`,
+      creationTimestamp: created(130),
+      resourceVersion: '1',
+    },
+    spec: {
+      scope: 'platform',
+      defaultAction: 'Manual',
+    },
+  },
+]
+
+// The policy set that resolved for each target scope, sorted by policy name
+// exactly as the backend records it on a request. An owner policy only applies
+// to its owner, so the `data-ai` request (owned by zhang.wei) keeps only the
+// platform and data-ai tenant policies.
+const onlineBusinessPolicies = [
+  modificationPolicyRef(modificationPolicyRefs.ownerAdmin),
+  modificationPolicyRef(modificationPolicyRefs.platform),
+  modificationPolicyRef(modificationPolicyRefs.projectOnlineBusiness),
+  modificationPolicyRef(modificationPolicyRefs.tenantDigitalRetail),
+]
+const customerGrowthPolicies = [
+  modificationPolicyRef(modificationPolicyRefs.ownerAdmin),
+  modificationPolicyRef(modificationPolicyRefs.platform),
+  modificationPolicyRef(modificationPolicyRefs.projectCustomerGrowth),
+  modificationPolicyRef(modificationPolicyRefs.tenantDigitalRetail),
+]
+const dataAiPolicies = [modificationPolicyRef(modificationPolicyRefs.platform), modificationPolicyRef(modificationPolicyRefs.tenantDataAi)]
+
+const shopSessionRef = { namespace: agentNamespace, name: 'sess-sandbox-deploy', uid: 'sess-sandbox-deploy-uid' }
+
+const deploymentTarget = (
+  cluster: string,
+  namespace: string,
+  name: string,
+  uid: string,
+  resourceVersion: string,
+): AgentModificationTarget => ({
+  cluster,
+  apiVersion: 'apps/v1',
+  kind: 'Deployment',
+  namespace,
+  name,
+  uid,
+  resourceVersion,
+})
+
+const shopWebStagingTarget = (resourceVersion: string) =>
+  deploymentTarget(modificationCluster, 'shop-staging', 'shop-web', 'deployment-shop-web-staging-8c4e2f1a', resourceVersion)
+const shopWebOnlineTarget = (resourceVersion: string) =>
+  deploymentTarget(modificationCluster, 'online-shop', 'shop-web', 'deployment-shop-web', resourceVersion)
+const orderServiceStagingTarget = (resourceVersion: string) =>
+  deploymentTarget(modificationCluster, 'shop-staging', 'order-service', 'deployment-order-service-staging-5b2d9c7e', resourceVersion)
+const paymentGatewayStagingTarget = (resourceVersion: string) =>
+  deploymentTarget(modificationCluster, 'shop-staging', 'payment-gateway', 'deployment-payment-gateway-staging-4a7f1e90', resourceVersion)
+const searchApiMemberCenterTarget = (resourceVersion: string) =>
+  deploymentTarget(modificationCluster, 'member-center', 'search-api', 'deployment-search-api-member-center-2c6b8d14', resourceVersion)
+const dataPipelineTarget = (resourceVersion: string) =>
+  deploymentTarget('staging-hangzhou', 'data-platform', 'data-pipeline', 'deployment-data-pipeline-data-platform-9e3a1c56', resourceVersion)
+
+/**
+ * The modification request fixtures.
+ *
+ * One row per phase and relationship the queue must render:
+ *  - `mr-1e03053fe0a7d467` PendingUser, prod quorum 2: the owner consent demo.
+ *  - `mr-44c31f6d0b3bd3e7` PendingAuthority, 1/2 approvals: the final approval
+ *    that executes the one bound write.
+ *  - `mr-78b7422ed86243ca` Executing: the attempt is claimed and read-only.
+ *  - `mr-cee380011f3d94b6` Applied, `mr-ee5d46ef2b278e5d` Rejected by policy,
+ *    `mr-999a778509ed6914` TimedOut, `mr-118bad670d532242` Cancelled,
+ *    `mr-501c2f253bd64534` Failed and `mr-cb31f3aa60a3d9ef` Unknown: terminals.
+ *  - `mr-fe68749c59a417b0` PendingAuthority in `data-ai`: visible read-only to
+ *    the platform administrator because it is another tenant's request.
+ */
+export const agentModificationRequests: AgentModificationRequest[] = [
+  {
+    // Owner consent pending: prod quorum 2. The owner's consent counts as the
+    // first approval (once the owner holds live target RBAC), leaving one
+    // authority approval — the final one — before the single write executes.
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'ModificationRequest',
+    metadata: {
+      name: 'mr-1e03053fe0a7d467',
+      namespace: modificationNamespace,
+      uid: 'mr-1e03053fe0a7d467-uid',
+      creationTimestamp: minutesAgo(1),
+    },
+    spec: {
+      sessionRef: shopSessionRef,
+      groupRef: agentGroupRef,
+      target: shopWebStagingTarget('88421'),
+      operation: { tool: 'request_scale_workload', version: 'v1', replicas: 8 },
+      preview: {
+        summary: '将 shop-staging/Deployment shop-web 的副本数从 6 调整为 8',
+        changes: [{ field: 'spec.replicas', from: '6', to: '8' }],
+        impact: '预计新增 2 个 Pod',
+        snapshotRef: modificationSnapshotRef('mr-1e03053fe0a7d467'),
+      },
+      reason: '双十二预热流量预计增长约 35%，提前扩容 2 个副本，并保留回滚余量。',
+      requestDigest: 'sha256:70db3f082aa968f0196d14ff2f830d04ed1a66eede687114b1e2ac8ab3ff07d5',
+      requestedTimeout: '10m',
+      idempotencyKey: 'scale-shop-web-6-to-8',
+      argsDigest: 'sha256:5a0ca55e17f143d6eb50d8de46e9de1179a35f149f23ad7a09ce0f9bd2297c53',
+    },
+    status: {
+      phase: 'PendingUser',
+      owner: 'admin',
+      environment: 'prod',
+      requiredAuthorityApprovers: 2,
+      decisionDeadline: minutesFromNow(9),
+      approvals: [],
+      policies: onlineBusinessPolicies,
+      observedGeneration: 1,
+    },
+  },
+  {
+    // Authority approval pending: owner consent is recorded and counted as the
+    // first of two approvals, so the next authority approval executes.
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'ModificationRequest',
+    metadata: {
+      name: 'mr-44c31f6d0b3bd3e7',
+      namespace: modificationNamespace,
+      uid: 'mr-44c31f6d0b3bd3e7-uid',
+      creationTimestamp: minutesAgo(2),
+    },
+    spec: {
+      sessionRef: shopSessionRef,
+      groupRef: agentGroupRef,
+      target: shopWebStagingTarget('88424'),
+      operation: {
+        tool: 'request_set_container_image',
+        version: 'v1',
+        container: 'app',
+        image: 'registry.example.com/shop/web:v2.8.2',
+      },
+      preview: {
+        summary:
+          '将 shop-staging/Deployment shop-web 的容器 app 镜像从 registry.example.com/shop/web:v2.8.1 更换为 registry.example.com/shop/web:v2.8.2',
+        changes: [
+          {
+            field: 'spec.template.spec.containers[0].image',
+            from: 'registry.example.com/shop/web:v2.8.1',
+            to: 'registry.example.com/shop/web:v2.8.2',
+          },
+        ],
+        impact: '将触发工作负载滚动更新',
+        snapshotRef: modificationSnapshotRef('mr-44c31f6d0b3bd3e7'),
+      },
+      reason: '修复购物车偶发超时：v2.8.2 调整了会话缓存连接池，先在预发命名空间完成灰度验证。',
+      requestDigest: 'sha256:c15b249fac0b031176b821f6f25da1d25dc8b3f13c8dcd8379aa2da7a935d0d4',
+      requestedTimeout: '10m',
+      idempotencyKey: 'image-shop-web-v2.8.2',
+      argsDigest: 'sha256:eead2ea1fc6c0a8fc45cb5facc13884f6ff831556b7faadfc4fa0acf2cb39bba',
+    },
+    status: {
+      phase: 'PendingAuthority',
+      owner: 'admin',
+      environment: 'prod',
+      requiredAuthorityApprovers: 2,
+      decisionDeadline: minutesFromNow(8),
+      consent: {
+        user: 'admin',
+        decision: 'approve',
+        at: minutesAgo(1),
+        digest: 'sha256:c15b249fac0b031176b821f6f25da1d25dc8b3f13c8dcd8379aa2da7a935d0d4',
+      },
+      approvals: [
+        {
+          user: 'admin',
+          at: minutesAgo(1),
+          digest: 'sha256:c15b249fac0b031176b821f6f25da1d25dc8b3f13c8dcd8379aa2da7a935d0d4',
+        },
+      ],
+      escalation: { reason: 'QuorumNotMet', at: minutesAgo(1) },
+      message: '所有者已同意并计入 1/2 位审批；还需 1 位管理员审批，最后一位审批人将立即执行一次绑定写入。',
+      policies: onlineBusinessPolicies,
+      observedGeneration: 1,
+    },
+  },
+  {
+    // Executing: the final approval claimed the one attempt; no human action
+    // remains while the executor's write is in flight.
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'ModificationRequest',
+    metadata: {
+      name: 'mr-78b7422ed86243ca',
+      namespace: modificationNamespace,
+      uid: 'mr-78b7422ed86243ca-uid',
+      creationTimestamp: minutesAgo(12),
+    },
+    spec: {
+      sessionRef: shopSessionRef,
+      groupRef: agentGroupRef,
+      target: shopWebStagingTarget('88430'),
+      operation: { tool: 'request_restart_workload', version: 'v1' },
+      preview: {
+        summary: '重启 shop-staging/Deployment shop-web',
+        changes: [
+          {
+            field: 'spec.template.metadata.annotations[kubecube.io/modification-request]',
+            from: '',
+            to: 'mr-78b7422ed86243ca',
+          },
+        ],
+        impact: '将更新 Pod 模板注解并触发滚动更新',
+        snapshotRef: modificationSnapshotRef('mr-78b7422ed86243ca'),
+      },
+      reason: '部分 Pod 的会话缓存未刷新，按发布流程重启工作负载使配置生效。',
+      requestDigest: 'sha256:e59dfe20669d2676c55add87667f469f885ddbd2ef70b0f1169ad3c24fef9faa',
+      requestedTimeout: '10m',
+      idempotencyKey: 'restart-shop-web-20261220',
+      argsDigest: 'sha256:46a328a458d22faf250044a55e2446a57b1ffd81432c97268b909fe14c11579f',
+    },
+    status: {
+      phase: 'Executing',
+      owner: 'admin',
+      environment: 'prod',
+      requiredAuthorityApprovers: 2,
+      decisionDeadline: minutesAgo(2),
+      consent: {
+        user: 'admin',
+        decision: 'approve',
+        at: minutesAgo(10),
+        digest: 'sha256:e59dfe20669d2676c55add87667f469f885ddbd2ef70b0f1169ad3c24fef9faa',
+      },
+      approvals: [
+        {
+          user: 'admin',
+          at: minutesAgo(10),
+          digest: 'sha256:e59dfe20669d2676c55add87667f469f885ddbd2ef70b0f1169ad3c24fef9faa',
+        },
+        {
+          user: 'live-tenant-admin',
+          at: minutesAgo(8),
+          digest: 'sha256:e59dfe20669d2676c55add87667f469f885ddbd2ef70b0f1169ad3c24fef9faa',
+        },
+      ],
+      escalation: { reason: 'QuorumNotMet', at: minutesAgo(10) },
+      execution: {
+        attemptUID: 'attempt-mr-78b7422ed86243ca',
+        executor: 'live-tenant-admin',
+        startedAt: minutesAgo(0.25),
+        message: '最终审批已通过，正在执行已绑定的写入；平台不会自动重试。',
+      },
+      message: '最终审批已通过，正在执行已绑定的写入；平台不会自动重试。',
+      policies: onlineBusinessPolicies,
+      observedGeneration: 1,
+    },
+  },
+  {
+    // Applied: Kubernetes accepted the write; rollout completion is not claimed.
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'ModificationRequest',
+    metadata: {
+      name: 'mr-cee380011f3d94b6',
+      namespace: modificationNamespace,
+      uid: 'mr-cee380011f3d94b6-uid',
+      creationTimestamp: created(4),
+    },
+    spec: {
+      sessionRef: shopSessionRef,
+      groupRef: agentGroupRef,
+      target: shopWebOnlineTarget('88210'),
+      operation: {
+        tool: 'request_set_container_image',
+        version: 'v1',
+        container: 'app',
+        image: 'registry.example.com/shop/web:v2.8.1',
+      },
+      preview: {
+        summary:
+          '将 online-shop/Deployment shop-web 的容器 app 镜像从 registry.example.com/shop/web:v2.8.0 更换为 registry.example.com/shop/web:v2.8.1',
+        changes: [
+          {
+            field: 'spec.template.spec.containers[0].image',
+            from: 'registry.example.com/shop/web:v2.8.0',
+            to: 'registry.example.com/shop/web:v2.8.1',
+          },
+        ],
+        impact: '将触发工作负载滚动更新',
+        snapshotRef: modificationSnapshotRef('mr-cee380011f3d94b6'),
+      },
+      reason: '发布 v2.8.1：修复结算页偶发重复提交并更新依赖。',
+      requestDigest: 'sha256:3636510b482ad1a922dbfe98cda26fbcbc660d14de87e8bc90dad67653713566',
+      requestedTimeout: '10m',
+      idempotencyKey: 'image-shop-web-v2.8.1',
+      argsDigest: 'sha256:6bb11df6298b3b7cea4b3efba4862c2e4b39bf4019fec658507cb4917aed304f',
+    },
+    status: {
+      phase: 'Applied',
+      owner: 'admin',
+      environment: 'prod',
+      requiredAuthorityApprovers: 2,
+      decisionDeadline: minutesAgo(230),
+      consent: {
+        user: 'admin',
+        decision: 'approve',
+        at: minutesAgo(236),
+        digest: 'sha256:3636510b482ad1a922dbfe98cda26fbcbc660d14de87e8bc90dad67653713566',
+      },
+      approvals: [
+        {
+          user: 'admin',
+          at: minutesAgo(236),
+          digest: 'sha256:3636510b482ad1a922dbfe98cda26fbcbc660d14de87e8bc90dad67653713566',
+        },
+        {
+          user: 'live-tenant-admin',
+          at: minutesAgo(235),
+          digest: 'sha256:3636510b482ad1a922dbfe98cda26fbcbc660d14de87e8bc90dad67653713566',
+        },
+      ],
+      escalation: { reason: 'QuorumNotMet', at: minutesAgo(236) },
+      execution: {
+        attemptUID: 'attempt-mr-cee380011f3d94b6',
+        executor: 'live-tenant-admin',
+        startedAt: minutesAgo(235),
+        finishedAt: minutesAgo(234.9),
+        outcome: 'Applied',
+        memberRequestUID: 'member-req-mr-cee380011f3d94b6',
+        message: '成员写入已由 live-tenant-admin 执行并被 Kubernetes 接受；不代表工作负载已完成滚动或就绪。',
+      },
+      message: '最终审批已通过，成员写入已被 Kubernetes 接受；平台不会自动重试。',
+      policies: onlineBusinessPolicies,
+      observedGeneration: 1,
+    },
+  },
+  {
+    // Rejected at submission by the customer-growth project policy (Reject).
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'ModificationRequest',
+    metadata: {
+      name: 'mr-ee5d46ef2b278e5d',
+      namespace: modificationNamespace,
+      uid: 'mr-ee5d46ef2b278e5d-uid',
+      creationTimestamp: created(6),
+    },
+    spec: {
+      sessionRef: shopSessionRef,
+      groupRef: agentGroupRef,
+      target: searchApiMemberCenterTarget('77302'),
+      operation: { tool: 'request_scale_workload', version: 'v1', replicas: 4 },
+      preview: {
+        summary: '将 member-center/Deployment search-api 的副本数从 2 调整为 4',
+        changes: [{ field: 'spec.replicas', from: '2', to: '4' }],
+        impact: '预计新增 2 个 Pod',
+        snapshotRef: modificationSnapshotRef('mr-ee5d46ef2b278e5d'),
+      },
+      reason: '搜索索引重建期间临时扩容，预计持续 2 小时。',
+      requestDigest: 'sha256:b9c1421b5297b0d8461d3d18b359692890ae54b9b2bc8daf7441cbaf87612d23',
+      requestedTimeout: '5m',
+      idempotencyKey: 'scale-search-api-2-to-4',
+      argsDigest: 'sha256:713dbb2eb2e4d8c5b567e88f07789b2e602081ee25da2aa65b6ce64fa1071ac2',
+    },
+    status: {
+      phase: 'Rejected',
+      owner: 'admin',
+      environment: 'prod',
+      requiredAuthorityApprovers: 2,
+      decisionDeadline: minutesAgo(355),
+      approvals: [],
+      rejectedByPolicy: modificationPolicyRef(modificationPolicyRefs.projectCustomerGrowth),
+      message: '提交时被修改策略 kubecube-system/map-project-55d692220b5b 拒绝：项目 customer-growth 的修改策略默认立即拒绝，不进入审批。',
+      policies: customerGrowthPolicies,
+      observedGeneration: 1,
+    },
+  },
+  {
+    // TimedOut: the absolute decision window passed before quorum was reached.
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'ModificationRequest',
+    metadata: {
+      name: 'mr-999a778509ed6914',
+      namespace: modificationNamespace,
+      uid: 'mr-999a778509ed6914-uid',
+      creationTimestamp: created(2),
+    },
+    spec: {
+      sessionRef: shopSessionRef,
+      groupRef: agentGroupRef,
+      target: orderServiceStagingTarget('77310'),
+      operation: { tool: 'request_scale_workload', version: 'v1', replicas: 6 },
+      preview: {
+        summary: '将 shop-staging/Deployment order-service 的副本数从 4 调整为 6',
+        changes: [{ field: 'spec.replicas', from: '4', to: '6' }],
+        impact: '预计新增 2 个 Pod',
+        snapshotRef: modificationSnapshotRef('mr-999a778509ed6914'),
+      },
+      reason: '订单晚高峰提前扩容；申请未能在决策期限内完成管理员审批。',
+      requestDigest: 'sha256:bd4dfe8355e3f58e07c52ae8654eb3c3ffce4e3118003859bc559de6c636a5b5',
+      requestedTimeout: '10m',
+      idempotencyKey: 'scale-order-service-4-to-6',
+      argsDigest: 'sha256:2aac3103e12bdc7b45a7f6993046779ea6445528f66c02d75204122072af0ee2',
+    },
+    status: {
+      phase: 'TimedOut',
+      owner: 'admin',
+      environment: 'staging',
+      requiredAuthorityApprovers: 2,
+      decisionDeadline: minutesAgo(110),
+      approvals: [],
+      message: '决策期限已过，未达到所需审批人数；申请自动进入 TimedOut，不会执行任何写入。',
+      policies: onlineBusinessPolicies,
+      observedGeneration: 1,
+    },
+  },
+  {
+    // Cancelled: withdrawn before any execution claim.
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'ModificationRequest',
+    metadata: {
+      name: 'mr-118bad670d532242',
+      namespace: modificationNamespace,
+      uid: 'mr-118bad670d532242-uid',
+      creationTimestamp: created(8),
+    },
+    spec: {
+      sessionRef: shopSessionRef,
+      groupRef: agentGroupRef,
+      target: orderServiceStagingTarget('77318'),
+      operation: {
+        tool: 'request_set_container_image',
+        version: 'v1',
+        container: 'app',
+        image: 'registry.example.com/shop/order:v3.4.1',
+      },
+      preview: {
+        summary:
+          '将 shop-staging/Deployment order-service 的容器 app 镜像从 registry.example.com/shop/order:v3.4.0 更换为 registry.example.com/shop/order:v3.4.1',
+        changes: [
+          {
+            field: 'spec.template.spec.containers[0].image',
+            from: 'registry.example.com/shop/order:v3.4.0',
+            to: 'registry.example.com/shop/order:v3.4.1',
+          },
+        ],
+        impact: '将触发工作负载滚动更新',
+        snapshotRef: modificationSnapshotRef('mr-118bad670d532242'),
+      },
+      reason: '订单服务补丁版本演练；发布窗口调整后由所有者取消。',
+      requestDigest: 'sha256:00c4def3f369155e6ed629cddfdffcaba8ea242bbff7909ae2a162e1cca08ecc',
+      requestedTimeout: '10m',
+      idempotencyKey: 'image-order-service-v3.4.1',
+      argsDigest: 'sha256:a9af6ae7e0acfe8cb1fa80893ea74d365200431abf679bcf47e1dcb9543be5bd',
+    },
+    status: {
+      phase: 'Cancelled',
+      owner: 'admin',
+      environment: 'staging',
+      requiredAuthorityApprovers: 2,
+      decisionDeadline: minutesAgo(470),
+      approvals: [],
+      message: '所有者取消了本次修改申请：变更窗口与发布计划冲突。',
+      policies: onlineBusinessPolicies,
+      observedGeneration: 1,
+    },
+  },
+  {
+    // Failed: the member write definitely failed; a retry needs a fresh request.
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'ModificationRequest',
+    metadata: {
+      name: 'mr-501c2f253bd64534',
+      namespace: modificationNamespace,
+      uid: 'mr-501c2f253bd64534-uid',
+      creationTimestamp: minutesAgo(25),
+    },
+    spec: {
+      sessionRef: shopSessionRef,
+      groupRef: agentGroupRef,
+      target: paymentGatewayStagingTarget('79220'),
+      operation: { tool: 'request_scale_workload', version: 'v1', replicas: 5 },
+      preview: {
+        summary: '将 shop-staging/Deployment payment-gateway 的副本数从 3 调整为 5',
+        changes: [{ field: 'spec.replicas', from: '3', to: '5' }],
+        impact: '预计新增 2 个 Pod',
+        snapshotRef: modificationSnapshotRef('mr-501c2f253bd64534'),
+      },
+      reason: '支付通道压测前扩容；最终审批后目标对象已被其他人更新，写入被拒绝。',
+      requestDigest: 'sha256:15078d1a45c8afa348e16d93ba8e372b2d15d183ec2317fd18982a11996dbe73',
+      requestedTimeout: '10m',
+      idempotencyKey: 'scale-payment-gateway-3-to-5',
+      argsDigest: 'sha256:8bbf3f2bf7c6957c439313aec1465c962b3e8574cc5899a331469ac2db613de1',
+    },
+    status: {
+      phase: 'Failed',
+      owner: 'admin',
+      environment: 'prod',
+      requiredAuthorityApprovers: 2,
+      decisionDeadline: minutesAgo(15),
+      consent: {
+        user: 'admin',
+        decision: 'approve',
+        at: minutesAgo(17),
+        digest: 'sha256:15078d1a45c8afa348e16d93ba8e372b2d15d183ec2317fd18982a11996dbe73',
+      },
+      approvals: [
+        {
+          user: 'admin',
+          at: minutesAgo(17),
+          digest: 'sha256:15078d1a45c8afa348e16d93ba8e372b2d15d183ec2317fd18982a11996dbe73',
+        },
+        {
+          user: 'live-tenant-admin',
+          at: minutesAgo(16),
+          digest: 'sha256:15078d1a45c8afa348e16d93ba8e372b2d15d183ec2317fd18982a11996dbe73',
+        },
+      ],
+      escalation: { reason: 'QuorumNotMet', at: minutesAgo(17) },
+      execution: {
+        attemptUID: 'attempt-mr-501c2f253bd64534',
+        executor: 'live-tenant-admin',
+        startedAt: minutesAgo(16),
+        finishedAt: minutesAgo(15.95),
+        outcome: 'Failed',
+        memberRequestUID: 'member-req-mr-501c2f253bd64534',
+        message: '成员写入失败：目标对象的 resourceVersion 已变化（TARGET_CHANGED），Kubernetes 拒绝了本次写入；请重新提交申请。',
+      },
+      message: '执行失败：目标对象的 resourceVersion 已变化（TARGET_CHANGED），平台不会自动重试。',
+      policies: onlineBusinessPolicies,
+      observedGeneration: 1,
+    },
+  },
+  {
+    // Unknown: the write outcome is unknown; the platform never retries itself.
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'ModificationRequest',
+    metadata: {
+      name: 'mr-cb31f3aa60a3d9ef',
+      namespace: modificationNamespace,
+      uid: 'mr-cb31f3aa60a3d9ef-uid',
+      creationTimestamp: minutesAgo(45),
+    },
+    spec: {
+      sessionRef: shopSessionRef,
+      groupRef: agentGroupRef,
+      target: paymentGatewayStagingTarget('79226'),
+      operation: {
+        tool: 'request_set_container_image',
+        version: 'v1',
+        container: 'app',
+        image: 'registry.example.com/shop/payment:v1.9.3',
+      },
+      preview: {
+        summary:
+          '将 shop-staging/Deployment payment-gateway 的容器 app 镜像从 registry.example.com/shop/payment:v1.9.2 更换为 registry.example.com/shop/payment:v1.9.3',
+        changes: [
+          {
+            field: 'spec.template.spec.containers[0].image',
+            from: 'registry.example.com/shop/payment:v1.9.2',
+            to: 'registry.example.com/shop/payment:v1.9.3',
+          },
+        ],
+        impact: '将触发工作负载滚动更新',
+        snapshotRef: modificationSnapshotRef('mr-cb31f3aa60a3d9ef'),
+      },
+      reason: '支付回调签名校验升级，需要灰度到预发命名空间验证。',
+      requestDigest: 'sha256:962b96035a1dc0cc53c91186956f7eb9966cdc1ac4fdfbc491c1b51640103f97',
+      requestedTimeout: '10m',
+      idempotencyKey: 'image-payment-gateway-v1.9.3',
+      argsDigest: 'sha256:5c7ee500557e4bd89ec93831f8717b84a499d6cbafa7d6b0b839fb69386b6075',
+    },
+    status: {
+      phase: 'Unknown',
+      owner: 'admin',
+      environment: 'prod',
+      requiredAuthorityApprovers: 2,
+      decisionDeadline: minutesAgo(35),
+      consent: {
+        user: 'admin',
+        decision: 'approve',
+        at: minutesAgo(37),
+        digest: 'sha256:962b96035a1dc0cc53c91186956f7eb9966cdc1ac4fdfbc491c1b51640103f97',
+      },
+      approvals: [
+        {
+          user: 'admin',
+          at: minutesAgo(37),
+          digest: 'sha256:962b96035a1dc0cc53c91186956f7eb9966cdc1ac4fdfbc491c1b51640103f97',
+        },
+        {
+          user: 'live-tenant-admin',
+          at: minutesAgo(36),
+          digest: 'sha256:962b96035a1dc0cc53c91186956f7eb9966cdc1ac4fdfbc491c1b51640103f97',
+        },
+      ],
+      escalation: { reason: 'QuorumNotMet', at: minutesAgo(37) },
+      execution: {
+        attemptUID: 'attempt-mr-cb31f3aa60a3d9ef',
+        executor: 'live-tenant-admin',
+        startedAt: minutesAgo(36),
+        finishedAt: minutesAgo(35.9),
+        outcome: 'Unknown',
+        memberRequestUID: 'member-req-mr-cb31f3aa60a3d9ef',
+        message: '成员写入结果未知：请求超时，无法确认写入是否生效；平台不会自动重试，请人工核对目标状态。',
+      },
+      message: '执行结果未知：请求超时；请人工核对目标状态，平台不会自动重试。',
+      policies: onlineBusinessPolicies,
+      observedGeneration: 1,
+    },
+  },
+  {
+    // Another tenant's pending request: visible to the platform administrator
+    // but read-only, because the platform administrator is neither its owner
+    // nor an authority over data-ai. This is the `why` row in the queue.
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'ModificationRequest',
+    metadata: {
+      name: 'mr-fe68749c59a417b0',
+      namespace: 'data-platform',
+      uid: 'mr-fe68749c59a417b0-uid',
+      creationTimestamp: minutesAgo(2),
+    },
+    spec: {
+      sessionRef: { namespace: 'data-platform', name: 'sess-data-pipeline', uid: 'sess-data-pipeline-uid' },
+      groupRef: { name: 'data-pipeline', namespace: 'data-platform', cluster: 'staging-hangzhou', uid: 'rg-data-pipeline-4d7e2a91' },
+      target: dataPipelineTarget('66104'),
+      operation: { tool: 'request_scale_workload', version: 'v1', replicas: 4 },
+      preview: {
+        summary: '将 data-platform/Deployment data-pipeline 的副本数从 2 调整为 4',
+        changes: [{ field: 'spec.replicas', from: '2', to: '4' }],
+        impact: '预计新增 2 个 Pod',
+        snapshotRef: modificationSnapshotRef('mr-fe68749c59a417b0', 'data-platform'),
+      },
+      reason: '数据管道夜间批处理任务积压，需要临时扩容两个副本；由数据与智能中心管理员审批。',
+      requestDigest: 'sha256:8024538fc65c5f16bc16bd4ba797f08dfbea7b5cb11c05beacc567e3665b524f',
+      requestedTimeout: '10m',
+      idempotencyKey: 'scale-data-pipeline-2-to-4',
+      argsDigest: 'sha256:ef4d73724230c9c139297f47344959135bb0feed1cd5f9989ce7e6a95795e098',
+    },
+    status: {
+      phase: 'PendingAuthority',
+      owner: 'zhang.wei',
+      environment: 'prod',
+      requiredAuthorityApprovers: 2,
+      decisionDeadline: minutesFromNow(8),
+      consent: {
+        user: 'zhang.wei',
+        decision: 'approve',
+        at: minutesAgo(1),
+        digest: 'sha256:8024538fc65c5f16bc16bd4ba797f08dfbea7b5cb11c05beacc567e3665b524f',
+      },
+      approvals: [
+        {
+          user: 'data-ai-admin',
+          at: minutesAgo(1),
+          digest: 'sha256:8024538fc65c5f16bc16bd4ba797f08dfbea7b5cb11c05beacc567e3665b524f',
+        },
+      ],
+      escalation: { reason: 'QuorumNotMet', at: minutesAgo(1) },
+      message: '所有者已同意并计入 1/2 位审批；还需 1 位目标范围管理员审批。',
+      policies: dataAiPolicies,
+      observedGeneration: 1,
+    },
+  },
+]
+
+// The normalized workload state each request pinned at submission. The
+// technical endpoint renders these as YAML; the diff shows only the typed
+// change the operation makes, never server-managed metadata or status.
+const modificationSnapshotWorkloads: Record<string, { replicas: number; image: string; project: string; tenant: string }> = {
+  'shop-staging/shop-web': {
+    replicas: 6,
+    image: 'registry.example.com/shop/web:v2.8.1',
+    project: 'online-business',
+    tenant: 'digital-retail',
+  },
+  'online-shop/shop-web': {
+    replicas: 6,
+    image: 'registry.example.com/shop/web:v2.8.0',
+    project: 'online-business',
+    tenant: 'digital-retail',
+  },
+  'shop-staging/order-service': {
+    replicas: 4,
+    image: 'registry.example.com/shop/order:v3.4.0',
+    project: 'online-business',
+    tenant: 'digital-retail',
+  },
+  'shop-staging/payment-gateway': {
+    replicas: 3,
+    image: 'registry.example.com/shop/payment:v1.9.2',
+    project: 'online-business',
+    tenant: 'digital-retail',
+  },
+  'member-center/search-api': {
+    replicas: 2,
+    image: 'registry.example.com/shop/search:v1.2.0',
+    project: 'customer-growth',
+    tenant: 'digital-retail',
+  },
+  'data-platform/data-pipeline': {
+    replicas: 2,
+    image: 'registry.example.com/ai/pipeline:v0.9.7',
+    project: 'data-ai',
+    tenant: 'data-ai',
+  },
+}
+
+function modificationWorkloadYaml(
+  target: AgentModificationTarget,
+  workload: { project: string; tenant: string },
+  replicas: number,
+  image: string,
+  restartAnnotation?: string,
+): string {
+  return [
+    `apiVersion: ${target.apiVersion}`,
+    `kind: ${target.kind}`,
+    'metadata:',
+    '  labels:',
+    `    app: ${target.name}`,
+    `    app.kubernetes.io/name: ${target.name}`,
+    `    kubecube.io/project: ${workload.project}`,
+    `    kubecube.io/tenant: ${workload.tenant}`,
+    `  name: ${target.name}`,
+    `  namespace: ${target.namespace}`,
+    'spec:',
+    `  replicas: ${replicas}`,
+    '  selector:',
+    '    matchLabels:',
+    `      app: ${target.name}`,
+    '  template:',
+    '    metadata:',
+    ...(restartAnnotation ? ['      annotations:', `        kubecube.io/modification-request: ${restartAnnotation}`] : []),
+    '      labels:',
+    `        app: ${target.name}`,
+    '    spec:',
+    '      containers:',
+    `      - image: ${image}`,
+    '        name: app',
+    '        resources:',
+    '          limits:',
+    '            cpu: "1"',
+    '            memory: 1Gi',
+    '          requests:',
+    '            cpu: 250m',
+    '            memory: 256Mi',
+    '',
+  ].join('\n')
+}
+
+/** A single-hunk unified diff, matching the backend's before.yaml/after.yaml shape. */
+function modificationSnapshotDiff(before: string, after: string): string {
+  const beforeLines = before.replace(/\n$/, '').split('\n')
+  const afterLines = after.replace(/\n$/, '').split('\n')
+  let start = 0
+  while (start < beforeLines.length && start < afterLines.length && beforeLines[start] === afterLines[start]) start += 1
+  let endBefore = beforeLines.length
+  let endAfter = afterLines.length
+  while (endBefore > start && endAfter > start && beforeLines[endBefore - 1] === afterLines[endAfter - 1]) {
+    endBefore -= 1
+    endAfter -= 1
+  }
+  const context = 3
+  const from = Math.max(0, start - context)
+  const toBefore = Math.min(beforeLines.length, endBefore + context)
+  const toAfter = Math.min(afterLines.length, endAfter + context)
+  return [
+    '--- before.yaml',
+    '+++ after.yaml',
+    `@@ -${from + 1},${toBefore - from} +${from + 1},${toAfter - from} @@`,
+    ...beforeLines.slice(from, start).map((line) => ` ${line}`),
+    ...beforeLines.slice(start, endBefore).map((line) => `-${line}`),
+    ...afterLines.slice(start, endAfter).map((line) => `+${line}`),
+    ...beforeLines.slice(endBefore, toBefore).map((line) => ` ${line}`),
+    '',
+  ].join('\n')
+}
+
+function modificationTechnicalOf(request: AgentModificationRequest): AgentModificationTechnical {
+  const target = request.spec.target
+  const operation = request.spec.operation
+  const workload = modificationSnapshotWorkloads[`${target.namespace}/${target.name}`] || {
+    replicas: 1,
+    image: 'registry.example.com/shop/app:v1.0.0',
+    project: '',
+    tenant: '',
+  }
+  const before = modificationWorkloadYaml(target, workload, workload.replicas, workload.image)
+  let after = before
+  if (operation.tool === 'request_scale_workload') {
+    after = modificationWorkloadYaml(target, workload, operation.replicas ?? workload.replicas, workload.image)
+  } else if (operation.tool === 'request_set_container_image') {
+    after = modificationWorkloadYaml(target, workload, workload.replicas, operation.image || workload.image)
+  } else if (operation.tool === 'request_restart_workload') {
+    after = modificationWorkloadYaml(target, workload, workload.replicas, workload.image, request.metadata.name)
+  }
+  return {
+    requestId: request.metadata.name,
+    target: { ...target },
+    snapshot: {
+      before,
+      diff: modificationSnapshotDiff(before, after),
+    },
+    note: '只读快照，来自提交时目标；不是执行输入。',
+  }
+}
+
+/**
+ * The read-only technical evidence for each request, keyed by
+ * `<namespace>/<name>`.
+ *
+ * It mirrors the normalized YAML and unified diff the backend stores in the
+ * request's `-tech` ConfigMap. It contains no Secret content and is never an
+ * execution input; the mock only renders it for the collapsed technical panel.
+ */
+export const agentModificationTechnicals: Record<string, AgentModificationTechnical> = Object.fromEntries(
+  agentModificationRequests.map((request) => [
+    `${request.metadata.namespace || ''}/${request.metadata.name}`,
+    modificationTechnicalOf(request),
+  ]),
+)

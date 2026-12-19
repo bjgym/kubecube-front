@@ -10,8 +10,15 @@ import type { RoleIdentities } from '@/types/api'
  */
 export type AgentTab = 'groups' | 'approvals'
 
-/** The two request queues a manager can see inside 审批. */
-export type AgentApprovalKind = 'permission' | 'change'
+/**
+ * The queues and policy pane inside 审批.
+ *
+ * Permission and change queues belong to reviewers and managers. Modification
+ * requests and their standing policies are open to every session owner; a
+ * reviewer has no modification decision role, so a reviewer-only account never
+ * receives the modification or policy panes.
+ */
+export type AgentApprovalKind = 'permission' | 'change' | 'modification' | 'policy'
 
 export interface AgentTabOption {
   value: AgentTab
@@ -40,20 +47,24 @@ export function isAgentManager(identities: RoleIdentities | undefined): boolean 
   return Boolean(identities?.platformAdmin || identities?.tenantAdmin || identities?.projectAdmin)
 }
 
-/** The tabs this identity may open. A reviewer-only account sees its queue. */
+/**
+ * The tabs this identity may open. A manager administers groups and approvals;
+ * an ordinary account still owns sessions, so it reaches its modification
+ * queue and owner policy through 审批. A reviewer-only account sees its
+ * permission queue.
+ */
 export function agentTabsFor(identities: RoleIdentities | undefined, options: AgentTabOptions = {}): AgentTab[] {
   if (options.restricted) return GRAIN_TABS
+  if (!identities) return ALL_TABS
   if (isAgentManager(identities)) return ALL_TABS
   if (identities?.reviewer) return ['approvals']
-  // The page policy already refuses an identity with no agent role; keeping the
-  // full list here avoids rendering a blank page while the identity is unknown.
-  return ALL_TABS
+  return ['approvals']
 }
 
 /** The tab to open when the URL names none, or names one this identity cannot use. */
 export function agentDefaultTab(identities: RoleIdentities | undefined, options: AgentTabOptions = {}): AgentTab {
   if (options.restricted) return 'groups'
-  return identities?.reviewer && !isAgentManager(identities) ? 'approvals' : 'groups'
+  return identities && !isAgentManager(identities) ? 'approvals' : 'groups'
 }
 
 /**
@@ -92,17 +103,44 @@ export function agentGrainUnsupportedTab(search: string): AgentTab | null {
   return null
 }
 
-/** Which approval queue is open inside 审批. */
+/** The approval panes this identity may open, in display order. */
+export function agentApprovalKindsFor(identities: RoleIdentities | undefined): AgentApprovalKind[] {
+  if (isAgentManager(identities)) return ['permission', 'change', 'modification', 'policy']
+  if (identities?.reviewer) return ['permission']
+  return ['modification', 'policy']
+}
+
+/** Which approval pane is open inside 审批. */
 export function agentApprovalFromSearch(search: string, identities: RoleIdentities | undefined): AgentApprovalKind {
-  if (!isAgentManager(identities)) return 'permission'
+  const kinds = agentApprovalKindsFor(identities)
+  const fallback: AgentApprovalKind = kinds.includes('permission') ? 'permission' : 'modification'
   const params = new URLSearchParams(search.replace(/^\?/, ''))
-  if (params.get('approval') === 'change' || params.get('tab') === 'changes') return 'change'
-  return 'permission'
+  const requested = params.get('approval')
+  if (requested === 'change' || params.get('tab') === 'changes') {
+    return kinds.includes('change') ? 'change' : fallback
+  }
+  if (requested === 'permission' || requested === 'modification' || requested === 'policy') {
+    if (kinds.includes(requested)) return requested
+  }
+  return fallback
 }
 
 /** The selected resource group from `?group=`. */
 export function agentGroupFromSearch(search: string): string {
   return new URLSearchParams(search.replace(/^\?/, '')).get('group') || ''
+}
+
+/** The request a deep link names, as `namespace/name`, or null when malformed. */
+export function agentRequestFromSearch(search: string): { namespace: string; name: string } | null {
+  const raw = new URLSearchParams(search.replace(/^\?/, '')).get('request') || ''
+  const slash = raw.indexOf('/')
+  if (slash <= 0 || slash === raw.length - 1) return null
+  return { namespace: raw.slice(0, slash), name: raw.slice(slash + 1) }
+}
+
+/** The canonical `request` query value for one record. */
+export function agentRequestQuery(namespace: string, name: string): string {
+  return `${namespace}/${name}`
 }
 
 /**

@@ -46,6 +46,11 @@ export type AgentTool =
   | 'run_smoke_test'
   | 'destroy_sandbox'
   | 'propose_change'
+  | 'agent_environment'
+  | 'request_scale_workload'
+  | 'request_set_container_image'
+  | 'request_restart_workload'
+  | 'request_delete_workload'
 
 /** The group-reading tools an AgentPermission may narrow. */
 export const agentReadTools: AgentTool[] = [
@@ -136,6 +141,8 @@ export interface AgentPermissionResolved {
 export interface AgentApprovalRecord {
   user: string
   at: string
+  /** Digest of the modification request content this approval covers. */
+  digest?: string
 }
 
 export interface AgentMemberRef {
@@ -390,6 +397,158 @@ export interface AgentPermissionRequest {
 /** How the caller stands in relation to one request. */
 export type AgentRequestAccess = 'none' | 'readonly' | 'decide'
 
+export type AgentModificationRequestPhase =
+  'PendingUser' | 'PendingAuthority' | 'Executing' | 'Applied' | 'Rejected' | 'TimedOut' | 'Cancelled' | 'Failed' | 'Unknown'
+
+export type AgentModificationExecutionOutcome = 'Applied' | 'Failed' | 'Unknown'
+
+export type AgentConsentDecision = 'approve' | 'reject'
+
+export interface AgentModificationTarget {
+  cluster: string
+  apiVersion: string
+  kind: string
+  namespace: string
+  name: string
+  uid: string
+  resourceVersion: string
+}
+
+export interface AgentModificationOperation {
+  tool: string
+  version: string
+  replicas?: number
+  container?: string
+  image?: string
+}
+
+export interface AgentModificationFieldChange {
+  field: string
+  from: string
+  to: string
+}
+
+export interface AgentModificationPreview {
+  summary: string
+  changes?: AgentModificationFieldChange[]
+  impact?: string
+  snapshotRef?: AgentObjectRef
+}
+
+export interface AgentModificationRequestSpec {
+  sessionRef: AgentObjectRef
+  groupRef: AgentGroupRef
+  target: AgentModificationTarget
+  operation: AgentModificationOperation
+  preview: AgentModificationPreview
+  reason: string
+  requestDigest: string
+  requestedTimeout?: string
+  idempotencyKey: string
+  argsDigest: string
+}
+
+export interface AgentConsentRecord {
+  user: string
+  decision: AgentConsentDecision
+  at: string
+  digest?: string
+  message?: string
+}
+
+export interface AgentEscalationRecord {
+  reason: string
+  at: string
+}
+
+export interface AgentModificationExecution {
+  attemptUID: string
+  executor: string
+  startedAt?: string
+  finishedAt?: string
+  outcome?: AgentModificationExecutionOutcome
+  memberRequestUID?: string
+  message?: string
+}
+
+export interface AgentModificationRequestStatus {
+  phase?: AgentModificationRequestPhase
+  owner?: string
+  environment?: AgentEnvironment
+  requiredAuthorityApprovers?: number
+  decisionDeadline?: string
+  consent?: AgentConsentRecord
+  approvals?: AgentApprovalRecord[]
+  escalation?: AgentEscalationRecord
+  policies?: AgentObjectRef[]
+  rejectedByPolicy?: AgentObjectRef
+  execution?: AgentModificationExecution
+  message?: string
+  conditions?: AgentCondition[]
+  observedGeneration?: number
+}
+
+export interface AgentModificationRequest {
+  apiVersion?: string
+  kind?: string
+  metadata: KubeMetadata
+  spec: AgentModificationRequestSpec
+  status?: AgentModificationRequestStatus
+}
+
+/**
+ * One modification request as the server says the caller may act on it.
+ *
+ * `actions` is the exact set the backend will accept from this caller right
+ * now. The console renders only these and never derives authority or quorum
+ * from roles, approvals or counters of its own.
+ */
+export interface AgentModificationRequestView {
+  request: AgentModificationRequest
+  access: AgentRequestAccess
+  tenant?: string
+  project?: string
+  decidable: boolean
+  why?: string
+  remainingApprovals: number
+  willExecute: boolean
+  actions?: string[]
+  canCancel: boolean
+}
+
+export interface AgentModificationSnapshot {
+  before: string
+  diff: string
+  truncated?: boolean
+}
+
+export interface AgentModificationTechnical {
+  requestId: string
+  target: AgentModificationTarget
+  snapshot: AgentModificationSnapshot
+  note?: string
+}
+
+export type AgentModificationPolicyScope = 'owner' | 'tenant' | 'project' | 'platform'
+export type AgentModificationPolicyDefaultAction = 'Manual' | 'Reject'
+
+export interface AgentModificationPolicySpec {
+  scope: AgentModificationPolicyScope
+  owner?: string
+  tenant?: string
+  project?: string
+  defaultAction?: AgentModificationPolicyDefaultAction
+  decisionTimeout?: string
+  allowedTools?: AgentTool[]
+}
+
+export interface AgentModificationPolicy {
+  apiVersion?: string
+  kind?: string
+  metadata: KubeMetadata
+  spec: AgentModificationPolicySpec
+}
+
 /**
  * One request as the caller sees it.
  *
@@ -456,7 +615,7 @@ export interface AgentChangeRequest {
  */
 export interface AgentReceipt {
   requestId: string
-  kind: 'PermissionRequest' | 'ChangeRequest' | 'SmokeTest' | string
+  kind: 'PermissionRequest' | 'ChangeRequest' | 'ModificationRequest' | 'SmokeTest' | string
   phase: string
   waitingOn?: string[]
   nextAction?: 'await' | 'done' | string

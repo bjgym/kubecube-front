@@ -7,6 +7,9 @@ import type { AgentList, ResourceGroup } from '@/types/agent'
 export interface AgentScope {
   cluster: string
   namespace: string
+  /** The selected tenant/project, used only to prefill policy identity fields. */
+  tenant?: string
+  project?: string
   /** True when the operator chose 全部空间; namespace is then empty. */
   allNamespaces: boolean
   clusters: Array<{ value: string; label: string; disabled?: boolean; title?: string }>

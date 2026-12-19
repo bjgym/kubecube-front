@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest'
 import {
   AGENT_TAB_OPTIONS,
   agentApprovalFromSearch,
+  agentApprovalKindsFor,
   agentDefaultTab,
   agentGrainUnsupportedTab,
   agentGroupFromSearch,
+  agentRequestFromSearch,
+  agentRequestQuery,
   agentSearchWith,
   agentTabFromSearch,
   agentTabsFor,
@@ -16,6 +19,7 @@ const platformAdmin = { platformAdmin: true }
 const tenantAdmin = { tenantAdmin: true }
 const projectAdmin = { projectAdmin: true }
 const reviewer = { reviewer: true }
+const owner = {}
 
 describe('agent tabs by identity', () => {
   it('gives every manager the two surfaces', () => {
@@ -34,10 +38,26 @@ describe('agent tabs by identity', () => {
     expect(agentTabFromSearch('?tab=groups', reviewer)).toBe('approvals')
   })
 
+  it('gives an ordinary session owner the approval surface and its modification panes', () => {
+    expect(agentTabsFor(owner)).toEqual(['approvals'])
+    expect(agentDefaultTab(owner)).toBe('approvals')
+    expect(agentTabFromSearch('', owner)).toBe('approvals')
+    expect(agentTabFromSearch('?tab=groups', owner)).toBe('approvals')
+    expect(agentTabFromSearch('?tab=approvals', owner)).toBe('approvals')
+    expect(agentApprovalKindsFor(owner)).toEqual(['modification', 'policy'])
+    expect(agentApprovalFromSearch('', owner)).toBe('modification')
+    expect(agentApprovalFromSearch('?tab=approvals&approval=policy', owner)).toBe('policy')
+    // Queues reserved to managers and reviewers are not reachable by a plain owner.
+    expect(agentApprovalFromSearch('?tab=approvals&approval=permission', owner)).toBe('modification')
+    expect(agentApprovalFromSearch('?tab=approvals&approval=change', owner)).toBe('modification')
+    expect(agentApprovalFromSearch('?tab=changes', owner)).toBe('modification')
+  })
+
   it('keeps a reviewer who is also a manager on the manager default', () => {
     const both = { ...reviewer, platformAdmin: true }
     expect(agentTabsFor(both)).toHaveLength(2)
     expect(agentDefaultTab(both)).toBe('groups')
+    expect(agentApprovalKindsFor(both)).toEqual(['permission', 'change', 'modification', 'policy'])
   })
 
   it('accepts an allowed tab from the URL and ignores an unknown one', () => {
@@ -88,6 +108,9 @@ describe('approval queue selection', () => {
     expect(agentApprovalFromSearch('?tab=approvals', platformAdmin)).toBe('permission')
     expect(agentApprovalFromSearch('?tab=approvals&approval=permission', platformAdmin)).toBe('permission')
     expect(agentApprovalFromSearch('?tab=approvals&approval=change', platformAdmin)).toBe('change')
+    expect(agentApprovalFromSearch('?tab=approvals&approval=modification', platformAdmin)).toBe('modification')
+    expect(agentApprovalFromSearch('?tab=approvals&approval=policy', platformAdmin)).toBe('policy')
+    expect(agentApprovalKindsFor(platformAdmin)).toEqual(['permission', 'change', 'modification', 'policy'])
   })
 
   it('keeps old bookmarks pointing at the queue they named', () => {
@@ -98,6 +121,10 @@ describe('approval queue selection', () => {
   it('never opens the change queue for a reviewer-only account', () => {
     expect(agentApprovalFromSearch('?tab=approvals&approval=change', reviewer)).toBe('permission')
     expect(agentApprovalFromSearch('?tab=changes', reviewer)).toBe('permission')
+    expect(agentApprovalKindsFor(reviewer)).toEqual(['permission'])
+    // A reviewer holds no modification decision role, so those panes are not offered.
+    expect(agentApprovalFromSearch('?tab=approvals&approval=modification', reviewer)).toBe('permission')
+    expect(agentApprovalFromSearch('?tab=approvals&approval=policy', reviewer)).toBe('permission')
   })
 })
 
@@ -115,6 +142,19 @@ describe('agent URL state', () => {
   it('reads the selected group from the query', () => {
     expect(agentGroupFromSearch('?tab=sessions&group=cube-dev&cluster=pivot-cluster')).toBe('cube-dev')
     expect(agentGroupFromSearch('?tab=sessions')).toBe('')
+  })
+
+  it('parses and writes a stable request deep link', () => {
+    expect(agentRequestFromSearch('?tab=approvals&approval=modification&request=test-gym/mr-abc')).toEqual({
+      namespace: 'test-gym',
+      name: 'mr-abc',
+    })
+    expect(agentRequestFromSearch('?request=test-gym%2Fmr-abc')).toEqual({ namespace: 'test-gym', name: 'mr-abc' })
+    expect(agentRequestFromSearch('?request=missing-slash')).toBeNull()
+    expect(agentRequestFromSearch('?request=/leading')).toBeNull()
+    expect(agentRequestFromSearch('?request=trailing/')).toBeNull()
+    expect(agentRequestFromSearch('')).toBeNull()
+    expect(agentRequestQuery('test-gym', 'mr-abc')).toBe('test-gym/mr-abc')
   })
 
   it('builds console and detail paths without losing the scope query', () => {

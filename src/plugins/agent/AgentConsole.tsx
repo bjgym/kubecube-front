@@ -9,8 +9,10 @@ import type { ResourceGroup } from '@/types/agent'
 import {
   AGENT_TAB_OPTIONS,
   agentApprovalFromSearch,
+  agentApprovalKindsFor,
   agentGrainUnsupportedTab,
   agentGroupFromSearch,
+  agentRequestQuery,
   agentSearchWith,
   agentTabFromSearch,
   agentTabsFor,
@@ -62,9 +64,11 @@ export function AgentConsole({
 }) {
   const auth = useAuthState()
   const manager = isAgentManager(auth.identities)
+  const reviewerOnly = Boolean(auth.identities?.reviewer && !manager)
   const tabs = AGENT_TAB_OPTIONS.filter((option) => agentTabsFor(auth.identities, { restricted }).includes(option.value))
   const activeTab = agentTabFromSearch(search, auth.identities, { restricted })
   const approvalKind = agentApprovalFromSearch(search, auth.identities)
+  const approvalKinds = agentApprovalKindsFor(auth.identities)
   // A grain workspace has no authorization or approval queue. A bookmark that
   // still names one keeps its URL but opens an unsupported notice instead of
   // calling a read the backend would refuse.
@@ -135,7 +139,11 @@ export function AgentConsole({
           <>
             {restricted
               ? '把要交给 AI 读取的资源圈进资源组，为只读会话签发接入配置；受限工作空间不提供权限申请与审批。'
-              : '把要交给 AI 读取的资源圈进资源组，为会话签发接入配置；AI 的权限申请和沙箱变更在这里审批。'}
+              : manager
+                ? '把要交给 AI 读取的资源圈进资源组，为会话签发接入配置；AI 的权限申请、变更单、修改申请与修改策略在这里处理。'
+                : reviewerOnly
+                  ? '查看并处理 AI 提交的权限申请；审批人账号不参与修改申请的审批。'
+                  : '查看并处理你的 AI 会话提交的修改申请：所有者先同意，目标范围管理员完成最终审批，最后一位审批人立即执行一次绑定修改。'}
             {clusterReady ? (
               <>
                 {' '}
@@ -156,8 +164,10 @@ export function AgentConsole({
               </>
             ) : restricted ? (
               ' 资源组与只读会话需要先在页面顶部选择集群。'
-            ) : (
+            ) : manager ? (
               ' 资源组需要先在页面顶部选择集群；审批可直接查看。'
+            ) : (
+              ' 修改申请与策略可直接查看，无需先选择集群。'
             )}
           </>
         }
@@ -216,8 +226,22 @@ export function AgentConsole({
             <ApprovalsView
               api={api}
               kind={approvalKind}
-              onKindChange={(kind) => navigate(agentConsolePath(search, { tab: 'approvals', approval: kind }))}
-              showChangeRequests={manager}
+              kinds={approvalKinds}
+              onKindChange={(kind) => navigate(agentConsolePath(search, { tab: 'approvals', approval: kind, request: null }))}
+              search={search}
+              onSearchChange={(request) =>
+                navigate(
+                  agentConsolePath(search, {
+                    tab: 'approvals',
+                    approval: 'modification',
+                    request: request ? agentRequestQuery(request.namespace, request.name) : null,
+                  }),
+                )
+              }
+              identities={auth.identities}
+              currentUser={auth.user?.AccountId || ''}
+              tenant={scope.tenant}
+              project={scope.project}
             />
           ) : null}
         </>

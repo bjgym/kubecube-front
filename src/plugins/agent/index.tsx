@@ -48,6 +48,8 @@ function AgentStandalonePage({ ctx }: { ctx: Context }) {
       scope={{
         cluster: scope.cluster,
         namespace: scope.namespace,
+        tenant: scope.tenant,
+        project: scope.project,
         allNamespaces: scope.allNamespaces,
         clusters: scope.clusters.map((cluster) => clusterTargetOption(cluster, cluster.clusterDisplayName || cluster.clusterName)),
         namespaces: scope.namespaces.map((namespace) => namespace.metadata.name),
@@ -132,7 +134,9 @@ export const agentPlugin: Plugin.Object<void> = {
       area: 'control',
       label: '智能体申请中心',
       showScope: true,
-      policy: { feature: 'mcp', roles: ['platformAdmin', 'tenantAdmin', 'projectAdmin', 'reviewer'] },
+      // Session owners reach their own modification queue here, so the page is
+      // authenticated-only; server-derived views decide what each row allows.
+      policy: { feature: 'mcp' },
       component: () => <AgentStandalonePage ctx={ctx} />,
     })
   },

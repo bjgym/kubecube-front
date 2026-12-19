@@ -71,13 +71,12 @@ export const baselinePolicies: Array<PolicyEntry> = [
   { prefix: '/control/netmgmt', policy: { feature: 'netmgmt', requiresManager: true } },
   { prefix: '/control/baseline', policy: { feature: 'agentenv' } },
   { prefix: '/control/agentenv', policy: { feature: 'agentenv' } },
-  // The MCP application centre, open to the administrators and to the reviewer.
-  //
-  // A reviewer is somebody the platform bound to `reviewer` to decide permission
-  // requests, and they are often neither a tenant nor a project administrator.
-  // Naming the role here rather than reusing `requiresManager` is what lets them
-  // in without also letting them into every administrator page.
-  { prefix: '/control/agent', policy: { feature: 'mcp', roles: ['platformAdmin', 'tenantAdmin', 'projectAdmin', 'reviewer'] } },
+  // The MCP application centre is owner-accessible: a session owner must be
+  // able to consent to or reject the modification requests their own session
+  // submitted, so authentication and the MCP feature are the only gates here.
+  // The server still decides which queues and records each identity can read
+  // and act on; the tabs a role cannot use are hidden inside the console.
+  { prefix: '/control/agent', policy: { feature: 'mcp' } },
 ]
 
 export function policyForPath(path: string): PagePolicy {

@@ -83,20 +83,20 @@ describe('page policy', () => {
     expect(canAccessPath('/control/agentenv', normal, { ...features, agentenv: false }, true)).toBe(false)
   })
 
-  it('opens the agent centre to a reviewer without opening the administrator pages', () => {
-    // The reviewer decides permission requests; that page is theirs. The
-    // administrator pages are not, and a reviewer is not a manager, so the
-    // generic platform entry and the generic control manager entry stay shut.
-    expect(policyForPath('/control/agent')).toEqual({
-      feature: 'mcp',
-      roles: ['platformAdmin', 'tenantAdmin', 'projectAdmin', 'reviewer'],
-    })
+  it('opens the agent centre to session owners and reviewers without opening administrator pages', () => {
+    // Session owners need the page to consent to or reject modification
+    // requests their own sessions submit; server-derived views still decide
+    // every row. A reviewer also reaches its permission queue, while the
+    // administrator pages stay shut for both identities.
+    expect(policyForPath('/control/agent')).toEqual({ feature: 'mcp' })
     expect(canAccessPath('/control/agent', reviewer, features, true)).toBe(true)
     expect(canAccessPath('/control/agent', platform, features, true)).toBe(true)
     expect(canAccessPath('/control/agent', tenant, features, true)).toBe(true)
-    expect(canAccessPath('/control/agent', normal, features, true)).toBe(false)
+    expect(canAccessPath('/control/agent', normal, features, true)).toBe(true)
     expect(canAccessPath('/control/agent', reviewer, { ...features, mcp: false }, true)).toBe(false)
+    expect(canAccessPath('/control/agent', normal, { ...features, mcp: false }, true)).toBe(false)
     expect(canAccessPath('/control/netmgmt', reviewer, features, true)).toBe(false)
+    expect(canAccessPath('/control/netmgmt', normal, features, true)).toBe(false)
     expect(canAccessPath('/platform/tenant/tenant', reviewer, features, true)).toBe(false)
     expect(canAccessPath('/platform/monitor/list', reviewer, features, true)).toBe(false)
   })
