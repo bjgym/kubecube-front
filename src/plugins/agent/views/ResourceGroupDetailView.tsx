@@ -165,18 +165,18 @@ export function ResourceGroupDetailView({
           <GroupAIEnvironment group={record} cluster={groupCluster} restricted={restricted} />
           {advancedOpen ? (
             <>
-              {!restricted ? <GroupDefaultScope api={api} group={record} /> : null}
               {!restricted ? (
                 <GroupExtraPermissions api={api} group={record} cluster={groupCluster} scopeNamespaces={scopeNamespaces} ctx={ctx} />
               ) : null}
               {!restricted ? <PermissionSimulator api={api} group={record} cluster={groupCluster} /> : null}
               {!restricted ? <GroupSandboxNetwork api={api} group={record} cluster={groupCluster} /> : null}
-              <Panel className="mb-4">
+              <Panel className="mb-4" data-test="group-members">
                 <PanelBody>
                   <Section
                     title="组成员"
                     description="AI 只能读取这里列出的对象及其下级对象。点击「添加成员」把一个已有对象加入组；它的下级对象会自动纳入，无需逐个添加。"
                   >
+                    {!restricted ? <GroupDefaultScope api={api} group={record} /> : null}
                     <MemberList
                       api={api}
                       group={record}

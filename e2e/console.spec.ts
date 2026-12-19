@@ -1241,9 +1241,12 @@ test('group default read and session extra grants stay with the objects they bel
   await login(page, `/control/agent/resource-groups/online-shop/shop-web?${scope}`)
   await expandAdvancedConfiguration(page)
 
-  // The group page owns the default read scope (the baseline authorization).
-  const defaultScope = page.locator('[data-test="group-default-read-scope"]')
+  // The member section owns both the default read scope (the baseline
+  // authorization) and the member list it applies to.
+  const members = page.locator('[data-test="group-members"]')
+  const defaultScope = members.locator('[data-test="group-default-read-scope"]')
   await expect(defaultScope).toContainText('组默认读取')
+  await expect(members.locator('[data-test="member-list"]')).toBeVisible()
   await expect(defaultScope).toContainText('已启用')
   await defaultScope.locator('[data-test="pause-group-default"]').click()
   await page
