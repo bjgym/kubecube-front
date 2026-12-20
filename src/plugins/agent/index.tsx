@@ -114,6 +114,10 @@ export const agentPlugin: Plugin.Object<void> = {
 
     // The group detail path is a page again: a group is an object with its own
     // environment, UID, default mode and TTL, not a row that opens a tab.
+    // Like the centre itself it is reachable by any signed-in account with the
+    // feature on: an ordinary session owner opens a group page to configure a
+    // per-session policy, while the server and the RBAC-gated views still decide
+    // what each identity may read and act on.
     ctx.ui.place('page', {
       id: 'agent-group-page',
       order: 92,
@@ -121,7 +125,7 @@ export const agentPlugin: Plugin.Object<void> = {
       area: 'control',
       label: '资源组详情',
       showScope: false,
-      policy: { feature: 'mcp', roles: ['platformAdmin', 'tenantAdmin', 'projectAdmin', 'reviewer'] },
+      policy: { feature: 'mcp' },
       component: (props: PageProps) => (
         <ResourceGroupDetailRoute ctx={ctx} namespace={props.params.namespace || ''} name={props.params.name || ''} />
       ),

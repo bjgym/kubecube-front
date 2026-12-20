@@ -1,24 +1,27 @@
 import type { RoleIdentities } from '@/types/api'
 
 /**
- * The agent centre's two primary surfaces, and which identity may open each.
+ * The agent centre's three primary surfaces, and which identity may open each.
  *
  * A group owns its members, its default read scope and its sessions; a
- * session's extra authorizations live with the session. Approvals is the one
- * cross-cutting queue for the requests themselves. The old tab values are
- * still accepted from bookmarks and map onto these surfaces.
+ * session's extra authorizations and its default-approval policy live with the
+ * session. Approvals is the cross-cutting queue for requests. Policies holds
+ * the administrator guardrails (tenant, project, platform); session policies
+ * are configured from their session row. The old tab values are still accepted
+ * from bookmarks and map onto these surfaces.
  */
-export type AgentTab = 'groups' | 'approvals'
+export type AgentTab = 'groups' | 'approvals' | 'policies'
 
 /**
- * The queues and policy pane inside 审批.
+ * The queues inside 审批.
  *
  * Permission and change queues belong to reviewers and managers. Modification
- * requests and their standing policies are open to every session owner; a
- * reviewer has no modification decision role, so a reviewer-only account never
- * receives the modification or policy panes.
+ * requests are open to every session owner; a reviewer has no modification
+ * decision role, so a reviewer-only account never receives the modification
+ * pane. Session and administrator policies have their own surfaces and are not
+ * approval panes.
  */
-export type AgentApprovalKind = 'permission' | 'change' | 'modification' | 'policy'
+export type AgentApprovalKind = 'permission' | 'change' | 'modification'
 
 export interface AgentTabOption {
   value: AgentTab
@@ -38,6 +41,7 @@ export interface AgentTabOptions {
 export const AGENT_TAB_OPTIONS: readonly AgentTabOption[] = [
   { value: 'groups', label: '资源组' },
   { value: 'approvals', label: '审批' },
+  { value: 'policies', label: '策略' },
 ]
 
 const ALL_TABS: AgentTab[] = AGENT_TAB_OPTIONS.map((option) => option.value)
@@ -48,17 +52,18 @@ export function isAgentManager(identities: RoleIdentities | undefined): boolean 
 }
 
 /**
- * The tabs this identity may open. A manager administers groups and approvals;
- * an ordinary account still owns sessions, so it reaches its modification
- * queue and owner policy through 审批. A reviewer-only account sees its
- * permission queue.
+ * The tabs this identity may open. A manager administers groups, approvals and
+ * administrator guardrail policies. An ordinary account still owns sessions,
+ * so it reaches its groups and modification queue; its per-session default
+ * approval policy lives on the session row rather than in a top-level tab. A
+ * reviewer-only account sees its permission queue.
  */
 export function agentTabsFor(identities: RoleIdentities | undefined, options: AgentTabOptions = {}): AgentTab[] {
   if (options.restricted) return GRAIN_TABS
   if (!identities) return ALL_TABS
   if (isAgentManager(identities)) return ALL_TABS
   if (identities?.reviewer) return ['approvals']
-  return ['approvals']
+  return ['groups', 'approvals']
 }
 
 /** The tab to open when the URL names none, or names one this identity cannot use. */
@@ -72,17 +77,23 @@ export function agentDefaultTab(identities: RoleIdentities | undefined, options:
  *
  * Legacy values keep working: `permissions` now lives on the group and session
  * pages and maps to the group list, `sessions` maps there too, and `changes`
- * and `requests` are the two queues inside 审批.
+ * and `requests` are the two queues inside 审批. The removed policy pane's
+ * bookmarks (`?tab=policies`, or 审批's old `approval=policy`) map to 策略 when
+ * the identity may open it.
  */
 export function agentTabFromSearch(search: string, identities: RoleIdentities | undefined, options: AgentTabOptions = {}): AgentTab {
   const allowed = agentTabsFor(identities, options)
-  const requested = new URLSearchParams(search.replace(/^\?/, '')).get('tab')
+  const params = new URLSearchParams(search.replace(/^\?/, ''))
+  const requested = params.get('tab')
+  const approval = params.get('approval')
   const translated =
     requested === 'permissions' || requested === 'sessions'
       ? 'groups'
       : requested === 'changes' || requested === 'requests'
         ? 'approvals'
-        : requested
+        : requested === 'policy' || ((!requested || requested === 'approvals') && approval === 'policy')
+          ? 'policies'
+          : requested
   if (translated && (allowed as string[]).includes(translated)) return translated as AgentTab
   const fallback = agentDefaultTab(identities, options)
   return allowed.includes(fallback) ? fallback : (allowed[0] ?? 'groups')
@@ -92,22 +103,27 @@ export function agentTabFromSearch(search: string, identities: RoleIdentities | 
  * The tab a URL names that a namespace-grain workspace cannot open, or null.
  *
  * `?tab=approvals` stays in old bookmarks, and the old request/change paths
- * redirect onto it. In a grain workspace the console keeps the URL and states
- * the limitation instead of calling an API the backend refuses. The legacy
- * authorization and session tabs belong to the group list, which grain opens
- * normally.
+ * redirect onto it. A removed policy bookmark names 策略. In a grain workspace
+ * the console keeps the URL and states the limitation instead of calling an API
+ * the backend refuses. The legacy authorization and session tabs belong to the
+ * group list, which grain opens normally.
  */
 export function agentGrainUnsupportedTab(search: string): AgentTab | null {
-  const requested = new URLSearchParams(search.replace(/^\?/, '')).get('tab')
+  const params = new URLSearchParams(search.replace(/^\?/, ''))
+  const requested = params.get('tab')
+  const approval = params.get('approval')
+  if (requested === 'policies' || requested === 'policy' || ((!requested || requested === 'approvals') && approval === 'policy')) {
+    return 'policies'
+  }
   if (requested === 'approvals' || requested === 'changes' || requested === 'requests') return 'approvals'
   return null
 }
 
 /** The approval panes this identity may open, in display order. */
 export function agentApprovalKindsFor(identities: RoleIdentities | undefined): AgentApprovalKind[] {
-  if (isAgentManager(identities)) return ['permission', 'change', 'modification', 'policy']
+  if (isAgentManager(identities)) return ['permission', 'change', 'modification']
   if (identities?.reviewer) return ['permission']
-  return ['modification', 'policy']
+  return ['modification']
 }
 
 /** Which approval pane is open inside 审批. */
@@ -119,7 +135,7 @@ export function agentApprovalFromSearch(search: string, identities: RoleIdentiti
   if (requested === 'change' || params.get('tab') === 'changes') {
     return kinds.includes('change') ? 'change' : fallback
   }
-  if (requested === 'permission' || requested === 'modification' || requested === 'policy') {
+  if (requested === 'permission' || requested === 'modification') {
     if (kinds.includes(requested)) return requested
   }
   return fallback

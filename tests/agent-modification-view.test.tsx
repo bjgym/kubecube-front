@@ -9,6 +9,7 @@ import { ModificationRequestsView } from '@/plugins/agent/views/ModificationRequ
 import type {
   AgentApprovalRecord,
   AgentConsentRecord,
+  AgentModificationDefaultApprovalRecord,
   AgentModificationExecution,
   AgentModificationPolicy,
   AgentModificationRequestPhase,
@@ -25,6 +26,7 @@ function modificationRequest(overrides: {
   required?: number
   approvals?: AgentApprovalRecord[]
   consent?: AgentConsentRecord
+  defaultApproval?: AgentModificationDefaultApprovalRecord
   execution?: AgentModificationExecution
   message?: string
 }): AgentModificationRequest {
@@ -63,6 +65,7 @@ function modificationRequest(overrides: {
       decisionDeadline: '2026-12-19T10:10:00Z',
       approvals: overrides.approvals || [],
       consent: overrides.consent,
+      defaultApproval: overrides.defaultApproval,
       execution: overrides.execution,
       message: overrides.message,
     },
@@ -156,6 +159,46 @@ function rejectedView(name: string): AgentModificationRequestView {
       phase: 'Rejected',
       message: '变更窗口不合适',
       consent: { user: 'admin', decision: 'reject', at, message: '变更窗口不合适' },
+    }),
+    access: 'readonly',
+    decidable: false,
+    tenant: 'digital-retail',
+    project: 'test001',
+    remainingApprovals: 0,
+    willExecute: false,
+    actions: [],
+    canCancel: false,
+  }
+}
+
+function defaultApprovedView(name: string, phase: AgentModificationRequestPhase): AgentModificationRequestView {
+  const execution = {
+    attemptUID: `attempt-${name}`,
+    executor: 'admin',
+    startedAt: at,
+    ...(phase === 'Applied' ? { outcome: 'Applied' as const, finishedAt: at } : {}),
+    ...(phase === 'Failed' ? { outcome: 'Failed' as const, finishedAt: at, message: 'Kubernetes 拒绝了写入' } : {}),
+    ...(phase === 'Unknown' ? { outcome: 'Unknown' as const, finishedAt: at, message: '写入结果未知' } : {}),
+    ...(phase === 'Executing' ? { message: '默认审批通过，正在执行一次绑定写入' } : {}),
+  }
+  return {
+    request: modificationRequest({
+      name,
+      phase,
+      required: 0,
+      defaultApproval: {
+        policy: {
+          namespace: 'kubecube-system',
+          name: 'map-session-5c7a91e3d0b4',
+          uid: 'policy-map-session-5c7a91e3d0b4-uid',
+        },
+        tool: 'request_scale_workload',
+        owner: 'admin',
+        at,
+        digest: 'sha256:9f86d081884c7d659a2feaa0c55ad015',
+        message: '会话默认审批策略已预授权，跳过人工审批并以所有者身份执行一次。',
+      },
+      execution,
     }),
     access: 'readonly',
     decidable: false,
@@ -419,10 +462,97 @@ describe('modification request queue', () => {
   })
 })
 
+describe('default-approved modification requests', () => {
+  it('renders the default-approval badge and details without approval counters or human actions', async () => {
+    const api = createModificationApi([defaultApprovedView('mr-default-exec', 'Executing')])
+    render(withClient(queryClient(), <Harness api={api as unknown as AgentApi} />))
+
+    expect(await screen.findByText('将 test-gym/Deployment web 的副本数从 1 调整为 2')).toBeTruthy()
+    const row = screen.getByText('mr-default-exec').closest('tr')
+    expect(row).toBeTruthy()
+    expect(row!.textContent).toContain('执行中')
+    expect(row!.textContent).toContain('默认审批通过')
+    expect(row!.textContent).toContain('map-session-5c7a91e3d0b4')
+    expect(row!.textContent).toContain('执行人 admin')
+    // No misleading quorum counter and no human action for an auto-approved row.
+    expect(row!.textContent).not.toMatch(/审批 \d+ \/ \d+/)
+    expect(document.body.textContent).not.toMatch(/审批 \d+ \/ \d+/)
+    expect(row!.querySelector('[data-test="default-approval-tag-mr-default-exec"]')).toBeTruthy()
+    for (const action of ['consent', 'approve', 'reject', 'cancel']) {
+      expect(row!.querySelector(`[data-test="${action}-modification-mr-default-exec"]`)).toBeNull()
+    }
+    // Auto-approved rows are not "current read-only" rows.
+    expect(screen.queryByText('以下修改申请当前只读')).toBeNull()
+
+    fireEvent.click(button('open-modification-request-mr-default-exec'))
+    const dialog = await screen.findByRole('dialog')
+    const detail = dialog.querySelector('[data-test="modification-request-detail"]') as HTMLElement
+    expect(detail).toBeTruthy()
+    const approval = detail.querySelector('[data-test="modification-default-approval"]')
+    expect(approval).toBeTruthy()
+    expect(approval!.textContent).toContain('默认审批通过，无需人工审批')
+    expect(approval!.textContent).toContain('map-session-5c7a91e3d0b4')
+    expect(approval!.textContent).toContain('调整工作负载副本数')
+    expect(approval!.textContent).toContain('admin')
+    expect(approval!.textContent).toContain('会话所有者')
+    expect(detail.textContent).toContain('正在执行')
+    expect(detail.textContent).toContain('默认审批')
+    expect(detail.textContent).not.toContain('审批进度')
+    expect(screen.queryByText('当前身份在该申请上的权限')).toBeNull()
+    for (const testid of [
+      'consent-modification-in-detail',
+      'approve-modification-in-detail',
+      'reject-modification-in-detail',
+      'cancel-modification-in-detail',
+      'confirm-modification-consent',
+      'confirm-modification-approve',
+      'confirm-modification-reject',
+      'confirm-modification-cancel',
+    ]) {
+      expect(dialog.querySelector(`[data-test="${testid}"]`)).toBeNull()
+    }
+  })
+
+  it('keeps terminal default-approved rows read-only with phase labels and no action buttons', async () => {
+    const api = createModificationApi([
+      defaultApprovedView('mr-default-applied', 'Applied'),
+      defaultApprovedView('mr-default-failed', 'Failed'),
+      defaultApprovedView('mr-default-unknown', 'Unknown'),
+    ])
+    render(withClient(queryClient(), <Harness api={api as unknown as AgentApi} />))
+
+    expect(await screen.findByText('已执行')).toBeTruthy()
+    expect(screen.getByText('执行失败')).toBeTruthy()
+    expect(screen.getByText('执行结果未知')).toBeTruthy()
+    expect(screen.getAllByText('默认审批通过').length).toBeGreaterThanOrEqual(3)
+    expect(document.body.textContent).not.toMatch(/审批 \d+ \/ \d+/)
+    expect(screen.queryByText('以下修改申请当前只读')).toBeNull()
+    for (const name of ['mr-default-applied', 'mr-default-failed', 'mr-default-unknown']) {
+      const row = screen.getByText(name).closest('tr')
+      expect(row).toBeTruthy()
+      expect(row!.querySelector(`[data-test="open-modification-request-${name}"]`)).toBeTruthy()
+      for (const action of ['consent', 'approve', 'reject', 'cancel']) {
+        expect(row!.querySelector(`[data-test="${action}-modification-${name}"]`)).toBeNull()
+      }
+    }
+
+    fireEvent.click(button('open-modification-request-mr-default-applied'))
+    const dialog = await screen.findByRole('dialog')
+    const detail = dialog.querySelector('[data-test="modification-request-detail"]') as HTMLElement
+    expect(detail.textContent).toContain('已执行一次')
+    expect(detail.textContent).toContain('默认审批通过，无需人工审批')
+    expect(detail.textContent).not.toContain('审批进度')
+    expect(dialog.querySelector('[data-test="approve-modification-in-detail"]')).toBeNull()
+    expect(dialog.querySelector('[data-test="consent-modification-in-detail"]')).toBeNull()
+    expect(dialog.querySelector('[data-test="reject-modification-in-detail"]')).toBeNull()
+    expect(dialog.querySelector('[data-test="cancel-modification-in-detail"]')).toBeNull()
+  })
+})
+
 function policy(name: string, overrides: Partial<AgentModificationPolicy> = {}): AgentModificationPolicy {
   return {
     metadata: { name, namespace: 'kubecube-system', uid: `${name}-uid`, creationTimestamp: at },
-    spec: { scope: 'owner', owner: 'alice', defaultAction: 'Manual' },
+    spec: { scope: 'platform', defaultAction: 'Manual' },
     ...overrides,
   }
 }
@@ -433,7 +563,7 @@ function policyApi(initial: AgentModificationPolicy[]) {
     listModificationPolicies: vi.fn(async () => ({ items: policies.map((entry) => structuredClone(entry)), total: policies.length })),
     createModificationPolicy: vi.fn(async (spec: AgentModificationPolicy['spec']) => {
       const created: AgentModificationPolicy = {
-        metadata: { name: 'map-owner-created', namespace: 'kubecube-system', uid: 'created-uid', creationTimestamp: at },
+        metadata: { name: 'map-created', namespace: 'kubecube-system', uid: 'created-uid', creationTimestamp: at },
         spec,
       }
       policies.push(created)
@@ -454,16 +584,167 @@ function policyApi(initial: AgentModificationPolicy[]) {
   }
 }
 
+function openSelectAndCollect(select: Element): string[] {
+  fireEvent.mouseDown(select.querySelector('.ant-select-selector') || select)
+  return Array.from(document.querySelectorAll('.ant-select-item-option-content')).map((node) => node.textContent || '')
+}
+
 describe('modification approval policies', () => {
-  it('lists restrictive policies and creates the owner policy with a timeout and default reject', async () => {
+  const sessionPolicy = () =>
+    policy('map-session-abc', {
+      spec: {
+        scope: 'session',
+        owner: 'alice',
+        sessionRef: { namespace: 'test-gym', name: 'sess-a', uid: 'sess-uid' },
+        defaultAction: 'Manual',
+        defaultApprovedMembers: [
+          {
+            cluster: 'pivot-cluster',
+            namespace: 'test-gym',
+            kind: 'Deployment',
+            name: 'web',
+            uid: 'deploy-uid',
+            tools: ['request_scale_workload'],
+          },
+        ],
+      },
+    })
+
+  it('lists only manageable guardrails, filters session policies and creates a tenant policy without owner identity', async () => {
     const api = policyApi([
-      policy('map-platform-a', { spec: { scope: 'platform', defaultAction: 'Manual', decisionTimeout: '1h' } }),
-      policy('map-owner-alice', {
+      policy('map-platform-guard', { spec: { scope: 'platform', defaultAction: 'Manual', decisionTimeout: '1h' } }),
+      policy('map-tenant-retail', {
         spec: {
-          scope: 'owner',
-          owner: 'alice',
+          scope: 'tenant',
+          tenant: 'digital-retail',
           defaultAction: 'Manual',
           allowedTools: ['request_scale_workload', 'request_restart_workload'],
+        },
+      }),
+      sessionPolicy(),
+    ])
+    render(
+      withClient(
+        queryClient(),
+        <ModificationPoliciesView
+          api={api as unknown as AgentApi}
+          identities={{ tenantAdmin: true }}
+          tenant="digital-retail"
+          project="online-business"
+        />,
+      ),
+    )
+
+    expect(await screen.findByText('租户 · digital-retail')).toBeTruthy()
+    expect(screen.getByText('调整工作负载副本数')).toBeTruthy()
+    // Session policies belong to the session editor; a tenant admin does not
+    // see platform guardrails or session policies in this table.
+    expect(screen.queryByText('会话 · sess-a')).toBeNull()
+    expect(screen.queryByText('map-session-abc')).toBeNull()
+    expect(screen.queryByText('平台')).toBeNull()
+
+    fireEvent.click(button('create-modification-policy'))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).toContain('新建管理员保护策略')
+    // A tenant admin only manages the tenant scope; the fixed scope select
+    // displays that guardrail and carries no session/owner option.
+    expect(dialog.textContent).toContain('租户策略')
+    expect(dialog.textContent).not.toContain('会话策略')
+    expect(within(dialog).queryByLabelText(/所有者用户名/)).toBeNull()
+    fireEvent.change(within(dialog).getByLabelText(/租户名称/), { target: { value: 'test-retail' } })
+    fireEvent.click(within(dialog).getByText('立即拒绝', { exact: true }))
+    fireEvent.change(within(dialog).getByLabelText(/决策时限/), { target: { value: '10m' } })
+    fireEvent.click(button('save-modification-policy'))
+
+    await waitFor(() =>
+      expect(api.createModificationPolicy).toHaveBeenCalledWith({
+        scope: 'tenant',
+        tenant: 'test-retail',
+        defaultAction: 'Reject',
+        decisionTimeout: '10m',
+      }),
+    )
+  })
+
+  it('offers every administrator guardrail scope and creates a project policy with no owner or approval members', async () => {
+    const api = policyApi([sessionPolicy()])
+    render(
+      withClient(
+        queryClient(),
+        <ModificationPoliciesView
+          api={api as unknown as AgentApi}
+          identities={{ platformAdmin: true, tenantAdmin: true, projectAdmin: true }}
+          tenant="digital-retail"
+          project="test001"
+        />,
+      ),
+    )
+    await waitFor(() => expect(api.listModificationPolicies).toHaveBeenCalled())
+    fireEvent.click(button('create-modification-policy'))
+    const dialog = await screen.findByRole('dialog')
+    const scopeSelect = dialog.querySelector('.ant-select')!
+    const scopeOptions = openSelectAndCollect(scopeSelect)
+    expect(scopeOptions).toEqual(['租户策略', '项目策略', '平台策略'])
+    expect(scopeOptions.join(' ')).not.toContain('会话')
+    expect(scopeOptions.join(' ')).not.toContain('所有者')
+    const projectOption = Array.from(document.querySelectorAll('.ant-select-item-option')).find((node) => node.textContent === '项目策略')
+    if (!(projectOption instanceof HTMLElement)) throw new Error('missing project scope option')
+    fireEvent.click(projectOption)
+    fireEvent.change(within(dialog).getByLabelText(/项目名称/), { target: { value: 'test001' } })
+    fireEvent.click(button('save-modification-policy'))
+
+    await waitFor(() =>
+      expect(api.createModificationPolicy).toHaveBeenCalledWith({
+        scope: 'project',
+        project: 'test001',
+        defaultAction: 'Manual',
+      }),
+    )
+    expect(vi.mocked(api.createModificationPolicy).mock.calls[0]![0]).not.toHaveProperty('owner')
+    expect(vi.mocked(api.createModificationPolicy).mock.calls[0]![0]).not.toHaveProperty('defaultApprovedMembers')
+  })
+
+  it('creates a platform guardrail without an identity or owner field', async () => {
+    const api = policyApi([])
+    render(
+      withClient(
+        queryClient(),
+        <ModificationPoliciesView api={api as unknown as AgentApi} identities={{ platformAdmin: true }} tenant="digital-retail" />,
+      ),
+    )
+    await waitFor(() => expect(api.listModificationPolicies).toHaveBeenCalled())
+    fireEvent.click(button('create-modification-policy'))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).toContain('平台保护策略')
+    expect(within(dialog).queryByLabelText(/租户名称|项目名称|所有者用户名/)).toBeNull()
+    fireEvent.click(button('save-modification-policy'))
+    await waitFor(() =>
+      expect(api.createModificationPolicy).toHaveBeenCalledWith({
+        scope: 'platform',
+        defaultAction: 'Manual',
+      }),
+    )
+  })
+
+  it('guards an identity with no administrator scope and shows no policy rows', async () => {
+    const api = policyApi([policy('map-platform-guard', { spec: { scope: 'platform', defaultAction: 'Manual' } }), sessionPolicy()])
+    render(withClient(queryClient(), <ModificationPoliciesView api={api as unknown as AgentApi} identities={{}} tenant="digital-retail" />))
+    expect(await screen.findByText('当前身份没有可管理的管理员保护策略')).toBeTruthy()
+    expect(document.querySelector('[data-test="modification-policies-no-scope"]')).toBeTruthy()
+    expect(document.querySelector('[data-test="create-modification-policy"]')).toBeNull()
+    expect(screen.queryByText('平台')).toBeNull()
+    expect(screen.queryByText('会话 · sess-a')).toBeNull()
+  })
+
+  it('edits an existing administrator policy and deletes it only after naming it in the confirmation', async () => {
+    const api = policyApi([
+      policy('map-tenant-retail', {
+        spec: {
+          scope: 'tenant',
+          tenant: 'digital-retail',
+          defaultAction: 'Manual',
+          decisionTimeout: '15m',
+          allowedTools: ['request_scale_workload'],
         },
       }),
     ])
@@ -472,73 +753,33 @@ describe('modification approval policies', () => {
         queryClient(),
         <ModificationPoliciesView
           api={api as unknown as AgentApi}
-          identities={{}}
-          currentUser="alice"
+          identities={{ tenantAdmin: true }}
           tenant="digital-retail"
-          project="test001"
+          project="online-business"
         />,
       ),
     )
 
-    expect(await screen.findByText('会话所有者 · alice')).toBeTruthy()
-    expect(screen.getByText('平台')).toBeTruthy()
-    expect(screen.getByText('调整工作负载副本数')).toBeTruthy()
-    fireEvent.click(button('create-modification-policy'))
-    const dialog = await screen.findByRole('dialog')
-    expect(dialog.textContent).toContain('新建修改策略')
-    const ownerInput = within(dialog).getByLabelText(/所有者用户名/) as HTMLInputElement
-    expect(ownerInput.disabled).toBe(true)
-    expect(ownerInput.value).toBe('alice')
-    fireEvent.click(within(dialog).getByText('立即拒绝', { exact: true }))
-    fireEvent.change(within(dialog).getByLabelText(/决策时限/), { target: { value: '10m' } })
-    fireEvent.click(button('save-modification-policy'))
-
-    await waitFor(() =>
-      expect(api.createModificationPolicy).toHaveBeenCalledWith({
-        scope: 'owner',
-        owner: 'alice',
-        defaultAction: 'Reject',
-        decisionTimeout: '10m',
-      }),
-    )
-    // Ant Design's modal leave animation does not finish in jsdom; the save
-    // handler is the observable contract at this layer.
-  })
-
-  it('edits an existing policy and deletes it only after naming it in the confirmation', async () => {
-    const api = policyApi([
-      policy('map-owner-alice', {
-        spec: {
-          scope: 'owner',
-          owner: 'alice',
-          defaultAction: 'Manual',
-          decisionTimeout: '15m',
-          allowedTools: ['request_scale_workload'],
-        },
-      }),
-    ])
-    render(withClient(queryClient(), <ModificationPoliciesView api={api as unknown as AgentApi} identities={{}} currentUser="alice" />))
-
-    expect(await screen.findByText('会话所有者 · alice')).toBeTruthy()
-    fireEvent.click(button('edit-modification-policy-map-owner-alice'))
+    expect(await screen.findByText('租户 · digital-retail')).toBeTruthy()
+    fireEvent.click(button('edit-modification-policy-map-tenant-retail'))
     const editor = await screen.findByRole('dialog')
-    expect(editor.textContent).toContain('编辑修改策略')
+    expect(editor.textContent).toContain('编辑管理员保护策略')
     fireEvent.change(within(editor).getByLabelText(/决策时限/), { target: { value: '5m' } })
     fireEvent.click(button('save-modification-policy'))
     await waitFor(() =>
-      expect(api.updateModificationPolicy).toHaveBeenCalledWith('map-owner-alice', {
-        scope: 'owner',
-        owner: 'alice',
+      expect(api.updateModificationPolicy).toHaveBeenCalledWith('map-tenant-retail', {
+        scope: 'tenant',
+        tenant: 'digital-retail',
         defaultAction: 'Manual',
         decisionTimeout: '5m',
         allowedTools: ['request_scale_workload'],
       }),
     )
 
-    fireEvent.click(button('delete-modification-policy-map-owner-alice'))
-    const confirmation = await screen.findByText(/删除策略 会话所有者 · alice/)
-    expect(confirmation.closest('.ant-popover')?.textContent).toContain('map-owner-alice')
+    fireEvent.click(button('delete-modification-policy-map-tenant-retail'))
+    const confirmation = await screen.findByText(/删除管理员保护策略 租户 · digital-retail/)
+    expect(confirmation.closest('.ant-popover')?.textContent).toContain('map-tenant-retail')
     fireEvent.click(screen.getByRole('button', { name: '确认删除' }))
-    await waitFor(() => expect(api.deleteModificationPolicy).toHaveBeenCalledWith('map-owner-alice'))
+    await waitFor(() => expect(api.deleteModificationPolicy).toHaveBeenCalledWith('map-tenant-retail'))
   })
 })

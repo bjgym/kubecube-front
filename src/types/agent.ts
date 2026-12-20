@@ -471,6 +471,19 @@ export interface AgentModificationExecution {
   message?: string
 }
 
+/**
+ * A session-policy standing approval that let one request skip owner consent
+ * and authority approval. The owner is the executor of the single member write.
+ */
+export interface AgentModificationDefaultApprovalRecord {
+  policy: AgentObjectRef
+  tool: AgentTool
+  owner: string
+  at: string
+  digest?: string
+  message?: string
+}
+
 export interface AgentModificationRequestStatus {
   phase?: AgentModificationRequestPhase
   owner?: string
@@ -479,6 +492,8 @@ export interface AgentModificationRequestStatus {
   decisionDeadline?: string
   consent?: AgentConsentRecord
   approvals?: AgentApprovalRecord[]
+  /** Set instead of consent/approvals when a session policy pre-approved the request. */
+  defaultApproval?: AgentModificationDefaultApprovalRecord
   escalation?: AgentEscalationRecord
   policies?: AgentObjectRef[]
   rejectedByPolicy?: AgentObjectRef
@@ -529,17 +544,37 @@ export interface AgentModificationTechnical {
   note?: string
 }
 
-export type AgentModificationPolicyScope = 'owner' | 'tenant' | 'project' | 'platform'
+export type AgentModificationPolicyScope = 'session' | 'tenant' | 'project' | 'platform'
 export type AgentModificationPolicyDefaultAction = 'Manual' | 'Reject'
+
+/**
+ * One declared group member a session owner pre-approves for selected
+ * request-only modification tools. The UID binds the grant to the object
+ * instance; a create/update request may send an empty UID for a new entry and
+ * the backend resolves the live declared member and returns its UID.
+ */
+export interface AgentModificationDefaultApprovedMember {
+  cluster: string
+  namespace: string
+  kind: string
+  name: string
+  uid: string
+  tools: AgentTool[]
+}
 
 export interface AgentModificationPolicySpec {
   scope: AgentModificationPolicyScope
+  /** Required for `session`; names the session owner who executes a match. */
   owner?: string
+  /** Required for `session`; binds the policy to one AgentSession instance. */
+  sessionRef?: AgentObjectRef
   tenant?: string
   project?: string
   defaultAction?: AgentModificationPolicyDefaultAction
   decisionTimeout?: string
   allowedTools?: AgentTool[]
+  /** Only valid for `session`; incompatible with `defaultAction: Reject`. */
+  defaultApprovedMembers?: AgentModificationDefaultApprovedMember[]
 }
 
 export interface AgentModificationPolicy {

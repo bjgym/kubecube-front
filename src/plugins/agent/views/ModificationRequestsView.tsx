@@ -90,6 +90,13 @@ function confirmDescription(action: ModificationViewAction, view: AgentModificat
 }
 
 function AccessTag({ view }: { view: AgentModificationRequestView }) {
+  if (view.request.status?.defaultApproval) {
+    return (
+      <Tag color={toneTagColor('info')} icon={<ShieldCheck size={12} />} data-test={`default-approval-tag-${view.request.metadata.name}`}>
+        默认审批通过
+      </Tag>
+    )
+  }
   if (view.decidable) {
     return (
       <Tag color={toneTagColor('success')} icon={<CheckCircle2 size={12} />}>
@@ -153,16 +160,18 @@ function PrimaryChange({ view }: { view: AgentModificationRequestView }) {
   )
 }
 
-function executionTone(outcome: string | undefined): 'success' | 'error' | 'warning' {
+function executionTone(outcome: string | undefined): 'success' | 'error' | 'warning' | 'info' {
   if (outcome === 'Applied') return 'success'
   if (outcome === 'Failed') return 'error'
-  return 'warning'
+  if (outcome === 'Unknown') return 'warning'
+  return 'info'
 }
 
 function executionTitle(outcome: string | undefined): string {
   if (outcome === 'Applied') return '已执行一次'
   if (outcome === 'Failed') return '执行失败'
-  return '执行结果未知'
+  if (outcome === 'Unknown') return '执行结果未知'
+  return '正在执行'
 }
 
 function ApprovalsLedger({ view }: { view: AgentModificationRequestView }) {
@@ -277,6 +286,94 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
   const execution = status.execution
   const approvals = status.approvals || []
   const required = status.requiredAuthorityApprovers ?? 1
+  const defaultApproval = status.defaultApproval
+  const descriptionItems = [
+    {
+      key: 'target',
+      label: '绑定目标',
+      children: (
+        <>
+          <Typography.Text code>{`${target.cluster}/${target.namespace}/${target.kind}/${target.name}`}</Typography.Text>
+          <span className="ml-2 text-xs text-ink-weak">
+            UID {target.uid} · resourceVersion {target.resourceVersion}
+          </span>
+        </>
+      ),
+    },
+    { key: 'requester', label: '发起会话与所有者', children: `${view.request.spec.sessionRef.name} · ${requesterOf(view)}` },
+    {
+      key: 'scope',
+      label: '租户 / 项目',
+      children: `${view.tenant || '—'} / ${view.project || '—'}`,
+    },
+    ...(defaultApproval
+      ? [
+          {
+            key: 'defaultApproval',
+            label: '默认审批',
+            children: (
+              <div>
+                策略 <Typography.Text code>{policyRefLabel(defaultApproval.policy)}</Typography.Text>（UID{' '}
+                {defaultApproval.policy.uid || '—'}）· 工具「{modificationToolLabel(defaultApproval.tool)}」· 所有者/执行人{' '}
+                <Typography.Text code>{defaultApproval.owner || '—'}</Typography.Text> · {formatDate(defaultApproval.at)}
+                {defaultApproval.digest ? (
+                  <div className="mt-1 break-all text-xs text-ink-weak">
+                    摘要 <Typography.Text code>{defaultApproval.digest}</Typography.Text>
+                  </div>
+                ) : null}
+              </div>
+            ),
+          },
+        ]
+      : [
+          {
+            key: 'quorum',
+            label: '审批进度',
+            children: `所有者同意：${
+              status.consent
+                ? `${status.consent.user}（${status.consent.decision === 'approve' ? '同意' : '拒绝'}，${formatDate(status.consent.at)}）`
+                : '未记录'
+            }；管理员审批 ${approvals.length} / ${required}，还差 ${view.remainingApprovals} 位`,
+          },
+        ]),
+    {
+      key: 'deadline',
+      label: defaultApproval ? '决策期限' : '绝对决策期限',
+      children: status.decisionDeadline ? formatDate(status.decisionDeadline) : '—',
+    },
+    ...(defaultApproval
+      ? [
+          {
+            key: 'approvals',
+            label: '管理员审批台账',
+            children: '无需人工审批：默认审批通过，无所有者同意与管理员审批记录。',
+          },
+        ]
+      : [{ key: 'approvals', label: '管理员审批台账', children: <ApprovalsLedger view={view} /> }]),
+    {
+      key: 'escalation',
+      label: '升级记录',
+      children: status.escalation ? `${status.escalation.reason} · ${formatDate(status.escalation.at)}` : '—',
+    },
+    {
+      key: 'policies',
+      label: '适用策略',
+      children: status.policies?.length ? status.policies.map(policyRefLabel).join('、') : '无（默认人工审批，决策期限 15 分钟）',
+    },
+    { key: 'rejectedBy', label: '策略拒绝来源', children: status.rejectedByPolicy ? policyRefLabel(status.rejectedByPolicy) : '—' },
+    {
+      key: 'digest',
+      label: '内容摘要与请求标识',
+      children: (
+        <span className="break-all">
+          <Typography.Text code>{view.request.spec.requestDigest}</Typography.Text>
+          <span className="ml-2 text-xs text-ink-weak">
+            幂等键 {view.request.spec.idempotencyKey} · 版本 {view.request.spec.operation.version}
+          </span>
+        </span>
+      ),
+    },
+  ]
   return (
     <div data-test="modification-request-detail">
       <div className="rounded-md border border-line-soft bg-surface-soft p-3">
@@ -285,7 +382,7 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
           <Tag>{modificationToolLabel(view.request.spec.operation.tool)}</Tag>
           <Tag>{modificationEnvironmentLabel(status.environment)}</Tag>
           <AccessTag view={view} />
-          {view.willExecute ? <Tag color={toneTagColor('warning')}>最终审批即执行</Tag> : null}
+          {!defaultApproval && view.willExecute ? <Tag color={toneTagColor('warning')}>最终审批即执行</Tag> : null}
         </div>
         <Typography.Title level={5} className="mt-3 mb-1">
           {view.request.spec.preview.summary || modificationToolLabel(view.request.spec.operation.tool)}
@@ -298,7 +395,26 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
         <FieldChanges view={view} />
         <Typography.Paragraph className="mt-2 mb-0">{view.request.spec.reason || '（未填写申请原因）'}</Typography.Paragraph>
       </div>
-      {!view.decidable && view.why ? (
+      {defaultApproval ? (
+        <Alert
+          className="mt-3"
+          type="info"
+          showIcon
+          icon={<ShieldCheck size={14} />}
+          data-test="modification-default-approval"
+          title="默认审批通过，无需人工审批"
+          description={
+            <>
+              会话审批策略 <Typography.Text code>{policyRefLabel(defaultApproval.policy)}</Typography.Text> 已为会话所有者{' '}
+              <Typography.Text code>{defaultApproval.owner || '—'}</Typography.Text> 预授权工具「
+              {modificationToolLabel(defaultApproval.tool)}」；命中后跳过所有者同意与管理员审批，由所有者身份执行一次绑定写入，
+              仍校验组成员资格、目标 UID 与实时 RBAC。
+              {defaultApproval.message ? ` ${modificationReasonLabel(defaultApproval.message)}` : ''}
+            </>
+          }
+        />
+      ) : null}
+      {!defaultApproval && !view.decidable && view.why ? (
         <Alert className="mt-3" type="info" showIcon title="当前身份在该申请上的权限" description={modificationReasonLabel(view.why)} />
       ) : null}
       {status.message ? (
@@ -330,70 +446,7 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
           }
         />
       ) : null}
-      <Descriptions
-        className="mt-4"
-        size="small"
-        column={1}
-        bordered
-        items={[
-          {
-            key: 'target',
-            label: '绑定目标',
-            children: (
-              <>
-                <Typography.Text code>{`${target.cluster}/${target.namespace}/${target.kind}/${target.name}`}</Typography.Text>
-                <span className="ml-2 text-xs text-ink-weak">
-                  UID {target.uid} · resourceVersion {target.resourceVersion}
-                </span>
-              </>
-            ),
-          },
-          { key: 'requester', label: '发起会话与所有者', children: `${view.request.spec.sessionRef.name} · ${requesterOf(view)}` },
-          {
-            key: 'scope',
-            label: '租户 / 项目',
-            children: `${view.tenant || '—'} / ${view.project || '—'}`,
-          },
-          {
-            key: 'quorum',
-            label: '审批进度',
-            children: `所有者同意：${
-              status.consent
-                ? `${status.consent.user}（${status.consent.decision === 'approve' ? '同意' : '拒绝'}，${formatDate(status.consent.at)}）`
-                : '未记录'
-            }；管理员审批 ${approvals.length} / ${required}，还差 ${view.remainingApprovals} 位`,
-          },
-          {
-            key: 'deadline',
-            label: '绝对决策期限',
-            children: status.decisionDeadline ? formatDate(status.decisionDeadline) : '—',
-          },
-          { key: 'approvals', label: '管理员审批台账', children: <ApprovalsLedger view={view} /> },
-          {
-            key: 'escalation',
-            label: '升级记录',
-            children: status.escalation ? `${status.escalation.reason} · ${formatDate(status.escalation.at)}` : '—',
-          },
-          {
-            key: 'policies',
-            label: '适用修改策略',
-            children: status.policies?.length ? status.policies.map(policyRefLabel).join('、') : '无（默认人工审批，决策期限 15 分钟）',
-          },
-          { key: 'rejectedBy', label: '策略拒绝来源', children: status.rejectedByPolicy ? policyRefLabel(status.rejectedByPolicy) : '—' },
-          {
-            key: 'digest',
-            label: '内容摘要与请求标识',
-            children: (
-              <span className="break-all">
-                <Typography.Text code>{view.request.spec.requestDigest}</Typography.Text>
-                <span className="ml-2 text-xs text-ink-weak">
-                  幂等键 {view.request.spec.idempotencyKey} · 版本 {view.request.spec.operation.version}
-                </span>
-              </span>
-            ),
-          },
-        ]}
-      />
+      <Descriptions className="mt-4" size="small" column={1} bordered items={descriptionItems} />
       <TechnicalDetails key={`${view.request.metadata.namespace || ''}/${view.request.metadata.name}`} api={api} view={view} />
     </div>
   )
@@ -459,7 +512,7 @@ export function ModificationRequestsView({
   const detail = row ?? direct.data ?? null
   const detailPending = Boolean(detailKey && !detail && (requests.isPending || direct.isPending))
   const detailError = detailKey && !detail && !detailPending ? direct.error || requests.error : null
-  const actions = detail ? modificationViewActions(detail.actions) : []
+  const actions = detail && !detail.request.status?.defaultApproval ? modificationViewActions(detail.actions) : []
   const performAction = async ({
     chosen,
     view,
@@ -576,8 +629,12 @@ export function ModificationRequestsView({
     decide.mutate({ chosen: action, view: detail, note })
   }
 
-  const decidableCount = rows.filter((entry) => entry.decidable).length
-  const detailActions = detail ? modificationViewActions(detail.actions) : []
+  // A default-approved request needs no human decision even if a server bug
+  // offered one: the contract fixes its actions at none, and the UI refuses to
+  // render a consent/approve/reject/cancel button for it.
+  const decidableCount = rows.filter((entry) => entry.decidable && !entry.request.status?.defaultApproval).length
+  const readonlyCount = rows.filter((entry) => !entry.decidable && !entry.request.status?.defaultApproval).length
+  const detailActions = detail && !detail.request.status?.defaultApproval ? modificationViewActions(detail.actions) : []
   const actionStillAllowed = Boolean(action && detailActions.includes(action))
 
   const footer = action ? (
@@ -650,7 +707,7 @@ export function ModificationRequestsView({
           <Alert className="mb-3" type="error" showIcon title="修改申请列表加载失败" description={userFacingError(requests.error)} />
         )
       ) : null}
-      {rows.length > 0 && decidableCount === 0 ? (
+      {readonlyCount > 0 && decidableCount === 0 ? (
         <Alert
           className="mb-3"
           type="info"
@@ -694,7 +751,9 @@ export function ModificationRequestsView({
           pagination={false}
           size="small"
           scroll={{ x: 980 }}
-          locale={{ emptyText: '暂无与你相关的修改申请；AI 在会话中提交修改工具调用后会出现在这里。' }}
+          locale={{
+            emptyText: '暂无与你相关的修改申请；AI 在会话中提交修改工具调用后会出现在这里，命中会话默认审批的申请会自动执行并显示在这里。',
+          }}
           columns={[
             {
               title: '申请与目标',
@@ -727,25 +786,37 @@ export function ModificationRequestsView({
                 const phaseNow = status.phase || 'PendingUser'
                 const required = status.requiredAuthorityApprovers ?? 1
                 const approvals = status.approvals?.length || 0
+                const defaultApproval = status.defaultApproval
+                const defaultApproved = Boolean(defaultApproval)
                 return (
                   <div className="flex flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-1">
                       <PhaseBadge view={view} />
-                      <span className="text-xs text-ink-weak">
-                        审批 {approvals} / {required}
-                      </span>
+                      {defaultApproved ? (
+                        <span className="text-xs text-ink-weak">无需人工审批</span>
+                      ) : (
+                        <span className="text-xs text-ink-weak">
+                          审批 {approvals} / {required}
+                        </span>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-1 text-xs">
                       <AccessTag view={view} />
                       <span className="text-ink-weak">{modificationEnvironmentLabel(status.environment)}</span>
-                      {view.willExecute ? <Tag color={toneTagColor('warning')}>最终审批即执行</Tag> : null}
+                      {!defaultApproved && view.willExecute ? <Tag color={toneTagColor('warning')}>最终审批即执行</Tag> : null}
                     </div>
-                    {!view.decidable && view.why ? (
+                    {defaultApproval ? (
+                      <div className="break-all text-xs text-ink-weak">
+                        策略 <Typography.Text code>{defaultApproval.policy.name || '—'}</Typography.Text> · 执行人{' '}
+                        {defaultApproval.owner || '—'}
+                      </div>
+                    ) : null}
+                    {!defaultApproved && !view.decidable && view.why ? (
                       <Tooltip title={modificationReasonLabel(view.why)}>
                         <span className="line-clamp-2 text-xs text-ink-weak">{modificationReasonLabel(view.why)}</span>
                       </Tooltip>
                     ) : null}
-                    {phaseNow === 'PendingAuthority' && view.remainingApprovals > 0 ? (
+                    {!defaultApproved && phaseNow === 'PendingAuthority' && view.remainingApprovals > 0 ? (
                       <span className="text-xs text-ink-weak">还差 {view.remainingApprovals} 位</span>
                     ) : null}
                   </div>
@@ -764,7 +835,7 @@ export function ModificationRequestsView({
               key: 'actions',
               width: 230,
               render: (_, view) => {
-                const rowActions = modificationViewActions(view.actions)
+                const rowActions = view.request.status?.defaultApproval ? [] : modificationViewActions(view.actions)
                 return (
                   <Space size={0} wrap>
                     <Button

@@ -989,15 +989,19 @@ test('a resource group opens from the list into a single workspace, and the old 
 test('the agent centre keeps its selected tab in the URL', async ({ page }) => {
   await login(page, `/control/agent?${scope}`)
   const topTabs = page.getByTestId('agent-tabs-desktop')
-  await expect(topTabs.locator('.ant-segmented-item')).toHaveCount(2)
+  await expect(topTabs.locator('.ant-segmented-item')).toHaveCount(3)
   await expect(topTabs.getByText('授权', { exact: true })).toHaveCount(0)
+  await expect(topTabs.locator('.ant-segmented-item', { hasText: '策略' })).toBeVisible()
 
-  // The two approval queues live inside one 审批 tab; the switch is table
+  // The three approval queues live inside one 审批 tab; the switch is table
   // state in the URL, so a reload keeps the change queue open.
   await topTabs.locator('.ant-segmented-item', { hasText: '审批' }).click()
   await expect(page).toHaveURL(/[?&]tab=approvals(?:&|$)/)
   const approvals = page.locator('[data-test="agent-approvals"]')
-  await expect(approvals.getByText('这里处理 AI 的请求与修改策略', { exact: true })).toBeVisible()
+  await expect(approvals.getByText('这里处理 AI 的权限、变更与修改申请', { exact: true })).toBeVisible()
+  // Administrator guardrails moved out of approvals into their own tab.
+  await expect(approvals.locator('[data-test="modification-policies"]')).toHaveCount(0)
+  await expect(approvals.locator('.ant-segmented').first().locator('.ant-segmented-item')).toHaveCount(3)
   await screenshot(page, 'agent-approval-requests')
   await approvals.locator('.ant-segmented-item', { hasText: '变更单' }).click()
   await expect(page).toHaveURL(/[?&]approval=change(?:&|$)/)

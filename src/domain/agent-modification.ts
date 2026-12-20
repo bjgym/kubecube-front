@@ -1,4 +1,9 @@
-import type { AgentModificationPolicySpec, AgentModificationRequestStatus, AgentTool } from '@/types/agent'
+import type {
+  AgentModificationDefaultApprovedMember,
+  AgentModificationPolicySpec,
+  AgentModificationRequestStatus,
+  AgentTool,
+} from '@/types/agent'
 
 /**
  * The request-only tools that can appear in a modification request or policy.
@@ -53,7 +58,7 @@ export function modificationEnvironmentLabel(environment: AgentModificationReque
 }
 
 export const MODIFICATION_POLICY_SCOPE_LABELS: Record<string, string> = {
-  owner: '会话所有者',
+  session: '会话',
   tenant: '租户',
   project: '项目',
   platform: '平台',
@@ -62,13 +67,110 @@ export const MODIFICATION_POLICY_SCOPE_LABELS: Record<string, string> = {
 export function modificationPolicyScopeLabel(spec: AgentModificationPolicySpec | undefined): string {
   if (!spec) return '—'
   const scope = MODIFICATION_POLICY_SCOPE_LABELS[spec.scope] || spec.scope
-  const subject = spec.scope === 'owner' ? spec.owner : spec.scope === 'tenant' ? spec.tenant : spec.scope === 'project' ? spec.project : ''
+  const subject =
+    spec.scope === 'session'
+      ? spec.sessionRef?.name || spec.owner || ''
+      : spec.scope === 'tenant'
+        ? spec.tenant
+        : spec.scope === 'project'
+          ? spec.project
+          : ''
   return subject ? `${scope} · ${subject}` : scope
 }
 
 /** The four write requests are the only allowedTools a policy can name. */
 export function isModificationTool(value: string): value is AgentTool {
   return MODIFICATION_TOOL_OPTIONS.some((option) => option.value === value)
+}
+
+/** The workload kinds a session policy may pre-approve as default-approved members. */
+export const MODIFICATION_DEFAULT_APPROVAL_KINDS = ['Deployment', 'StatefulSet', 'DaemonSet'] as const
+export type ModificationDefaultApprovalKind = (typeof MODIFICATION_DEFAULT_APPROVAL_KINDS)[number]
+
+export function isModificationDefaultApprovalKind(kind: string): kind is ModificationDefaultApprovalKind {
+  return (MODIFICATION_DEFAULT_APPROVAL_KINDS as readonly string[]).includes(kind)
+}
+
+/**
+ * The request-only tools a default-approved member of one kind can carry.
+ *
+ * DaemonSet supports image replacement, restart and delete, but not scale:
+ * the backend refuses a DaemonSet grant naming the scale tool, so the editor
+ * filters it out instead of offering a save the server would reject.
+ */
+export function modificationToolsForKind(kind: string): AgentTool[] {
+  if (!isModificationDefaultApprovalKind(kind)) return []
+  return MODIFICATION_TOOL_OPTIONS.map((option) => option.value as AgentTool).filter((tool) =>
+    kind === 'DaemonSet' ? tool !== 'request_scale_workload' : true,
+  )
+}
+
+const MODIFICATION_MIN_TIMEOUT_MS = 60_000
+const MODIFICATION_MAX_TIMEOUT_MS = 24 * 3_600_000
+
+/** Parse a Go duration written as `1m`, `10m`, `1h30m`; null when malformed. */
+export function modificationDurationMs(value: string): number | null {
+  const trimmed = value.trim()
+  if (!/^(\d+(?:\.\d+)?(?:ms|s|m|h))+$/.test(trimmed)) return null
+  let total = 0
+  for (const match of trimmed.matchAll(/(\d+(?:\.\d+)?)(ms|s|m|h)/g)) {
+    const amount = Number(match[1])
+    const unit = match[2]
+    total += amount * (unit === 'h' ? 3_600_000 : unit === 'm' ? 60_000 : unit === 's' ? 1_000 : 1)
+  }
+  return total
+}
+
+/**
+ * Client-side check for the optional decision timeout.
+ *
+ * The backend repeats this validation; the editor states the bounds before a
+ * save so a typo is not answered by a raw server refusal. An empty value keeps
+ * the platform default of 15 minutes.
+ */
+export function modificationDecisionTimeoutError(value: string): string {
+  const trimmed = value.trim()
+  if (!trimmed) return ''
+  const duration = modificationDurationMs(trimmed)
+  if (duration === null) return '决策时限格式需为 1m–24h，例如 10m、1h；留空使用默认 15 分钟。'
+  if (duration < MODIFICATION_MIN_TIMEOUT_MS || duration > MODIFICATION_MAX_TIMEOUT_MS) {
+    return '决策时限必须在 1 分钟到 24 小时之间。'
+  }
+  return ''
+}
+
+/**
+ * Client-side check for one default-approved member entry.
+ *
+ * A new entry's UID may still be empty here: the backend resolves the live
+ * declared member and returns its UID, so this only checks what the editor
+ * itself controls (kind support, at least one tool, the per-kind tool set and
+ * the policy's tool allowlist).
+ */
+export function modificationDefaultApprovedMemberError(
+  member: AgentModificationDefaultApprovedMember,
+  allowedTools: readonly AgentTool[] = [],
+): string {
+  const label = `${member.kind || '工作负载'}/${member.name || '未命名'}`
+  if (!member.cluster || !member.namespace || !member.kind || !member.name) {
+    return `默认审批组员 ${label} 缺少集群、命名空间、类型或名称。`
+  }
+  if (!isModificationDefaultApprovalKind(member.kind)) {
+    return `默认审批组员 ${label} 的类型不受支持；仅支持 Deployment、StatefulSet 与 DaemonSet。`
+  }
+  if (!member.tools.length) return `默认审批组员 ${label} 至少需要授权一个修改工具。`
+  const validTools = modificationToolsForKind(member.kind)
+  const seen = new Set<string>()
+  for (const tool of member.tools) {
+    if (!isModificationTool(tool)) return `默认审批组员 ${label} 包含非修改工具：${tool}。`
+    if (seen.has(tool)) return `默认审批组员 ${label} 重复列出工具「${modificationToolLabel(tool)}」。`
+    seen.add(tool)
+    if (!validTools.includes(tool)) return `默认审批组员 ${label} 不支持工具「${modificationToolLabel(tool)}」。`
+    if (allowedTools.length && !allowedTools.includes(tool)) {
+      return `默认审批组员 ${label} 的工具「${modificationToolLabel(tool)}」不在允许的修改工具内。`
+    }
+  }
+  return ''
 }
 
 /**

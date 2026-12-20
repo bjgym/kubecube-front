@@ -25,6 +25,7 @@ import { agentConsolePath, agentGroupDetailPath } from './paths'
 import { agentGroupsQueryKey, agentListsAllNamespaces, listGroupsForScope, type AgentScope } from './scope'
 import { AgentGuide } from './views/AgentGuide'
 import { ApprovalsView } from './views/ApprovalsView'
+import { ModificationPoliciesView } from './views/ModificationPoliciesView'
 import { ResourceGroupsView } from './views/ResourceGroupsView'
 
 export type { AgentTab } from '@/domain/agent-navigation'
@@ -33,10 +34,11 @@ export type { AgentScope } from './scope'
 /**
  * 智能体申请中心.
  *
- * Two tabs tell one story: a resource group owns its members, default read
- * scope and sessions, while approvals is where the two kinds of request are
- * decided. Extra authorizations belong to the session that holds them, so they
- * are managed from that session rather than from a separate top-level list.
+ * Three tabs tell one story: a resource group owns its members, default read
+ * scope and sessions; approvals is where requests are decided; policies holds
+ * the administrator guardrails. Extra authorizations and the default-approval
+ * policy belong to the session that holds them, so they are managed from that
+ * session rather than from a top-level tab.
  */
 export function AgentConsole({
   api,
@@ -125,6 +127,7 @@ export function AgentConsole({
         tab,
         group: null,
         ...(tab === 'approvals' ? { approval: approvalKind } : { approval: null }),
+        ...(tab === 'approvals' ? {} : { request: null }),
       }),
     )
   }
@@ -140,10 +143,10 @@ export function AgentConsole({
             {restricted
               ? '把要交给 AI 读取的资源圈进资源组，为只读会话签发接入配置；受限工作空间不提供权限申请与审批。'
               : manager
-                ? '把要交给 AI 读取的资源圈进资源组，为会话签发接入配置；AI 的权限申请、变更单、修改申请与修改策略在这里处理。'
+                ? '把要交给 AI 读取的资源圈进资源组，为会话签发接入配置；AI 的权限申请、变更单与修改申请在「审批」处理，默认审批组员与允许工具在各会话的「审批策略」中配置，管理员保护策略在「策略」中管理。'
                 : reviewerOnly
                   ? '查看并处理 AI 提交的权限申请；审批人账号不参与修改申请的审批。'
-                  : '查看并处理你的 AI 会话提交的修改申请：所有者先同意，目标范围管理员完成最终审批，最后一位审批人立即执行一次绑定修改。'}
+                  : '查看并处理你的 AI 会话提交的修改申请：所有者先同意，目标范围管理员完成最终审批，最后一位审批人立即执行一次绑定修改。默认审批组员、允许工具与决策时限可在资源组的会话行点击「审批策略」按会话配置。'}
             {clusterReady ? (
               <>
                 {' '}
@@ -165,16 +168,21 @@ export function AgentConsole({
             ) : restricted ? (
               ' 资源组与只读会话需要先在页面顶部选择集群。'
             ) : manager ? (
-              ' 资源组需要先在页面顶部选择集群；审批可直接查看。'
+              ' 资源组需要先在页面顶部选择集群；审批与策略可直接查看。'
+            ) : reviewerOnly ? (
+              ' 权限申请可直接查看，无需先选择集群。'
             ) : (
-              ' 修改申请与策略可直接查看，无需先选择集群。'
+              ' 修改申请可直接查看，无需先选择集群；资源组与会话审批策略需要先选择集群。'
             )}
           </>
         }
       />
       {restricted ? <AgentGrainNotice cluster={scope.cluster} namespace={scope.namespace} /> : null}
       {grainUnsupportedTab ? (
-        <AgentGrainUnsupportedTabNotice onBackToGroups={() => navigate(agentConsolePath(search, { tab: 'groups', approval: null }))} />
+        <AgentGrainUnsupportedTabNotice
+          tab={grainUnsupportedTab === 'policies' ? 'policies' : 'approvals'}
+          onBackToGroups={() => navigate(agentConsolePath(search, { tab: 'groups', approval: null, request: null }))}
+        />
       ) : (
         <>
           <div className="hidden sm:block" data-testid="agent-tabs-desktop">
@@ -197,7 +205,9 @@ export function AgentConsole({
               description={
                 restricted
                   ? '资源组与只读会话需要先在页面顶部的范围选择器中选择集群；选择后可查看该空间或全部空间。'
-                  : '资源组需要先在页面顶部的范围选择器中选择集群；选择后可查看该空间或全部空间；审批可直接查看。'
+                  : manager
+                    ? '资源组需要先在页面顶部的范围选择器中选择集群；选择后可查看该空间或全部空间；审批与策略可直接查看。'
+                    : '资源组与会话审批策略需要先在页面顶部的范围选择器中选择集群；修改申请可直接查看。'
               }
             />
           ) : null}
@@ -239,10 +249,10 @@ export function AgentConsole({
                 )
               }
               identities={auth.identities}
-              currentUser={auth.user?.AccountId || ''}
-              tenant={scope.tenant}
-              project={scope.project}
             />
+          ) : null}
+          {!restricted && activeTab === 'policies' ? (
+            <ModificationPoliciesView api={api} identities={auth.identities} tenant={scope.tenant} project={scope.project} />
           ) : null}
         </>
       )}

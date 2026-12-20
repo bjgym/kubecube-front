@@ -1,9 +1,8 @@
 import { Alert, Segmented } from 'antd'
 import type { AgentApi } from '@/api/agent'
-import type { AgentApprovalKind } from '@/domain/agent-navigation'
+import { isAgentManager, type AgentApprovalKind } from '@/domain/agent-navigation'
 import type { RoleIdentities } from '@/types/api'
 import { ChangeRequestsView } from './ChangeRequestsView'
-import { ModificationPoliciesView } from './ModificationPoliciesView'
 import { ModificationRequestsView } from './ModificationRequestsView'
 import { RequestsView } from './RequestsView'
 
@@ -11,17 +10,17 @@ const KIND_LABELS: Record<AgentApprovalKind, string> = {
   permission: '权限申请',
   change: '变更单',
   modification: '修改申请',
-  policy: '修改策略',
 }
 
 /**
- * One approval centre for the requests a person decides and the modification
- * policies that apply to them.
+ * One approval centre for the requests a person decides.
  *
  * Managers keep the permission and change queues; every session owner reaches
- * the modification queue and their owner policy here. Reviewer-only accounts
- * see only their permission queue because they hold no modification decision
- * role. The server-derived row still decides every action.
+ * the modification queue here. Reviewer-only accounts see only their permission
+ * queue because they hold no modification decision role. Session default
+ * approvals are configured per session, and administrator guardrails live in
+ * the 策略 tab rather than inside this queue. The server-derived row still
+ * decides every action.
  */
 export function ApprovalsView({
   api,
@@ -31,9 +30,6 @@ export function ApprovalsView({
   search = '',
   onSearchChange,
   identities,
-  currentUser = '',
-  tenant = '',
-  project = '',
 }: {
   api: AgentApi
   kind: AgentApprovalKind
@@ -42,20 +38,17 @@ export function ApprovalsView({
   search?: string
   onSearchChange?: (request: { namespace: string; name: string } | null) => void
   identities?: RoleIdentities
-  currentUser?: string
-  tenant?: string
-  project?: string
 }) {
   const activeKind: AgentApprovalKind = kinds.includes(kind) ? kind : (kinds[0] ?? 'permission')
-  const manager = Boolean(identities?.platformAdmin || identities?.tenantAdmin || identities?.projectAdmin)
+  const manager = isAgentManager(identities)
   const singlePermission = !manager && kinds.length === 1 && kinds[0] === 'permission'
   const ownerOnly = !manager && kinds.includes('modification') && !kinds.includes('permission')
-  const title = singlePermission ? '这里处理 AI 的权限申请' : ownerOnly ? '这里处理 AI 的修改申请与策略' : '这里处理 AI 的请求与修改策略'
+  const title = singlePermission ? '这里处理 AI 的权限申请' : ownerOnly ? '这里处理 AI 的修改申请' : '这里处理 AI 的权限、变更与修改申请'
   const description = singlePermission
     ? 'AI 想读取资源组默认范围之外的对象时会提交权限申请；核对范围后同意或驳回。'
     : ownerOnly
-      ? '你的 AI 会话提交修改申请后先由你同意，再由目标范围管理员完成最终审批；最后一位审批人立即执行一次绑定写入。也可在这里管理自己的修改策略。'
-      : '权限申请决定会话能额外读取哪些对象；变更单是 AI 在沙箱里验证过的改动，由人审批后经外部通道落地；修改申请须先由所有者同意，再由目标范围管理员达到人数后由最后一位审批人立即执行一次绑定修改；修改策略可收紧默认拒绝、决策时限和允许工具。'
+      ? '你的 AI 会话提交修改申请后先由你同意，再由目标范围管理员完成最终审批；最后一位审批人立即执行一次绑定写入。默认审批组员、允许工具与决策时限请在资源组的会话行中点击「审批策略」按会话配置；管理员保护策略仍会收紧默认处理、时限与工具。'
+      : '权限申请决定会话能额外读取哪些对象；变更单是 AI 在沙箱里验证过的改动，由人审批后经外部通道落地；修改申请须先由所有者同意，再由目标范围管理员达到人数后由最后一位审批人立即执行一次绑定修改。默认审批组员与允许工具在会话行的「审批策略」中按会话配置；管理员保护策略在「策略」页签中收紧默认拒绝、决策时限与允许工具。'
   return (
     <div data-test="agent-approvals">
       <Alert className="mb-3" type="info" showIcon title={title} description={description} />
@@ -71,9 +64,6 @@ export function ApprovalsView({
       {activeKind === 'change' ? <ChangeRequestsView api={api} /> : null}
       {activeKind === 'modification' ? (
         <ModificationRequestsView api={api} search={search} onRequestChange={(request) => onSearchChange?.(request)} />
-      ) : null}
-      {activeKind === 'policy' ? (
-        <ModificationPoliciesView api={api} identities={identities} currentUser={currentUser} tenant={tenant} project={project} />
       ) : null}
     </div>
   )

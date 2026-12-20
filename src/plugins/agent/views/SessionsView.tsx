@@ -1,10 +1,11 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Form, Input, Modal, Popconfirm, Segmented, Select, Space, Table, Tag, Tooltip, Typography, message } from 'antd'
-import { KeyRound, Plus, RefreshCw, RotateCcw } from 'lucide-react'
+import { KeyRound, Plus, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import { listAIEnvironments } from '@/api/agent-environment'
+import { useAuthState } from '@/shell/auth-service'
 import { useFeatureState } from '@/shell/feature-service'
 import type { Tone } from '@/shell/components/feedback.tsx'
 import { EmptyState, LoadingState, StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
@@ -12,6 +13,7 @@ import { Panel, PanelToolbar, SectionTitle } from '@/shell/components/primitives
 import type { AgentSession, ResourceGroup } from '@/types/agent'
 import { sessionCreateDenied } from '@/domain/agent-access'
 import { sessionGrantsForSession } from '@/domain/agent-permission'
+import { canConfigureSessionPolicy, findSessionPolicy } from '@/domain/agent-session-policy'
 import {
   isSessionTerminal,
   sessionConnectBlockedReason,
@@ -28,6 +30,7 @@ import { formatDate, fromNow } from '@/utils/format'
 import { useAgentAccess } from '../use-access'
 import { useAgentPermissions } from '../use-permissions'
 import { McpOnboardingDialog } from '../../shared/McpOnboardingDialog'
+import { SessionModificationPolicyDialog } from './SessionModificationPolicyDialog'
 import { SessionPermissionsDialog } from './SessionPermissions'
 
 /**
@@ -71,9 +74,12 @@ export function SessionsView({
   const [revealed, setRevealed] = useState<{ name: string; token: string } | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [permissionSession, setPermissionSession] = useState<AgentSession | null>(null)
+  const [policySession, setPolicySession] = useState<AgentSession | null>(null)
   const [autoOnboard, setAutoOnboard] = useState('')
   const [sessionView, setSessionView] = useState<'active' | 'trash'>('active')
   const [form] = Form.useForm<SessionForm>()
+  const auth = useAuthState()
+  const currentUser = auth.user?.AccountId || ''
   const modes = sessionModesFor(restricted)
   const watchedMode = Form.useWatch('mode', form)
   const selectedMode = restricted ? 'readonly' : watchedMode || group.spec.agent?.defaultMode || 'readonly'
@@ -91,6 +97,17 @@ export function SessionsView({
     queryKey: ['agent', 'sessions', groupCluster, namespace, name],
     queryFn: () => api.listSessions(namespace, name, groupCluster),
     refetchInterval: () => (autoOnboard ? 1000 : false),
+  })
+  const sessionItems = sessions.data?.items ?? []
+  // A session owner may configure only the sessions they own; the query is
+  // shared with the editor so an existing policy shows as a hint beside the
+  // session and the row action carries its count.
+  const hasOwnedSession = !restricted && Boolean(currentUser) && sessionItems.some((item) => item.spec.owner?.user === currentUser)
+  const modificationPolicies = useQuery({
+    queryKey: ['agent', 'modification-policies'],
+    queryFn: () => api.listModificationPolicies(),
+    enabled: hasOwnedSession,
+    retry: false,
   })
   const aiEnvironment = useQuery({
     queryKey: ['agent', 'ai-environment', groupUID],
@@ -203,6 +220,9 @@ export function SessionsView({
   const sessionActions = (record: AgentSession) => {
     const blockedReason = sessionConnectBlockedReason(record.status?.phase || 'Pending')
     const grantCount = sessionGrantsForSession(permissions.data?.items ?? [], record).length
+    const canConfigurePolicy = canConfigureSessionPolicy(record, currentUser, restricted)
+    const policy = canConfigurePolicy ? findSessionPolicy(modificationPolicies.data?.items ?? [], record, currentUser) : undefined
+    const defaultApprovedCount = policy?.spec.defaultApprovedMembers?.length ?? 0
     const connectButton = (
       <Button
         size="small"
@@ -224,6 +244,17 @@ export function SessionsView({
         ) : (
           connectButton
         )}
+        {canConfigurePolicy ? (
+          <Button
+            size="small"
+            type="link"
+            icon={<ShieldCheck size={13} />}
+            data-test={`session-policy-${record.metadata.name}`}
+            onClick={() => setPolicySession(record)}
+          >
+            {defaultApprovedCount > 0 ? `审批策略 (${defaultApprovedCount})` : '审批策略'}
+          </Button>
+        ) : null}
         {!restricted ? (
           <Button
             size="small"
@@ -251,7 +282,19 @@ export function SessionsView({
     )
   }
 
-  const sessionItems = sessions.data?.items ?? []
+  /** A short count beside an owned session when its standing approval policy exists. */
+  const sessionPolicyTag = (record: AgentSession) => {
+    if (!canConfigureSessionPolicy(record, currentUser, restricted)) return null
+    const policy = findSessionPolicy(modificationPolicies.data?.items ?? [], record, currentUser)
+    if (!policy) return null
+    const count = policy.spec.defaultApprovedMembers?.length ?? 0
+    return (
+      <Tag color={toneTagColor('info')} className="ml-1" data-test={`session-policy-tag-${record.metadata.name}`}>
+        {count > 0 ? `默认审批 ${count} 项` : '审批策略已配置'}
+      </Tag>
+    )
+  }
+
   const { active: activeSessions, trashed: trashedSessions } = sessionBucketsOf(sessionItems)
   const visibleSessions = sessionView === 'trash' ? trashedSessions : activeSessions
   const staleOnly = !sessions.isLoading && sessionView === 'active' && activeSessions.length === 0 && trashedSessions.length > 0
@@ -318,6 +361,11 @@ export function SessionsView({
                   ? '一个只读会话对应一份 AI 接入配置：新建只读会话并等待就绪，再点「接入 AI」获取一次性令牌，按向导把 MCP 配置复制到 Claude Code 或 Codex。'
                   : '一个会话对应一份 AI 接入配置：新建会话并等待就绪，再点「接入 AI」获取一次性令牌，按向导把 MCP 配置复制到 Claude Code 或 Codex。'}
               </Typography.Text>
+              {!restricted ? (
+                <div className="mt-1 text-xs text-ink-weak" data-test="session-policy-hint">
+                  每个会话的审批策略独立配置：可在会话行点击「审批策略」设置默认审批组员、允许工具和决策时限。命中后跳过人工审批，以会话所有者身份执行一次；管理员保护策略仍会收紧或拒绝。只有会话所有者本人可以配置。
+                </div>
+              ) : null}
             </div>
           }
           end={
@@ -381,6 +429,7 @@ export function SessionsView({
                       </Tag>
                       <span>{session.spec.owner?.user || '—'}</span>
                       <span>到期 {session.status?.expiresAt ? fromNow(session.status.expiresAt) : '—'}</span>
+                      {sessionPolicyTag(session)}
                     </div>
                     <div className="mt-2">{sessionActions(session)}</div>
                   </section>
@@ -414,6 +463,7 @@ export function SessionsView({
                         {record.spec.owner?.user || '—'}
                         {record.spec.owner?.client ? ` · ${record.spec.owner.client}` : ''}
                       </span>
+                      {sessionPolicyTag(record)}
                     </div>
                   </div>
                 ),
@@ -472,7 +522,7 @@ export function SessionsView({
               {
                 title: '操作',
                 key: 'actions',
-                width: 260,
+                width: 330,
                 render: (_, record) => sessionActions(record),
               },
             ]}
@@ -571,6 +621,16 @@ export function SessionsView({
           session={permissionSession}
           ctx={ctx}
           onClose={() => setPermissionSession(null)}
+        />
+      ) : null}
+      {policySession ? (
+        <SessionModificationPolicyDialog
+          key={policySession.metadata.uid || policySession.metadata.name}
+          api={api}
+          group={group}
+          cluster={groupCluster}
+          session={policySession}
+          onClose={() => setPolicySession(null)}
         />
       ) : null}
     </div>

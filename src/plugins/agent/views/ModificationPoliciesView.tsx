@@ -7,6 +7,7 @@ import { ApiError } from '@/api/http'
 import {
   MODIFICATION_POLICY_SCOPE_LABELS,
   MODIFICATION_TOOL_OPTIONS,
+  modificationDecisionTimeoutError,
   modificationPolicyScopeLabel,
   modificationToolLabel,
 } from '@/domain/agent-modification'
@@ -23,9 +24,11 @@ import type { RoleIdentities } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { userFacingError } from '../../shared'
 
+/** Administrator guardrails only; session default approvals are edited on the session row. */
+type AdminPolicyScope = Exclude<AgentModificationPolicyScope, 'session'>
+
 interface PolicyDraft {
-  scope: AgentModificationPolicyScope
-  owner: string
+  scope: AdminPolicyScope
   tenant: string
   project: string
   defaultAction: AgentModificationPolicyDefaultAction
@@ -33,17 +36,22 @@ interface PolicyDraft {
   allowedTools: AgentTool[]
 }
 
-const SCOPE_ORDER: AgentModificationPolicyScope[] = ['owner', 'tenant', 'project', 'platform']
+const SCOPE_ORDER: AdminPolicyScope[] = ['tenant', 'project', 'platform']
 
-function preferredScope(identities: RoleIdentities | undefined): AgentModificationPolicyScope {
+function isAdminScope(scope: AgentModificationPolicyScope): scope is AdminPolicyScope {
+  return (SCOPE_ORDER as string[]).includes(scope)
+}
+
+function preferredScope(identities: RoleIdentities | undefined): AdminPolicyScope {
   if (identities?.platformAdmin) return 'platform'
   if (identities?.tenantAdmin) return 'tenant'
   if (identities?.projectAdmin) return 'project'
-  return 'owner'
+  return 'tenant'
 }
 
-function scopeOptionsFor(identities: RoleIdentities | undefined): Array<{ value: AgentModificationPolicyScope; label: string }> {
-  const available = new Set<AgentModificationPolicyScope>(['owner'])
+/** The tenant/project/platform guardrail scopes this caller may manage. */
+function scopeOptionsFor(identities: RoleIdentities | undefined): Array<{ value: AdminPolicyScope; label: string }> {
+  const available = new Set<AdminPolicyScope>()
   if (identities?.tenantAdmin) available.add('tenant')
   if (identities?.projectAdmin) available.add('project')
   if (identities?.platformAdmin) available.add('platform')
@@ -53,13 +61,11 @@ function scopeOptionsFor(identities: RoleIdentities | undefined): Array<{ value:
   }))
 }
 
-function draftForCreate(identities: RoleIdentities | undefined, currentUser: string, tenant: string, project: string): PolicyDraft {
-  const scope = preferredScope(identities)
+function draftForCreate(identities: RoleIdentities | undefined, tenant: string, project: string): PolicyDraft {
   return {
-    scope,
-    owner: currentUser,
+    scope: preferredScope(identities),
     tenant,
-    project: project,
+    project,
     defaultAction: 'Manual',
     decisionTimeout: '',
     allowedTools: [],
@@ -68,8 +74,7 @@ function draftForCreate(identities: RoleIdentities | undefined, currentUser: str
 
 function draftFromPolicy(policy: AgentModificationPolicy): PolicyDraft {
   return {
-    scope: policy.spec.scope,
-    owner: policy.spec.owner || '',
+    scope: isAdminScope(policy.spec.scope) ? policy.spec.scope : preferredScope(undefined),
     tenant: policy.spec.tenant || '',
     project: policy.spec.project || '',
     defaultAction: policy.spec.defaultAction || 'Manual',
@@ -80,12 +85,12 @@ function draftFromPolicy(policy: AgentModificationPolicy): PolicyDraft {
   }
 }
 
+/** Admin guardrails carry no default-approved members; the session editor owns those. */
 function draftToSpec(draft: PolicyDraft): AgentModificationPolicySpec {
   const spec: AgentModificationPolicySpec = {
     scope: draft.scope,
     defaultAction: draft.defaultAction,
   }
-  if (draft.scope === 'owner') spec.owner = draft.owner.trim()
   if (draft.scope === 'tenant') spec.tenant = draft.tenant.trim()
   if (draft.scope === 'project') spec.project = draft.project.trim()
   const timeout = draft.decisionTimeout.trim()
@@ -95,39 +100,37 @@ function draftToSpec(draft: PolicyDraft): AgentModificationPolicySpec {
 }
 
 function draftIdentityError(draft: PolicyDraft): string {
-  if (draft.scope === 'owner' && !draft.owner.trim()) return '缺少所有者用户名，无法保存所有者策略。'
   if (draft.scope === 'tenant' && !draft.tenant.trim()) return '请填写租户名称。'
   if (draft.scope === 'project' && !draft.project.trim()) return '请填写项目名称。'
-  if (draft.decisionTimeout.trim() && !/^(\d+(\.\d+)?(ms|s|m|h))+$/.test(draft.decisionTimeout.trim())) {
-    return '决策时限格式需为 1m–24h，例如 10m、1h；留空使用默认 15 分钟。'
-  }
-  return ''
+  return modificationDecisionTimeoutError(draft.decisionTimeout)
 }
 
 /**
- * Restrictive modification approval policies the caller may manage.
+ * Administrator guardrail policies the caller may manage.
  *
- * The list is server-filtered to policies this account governs. Every policy
- * can only tighten the default deny-by-timeout flow; the console does not
- * combine them itself and never claims a policy can loosen a rule.
+ * These are only the tenant, project and platform scopes. They can only
+ * tighten the default deny-by-timeout flow: Reject wins, allowed tools
+ * intersect and the shortest timeout wins. Session policies (including their
+ * default-approved members and tools) are configured from each session row,
+ * so they are filtered out of this administrator list even when the server
+ * returns them beside the guardrails. The console never combines policies
+ * itself and never claims a policy can loosen a rule.
  */
 export function ModificationPoliciesView({
   api,
   identities,
-  currentUser,
   tenant = '',
   project = '',
 }: {
   api: AgentApi
   identities?: RoleIdentities
-  currentUser: string
   tenant?: string
   project?: string
 }) {
   const queryClient = useQueryClient()
   const [editing, setEditing] = useState<AgentModificationPolicy | null>(null)
   const [editorOpen, setEditorOpen] = useState(false)
-  const [draft, setDraft] = useState<PolicyDraft>(() => draftForCreate(identities, currentUser, tenant, project))
+  const [draft, setDraft] = useState<PolicyDraft>(() => draftForCreate(identities, tenant, project))
   const [saveError, setSaveError] = useState('')
 
   const policies = useQuery({
@@ -138,15 +141,17 @@ export function ModificationPoliciesView({
 
   const scopeOptions = useMemo(() => scopeOptionsFor(identities), [identities])
   const canCreate = scopeOptions.length > 0
+  const allowedScopes = useMemo(() => new Set(scopeOptions.map((option) => option.value)), [scopeOptions])
   const rows = useMemo(() => {
-    const items = [...(policies.data?.items ?? [])]
+    if (!canCreate) return []
+    const items = (policies.data?.items ?? []).filter((policy) => isAdminScope(policy.spec.scope) && allowedScopes.has(policy.spec.scope))
     return items.sort((left, right) => {
-      const leftScope = SCOPE_ORDER.indexOf(left.spec.scope)
-      const rightScope = SCOPE_ORDER.indexOf(right.spec.scope)
+      const leftScope = SCOPE_ORDER.indexOf(left.spec.scope as AdminPolicyScope)
+      const rightScope = SCOPE_ORDER.indexOf(right.spec.scope as AdminPolicyScope)
       if (leftScope !== rightScope) return leftScope - rightScope
       return left.metadata.name.localeCompare(right.metadata.name)
     })
-  }, [policies.data?.items])
+  }, [policies.data?.items, canCreate, allowedScopes])
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['agent', 'modification-policies'] })
 
@@ -158,7 +163,7 @@ export function ModificationPoliciesView({
       setEditing(null)
       setSaveError('')
       invalidate()
-      void message.success(`已保存${modificationPolicyScopeLabel(saved.spec)}策略`)
+      void message.success(`已保存管理员保护策略（${modificationPolicyScopeLabel(saved.spec)}）`)
     },
     onError: (error) => setSaveError(userFacingError(error)),
   })
@@ -166,7 +171,7 @@ export function ModificationPoliciesView({
   const remove = useMutation({
     mutationFn: (policy: AgentModificationPolicy) => api.deleteModificationPolicy(policy.metadata.name),
     onSuccess: () => {
-      void message.success('已删除修改策略')
+      void message.success('已删除管理员保护策略')
       invalidate()
     },
     onError: (error) => void message.error(userFacingError(error)),
@@ -174,7 +179,7 @@ export function ModificationPoliciesView({
 
   const openCreate = () => {
     setEditing(null)
-    setDraft(draftForCreate(identities, currentUser, tenant, project))
+    setDraft(draftForCreate(identities, tenant, project))
     setSaveError('')
     setEditorOpen(true)
   }
@@ -205,8 +210,7 @@ export function ModificationPoliciesView({
   }
 
   const identityRequired = draft.scope !== 'platform'
-  const identityLabel =
-    draft.scope === 'owner' ? '所有者用户名' : draft.scope === 'tenant' ? '租户名称' : draft.scope === 'project' ? '项目名称' : ''
+  const identityLabel = draft.scope === 'tenant' ? '租户名称' : draft.scope === 'project' ? '项目名称' : ''
 
   return (
     <div data-test="modification-policies">
@@ -214,8 +218,8 @@ export function ModificationPoliciesView({
         className="mb-3"
         type="info"
         showIcon
-        title="默认拒绝与超时兜底；策略只收紧，不会放宽"
-        description="未配置策略时，修改申请须先取得所有者同意，再由目标范围管理员达到所需人数后，由最后一位审批人立即执行一次绑定写入；决策期限默认 15 分钟，超时自动进入 TimedOut。策略可改为立即拒绝、缩短期限或只允许部分修改工具；同一申请适用的多条策略取最严格组合。"
+        title="管理员保护策略只收紧；会话默认审批在会话行配置"
+        description="这里管理租户、项目与平台的保护策略：可立即拒绝、缩短决策期限或限定允许的修改工具，默认处理与 15 分钟兜底不会被放宽，同一申请适用的多条保护策略取最严格组合。默认审批组员、允许工具与决策时限等会话级设置，请在资源组会话行的「审批策略」中按会话配置；管理员保护策略不能配置默认审批组员，其拒绝与工具限制始终优先于会话默认审批。"
       />
       {policies.isError ? (
         policies.error instanceof ApiError && policies.error.status === 403 ? (
@@ -223,18 +227,28 @@ export function ModificationPoliciesView({
             className="mb-3"
             type="info"
             showIcon
-            title="当前身份无权管理修改策略"
-            description="所有者可管理自己的策略；租户、项目与平台策略分别由对应范围管理员管理。"
+            title="当前身份无权管理管理员保护策略"
+            description="租户、项目与平台保护策略分别由对应范围管理员管理；会话级默认审批请在资源组会话行的「审批策略」中配置。"
           />
         ) : (
-          <Alert className="mb-3" type="error" showIcon title="修改策略加载失败" description={userFacingError(policies.error)} />
+          <Alert className="mb-3" type="error" showIcon title="管理员保护策略加载失败" description={userFacingError(policies.error)} />
         )
+      ) : null}
+      {!canCreate ? (
+        <Alert
+          className="mb-3"
+          type="info"
+          showIcon
+          data-test="modification-policies-no-scope"
+          title="当前身份没有可管理的管理员保护策略"
+          description="管理员保护策略由租户、项目与平台管理员按各自治理范围管理；会话级默认审批组员、允许工具与决策时限请在资源组会话行的「审批策略」中配置。"
+        />
       ) : null}
       <Panel>
         <PanelToolbar
           start={
             <Typography.Text type="secondary">
-              当前可管理的策略来自服务端按所有权与治理关系过滤；新建后的策略立即参与申请组合。
+              当前可管理的管理员保护策略来自服务端按治理范围过滤；会话级默认审批策略在对应会话行配置，不在本页管理。
             </Typography.Text>
           }
           end={
@@ -244,7 +258,7 @@ export function ModificationPoliciesView({
               </Button>
               {canCreate ? (
                 <Button type="primary" icon={<Plus size={14} />} data-test="create-modification-policy" onClick={openCreate}>
-                  新建修改策略
+                  新建保护策略
                 </Button>
               ) : null}
             </Space>
@@ -257,7 +271,7 @@ export function ModificationPoliciesView({
           pagination={false}
           size="small"
           locale={{
-            emptyText: canCreate ? '尚未配置修改策略；默认按人工审批与 15 分钟期限处理。' : '当前身份没有可管理的修改策略。',
+            emptyText: canCreate ? '尚未配置管理员保护策略；默认按人工审批与 15 分钟期限处理。' : '当前身份没有可管理的管理员保护策略。',
           }}
           columns={[
             {
@@ -322,10 +336,10 @@ export function ModificationPoliciesView({
                     编辑
                   </Button>
                   <Popconfirm
-                    title={`删除策略 ${modificationPolicyScopeLabel(policy.spec)}？`}
+                    title={`删除管理员保护策略 ${modificationPolicyScopeLabel(policy.spec)}？`}
                     description={
                       <div>
-                        删除后该策略立即失效，覆盖的申请按其余策略与默认流程处理。
+                        删除后该保护策略立即失效，覆盖的申请按其余策略与默认流程处理。
                         <div className="mt-1 break-all">
                           策略：<Typography.Text code>{policy.metadata.name}</Typography.Text>
                         </div>
@@ -353,7 +367,7 @@ export function ModificationPoliciesView({
         />
       </Panel>
       <Modal
-        title={editing ? `编辑修改策略 · ${modificationPolicyScopeLabel(editing.spec)}` : '新建修改策略'}
+        title={editing ? `编辑管理员保护策略 · ${modificationPolicyScopeLabel(editing.spec)}` : '新建管理员保护策略'}
         open={editorOpen}
         onCancel={closeEditor}
         closable={!save.isPending}
@@ -376,6 +390,7 @@ export function ModificationPoliciesView({
           <div>
             <Typography.Text strong>适用范围</Typography.Text>
             <Select
+              id="modification-policy-scope"
               className="mt-2 w-full"
               aria-label="策略范围"
               value={draft.scope}
@@ -384,8 +399,7 @@ export function ModificationPoliciesView({
               onChange={(scope) =>
                 setDraft((current) => ({
                   ...current,
-                  scope: scope as AgentModificationPolicyScope,
-                  owner: current.owner || currentUser,
+                  scope: scope as AdminPolicyScope,
                   tenant: current.tenant || tenant,
                   project: current.project || project,
                 }))
@@ -394,7 +408,7 @@ export function ModificationPoliciesView({
             <div className="mt-1 text-xs text-ink-weak">
               {editing
                 ? '策略范围与对象创建后不可更改；如需覆盖其他对象，请新建策略。'
-                : '只列出当前身份有权管理的范围；同时适用的多条策略会取更严格的组合。'}
+                : '只列出当前身份有权管理的保护范围；同时适用的多条策略会取更严格的组合。会话级默认审批不在本页配置。'}
             </div>
           </div>
           {identityRequired ? (
@@ -406,33 +420,27 @@ export function ModificationPoliciesView({
                 id="modification-policy-identity"
                 aria-label={identityLabel}
                 className="mt-2"
-                value={draft.scope === 'owner' ? draft.owner : draft.scope === 'tenant' ? draft.tenant : draft.project}
-                disabled={Boolean(editing) || draft.scope === 'owner'}
-                placeholder={draft.scope === 'owner' ? currentUser : draft.scope === 'tenant' ? '如 digital-retail' : '如 test001'}
+                value={draft.scope === 'tenant' ? draft.tenant : draft.project}
+                disabled={Boolean(editing)}
+                placeholder={draft.scope === 'tenant' ? '如 digital-retail' : '如 test001'}
                 onChange={(event) =>
                   setDraft((current) =>
-                    current.scope === 'owner'
-                      ? { ...current, owner: event.target.value }
-                      : current.scope === 'tenant'
-                        ? { ...current, tenant: event.target.value }
-                        : { ...current, project: event.target.value },
+                    current.scope === 'tenant' ? { ...current, tenant: event.target.value } : { ...current, project: event.target.value },
                   )
                 }
               />
               <div className="mt-1 text-xs text-ink-weak">
-                {draft.scope === 'owner'
-                  ? '所有者策略只覆盖当前账号发起的会话提交的修改申请。'
-                  : draft.scope === 'tenant'
-                    ? '租户策略覆盖该租户下的项目、空间与工作负载。'
-                    : '项目策略覆盖该项目下的空间与工作负载。'}
+                {draft.scope === 'tenant'
+                  ? '租户保护策略覆盖该租户下的项目、空间与工作负载。'
+                  : '项目保护策略覆盖该项目下的空间与工作负载。'}
               </div>
             </div>
           ) : (
             <Alert
               type="info"
               showIcon
-              title="平台策略"
-              description="平台策略覆盖未被更具体对象策略收紧的修改申请，例如归属于平台的空间。"
+              title="平台保护策略"
+              description="平台保护策略覆盖未被更具体对象策略收紧的修改申请，例如归属于平台的空间；它不能配置默认审批组员。"
             />
           )}
           <div>
@@ -449,7 +457,7 @@ export function ModificationPoliciesView({
               />
             </div>
             <div className="mt-1 text-xs text-ink-weak">
-              立即拒绝会在提交时直接进入 Rejected，不记录所有者同意，也不会执行写入；人工审批仍受绝对期限约束。
+              立即拒绝会在提交时直接进入 Rejected，不记录所有者同意，也不会执行写入，且优先于会话默认审批；人工审批仍受绝对期限约束。
             </div>
           </div>
           <div>
@@ -465,12 +473,13 @@ export function ModificationPoliciesView({
               onChange={(event) => setDraft((current) => ({ ...current, decisionTimeout: event.target.value }))}
             />
             <div className="mt-1 text-xs text-ink-weak">
-              只能缩短，不能超过平台上限 24 小时；格式如 1m、10m、1h，最短 1 分钟。超时后申请自动进入 TimedOut。
+              格式如 1m、10m、1h，可选 1 分钟–24 小时。策略只收紧，超过 15 分钟的设置不会放宽平台默认期限；超时后申请自动进入 TimedOut。
             </div>
           </div>
           <div>
             <Typography.Text strong>允许的修改工具（可选）</Typography.Text>
             <Select
+              id="modification-policy-allowed-tools"
               className="mt-2 w-full"
               mode="multiple"
               aria-label="允许的修改工具"
@@ -481,7 +490,7 @@ export function ModificationPoliciesView({
               onChange={(tools) => setDraft((current) => ({ ...current, allowedTools: tools as AgentTool[] }))}
             />
             <div className="mt-1 text-xs text-ink-weak">
-              选中后，覆盖范围内只允许这些修改工具提交申请；未选中的工具会在提交时被拒绝。多条策略会取交集。
+              选中后，覆盖范围内只允许这些修改工具提交申请；未选中的工具会在提交时被拒绝。会话默认审批组员的工具也必须落在这个交集内。多条保护策略会取交集。
             </div>
           </div>
           {saveError ? <Alert type="error" showIcon title="保存失败" description={saveError} /> : null}

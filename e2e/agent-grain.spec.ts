@@ -64,6 +64,7 @@ test('a namespace-grain workspace opens the readonly agent centre instead of a w
   await expect(tabs.locator('.ant-segmented-item').first()).toContainText('资源组')
   await expect(tabs.getByText('授权', { exact: true })).toHaveCount(0)
   await expect(tabs.getByText('审批', { exact: true })).toHaveCount(0)
+  await expect(tabs.getByText('策略', { exact: true })).toHaveCount(0)
 
   // The guide is data-aware and describes only the three readonly steps.
   const guide = page.locator('[data-test="agent-guide"]')
@@ -252,15 +253,34 @@ test('a grain approval bookmark shows an unsupported notice while the old author
   await expect(page.locator('tr').filter({ hasText: 'vendor-portal' }).first()).toBeVisible()
 })
 
-test('a normal cluster keeps the full agent centre with approval and no separate authorization tab', async ({ page }) => {
+test('a grain policy bookmark shows the administrator-policy unsupported notice', async ({ page }) => {
+  await login(page, `/control/agent?tab=policies&cluster=vendor-suzhou&namespace=vendor-prod`)
+
+  await expect(page.getByTestId('agent-console')).toBeVisible()
+  const unsupported = page.locator('[data-test="agent-grain-unsupported-tab"]')
+  await expect(unsupported).toBeVisible()
+  await expect(page.getByText('受限工作空间不支持管理员保护策略', { exact: true })).toBeVisible()
+  await expect(unsupported).toContainText('不提供管理员保护策略')
+  await expect(page.locator('[data-test="modification-policies"]')).toHaveCount(0)
+  await expect(page.locator('[data-test="agent-tabs-desktop"]')).toHaveCount(0)
+  await page.waitForTimeout(400)
+  await expect(page.locator('.ant-message').filter({ hasText: 'not supported in this workspace' })).toHaveCount(0)
+
+  await page.locator('[data-test="agent-grain-back-to-groups"]').click()
+  await expect(page).toHaveURL(/tab=groups/)
+  await expect(page.getByTestId('agent-tabs-desktop').locator('.ant-segmented-item')).toHaveCount(1)
+})
+
+test('a normal cluster keeps the full agent centre with approvals, policies and no separate authorization tab', async ({ page }) => {
   await login(page, `/control/agent?${normalScope}`)
 
   await expect(page.getByTestId('agent-console')).toBeVisible()
   await expect(grainNotice(page)).toHaveCount(0)
   const tabs = page.getByTestId('agent-tabs-desktop')
-  await expect(tabs.locator('.ant-segmented-item')).toHaveCount(2)
+  await expect(tabs.locator('.ant-segmented-item')).toHaveCount(3)
   await expect(tabs.getByText('授权', { exact: true })).toHaveCount(0)
   await expect(tabs.locator('.ant-segmented-item', { hasText: '审批' })).toBeVisible()
+  await expect(tabs.locator('.ant-segmented-item', { hasText: '策略' })).toBeVisible()
 
   const guide = page.locator('[data-test="agent-guide"]')
   await expect(guide.locator('.ant-steps-item')).toHaveCount(4)

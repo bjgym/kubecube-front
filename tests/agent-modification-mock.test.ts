@@ -29,9 +29,10 @@ const unknownName = 'mr-cb31f3aa60a3d9ef'
 const executingName = 'mr-78b7422ed86243ca'
 const foreignPendingName = 'mr-fe68749c59a417b0'
 const foreignNamespace = 'data-platform'
+const defaultApprovedName = 'mr-6f1c2a8d9e4b7f30'
 
 const policyNames = {
-  ownerAdmin: 'map-owner-9a7824d9f5a0',
+  sessionAuditReadonly: 'map-session-5c7a91e3d0b4',
   tenantDigitalRetail: 'map-tenant-b1cb3f6c2883',
   tenantDataAi: 'map-tenant-faf7df0c5820',
   projectOnlineBusiness: 'map-project-7f302126fa2a',
@@ -76,7 +77,7 @@ function viewOf(items: AgentModificationRequestView[], name: string): AgentModif
 describe('modification request mock', () => {
   it('derives a view per phase and keeps terminal rows read-only', async () => {
     const items = await listAll()
-    expect(items).toHaveLength(10)
+    expect(items).toHaveLength(11)
 
     const ownerPending = viewOf(items, ownerPendingName)
     expect(ownerPending).toMatchObject({
@@ -154,6 +155,39 @@ describe('modification request mock', () => {
     expect(unknown.request.status?.execution).toMatchObject({ outcome: 'Unknown' })
     expect(unknown).toMatchObject({ access: 'readonly', decidable: false, actions: [], remainingApprovals: 0 })
 
+    // A default-approved request replaces owner consent and the authority
+    // ledger: no human action exists even while the owner's write is executing.
+    const defaultApproved = viewOf(items, defaultApprovedName)
+    expect(defaultApproved).toMatchObject({
+      access: 'readonly',
+      decidable: false,
+      canCancel: false,
+      remainingApprovals: 0,
+      willExecute: false,
+      actions: [],
+    })
+    expect(defaultApproved.request.status).toMatchObject({
+      phase: 'Executing',
+      owner: 'admin',
+      requiredAuthorityApprovers: 0,
+    })
+    expect(defaultApproved.request.status?.consent).toBeUndefined()
+    expect(defaultApproved.request.status?.approvals).toBeUndefined()
+    expect(defaultApproved.request.status?.defaultApproval).toMatchObject({
+      policy: {
+        namespace: 'kubecube-system',
+        name: policyNames.sessionAuditReadonly,
+        uid: `policy-${policyNames.sessionAuditReadonly}-uid`,
+      },
+      tool: 'request_scale_workload',
+      owner: 'admin',
+      digest: defaultApproved.request.spec.requestDigest,
+    })
+    expect(defaultApproved.request.status?.defaultApproval?.message).toContain('默认审批')
+    expect(defaultApproved.request.status?.execution?.executor).toBe('admin')
+    expect(defaultApproved.request.status?.policies?.map((policy) => policy.name)).toContain(policyNames.sessionAuditReadonly)
+    expect(defaultApproved.why).toContain('默认审批')
+
     // Another tenant's pending request is visible to the platform administrator
     // but carries no action and explains why.
     const foreign = viewOf(items, foreignPendingName)
@@ -178,7 +212,7 @@ describe('modification request mock', () => {
     expect((await agentApi.listModificationRequests({ phase: 'Rejected' })).items.map((entry) => entry.request.metadata.name)).toEqual([
       rejectedByPolicyName,
     ])
-    expect((await agentApi.listModificationRequests({ namespace })).total).toBe(9)
+    expect((await agentApi.listModificationRequests({ namespace })).total).toBe(10)
     expect(
       (await agentApi.listModificationRequests({ namespace: foreignNamespace })).items.map((entry) => entry.request.metadata.name),
     ).toEqual([foreignPendingName])
@@ -290,7 +324,7 @@ describe('modification request mock', () => {
     expect(authorityCancelled.request.status?.phase).toBe('Cancelled')
     expect(authorityCancelled.request.status?.approvals).toHaveLength(1)
 
-    for (const name of [appliedName, rejectedByPolicyName, timedOutName, failedName, unknownName, executingName]) {
+    for (const name of [appliedName, rejectedByPolicyName, timedOutName, failedName, unknownName, executingName, defaultApprovedName]) {
       await expect(agentApi.cancelModificationRequest(namespace, name)).rejects.toMatchObject({ status: 409 })
     }
   })
@@ -316,6 +350,18 @@ describe('modification request mock', () => {
     })
     await expect(agentApi.rejectModificationRequest(namespace, appliedName)).rejects.toMatchObject({ status: 409 })
     await expect(agentApi.approveModificationRequest(namespace, 'mr-missing')).rejects.toMatchObject({ status: 404 })
+    // A default-approved request has no human decision, even for its owner.
+    for (const action of ['consent', 'approve', 'reject', 'cancel'] as const) {
+      if (action === 'consent') {
+        await expect(agentApi.consentModificationRequest(namespace, defaultApprovedName, 'approve')).rejects.toMatchObject({ status: 409 })
+      } else if (action === 'approve') {
+        await expect(agentApi.approveModificationRequest(namespace, defaultApprovedName)).rejects.toMatchObject({ status: 409 })
+      } else if (action === 'reject') {
+        await expect(agentApi.rejectModificationRequest(namespace, defaultApprovedName, '不应拒绝')).rejects.toMatchObject({ status: 409 })
+      } else {
+        await expect(agentApi.cancelModificationRequest(namespace, defaultApprovedName)).rejects.toMatchObject({ status: 409 })
+      }
+    }
 
     // The platform administrator is read-only on another tenant's request.
     await expect(agentApi.approveModificationRequest(foreignNamespace, foreignPendingName)).rejects.toMatchObject({
@@ -349,7 +395,7 @@ describe('modification request mock', () => {
     await expect(agentApi.getModificationRequest(foreignNamespace, foreignPendingName)).rejects.toMatchObject({ status: 403 })
     await expect(agentApi.getModificationRequestTechnical(foreignNamespace, foreignPendingName)).rejects.toMatchObject({ status: 403 })
     const userPolicies = await agentApi.listModificationPolicies()
-    expect(userPolicies.items.map((policy) => policy.metadata.name)).toEqual([policyNames.ownerAdmin])
+    expect(userPolicies.items.map((policy) => policy.metadata.name)).toEqual([policyNames.sessionAuditReadonly])
     await expect(
       agentApi.createModificationPolicy({ scope: 'tenant', tenant: 'test-retail', defaultAction: 'Manual' }),
     ).rejects.toMatchObject({ status: 403 })
@@ -360,7 +406,7 @@ describe('modification request mock', () => {
     expect(viewOf(tenantView, authorityPendingName)).toMatchObject({ decidable: true, actions: ['approve', 'reject', 'cancel'] })
     const tenantPolicies = await agentApi.listModificationPolicies()
     expect(tenantPolicies.items.map((policy) => policy.metadata.name).sort()).toEqual(
-      [policyNames.ownerAdmin, policyNames.tenantDigitalRetail, policyNames.tenantDataAi].sort(),
+      [policyNames.sessionAuditReadonly, policyNames.tenantDigitalRetail, policyNames.tenantDataAi].sort(),
     )
     const created = await agentApi.createModificationPolicy({ scope: 'tenant', tenant: 'test-retail', defaultAction: 'Manual' })
     expect(created.metadata.name).toMatch(/^map-tenant-[0-9a-f]{12}$/)
@@ -375,7 +421,7 @@ describe('modification request mock', () => {
     expect(viewOf(projectView, authorityPendingName)).toMatchObject({ decidable: true, willExecute: true })
     const projectPolicies = await agentApi.listModificationPolicies()
     expect(projectPolicies.items.map((policy) => policy.metadata.name).sort()).toEqual(
-      [policyNames.ownerAdmin, policyNames.projectOnlineBusiness, policyNames.projectCustomerGrowth].sort(),
+      [policyNames.sessionAuditReadonly, policyNames.projectOnlineBusiness, policyNames.projectCustomerGrowth].sort(),
     )
   })
 
@@ -452,11 +498,23 @@ describe('modification policy mock', () => {
       'request_set_container_image',
       'request_restart_workload',
     ])
-    expect(byName(policyNames.ownerAdmin)?.spec).toMatchObject({
-      scope: 'owner',
+    expect(byName(policyNames.sessionAuditReadonly)?.spec).toMatchObject({
+      scope: 'session',
       owner: 'admin',
-      decisionTimeout: '14m',
+      sessionRef: { namespace: 'online-shop', name: 'sess-audit-readonly', uid: 'sess-audit-readonly-uid' },
+      defaultAction: 'Manual',
+      decisionTimeout: '10m',
     })
+    expect(byName(policyNames.sessionAuditReadonly)?.spec.defaultApprovedMembers).toEqual([
+      {
+        cluster: 'production-shanghai',
+        namespace: 'online-shop',
+        kind: 'Deployment',
+        name: 'shop-web',
+        uid: 'deployment-shop-web',
+        tools: ['request_scale_workload', 'request_set_container_image'],
+      },
+    ])
   })
 
   it('creates, updates and deletes a policy with validation and deterministic names', async () => {
@@ -532,11 +590,42 @@ describe('modification policy mock', () => {
 
   it('refuses invalid policy specs instead of dropping a restriction', async () => {
     const valid: AgentModificationPolicySpec = { scope: 'tenant', tenant: 'validation-retail', defaultAction: 'Manual' }
+    const sessionBase = {
+      scope: 'session',
+      owner: 'admin',
+      sessionRef: { namespace: 'online-shop', name: 'sess-audit-readonly', uid: 'sess-audit-readonly-uid' },
+    }
+    const member = (overrides: Record<string, unknown> = {}) => ({
+      cluster: 'production-shanghai',
+      namespace: 'online-shop',
+      kind: 'Deployment',
+      name: 'shop-web',
+      uid: '',
+      tools: ['request_scale_workload'],
+      ...overrides,
+    })
     const invalid: Array<{ spec: unknown; message: string }> = [
       { spec: { scope: 'cluster', defaultAction: 'Manual' }, message: '范围' },
+      { spec: { scope: 'owner', owner: 'admin', defaultAction: 'Manual' }, message: '范围' },
       { spec: { scope: 'tenant', defaultAction: 'Manual' }, message: '必须填写 tenant' },
-      { spec: { scope: 'owner', owner: 'admin', tenant: 'digital-retail', defaultAction: 'Manual' }, message: '不能填写 tenant' },
+      { spec: { scope: 'tenant', tenant: 'digital-retail', owner: 'admin', defaultAction: 'Manual' }, message: '不能填写 owner' },
+      {
+        spec: { scope: 'tenant', tenant: 'digital-retail', sessionRef: sessionBase.sessionRef, defaultAction: 'Manual' },
+        message: '不能填写 sessionRef',
+      },
       { spec: { scope: 'platform', owner: 'admin', defaultAction: 'Manual' }, message: '不能填写 owner' },
+      { spec: { scope: 'session', owner: 'admin', defaultAction: 'Manual' }, message: 'sessionRef' },
+      {
+        spec: {
+          scope: 'session',
+          owner: 'admin',
+          sessionRef: { namespace: 'online-shop', name: 'sess-audit-readonly' },
+          defaultAction: 'Manual',
+        },
+        message: 'sessionRef',
+      },
+      { spec: { scope: 'session', owner: '', sessionRef: sessionBase.sessionRef, defaultAction: 'Manual' }, message: 'owner' },
+      { spec: { ...sessionBase, tenant: 'digital-retail', defaultAction: 'Manual' }, message: '不能填写 tenant' },
       { spec: { scope: 'tenant', tenant: 'x', defaultAction: 'Approve' }, message: '默认处理' },
       { spec: { scope: 'tenant', tenant: 'x', defaultAction: 'Manual', decisionTimeout: '30s' }, message: '1 分钟' },
       { spec: { scope: 'tenant', tenant: 'x', defaultAction: 'Manual', decisionTimeout: '25h' }, message: '24 小时' },
@@ -550,6 +639,51 @@ describe('modification policy mock', () => {
           allowedTools: ['request_scale_workload', 'request_scale_workload'],
         },
         message: '重复',
+      },
+      {
+        spec: { scope: 'tenant', tenant: 'x', defaultAction: 'Manual', defaultApprovedMembers: [member()] },
+        message: '只有会话策略',
+      },
+      {
+        spec: { ...sessionBase, defaultAction: 'Reject', defaultApprovedMembers: [member()] },
+        message: '不能配置默认审批组员',
+      },
+      {
+        spec: {
+          ...sessionBase,
+          defaultAction: 'Manual',
+          defaultApprovedMembers: [member({ kind: 'DaemonSet', name: 'node-log-collector' })],
+        },
+        message: '不支持工具 request_scale_workload',
+      },
+      {
+        spec: {
+          ...sessionBase,
+          defaultAction: 'Manual',
+          allowedTools: ['request_restart_workload'],
+          defaultApprovedMembers: [member()],
+        },
+        message: '不在允许的修改工具内',
+      },
+      {
+        spec: { ...sessionBase, defaultAction: 'Manual', defaultApprovedMembers: [member({ tools: [] })] },
+        message: '至少需要配置一个修改工具',
+      },
+      {
+        spec: { ...sessionBase, defaultAction: 'Manual', defaultApprovedMembers: [member({ kind: 'ConfigMap' })] },
+        message: '不受支持',
+      },
+      {
+        spec: { ...sessionBase, defaultAction: 'Manual', defaultApprovedMembers: [member(), member({ uid: 'deployment-shop-web' })] },
+        message: '重复列出',
+      },
+      {
+        spec: {
+          ...sessionBase,
+          defaultAction: 'Manual',
+          defaultApprovedMembers: Array.from({ length: 33 }, (_, index) => member({ name: `shop-${index}` })),
+        },
+        message: '最多配置 32',
       },
     ]
     for (const entry of invalid) {
@@ -566,25 +700,140 @@ describe('modification policy mock', () => {
     await agentApi.deleteModificationPolicy(created.metadata.name)
   })
 
+  it('creates, resolves and updates one session policy with declared default-approved members', async () => {
+    const sessionRef = { namespace: 'online-shop', name: 'sess-audit-readonly', uid: 'sess-audit-readonly-uid' }
+    const spec: AgentModificationPolicySpec = {
+      scope: 'session',
+      owner: 'admin',
+      sessionRef,
+      defaultAction: 'Manual',
+      decisionTimeout: '9m',
+      allowedTools: ['request_scale_workload', 'request_set_container_image'],
+      defaultApprovedMembers: [
+        {
+          cluster: 'production-shanghai',
+          namespace: 'online-shop',
+          kind: 'Deployment',
+          name: 'shop-web',
+          uid: '',
+          tools: ['request_scale_workload', 'request_set_container_image'],
+        },
+      ],
+    }
+    // The seeded policy already owns this session's identity.
+    await expect(agentApi.createModificationPolicy(spec)).rejects.toMatchObject({ status: 409 })
+    await agentApi.deleteModificationPolicy(policyNames.sessionAuditReadonly)
+
+    const created = await agentApi.createModificationPolicy(spec)
+    expect(created.metadata.name).toMatch(/^map-session-[0-9a-f]{12}$/)
+    expect(created.spec).toMatchObject({
+      scope: 'session',
+      owner: 'admin',
+      sessionRef,
+      defaultAction: 'Manual',
+      decisionTimeout: '9m',
+    })
+    // The backend resolves a new entry's empty UID from the live declared member.
+    expect(created.spec.defaultApprovedMembers).toEqual([
+      {
+        cluster: 'production-shanghai',
+        namespace: 'online-shop',
+        kind: 'Deployment',
+        name: 'shop-web',
+        uid: 'deployment-shop-web',
+        tools: ['request_scale_workload', 'request_set_container_image'],
+      },
+    ])
+
+    // PUT replaces the whole spec: omitted optional fields clear, while the
+    // session identity is always required and immutable.
+    const cleared = await agentApi.updateModificationPolicy(created.metadata.name, {
+      scope: 'session',
+      owner: 'admin',
+      sessionRef,
+      defaultAction: 'Manual',
+      decisionTimeout: '7m',
+    })
+    expect(cleared.spec).toEqual({
+      scope: 'session',
+      owner: 'admin',
+      sessionRef,
+      defaultAction: 'Manual',
+      decisionTimeout: '7m',
+    })
+    expect(cleared.spec.allowedTools).toBeUndefined()
+    expect(cleared.spec.defaultApprovedMembers).toBeUndefined()
+
+    // A returned member UID is preserved; a new empty UID resolves again.
+    const readded = await agentApi.updateModificationPolicy(created.metadata.name, {
+      ...spec,
+      defaultApprovedMembers: [{ ...spec.defaultApprovedMembers![0], uid: 'deployment-shop-web' }],
+    })
+    expect(readded.spec.defaultApprovedMembers?.[0]?.uid).toBe('deployment-shop-web')
+    const resolvedAgain = await agentApi.updateModificationPolicy(created.metadata.name, spec)
+    expect(resolvedAgain.spec.defaultApprovedMembers?.[0]?.uid).toBe('deployment-shop-web')
+
+    // A member outside the group's declared workloads is refused; so is a
+    // session policy whose owner is not the session's actual owner.
+    await expect(
+      agentApi.updateModificationPolicy(created.metadata.name, {
+        ...spec,
+        defaultApprovedMembers: [{ ...spec.defaultApprovedMembers![0], kind: 'StatefulSet', name: 'not-declared' }],
+      }),
+    ).rejects.toMatchObject({ status: 400 })
+    await expect(
+      agentApi.createModificationPolicy({
+        scope: 'session',
+        owner: 'admin',
+        sessionRef: { namespace: 'online-shop', name: 'sess-sandbox-deploy', uid: 'sess-sandbox-deploy-uid' },
+        defaultAction: 'Manual',
+      }),
+    ).rejects.toMatchObject({ status: 400 })
+
+    const updated = await agentApi.updateModificationPolicy(created.metadata.name, {
+      ...spec,
+      defaultAction: 'Manual',
+      decisionTimeout: '6m',
+    })
+    expect(updated.metadata.resourceVersion).toBe('5')
+    expect(updated.spec.decisionTimeout).toBe('6m')
+    await agentApi.deleteModificationPolicy(created.metadata.name)
+  })
+
   it('enforces policy scope against the mock role and protects seeded policies from ordinary users', async () => {
     window.localStorage.setItem('kubecube-mock-role', 'user')
+    const sessionRef = { namespace: 'online-shop', name: 'sess-audit-readonly', uid: 'sess-audit-readonly-uid' }
     await expect(
       agentApi.updateModificationPolicy(policyNames.platform, { scope: 'platform', defaultAction: 'Reject' }),
     ).rejects.toMatchObject({ status: 403 })
     await expect(agentApi.deleteModificationPolicy(policyNames.tenantDigitalRetail)).rejects.toMatchObject({ status: 403 })
     await expect(
-      agentApi.createModificationPolicy({ scope: 'owner', owner: 'someone-else', defaultAction: 'Manual' }),
+      agentApi.createModificationPolicy({ scope: 'session', owner: 'someone-else', sessionRef, defaultAction: 'Manual' }),
     ).rejects.toMatchObject({ status: 403 })
-    // The caller may still edit the owner policy that names them.
-    const own = await agentApi.updateModificationPolicy(policyNames.ownerAdmin, {
-      scope: 'owner',
+    // The caller may still edit the session policy that names them.
+    const own = await agentApi.updateModificationPolicy(policyNames.sessionAuditReadonly, {
+      scope: 'session',
       owner: 'admin',
+      sessionRef,
       defaultAction: 'Manual',
       decisionTimeout: '8m',
+      defaultApprovedMembers: [
+        {
+          cluster: 'production-shanghai',
+          namespace: 'online-shop',
+          kind: 'Deployment',
+          name: 'shop-web',
+          uid: 'deployment-shop-web',
+          tools: ['request_scale_workload'],
+        },
+      ],
     })
     expect(own.spec.decisionTimeout).toBe('8m')
+    expect(own.spec.defaultApprovedMembers).toHaveLength(1)
 
     window.localStorage.setItem('kubecube-mock-role', 'reviewer')
-    expect((await agentApi.listModificationPolicies()).items.map((policy) => policy.metadata.name)).toEqual([policyNames.ownerAdmin])
+    expect((await agentApi.listModificationPolicies()).items.map((policy) => policy.metadata.name)).toEqual([
+      policyNames.sessionAuditReadonly,
+    ])
   })
 })

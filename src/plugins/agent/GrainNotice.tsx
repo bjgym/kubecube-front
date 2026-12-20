@@ -34,10 +34,10 @@ export function AgentGrainNotice({ cluster, namespace }: { cluster?: string; nam
               </>
             ) : null}
             不支持 sandbox
-            写会话、变更请求、手动追加授权、权限申请和审批；也不支持修改申请与修改策略。只读会话的读取范围仍由资源组与组默认授权决定。
+            写会话、变更请求、手动追加授权、权限申请和审批；也不支持修改申请、修改策略与管理员保护策略。只读会话的读取范围仍由资源组与组默认授权决定。
           </div>
           <div className="mt-1">
-            资源组、组成员与只读会话可正常使用；「审批」页签在受限工作空间不可用。这些限制来自受限工作空间本身，不是账号缺少授权。
+            资源组、组成员与只读会话可正常使用；「审批」与「策略」页签在受限工作空间不可用。这些限制来自受限工作空间本身，不是账号缺少授权。
           </div>
         </div>
       }
@@ -52,15 +52,26 @@ export function AgentGrainNotice({ cluster, namespace }: { cluster?: string; nam
  * triggers a permission or approval read the backend would refuse, and the
  * button gives the reader the one surface grain does offer.
  */
-export function AgentGrainUnsupportedTabNotice({ onBackToGroups }: { onBackToGroups: () => void }) {
+export function AgentGrainUnsupportedTabNotice({
+  tab = 'approvals',
+  onBackToGroups,
+}: {
+  tab?: 'approvals' | 'policies'
+  onBackToGroups: () => void
+}) {
+  const policies = tab === 'policies'
   return (
     <Alert
       className="mb-4"
       type="info"
       showIcon
       data-test="agent-grain-unsupported-tab"
-      title="受限工作空间不支持权限申请与审批"
-      description="受限工作空间仅支持资源组、组成员与只读智能体会话，不提供手动追加授权、权限申请、变更请求与审批；也不提供修改申请、修改策略与修改审批；「审批」页签仅在完整集群工作空间可用。"
+      title={policies ? '受限工作空间不支持管理员保护策略' : '受限工作空间不支持权限申请与审批'}
+      description={
+        policies
+          ? '受限工作空间仅支持资源组、组成员与只读智能体会话，不提供管理员保护策略，也不提供修改申请、默认审批策略与审批；「策略」页签仅在完整集群工作空间可用。只读会话的读取范围仍由资源组与组默认授权决定。'
+          : '受限工作空间仅支持资源组、组成员与只读智能体会话，不提供手动追加授权、权限申请、变更请求与审批；也不提供修改申请、修改策略与管理员保护策略；「审批」与「策略」页签仅在完整集群工作空间可用。'
+      }
       action={
         <Button size="small" icon={<ArrowLeft size={13} />} data-test="agent-grain-back-to-groups" onClick={onBackToGroups}>
           返回资源组

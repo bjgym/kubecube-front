@@ -1151,11 +1151,14 @@ export const agentChangeRequests: AgentChangeRequest[] = [
 // its project `online-business`; the `data-ai` row stays read-only. `admin` is
 // also the owner of the digital-retail requests, so the owner consent step and
 // the authority approval step are both reachable from the default mock role.
+// The session policy seeded for `sess-audit-readonly` belongs to `admin`, and
+// one request is already in `Executing` from that standing approval: it skips
+// consent and approvals and carries `status.defaultApproval` instead.
 const modificationNamespace = agentNamespace
 const modificationCluster = agentCluster
 const modificationPolicyNamespace = 'kubecube-system'
 const modificationPolicyRefs = {
-  ownerAdmin: 'map-owner-9a7824d9f5a0',
+  sessionAuditReadonly: 'map-session-5c7a91e3d0b4',
   tenantDigitalRetail: 'map-tenant-b1cb3f6c2883',
   tenantDataAi: 'map-tenant-faf7df0c5820',
   projectOnlineBusiness: 'map-project-7f302126fa2a',
@@ -1179,31 +1182,44 @@ const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).
 const minutesFromNow = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString()
 
 /**
- * Restrictive standing policies the modification centre manages.
+ * Standing modification policies: one session policy and the admin guardrails.
  *
  * The names use the backend's deterministic `map-<scope>-<hex>` shape (the mock
  * computes the same names for the seeded scope keys). The set covers every
- * scope and the three levers a policy owns: immediate rejection, a shorter
- * decision window and a narrowed tool allowlist. Timeouts stay at or below the
- * platform's 15-minute default, because a policy may only tighten it.
+ * admin scope and the three levers a guardrail owns: immediate rejection, a
+ * shorter decision window and a narrowed tool allowlist. The session policy
+ * additionally pre-approves one declared workload for two tools, demonstrating
+ * per-session default approval. Timeouts stay at or below the platform's
+ * 15-minute default, because a guardrail may only tighten it.
  */
 export const agentModificationPolicies: AgentModificationPolicy[] = [
   {
     apiVersion: 'app.kubecube.io/v1',
     kind: 'ModificationApprovalPolicy',
     metadata: {
-      name: modificationPolicyRefs.ownerAdmin,
+      name: modificationPolicyRefs.sessionAuditReadonly,
       namespace: modificationPolicyNamespace,
-      uid: `policy-${modificationPolicyRefs.ownerAdmin}-uid`,
+      uid: `policy-${modificationPolicyRefs.sessionAuditReadonly}-uid`,
       creationTimestamp: created(120),
       resourceVersion: '1',
     },
     spec: {
-      scope: 'owner',
+      scope: 'session',
       owner: 'admin',
+      sessionRef: { namespace: agentNamespace, name: 'sess-audit-readonly', uid: 'sess-audit-readonly-uid' },
       defaultAction: 'Manual',
-      decisionTimeout: '14m',
-      allowedTools: ['request_scale_workload', 'request_set_container_image'],
+      decisionTimeout: '10m',
+      allowedTools: ['request_scale_workload', 'request_set_container_image', 'request_restart_workload', 'request_delete_workload'],
+      defaultApprovedMembers: [
+        {
+          cluster: modificationCluster,
+          namespace: agentNamespace,
+          kind: 'Deployment',
+          name: 'shop-web',
+          uid: 'deployment-shop-web',
+          tools: ['request_scale_workload', 'request_set_container_image'],
+        },
+      ],
     },
   },
   {
@@ -1296,22 +1312,27 @@ export const agentModificationPolicies: AgentModificationPolicy[] = [
 ]
 
 // The policy set that resolved for each target scope, sorted by policy name
-// exactly as the backend records it on a request. An owner policy only applies
-// to its owner, so the `data-ai` request (owned by zhang.wei) keeps only the
+// exactly as the backend records it on a request. The session policy applies
+// only to its session, so requests on other sessions keep the admin guardrails
+// alone, while the `data-ai` request (owned by zhang.wei) keeps only the
 // platform and data-ai tenant policies.
 const onlineBusinessPolicies = [
-  modificationPolicyRef(modificationPolicyRefs.ownerAdmin),
   modificationPolicyRef(modificationPolicyRefs.platform),
   modificationPolicyRef(modificationPolicyRefs.projectOnlineBusiness),
   modificationPolicyRef(modificationPolicyRefs.tenantDigitalRetail),
 ]
 const customerGrowthPolicies = [
-  modificationPolicyRef(modificationPolicyRefs.ownerAdmin),
   modificationPolicyRef(modificationPolicyRefs.platform),
   modificationPolicyRef(modificationPolicyRefs.projectCustomerGrowth),
   modificationPolicyRef(modificationPolicyRefs.tenantDigitalRetail),
 ]
 const dataAiPolicies = [modificationPolicyRef(modificationPolicyRefs.platform), modificationPolicyRef(modificationPolicyRefs.tenantDataAi)]
+const sessionAuditPolicies = [
+  modificationPolicyRef(modificationPolicyRefs.platform),
+  modificationPolicyRef(modificationPolicyRefs.projectOnlineBusiness),
+  modificationPolicyRef(modificationPolicyRefs.sessionAuditReadonly),
+  modificationPolicyRef(modificationPolicyRefs.tenantDigitalRetail),
+]
 
 const shopSessionRef = { namespace: agentNamespace, name: 'sess-sandbox-deploy', uid: 'sess-sandbox-deploy-uid' }
 
@@ -1357,6 +1378,8 @@ const dataPipelineTarget = (resourceVersion: string) =>
  *    `mr-501c2f253bd64534` Failed and `mr-cb31f3aa60a3d9ef` Unknown: terminals.
  *  - `mr-fe68749c59a417b0` PendingAuthority in `data-ai`: visible read-only to
  *    the platform administrator because it is another tenant's request.
+ *  - `mr-6f1c2a8d9e4b7f30` Executing from the session default approval policy:
+ *    no consent or approvals and no human action; the owner executes once.
  */
 export const agentModificationRequests: AgentModificationRequest[] = [
   {
@@ -1937,6 +1960,60 @@ export const agentModificationRequests: AgentModificationRequest[] = [
       escalation: { reason: 'QuorumNotMet', at: minutesAgo(1) },
       message: '所有者已同意并计入 1/2 位审批；还需 1 位目标范围管理员审批。',
       policies: dataAiPolicies,
+      observedGeneration: 1,
+    },
+  },
+  {
+    // Default-approved by the session policy for `sess-audit-readonly`: the
+    // owner granted the standing approval, so no consent or authority ledger
+    // exists and no human action is offered; the owner is the executor.
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'ModificationRequest',
+    metadata: {
+      name: 'mr-6f1c2a8d9e4b7f30',
+      namespace: modificationNamespace,
+      uid: 'mr-6f1c2a8d9e4b7f30-uid',
+      creationTimestamp: minutesAgo(0.5),
+    },
+    spec: {
+      sessionRef: { namespace: agentNamespace, name: 'sess-audit-readonly', uid: 'sess-audit-readonly-uid' },
+      groupRef: agentGroupRef,
+      target: shopWebOnlineTarget('88220'),
+      operation: { tool: 'request_scale_workload', version: 'v1', replicas: 8 },
+      preview: {
+        summary: '将 online-shop/Deployment shop-web 的副本数从 6 调整为 8',
+        changes: [{ field: 'spec.replicas', from: '6', to: '8' }],
+        impact: '预计新增 2 个 Pod',
+        snapshotRef: modificationSnapshotRef('mr-6f1c2a8d9e4b7f30'),
+      },
+      reason: '大促前按会话默认审批直接扩容；会话所有者已预授权该工作负载的副本数调整。',
+      requestDigest: 'sha256:4b7c9e2a1f6d8c03a5e7b9d1f3c5e7a9b1d3f5c7e9a1b3d5f7c9e1a3b5d7f9c1',
+      requestedTimeout: '10m',
+      idempotencyKey: 'default-approved-scale-shop-web-6-to-8',
+      argsDigest: 'sha256:2d4f6a8c0e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f',
+    },
+    status: {
+      phase: 'Executing',
+      owner: 'admin',
+      environment: 'prod',
+      requiredAuthorityApprovers: 0,
+      decisionDeadline: minutesFromNow(9),
+      defaultApproval: {
+        policy: modificationPolicyRef(modificationPolicyRefs.sessionAuditReadonly),
+        tool: 'request_scale_workload',
+        owner: 'admin',
+        at: minutesAgo(0.5),
+        digest: 'sha256:4b7c9e2a1f6d8c03a5e7b9d1f3c5e7a9b1d3f5c7e9a1b3d5f7c9e1a3b5d7f9c1',
+        message: '会话默认审批策略已为所有者 admin 预授权该工具；跳过人工审批并以所有者身份执行一次绑定写入。',
+      },
+      execution: {
+        attemptUID: 'attempt-mr-6f1c2a8d9e4b7f30',
+        executor: 'admin',
+        startedAt: minutesAgo(0.4),
+        message: '默认审批通过，以所有者 admin 身份执行一次绑定写入；平台不会自动重试。',
+      },
+      message: '默认审批通过：跳过所有者同意与管理员审批，以所有者 admin 身份执行一次绑定写入。',
+      policies: sessionAuditPolicies,
       observedGeneration: 1,
     },
   },
