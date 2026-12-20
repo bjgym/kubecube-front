@@ -10,12 +10,15 @@ import {
   permissionProblem,
   PERMISSION_EFFECTS,
   SESSION_MODES,
+  SESSION_PHASE_LABELS,
   SESSION_TTL_OPTIONS,
   sessionConnectBlockedReason,
   sessionBucketsOf,
   sessionInput,
   sessionModesFor,
+  sessionPhaseLabel,
   sessionProblem,
+  suggestCloneSessionName,
   TTL_OPTIONS,
   ttlProblem,
   validTtl,
@@ -58,6 +61,39 @@ describe('session input', () => {
     expect(sessionModesFor(false).map((entry) => entry.value)).toEqual(['readonly', 'sandbox'])
     // Callers may sort or filter the list without mutating the shared table.
     expect(sessionModesFor(false)).not.toBe(SESSION_MODES)
+  })
+})
+
+describe('clone naming', () => {
+  it('suggests a source-derived name and advances the suffix when it is taken', () => {
+    expect(suggestCloneSessionName('sess-audit-readonly', [])).toBe('sess-audit-readonly-new')
+    expect(suggestCloneSessionName('sess-audit-readonly', ['sess-audit-readonly-new'])).toBe('sess-audit-readonly-new-2')
+    expect(suggestCloneSessionName('sess-audit-readonly', ['sess-audit-readonly-new', 'sess-audit-readonly-new-2'])).toBe(
+      'sess-audit-readonly-new-3',
+    )
+    // A terminal record still occupies its name, so a clone never collides.
+    expect(suggestCloneSessionName('sess-old', ['sess-old', 'sess-old-new'])).toBe('sess-old-new-2')
+  })
+
+  it('keeps the suggestion inside the DNS label budget', () => {
+    const longName = 'a'.repeat(63)
+    const suggestion = suggestCloneSessionName(longName, [])
+    expect(suggestion.length).toBeLessThanOrEqual(63)
+    expect(suggestion.endsWith('-new')).toBe(true)
+    expect(suggestion).toMatch(/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/)
+    expect(suggestCloneSessionName('', [])).toBe('sess-new')
+  })
+})
+
+describe('session phase labels', () => {
+  it('names every lifecycle phase and falls back to the raw phase', () => {
+    expect(Object.keys(SESSION_PHASE_LABELS)).toEqual(['Ready', 'Pending', 'Expired', 'Revoked'])
+    expect(sessionPhaseLabel('Ready')).toBe('就绪')
+    expect(sessionPhaseLabel('Pending')).toBe('等待中')
+    expect(sessionPhaseLabel('Expired')).toBe('已过期')
+    expect(sessionPhaseLabel('Revoked')).toBe('已撤销')
+    expect(sessionPhaseLabel('Unknown')).toBe('Unknown')
+    expect(sessionPhaseLabel(undefined)).toBe('等待中')
   })
 })
 

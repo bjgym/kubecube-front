@@ -6,8 +6,8 @@ import type { RoleIdentities } from '@/types/api'
  * A group owns its members, its default read scope and its sessions; a
  * session's extra authorizations and its default-approval policy live with the
  * session. Approvals is the cross-cutting queue for requests. Policies holds
- * the administrator guardrails (tenant, project, platform); session policies
- * are configured from their session row. The old tab values are still accepted
+ * the administrator guardrails (tenant, project, platform); each session's
+ * embedded policy is configured from its session row. The old tab values are still accepted
  * from bookmarks and map onto these surfaces.
  */
 export type AgentTab = 'groups' | 'approvals' | 'policies'
@@ -18,7 +18,7 @@ export type AgentTab = 'groups' | 'approvals' | 'policies'
  * Permission and change queues belong to reviewers and managers. Modification
  * requests are open to every session owner; a reviewer has no modification
  * decision role, so a reviewer-only account never receives the modification
- * pane. Session and administrator policies have their own surfaces and are not
+ * pane. A session's embedded policy and administrator guardrails are not
  * approval panes.
  */
 export type AgentApprovalKind = 'permission' | 'change' | 'modification'
@@ -55,7 +55,7 @@ export function isAgentManager(identities: RoleIdentities | undefined): boolean 
  * The tabs this identity may open. A manager administers groups, approvals and
  * administrator guardrail policies. An ordinary account still owns sessions,
  * so it reaches its groups and modification queue; its per-session default
- * approval policy lives on the session row rather than in a top-level tab. A
+ * approval policy is embedded on the session row rather than in a top-level tab. A
  * reviewer-only account sees its permission queue.
  */
 export function agentTabsFor(identities: RoleIdentities | undefined, options: AgentTabOptions = {}): AgentTab[] {

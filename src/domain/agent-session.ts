@@ -19,6 +19,18 @@ export const SESSION_MODES: Array<{ value: SessionInput['mode']; label: string; 
   { value: 'sandbox', label: '沙箱', hint: '会话可以在沙箱内写入，产出走变更单' },
 ]
 
+/** The lifecycle phases a session row can carry. */
+export const SESSION_PHASE_LABELS: Record<string, string> = {
+  Ready: '就绪',
+  Pending: '等待中',
+  Expired: '已过期',
+  Revoked: '已撤销',
+}
+
+export function sessionPhaseLabel(phase: string | undefined): string {
+  return (phase && SESSION_PHASE_LABELS[phase]) || phase || '等待中'
+}
+
 /**
  * The modes one workspace offers.
  *
@@ -74,6 +86,26 @@ export function sessionProblem(form: { name: string; mode: SessionInput['mode'];
   if (!form.name.trim()) return '请填写会话名称'
   if (!/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(form.name.trim())) return '会话名称请使用小写字母、数字或中划线'
   return ttlProblem(form.ttl || '')
+}
+
+/**
+ * The name a clone suggests before the operator edits it.
+ *
+ * `<source>-new` mirrors the source, and an existing name (including a
+ * terminal session still in the recycle bin) advances the numeric suffix so a
+ * clone never collides with a record the operator still sees. The result stays
+ * within the 63-character DNS label budget.
+ */
+export function suggestCloneSessionName(sourceName: string, existingNames: readonly string[]): string {
+  const taken = new Set(existingNames)
+  const base = sourceName || 'sess'
+  for (let index = 1; index < 1000; index += 1) {
+    const suffix = index === 1 ? '-new' : `-new-${index}`
+    const prefix = base.slice(0, Math.max(1, 63 - suffix.length)).replace(/[-.]+$/, '')
+    const candidate = `${prefix || 'sess'}${suffix}`
+    if (!taken.has(candidate)) return candidate
+  }
+  return `${base.slice(0, 50)}-${Date.now().toString(36)}`
 }
 
 /**

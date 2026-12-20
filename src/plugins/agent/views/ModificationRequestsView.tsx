@@ -53,6 +53,12 @@ function policyRefLabel(ref: AgentObjectRef | undefined): string {
   return ref ? `${ref.namespace}/${ref.name}` : '—'
 }
 
+function isSessionPolicyRef(ref: AgentObjectRef | undefined, sessionRef: AgentObjectRef | undefined): boolean {
+  if (!ref || !sessionRef) return false
+  if (ref.uid && sessionRef.uid) return ref.uid === sessionRef.uid
+  return ref.namespace === sessionRef.namespace && ref.name === sessionRef.name
+}
+
 function actionButtonLabel(action: ModificationViewAction, willExecute: boolean): string {
   if (action === 'consent') return willExecute ? '同意并执行' : '同意'
   if (action === 'approve') return willExecute ? '批准并执行' : '批准'
@@ -313,8 +319,9 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
             label: '默认审批',
             children: (
               <div>
-                策略 <Typography.Text code>{policyRefLabel(defaultApproval.policy)}</Typography.Text>（UID{' '}
-                {defaultApproval.policy.uid || '—'}）· 工具「{modificationToolLabel(defaultApproval.tool)}」· 所有者/执行人{' '}
+                会话策略 <Typography.Text code>{policyRefLabel(defaultApproval.policy)}</Typography.Text>（会话 UID{' '}
+                <Typography.Text code>{defaultApproval.policy.uid || '—'}</Typography.Text>）· 工具「
+                {modificationToolLabel(defaultApproval.tool)}」· 所有者/执行人{' '}
                 <Typography.Text code>{defaultApproval.owner || '—'}</Typography.Text> · {formatDate(defaultApproval.at)}
                 {defaultApproval.digest ? (
                   <div className="mt-1 break-all text-xs text-ink-weak">
@@ -358,7 +365,15 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
     {
       key: 'policies',
       label: '适用策略',
-      children: status.policies?.length ? status.policies.map(policyRefLabel).join('、') : '无（默认人工审批，决策期限 15 分钟）',
+      children: status.policies?.length
+        ? status.policies
+            .map((ref) =>
+              isSessionPolicyRef(ref, view.request.spec.sessionRef)
+                ? `会话策略 ${policyRefLabel(ref)}（UID ${ref.uid || '—'}）`
+                : `管理员策略 ${policyRefLabel(ref)}`,
+            )
+            .join('、')
+        : '无（默认人工审批，决策期限 15 分钟）',
     },
     { key: 'rejectedBy', label: '策略拒绝来源', children: status.rejectedByPolicy ? policyRefLabel(status.rejectedByPolicy) : '—' },
     {
@@ -405,7 +420,8 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
           title="默认审批通过，无需人工审批"
           description={
             <>
-              会话审批策略 <Typography.Text code>{policyRefLabel(defaultApproval.policy)}</Typography.Text> 已为会话所有者{' '}
+              会话策略 <Typography.Text code>{policyRefLabel(defaultApproval.policy)}</Typography.Text>（会话 UID{' '}
+              <Typography.Text code>{defaultApproval.policy.uid || '—'}</Typography.Text>）已为会话所有者{' '}
               <Typography.Text code>{defaultApproval.owner || '—'}</Typography.Text> 预授权工具「
               {modificationToolLabel(defaultApproval.tool)}」；命中后跳过所有者同意与管理员审批，由所有者身份执行一次绑定写入，
               仍校验组成员资格、目标 UID 与实时 RBAC。
@@ -807,8 +823,12 @@ export function ModificationRequestsView({
                     </div>
                     {defaultApproval ? (
                       <div className="break-all text-xs text-ink-weak">
-                        策略 <Typography.Text code>{defaultApproval.policy.name || '—'}</Typography.Text> · 执行人{' '}
-                        {defaultApproval.owner || '—'}
+                        <div>
+                          会话策略 <Typography.Text code>{policyRefLabel(defaultApproval.policy)}</Typography.Text>
+                        </div>
+                        <div>
+                          UID {defaultApproval.policy.uid || '—'} · 执行人 {defaultApproval.owner || '—'}
+                        </div>
                       </div>
                     ) : null}
                     {!defaultApproved && !view.decidable && view.why ? (

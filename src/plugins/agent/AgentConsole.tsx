@@ -37,8 +37,8 @@ export type { AgentScope } from './scope'
  * Three tabs tell one story: a resource group owns its members, default read
  * scope and sessions; approvals is where requests are decided; policies holds
  * the administrator guardrails. Extra authorizations and the default-approval
- * policy belong to the session that holds them, so they are managed from that
- * session rather than from a top-level tab.
+ * policy belong to the session object that holds them, so they are managed
+ * from that session rather than from a top-level tab.
  */
 export function AgentConsole({
   api,
@@ -143,10 +143,10 @@ export function AgentConsole({
             {restricted
               ? '把要交给 AI 读取的资源圈进资源组，为只读会话签发接入配置；受限工作空间不提供权限申请与审批。'
               : manager
-                ? '把要交给 AI 读取的资源圈进资源组，为会话签发接入配置；AI 的权限申请、变更单与修改申请在「审批」处理，默认审批组员与允许工具在各会话的「审批策略」中配置，管理员保护策略在「策略」中管理。'
+                ? '把要交给 AI 读取的资源圈进资源组，为会话签发接入配置；AI 的权限申请、变更单与修改申请在「审批」处理，默认审批组员与允许工具保存在各会话的「审批策略」中（新建、克隆或重建时可继承），管理员保护策略在「策略」中管理。'
                 : reviewerOnly
                   ? '查看并处理 AI 提交的权限申请；审批人账号不参与修改申请的审批。'
-                  : '查看并处理你的 AI 会话提交的修改申请：所有者先同意，目标范围管理员完成最终审批，最后一位审批人立即执行一次绑定修改。默认审批组员、允许工具与决策时限可在资源组的会话行点击「审批策略」按会话配置。'}
+                  : '查看并处理你的 AI 会话提交的修改申请：所有者先同意，目标范围管理员完成最终审批，最后一位审批人立即执行一次绑定修改。默认审批组员、允许工具与决策时限可在资源组的会话行点击「审批策略」按会话配置，新建、克隆或重建会话时也可继承已有会话的策略。'}
             {clusterReady ? (
               <>
                 {' '}

@@ -7,15 +7,13 @@ import { SessionModificationPolicyDialog } from '@/plugins/agent/views/SessionMo
 import type {
   AgentMemberList,
   AgentModificationDefaultApprovedMember,
-  AgentModificationPolicy,
-  AgentModificationPolicySpec,
   AgentSession,
+  AgentSessionModificationApproval,
   AgentTool,
   ResourceGroup,
 } from '@/types/agent'
 
 const at = '2026-12-19T10:00:00Z'
-const sessionRef = { namespace: 'online-shop', name: 'sess-audit-readonly', uid: 'sess-audit-readonly-uid' }
 const deploymentMember: AgentModificationDefaultApprovedMember = {
   cluster: 'production-shanghai',
   namespace: 'online-shop',
@@ -40,14 +38,17 @@ const group: ResourceGroup = {
   },
 }
 
-const session: AgentSession = {
-  metadata: { name: 'sess-audit-readonly', namespace: 'online-shop', uid: 'sess-audit-readonly-uid', creationTimestamp: at },
-  spec: {
-    owner: { user: 'admin', client: 'Claude Desktop' },
-    groupRef: { name: 'shop-web', namespace: 'online-shop', cluster: 'production-shanghai', uid: 'group-uid' },
-    mode: 'readonly',
-  },
-  status: { phase: 'Ready' },
+function sessionWith(approval?: AgentSessionModificationApproval): AgentSession {
+  return {
+    metadata: { name: 'sess-audit-readonly', namespace: 'online-shop', uid: 'sess-audit-readonly-uid', creationTimestamp: at },
+    spec: {
+      owner: { user: 'admin', client: 'Claude Desktop' },
+      groupRef: { name: 'shop-web', namespace: 'online-shop', cluster: 'production-shanghai', uid: 'group-uid' },
+      mode: 'readonly',
+      ...(approval ? { modificationApproval: approval } : {}),
+    },
+    status: { phase: 'Ready' },
+  }
 }
 
 const members: AgentMemberList = {
@@ -65,62 +66,22 @@ const members: AgentMemberList = {
   counts: { declared: 3, derived: 1 },
 }
 
-function sessionPolicy(overrides: Partial<AgentModificationPolicy> = {}): AgentModificationPolicy {
+function sessionPolicy(overrides: Partial<AgentSessionModificationApproval> = {}): AgentSessionModificationApproval {
   return {
-    metadata: { name: 'map-session-seeded', namespace: 'kubecube-system', uid: 'policy-seeded-uid', creationTimestamp: at },
-    spec: {
-      scope: 'session',
-      owner: 'admin',
-      sessionRef,
-      defaultAction: 'Manual',
-      decisionTimeout: '10m',
-      allowedTools: ALL_TOOLS,
-      defaultApprovedMembers: [deploymentMember],
-    },
+    defaultAction: 'Manual',
+    decisionTimeout: '10m',
+    allowedTools: ALL_TOOLS,
+    defaultApprovedMembers: [deploymentMember],
     ...overrides,
   }
 }
 
-function policyApi(initial: AgentModificationPolicy[]) {
-  const policies = initial.map((entry) => structuredClone(entry))
-  let createdCount = 0
+function policyApi() {
   const api = {
-    listModificationPolicies: vi.fn(async () => ({
-      items: policies.map((entry) => structuredClone(entry)),
-      total: policies.length,
-    })),
     listMembers: vi.fn(async () => structuredClone(members)),
-    createModificationPolicy: vi.fn(async (spec: AgentModificationPolicySpec) => {
-      createdCount += 1
-      const created: AgentModificationPolicy = {
-        metadata: {
-          name: `map-session-created-${createdCount}`,
-          namespace: 'kubecube-system',
-          uid: `policy-created-${createdCount}-uid`,
-          creationTimestamp: at,
-          resourceVersion: '1',
-        },
-        spec,
-      }
-      policies.push(created)
-      return structuredClone(created)
-    }),
-    updateModificationPolicy: vi.fn(async (name: string, spec: AgentModificationPolicySpec) => {
-      const index = policies.findIndex((entry) => entry.metadata.name === name)
-      if (index < 0) throw new ApiError('not found', 404)
-      policies[index] = {
-        ...policies[index],
-        metadata: { ...policies[index].metadata, resourceVersion: '2' },
-        spec,
-      }
-      return structuredClone(policies[index])
-    }),
-    deleteModificationPolicy: vi.fn(async (name: string) => {
-      const index = policies.findIndex((entry) => entry.metadata.name === name)
-      if (index < 0) throw new ApiError('not found', 404)
-      policies.splice(index, 1)
-      return { deleted: true, name }
-    }),
+    updateSessionModificationApproval: vi.fn(async (_namespace: string, _name: string, spec: AgentSessionModificationApproval | null) =>
+      sessionWith(spec && Object.keys(spec).length ? spec : undefined),
+    ),
   }
   return api
 }
@@ -134,7 +95,7 @@ function queryClient() {
   })
 }
 
-function renderDialog(api: ReturnType<typeof policyApi>) {
+function renderDialog(api: ReturnType<typeof policyApi>, approval?: AgentSessionModificationApproval) {
   const onClose = vi.fn()
   render(
     <QueryClientProvider client={queryClient()}>
@@ -142,7 +103,7 @@ function renderDialog(api: ReturnType<typeof policyApi>) {
         api={api as unknown as AgentApi}
         group={group}
         cluster="production-shanghai"
-        session={session}
+        session={sessionWith(approval)}
         onClose={onClose}
       />
     </QueryClientProvider>,
@@ -203,12 +164,14 @@ afterEach(() => {
 })
 
 describe('session modification policy dialog', () => {
-  it('loads the session policy, adds a DaemonSet member with only its valid tools, and preserves existing UIDs', async () => {
-    const api = policyApi([sessionPolicy()])
-    const { onClose } = renderDialog(api)
+  it('loads the embedded policy, adds a DaemonSet member with only its valid tools, and preserves existing UIDs', async () => {
+    const api = policyApi()
+    const { onClose } = renderDialog(api, sessionPolicy())
     await waitForDialogReady()
 
     expect((document.querySelector('#session-policy-timeout') as HTMLInputElement).value).toBe('10m')
+    expect(screen.queryByText('已有策略')).toBeNull()
+    expect(screen.getByText('已配置')).toBeTruthy()
     expect(memberRows()).toHaveLength(1)
     expect(memberRows()[0]).toContain('Deployment / shop-web')
     expect(memberRows()[0]).toContain('deployment-shop-web')
@@ -247,43 +210,43 @@ describe('session modification policy dialog', () => {
 
     fireEvent.click(button('save-session-policy'))
     await waitFor(() =>
-      expect(api.updateModificationPolicy).toHaveBeenCalledWith('map-session-seeded', {
-        scope: 'session',
-        owner: 'admin',
-        sessionRef,
-        defaultAction: 'Manual',
-        decisionTimeout: '10m',
-        allowedTools: ['request_scale_workload', 'request_set_container_image', 'request_restart_workload', 'request_delete_workload'],
-        defaultApprovedMembers: [
-          deploymentMember,
-          {
-            cluster: 'production-shanghai',
-            namespace: 'online-shop',
-            kind: 'DaemonSet',
-            name: 'node-log-collector',
-            uid: '',
-            tools: ['request_set_container_image', 'request_restart_workload', 'request_delete_workload'],
-          },
-        ],
-      }),
+      expect(api.updateSessionModificationApproval).toHaveBeenCalledWith(
+        'online-shop',
+        'sess-audit-readonly',
+        {
+          decisionTimeout: '10m',
+          allowedTools: ['request_scale_workload', 'request_set_container_image', 'request_restart_workload', 'request_delete_workload'],
+          defaultApprovedMembers: [
+            deploymentMember,
+            {
+              cluster: 'production-shanghai',
+              namespace: 'online-shop',
+              kind: 'DaemonSet',
+              name: 'node-log-collector',
+              uid: '',
+              tools: ['request_set_container_image', 'request_restart_workload', 'request_delete_workload'],
+            },
+          ],
+        },
+        'production-shanghai',
+      ),
     )
+    const savedSpec = vi.mocked(api.updateSessionModificationApproval).mock.calls[0]![2]
+    expect(savedSpec).not.toHaveProperty('scope')
+    expect(savedSpec).not.toHaveProperty('owner')
+    expect(savedSpec).not.toHaveProperty('sessionRef')
     await waitFor(() => expect(onClose).toHaveBeenCalled())
   })
 
   it('blocks Reject with members, then lets the owner remove the member and clear optional fields on update', async () => {
-    const api = policyApi([
+    const api = policyApi()
+    renderDialog(
+      api,
       sessionPolicy({
-        spec: {
-          scope: 'session',
-          owner: 'admin',
-          sessionRef,
-          defaultAction: 'Manual',
-          decisionTimeout: '10m',
-          defaultApprovedMembers: [deploymentMember],
-        },
+        allowedTools: undefined,
+        defaultApprovedMembers: [deploymentMember],
       }),
-    ])
-    renderDialog(api)
+    )
     await waitForDialogReady()
 
     const dialog = await screen.findByRole('dialog')
@@ -305,32 +268,20 @@ describe('session modification policy dialog', () => {
     fireEvent.change(document.querySelector('#session-policy-timeout')!, { target: { value: '  ' } })
 
     fireEvent.click(button('save-session-policy'))
+    // All optional fields cleared and the default Manual action omitted: the
+    // embedded policy is sent as `{}`, an explicit clear.
     await waitFor(() =>
-      expect(api.updateModificationPolicy).toHaveBeenCalledWith('map-session-seeded', {
-        scope: 'session',
-        owner: 'admin',
-        sessionRef,
-        defaultAction: 'Manual',
-      }),
+      expect(api.updateSessionModificationApproval).toHaveBeenCalledWith('online-shop', 'sess-audit-readonly', {}, 'production-shanghai'),
     )
-    const saved = vi.mocked(api.updateModificationPolicy).mock.calls[0]![1]
-    expect(saved).not.toHaveProperty('defaultApprovedMembers')
-    expect(saved).not.toHaveProperty('allowedTools')
-    expect(saved).not.toHaveProperty('decisionTimeout')
   })
 
-  it('creates a policy when the session has none and leaves the new member UID for the backend', async () => {
-    const api = policyApi([
-      {
-        metadata: { name: 'map-platform', namespace: 'kubecube-system', uid: 'platform-uid', creationTimestamp: at },
-        spec: { scope: 'platform', defaultAction: 'Manual' },
-      },
-    ])
-    renderDialog(api)
+  it('saves a new embedded policy when the session has none and leaves the new member UID for the backend', async () => {
+    const api = policyApi()
+    const { onClose } = renderDialog(api)
     await waitForDialogReady()
 
-    expect(screen.queryByText('已有策略')).toBeNull()
-    expect(document.querySelector('[data-test="delete-session-policy"]')).toBeNull()
+    expect(screen.getByText('尚未配置')).toBeTruthy()
+    expect(document.querySelector('[data-test="clear-session-policy"]')).toBeNull()
     await clickSelectOption('session-policy-member-select', 'Deployment / shop-web')
     await waitFor(() => expect(selectionTags('session-policy-tool-select')).toHaveLength(4))
     fireEvent.click(button('add-session-policy-members'))
@@ -340,46 +291,62 @@ describe('session modification policy dialog', () => {
 
     fireEvent.click(button('save-session-policy'))
     await waitFor(() =>
-      expect(api.createModificationPolicy).toHaveBeenCalledWith({
-        scope: 'session',
-        owner: 'admin',
-        sessionRef,
-        defaultAction: 'Manual',
-        defaultApprovedMembers: [
-          {
-            cluster: 'production-shanghai',
-            namespace: 'online-shop',
-            kind: 'Deployment',
-            name: 'shop-web',
-            uid: '',
-            tools: ['request_scale_workload', 'request_set_container_image', 'request_restart_workload', 'request_delete_workload'],
-          },
-        ],
-      }),
+      expect(api.updateSessionModificationApproval).toHaveBeenCalledWith(
+        'online-shop',
+        'sess-audit-readonly',
+        {
+          defaultApprovedMembers: [
+            {
+              cluster: 'production-shanghai',
+              namespace: 'online-shop',
+              kind: 'Deployment',
+              name: 'shop-web',
+              uid: '',
+              tools: ['request_scale_workload', 'request_set_container_image', 'request_restart_workload', 'request_delete_workload'],
+            },
+          ],
+        },
+        'production-shanghai',
+      ),
     )
-  })
-
-  it('deletes the existing policy only after the confirmation names it', async () => {
-    const api = policyApi([sessionPolicy()])
-    const { onClose } = renderDialog(api)
-    await waitForDialogReady()
-
-    fireEvent.click(button('delete-session-policy'))
-    const confirmation = await screen.findByText('删除当前会话的审批策略？')
-    expect(confirmation.closest('.ant-popover')?.textContent).toContain('map-session-seeded')
-    expect(confirmation.closest('.ant-popover')?.textContent).toContain('管理员保护策略仍继续生效')
-    expect(api.deleteModificationPolicy).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: '确认删除' }))
-    await waitFor(() => expect(api.deleteModificationPolicy).toHaveBeenCalledWith('map-session-seeded'))
     await waitFor(() => expect(onClose).toHaveBeenCalled())
   })
 
-  it('shows a load failure instead of an empty editor when the policy list cannot be read', async () => {
-    const api = policyApi([])
-    api.listModificationPolicies.mockRejectedValueOnce(new ApiError('当前身份无权读取会话策略', 403))
-    renderDialog(api)
-    expect(await screen.findByText('会话审批策略加载失败')).toBeTruthy()
-    expect(screen.getByText(/当前身份无权读取会话策略/)).toBeTruthy()
-    expect(button('save-session-policy').disabled).toBe(true)
+  it('clears the existing embedded policy through an empty PUT after confirming the session', async () => {
+    const api = policyApi()
+    const { onClose } = renderDialog(api, sessionPolicy())
+    await waitForDialogReady()
+
+    fireEvent.click(button('clear-session-policy'))
+    const confirmation = await screen.findByText('清除当前会话的审批策略？')
+    expect(confirmation.closest('.ant-popover')?.textContent).toContain('online-shop/sess-audit-readonly')
+    expect(confirmation.closest('.ant-popover')?.textContent).toContain('管理员保护策略仍继续生效')
+    expect(api.updateSessionModificationApproval).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '确认清除' }))
+    await waitFor(() =>
+      expect(api.updateSessionModificationApproval).toHaveBeenCalledWith('online-shop', 'sess-audit-readonly', {}, 'production-shanghai'),
+    )
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+  })
+
+  it('still edits the embedded policy when the live member list cannot be read', async () => {
+    const api = policyApi()
+    api.listMembers.mockRejectedValueOnce(new ApiError('成员列表暂时不可用', 503))
+    renderDialog(api, sessionPolicy())
+    await screen.findByRole('dialog')
+
+    expect(await screen.findByText('已声明成员加载失败')).toBeTruthy()
+    expect(screen.getByText(/成员列表暂时不可用/)).toBeTruthy()
+    expect(memberRows()).toHaveLength(1)
+    expect((document.querySelector('#session-policy-timeout') as HTMLInputElement).value).toBe('10m')
+    fireEvent.click(button('save-session-policy'))
+    await waitFor(() =>
+      expect(api.updateSessionModificationApproval).toHaveBeenCalledWith(
+        'online-shop',
+        'sess-audit-readonly',
+        expect.objectContaining({ decisionTimeout: '10m', defaultApprovedMembers: [deploymentMember] }),
+        'production-shanghai',
+      ),
+    )
   })
 })

@@ -1,9 +1,8 @@
 import type {
   AgentMemberView,
   AgentModificationDefaultApprovedMember,
-  AgentModificationPolicy,
-  AgentModificationPolicySpec,
   AgentSession,
+  AgentSessionModificationApproval,
   AgentTool,
 } from '@/types/agent'
 import {
@@ -12,9 +11,10 @@ import {
   modificationDecisionTimeoutError,
   modificationDefaultApprovedMemberError,
   modificationToolsForKind,
+  sessionModificationApprovalIsEmpty,
 } from './agent-modification'
 
-/** What a session policy editor needs to bind a policy to one session. */
+/** The session coordinates a policy editor needs to address its PUT endpoint. */
 export interface SessionPolicyContext {
   owner: string
   namespace: string
@@ -24,7 +24,7 @@ export interface SessionPolicyContext {
   cluster: string
 }
 
-/** The editable parts of one session's standing modification policy. */
+/** The editable parts of one session's embedded modification policy. */
 export interface SessionModificationPolicyDraft {
   defaultAction: 'Manual' | 'Reject'
   decisionTimeout: string
@@ -43,36 +43,15 @@ export function sessionPolicyContextOf(session: AgentSession, cluster: string): 
 }
 
 /**
- * The written policy that belongs to one session, if the caller can see it.
- *
- * The UID is the identity the backend binds; the namespace/name fallback keeps
- * an older or partially answered object visible. A policy naming another owner
- * is not this session's policy even when a UID was reused.
+ * Read one embedded policy into editable state, copying its members and tool
+ * lists so editing the draft never mutates the session held by the query cache.
  */
-export function findSessionPolicy(
-  policies: readonly AgentModificationPolicy[],
-  session: AgentSession,
-  owner?: string,
-): AgentModificationPolicy | undefined {
-  const namespace = session.metadata.namespace || ''
-  const name = session.metadata.name
-  const uid = session.metadata.uid || ''
-  return policies.find((policy) => {
-    if (policy.spec.scope !== 'session') return false
-    if (owner && policy.spec.owner && policy.spec.owner !== owner) return false
-    const ref = policy.spec.sessionRef
-    if (!ref) return false
-    if (uid && ref.uid) return ref.uid === uid
-    return ref.namespace === namespace && ref.name === name
-  })
-}
-
-export function sessionPolicyDraftFrom(policy?: AgentModificationPolicy): SessionModificationPolicyDraft {
+export function sessionPolicyDraftFrom(approval?: AgentSessionModificationApproval | null): SessionModificationPolicyDraft {
   return {
-    defaultAction: policy?.spec.defaultAction === 'Reject' ? 'Reject' : 'Manual',
-    decisionTimeout: policy?.spec.decisionTimeout || '',
-    allowedTools: (policy?.spec.allowedTools || []).filter((tool): tool is AgentTool => isModificationTool(tool)),
-    members: (policy?.spec.defaultApprovedMembers || []).map((member) => ({
+    defaultAction: approval?.defaultAction === 'Reject' ? 'Reject' : 'Manual',
+    decisionTimeout: approval?.decisionTimeout || '',
+    allowedTools: (approval?.allowedTools || []).filter((tool): tool is AgentTool => isModificationTool(tool)),
+    members: (approval?.defaultApprovedMembers || []).map((member) => ({
       cluster: member.cluster,
       namespace: member.namespace,
       kind: member.kind,
@@ -84,28 +63,18 @@ export function sessionPolicyDraftFrom(policy?: AgentModificationPolicy): Sessio
 }
 
 /**
- * Build the request spec for a session policy.
+ * Build the embedded policy for a session PUT or create.
  *
- * The update route replaces the whole spec, so an empty optional field is
- * omitted here and therefore clears the stored value; `scope`, `owner` and
- * `sessionRef` are always sent because the backend requires them. Existing
- * default-approved entries keep the UID the server returned, while new entries
- * carry an empty UID for the server to resolve against the live declared member.
+ * The PUT replaces the whole embedded policy, so an empty optional field is
+ * omitted here and therefore clears the stored value. A blank Manual draft
+ * becomes `{}`, the explicit clear; an explicit Reject is always sent because
+ * it is meaningful on its own. Existing default-approved entries keep the UID
+ * the server returned, while new entries carry an empty UID for the server to
+ * resolve against the live declared member.
  */
-export function sessionPolicySpecFromDraft(
-  draft: SessionModificationPolicyDraft,
-  context: SessionPolicyContext,
-): AgentModificationPolicySpec {
-  const spec: AgentModificationPolicySpec = {
-    scope: 'session',
-    owner: context.owner,
-    sessionRef: {
-      namespace: context.namespace,
-      name: context.name,
-      uid: context.uid,
-    },
-    defaultAction: draft.defaultAction,
-  }
+export function sessionPolicySpecFromDraft(draft: SessionModificationPolicyDraft): AgentSessionModificationApproval {
+  const spec: AgentSessionModificationApproval = {}
+  if (draft.defaultAction === 'Reject') spec.defaultAction = 'Reject'
   const timeout = draft.decisionTimeout.trim()
   if (timeout) spec.decisionTimeout = timeout
   if (draft.allowedTools.length) spec.allowedTools = [...draft.allowedTools]
@@ -123,10 +92,7 @@ export function sessionPolicySpecFromDraft(
 }
 
 /** The client-side reason the draft cannot be saved, or an empty string when it can. */
-export function sessionPolicyDraftError(draft: SessionModificationPolicyDraft, context: SessionPolicyContext): string {
-  if (!context.owner) return '会话缺少所有者信息，无法保存审批策略。'
-  if (!context.namespace || !context.name) return '会话缺少命名空间或名称，无法保存审批策略。'
-  if (!context.uid) return '会话缺少 UID，无法保存审批策略；请刷新会话列表后重试。'
+export function sessionPolicyDraftError(draft: SessionModificationPolicyDraft): string {
   const timeoutError = modificationDecisionTimeoutError(draft.decisionTimeout)
   if (timeoutError) return timeoutError
   if (draft.defaultAction === 'Reject' && draft.members.length > 0) {
@@ -147,6 +113,25 @@ export function sessionPolicyDraftError(draft: SessionModificationPolicyDraft, c
 /** Whether the signed-in account may configure the given session's policy. */
 export function canConfigureSessionPolicy(session: AgentSession, currentUser: string, restricted = false): boolean {
   return !restricted && Boolean(currentUser) && session.spec.owner?.user === currentUser
+}
+
+/** Whether one session carries a meaningful embedded policy. */
+export function sessionHasModificationApproval(session: AgentSession): boolean {
+  return !sessionModificationApprovalIsEmpty(session.spec.modificationApproval)
+}
+
+/** The number of default-approved declared members on one session. */
+export function sessionDefaultApprovalCount(session: AgentSession): number {
+  return session.spec.modificationApproval?.defaultApprovedMembers?.length ?? 0
+}
+
+/**
+ * The caller's own sessions in this group, including terminal records, as
+ * inheritance sources. A session another account owns is never offered.
+ */
+export function ownedSessionPolicySources(sessions: readonly AgentSession[], currentUser: string): AgentSession[] {
+  if (!currentUser) return []
+  return sessions.filter((session) => session.spec.owner?.user === currentUser)
 }
 
 export function defaultApprovalMemberKey(input: { cluster: string; namespace: string; kind: string; name: string }): string {

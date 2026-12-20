@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, Modal, Popconfirm, Segmented, Select, Space, Table, Tag, Tooltip, Typography, message } from 'antd'
-import { KeyRound, Plus, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react'
+import { Alert, Button, Modal, Popconfirm, Segmented, Space, Table, Tag, Tooltip, Typography, message } from 'antd'
+import { Copy, KeyRound, Plus, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import { listAIEnvironments } from '@/api/agent-environment'
@@ -13,23 +13,15 @@ import { Panel, PanelToolbar, SectionTitle } from '@/shell/components/primitives
 import type { AgentSession, ResourceGroup } from '@/types/agent'
 import { sessionCreateDenied } from '@/domain/agent-access'
 import { sessionGrantsForSession } from '@/domain/agent-permission'
-import { canConfigureSessionPolicy, findSessionPolicy } from '@/domain/agent-session-policy'
-import {
-  isSessionTerminal,
-  sessionConnectBlockedReason,
-  sessionBucketsOf,
-  sessionInput,
-  sessionModesFor,
-  sessionProblem,
-  SESSION_TTL_OPTIONS,
-  validTtl,
-} from '@/domain/agent-session'
+import { canConfigureSessionPolicy, sessionDefaultApprovalCount, sessionHasModificationApproval } from '@/domain/agent-session-policy'
+import { isSessionTerminal, sessionConnectBlockedReason, sessionBucketsOf, sessionPhaseLabel } from '@/domain/agent-session'
 import { agentEnvironmentMcpEndpoint, agentMcpClientConfigs, agentMcpEndpoint } from '@/domain/agent-onboarding'
 import { userFacingError } from '../../shared'
 import { formatDate, fromNow } from '@/utils/format'
 import { useAgentAccess } from '../use-access'
 import { useAgentPermissions } from '../use-permissions'
 import { McpOnboardingDialog } from '../../shared/McpOnboardingDialog'
+import { SessionCreateDialog, type SessionCreateMode } from './SessionCreateDialog'
 import { SessionModificationPolicyDialog } from './SessionModificationPolicyDialog'
 import { SessionPermissionsDialog } from './SessionPermissions'
 
@@ -39,17 +31,7 @@ import { SessionPermissionsDialog } from './SessionPermissions'
  * while the colour comes from the shell's tone palette.
  */
 const phaseTone: Record<string, Tone> = { Ready: 'success', Pending: 'warning', Expired: 'neutral', Revoked: 'danger' }
-const phaseLabel: Record<string, string> = { Ready: '就绪', Pending: '等待中', Expired: '已过期', Revoked: '已撤销' }
 const modeLabel: Record<string, string> = { readonly: '只读', sandbox: '沙箱' }
-
-interface SessionForm {
-  name: string
-  mode: 'readonly' | 'sandbox'
-  /** The client the session is issued to; empty means the controller's default. */
-  client?: string
-  /** The sandbox lifetime; empty means unbounded. */
-  ttl?: string
-}
 
 /** 会话：资源组下的 AI 会话记录，Ready 后才能签发一次性令牌。 */
 export function SessionsView({
@@ -72,17 +54,13 @@ export function SessionsView({
 }) {
   const queryClient = useQueryClient()
   const [revealed, setRevealed] = useState<{ name: string; token: string } | null>(null)
-  const [createOpen, setCreateOpen] = useState(false)
+  const [createDialog, setCreateDialog] = useState<{ mode: SessionCreateMode; source?: AgentSession } | null>(null)
   const [permissionSession, setPermissionSession] = useState<AgentSession | null>(null)
   const [policySession, setPolicySession] = useState<AgentSession | null>(null)
   const [autoOnboard, setAutoOnboard] = useState('')
   const [sessionView, setSessionView] = useState<'active' | 'trash'>('active')
-  const [form] = Form.useForm<SessionForm>()
   const auth = useAuthState()
   const currentUser = auth.user?.AccountId || ''
-  const modes = sessionModesFor(restricted)
-  const watchedMode = Form.useWatch('mode', form)
-  const selectedMode = restricted ? 'readonly' : watchedMode || group.spec.agent?.defaultMode || 'readonly'
   const namespace = group.metadata.namespace || ''
   const name = group.metadata.name
   const groupCluster = cluster || group.spec.cluster || ''
@@ -99,16 +77,6 @@ export function SessionsView({
     refetchInterval: () => (autoOnboard ? 1000 : false),
   })
   const sessionItems = sessions.data?.items ?? []
-  // A session owner may configure only the sessions they own; the query is
-  // shared with the editor so an existing policy shows as a hint beside the
-  // session and the row action carries its count.
-  const hasOwnedSession = !restricted && Boolean(currentUser) && sessionItems.some((item) => item.spec.owner?.user === currentUser)
-  const modificationPolicies = useQuery({
-    queryKey: ['agent', 'modification-policies'],
-    queryFn: () => api.listModificationPolicies(),
-    enabled: hasOwnedSession,
-    retry: false,
-  })
   const aiEnvironment = useQuery({
     queryKey: ['agent', 'ai-environment', groupUID],
     queryFn: ({ signal }) => listAIEnvironments(groupUID, signal).then((items) => items[0] ?? null),
@@ -146,29 +114,19 @@ export function SessionsView({
     onError: (error) => void message.error(userFacingError(error)),
   })
 
-  const create = useMutation({
-    mutationFn: (values: SessionForm) => {
-      // A grain workspace has no sandbox: the dialog offers readonly only, and
-      // the payload drops a TTL even if a stale form value carried one.
-      const normalized = {
-        ...values,
-        mode: restricted ? ('readonly' as const) : values.mode || ('readonly' as const),
-        ttl: restricted ? '' : values.ttl,
-      }
-      const input = sessionInput(normalized)
-      if (!input) throw new Error(sessionProblem(normalized) || '会话参数不完整')
-      return api.createSession(namespace, name, input, groupCluster)
-    },
-    onSuccess: (session) => {
-      void message.success(`会话 ${session.metadata.name} 已创建，就绪后将自动打开接入向导`)
-      setCreateOpen(false)
-      form.resetFields()
+  const handleCreated = (session: AgentSession, createdMode: SessionCreateMode) => {
+    setCreateDialog(null)
+    setSessionView('active')
+    if (createdMode === 'create') {
       setAutoOnboard(session.metadata.name)
-      setSessionView('active')
-      void queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', groupCluster, namespace, name] })
-    },
-    onError: (error) => void message.error(userFacingError(error)),
-  })
+      void message.success(`会话 ${session.metadata.name} 已创建，就绪后将自动打开接入向导`)
+    } else if (createdMode === 'clone') {
+      void message.success(`会话 ${session.metadata.name} 已克隆创建，源会话保持不变`)
+    } else {
+      void message.success(`会话 ${session.metadata.name} 已重建，旧同名会话记录已被替换`)
+    }
+    void queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', groupCluster, namespace, name] })
+  }
 
   useEffect(() => {
     if (!autoOnboard) return
@@ -189,19 +147,6 @@ export function SessionsView({
     }
   }, [autoOnboard, issueToken, sessions.data])
 
-  const submitCreate = async () => {
-    if (createDenied) {
-      void message.error(sessionCreateDenied(namespace))
-      return
-    }
-    try {
-      const values = await form.validateFields()
-      create.mutate(values)
-    } catch {
-      // 表单校验失败由 Form 自身呈现；不需要额外提示。
-    }
-  }
-
   const requestIssueToken = (session: AgentSession) => {
     if (!session.status?.tokenJTI) {
       issueToken.mutate(session)
@@ -221,8 +166,12 @@ export function SessionsView({
     const blockedReason = sessionConnectBlockedReason(record.status?.phase || 'Pending')
     const grantCount = sessionGrantsForSession(permissions.data?.items ?? [], record).length
     const canConfigurePolicy = canConfigureSessionPolicy(record, currentUser, restricted)
-    const policy = canConfigurePolicy ? findSessionPolicy(modificationPolicies.data?.items ?? [], record, currentUser) : undefined
-    const defaultApprovedCount = policy?.spec.defaultApprovedMembers?.length ?? 0
+    const ownedByCaller = Boolean(currentUser) && record.spec.owner?.user === currentUser
+    const createBlockedReason = createDenied ? sessionCreateDenied(namespace) : ''
+    const openCreateFor = (mode: SessionCreateMode, source: AgentSession) => {
+      setPolicySession(null)
+      setCreateDialog({ mode, source })
+    }
     const connectButton = (
       <Button
         size="small"
@@ -252,7 +201,33 @@ export function SessionsView({
             data-test={`session-policy-${record.metadata.name}`}
             onClick={() => setPolicySession(record)}
           >
-            {defaultApprovedCount > 0 ? `审批策略 (${defaultApprovedCount})` : '审批策略'}
+            审批策略
+          </Button>
+        ) : null}
+        {!restricted && ownedByCaller ? (
+          <Button
+            size="small"
+            type="link"
+            icon={<Copy size={13} />}
+            data-test={`clone-session-${record.metadata.name}`}
+            disabled={createDenied}
+            title={createBlockedReason || undefined}
+            onClick={() => openCreateFor('clone', record)}
+          >
+            克隆会话
+          </Button>
+        ) : null}
+        {!restricted && ownedByCaller && isSessionTerminal(record.status?.phase) ? (
+          <Button
+            size="small"
+            type="link"
+            icon={<RotateCcw size={13} />}
+            data-test={`rebuild-session-${record.metadata.name}`}
+            disabled={createDenied}
+            title={createBlockedReason || undefined}
+            onClick={() => openCreateFor('rebuild', record)}
+          >
+            重建会话
           </Button>
         ) : null}
         {!restricted ? (
@@ -285,9 +260,8 @@ export function SessionsView({
   /** A short count beside an owned session when its standing approval policy exists. */
   const sessionPolicyTag = (record: AgentSession) => {
     if (!canConfigureSessionPolicy(record, currentUser, restricted)) return null
-    const policy = findSessionPolicy(modificationPolicies.data?.items ?? [], record, currentUser)
-    if (!policy) return null
-    const count = policy.spec.defaultApprovedMembers?.length ?? 0
+    if (!sessionHasModificationApproval(record)) return null
+    const count = sessionDefaultApprovalCount(record)
     return (
       <Tag color={toneTagColor('info')} className="ml-1" data-test={`session-policy-tag-${record.metadata.name}`}>
         {count > 0 ? `默认审批 ${count} 项` : '审批策略已配置'}
@@ -363,7 +337,7 @@ export function SessionsView({
               </Typography.Text>
               {!restricted ? (
                 <div className="mt-1 text-xs text-ink-weak" data-test="session-policy-hint">
-                  每个会话的审批策略独立配置：可在会话行点击「审批策略」设置默认审批组员、允许工具和决策时限。命中后跳过人工审批，以会话所有者身份执行一次；管理员保护策略仍会收紧或拒绝。只有会话所有者本人可以配置。
+                  每个会话的审批策略独立配置并保存在该会话上：可在会话行点击「审批策略」设置默认审批组员、允许工具和决策时限，或新建、克隆、重建会话时继承已有会话的策略。命中后跳过人工审批，以会话所有者身份执行一次；管理员保护策略仍会收紧或拒绝。只有会话所有者本人可以配置。
                 </div>
               ) : null}
             </div>
@@ -378,7 +352,10 @@ export function SessionsView({
                 icon={<Plus size={14} />}
                 data-test="create-session"
                 disabled={createDenied}
-                onClick={() => setCreateOpen(true)}
+                onClick={() => {
+                  setPolicySession(null)
+                  setCreateDialog({ mode: 'create' })
+                }}
               >
                 新建会话
               </Button>
@@ -420,7 +397,7 @@ export function SessionsView({
                         {session.metadata.name}
                       </Typography.Text>
                       <StatusBadge status={phase} tone={phaseTone[phase]}>
-                        {phaseLabel[phase] || phase}
+                        {sessionPhaseLabel(phase)}
                       </StatusBadge>
                     </div>
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ink-weak">
@@ -445,6 +422,7 @@ export function SessionsView({
             dataSource={visibleSessions}
             pagination={false}
             size="small"
+            scroll={{ x: 1160 }}
             locale={{ emptyText }}
             columns={[
               {
@@ -476,7 +454,7 @@ export function SessionsView({
                   const phase = record.status?.phase || 'Pending'
                   return (
                     <StatusBadge status={phase} tone={phaseTone[phase]}>
-                      {phaseLabel[phase] || phase}
+                      {sessionPhaseLabel(phase)}
                     </StatusBadge>
                   )
                 },
@@ -522,7 +500,7 @@ export function SessionsView({
               {
                 title: '操作',
                 key: 'actions',
-                width: 330,
+                width: 450,
                 render: (_, record) => sessionActions(record),
               },
             ]}
@@ -545,73 +523,21 @@ export function SessionsView({
           onClose={() => setRevealed(null)}
         />
       ) : null}
-      <Modal
-        title={`新建会话 · ${name}`}
-        open={createOpen}
-        onOk={submitCreate}
-        onCancel={() => setCreateOpen(false)}
-        okText="创建"
-        cancelText="取消"
-        confirmLoading={create.isPending}
-        destroyOnHidden
-        data-test="create-session-modal"
-      >
-        {restricted ? (
-          <Alert
-            type="info"
-            showIcon
-            className="mb-3"
-            title="受限工作空间仅支持只读会话"
-            description="受限工作空间不提供沙箱会话与写工具；只读会话的读取范围由资源组与组默认授权决定。创建回答 202，就绪后会自动打开接入向导。"
-          />
-        ) : (
-          <Alert
-            type="info"
-            showIcon
-            className="mb-3"
-            title="创建后由控制器准备会话"
-            description="创建回答 202，此时还没有令牌。会话就绪后会自动打开接入向导；也可以在会话行点击「接入 AI」。会话到期或撤销后不能再接入，只能新建会话。"
-          />
-        )}
-        <Form form={form} layout="vertical" initialValues={{ mode: restricted ? 'readonly' : group.spec.agent?.defaultMode || 'readonly' }}>
-          <Form.Item name="name" label="会话名称" rules={[{ required: true, message: '会话名称不能为空' }]}>
-            <Input placeholder="如 sess-readonly-1" data-test="session-name" />
-          </Form.Item>
-          {restricted ? (
-            <Form.Item label="模式" extra="受限工作空间只支持只读会话，不提供沙箱模式。">
-              <Typography.Text data-test="session-mode-fixed">{`${modes[0]?.label || '只读'}（readonly）`}</Typography.Text>
-            </Form.Item>
-          ) : (
-            <Form.Item name="mode" label="模式">
-              <Select options={modes.map((entry) => ({ value: entry.value, label: `${entry.label}：${entry.hint}` }))} />
-            </Form.Item>
-          )}
-          <Form.Item name="client" label="AI 客户端（可选）">
-            <Input placeholder="例如 claude-code；留空使用默认客户端" />
-          </Form.Item>
-          {!restricted && selectedMode === 'sandbox' ? (
-            <Form.Item
-              name="ttl"
-              preserve={false}
-              label="沙箱有效期（可选）"
-              extra="仅沙箱会话使用；会话本身的有效期由平台与资源组上限决定（当前部署默认 2 小时，最长 24 小时），到期后只能新建。"
-              rules={[
-                {
-                  validator: async (_rule, value) => {
-                    if (!validTtl(String(value || ''))) throw new Error('请选择或填写 30m、8h 这样的时长')
-                  },
-                },
-              ]}
-            >
-              <Select
-                allowClear
-                placeholder="不限制"
-                options={SESSION_TTL_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
-              />
-            </Form.Item>
-          ) : null}
-        </Form>
-      </Modal>
+      {createDialog ? (
+        <SessionCreateDialog
+          key={`${createDialog.mode}-${createDialog.source?.metadata.uid || createDialog.source?.metadata.name || 'new'}`}
+          api={api}
+          group={group}
+          cluster={groupCluster}
+          restricted={restricted}
+          mode={createDialog.mode}
+          sourceSession={createDialog.source}
+          sessions={sessionItems}
+          currentUser={currentUser}
+          onClose={() => setCreateDialog(null)}
+          onCreated={handleCreated}
+        />
+      ) : null}
       {permissionSession ? (
         <SessionPermissionsDialog
           api={api}

@@ -909,6 +909,21 @@ export const agentSessions: AgentSession[] = [
       groupRef: agentGroupRef,
       mode: 'readonly',
       tools: ['list_group_resources', 'list_permissions', 'describe_group', 'get_resource', 'get_events', 'get_logs'],
+      modificationApproval: {
+        defaultAction: 'Manual',
+        decisionTimeout: '10m',
+        allowedTools: ['request_scale_workload', 'request_set_container_image', 'request_restart_workload', 'request_delete_workload'],
+        defaultApprovedMembers: [
+          {
+            cluster: agentCluster,
+            namespace: agentNamespace,
+            kind: 'Deployment',
+            name: 'shop-web',
+            uid: 'deployment-shop-web',
+            tools: ['request_scale_workload', 'request_set_container_image'],
+          },
+        ],
+      },
     },
     status: {
       phase: 'Ready',
@@ -1138,7 +1153,7 @@ export const agentChangeRequests: AgentChangeRequest[] = [
   },
 ]
 
-// ---- Modification requests, their read-only snapshots and standing policies ----
+// ---- Modification requests, their read-only snapshots and administrator guardrails ----
 //
 // A modification request is a content-bound human decision: the session owner
 // consents first, then a target-scope authority approves. The final approval
@@ -1151,20 +1166,25 @@ export const agentChangeRequests: AgentChangeRequest[] = [
 // its project `online-business`; the `data-ai` row stays read-only. `admin` is
 // also the owner of the digital-retail requests, so the owner consent step and
 // the authority approval step are both reachable from the default mock role.
-// The session policy seeded for `sess-audit-readonly` belongs to `admin`, and
+// The embedded policy seeded on `sess-audit-readonly` belongs to `admin`, and
 // one request is already in `Executing` from that standing approval: it skips
-// consent and approvals and carries `status.defaultApproval` instead.
+// consent and approvals and carries `status.defaultApproval` instead. The
+// session object is the policy reference recorded on that request.
 const modificationNamespace = agentNamespace
 const modificationCluster = agentCluster
 const modificationPolicyNamespace = 'kubecube-system'
 const modificationPolicyRefs = {
-  sessionAuditReadonly: 'map-session-5c7a91e3d0b4',
   tenantDigitalRetail: 'map-tenant-b1cb3f6c2883',
   tenantDataAi: 'map-tenant-faf7df0c5820',
   projectOnlineBusiness: 'map-project-7f302126fa2a',
   projectCustomerGrowth: 'map-project-55d692220b5b',
   platform: 'map-platform-d032718b4345',
 } as const
+const auditReadonlySessionRef: AgentObjectRef = {
+  namespace: agentNamespace,
+  name: 'sess-audit-readonly',
+  uid: 'sess-audit-readonly-uid',
+}
 
 const modificationPolicyRef = (name: string): AgentObjectRef => ({
   namespace: modificationPolicyNamespace,
@@ -1182,46 +1202,17 @@ const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).
 const minutesFromNow = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString()
 
 /**
- * Standing modification policies: one session policy and the admin guardrails.
+ * Administrator guardrail policies: tenant, project and platform only.
  *
  * The names use the backend's deterministic `map-<scope>-<hex>` shape (the mock
  * computes the same names for the seeded scope keys). The set covers every
  * admin scope and the three levers a guardrail owns: immediate rejection, a
- * shorter decision window and a narrowed tool allowlist. The session policy
- * additionally pre-approves one declared workload for two tools, demonstrating
- * per-session default approval. Timeouts stay at or below the platform's
- * 15-minute default, because a guardrail may only tighten it.
+ * shorter decision window and a narrowed tool allowlist. Session default
+ * approvals are embedded on their AgentSession and are not stored here.
+ * Timeouts stay at or below the platform's 15-minute default, because a
+ * guardrail may only tighten it.
  */
 export const agentModificationPolicies: AgentModificationPolicy[] = [
-  {
-    apiVersion: 'app.kubecube.io/v1',
-    kind: 'ModificationApprovalPolicy',
-    metadata: {
-      name: modificationPolicyRefs.sessionAuditReadonly,
-      namespace: modificationPolicyNamespace,
-      uid: `policy-${modificationPolicyRefs.sessionAuditReadonly}-uid`,
-      creationTimestamp: created(120),
-      resourceVersion: '1',
-    },
-    spec: {
-      scope: 'session',
-      owner: 'admin',
-      sessionRef: { namespace: agentNamespace, name: 'sess-audit-readonly', uid: 'sess-audit-readonly-uid' },
-      defaultAction: 'Manual',
-      decisionTimeout: '10m',
-      allowedTools: ['request_scale_workload', 'request_set_container_image', 'request_restart_workload', 'request_delete_workload'],
-      defaultApprovedMembers: [
-        {
-          cluster: modificationCluster,
-          namespace: agentNamespace,
-          kind: 'Deployment',
-          name: 'shop-web',
-          uid: 'deployment-shop-web',
-          tools: ['request_scale_workload', 'request_set_container_image'],
-        },
-      ],
-    },
-  },
   {
     apiVersion: 'app.kubecube.io/v1',
     kind: 'ModificationApprovalPolicy',
@@ -1311,11 +1302,12 @@ export const agentModificationPolicies: AgentModificationPolicy[] = [
   },
 ]
 
-// The policy set that resolved for each target scope, sorted by policy name
-// exactly as the backend records it on a request. The session policy applies
-// only to its session, so requests on other sessions keep the admin guardrails
-// alone, while the `data-ai` request (owned by zhang.wei) keeps only the
-// platform and data-ai tenant policies.
+// The policy set that resolved for each target scope, recorded by the backend
+// on a request. A matching session's embedded policy is recorded first using
+// the AgentSession reference, then the administrator guardrails sorted by
+// name; requests on other sessions keep the guardrails alone, while the
+// `data-ai` request (owned by zhang.wei) keeps only the platform and data-ai
+// tenant policies.
 const onlineBusinessPolicies = [
   modificationPolicyRef(modificationPolicyRefs.platform),
   modificationPolicyRef(modificationPolicyRefs.projectOnlineBusiness),
@@ -1328,9 +1320,9 @@ const customerGrowthPolicies = [
 ]
 const dataAiPolicies = [modificationPolicyRef(modificationPolicyRefs.platform), modificationPolicyRef(modificationPolicyRefs.tenantDataAi)]
 const sessionAuditPolicies = [
+  auditReadonlySessionRef,
   modificationPolicyRef(modificationPolicyRefs.platform),
   modificationPolicyRef(modificationPolicyRefs.projectOnlineBusiness),
-  modificationPolicyRef(modificationPolicyRefs.sessionAuditReadonly),
   modificationPolicyRef(modificationPolicyRefs.tenantDigitalRetail),
 ]
 
@@ -1999,20 +1991,19 @@ export const agentModificationRequests: AgentModificationRequest[] = [
       requiredAuthorityApprovers: 0,
       decisionDeadline: minutesFromNow(9),
       defaultApproval: {
-        policy: modificationPolicyRef(modificationPolicyRefs.sessionAuditReadonly),
+        policy: auditReadonlySessionRef,
         tool: 'request_scale_workload',
         owner: 'admin',
         at: minutesAgo(0.5),
         digest: 'sha256:4b7c9e2a1f6d8c03a5e7b9d1f3c5e7a9b1d3f5c7e9a1b3d5f7c9e1a3b5d7f9c1',
-        message: '会话默认审批策略已为所有者 admin 预授权该工具；跳过人工审批并以所有者身份执行一次绑定写入。',
+        message: 'default-approved by session policy online-shop/sess-audit-readonly; executing once as admin',
       },
       execution: {
         attemptUID: 'attempt-mr-6f1c2a8d9e4b7f30',
         executor: 'admin',
         startedAt: minutesAgo(0.4),
-        message: '默认审批通过，以所有者 admin 身份执行一次绑定写入；平台不会自动重试。',
       },
-      message: '默认审批通过：跳过所有者同意与管理员审批，以所有者 admin 身份执行一次绑定写入。',
+      message: 'default-approved by session policy online-shop/sess-audit-readonly; executing once as admin',
       policies: sessionAuditPolicies,
       observedGeneration: 1,
     },

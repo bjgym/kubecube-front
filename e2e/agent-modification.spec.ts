@@ -6,7 +6,8 @@ const authorityPending = 'mr-44c31f6d0b3bd3e7'
 const executing = 'mr-78b7422ed86243ca'
 const foreignPending = 'mr-fe68749c59a417b0'
 const defaultApproved = 'mr-6f1c2a8d9e4b7f30'
-const sessionPolicyName = 'map-session-5c7a91e3d0b4'
+const auditSession = 'sess-audit-readonly'
+const auditSessionUid = 'sess-audit-readonly-uid'
 
 const pageErrors = new WeakMap<Page, string[]>()
 
@@ -50,6 +51,13 @@ async function closeDialog(dialog: ReturnType<Page['getByRole']>) {
 
 async function expandAdvancedConfiguration(page: Page) {
   await page.getByRole('button', { name: '展开高级配置' }).click()
+}
+
+async function openOwnedGroup(page: Page) {
+  await login(page, `/control/agent?${scope}`)
+  await page.getByRole('button', { name: 'shop-web', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '在线商城', exact: true })).toBeVisible()
+  await expandAdvancedConfiguration(page)
 }
 
 test('the modification queue shows read-only rows, opens a detail and reloads a deep link with its technical snapshot', async ({
@@ -184,8 +192,13 @@ test('a default-approved request shows its policy, owner and no human action', a
   await expect(row).toContainText('执行中')
   await expect(row).toContainText('无需人工审批')
   await expect(row).toContainText('默认审批通过')
-  await expect(row).toContainText(sessionPolicyName)
+  // The default approval references the AgentSession carrying the embedded
+  // policy, not a standalone policy object.
+  await expect(row).toContainText('会话策略')
+  await expect(row).toContainText(`online-shop/${auditSession}`)
+  await expect(row).toContainText(`UID ${auditSessionUid}`)
   await expect(row).toContainText('执行人 admin')
+  await expect(row).not.toContainText('map-session')
   // No misleading quorum counter, no consent/approval/reject/cancel action.
   await expect(row).not.toContainText(/审批 \d+ \/ \d+/)
   for (const action of ['consent', 'approve', 'reject', 'cancel']) {
@@ -196,9 +209,14 @@ test('a default-approved request shows its policy, owner and no human action', a
   const dialog = page.getByRole('dialog')
   const detail = dialog.locator('[data-test="modification-request-detail"]')
   await expect(detail).toContainText('默认审批通过，无需人工审批')
-  await expect(dialog.locator('[data-test="modification-default-approval"]')).toContainText(sessionPolicyName)
-  await expect(dialog.locator('[data-test="modification-default-approval"]')).toContainText('调整工作负载副本数')
-  await expect(dialog.locator('[data-test="modification-default-approval"]')).toContainText('admin')
+  const approval = dialog.locator('[data-test="modification-default-approval"]')
+  await expect(approval).toContainText('会话策略')
+  await expect(approval).toContainText(`online-shop/${auditSession}`)
+  await expect(approval).toContainText(`会话 UID ${auditSessionUid}`)
+  await expect(approval).toContainText('调整工作负载副本数')
+  await expect(approval).toContainText('admin')
+  await expect(approval).toContainText(`已由会话策略 online-shop/${auditSession} 默认审批通过；以所有者 admin 身份执行一次绑定写入`)
+  await expect(detail).toContainText(`会话策略 online-shop/${auditSession}（UID ${auditSessionUid}）`)
   await expect(detail).not.toContainText('审批进度')
   await expect(dialog.locator('[data-test="consent-modification-in-detail"]')).toHaveCount(0)
   await expect(dialog.locator('[data-test="approve-modification-in-detail"]')).toHaveCount(0)
@@ -292,8 +310,165 @@ test('a session owner configures per-session default-approved members from the s
   const reopenedRows = reopened.locator('[data-test="session-policy-members"] tr[data-row-key]')
   await expect(reopenedRows).toHaveCount(2)
   await expect(reopenedRows.nth(1)).toContainText('daemonset-node-log-collector')
-  await reopened.getByRole('button', { name: /取\s*消/ }).click()
+
+  // Clearing sends an empty policy through the same PUT; the action stays on
+  // the row and the tag disappears because the session has no policy.
+  await reopened.locator('[data-test="clear-session-policy"]').click()
+  const clearConfirm = page.getByRole('tooltip').filter({ hasText: '清除当前会话的审批策略？' })
+  await expect(clearConfirm).toContainText('online-shop/sess-audit-readonly')
+  await expect(clearConfirm).toContainText('管理员保护策略仍继续生效')
+  await clearConfirm.getByRole('button', { name: '确认清除' }).click()
+  await expect(page.getByText('已清除会话审批策略，修改申请恢复人工审批流程')).toBeVisible()
   await expect(reopened).toHaveCount(0)
+  await expect(ownedRow.locator('[data-test="session-policy-tag-sess-audit-readonly"]')).toHaveCount(0)
+  await expect(ownedRow.locator('[data-test="session-policy-sess-audit-readonly"]')).toBeVisible()
+  await expect(ownedRow.locator('[data-test="session-policy-sess-audit-readonly"]')).toContainText('审批策略')
+})
+
+test('an owner clones a session with its embedded policy copied', async ({ page }) => {
+  await openOwnedGroup(page)
+  const sourceRow = page.locator('tr').filter({ hasText: auditSession }).first()
+  await expect(sourceRow).toContainText('默认审批 1 项')
+  await sourceRow.locator(`[data-test="clone-session-${auditSession}"]`).click()
+
+  const dialog = page.getByRole('dialog', { name: /克隆会话/ })
+  await expect(dialog).toBeVisible()
+  const cloneName = `${auditSession}-new`
+  await expect(dialog.locator('[data-test="session-name"]')).toHaveValue(cloneName)
+  // Clone starts from the source session's client as well as its policy.
+  await expect(dialog.locator('[data-test="session-client"]')).toHaveValue('Claude Desktop')
+  const inheritSelect = dialog
+    .locator('#session-policy-inherit')
+    .locator('xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " ant-select ")][1]')
+  await expect(inheritSelect).toContainText(`${auditSession} · 就绪 · 已配置策略`)
+  const memberRows = dialog.locator('[data-test="session-policy-members"] tr[data-row-key]')
+  await expect(memberRows).toHaveCount(1)
+  await expect(memberRows.first()).toContainText('Deployment / shop-web')
+  await expect(dialog.locator('#session-policy-timeout')).toHaveValue('10m')
+  await expect(dialog.locator('[data-test="session-clone-notice"]')).toContainText('克隆会保留源会话')
+
+  await dialog.locator('.ant-modal-footer .ant-btn-primary').click()
+  await expect(page.getByText(`会话 ${cloneName} 已克隆创建，源会话保持不变`)).toBeVisible()
+  await expect(dialog).toHaveCount(0)
+
+  const cloneRow = page.locator('tr').filter({ hasText: cloneName }).first()
+  await expect(cloneRow).toBeVisible()
+  await expect(cloneRow.locator(`[data-test="session-policy-tag-${cloneName}"]`)).toContainText('默认审批 1 项')
+  await expect(sourceRow).toBeVisible()
+  await expect(sourceRow.locator(`[data-test="session-policy-tag-${auditSession}"]`)).toContainText('默认审批 1 项')
+
+  // The copied policy was stored on the new session, not merely shown in the dialog.
+  await cloneRow.locator(`[data-test="session-policy-${cloneName}"]`).click()
+  const clonePolicy = page.locator('.ant-modal').filter({ hasText: `会话审批策略 · ${cloneName}` })
+  await expect(clonePolicy).toBeVisible()
+  await expect(clonePolicy.locator('[data-test="session-policy-members"] tr[data-row-key]')).toHaveCount(1)
+  await expect(clonePolicy.locator('[data-test="session-policy-members"] tr[data-row-key]').first()).toContainText('Deployment / shop-web')
+  await clonePolicy.getByRole('button', { name: /取\s*消/ }).click()
+  await expect(clonePolicy).toHaveCount(0)
+})
+
+test('an owner configures an inherited policy while creating a session', async ({ page }) => {
+  await openOwnedGroup(page)
+  await page.locator('[data-test="create-session"]').click()
+  const dialog = page.getByRole('dialog', { name: /新建会话/ })
+  await expect(dialog).toBeVisible()
+  const inheritSelect = dialog
+    .locator('#session-policy-inherit')
+    .locator('xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " ant-select ")][1]')
+  await expect(inheritSelect).toContainText('不继承（不使用默认审批策略）')
+  await inheritSelect.click()
+  await page
+    .locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+    .filter({ hasText: `${auditSession} · 就绪 · 已配置策略` })
+    .click()
+  const memberRows = dialog.locator('[data-test="session-policy-members"] tr[data-row-key]')
+  await expect(memberRows).toHaveCount(1)
+  await expect(memberRows.first()).toContainText('Deployment / shop-web')
+  await expect(dialog.locator('#session-policy-timeout')).toHaveValue('10m')
+  await dialog.locator('#session-policy-timeout').fill('12m')
+
+  const name = `sess-created-${Date.now().toString(36)}`
+  await dialog.locator('[data-test="session-name"]').fill(name)
+  await dialog.locator('.ant-modal-footer .ant-btn-primary').click()
+  await expect(page.getByText(`会话 ${name} 已创建`)).toBeVisible()
+
+  // Normal create keeps the automatic onboarding flow.
+  const reveal = page.locator('.ant-modal').filter({ hasText: '接入 AI' })
+  await expect(reveal).toBeVisible({ timeout: 20_000 })
+  await expect(reveal.getByLabel('MCP 令牌明文')).toHaveValue(/mcp_/)
+  await reveal.getByRole('button', { name: '我已妥善保存', exact: true }).click()
+  await expect(reveal).toHaveCount(0)
+
+  const row = page.locator('tr').filter({ hasText: name }).first()
+  await expect(row).toBeVisible()
+  await expect(row.locator(`[data-test="session-policy-tag-${name}"]`)).toContainText('默认审批 1 项')
+  await row.locator(`[data-test="session-policy-${name}"]`).click()
+  const policyDialog = page.locator('.ant-modal').filter({ hasText: `会话审批策略 · ${name}` })
+  await expect(policyDialog).toBeVisible()
+  await expect(policyDialog.locator('#session-policy-timeout')).toHaveValue('12m')
+  await expect(policyDialog.locator('[data-test="session-policy-members"] tr[data-row-key]')).toHaveCount(1)
+  await policyDialog.getByRole('button', { name: /取\s*消/ }).click()
+  await expect(policyDialog).toHaveCount(0)
+})
+
+test('an owner rebuilds a terminal session, first inheriting and then clearing its policy', async ({ page }) => {
+  await openOwnedGroup(page)
+  const rowOfAudit = () => page.locator('tr').filter({ hasText: auditSession }).first()
+  const revokeAudit = async () => {
+    await rowOfAudit().getByRole('button', { name: '撤销', exact: true }).click()
+    await page
+      .getByRole('tooltip')
+      .filter({ hasText: `撤销会话 ${auditSession}？` })
+      .getByRole('button', { name: /撤\s*销/ })
+      .click()
+    await expect(page.getByText('会话已撤销，已放入回收站').last()).toBeVisible()
+  }
+
+  await revokeAudit()
+  await page.locator('[data-test="session-trash-filter"]').getByText('回收站 (1)').click()
+  const trashed = rowOfAudit()
+  await expect(trashed).toContainText('已撤销')
+  await trashed.locator(`[data-test="rebuild-session-${auditSession}"]`).click()
+
+  const dialog = page.getByRole('dialog', { name: /重建会话/ })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('[data-test="session-name"]')).toHaveValue(auditSession)
+  await expect(dialog.locator('[data-test="session-name"]')).toBeDisabled()
+  await expect(dialog.locator('[data-test="session-client"]')).toHaveValue('Claude Desktop')
+  await expect(dialog.locator('[data-test="session-recreate-warning"]')).toContainText('重建会替换同名旧会话记录')
+  await expect(dialog.locator('[data-test="session-recreate-warning"]')).toContainText('旧会话的修改申请、授权与审计记录保留')
+  const inheritSelect = dialog
+    .locator('#session-policy-inherit')
+    .locator('xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " ant-select ")][1]')
+  await expect(inheritSelect).toContainText(`${auditSession} · 已撤销 · 已配置策略`)
+  await expect(dialog.locator('[data-test="session-policy-members"] tr[data-row-key]')).toHaveCount(1)
+  await dialog.locator('.ant-modal-footer .ant-btn-primary').click()
+  await expect(page.getByText(`会话 ${auditSession} 已重建，旧同名会话记录已被替换`).last()).toBeVisible()
+  const rebuiltRow = rowOfAudit()
+  await expect(rebuiltRow).toBeVisible()
+  await expect(rebuiltRow.locator(`[data-test="session-policy-tag-${auditSession}"]`)).toContainText('默认审批 1 项')
+
+  // Revoke the rebuilt record and rebuild again after clearing the inherited policy.
+  await revokeAudit()
+  await page.locator('[data-test="session-trash-filter"]').getByText('回收站 (1)').click()
+  await rowOfAudit().locator(`[data-test="rebuild-session-${auditSession}"]`).click()
+  const clearedDialog = page.getByRole('dialog', { name: /重建会话/ })
+  await expect(clearedDialog).toBeVisible()
+  await expect(clearedDialog.locator('#session-policy-timeout')).toHaveValue('10m')
+  await clearedDialog.locator('[data-test="clear-create-session-policy"]').click()
+  await expect(clearedDialog.locator('[data-test="session-policy-members"] tr[data-row-key]')).toHaveCount(0)
+  await expect(clearedDialog.locator('#session-policy-timeout')).toHaveValue('')
+  await expect(
+    clearedDialog
+      .locator('#session-policy-inherit')
+      .locator('xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " ant-select ")][1]'),
+  ).toContainText('不继承（不使用默认审批策略）')
+  await clearedDialog.locator('.ant-modal-footer .ant-btn-primary').click()
+  await expect(page.getByText(`会话 ${auditSession} 已重建，旧同名会话记录已被替换`).last()).toBeVisible()
+  const clearedRow = rowOfAudit()
+  await expect(clearedRow).toBeVisible()
+  await expect(clearedRow.locator(`[data-test="session-policy-tag-${auditSession}"]`)).toHaveCount(0)
+  await expect(clearedRow.locator(`[data-test="session-policy-${auditSession}"]`)).toBeVisible()
 })
 
 test('an ordinary session owner reaches groups without the admin policy tab and manages only an owned session', async ({ page }) => {

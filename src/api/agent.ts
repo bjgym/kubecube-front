@@ -20,6 +20,7 @@ import type {
   AgentSandboxNetworkPolicySpec,
   AgentReceipt,
   AgentSession,
+  AgentSessionModificationApproval,
   AgentSessionMode,
   AgentTool,
   AgentTargetObject,
@@ -150,6 +151,17 @@ export interface SessionInput {
   mode: AgentSessionMode
   client?: string
   ttl?: string
+  /**
+   * The default-approval policy stored on the session. Sending `{}` is an
+   * explicit "no policy", which matters for clone/rebuild retries and clears
+   * a copied policy instead of letting the backend inherit it.
+   */
+  modificationApproval?: AgentSessionModificationApproval
+  /**
+   * Rebuild one owned terminal session of the same name: delete its record and
+   * create a fresh session with a new UID. Only the explicit 重建 action sets it.
+   */
+  recreate?: boolean
 }
 
 export interface AgentPermissionInput {
@@ -338,6 +350,7 @@ export const agentApi = {
   },
   /** A create answers 202 and the session's phase is the controller's to write. */
   createSession: async (namespace: string, group: string, input: SessionInput, cluster?: string): Promise<AgentSession> => {
+    const approval = input.modificationApproval
     const payload = await request<unknown>({
       url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(group)}/sessions`,
       method: 'POST',
@@ -350,7 +363,11 @@ export const agentApi = {
           ...(input.client ? { owner: { client: input.client } } : {}),
           mode: input.mode,
           ...(input.ttl ? { sandbox: { ttl: input.ttl } } : {}),
+          // `undefined` omits the field so a normal create stores no policy (or
+          // a rebuild inherits the old session's); `{}` is an explicit clear.
+          ...(approval !== undefined ? { modificationApproval: approval } : {}),
         },
+        ...(input.recreate ? { recreate: true } : {}),
       },
     })
     return (recordOf(payload).session as AgentSession | undefined) || (payload as AgentSession)
@@ -366,6 +383,25 @@ export const agentApi = {
       method: 'DELETE',
       params: agentParams(undefined, cluster),
     }),
+  /**
+   * Replace the policy embedded on one session. The session owner is the only
+   * caller; `{}` clears the embedded policy and restores normal approval.
+   */
+  async updateSessionModificationApproval(
+    namespace: string,
+    name: string,
+    spec: AgentSessionModificationApproval | null,
+    cluster?: string,
+  ): Promise<AgentSession> {
+    const payload = await request<unknown>({
+      url: `${base}/agentsessions/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/modification-approval`,
+      method: 'PUT',
+      params: agentParams(undefined, cluster),
+      data: { spec: spec ?? {} },
+      silent: true,
+    })
+    return (recordOf(payload).session as AgentSession | undefined) || (payload as AgentSession)
+  },
   /** Only a Ready session gets a token; the string is answered once and never stored. */
   async issueSessionToken(namespace: string, name: string, cluster?: string): Promise<{ token: string; session: AgentSession }> {
     const payload = await request<unknown>({
@@ -600,8 +636,9 @@ export const agentApi = {
       silent: true,
     }),
 
-  // Restrictive standing policies. Listing answers the policies this caller may
-  // manage; the server derives the allowed scope from governance and roles.
+  // Administrator guardrail policies. Listing answers the tenant, project and
+  // platform guardrails this caller may manage; session policies are embedded
+  // on AgentSession and managed by their owner through the session PUT above.
   async listModificationPolicies(): Promise<AgentList<AgentModificationPolicy>> {
     return toAgentList<AgentModificationPolicy>(await request({ url: `${base}/modificationapprovalpolicies`, silent: true }))
   },

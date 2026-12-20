@@ -24,8 +24,8 @@ import type { RoleIdentities } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { userFacingError } from '../../shared'
 
-/** Administrator guardrails only; session default approvals are edited on the session row. */
-type AdminPolicyScope = Exclude<AgentModificationPolicyScope, 'session'>
+/** Administrator guardrails only; session default approvals are embedded on the session row. */
+type AdminPolicyScope = AgentModificationPolicyScope
 
 interface PolicyDraft {
   scope: AdminPolicyScope

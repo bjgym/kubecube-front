@@ -2,6 +2,7 @@ import type {
   AgentModificationDefaultApprovedMember,
   AgentModificationPolicySpec,
   AgentModificationRequestStatus,
+  AgentSessionModificationApproval,
   AgentTool,
 } from '@/types/agent'
 
@@ -58,7 +59,6 @@ export function modificationEnvironmentLabel(environment: AgentModificationReque
 }
 
 export const MODIFICATION_POLICY_SCOPE_LABELS: Record<string, string> = {
-  session: '会话',
   tenant: '租户',
   project: '项目',
   platform: '平台',
@@ -67,15 +67,21 @@ export const MODIFICATION_POLICY_SCOPE_LABELS: Record<string, string> = {
 export function modificationPolicyScopeLabel(spec: AgentModificationPolicySpec | undefined): string {
   if (!spec) return '—'
   const scope = MODIFICATION_POLICY_SCOPE_LABELS[spec.scope] || spec.scope
-  const subject =
-    spec.scope === 'session'
-      ? spec.sessionRef?.name || spec.owner || ''
-      : spec.scope === 'tenant'
-        ? spec.tenant
-        : spec.scope === 'project'
-          ? spec.project
-          : ''
+  const subject = spec.scope === 'tenant' ? spec.tenant : spec.scope === 'project' ? spec.project : ''
   return subject ? `${scope} · ${subject}` : scope
+}
+
+/**
+ * Whether an embedded session policy has no effect.
+ *
+ * The backend normalizes a policy carrying no members, no allowed tools, no
+ * decision timeout and an empty/Manual default action to absent (`null`). An
+ * explicit `{ defaultAction: 'Reject' }` is meaningful and is not empty.
+ */
+export function sessionModificationApprovalIsEmpty(approval: AgentSessionModificationApproval | null | undefined): boolean {
+  if (!approval) return true
+  if (approval.decisionTimeout?.trim() || approval.allowedTools?.length || approval.defaultApprovedMembers?.length) return false
+  return !approval.defaultAction || approval.defaultAction === 'Manual'
 }
 
 /** The four write requests are the only allowedTools a policy can name. */
@@ -221,6 +227,10 @@ export function modificationReasonLabel(reason: string | undefined): string {
   if (!reason) return ''
   const known = MODIFICATION_REASON_ZH[reason]
   if (known) return known
+  const defaultApproval = /^default-approved by session policy (\S+); executing once as (.+)$/.exec(reason)
+  if (defaultApproval) {
+    return `已由会话策略 ${defaultApproval[1]} 默认审批通过；以所有者 ${defaultApproval[2]} 身份执行一次绑定写入`
+  }
   const memberWrite = /^member write by (.+) was accepted by Kubernetes; rollout or dependent completion is not claimed$/.exec(reason)
   if (memberWrite) {
     return `成员写入已由 ${memberWrite[1]} 执行并被 Kubernetes 接受；不代表工作负载已完成滚动或就绪`

@@ -16,6 +16,7 @@ import type {
   AgentModificationRequest,
   AgentModificationRequestView,
   AgentModificationTechnical,
+  AgentObjectRef,
 } from '@/types/agent'
 
 const at = '2026-12-19T10:00:00Z'
@@ -29,6 +30,7 @@ function modificationRequest(overrides: {
   defaultApproval?: AgentModificationDefaultApprovalRecord
   execution?: AgentModificationExecution
   message?: string
+  policies?: AgentObjectRef[]
 }): AgentModificationRequest {
   const name = overrides.name || 'mr-owner'
   return {
@@ -68,6 +70,7 @@ function modificationRequest(overrides: {
       defaultApproval: overrides.defaultApproval,
       execution: overrides.execution,
       message: overrides.message,
+      policies: overrides.policies,
     },
   }
 }
@@ -186,17 +189,21 @@ function defaultApprovedView(name: string, phase: AgentModificationRequestPhase)
       name,
       phase,
       required: 0,
+      policies: [
+        { namespace: 'test-gym', name: 'sess-modify', uid: 'sess-uid' },
+        { namespace: 'kubecube-system', name: 'map-platform-guard', uid: 'map-platform-guard-uid' },
+      ],
       defaultApproval: {
         policy: {
-          namespace: 'kubecube-system',
-          name: 'map-session-5c7a91e3d0b4',
-          uid: 'policy-map-session-5c7a91e3d0b4-uid',
+          namespace: 'test-gym',
+          name: 'sess-modify',
+          uid: 'sess-uid',
         },
         tool: 'request_scale_workload',
         owner: 'admin',
         at,
         digest: 'sha256:9f86d081884c7d659a2feaa0c55ad015',
-        message: '会话默认审批策略已预授权，跳过人工审批并以所有者身份执行一次。',
+        message: 'default-approved by session policy test-gym/sess-modify; executing once as admin',
       },
       execution,
     }),
@@ -472,8 +479,11 @@ describe('default-approved modification requests', () => {
     expect(row).toBeTruthy()
     expect(row!.textContent).toContain('执行中')
     expect(row!.textContent).toContain('默认审批通过')
-    expect(row!.textContent).toContain('map-session-5c7a91e3d0b4')
+    expect(row!.textContent).toContain('会话策略')
+    expect(row!.textContent).toContain('test-gym/sess-modify')
+    expect(row!.textContent).toContain('UID sess-uid')
     expect(row!.textContent).toContain('执行人 admin')
+    expect(row!.textContent).not.toContain('map-session')
     // No misleading quorum counter and no human action for an auto-approved row.
     expect(row!.textContent).not.toMatch(/审批 \d+ \/ \d+/)
     expect(document.body.textContent).not.toMatch(/审批 \d+ \/ \d+/)
@@ -491,12 +501,17 @@ describe('default-approved modification requests', () => {
     const approval = detail.querySelector('[data-test="modification-default-approval"]')
     expect(approval).toBeTruthy()
     expect(approval!.textContent).toContain('默认审批通过，无需人工审批')
-    expect(approval!.textContent).toContain('map-session-5c7a91e3d0b4')
+    expect(approval!.textContent).toContain('会话策略')
+    expect(approval!.textContent).toContain('test-gym/sess-modify')
+    expect(approval!.textContent).toContain('sess-uid')
     expect(approval!.textContent).toContain('调整工作负载副本数')
     expect(approval!.textContent).toContain('admin')
     expect(approval!.textContent).toContain('会话所有者')
+    expect(approval!.textContent).toContain('已由会话策略 test-gym/sess-modify 默认审批通过；以所有者 admin 身份执行一次绑定写入')
     expect(detail.textContent).toContain('正在执行')
     expect(detail.textContent).toContain('默认审批')
+    expect(detail.textContent).toContain('会话策略 test-gym/sess-modify（UID sess-uid）')
+    expect(detail.textContent).toContain('管理员策略 kubecube-system/map-platform-guard')
     expect(detail.textContent).not.toContain('审批进度')
     expect(screen.queryByText('当前身份在该申请上的权限')).toBeNull()
     for (const testid of [
@@ -541,6 +556,7 @@ describe('default-approved modification requests', () => {
     const detail = dialog.querySelector('[data-test="modification-request-detail"]') as HTMLElement
     expect(detail.textContent).toContain('已执行一次')
     expect(detail.textContent).toContain('默认审批通过，无需人工审批')
+    expect(detail.textContent).toContain('会话策略 test-gym/sess-modify')
     expect(detail.textContent).not.toContain('审批进度')
     expect(dialog.querySelector('[data-test="approve-modification-in-detail"]')).toBeNull()
     expect(dialog.querySelector('[data-test="consent-modification-in-detail"]')).toBeNull()
@@ -590,7 +606,10 @@ function openSelectAndCollect(select: Element): string[] {
 }
 
 describe('modification approval policies', () => {
-  const sessionPolicy = () =>
+  // A legacy session-scoped policy object must never appear in the guardrail
+  // table; the backend rejects creating one now, and the view defensively
+  // filters an old response.
+  const legacySessionPolicy = () =>
     policy('map-session-abc', {
       spec: {
         scope: 'session',
@@ -607,7 +626,7 @@ describe('modification approval policies', () => {
             tools: ['request_scale_workload'],
           },
         ],
-      },
+      } as unknown as AgentModificationPolicy['spec'],
     })
 
   it('lists only manageable guardrails, filters session policies and creates a tenant policy without owner identity', async () => {
@@ -621,7 +640,7 @@ describe('modification approval policies', () => {
           allowedTools: ['request_scale_workload', 'request_restart_workload'],
         },
       }),
-      sessionPolicy(),
+      legacySessionPolicy(),
     ])
     render(
       withClient(
@@ -667,7 +686,7 @@ describe('modification approval policies', () => {
   })
 
   it('offers every administrator guardrail scope and creates a project policy with no owner or approval members', async () => {
-    const api = policyApi([sessionPolicy()])
+    const api = policyApi([legacySessionPolicy()])
     render(
       withClient(
         queryClient(),
@@ -727,7 +746,7 @@ describe('modification approval policies', () => {
   })
 
   it('guards an identity with no administrator scope and shows no policy rows', async () => {
-    const api = policyApi([policy('map-platform-guard', { spec: { scope: 'platform', defaultAction: 'Manual' } }), sessionPolicy()])
+    const api = policyApi([policy('map-platform-guard', { spec: { scope: 'platform', defaultAction: 'Manual' } }), legacySessionPolicy()])
     render(withClient(queryClient(), <ModificationPoliciesView api={api as unknown as AgentApi} identities={{}} tenant="digital-retail" />))
     expect(await screen.findByText('当前身份没有可管理的管理员保护策略')).toBeTruthy()
     expect(document.querySelector('[data-test="modification-policies-no-scope"]')).toBeTruthy()

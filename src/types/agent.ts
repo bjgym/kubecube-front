@@ -283,12 +283,31 @@ export interface ResourceGroup {
   members?: AgentMemberRef[]
 }
 
+/**
+ * The default-approval policy embedded on one AgentSession.
+ *
+ * It travels with the session: creating a session may configure it, a
+ * clone/rebuild copies it by default, and deleting the session removes it. It
+ * is the only policy that may pre-approve declared group members; administrator
+ * guardrails still take precedence. An empty policy (or only the default
+ * Manual action with no timeout, tool restriction or member) is normalized to
+ * absent by the backend.
+ */
+export interface AgentSessionModificationApproval {
+  defaultAction?: AgentModificationPolicyDefaultAction
+  decisionTimeout?: string
+  allowedTools?: AgentTool[]
+  defaultApprovedMembers?: AgentModificationDefaultApprovedMember[]
+}
+
 export interface AgentSessionSpec {
   owner: { user: string; client?: string }
   groupRef: AgentGroupRef
   mode?: AgentSessionMode
   tools?: AgentTool[]
   sandbox?: { ttl?: string; quotaCap?: Record<string, string> }
+  /** The session owner's standing modification-approval policy. */
+  modificationApproval?: AgentSessionModificationApproval
 }
 
 export interface AgentSessionStatus {
@@ -472,8 +491,10 @@ export interface AgentModificationExecution {
 }
 
 /**
- * A session-policy standing approval that let one request skip owner consent
- * and authority approval. The owner is the executor of the single member write.
+ * A session's standing default approval that let one request skip owner consent
+ * and authority approval. `policy` is the AgentSession carrying the embedded
+ * policy, not a standalone policy object; the owner is the executor of the
+ * single member write.
  */
 export interface AgentModificationDefaultApprovalRecord {
   policy: AgentObjectRef
@@ -544,7 +565,7 @@ export interface AgentModificationTechnical {
   note?: string
 }
 
-export type AgentModificationPolicyScope = 'session' | 'tenant' | 'project' | 'platform'
+export type AgentModificationPolicyScope = 'tenant' | 'project' | 'platform'
 export type AgentModificationPolicyDefaultAction = 'Manual' | 'Reject'
 
 /**
@@ -564,17 +585,11 @@ export interface AgentModificationDefaultApprovedMember {
 
 export interface AgentModificationPolicySpec {
   scope: AgentModificationPolicyScope
-  /** Required for `session`; names the session owner who executes a match. */
-  owner?: string
-  /** Required for `session`; binds the policy to one AgentSession instance. */
-  sessionRef?: AgentObjectRef
   tenant?: string
   project?: string
   defaultAction?: AgentModificationPolicyDefaultAction
   decisionTimeout?: string
   allowedTools?: AgentTool[]
-  /** Only valid for `session`; incompatible with `defaultAction: Reject`. */
-  defaultApprovedMembers?: AgentModificationDefaultApprovedMember[]
 }
 
 export interface AgentModificationPolicy {

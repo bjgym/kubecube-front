@@ -121,7 +121,7 @@ test('grain creates a group, declares a member and connects a readonly session',
   await expect(grainNotice(page)).toBeVisible()
   // Grain sessions are readonly only, so there is no sandbox column to read.
   await expect(page.getByText('沙箱与到期', { exact: true })).toHaveCount(0)
-  await expect(page.getByText('到期', { exact: true })).toBeVisible()
+  await expect(page.getByRole('columnheader', { name: '到期', exact: true })).toBeVisible()
 
   // --- declare a member and watch the group become ready ---
   await page.getByRole('button', { name: '添加成员', exact: true }).click()
@@ -141,6 +141,9 @@ test('grain creates a group, declares a member and connects a readonly session',
   await expect(sessionDialog.getByText('受限工作空间仅支持只读会话', { exact: true })).toBeVisible()
   await expect(sessionDialog.locator('[data-test="session-mode-fixed"]')).toHaveText('只读（readonly）')
   await expect(sessionDialog.getByText('沙箱有效期（可选）', { exact: true })).toHaveCount(0)
+  // Grain hides the embedded session policy and its inheritance controls.
+  await expect(sessionDialog.locator('[data-test="create-session-policy"]')).toHaveCount(0)
+  await expect(sessionDialog.getByText('默认审批策略', { exact: true })).toHaveCount(0)
   // The restricted dialog has no mode or TTL select at all.
   await expect(sessionDialog.locator('.ant-select')).toHaveCount(0)
   await expect(sessionDialog.getByText('沙箱（sandbox）', { exact: false })).toHaveCount(0)
@@ -162,6 +165,11 @@ test('grain creates a group, declares a member and connects a readonly session',
   await expect(sessionRow).toContainText('就绪')
   await expect(sessionRow).toContainText('只读')
   await expect(page.locator(`[data-test="issue-token-${sessionName}"]:visible`)).toBeEnabled()
+  // Session policy, clone and rebuild actions are non-grain only.
+  await expect(page.locator('[data-test="session-policy-hint"]')).toHaveCount(0)
+  await expect(sessionRow.locator('[data-test^="session-policy-"]')).toHaveCount(0)
+  await expect(sessionRow.locator('[data-test^="clone-session-"]')).toHaveCount(0)
+  await expect(sessionRow.locator('[data-test^="rebuild-session-"]')).toHaveCount(0)
 
   // --- back to the list: the created group is in the grain list ---
   await page.getByRole('button', { name: '返回列表', exact: true }).click()

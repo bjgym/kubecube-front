@@ -18,7 +18,8 @@ const KIND_LABELS: Record<AgentApprovalKind, string> = {
  * Managers keep the permission and change queues; every session owner reaches
  * the modification queue here. Reviewer-only accounts see only their permission
  * queue because they hold no modification decision role. Session default
- * approvals are configured per session, and administrator guardrails live in
+ * approvals are embedded on each session (and copied on clone/rebuild), while
+ * administrator guardrails live in
  * the 策略 tab rather than inside this queue. The server-derived row still
  * decides every action.
  */
@@ -47,8 +48,8 @@ export function ApprovalsView({
   const description = singlePermission
     ? 'AI 想读取资源组默认范围之外的对象时会提交权限申请；核对范围后同意或驳回。'
     : ownerOnly
-      ? '你的 AI 会话提交修改申请后先由你同意，再由目标范围管理员完成最终审批；最后一位审批人立即执行一次绑定写入。默认审批组员、允许工具与决策时限请在资源组的会话行中点击「审批策略」按会话配置；管理员保护策略仍会收紧默认处理、时限与工具。'
-      : '权限申请决定会话能额外读取哪些对象；变更单是 AI 在沙箱里验证过的改动，由人审批后经外部通道落地；修改申请须先由所有者同意，再由目标范围管理员达到人数后由最后一位审批人立即执行一次绑定修改。默认审批组员与允许工具在会话行的「审批策略」中按会话配置；管理员保护策略在「策略」页签中收紧默认拒绝、决策时限与允许工具。'
+      ? '你的 AI 会话提交修改申请后先由你同意，再由目标范围管理员完成最终审批；最后一位审批人立即执行一次绑定写入。会话默认审批保存在会话上，可在资源组的会话行中点击「审批策略」配置，并在新建、克隆或重建时继承；管理员保护策略仍会收紧默认处理、时限与工具。'
+      : '权限申请决定会话能额外读取哪些对象；变更单是 AI 在沙箱里验证过的改动，由人审批后经外部通道落地；修改申请须先由所有者同意，再由目标范围管理员达到人数后由最后一位审批人立即执行一次绑定修改。会话默认审批保存在会话行的「审批策略」中，克隆或重建时可继承；管理员保护策略在「策略」页签中收紧默认拒绝、决策时限与允许工具。'
   return (
     <div data-test="agent-approvals">
       <Alert className="mb-3" type="info" showIcon title={title} description={description} />

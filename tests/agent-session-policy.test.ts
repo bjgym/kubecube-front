@@ -4,7 +4,9 @@ import {
   defaultApprovalMemberKey,
   defaultApprovalMemberOptions,
   defaultApprovalToolsForKinds,
-  findSessionPolicy,
+  ownedSessionPolicySources,
+  sessionDefaultApprovalCount,
+  sessionHasModificationApproval,
   sessionPolicyContextOf,
   sessionPolicyDraftError,
   sessionPolicyDraftFrom,
@@ -12,17 +14,34 @@ import {
   type SessionModificationPolicyDraft,
   type SessionPolicyContext,
 } from '@/domain/agent-session-policy'
-import { modificationDecisionTimeoutError, modificationToolsForKind } from '@/domain/agent-modification'
-import type { AgentMemberView, AgentModificationDefaultApprovedMember, AgentModificationPolicy, AgentSession } from '@/types/agent'
+import { modificationDecisionTimeoutError, modificationToolsForKind, sessionModificationApprovalIsEmpty } from '@/domain/agent-modification'
+import type { AgentMemberView, AgentModificationDefaultApprovedMember, AgentSession, AgentSessionModificationApproval } from '@/types/agent'
 
 const at = '2026-12-19T10:00:00Z'
 
+const embeddedApproval: AgentSessionModificationApproval = {
+  defaultAction: 'Manual',
+  decisionTimeout: '10m',
+  allowedTools: ['request_scale_workload', 'request_set_container_image'],
+  defaultApprovedMembers: [
+    {
+      cluster: 'production-shanghai',
+      namespace: 'online-shop',
+      kind: 'Deployment',
+      name: 'shop-web',
+      uid: 'deployment-shop-web',
+      tools: ['request_scale_workload', 'request_set_container_image'],
+    },
+  ],
+}
+
 const session: AgentSession = {
-  metadata: { name: 'sess-audit-readonly', namespace: 'online-shop', uid: 'sess-audit-readonly-uid' },
+  metadata: { name: 'sess-audit-readonly', namespace: 'online-shop', uid: 'sess-audit-readonly-uid', creationTimestamp: at },
   spec: {
     owner: { user: 'admin' },
     groupRef: { name: 'shop-web', namespace: 'online-shop', cluster: 'production-shanghai', uid: 'group-uid' },
     mode: 'readonly',
+    modificationApproval: embeddedApproval,
   },
 }
 
@@ -32,31 +51,6 @@ const context: SessionPolicyContext = {
   name: 'sess-audit-readonly',
   uid: 'sess-audit-readonly-uid',
   cluster: 'production-shanghai',
-}
-
-function policy(overrides: Partial<AgentModificationPolicy> = {}): AgentModificationPolicy {
-  return {
-    metadata: { name: 'map-session-seeded', namespace: 'kubecube-system', uid: 'policy-uid', creationTimestamp: at },
-    spec: {
-      scope: 'session',
-      owner: 'admin',
-      sessionRef: { namespace: 'online-shop', name: 'sess-audit-readonly', uid: 'sess-audit-readonly-uid' },
-      defaultAction: 'Manual',
-      decisionTimeout: '10m',
-      allowedTools: ['request_scale_workload', 'request_set_container_image'],
-      defaultApprovedMembers: [
-        {
-          cluster: 'production-shanghai',
-          namespace: 'online-shop',
-          kind: 'Deployment',
-          name: 'shop-web',
-          uid: 'deployment-shop-web',
-          tools: ['request_scale_workload', 'request_set_container_image'],
-        },
-      ],
-    },
-    ...overrides,
-  }
 }
 
 const deploymentMember: AgentModificationDefaultApprovedMember = {
@@ -86,68 +80,81 @@ function memberView(overrides: Partial<AgentMemberView> = {}): AgentMemberView {
   }
 }
 
-describe('session policy context and lookup', () => {
-  it('builds the binding context from the session metadata and group cluster', () => {
+describe('embedded session policy context and helpers', () => {
+  it('builds the session coordinates from session metadata and group cluster', () => {
     expect(sessionPolicyContextOf(session, 'production-shanghai')).toEqual(context)
   })
 
-  it('finds the policy by session UID and falls back to namespace/name', () => {
-    const seeded = policy()
-    const adminPolicy = policy({
-      metadata: { ...seeded.metadata, name: 'map-platform', uid: 'platform-uid' },
-      spec: { scope: 'platform', defaultAction: 'Manual' },
-    })
-    expect(findSessionPolicy([adminPolicy, seeded], session, 'admin')).toBe(seeded)
-    expect(findSessionPolicy([adminPolicy, seeded], session)).toBe(seeded)
-
-    // A policy that names another owner is not this session's editable policy.
-    expect(findSessionPolicy([seeded], session, 'other-user')).toBeUndefined()
-
-    // A reference without the UID still matches the session's namespace/name.
-    const byName = policy({
-      spec: {
-        ...seeded.spec,
-        sessionRef: { namespace: 'online-shop', name: 'sess-audit-readonly' },
-      },
-    })
-    expect(findSessionPolicy([byName], session, 'admin')).toBe(byName)
-
-    // Another session's policy does not match.
-    const other = policy({
-      spec: { ...seeded.spec, sessionRef: { namespace: 'online-shop', name: 'sess-other', uid: 'other-uid' } },
-    })
-    expect(findSessionPolicy([other], session, 'admin')).toBeUndefined()
+  it('reads presence and default-approved counts directly from the session', () => {
+    expect(sessionHasModificationApproval(session)).toBe(true)
+    expect(sessionDefaultApprovalCount(session)).toBe(1)
+    expect(sessionHasModificationApproval({ ...session, spec: { ...session.spec, modificationApproval: undefined } })).toBe(false)
+    expect(sessionDefaultApprovalCount({ ...session, spec: { ...session.spec, modificationApproval: undefined } })).toBe(0)
+    expect(
+      sessionHasModificationApproval({ ...session, spec: { ...session.spec, modificationApproval: { decisionTimeout: '10m' } } }),
+    ).toBe(true)
   })
 
-  it('lets only the session owner configure a session policy outside restricted grain', () => {
+  it('normalizes default-only values to absent while keeping an explicit Reject', () => {
+    expect(sessionModificationApprovalIsEmpty(undefined)).toBe(true)
+    expect(sessionModificationApprovalIsEmpty({})).toBe(true)
+    expect(sessionModificationApprovalIsEmpty({ defaultAction: 'Manual' })).toBe(true)
+    expect(sessionModificationApprovalIsEmpty({ defaultAction: 'Manual', allowedTools: [], defaultApprovedMembers: [] })).toBe(true)
+    expect(sessionModificationApprovalIsEmpty({ defaultAction: 'Reject' })).toBe(false)
+    expect(sessionModificationApprovalIsEmpty({ decisionTimeout: '10m' })).toBe(false)
+    expect(sessionModificationApprovalIsEmpty({ allowedTools: ['request_scale_workload'] })).toBe(false)
+    expect(sessionModificationApprovalIsEmpty({ defaultApprovedMembers: [deploymentMember] })).toBe(false)
+  })
+
+  it('lets only the session owner configure its embedded policy outside restricted grain', () => {
     expect(canConfigureSessionPolicy(session, 'admin')).toBe(true)
     expect(canConfigureSessionPolicy(session, 'ai-assistant')).toBe(false)
     expect(canConfigureSessionPolicy(session, '')).toBe(false)
     expect(canConfigureSessionPolicy(session, 'admin', true)).toBe(false)
   })
+
+  it('offers only the caller’s own sessions as inheritance sources, terminal records included', () => {
+    const other: AgentSession = {
+      ...session,
+      metadata: { name: 'sess-other', namespace: 'online-shop', uid: 'sess-other-uid', creationTimestamp: at },
+      spec: { ...session.spec, owner: { user: 'ai-assistant' } },
+    }
+    const terminal: AgentSession = {
+      ...session,
+      metadata: { name: 'sess-old', namespace: 'online-shop', uid: 'sess-old-uid', creationTimestamp: at },
+      status: { phase: 'Revoked' },
+    }
+    expect(ownedSessionPolicySources([session, other, terminal], 'admin').map((entry) => entry.metadata.name)).toEqual([
+      'sess-audit-readonly',
+      'sess-old',
+    ])
+    expect(ownedSessionPolicySources([session, other, terminal], '')).toEqual([])
+  })
 })
 
-describe('session policy draft and spec', () => {
-  it('reads an existing policy into editable state and defaults an absent one', () => {
-    const existing = policy()
-    expect(sessionPolicyDraftFrom(existing)).toEqual({
+describe('session policy draft and embedded spec', () => {
+  it('reads an embedded policy into editable state and defaults an absent one', () => {
+    expect(sessionPolicyDraftFrom(embeddedApproval)).toEqual({
       defaultAction: 'Manual',
       decisionTimeout: '10m',
       allowedTools: ['request_scale_workload', 'request_set_container_image'],
-      members: existing.spec.defaultApprovedMembers,
+      members: embeddedApproval.defaultApprovedMembers,
     })
-    expect(sessionPolicyDraftFrom()).toEqual({
-      defaultAction: 'Manual',
-      decisionTimeout: '',
-      allowedTools: [],
-      members: [],
-    })
-    expect(
-      sessionPolicyDraftFrom(policy({ spec: { ...existing.spec, defaultAction: 'Reject', defaultApprovedMembers: [] } })).defaultAction,
-    ).toBe('Reject')
+    expect(sessionPolicyDraftFrom()).toEqual({ defaultAction: 'Manual', decisionTimeout: '', allowedTools: [], members: [] })
+    expect(sessionPolicyDraftFrom({ defaultAction: 'Reject' }).defaultAction).toBe('Reject')
   })
 
-  it('builds a create/update spec with required identity and only non-empty optionals', () => {
+  it('copies member and tool arrays so editing an inheritance draft never mutates its source', () => {
+    const copy = sessionPolicyDraftFrom(embeddedApproval)
+    copy.allowedTools.push('request_delete_workload')
+    copy.members[0]!.tools.push('request_delete_workload')
+    copy.members[0]!.name = 'changed'
+    expect(embeddedApproval.allowedTools).toEqual(['request_scale_workload', 'request_set_container_image'])
+    expect(embeddedApproval.defaultApprovedMembers?.[0]?.tools).toEqual(['request_scale_workload', 'request_set_container_image'])
+    expect(embeddedApproval.defaultApprovedMembers?.[0]?.name).toBe('shop-web')
+  })
+
+  it('builds the embedded spec without any separate policy object identity', () => {
     const spec = sessionPolicySpecFromDraft(
       draft({
         defaultAction: 'Manual',
@@ -158,13 +165,8 @@ describe('session policy draft and spec', () => {
           { ...deploymentMember, name: 'shop-web-new', uid: '', tools: ['request_set_container_image'] },
         ],
       }),
-      context,
     )
     expect(spec).toEqual({
-      scope: 'session',
-      owner: 'admin',
-      sessionRef: { namespace: 'online-shop', name: 'sess-audit-readonly', uid: 'sess-audit-readonly-uid' },
-      defaultAction: 'Manual',
       decisionTimeout: '10m',
       allowedTools: ['request_scale_workload', 'request_set_container_image'],
       defaultApprovedMembers: [
@@ -186,49 +188,45 @@ describe('session policy draft and spec', () => {
         },
       ],
     })
+    expect(spec).not.toHaveProperty('scope')
+    expect(spec).not.toHaveProperty('owner')
+    expect(spec).not.toHaveProperty('sessionRef')
+    expect(spec).not.toHaveProperty('tenant')
+    expect(spec).not.toHaveProperty('project')
   })
 
-  it('omits empty optionals so an update clears them instead of keeping old values', () => {
-    const cleared = sessionPolicySpecFromDraft(draft({ defaultAction: 'Manual', decisionTimeout: '  ' }), context)
-    expect(cleared).toEqual({
-      scope: 'session',
-      owner: 'admin',
-      sessionRef: { namespace: 'online-shop', name: 'sess-audit-readonly', uid: 'sess-audit-readonly-uid' },
-      defaultAction: 'Manual',
+  it('sends {} for a cleared/default-only policy and keeps an explicit Reject', () => {
+    expect(sessionPolicySpecFromDraft(draft({ defaultAction: 'Manual', decisionTimeout: '  ' }))).toEqual({})
+    expect(sessionPolicySpecFromDraft(draft({ defaultAction: 'Reject' }))).toEqual({ defaultAction: 'Reject' })
+    expect(sessionPolicySpecFromDraft(draft({ allowedTools: ['request_restart_workload'] }))).toEqual({
+      allowedTools: ['request_restart_workload'],
     })
-    expect(cleared).not.toHaveProperty('defaultApprovedMembers')
-    expect(cleared).not.toHaveProperty('allowedTools')
-    expect(cleared).not.toHaveProperty('decisionTimeout')
-    expect(cleared).not.toHaveProperty('tenant')
-    expect(cleared).not.toHaveProperty('project')
   })
 
   it('blocks Reject combined with default-approved members and reports why', () => {
-    const error = sessionPolicyDraftError(draft({ defaultAction: 'Reject', members: [deploymentMember] }), context)
+    const error = sessionPolicyDraftError(draft({ defaultAction: 'Reject', members: [deploymentMember] }))
     expect(error).toContain('默认处理为立即拒绝时不能同时配置默认审批组员')
-    expect(sessionPolicyDraftError(draft({ defaultAction: 'Manual', members: [deploymentMember] }), context)).toBe('')
+    expect(sessionPolicyDraftError(draft({ defaultAction: 'Manual', members: [deploymentMember] }))).toBe('')
   })
 
   it('validates timeout format and bounds client-side', () => {
-    expect(sessionPolicyDraftError(draft({ decisionTimeout: '10m' }), context)).toBe('')
-    expect(sessionPolicyDraftError(draft({ decisionTimeout: '1m' }), context)).toBe('')
-    expect(sessionPolicyDraftError(draft({ decisionTimeout: '1h30m' }), context)).toBe('')
-    expect(sessionPolicyDraftError(draft({ decisionTimeout: '30s' }), context)).toContain('1 分钟到 24 小时')
-    expect(sessionPolicyDraftError(draft({ decisionTimeout: '25h' }), context)).toContain('1 分钟到 24 小时')
-    expect(sessionPolicyDraftError(draft({ decisionTimeout: 'soon' }), context)).toContain('格式')
+    expect(sessionPolicyDraftError(draft({ decisionTimeout: '10m' }))).toBe('')
+    expect(sessionPolicyDraftError(draft({ decisionTimeout: '1m' }))).toBe('')
+    expect(sessionPolicyDraftError(draft({ decisionTimeout: '1h30m' }))).toBe('')
+    expect(sessionPolicyDraftError(draft({ decisionTimeout: '30s' }))).toContain('1 分钟到 24 小时')
+    expect(sessionPolicyDraftError(draft({ decisionTimeout: '25h' }))).toContain('1 分钟到 24 小时')
+    expect(sessionPolicyDraftError(draft({ decisionTimeout: 'soon' }))).toContain('格式')
     expect(modificationDecisionTimeoutError('bad')).toContain('格式')
     expect(modificationDecisionTimeoutError('')).toBe('')
   })
 
-  it('rejects missing session identity, unsupported kinds, empty tools, DaemonSet scale and allowlist violations', () => {
-    expect(sessionPolicyDraftError(draft(), { ...context, owner: '' })).toContain('所有者')
-    expect(sessionPolicyDraftError(draft(), { ...context, uid: '' })).toContain('UID')
-    expect(sessionPolicyDraftError(draft({ members: [{ ...deploymentMember, kind: 'ConfigMap' }] }), context)).toContain('不受支持')
-    expect(sessionPolicyDraftError(draft({ members: [{ ...deploymentMember, tools: [] }] }), context)).toContain('至少需要授权一个修改工具')
+  it('rejects unsupported kinds, empty tools, DaemonSet scale and allowlist violations', () => {
+    expect(sessionPolicyDraftError(draft({ members: [{ ...deploymentMember, kind: 'ConfigMap' }] }))).toContain('不受支持')
+    expect(sessionPolicyDraftError(draft({ members: [{ ...deploymentMember, tools: [] }] }))).toContain('至少需要授权一个修改工具')
     expect(
-      sessionPolicyDraftError(draft({ members: [{ ...deploymentMember, kind: 'DaemonSet', tools: ['request_scale_workload'] }] }), context),
+      sessionPolicyDraftError(draft({ members: [{ ...deploymentMember, kind: 'DaemonSet', tools: ['request_scale_workload'] }] })),
     ).toContain('不支持工具')
-    expect(sessionPolicyDraftError(draft({ allowedTools: ['request_restart_workload'], members: [deploymentMember] }), context)).toContain(
+    expect(sessionPolicyDraftError(draft({ allowedTools: ['request_restart_workload'], members: [deploymentMember] }))).toContain(
       '不在允许的修改工具内',
     )
     expect(
@@ -239,7 +237,6 @@ describe('session policy draft and spec', () => {
             { ...deploymentMember, name: 'shop-web-1' },
           ],
         }),
-        context,
       ),
     ).toContain('重复添加')
     expect(
@@ -247,7 +244,6 @@ describe('session policy draft and spec', () => {
         draft({
           members: Array.from({ length: 33 }, (_, index) => ({ ...deploymentMember, name: `shop-${index}` })),
         }),
-        context,
       ),
     ).toContain('最多配置 32')
   })

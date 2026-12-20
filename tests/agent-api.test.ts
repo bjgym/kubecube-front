@@ -211,6 +211,76 @@ describe('agent API contract', () => {
     expect(JSON.stringify(reloaded)).not.toContain(issued.token)
   })
 
+  it('creates a session with an embedded policy and sends an explicit recreate policy on rebuild', async () => {
+    const name = `sess-policy-${Date.now().toString(36)}`
+    const created = await agentApi.createSession('online-shop', 'shop-web', {
+      name,
+      mode: 'readonly',
+      modificationApproval: {
+        defaultAction: 'Manual',
+        decisionTimeout: '9m',
+        allowedTools: ['request_scale_workload'],
+        defaultApprovedMembers: [
+          {
+            cluster: 'production-shanghai',
+            namespace: 'online-shop',
+            kind: 'Deployment',
+            name: 'shop-web',
+            uid: '',
+            tools: ['request_scale_workload'],
+          },
+        ],
+      },
+    })
+    expect(created.spec.modificationApproval?.defaultApprovedMembers?.[0]?.uid).toBe('deployment-shop-web')
+    expect(created.spec.modificationApproval).not.toHaveProperty('scope')
+
+    await agentApi.revokeSession('online-shop', name)
+    // `recreate: true` is a top-level field: the mock would answer 409 without
+    // it, and the explicit `{}` must clear the inherited policy.
+    const rebuilt = await agentApi.createSession('online-shop', 'shop-web', {
+      name,
+      mode: 'readonly',
+      recreate: true,
+      modificationApproval: {},
+    })
+    expect(rebuilt.metadata.uid).not.toBe(created.metadata.uid)
+    expect(rebuilt.spec.modificationApproval).toBeUndefined()
+    expect((await agentApi.getSession('online-shop', name)).metadata.uid).toBe(rebuilt.metadata.uid)
+  })
+
+  it('replaces and clears the embedded policy through the session PUT route', async () => {
+    const name = `sess-policy-put-${Date.now().toString(36)}`
+    await agentApi.createSession('online-shop', 'shop-web', { name, mode: 'readonly' })
+    const updated = await agentApi.updateSessionModificationApproval(
+      'online-shop',
+      name,
+      {
+        decisionTimeout: '8m',
+        defaultApprovedMembers: [
+          {
+            cluster: 'production-shanghai',
+            namespace: 'online-shop',
+            kind: 'Deployment',
+            name: 'shop-web',
+            uid: '',
+            tools: ['request_scale_workload'],
+          },
+        ],
+      },
+      'production-shanghai',
+    )
+    expect(updated.spec.modificationApproval).toMatchObject({
+      decisionTimeout: '8m',
+      defaultApprovedMembers: [{ uid: 'deployment-shop-web', tools: ['request_scale_workload'] }],
+    })
+    expect((await agentApi.getSession('online-shop', name)).spec.modificationApproval).toEqual(updated.spec.modificationApproval)
+
+    const cleared = await agentApi.updateSessionModificationApproval('online-shop', name, {}, 'production-shanghai')
+    expect(cleared.spec.modificationApproval).toBeUndefined()
+    expect((await agentApi.getSession('online-shop', name)).spec.modificationApproval).toBeUndefined()
+  })
+
   it('answers a request view with the verdict that travels beside the object', async () => {
     // The verdict is the backend's, not the console's: the row carries the
     // request, whether this caller may decide it, and the tenant it belongs to.
