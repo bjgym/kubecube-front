@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import type { KubeResource } from '@/types/api'
-import { networkPolicyFormAdapter } from '@/domain/resource-editor/adapters/networkPolicy'
 import { secretFormAdapter } from '@/domain/resource-editor/adapters/secret'
 import { serviceFormAdapter } from '@/domain/resource-editor/adapters/service'
 import { getResourceFormAdapter, resourceFormAdapters } from '@/domain/resource-editor/types'
@@ -29,9 +28,8 @@ describe('resource editor adapter registry', () => {
   it('resolves the extracted adapters by resource config key and leaves other resources on the fallback', () => {
     expect(getResourceFormAdapter('services')).toBe(serviceFormAdapter)
     expect(getResourceFormAdapter('secrets')).toBe(secretFormAdapter)
-    expect(getResourceFormAdapter('networkpolicies')).toBe(networkPolicyFormAdapter)
     expect(getResourceFormAdapter('deployments')).toBeUndefined()
-    expect(Object.keys(resourceFormAdapters).sort()).toEqual(['networkpolicies', 'secrets', 'services'])
+    expect(Object.keys(resourceFormAdapters).sort()).toEqual(['secrets', 'services'])
   })
 })
 
@@ -164,81 +162,6 @@ describe('Secret adapter', () => {
       password: 'token',
       email: 'ops@example.com',
       auth: btoa('robot:token'),
-    })
-  })
-})
-
-describe('NetworkPolicy adapter', () => {
-  const policy: KubeResource = {
-    apiVersion: 'networking.k8s.io/v1',
-    kind: 'NetworkPolicy',
-    metadata: { name: 'allow-web', namespace: 'shop', labels: { app: 'allow-web' }, annotations: { owner: 'team-a' } },
-    spec: {
-      podSelector: { matchLabels: { app: 'shop-web' } },
-      policyTypes: ['Ingress', 'Egress'],
-      ingress: [
-        {
-          from: [
-            { podSelector: { matchLabels: { role: 'frontend' } } },
-            { namespaceSelector: { matchLabels: { team: 'ops' } } },
-            { ipBlock: { cidr: '203.0.113.0/24', except: ['203.0.113.9/32'] } },
-          ],
-          ports: [{ protocol: 'TCP', port: 443 }],
-        },
-      ],
-      egress: [{ to: [{ namespaceSelector: { matchLabels: { env: 'prod' } } }], ports: [{ protocol: 'UDP', port: 'dns', endPort: 5353 }] }],
-    },
-  }
-
-  it('round-trips pod, namespace and CIDR peers with named and numeric ports', () => {
-    const form = networkPolicyFormAdapter.fillForm(policy)
-    expect(form.network.podSelector).toEqual([{ key: 'app', value: 'shop-web' }])
-    expect(form.network.policyTypes).toEqual(['Ingress', 'Egress'])
-    expect(form.network.ingress[0]?.peers.map((peer) => peer.type)).toEqual(['podSelector', 'namespaceSelector', 'ipBlock'])
-    expect(form.network.ingress[0]?.peers[2]).toMatchObject({ cidr: '203.0.113.0/24', except: '203.0.113.9/32' })
-    expect(form.network.ingress[0]?.ports[0]).toEqual({ protocol: 'TCP', port: '443', endPort: undefined })
-    expect(form.network.egress[0]?.ports[0]).toEqual({ protocol: 'UDP', port: 'dns', endPort: 5353 })
-
-    const built = networkPolicyFormAdapter.buildResource(form, policy)
-    expect(built.spec).toEqual({
-      podSelector: { matchLabels: { app: 'shop-web' } },
-      policyTypes: ['Ingress', 'Egress'],
-      ingress: [
-        {
-          from: [
-            { podSelector: { matchLabels: { role: 'frontend' } } },
-            { namespaceSelector: { matchLabels: { team: 'ops' } } },
-            { ipBlock: { cidr: '203.0.113.0/24', except: ['203.0.113.9/32'] } },
-          ],
-          ports: [{ protocol: 'TCP', port: 443 }],
-        },
-      ],
-      egress: [{ to: [{ namespaceSelector: { matchLabels: { env: 'prod' } } }], ports: [{ protocol: 'UDP', port: 'dns', endPort: 5353 }] }],
-    })
-    expect(built.metadata.annotations).toEqual({ owner: 'team-a' })
-  })
-
-  it('builds a new policy with one ingress rule and empty egress', () => {
-    const form = networkPolicyFormAdapter.createEmptyForm()
-    form.name = 'default-policy'
-    form.namespace = 'shop'
-    form.network.podSelector = [{ key: 'app', value: 'web' }]
-    form.network.ingress = [
-      {
-        peers: [{ type: 'ipBlock', labelKey: '', labelValue: '', cidr: '198.51.100.0/24', except: '' }],
-        ports: [{ protocol: 'TCP', port: '8080' }],
-      },
-    ]
-    expect(networkPolicyFormAdapter.buildResource(form)).toMatchObject({
-      apiVersion: 'networking.k8s.io/v1',
-      kind: 'NetworkPolicy',
-      metadata: { name: 'default-policy', namespace: 'shop' },
-      spec: {
-        podSelector: { matchLabels: { app: 'web' } },
-        policyTypes: ['Ingress'],
-        ingress: [{ from: [{ ipBlock: { cidr: '198.51.100.0/24' } }], ports: [{ protocol: 'TCP', port: 8080 }] }],
-        egress: [],
-      },
     })
   })
 })

@@ -1,5 +1,4 @@
 import type { KubeResource } from '@/types/api'
-import { networkPolicyFormAdapter } from './adapters/networkPolicy'
 import { secretFormAdapter } from './adapters/secret'
 import { serviceFormAdapter } from './adapters/service'
 
@@ -35,7 +34,6 @@ export type ResourceFormAdapterRegistry = Record<string, ResourceFormAdapter<Res
 export const resourceFormAdapters: ResourceFormAdapterRegistry = {
   [serviceFormAdapter.key]: serviceFormAdapter,
   [secretFormAdapter.key]: secretFormAdapter,
-  [networkPolicyFormAdapter.key]: networkPolicyFormAdapter,
 }
 
 export function getResourceFormAdapter(key: string): ResourceFormAdapter<ResourceFormBase> | undefined {
