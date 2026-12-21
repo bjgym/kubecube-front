@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Segmented, Select, Typography } from 'antd'
+import { Alert, Typography } from 'antd'
 import { useCallback, useEffect, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
@@ -7,7 +7,6 @@ import { LoadingState } from '@/shell/components/feedback.tsx'
 import { useAuthState } from '@/shell/auth-service'
 import type { ResourceGroup } from '@/types/agent'
 import {
-  AGENT_TAB_OPTIONS,
   agentApprovalFromSearch,
   agentApprovalKindsFor,
   agentGrainUnsupportedTab,
@@ -21,7 +20,7 @@ import {
   type AgentTab,
 } from '@/domain/agent-navigation'
 import { AgentGrainNotice, AgentGrainUnsupportedTabNotice } from './GrainNotice'
-import { agentConsolePath, agentGroupDetailPath } from './paths'
+import { agentConsolePath, agentGroupDetailPath, agentTabPath } from './paths'
 import { agentGroupsQueryKey, agentListsAllNamespaces, listGroupsForScope, type AgentScope } from './scope'
 import { AgentGuide } from './views/AgentGuide'
 import { ApprovalsView } from './views/ApprovalsView'
@@ -34,24 +33,27 @@ export type { AgentScope } from './scope'
 /**
  * 智能体申请中心.
  *
- * Three tabs tell one story: a resource group owns its members, default read
- * scope and sessions; approvals is where requests are decided; policies holds
- * the administrator guardrails. Extra authorizations and the default-approval
- * policy belong to the session object that holds them, so they are managed
- * from that session rather than from a top-level tab.
+ * Three sidebar entries tell one story: a resource group owns its members,
+ * default read scope and sessions; approvals is where requests are decided;
+ * policies holds the administrator guardrails. Extra authorizations and the
+ * default-approval policy belong to the session object that holds them, so
+ * they are managed from that session rather than from a top-level surface.
  */
 export function AgentConsole({
   api,
   scope,
   search = '',
+  surface,
   onNavigate,
   restricted = false,
   scopeReady = true,
 }: {
   api: AgentApi
   scope: AgentScope
-  /** The current query string; the active tab and selected group are URL state. */
+  /** The current query string; approval and request selection are URL state. */
   search?: string
+  /** The surface the active sidebar entry names; the root page falls back to the query. */
+  surface?: AgentTab
   onNavigate?: (path: string) => void
   /** The current cluster is a namespace-grain member: readonly sessions and groups only. */
   restricted?: boolean
@@ -67,14 +69,14 @@ export function AgentConsole({
   const auth = useAuthState()
   const manager = isAgentManager(auth.identities)
   const reviewerOnly = Boolean(auth.identities?.reviewer && !manager)
-  const tabs = AGENT_TAB_OPTIONS.filter((option) => agentTabsFor(auth.identities, { restricted }).includes(option.value))
-  const activeTab = agentTabFromSearch(search, auth.identities, { restricted })
+  const allowedTabs = agentTabsFor(auth.identities, { restricted })
+  const activeTab = surface && allowedTabs.includes(surface) ? surface : agentTabFromSearch(search, auth.identities, { restricted })
   const approvalKind = agentApprovalFromSearch(search, auth.identities)
   const approvalKinds = agentApprovalKindsFor(auth.identities)
   // A grain workspace has no authorization or approval queue. A bookmark that
   // still names one keeps its URL but opens an unsupported notice instead of
   // calling a read the backend would refuse.
-  const grainUnsupportedTab = restricted ? agentGrainUnsupportedTab(search) : null
+  const grainUnsupportedTab = restricted ? (surface ? (surface === 'groups' ? null : surface) : agentGrainUnsupportedTab(search)) : null
   const clusterReady = Boolean(scope.cluster)
   const allNamespaces = agentListsAllNamespaces(scope)
   // The approval queue still waits for a workspace bookmark to finish loading.
@@ -88,7 +90,7 @@ export function AgentConsole({
         return
       }
       // A console rendered without a router (a component test, for instance) can
-      // still change tabs through the browser's History API.
+      // still navigate through the browser's History API.
       window.history.pushState({}, '', path)
       window.dispatchEvent(new PopStateEvent('popstate'))
     },
@@ -109,7 +111,7 @@ export function AgentConsole({
     if (legacyGroup && legacyNamespace) {
       navigate(agentGroupDetailPath(legacyNamespace, legacyGroup, agentSearchWith(search, { tab: null, group: null })))
     } else {
-      navigate(agentConsolePath(search, { tab: 'groups', group: null }))
+      navigate(agentTabPath('groups', search, { group: null }))
     }
   }, [legacySessions, legacyGroup, legacyNamespace, search, navigate])
 
@@ -120,16 +122,11 @@ export function AgentConsole({
   })
   const openDetail = (group: ResourceGroup) =>
     navigate(agentGroupDetailPath(group.metadata.namespace || scope.namespace, group.metadata.name, search))
-  const selectTab = (tab: AgentTab) => {
-    setCreateGroupOpen(false)
-    navigate(
-      agentConsolePath(search, {
-        tab,
-        group: null,
-        ...(tab === 'approvals' ? { approval: approvalKind } : { approval: null }),
-        ...(tab === 'approvals' ? {} : { request: null }),
-      }),
-    )
+  // A legacy /control/agent bookmark keeps its root path while its query
+  // changes, so opening a record never remounts the surface that owns its
+  // local action state. A sidebar surface keeps its own path.
+  const navigateWithinSurface = (tab: AgentTab, updates: Record<string, string | null | undefined>) => {
+    navigate(surface ? agentTabPath(tab, search, updates) : agentConsolePath(search, { tab, ...updates }))
   }
 
   if (legacySessions) return <LoadingState text="正在打开资源组" />
@@ -143,7 +140,7 @@ export function AgentConsole({
             {restricted
               ? '把要交给 AI 读取的资源圈进资源组，为只读会话签发接入配置；受限工作空间不提供权限申请与审批。'
               : manager
-                ? '把要交给 AI 读取的资源圈进资源组，为会话签发接入配置；AI 的权限申请、变更单与修改申请在「审批」处理，默认审批组员与允许工具保存在各会话的「审批策略」中（新建、克隆或重建时可继承），管理员保护策略在「策略」中管理。'
+                ? '把要交给 AI 读取的资源圈进资源组，为会话签发接入配置；AI 的权限申请、变更单与修改申请在侧边栏「审批」中处理，默认审批组员与允许工具保存在各会话的「审批策略」中（新建、克隆或重建时可继承），管理员保护策略在侧边栏「策略」中管理。'
                 : reviewerOnly
                   ? '查看并处理 AI 提交的权限申请；审批人账号不参与修改申请的审批。'
                   : '查看并处理你的 AI 会话提交的修改申请：所有者先同意，目标范围管理员完成最终审批，最后一位审批人立即执行一次绑定修改。默认审批组员、允许工具与决策时限可在资源组的会话行点击「审批策略」按会话配置，新建、克隆或重建会话时也可继承已有会话的策略。'}
@@ -181,22 +178,10 @@ export function AgentConsole({
       {grainUnsupportedTab ? (
         <AgentGrainUnsupportedTabNotice
           tab={grainUnsupportedTab === 'policies' ? 'policies' : 'approvals'}
-          onBackToGroups={() => navigate(agentConsolePath(search, { tab: 'groups', approval: null, request: null }))}
+          onBackToGroups={() => navigate(agentTabPath('groups', search, { approval: null, request: null }))}
         />
       ) : (
         <>
-          <div className="hidden sm:block" data-testid="agent-tabs-desktop">
-            <Segmented block value={activeTab} options={tabs} onChange={(value) => selectTab(value as AgentTab)} className="mb-4" />
-          </div>
-          <div className="sm:hidden" data-testid="agent-tabs-mobile">
-            <Select
-              aria-label="智能体申请中心页签"
-              className="mb-4 w-full"
-              value={activeTab}
-              options={tabs}
-              onChange={(value) => selectTab(value as AgentTab)}
-            />
-          </div>
           {!clusterReady && agentTabNeedsCluster(activeTab) ? (
             <Alert
               type="warning"
@@ -237,16 +222,13 @@ export function AgentConsole({
               api={api}
               kind={approvalKind}
               kinds={approvalKinds}
-              onKindChange={(kind) => navigate(agentConsolePath(search, { tab: 'approvals', approval: kind, request: null }))}
+              onKindChange={(kind) => navigateWithinSurface('approvals', { approval: kind, request: null })}
               search={search}
               onSearchChange={(request) =>
-                navigate(
-                  agentConsolePath(search, {
-                    tab: 'approvals',
-                    approval: 'modification',
-                    request: request ? agentRequestQuery(request.namespace, request.name) : null,
-                  }),
-                )
+                navigateWithinSurface('approvals', {
+                  approval: 'modification',
+                  request: request ? agentRequestQuery(request.namespace, request.name) : null,
+                })
               }
               identities={auth.identities}
             />

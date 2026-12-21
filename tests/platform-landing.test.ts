@@ -7,7 +7,7 @@ describe('platform landing', () => {
     expect(platformLanding({ platformAdmin: true })?.path).toBe('/platform/user/list')
     expect(platformLanding({ tenantAdmin: true })?.path).toBe('/platform/tenant/tenant')
     expect(platformLanding({ projectAdmin: true })?.path).toBe('/platform/tenant/project')
-    expect(platformLanding({ reviewer: true })?.path).toBe('/control/agent')
+    expect(platformLanding({ reviewer: true })?.path).toBe('/control/agent/approvals')
   })
 
   it('prefers the higher role when an identity holds several', () => {

@@ -1,17 +1,17 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, AutoComplete, Button, Form, Input, Modal, Select, Table, Tag, Tooltip, Typography, message } from 'antd'
-import { Plus, RefreshCw, Search } from 'lucide-react'
+import { ChevronRight, Plus, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
 import type { ResourceGroup } from '@/types/agent'
 import type { AgentApi } from '@/api/agent'
 import { agentGroupsQueryKey, agentListsAllNamespaces, listGroupsForScope, type AgentScope } from '../scope'
 import { userFacingError } from '../../shared'
-import type { Tone } from '@/shell/components/feedback.tsx'
-import { ErrorState, StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
+import { ErrorState, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
+import { cn } from '@/shell/components/cn'
 import { formatDate } from '@/utils/format'
 import { groupCreateDenied, memberReleaseDenied } from '@/domain/agent-access'
-import { canDeclareMember, groupPhaseLabel, groupReadyExplanation, groupSubtitle } from '@/domain/agent-group'
+import { canDeclareMember, groupStatus, groupSubtitle } from '@/domain/agent-group'
 import { sessionModeLabel } from '@/domain/agent-session'
 import {
   canRelease,
@@ -32,8 +32,8 @@ import {
   validateMemberName,
 } from '@/domain/agent-member'
 import { useAgentAccess } from '../use-access'
+import './resource-groups.css'
 
-const groupPhaseTone: Record<string, Tone> = { Ready: 'success', Pending: 'warning', Degraded: 'danger' }
 const environmentLabel: Record<string, string> = { prod: '生产', staging: '预发', dev: '开发' }
 
 /**
@@ -52,6 +52,7 @@ export function MemberList({
   cluster,
   onChanged,
   showHint = true,
+  className,
 }: {
   api: AgentApi
   group: ResourceGroup
@@ -59,6 +60,8 @@ export function MemberList({
   cluster?: string
   onChanged?: () => void
   showHint?: boolean
+  /** The expanded list adds its own frame; the detail page already has a panel. */
+  className?: string
 }) {
   const namespace = group.metadata.namespace || ''
   const groupCluster = cluster || group.spec.cluster || ''
@@ -208,10 +211,16 @@ export function MemberList({
   const visibleRows = filterMemberRows(rows, memberQuery)
 
   return (
-    <div className="py-2" data-test="member-list">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        {showHint ? <Typography.Text type="secondary">{DECLARE_MEMBER_HINT}</Typography.Text> : <span />}
-        <div className="flex items-center gap-2">
+    <div className={cn('member-list', className)} data-test="member-list">
+      <div className="member-list-toolbar mb-3 flex flex-wrap items-center justify-between gap-3">
+        {showHint ? (
+          <Typography.Text type="secondary" className="min-w-64 flex-1 text-xs leading-5">
+            {DECLARE_MEMBER_HINT}
+          </Typography.Text>
+        ) : (
+          <span />
+        )}
+        <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
           {rows.length > 0 ? (
             <Input
               allowClear
@@ -220,7 +229,7 @@ export function MemberList({
               placeholder="搜索成员名称或类型"
               value={memberQuery}
               onChange={(event) => setMemberQuery(event.target.value)}
-              className="w-52"
+              className="!w-52 shrink-0 sm:!w-56"
               data-test="member-search"
             />
           ) : null}
@@ -239,70 +248,78 @@ export function MemberList({
           </Button>
         </div>
       </div>
-      {unavailableReason ? (
-        <Alert
-          className="mb-3"
-          type={readiness.allowed ? 'warning' : 'info'}
-          showIcon
-          title={readiness.allowed ? '没有添加成员的权限' : '暂时无法添加成员'}
-          description={unavailableReason}
-          action={
-            readiness.allowed ? (
+      <div className="member-list-alerts">
+        {unavailableReason ? (
+          <Alert
+            className="mb-3"
+            type={readiness.allowed ? 'warning' : 'info'}
+            showIcon
+            title={readiness.allowed ? '没有添加成员的权限' : '暂时无法添加成员'}
+            description={unavailableReason}
+            action={
+              readiness.allowed ? (
+                <Button size="small" loading={permission.isFetching} onClick={() => void permission.refetch()}>
+                  重新检查
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : null}
+        {readiness.allowed && permission.isError ? (
+          <Alert
+            className="mb-3"
+            type="warning"
+            showIcon
+            title="无法确认添加成员权限"
+            description="权限检查暂时失败；仍可尝试添加，服务端会再次校验。"
+            action={
               <Button size="small" loading={permission.isFetching} onClick={() => void permission.refetch()}>
                 重新检查
               </Button>
-            ) : undefined
-          }
-        />
-      ) : null}
-      {readiness.allowed && permission.isError ? (
-        <Alert
-          className="mb-3"
-          type="warning"
-          showIcon
-          title="无法确认添加成员权限"
-          description="权限检查暂时失败；仍可尝试添加，服务端会再次校验。"
-          action={
-            <Button size="small" loading={permission.isFetching} onClick={() => void permission.refetch()}>
-              重新检查
-            </Button>
-          }
-        />
-      ) : null}
-      {releaseDenied && hasDeclared ? (
-        <Alert
-          className="mb-3"
-          type="warning"
-          showIcon
-          title="没有移除成员的权限"
-          description={memberReleaseDenied(namespace)}
-          action={
-            <Button size="small" loading={releasePermission.isFetching} onClick={() => void releasePermission.refetch()}>
-              重新检查
-            </Button>
-          }
-        />
-      ) : null}
+            }
+          />
+        ) : null}
+        {releaseDenied && hasDeclared ? (
+          <Alert
+            className="mb-3"
+            type="warning"
+            showIcon
+            title="没有移除成员的权限"
+            description={memberReleaseDenied(namespace)}
+            action={
+              <Button size="small" loading={releasePermission.isFetching} onClick={() => void releasePermission.refetch()}>
+                重新检查
+              </Button>
+            }
+          />
+        ) : null}
+      </div>
       {members.isLoading ? (
-        <Typography.Text type="secondary">正在读取成员清单…</Typography.Text>
+        <div className="member-list-state">
+          <Typography.Text type="secondary">正在读取成员清单…</Typography.Text>
+        </div>
       ) : rows.length === 0 ? (
-        <Typography.Text type="secondary">
-          该组还没有成员。用「添加成员」把一个已有对象放进组里；它的下级对象会自动跟着进来。
-        </Typography.Text>
+        <div className="member-list-state">
+          <Typography.Text type="secondary">
+            该组还没有成员。用「添加成员」把一个已有对象放进组里；它的下级对象会自动跟着进来。
+          </Typography.Text>
+        </div>
       ) : (
         <Table
+          className="member-table"
           rowKey={(row) => `${row.kind}/${row.name}`}
           dataSource={visibleRows}
           pagination={false}
           size="small"
+          scroll={{ x: 760 }}
           locale={memberQuery.trim() ? { emptyText: `没有匹配「${memberQuery.trim()}」的成员` } : undefined}
           columns={[
             {
               title: '来源',
               key: 'class',
-              width: 110,
+              width: 104,
               render: (_, row) => (
-                <Tag color={row.class === 'declared' ? toneTagColor('info') : undefined}>
+                <Tag color={row.class === 'declared' ? toneTagColor('info') : 'default'} className="!mr-0 !px-1.5 text-2xs">
                   {row.class === 'declared' ? '手动添加' : '自动纳入'}
                 </Tag>
               ),
@@ -310,10 +327,14 @@ export function MemberList({
             {
               title: '对象',
               key: 'object',
+              width: 300,
+              ellipsis: true,
               render: (_, row) => (
-                <span>
-                  <Typography.Text code>{row.kind}</Typography.Text>
-                  <span className="ml-2">{row.name}</span>
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="member-kind">{row.kind}</span>
+                  <span className="truncate font-medium text-ink" title={row.name}>
+                    {row.name}
+                  </span>
                 </span>
               ),
             },
@@ -322,17 +343,17 @@ export function MemberList({
               key: 'why',
               render: (_, row) =>
                 row.class === 'declared' ? (
-                  <span className="text-ink-weak">手动加入：给它打上了本组标签</span>
+                  <span className="text-xs text-ink-weak">手动加入：给它打上了本组标签</span>
                 ) : (
-                  <span className="text-ink-weak">
-                    它是 <Typography.Text code>{row.derivedFrom || '上级对象'}</Typography.Text> 的下级，随上级自动进入本组，无需手动添加
+                  <span className="text-xs text-ink-weak">
+                    它是 <span className="member-owner">{row.derivedFrom || '上级对象'}</span> 的下级，随上级自动进入本组，无需手动添加
                   </span>
                 ),
             },
             {
               title: '操作',
               key: 'actions',
-              width: 96,
+              width: 80,
               render: (_, row) =>
                 canRelease(row.class) ? (
                   <Tooltip title={releaseBlockedReason || undefined}>
@@ -518,8 +539,8 @@ export function ResourceGroupsView({
           start={
             <Typography.Text type="secondary">
               {listingAll
-                ? '当前显示当前范围全部空间的资源组；新建资源组前请先在页面顶部选择一个空间。点击资源组名称，进入它的组成员、会话和 AI 接入配置。'
-                : '资源组圈定 AI 能读取的对象范围。点击资源组名称，进入它的组成员、会话和 AI 接入配置。'}
+                ? '当前显示当前范围全部空间的资源组；新建资源组前请先在页面顶部选择一个空间。点击资源组所在行，进入它的组成员、会话和 AI 接入配置。'
+                : '资源组圈定 AI 能读取的对象范围。点击资源组所在行，进入它的组成员、会话和 AI 接入配置。'}
             </Typography.Text>
           }
           end={
@@ -541,22 +562,44 @@ export function ResourceGroupsView({
           }
         />
         <Table<ResourceGroup>
+          className="resource-groups-table"
           rowKey={(group) => group.metadata.uid || `${group.metadata.namespace || ''}/${group.metadata.name}`}
           loading={groups.isLoading}
           dataSource={groups.data?.items}
           pagination={false}
           size="small"
           locale={{ emptyText: '暂无资源组' }}
+          onRow={(record) => ({
+            className: 'resource-group-row',
+            onClick: () => onOpenDetail(record),
+          })}
           expandable={{
             // The member list is the group's own fact, so the expand icon opens
             // it beside the row for a quick look. The group's name opens the
             // group's page, where members, sessions and AI onboarding sit
             // together.
+            expandedRowClassName: () => 'resource-group-members-row',
+            expandIcon: ({ expanded, record, onExpand }) => (
+              <Button
+                type="text"
+                size="small"
+                className="resource-group-expand-button"
+                icon={<ChevronRight size={15} strokeWidth={1.8} />}
+                aria-label={`${expanded ? '收起' : '展开'} ${record.metadata.name} 的成员`}
+                aria-expanded={expanded}
+                data-test={`group-members-toggle-${record.metadata.name}`}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onExpand(record, event)
+                }}
+              />
+            ),
             expandedRowRender: (record) => (
               <MemberList
                 api={api}
                 group={record}
                 cluster={record.spec.cluster || scope.cluster}
+                className="member-list-expanded"
                 onChanged={() => setWatchUntil(Date.now() + 35_000)}
               />
             ),
@@ -571,13 +614,16 @@ export function ResourceGroupsView({
                   <Button
                     type="link"
                     size="small"
-                    className="!px-0"
+                    className="!h-auto !px-0 !py-0 text-left font-semibold"
                     data-test={`group-${record.metadata.name}`}
-                    onClick={() => onOpenDetail(record)}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      onOpenDetail(record)
+                    }}
                   >
                     {record.metadata.name}
                   </Button>
-                  {groupSubtitle(record) ? <div className="text-xs text-ink-weak">{groupSubtitle(record)}</div> : null}
+                  {groupSubtitle(record) ? <div className="mt-0.5 text-xs text-ink-weak">{groupSubtitle(record)}</div> : null}
                 </div>
               ),
             },
@@ -585,49 +631,65 @@ export function ResourceGroupsView({
               title: '集群 / 命名空间',
               key: 'location',
               render: (_, record) => (
-                <span>
-                  <Typography.Text code>{record.spec.cluster}</Typography.Text>
-                  <span className="text-ink-weak"> / {record.metadata.namespace}</span>
-                </span>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate font-mono text-xs text-ink" title={record.spec.cluster}>
+                    {record.spec.cluster}
+                  </span>
+                  <span className="shrink-0 text-ink-sub">/</span>
+                  <span className="truncate text-ink-weak" title={record.metadata.namespace}>
+                    {record.metadata.namespace}
+                  </span>
+                </div>
               ),
             },
             {
               title: '状态',
               key: 'phase',
-              width: 220,
+              width: 100,
               render: (_, record) => {
-                // The condition is the reading, the phase is the summary: a
-                // "Pending" word reads like the Kubernetes kind, one that moves
-                // on its own, while a group's pending state ends only when
-                // someone declares a member. The ready condition's message says
-                // that, so the row does not leave the reader guessing.
-                const explanation = groupReadyExplanation(record)
-                const phase = record.status?.phase || 'Pending'
+                const status = groupStatus(record)
                 return (
-                  <div>
-                    <StatusBadge tone={groupPhaseTone[phase]}>{groupPhaseLabel(phase)}</StatusBadge>
-                    {explanation ? <div className="mt-1 text-xs text-ink-weak">{explanation}</div> : null}
-                  </div>
+                  <span className="resource-group-status" data-test="group-status" data-phase={status.phase} data-tone={status.tone}>
+                    <span className="resource-group-status-dot" aria-hidden />
+                    <span>{status.label}</span>
+                  </span>
                 )
               },
             },
-            { title: '环境', key: 'env', width: 90, render: (_, record) => environmentLabel[record.status?.environment || ''] || '—' },
+            {
+              title: '环境',
+              key: 'env',
+              width: 90,
+              render: (_, record) => <span className="text-ink-weak">{environmentLabel[record.status?.environment || ''] || '—'}</span>,
+            },
             {
               title: '成员',
               key: 'members',
               render: (_, record) => (
-                <span className="whitespace-nowrap">
-                  手动 {record.status?.members?.declared ?? 0}
-                  <span className="text-ink-weak"> · 自动 {record.status?.members?.derived ?? 0}</span>
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs">
+                  <span>
+                    手动 <strong className="font-semibold tabular-nums text-ink">{record.status?.members?.declared ?? 0}</strong>
+                  </span>
+                  <span className="text-ink-sub">·</span>
+                  <span className="text-ink-weak">
+                    自动 <strong className="font-semibold tabular-nums text-ink">{record.status?.members?.derived ?? 0}</strong>
+                  </span>
                   {record.status?.members?.unlabelledWarnings ? (
-                    <Tag color="warning" className="ml-1">
+                    <Tag color="warning" className="!mr-0 !ml-1">
                       {record.status.members.unlabelledWarnings} 个标签丢失
                     </Tag>
                   ) : null}
                 </span>
               ),
             },
-            { title: '创建时间', key: 'created', width: 170, render: (_, record) => formatDate(record.metadata.creationTimestamp) },
+            {
+              title: '创建时间',
+              key: 'created',
+              width: 170,
+              render: (_, record) => (
+                <span className="whitespace-nowrap font-mono text-xs text-ink-weak">{formatDate(record.metadata.creationTimestamp)}</span>
+              ),
+            },
           ]}
         />
       </Panel>

@@ -110,12 +110,28 @@ describe('agent environment plugins', () => {
     for (const id of ['ctrl-baseline-projects', 'ctrl-agentenv-environments', 'ctrl-agentenv-ai-environments']) {
       expect(menu.find((entry) => entry.id === id)?.area, `${id} menu area`).toBe('workspace')
     }
+    for (const [id, label, path] of [
+      ['ctrl-agent-groups', '资源组', '/control/agent/resource-groups'],
+      ['ctrl-agent-approvals', '审批', '/control/agent/approvals'],
+      ['ctrl-agent-policies', '策略', '/control/agent/policies'],
+    ]) {
+      expect(menu.find((entry) => entry.id === id)).toMatchObject({
+        parentId: 'ctrl-agent',
+        label,
+        path,
+        area: 'workspace',
+      })
+    }
+    expect(ctx.policy.policyForPath('/control/agent/policies')).toEqual({ feature: 'mcp', requiresManager: true })
 
     const pages = ctx.ui.list('page')
     for (const path of [
       BASELINE_PROJECTS_PATH,
       '/control/agentenv/:view',
       '/control/agent',
+      '/control/agent/resource-groups',
+      '/control/agent/approvals',
+      '/control/agent/policies',
       '/control/agent/resource-groups/:namespace/:name',
     ]) {
       const page = pages.find((entry) => entry.path === path)

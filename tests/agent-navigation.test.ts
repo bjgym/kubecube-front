@@ -13,7 +13,7 @@ import {
   agentTabsFor,
   agentTabNeedsCluster,
 } from '@/domain/agent-navigation'
-import { agentConsolePath, agentGroupDetailPath } from '@/plugins/agent/paths'
+import { agentConsolePath, agentGroupDetailPath, agentTabPath } from '@/plugins/agent/paths'
 
 const platformAdmin = { platformAdmin: true }
 const tenantAdmin = { tenantAdmin: true }
@@ -182,6 +182,14 @@ describe('agent URL state', () => {
     expect(agentConsolePath(scope, { tab: 'approvals', approval: 'change' })).toBe(
       '/control/agent?tenant=digital-retail&project=test001&cluster=pivot-cluster&namespace=test-gym&tab=approvals&approval=change',
     )
+    expect(agentTabPath('groups', scope, { group: null })).toBe(
+      '/control/agent/resource-groups?tenant=digital-retail&project=test001&cluster=pivot-cluster&namespace=test-gym',
+    )
+    expect(agentTabPath('approvals', scope, { approval: 'change' })).toBe(
+      '/control/agent/approvals?tenant=digital-retail&project=test001&cluster=pivot-cluster&namespace=test-gym&approval=change',
+    )
+    // Moving from a legacy tab URL to the sidebar surface drops the old tab key.
+    expect(agentTabPath('policies', '?tab=groups&tenant=t')).toBe('/control/agent/policies?tenant=t')
     expect(agentGroupDetailPath('test-gym', 'cube-dev', scope)).toBe(
       '/control/agent/resource-groups/test-gym/cube-dev?tenant=digital-retail&project=test001&cluster=pivot-cluster&namespace=test-gym',
     )

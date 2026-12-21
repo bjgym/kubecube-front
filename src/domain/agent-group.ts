@@ -199,27 +199,53 @@ export function groupConditionDetail(condition: AgentCondition): string {
   return ''
 }
 
-/**
- * The Ready condition's reading under a group row.
- *
- * The phase is the summary; this sentence names the reason and what makes the
- * group usable. It is Chinese in the Chinese console, including for a Pending
- * group whose controller message was the English "declare a member" prose.
- */
-export function groupReadyExplanation(group: ResourceGroup): string {
-  const ready = group.status?.conditions?.find((condition) => condition.type === 'Ready')
-  if (!ready) return ''
-  if (CONDITION_REASON_LABELS[ready.reason || '']) return groupConditionMessage(ready)
-  return ready.status === 'True' ? '成员已添加，清单可用' : ready.message || ''
-}
-
 /** Whether any condition is currently failing, which the page surfaces first. */
 export function groupHasFailure(group: ResourceGroup): boolean {
   return groupConditions(group).some((condition) => condition.status === 'False' && /ready|active/i.test(condition.type))
 }
 
+/** Whether the controller reports no declared or derived member in the group yet. */
+export function groupIsEmpty(group: ResourceGroup): boolean {
+  const members = group.status?.members
+  return (members?.declared ?? 0) + (members?.derived ?? 0) === 0
+}
+
+type KnownGroupPhase = 'Pending' | 'Ready' | 'Degraded' | 'Failed'
+
+const GROUP_PHASE_VIEWS: Record<KnownGroupPhase, { label: string; tone: 'success' | 'warning' | 'danger' }> = {
+  Pending: { label: '等待中', tone: 'warning' },
+  Ready: { label: '就绪', tone: 'success' },
+  Degraded: { label: '降级', tone: 'danger' },
+  Failed: { label: '失败', tone: 'danger' },
+}
+
+export interface GroupStatusView {
+  phase: KnownGroupPhase | 'Empty' | 'Unknown'
+  label: string
+  tone: 'success' | 'warning' | 'danger' | 'neutral'
+}
+
+/**
+ * The one status model consumed by both the group list and the detail header.
+ * Empty is the console's derived state and takes precedence in both places;
+ * otherwise the controller's `status.phase` owns the reading. A non-empty
+ * object whose controller has not written a phase yet is Pending, while a
+ * future phase stays visible instead of being mistaken for a known state.
+ */
+export function groupStatus(group: ResourceGroup): GroupStatusView {
+  if (groupIsEmpty(group)) return { phase: 'Empty', label: '空组', tone: 'warning' }
+  const rawPhase = String(group.status?.phase || 'Pending').trim() || 'Pending'
+  if (rawPhase in GROUP_PHASE_VIEWS) {
+    const phase = rawPhase as KnownGroupPhase
+    return { phase, ...GROUP_PHASE_VIEWS[phase] }
+  }
+  return { phase: 'Unknown', label: rawPhase, tone: 'neutral' }
+}
+
 /** The label a group's status badge shows. */
 export function groupPhaseLabel(phase: string | undefined): string {
-  const labels: Record<string, string> = { Ready: '就绪', Pending: '等待中', Degraded: '降级', Failed: '失败' }
-  return labels[phase || ''] || phase || '未知'
+  const value = phase?.trim()
+  if (!value) return '未知'
+  if (value in GROUP_PHASE_VIEWS) return GROUP_PHASE_VIEWS[value as KnownGroupPhase].label
+  return value
 }

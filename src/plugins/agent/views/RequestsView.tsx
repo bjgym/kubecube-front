@@ -147,7 +147,7 @@ function AccessTag({ view }: { view: AgentPermissionRequestView }) {
   return <Tag>不可见</Tag>
 }
 
-/** 权限申请队列：审批 AI 的额外读取范围；变更单在「审批」页签内切换。 */
+/** 权限申请队列：审批 AI 的额外读取范围；变更单在「审批」菜单内切换。 */
 export function RequestsView({ api }: { api: AgentApi }) {
   const queryClient = useQueryClient()
   const [phase, setPhase] = useState<PhaseFilter>('')

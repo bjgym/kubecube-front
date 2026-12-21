@@ -58,7 +58,7 @@ describe('legacy deep links', () => {
     expect(ctx.router.redirectTarget('/metauser')).toBe('/settings/openapi')
   })
 
-  it('keeps every agent sub-page reachable at the single application centre', async () => {
+  it('keeps every old agent sub-page reachable at its sidebar surface', async () => {
     const ctx = await createContext()
     await ctx.features.initialize()
     await ctx.plugin(monitoringPlugin)
@@ -66,19 +66,21 @@ describe('legacy deep links', () => {
     await ctx.plugin(openapiPlugin)
 
     const legacy = [
-      ['/control/agent/resource-groups', '/control/agent?tab=groups'],
-      ['/control/agent/sessions', '/control/agent?tab=groups'],
-      ['/control/agent/permissions', '/control/agent?tab=groups'],
-      ['/control/agent/change-requests', '/control/agent?tab=approvals&approval=change'],
-      ['/control/agent/requests', '/control/agent?tab=approvals&approval=permission'],
+      ['/control/agent/sessions', '/control/agent/resource-groups'],
+      ['/control/agent/permissions', '/control/agent/resource-groups'],
+      ['/control/agent/change-requests', '/control/agent/approvals?approval=change'],
+      ['/control/agent/requests', '/control/agent/approvals?approval=permission'],
     ]
     for (const [path, target] of legacy) {
       expect(ctx.router.redirectTarget(path)).toBe(target)
     }
     // A bookmarked old tab path carries its workspace query onto the new URL.
     expect(ctx.router.redirectTarget('/control/agent/sessions?tenant=digital-retail&cluster=pivot-cluster')).toBe(
-      '/control/agent?tenant=digital-retail&cluster=pivot-cluster&tab=groups',
+      '/control/agent/resource-groups?tenant=digital-retail&cluster=pivot-cluster',
     )
+    // The resource group list is a page again rather than a legacy redirect.
+    expect(ctx.router.redirectTarget('/control/agent/resource-groups')).toBeNull()
+    expect(ctx.router.resolve('/control/agent/resource-groups')).not.toBeNull()
     // A group is an object with its own page again, so this path is served
     // rather than redirected: it resolves to the detail route.
     expect(ctx.router.redirectTarget('/control/agent/resource-groups/online-shop/shop-web')).toBeNull()
@@ -106,10 +108,10 @@ describe('legacy deep links', () => {
     await ctx.plugin(workloadsPlugin)
     await ctx.plugin(agentPlugin)
 
-    // /control/agent/requests -> /control/agent is a registered page, so the
-    // redirect chain must stop there instead of bouncing on /control.
+    // /control/agent/requests -> /control/agent/approvals is a registered page,
+    // so the redirect chain must stop there instead of bouncing.
     const target = ctx.router.redirectTarget('/control/agent/requests')
-    expect(target).toBe('/control/agent?tab=approvals&approval=permission')
+    expect(target).toBe('/control/agent/approvals?approval=permission')
     expect(ctx.router.redirectTarget(target!)).toBeNull()
 
     // A bare workload path first hits the tab redirect, then resolves.

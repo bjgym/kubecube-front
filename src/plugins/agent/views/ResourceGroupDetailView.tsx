@@ -5,7 +5,7 @@ import { ArrowLeft, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
-import { ErrorState, LoadingState, StatusBadge, type Tone } from '@/shell/components/feedback.tsx'
+import { ErrorState, LoadingState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import type { ResourceGroup } from '@/types/agent'
 import {
@@ -18,7 +18,7 @@ import {
   groupConditions,
   groupHasFailure,
   groupOverview,
-  groupPhaseLabel,
+  groupStatus,
 } from '@/domain/agent-group'
 import { userFacingError } from '../../shared'
 import { AgentGrainNotice } from '../GrainNotice'
@@ -28,8 +28,6 @@ import { GroupSandboxNetwork } from './GroupSandboxNetwork'
 import { PermissionSimulator } from './PermissionSimulator'
 import { MemberList } from './ResourceGroupsView'
 import { SessionsView } from './SessionsView'
-
-const phaseTone: Record<string, Tone> = { Ready: 'success', Pending: 'warning', Degraded: 'danger' }
 
 /**
  * A resource group is the place where an AI gets its scope and its connection.
@@ -263,13 +261,15 @@ export function ResourceGroupDetailView({
 
 /** The phase badge the Vue page carried in its header. */
 function PanelToolbarRow({ record }: { record: ResourceGroup }) {
-  const phase = record.status?.phase
+  const status = groupStatus(record)
   return (
     <div className="flex items-center gap-2 border-b border-line-soft px-3 py-2">
       <Typography.Text type="secondary">状态</Typography.Text>
-      <StatusBadge status={phase} tone={phaseTone[String(phase)]}>
-        {groupPhaseLabel(phase)}
-      </StatusBadge>
+      <span className="inline-flex" data-test="group-status" data-phase={status.phase} data-tone={status.tone}>
+        <StatusBadge status={status.phase} tone={status.tone}>
+          {status.label}
+        </StatusBadge>
+      </span>
       {record.status?.observedGeneration !== undefined ? (
         <Typography.Text type="secondary">已观测到第 {record.status.observedGeneration} 代</Typography.Text>
       ) : null}

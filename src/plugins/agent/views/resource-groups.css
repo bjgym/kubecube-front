@@ -1,0 +1,138 @@
+/*
+ * Resource-group table refinements. Layout and colours continue to come from
+ * the shell tokens; these rules cover antd's nested cells and expanded-row
+ * states that cannot be reached by a utility on the Table itself.
+ */
+
+.resource-groups-table .ant-table-thead > tr > th,
+.member-table .ant-table-thead > tr > th {
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+}
+
+.resource-group-expand-button.ant-btn {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-sub);
+}
+
+.resource-group-expand-button.ant-btn:not(:disabled):hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.resource-group-expand-button.ant-btn[aria-expanded='true'] {
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+}
+
+.resource-group-expand-button .lucide {
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.resource-group-expand-button[aria-expanded='true'] .lucide {
+  transform: rotate(90deg);
+}
+
+/* A dense row needs a phase reading, not another bordered tag. Only the dot
+   carries the semantic colour; the label stays in the table's normal ink. */
+.resource-group-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 24px;
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.resource-group-status-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-text-sub);
+}
+
+.resource-group-status[data-tone='success'] .resource-group-status-dot {
+  background: var(--color-online);
+}
+
+.resource-group-status[data-tone='warning'] .resource-group-status-dot {
+  background: var(--color-warning);
+}
+
+.resource-group-status[data-tone='danger'] .resource-group-status-dot {
+  background: var(--color-danger);
+}
+
+.resource-group-status[data-tone='info'] .resource-group-status-dot {
+  background: var(--color-info);
+}
+
+.resource-groups-table .resource-group-members-row > .ant-table-cell,
+.resource-groups-table .resource-group-members-row:hover > .ant-table-cell {
+  padding: 4px 16px 16px 52px;
+  background: var(--color-lane);
+}
+
+.member-list-expanded {
+  overflow: hidden;
+  border: 1px solid var(--color-line-soft);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.member-list-expanded .member-list-toolbar {
+  margin-bottom: 0;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--color-line-soft);
+}
+
+.member-list-expanded .member-list-alerts:not(:empty) {
+  padding: 12px 16px 0;
+}
+
+.member-list-expanded .member-list-state {
+  padding: 24px 16px;
+}
+
+.member-list-expanded .member-table .ant-table-thead > tr > th {
+  background: var(--color-lane);
+}
+
+.member-list-expanded .member-table .ant-table-tbody > tr:last-child > td {
+  border-bottom: 0;
+}
+
+.member-kind {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  min-height: 22px;
+  padding: 1px 6px;
+  border: 1px solid var(--color-line-soft);
+  border-radius: var(--radius-xs);
+  background: var(--color-lane);
+  color: var(--color-text-weak);
+  font-family: var(--font-num);
+  font-size: var(--font-size-2xs);
+  line-height: 1.4;
+}
+
+.member-owner {
+  color: var(--color-text);
+  font-family: var(--font-num);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+
+.resource-groups-table .ant-table-tbody > tr.resource-group-row {
+  cursor: pointer;
+}

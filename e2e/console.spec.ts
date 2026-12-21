@@ -717,6 +717,7 @@ test('workspace and control rails keep their own menu groups and collapse indepe
 
   const agentenv = sidebar.getByRole('button', { name: '智能体环境', exact: true })
   const baseline = sidebar.getByRole('button', { name: '基准环境', exact: true })
+  const agent = sidebar.getByRole('button', { name: '智能体申请中心', exact: true })
   await expect(agentenv).toHaveAttribute('aria-expanded', 'false')
   await expect(sidebar.getByRole('button', { name: '运行时实例', exact: true })).toHaveCount(0)
   const agentenvPadding = await agentenv.evaluate((element) => getComputedStyle(element).paddingLeft)
@@ -730,6 +731,12 @@ test('workspace and control rails keep their own menu groups and collapse indepe
   await expect(baseline).toHaveAttribute('aria-expanded', 'true')
   await expect(sidebar.getByRole('button', { name: '项目库', exact: true })).toBeVisible()
   await expect(agentenv).toHaveAttribute('aria-expanded', 'true')
+  await expect(agent).toHaveAttribute('aria-expanded', 'false')
+  await agent.click()
+  await expect(agent).toHaveAttribute('aria-expanded', 'true')
+  for (const label of ['资源组', '审批', '策略']) {
+    await expect(sidebar.getByRole('button', { name: label, exact: true })).toBeVisible()
+  }
 
   await agentenv.click()
   await expect(agentenv).toHaveAttribute('aria-expanded', 'false')
@@ -916,25 +923,33 @@ test('an empty workspace starts its guide at creating the first resource group',
 
 test('agent group page names the declared members and the derived ones', async ({ page }) => {
   await login(page, `/control/agent?${scope}`)
-  // The centre renders its three views as one Segmented control. Ant Design
-  // hides the radio input itself (zero-size), so the click target is the
-  // wrapping label — the item ant-segmented renders for each option — and the
-  // radio role never becomes visible no matter how long it is waited for.
-  const tab = (name: string) => page.locator('.ant-segmented-item', { hasText: name })
-  await tab('资源组').click()
+  // The three surfaces live in the workspace sidebar submenu; the manager
+  // lands on 资源组 by default.
+  const sidebar = page.locator('.shell-sidebar')
+  const agentMenu = sidebar.getByRole('button', { name: '智能体申请中心', exact: true })
+  await agentMenu.click()
+  await expect(sidebar.getByRole('button', { name: '资源组', exact: true })).toBeVisible()
 
   const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
   await expect(row).toContainText('手动 2')
   await expect(row).toContainText('自动 3')
-  // The controller writes its conditions in English; the console states the
-  // same reading in Chinese. The fixture carries the controller's message so
-  // this assertion fails if the translation stops running.
-  await expect(row).toContainText('成员已添加')
-  await expect(row).not.toContainText('declared member(s)')
-  await row.locator('.ant-table-row-expand-icon').click()
+  // The list status stays a compact phase indicator; condition prose lives on
+  // the group's detail page.
+  const phase = row.locator('.resource-group-status')
+  await expect(phase).toHaveText('就绪')
+  await expect(phase).toHaveAttribute('data-phase', 'Ready')
+  await expect(phase).toHaveAttribute('data-tone', 'success')
+  await expect(phase.locator('.ant-tag')).toHaveCount(0)
+  await expect(row).not.toContainText('可达清单')
+  const expand = row.getByRole('button', { name: '展开 shop-web 的成员', exact: true })
+  await expect(expand).toHaveAttribute('aria-expanded', 'false')
+  await expand.click()
+  await expect(row.getByRole('button', { name: '收起 shop-web 的成员', exact: true })).toHaveAttribute('aria-expanded', 'true')
 
   const list = page.locator('[data-test="member-list"]')
   await expect(list).toBeVisible()
+  await expect(list.getByRole('button', { name: '添加成员', exact: true })).toBeInViewport()
+  await expect(list.locator('[data-test="member-search"]')).toBeInViewport()
   // A declared row says who brought it in; a derived row names the owner it
   // was reached through. Those are the two answers the counts cannot give.
   // The declared Deployment row is keyed by kind/name, which is the stable way
@@ -950,9 +965,8 @@ test('agent group page names the declared members and the derived ones', async (
 test('a caller without member-addition permission sees why before the action', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('kubecube-mock-deny-member-declare', '1'))
   await login(page, `/control/agent?${scope}`)
-  await page.locator('.ant-segmented-item', { hasText: '资源组' }).click()
   const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
-  await row.locator('.ant-table-row-expand-icon').click()
+  await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
 
   const list = page.locator('[data-test="member-list"]')
   await expect(list.getByText('没有添加成员的权限')).toBeVisible()
@@ -988,7 +1002,8 @@ test('a resource group has a page of its own with its observed facts', async ({ 
 test('a resource group opens from the list into a single workspace, and the old session link follows it', async ({ page }) => {
   await login(page, `/control/agent?${scope}`)
   const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
-  await row.getByRole('button', { name: 'shop-web', exact: true }).click()
+  // The whole row opens the group, not just the name link.
+  await row.getByText('production-shanghai', { exact: true }).click()
   await expect(page).toHaveURL(/\/control\/agent\/resource-groups\/online-shop\/shop-web/)
   await expandAdvancedConfiguration(page)
   await expect(page.getByRole('heading', { name: '在线商城', exact: true })).toBeVisible()
@@ -1014,20 +1029,25 @@ test('a resource group opens from the list into a single workspace, and the old 
   await expect(page.getByRole('heading', { name: '在线商城', exact: true })).toBeVisible()
 })
 
-test('the agent centre keeps its selected tab in the URL', async ({ page }) => {
+test('the agent centre switches surfaces from the sidebar and keeps approval state in the URL', async ({ page }) => {
   await login(page, `/control/agent?${scope}`)
-  const topTabs = page.getByTestId('agent-tabs-desktop')
-  await expect(topTabs.locator('.ant-segmented-item')).toHaveCount(3)
-  await expect(topTabs.getByText('授权', { exact: true })).toHaveCount(0)
-  await expect(topTabs.locator('.ant-segmented-item', { hasText: '策略' })).toBeVisible()
+  const sidebar = page.locator('.shell-sidebar')
+  const agentMenu = sidebar.getByRole('button', { name: '智能体申请中心', exact: true })
+  await expect(page.getByTestId('agent-tabs-desktop')).toHaveCount(0)
+  await agentMenu.click()
+  await expect(sidebar.getByRole('button', { name: '资源组', exact: true })).toBeVisible()
+  await expect(sidebar.getByRole('button', { name: '审批', exact: true })).toBeVisible()
+  await expect(sidebar.getByRole('button', { name: '策略', exact: true })).toBeVisible()
+  await expect(sidebar.getByText('授权', { exact: true })).toHaveCount(0)
 
-  // The three approval queues live inside one 审批 tab; the switch is table
-  // state in the URL, so a reload keeps the change queue open.
-  await topTabs.locator('.ant-segmented-item', { hasText: '审批' }).click()
-  await expect(page).toHaveURL(/[?&]tab=approvals(?:&|$)/)
+  // The three approval queues live inside one 审批 surface; the switch is
+  // table state in the URL, so a reload keeps the change queue open.
+  await sidebar.getByRole('button', { name: '审批', exact: true }).click()
+  await expect(page).toHaveURL(/\/control\/agent\/approvals\?/)
+  expect(new URL(page.url()).searchParams.get('namespace')).toBe('online-shop')
   const approvals = page.locator('[data-test="agent-approvals"]')
   await expect(approvals.getByText('这里处理 AI 的权限、变更与修改申请', { exact: true })).toBeVisible()
-  // Administrator guardrails moved out of approvals into their own tab.
+  // Administrator guardrails moved out of approvals into their own sidebar entry.
   await expect(approvals.locator('[data-test="modification-policies"]')).toHaveCount(0)
   await expect(approvals.locator('.ant-segmented').first().locator('.ant-segmented-item')).toHaveCount(3)
   await screenshot(page, 'agent-approval-requests')
@@ -1057,7 +1077,7 @@ test('adding a member refreshes the group row and its member list', async ({ pag
   await login(page, `/control/agent?${scope}`)
   const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
   await expect(row).toContainText('手动 2')
-  await row.locator('.ant-table-row-expand-icon').click()
+  await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
   const list = page.locator('[data-test="member-list"]')
   await list.getByRole('button', { name: '添加成员', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '添加成员' })
@@ -1075,7 +1095,7 @@ test('adding a member refreshes the group row and its member list', async ({ pag
 test('the add-member dialog offers searchable namespace candidates and the member list filters', async ({ page }) => {
   await login(page, `/control/agent?${scope}`)
   const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
-  await row.locator('.ant-table-row-expand-icon').click()
+  await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
   const list = page.locator('[data-test="member-list"]')
   await list.getByRole('button', { name: '添加成员', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '添加成员' })
@@ -1126,7 +1146,7 @@ test('write actions pre-check the authorization the API enforces', async ({ page
 
   // Member release and session creation on the group.
   const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
-  await row.locator('.ant-table-row-expand-icon').click()
+  await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
   const list = page.locator('[data-test="member-list"]')
   await expect(list.getByText('没有移除成员的权限')).toBeVisible()
   await expect(list.getByRole('button', { name: '移除', exact: true }).first()).toBeDisabled()
@@ -1143,14 +1163,18 @@ test('a reviewer-only account lands on its permission request queue without a wo
     localStorage.setItem('kubecube-mock-role', 'reviewer')
     localStorage.setItem('kubecube-mock-no-workspace', '1')
   })
-  await login(page, '/control/agent')
+  // No tenant or namespace is selected. Pin a regular cluster so the scope
+  // discovery does not fall through to the namespace-grain fixture.
+  await login(page, '/control/agent?cluster=production-shanghai')
   await expect(page.getByTestId('agent-console')).toBeVisible()
 
   // The reviewer role carries only the permission-request queue; the group and
   // session surfaces would be refused reads, so they are not offered at all.
-  const tabs = page.getByTestId('agent-console').locator('.ant-segmented').first().locator('.ant-segmented-item')
-  await expect(tabs).toHaveCount(1)
-  await expect(tabs.first()).toContainText('审批')
+  const sidebar = page.locator('.shell-sidebar')
+  await sidebar.getByRole('button', { name: '智能体申请中心', exact: true }).click()
+  await expect(sidebar.getByRole('button', { name: '审批', exact: true })).toBeVisible()
+  await expect(sidebar.getByRole('button', { name: '资源组', exact: true })).toHaveCount(0)
+  await expect(sidebar.getByRole('button', { name: '策略', exact: true })).toHaveCount(0)
   await expect(page.getByText('这里处理 AI 的权限申请', { exact: true })).toBeVisible()
   await expect(page.getByText('请先选择集群', { exact: true })).toHaveCount(0)
   const requestRow = page.locator('tr').filter({ hasText: 'pr-3d91c4a0b7f18e22' }).first()
@@ -1263,10 +1287,10 @@ test('agent session actions remain reachable on a narrow screen', async ({ page 
   await expect(page.getByRole('button', { name: '重新接入', exact: true })).toBeVisible()
   await page.getByRole('button', { name: /取\s*消/ }).click()
 
-  // The shorter tab list still collapses into a select on a phone.
-  await page.goto(`/control/agent?tab=approvals&${scope}`)
-  await expect(page.getByRole('combobox', { name: '智能体申请中心页签' })).toBeVisible()
-  await expect(page.getByTestId('agent-tabs-desktop')).toBeHidden()
+  // Surfaces live in the sidebar submenu, so the page itself carries no tab control.
+  await page.goto(`/control/agent/approvals?${scope}`)
+  await expect(page.getByRole('combobox', { name: '智能体申请中心页签' })).toHaveCount(0)
+  await expect(page.getByTestId('agent-tabs-desktop')).toHaveCount(0)
   await expect(page.locator('[data-test="agent-approvals"]')).toBeVisible()
   await screenshot(page, 'agent-sessions-mobile')
 })

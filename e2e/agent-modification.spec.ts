@@ -471,21 +471,22 @@ test('an owner rebuilds a terminal session, first inheriting and then clearing i
   await expect(clearedRow.locator(`[data-test="session-policy-${auditSession}"]`)).toBeVisible()
 })
 
-test('an ordinary session owner reaches groups without the admin policy tab and manages only an owned session', async ({ page }) => {
+test('an ordinary session owner reaches groups without the admin policy entry and manages only an owned session', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('kubecube-mock-role', 'user'))
   await login(page, `/control/agent?${scope}`)
 
-  const topTabs = page.getByTestId('agent-tabs-desktop')
-  await expect(topTabs.locator('.ant-segmented-item')).toHaveCount(2)
-  await expect(topTabs.locator('.ant-segmented-item', { hasText: '资源组' })).toBeVisible()
-  await expect(topTabs.locator('.ant-segmented-item', { hasText: '审批' })).toBeVisible()
-  await expect(topTabs.locator('.ant-segmented-item', { hasText: '策略' })).toHaveCount(0)
+  const sidebar = page.locator('.shell-sidebar')
+  await sidebar.getByRole('button', { name: '智能体申请中心', exact: true }).click()
+  await expect(sidebar.getByRole('button', { name: '资源组', exact: true })).toBeVisible()
+  await expect(sidebar.getByRole('button', { name: '审批', exact: true })).toBeVisible()
+  await expect(sidebar.getByRole('button', { name: '策略', exact: true })).toHaveCount(0)
   // The ordinary owner still lands on its modification queue by default.
   await expect(page.locator('[data-test="agent-approvals"]')).toBeVisible()
 
   // 资源组 gives the owner a path to their session rows so the per-session
   // 审批策略 action is reachable without an administrator account.
-  await topTabs.locator('.ant-segmented-item', { hasText: '资源组' }).click()
+  await sidebar.getByRole('button', { name: '资源组', exact: true }).click()
+  await expect(page).toHaveURL(/\/control\/agent\/resource-groups\?/)
   await page.locator('[data-test="group-shop-web"]').click()
   await expect(page).toHaveURL(/\/control\/agent\/resource-groups\/online-shop\/shop-web/)
   await expandAdvancedConfiguration(page)
@@ -503,13 +504,16 @@ test('an ordinary session owner reaches groups without the admin policy tab and 
   await expect(policyDialog).toHaveCount(0)
 })
 
-test('administrator guardrails live in the policy tab, not in approvals, and support create, edit and delete', async ({ page }) => {
+test('administrator guardrails live in the policy entry, not in approvals, and support create, edit and delete', async ({ page }) => {
   const tenant = `e2e-retail-${Date.now().toString(36)}`
-  await login(page, '/control/agent?tab=policies')
+  await login(page, '/control/agent/policies')
 
-  const topTabs = page.getByTestId('agent-tabs-desktop')
-  await expect(topTabs.locator('.ant-segmented-item')).toHaveCount(3)
-  await expect(topTabs.locator('.ant-segmented-item', { hasText: '策略' })).toBeVisible()
+  const sidebar = page.locator('.shell-sidebar')
+  await sidebar.getByRole('button', { name: '智能体申请中心', exact: true }).click()
+  await expect(sidebar.getByRole('button', { name: '资源组', exact: true })).toBeVisible()
+  await expect(sidebar.getByRole('button', { name: '审批', exact: true })).toBeVisible()
+  await expect(sidebar.getByRole('button', { name: '策略', exact: true })).toBeVisible()
+  await expect(page.getByTestId('agent-tabs-desktop')).toHaveCount(0)
 
   const policies = page.locator('[data-test="modification-policies"]')
   await expect(policies).toBeVisible()
@@ -531,7 +535,8 @@ test('administrator guardrails live in the policy tab, not in approvals, and sup
   await expect(policies.locator('tr').filter({ hasText: '会话 · sess-audit-readonly' })).toHaveCount(0)
 
   // 审批 handles requests only; the old policy pane is gone from it.
-  await topTabs.locator('.ant-segmented-item', { hasText: '审批' }).click()
+  await sidebar.getByRole('button', { name: '审批', exact: true }).click()
+  await expect(page).toHaveURL(/\/control\/agent\/approvals/)
   const approvals = page.locator('[data-test="agent-approvals"]')
   await expect(approvals).toBeVisible()
   await expect(approvals.getByText('这里处理 AI 的权限、变更与修改申请', { exact: true })).toBeVisible()
@@ -540,7 +545,8 @@ test('administrator guardrails live in the policy tab, not in approvals, and sup
   await expect(approvals.locator('.ant-segmented-item', { hasText: '修改策略' })).toHaveCount(0)
   await expect(page).not.toHaveURL(/approval=policy/)
 
-  await topTabs.locator('.ant-segmented-item', { hasText: '策略' }).click()
+  await sidebar.getByRole('button', { name: '策略', exact: true }).click()
+  await expect(page).toHaveURL(/\/control\/agent\/policies/)
   await expect(policies).toBeVisible()
 
   // Create a tenant guardrail. The seeded platform policy exists, so the editor

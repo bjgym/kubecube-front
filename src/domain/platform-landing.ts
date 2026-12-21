@@ -32,7 +32,7 @@ export function platformLanding(roles: RoleIdentities): PlatformLanding | null {
   // A reviewer sees the permission-request queue, which lives in the
   // application centre, not on a platform page; it is the one identity that is
   // sent elsewhere on purpose.
-  if (roles.reviewer) return { path: '/control/agent', reason: '审批人：先处理权限申请' }
+  if (roles.reviewer) return { path: '/control/agent/approvals', reason: '审批人：先处理权限申请' }
   return null
 }
 

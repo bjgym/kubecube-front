@@ -10,13 +10,14 @@ import {
   groupConditionTypeLabel,
   groupConditions,
   groupHasFailure,
+  groupIsEmpty,
   groupModeLabel,
   groupOverview,
   groupPhaseLabel,
-  groupReadyExplanation,
+  groupStatus,
   groupSubtitle,
 } from '@/domain/agent-group'
-import type { ResourceGroup } from '@/types/agent'
+import type { AgentResourceGroupPhase, ResourceGroup } from '@/types/agent'
 
 const group = (overrides: Partial<ResourceGroup> = {}): ResourceGroup =>
   ({
@@ -72,6 +73,42 @@ describe('group overview', () => {
     expect(groupPhaseLabel(undefined)).toBe('未知')
   })
 
+  it('treats a group with no declared or derived members as empty', () => {
+    expect(groupIsEmpty(group())).toBe(false)
+    expect(groupIsEmpty(group({ status: { phase: 'Pending', members: { declared: 0, derived: 0, unlabelledWarnings: 0 } } }))).toBe(true)
+    expect(groupIsEmpty(group({ status: { phase: 'Ready', members: { declared: 0, derived: 2, unlabelledWarnings: 0 } } }))).toBe(false)
+  })
+
+  it('normalizes one status model for the list and detail header', () => {
+    expect(groupStatus(group())).toEqual({ phase: 'Ready', label: '就绪', tone: 'success' })
+    expect(groupStatus(group({ status: { phase: 'Pending', members: { declared: 0, derived: 0 } } }))).toEqual({
+      phase: 'Empty',
+      label: '空组',
+      tone: 'warning',
+    })
+    expect(groupStatus(group({ status: { phase: 'Pending', members: { declared: 1, derived: 0 } } }))).toEqual({
+      phase: 'Pending',
+      label: '等待中',
+      tone: 'warning',
+    })
+    expect(groupStatus(group({ status: { phase: 'Degraded', members: { declared: 1, derived: 0 } } }))).toEqual({
+      phase: 'Degraded',
+      label: '降级',
+      tone: 'danger',
+    })
+  })
+
+  it('defaults a non-empty group without a phase and keeps a future phase visible', () => {
+    expect(groupStatus(group({ status: { members: { declared: 1, derived: 0 } } }))).toEqual({
+      phase: 'Pending',
+      label: '等待中',
+      tone: 'warning',
+    })
+    expect(
+      groupStatus(group({ status: { phase: 'FuturePhase' as AgentResourceGroupPhase, members: { declared: 1, derived: 0 } } })),
+    ).toEqual({ phase: 'Unknown', label: 'FuturePhase', tone: 'neutral' })
+  })
+
   it('does not repeat the object name as a subtitle', () => {
     expect(groupSubtitle(group({ spec: { cluster: 'pivot-cluster', displayName: '在线商城' } }))).toBe('在线商城')
     // The API copies the object name into displayName when nobody gave a title;
@@ -116,23 +153,15 @@ describe('conditions', () => {
   })
 
   it("reads a Pending group's reason in the console language", () => {
-    const pending = group({
-      status: {
-        phase: 'Pending',
-        groupUID: 'uid-1',
-        conditions: [
-          {
-            type: 'Ready',
-            status: 'False',
-            reason: 'NoMembers',
-            message: 'nothing has been declared into this group yet, so its members reach nothing',
-          },
-        ],
-      },
-    })
-    expect(groupReadyExplanation(pending)).toContain('还没有成员')
-    expect(groupReadyExplanation(pending)).toContain('添加成员')
-    expect(groupReadyExplanation(pending)).not.toContain('nothing has been declared')
+    const condition = {
+      type: 'Ready',
+      status: 'False',
+      reason: 'NoMembers',
+      message: 'nothing has been declared into this group yet, so its members reach nothing',
+    }
+    expect(groupConditionMessage(condition)).toContain('还没有成员')
+    expect(groupConditionMessage(condition)).toContain('添加成员')
+    expect(groupConditionMessage(condition)).not.toContain('nothing has been declared')
   })
 
   it('keeps the controller identifier beside the console word', () => {
@@ -168,8 +197,6 @@ describe('conditions', () => {
 
   it('falls back to the controller message for a reason the console does not know', () => {
     const future = { type: 'Ready', status: 'False', reason: 'FutureReason', message: 'something new happened' }
-    const current = group({ status: { phase: 'Pending', groupUID: 'uid-1', conditions: [future] } })
     expect(groupConditionMessage(future)).toBe('something new happened')
-    expect(groupReadyExplanation(current)).toBe('something new happened')
   })
 })

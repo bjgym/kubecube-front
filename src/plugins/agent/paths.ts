@@ -1,6 +1,15 @@
-import { agentSearchWith } from '@/domain/agent-navigation'
+import { agentSearchWith, type AgentTab } from '@/domain/agent-navigation'
 
 export const AGENT_PATH = '/control/agent'
+export const AGENT_GROUPS_PATH = `${AGENT_PATH}/resource-groups`
+export const AGENT_APPROVALS_PATH = `${AGENT_PATH}/approvals`
+export const AGENT_POLICIES_PATH = `${AGENT_PATH}/policies`
+
+/** The canonical path of each primary surface in the sidebar submenu. */
+export function agentTabPath(tab: AgentTab, search: string, updates: Record<string, string | null | undefined> = {}): string {
+  const path = tab === 'groups' ? AGENT_GROUPS_PATH : tab === 'approvals' ? AGENT_APPROVALS_PATH : AGENT_POLICIES_PATH
+  return `${path}${agentSearchWith(search, { tab: null, ...updates })}`
+}
 
 /** The URL of a resource group's own page, keeping the current query (scope included). */
 export function agentGroupDetailPath(namespace: string, name: string, search: string): string {
