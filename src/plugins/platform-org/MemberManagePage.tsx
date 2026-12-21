@@ -24,6 +24,7 @@ import {
   userEnabled,
   type MemberRow,
   type MemberScope,
+  userOptions,
 } from './member-row'
 
 const roleBindingDefinition: ResourceDefinition = {
@@ -470,12 +471,7 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
             <Input value={`${scopeLabel} / ${scopeName || '未选择'}`} disabled />
           </Form.Item>
           <Form.Item name="user" label="成员账号" rules={[{ required: true, message: '请选择成员账号' }]}>
-            <Select
-              showSearch
-              optionFilterProp="label"
-              placeholder="选择成员账号"
-              options={users.map((user) => ({ label: `${displayName(user)} (${name(user)})`, value: name(user) }))}
-            />
+            <Select showSearch optionFilterProp="label" placeholder="选择成员账号" options={userOptions(users)} />
           </Form.Item>
           <Form.Item name="role" label="角色" rules={[{ required: true, message: '请选择角色' }]}>
             <Select

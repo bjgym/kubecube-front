@@ -49,6 +49,23 @@ export function displayName(resource: KubeResource): string {
   return String(record(resource.spec).displayName || name(resource))
 }
 
+export interface UserOption {
+  label: string
+  value: string
+}
+
+/**
+ * The account choices shared by the member page and the quick start wizard.
+ * Building the options here keeps both surfaces reading the flat `/user` shape
+ * the same way instead of handing the Select an empty value.
+ */
+export function userOptions(users: KubeResource[]): UserOption[] {
+  return users.map((user) => {
+    const value = name(user)
+    return { label: `${displayName(user)} (${value})`, value }
+  })
+}
+
 export function projectTenant(project: KubeResource): string {
   return String(project.metadata.labels?.['kubecube.io/tenant'] || record(project.spec).tenant || '')
 }

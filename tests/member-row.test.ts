@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bindingFor, findBindingName, memberRows, scopeNamespace, userEnabled } from '@/plugins/platform-org/member-row'
+import { bindingFor, findBindingName, memberRows, scopeNamespace, userEnabled, userOptions } from '@/plugins/platform-org/member-row'
 import type { KubeResource } from '@/types/api'
 
 const tenant = {
@@ -89,6 +89,11 @@ describe('flat user shape', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0]?.user).toBe('li.na')
     expect(rows[0]?.displayName).toBe('李娜')
+  })
+
+  it('keeps the flat account name as the select value in both pickers', () => {
+    const flat = { name: 'li.na', spec: { displayName: '李娜' } } as unknown as KubeResource
+    expect(userOptions([flat])).toEqual([{ label: '李娜 (li.na)', value: 'li.na' }])
   })
 })
 

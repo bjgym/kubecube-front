@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { userApi } from '@/api/auth'
 import { clusterApi, namespaceApi } from '@/api/cluster'
 import { scopeApi } from '@/api/scope'
+import { name as resourceName, userOptions } from './member-row'
 import { clusterTargetOption, clusterTargetUnavailable } from '@/domain/cluster-target'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState } from '@/shell/components/feedback.tsx'
@@ -30,10 +31,6 @@ interface NamespaceQuotaForm {
   storage: number
   /** GPU cards; a space that asks for none is not given a GPU limit at all. */
   gpu?: number
-}
-
-function resourceName(resource: KubeResource | undefined): string {
-  return resource?.metadata?.name || ''
 }
 
 function displayName(resource: KubeResource | undefined): string {
@@ -461,10 +458,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                 </Space>
                 <FieldGrid>
                   <Form.Item name="user" label="账号" rules={[{ required: true, message: '请选择账号' }]}>
-                    <Select
-                      showSearch
-                      options={users.map((user) => ({ label: `${displayName(user)} (${resourceName(user)})`, value: resourceName(user) }))}
-                    />
+                    <Select showSearch options={userOptions(users)} />
                   </Form.Item>
                   <Form.Item name="role" label="角色" rules={[{ required: true, message: '请选择角色' }]}>
                     <Select showSearch options={roles.map((role) => ({ label: displayName(role), value: resourceName(role) }))} />
