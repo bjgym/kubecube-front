@@ -691,8 +691,11 @@ test('agentenv manages a templateless environment, dynamic middleware, sharing, 
   await page.getByRole('button', { name: '新建环境', exact: true }).click()
   const createDialog = page.getByRole('dialog')
   await createDialog.getByLabel('环境名称').fill('dynamic-e2e')
-  await createDialog.getByLabel('所属资源组').click()
-  await page.locator('.ant-select-dropdown:visible').getByText('shop-web · online-shop', { exact: true }).click()
+  await expect(createDialog.getByLabel('命名空间')).toBeVisible()
+  await expect(createDialog.getByLabel('隔离模式')).toBeVisible()
+  await createDialog.getByLabel('隔离模式').click()
+  await page.locator('.ant-select-dropdown:visible').getByText('独占命名空间', { exact: true }).click()
+  await expect(createDialog.getByText('独占命名空间会由平台另外创建', { exact: false })).toBeVisible()
   await createDialog.getByLabel('环境模板').click()
   await page.locator('.ant-select-dropdown:visible').getByText('不预设模板（空白动态环境）', { exact: true }).click()
   await expect(createDialog.getByLabel('Runtime 镜像（可选）')).toHaveAttribute('placeholder', '留空使用内置 Agent Runtime 镜像')
@@ -701,7 +704,14 @@ test('agentenv manages a templateless environment, dynamic middleware, sharing, 
   await expect(environmentRow).toContainText('运行中')
   expect(createPayload).not.toBeNull()
   expect(createPayload).not.toHaveProperty('template_id')
-  expect(createPayload).toMatchObject({ group_uid: 'rg-shop-web-7f1c4a62', group_name: 'shop-web', group_namespace: 'online-shop' })
+  expect(createPayload).toMatchObject({
+    cluster: 'production-shanghai',
+    namespace: 'online-shop',
+    isolation_mode: 'dedicated_ns',
+  })
+  expect(createPayload).not.toHaveProperty('group_uid')
+  expect(createPayload).not.toHaveProperty('group_name')
+  expect(createPayload).not.toHaveProperty('group_namespace')
 
   await environmentRow.getByRole('button', { name: '详情', exact: true }).click()
   await page.getByText('动态中间件', { exact: true }).click()

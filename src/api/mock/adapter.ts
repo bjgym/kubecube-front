@@ -1086,13 +1086,47 @@ function parseSessionModificationApproval(
   return { approval: sessionModificationApprovalIsEmpty(approval) ? undefined : approval }
 }
 
-/** Resolve a session's embedded policy against its live declared group members. */
+/**
+ * The derived members of one group, found by walking the owner chain from its
+ * live declared anchors.
+ *
+ * The fixture table records only owners; an unbound anchor contributes nothing
+ * until it is declared and its resources are reached through it.
+ */
+function derivedMembersOfGroup(group: ResourceGroup) {
+  const table = agentDerivedMembers[`${group.spec.cluster}/${group.metadata.name}`] ?? agentDerivedMembers[group.metadata.name] ?? []
+  const reached = new Set((group.members || []).map((member) => `${member.kind}/${member.name}`))
+  const included = new Set<number>()
+  let changed = true
+  while (changed) {
+    changed = false
+    table.forEach((member, index) => {
+      if (included.has(index) || !reached.has(member.derivedFrom)) return
+      included.add(index)
+      reached.add(`${member.kind}/${member.name}`)
+      changed = true
+    })
+  }
+  return table.filter((_, index) => included.has(index))
+}
+
+/**
+ * Resolve a session's embedded policy against the group's live members.
+ *
+ * A group member is an environment anchor (declared) and every object reached
+ * through its ownerReference closure (derived). Workloads a session may
+ * default-approve are therefore usually derived; a legacy declared apps/v1
+ * workload stays accepted for compatibility, but an anchor or a ConfigMap is
+ * not a modification target.
+ */
 function resolveSessionModificationApproval(
   approval: AgentSessionModificationApproval,
   group: ResourceGroup,
 ): { approval: AgentSessionModificationApproval } | { error: string; status?: number } {
   if (!approval.defaultApprovedMembers?.length) return { approval: clone(approval) }
-  const declared = group.members || []
+  const declared = (group.members || []).map((item) => ({ ...item, class: 'declared' as const }))
+  const derived = derivedMembersOfGroup(group).map((item) => ({ ...item, class: 'derived' as const }))
+  const live = [...declared, ...derived]
   const groupCluster = text(group.spec.cluster)
   const groupNamespace = text(group.metadata.namespace)
   const members: AgentModificationDefaultApprovedMember[] = []
@@ -1101,13 +1135,13 @@ function resolveSessionModificationApproval(
     if (member.cluster !== groupCluster || member.namespace !== groupNamespace) {
       return { error: `默认审批组员 ${label} 的集群或命名空间与资源组不一致。`, status: 400 }
     }
-    const found = declared.find((item) => item.kind === member.kind && item.name === member.name)
+    const found = live.find((item) => item.kind === member.kind && item.name === member.name)
     if (!found || found.apiVersion !== 'apps/v1') {
-      return { error: `默认审批组员 ${label} 不是会话所属资源组的已声明工作负载成员。`, status: 400 }
+      return { error: `默认审批组员 ${label} 不是会话所属资源组的工作负载成员。`, status: 400 }
     }
     const resolvedUid = text(record(found).uid) || `${member.kind.toLowerCase()}-${member.name}`
     if (member.uid && member.uid !== resolvedUid) {
-      return { error: `默认审批组员 ${label} 的 UID 与已声明成员不一致（可能已被重建）；请重新选择成员。`, status: 409 }
+      return { error: `默认审批组员 ${label} 的 UID 与组成员不一致（可能已被重建）；请重新选择成员。`, status: 409 }
     }
     members.push({ ...member, uid: resolvedUid, tools: [...member.tools] })
   }
@@ -1801,8 +1835,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
         // cluster context; without that context it is not addressable.
         (cluster ? group.spec.cluster === cluster : !isGrainAgentGroup(group)),
     )
-  const derivedMembersOf = (group: (typeof resourceGroups)[number]) =>
-    agentDerivedMembers[`${group.spec.cluster}/${group.metadata.name}`] ?? agentDerivedMembers[group.metadata.name] ?? []
+  const derivedMembersOf = (group: (typeof resourceGroups)[number]) => derivedMembersOfGroup(group)
 
   // The objects a person can declare into a group, so the add-member dialog can
   // offer a searchable list instead of asking them to find names elsewhere.
@@ -1821,51 +1854,55 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     if (mockAccessDenied('create', 'resourcegroups', 'members') && !grain)
       fail(config, 403, 'you have no permission to declare this member', 'Forbidden')
 
-    const taken = new Set([...(group.members || []), ...derivedMembersOf(group)].map((member) => `${member.kind}/${member.name}`))
-    // The backend reads common workload/config/routing/policy kinds by default
-    // and uses a group's allowedKinds when it has one; the picker mirrors that
-    // smaller, useful list instead of offering every custom resource.
-    const defaultCandidateKinds = new Set([
-      'Deployment',
-      'StatefulSet',
-      'DaemonSet',
-      'Job',
-      'CronJob',
-      'ConfigMap',
-      'Service',
-      'Ingress',
-      'NetworkPolicy',
-      'Pod',
-    ])
-    const allowedKinds = group.spec.scope?.allowedKinds ?? []
-    const deniedKinds = new Set(group.spec.scope?.deniedKinds ?? [])
-    const scopeKind = (item: KubeResource): string => {
-      const kind = item.kind || ''
-      const apiVersion = item.apiVersion || ''
-      return apiVersion.includes('/') ? `${apiVersion.split('/')[0]}/${kind}` : kind
+    if (grain) {
+      fail(
+        config,
+        400,
+        `this namespace-grain workspace manages one namespace and does not run the AgentEnvironment anchor CRD; environments and their agent environments are available only on cluster-grain members`,
+      )
     }
-    const candidates = Object.values(resources)
-      .flat()
+
+    const taken = new Set([...(group.members || []), ...derivedMembersOf(group)].map((member) => `${member.kind}/${member.name}`))
+    // Only an AgentEnvironment anchor can be declared. Environment runtime,
+    // services, secrets and everything else join through the anchor's owner
+    // chain, so the picker never offers those kinds on their own. The anchor's
+    // template name is checked against the group's template policy, like the
+    // backend's Declaration.Check.
+    const templatePolicy = (
+      group.spec as ResourceGroup['spec'] & {
+        templatePolicy?: {
+          allowedEnvironmentTemplates?: string[]
+          deniedEnvironmentTemplates?: string[]
+        }
+      }
+    ).templatePolicy
+    const allowsTemplate = (name: string): boolean => {
+      const allowed = templatePolicy?.allowedEnvironmentTemplates ?? []
+      const denied = templatePolicy?.deniedEnvironmentTemplates ?? []
+      if (allowed.length && !allowed.includes(name)) return false
+      return !denied.includes(name)
+    }
+    const candidates = (resources.agentenvironments ?? [])
       .filter((item) => item.metadata?.namespace === group.metadata.namespace)
       .filter((item) => {
-        const key = scopeKind(item)
-        if (allowedKinds.length > 0 ? !allowedKinds.includes(key) : !defaultCandidateKinds.has(item.kind || '')) return false
-        return !deniedKinds.has(key) && !deniedKinds.has(item.kind || '')
+        const owner = record(item.metadata?.labels)['kubecube.io/resource-group']
+        return !owner || owner === group.status?.groupUID || owner === group.metadata.uid
       })
-      // Children join through their owner, exactly as the backend's candidate
-      // walk filters them; a standalone Pod has no owner and stays selectable.
-      .filter((item) => {
-        const ownerReferences = item.metadata?.ownerReferences
-        return !(Array.isArray(ownerReferences) && ownerReferences.length > 0)
+      .map((item) => {
+        const spec = record(item.spec)
+        return {
+          apiVersion: item.apiVersion || '',
+          kind: item.kind || '',
+          namespace: item.metadata?.namespace || '',
+          name: resourceName(item),
+          environmentName: text(spec.environmentName) || undefined,
+          templateName: text(spec.templateName) || undefined,
+        }
       })
-      .map((item) => ({
-        apiVersion: item.apiVersion || '',
-        kind: item.kind || '',
-        namespace: item.metadata?.namespace || '',
-        name: resourceName(item),
-      }))
-      .filter((candidate) => candidate.apiVersion && candidate.kind && candidate.name && !taken.has(`${candidate.kind}/${candidate.name}`))
-      .sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind.localeCompare(b.kind)))
+      .filter((candidate) => candidate.apiVersion === 'app.kubecube.io/v1' && candidate.kind === 'AgentEnvironment' && candidate.name)
+      .filter((candidate) => allowsTemplate(candidate.templateName || ''))
+      .filter((candidate) => !taken.has(`AgentEnvironment/${candidate.name}`))
+      .sort((a, b) => a.name.localeCompare(b.name))
     return response(config, {
       group: group.metadata.name,
       namespace: group.metadata.namespace,
@@ -2143,7 +2180,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
           status: 'False',
           reason: 'NoMembers',
           message:
-            'nothing has been declared into this group yet, so its members reach nothing: declare a member (a label on an existing object) and the group becomes ready',
+            'no environment anchor is bound to this group yet, so its members reach nothing: bind an environment anchor (a label on its AgentEnvironment) and the group becomes ready',
           lastTransitionTime: new Date().toISOString(),
         },
       ],
@@ -2167,7 +2204,20 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     const group = findAgentGroup(ns, groupName, cluster)
     if (!group) fail(config, 404, `资源组 ${groupName} 不存在`, 'NotFound')
     if (method === 'GET') {
-      const declared = (group.members || []).map((member) => ({ ...member, class: 'declared' as const }))
+      const declared = (group.members || []).map((member) => {
+        const anchor = (resources.agentenvironments ?? []).find(
+          (item) => resourceName(item) === member.name && item.metadata?.namespace === group.metadata.namespace,
+        )
+        if (!anchor || member.kind !== 'AgentEnvironment') return { ...member, class: 'declared' as const }
+        const spec = record(anchor.spec)
+        return {
+          ...member,
+          class: 'declared' as const,
+          namespace: anchor.metadata?.namespace,
+          environmentName: text(spec.environmentName) || undefined,
+          templateName: text(spec.templateName) || undefined,
+        }
+      })
       const derived = derivedMembersOf(group).map((member) => ({
         ...member,
         class: 'derived' as const,
@@ -2182,17 +2232,49 @@ export const mockAdapter: AxiosAdapter = async (config) => {
         counts: { declared: declared.length, derived: derived.length },
       })
     }
-    if (mockAccessDenied('create', 'resourcegroups', 'members') && !grain)
+    if (grain) {
+      fail(
+        config,
+        400,
+        `this namespace-grain workspace manages one namespace and does not run the AgentEnvironment anchor CRD; environments and their agent environments are available only on cluster-grain members`,
+      )
+    }
+    if (mockAccessDenied('create', 'resourcegroups', 'members'))
       fail(config, 403, 'you have no permission to declare this member', 'Forbidden')
     const apiVersion = text(data.apiVersion)
     const kind = text(data.kind)
     const memberName = text(data.name)
     if (!apiVersion || !kind || !memberName) fail(config, 400, 'a declaration names an apiVersion, a kind and a name')
+    if (apiVersion !== 'app.kubecube.io/v1' || kind !== 'AgentEnvironment') {
+      fail(
+        config,
+        400,
+        `only an environment anchor (AgentEnvironment, app.kubecube.io/v1) can be declared into a group; environment resources join through their anchor's ownerReference`,
+      )
+    }
+    const anchor = (resources.agentenvironments ?? []).find(
+      (item) =>
+        resourceName(item) === memberName &&
+        item.metadata?.namespace === group.metadata.namespace &&
+        item.apiVersion === apiVersion &&
+        item.kind === kind,
+    )
+    if (!anchor) fail(config, 404, `环境锚点 ${memberName} 不存在`, 'NotFound')
+    const owner = record(anchor.metadata?.labels)['kubecube.io/resource-group']
+    if (owner && owner !== group.status?.groupUID && owner !== group.metadata.uid) {
+      fail(config, 400, `环境锚点 ${memberName} 已属于其他资源组，一个锚点最多属于一个资源组`, 'BadRequest')
+    }
     const declared = [...(group.members || [])]
     if (!declared.some((member) => member.kind === kind && member.name === memberName)) {
       declared.push({ apiVersion, kind, name: memberName })
     }
     group.members = declared
+    if (anchor.metadata) {
+      anchor.metadata.labels = {
+        ...anchor.metadata.labels,
+        'kubecube.io/resource-group': group.status?.groupUID || group.metadata.uid || '',
+      }
+    }
     const derived = derivedMembersOf(group).length
     group.status = {
       ...group.status,
@@ -2227,10 +2309,28 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     }
     const group = findAgentGroup(ns, groupName, cluster)
     if (!group) fail(config, 404, `资源组 ${groupName} 不存在`, 'NotFound')
-    if (mockAccessDenied('delete', 'resourcegroups', 'members') && !grain)
+    if (grain) {
+      fail(
+        config,
+        400,
+        `this namespace-grain workspace manages one namespace and cannot host the AgentEnvironment anchor; environments and their agent environments are available only on cluster-grain members`,
+      )
+    }
+    if (mockAccessDenied('delete', 'resourcegroups', 'members'))
       fail(config, 403, 'you have no permission to release this member', 'Forbidden')
+    if (kind !== 'AgentEnvironment') {
+      fail(
+        config,
+        400,
+        `only an environment anchor (AgentEnvironment) can be released from a group; environment resources are removed by deleting the environment, not by releasing them`,
+      )
+    }
     const declared = (group.members || []).filter((member) => !(member.kind === kind && member.name === memberName))
     group.members = declared
+    const anchor = (resources.agentenvironments ?? []).find((item) => resourceName(item) === memberName && item.metadata?.namespace === ns)
+    if (anchor?.metadata?.labels) {
+      delete anchor.metadata.labels['kubecube.io/resource-group']
+    }
     const derived = derivedMembersOf(group).length
     group.status = {
       ...group.status,
@@ -2252,7 +2352,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
               status: 'False',
               reason: 'NoMembers',
               message:
-                'nothing has been declared into this group yet, so its members reach nothing: declare a member (a label on an existing object) and the group becomes ready',
+                'no environment anchor is bound to this group yet, so its members reach nothing: bind an environment anchor (a label on its AgentEnvironment) and the group becomes ready',
               lastTransitionTime: new Date().toISOString(),
             },
           ],

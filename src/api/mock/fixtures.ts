@@ -174,6 +174,15 @@ const containers = [
   },
 ]
 
+const agentNamespace = 'online-shop'
+const agentCluster = 'production-shanghai'
+const agentGroupUID = 'rg-shop-web-7f1c4a62'
+const agentGroupRef = { name: 'shop-web', uid: agentGroupUID, cluster: agentCluster, namespace: agentNamespace }
+const shopWebEnvironmentId = 'env-shop-web-prod'
+const shopWebEnvironmentName = '在线商城生产环境'
+const shopWebAnchorUID = 'anchor-shop-web-prod'
+const vendorGroupUID = 'rg-vendor-portal-4c8e1d27'
+
 const workload = (kind: string, name: string, replicas: number, available = replicas, namespace = 'online-shop'): KubeResource => ({
   apiVersion: 'apps/v1',
   kind,
@@ -473,6 +482,53 @@ export const resources: Record<string, KubeResource[]> = {
       kind: 'ConfigMap',
       metadata: metadata('vendor-portal-config', 'vendor-prod', 10),
       data: { 'portal.yaml': 'title: 供应商门户\nlocale: zh-CN', ROUTE_PREFIX: '/vendor' },
+    },
+  ],
+  agentenvironments: [
+    {
+      apiVersion: 'app.kubecube.io/v1',
+      kind: 'AgentEnvironment',
+      metadata: {
+        ...metadata(shopWebEnvironmentId, agentNamespace, 5),
+        uid: shopWebAnchorUID,
+        labels: { 'kubecube.io/resource-group': agentGroupUID },
+      },
+      spec: {
+        environmentId: shopWebEnvironmentId,
+        environmentName: shopWebEnvironmentName,
+        templateName: 'builtin-agent-runtime',
+        middlewareTemplates: [],
+      },
+    },
+    {
+      apiVersion: 'app.kubecube.io/v1',
+      kind: 'AgentEnvironment',
+      metadata: {
+        ...metadata('env-shop-web-canary', agentNamespace, 2),
+        uid: 'anchor-shop-web-canary',
+        labels: {},
+      },
+      spec: {
+        environmentId: 'env-shop-web-canary',
+        environmentName: '在线商城金丝雀环境',
+        templateName: 'builtin-agent-runtime',
+        middlewareTemplates: [],
+      },
+    },
+    {
+      apiVersion: 'app.kubecube.io/v1',
+      kind: 'AgentEnvironment',
+      metadata: {
+        ...metadata('env-order-preview', agentNamespace, 1),
+        uid: 'anchor-order-preview',
+        labels: {},
+      },
+      spec: {
+        environmentId: 'env-order-preview',
+        environmentName: '订单服务预览环境',
+        templateName: 'builtin-agent-runtime',
+        middlewareTemplates: [],
+      },
     },
   ],
   secrets: [
@@ -799,10 +855,6 @@ export const auditItems = Array.from({ length: 18 }, (_, index) => ({
 // One group, two sessions, one absorbed authorization, one pending change
 // request and one pending permission request: the minimum the console pages and
 // the API contract tests need.
-const agentNamespace = 'online-shop'
-const agentCluster = 'production-shanghai'
-const agentGroupUID = 'rg-shop-web-7f1c4a62'
-const agentGroupRef = { name: 'shop-web', uid: agentGroupUID, cluster: agentCluster, namespace: agentNamespace }
 
 export const resourceGroups: ResourceGroup[] = [
   {
@@ -827,22 +879,19 @@ export const resourceGroups: ResourceGroup[] = [
       phase: 'Ready',
       groupUID: agentGroupUID,
       environment: 'prod',
-      members: { declared: 2, derived: 3, unlabelledWarnings: 0 },
+      members: { declared: 1, derived: 8, unlabelledWarnings: 0 },
       conditions: [
         {
           type: 'Ready',
           status: 'True',
           reason: 'MembersDeclared',
-          message: "2 declared member(s) and their owner chains are the group's reach",
+          message: "1 declared member(s) and their owner chains are the group's reach",
           lastTransitionTime: created(30),
         },
       ],
       observedGeneration: 1,
     },
-    members: [
-      { apiVersion: 'apps/v1', kind: 'Deployment', name: 'shop-web' },
-      { apiVersion: 'v1', kind: 'ConfigMap', name: 'shop-config' },
-    ],
+    members: [{ apiVersion: 'app.kubecube.io/v1', kind: 'AgentEnvironment', name: shopWebEnvironmentId }],
   },
   // A namespace-grain workspace: the platform owns one namespace (vendor-prod)
   // of a cluster it does not manage (vendor-suzhou). The group keeps the logical
@@ -866,22 +915,25 @@ export const resourceGroups: ResourceGroup[] = [
       agent: { defaultMode: 'readonly', maxSessionTTL: '2h' },
     },
     status: {
-      phase: 'Ready',
-      groupUID: 'rg-vendor-portal-4c8e1d27',
+      // A namespace-grain workspace cannot host environment anchors, so this
+      // group has no manual member and is not ready.
+      phase: 'Pending',
+      groupUID: vendorGroupUID,
       environment: 'prod',
-      members: { declared: 1, derived: 0, unlabelledWarnings: 0 },
+      members: { declared: 0, derived: 0, unlabelledWarnings: 0 },
       conditions: [
         {
           type: 'Ready',
-          status: 'True',
-          reason: 'MembersDeclared',
-          message: "1 declared member(s) and their owner chains are the group's reach",
+          status: 'False',
+          reason: 'NoMembers',
+          message:
+            'no environment anchor is bound to this group yet, so its members reach nothing: bind an environment anchor (a label on its AgentEnvironment) and the group becomes ready',
           lastTransitionTime: created(12),
         },
       ],
       observedGeneration: 1,
     },
-    members: [{ apiVersion: 'apps/v1', kind: 'Deployment', name: 'vendor-portal' }],
+    members: [],
   },
 ]
 
@@ -891,11 +943,19 @@ export const resourceGroups: ResourceGroup[] = [
  * list endpoint answers "why is this object in here" with this table; a count
  * never could.
  */
-export const agentDerivedMembers: Record<string, Array<{ apiVersion: string; kind: string; name: string; derivedFrom: string }>> = {
+export const agentDerivedMembers: Record<
+  string,
+  Array<{ apiVersion: string; kind: string; name: string; derivedFrom: string; environmentName?: string }>
+> = {
   'shop-web': [
+    { apiVersion: 'apps/v1', kind: 'Deployment', name: 'shop-web', derivedFrom: 'AgentEnvironment/env-shop-web-prod' },
+    { apiVersion: 'v1', kind: 'ConfigMap', name: 'shop-config', derivedFrom: 'AgentEnvironment/env-shop-web-prod' },
     { apiVersion: 'apps/v1', kind: 'ReplicaSet', name: 'shop-web-7f9d4b86c5', derivedFrom: 'Deployment/shop-web' },
     { apiVersion: 'v1', kind: 'Pod', name: 'shop-web-7f9d4b86c5-lhzz6', derivedFrom: 'ReplicaSet/shop-web-7f9d4b86c5' },
     { apiVersion: 'v1', kind: 'Pod', name: 'shop-web-7f9d4b86c5-s2b75', derivedFrom: 'ReplicaSet/shop-web-7f9d4b86c5' },
+    { apiVersion: 'v1', kind: 'Pod', name: 'shop-web-6d8f-lhzz6', derivedFrom: 'ReplicaSet/shop-web-7f9d4b86c5' },
+    { apiVersion: 'v1', kind: 'Pod', name: 'shop-web-6d8f-s2b75', derivedFrom: 'ReplicaSet/shop-web-7f9d4b86c5' },
+    { apiVersion: 'apps/v1', kind: 'DaemonSet', name: 'node-log-collector', derivedFrom: 'AgentEnvironment/env-shop-web-prod' },
   ],
 }
 

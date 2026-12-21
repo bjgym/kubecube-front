@@ -56,14 +56,46 @@ const members: AgentMemberList = {
   namespace: 'online-shop',
   groupUID: 'group-uid',
   declared: [
-    { apiVersion: 'apps/v1', kind: 'Deployment', name: 'shop-web', class: 'declared' },
-    { apiVersion: 'v1', kind: 'ConfigMap', name: 'shop-config', class: 'declared' },
-    { apiVersion: 'apps/v1', kind: 'DaemonSet', name: 'node-log-collector', class: 'declared' },
+    {
+      apiVersion: 'app.kubecube.io/v1',
+      kind: 'AgentEnvironment',
+      name: 'env-shop-web-prod',
+      namespace: 'online-shop',
+      class: 'declared',
+      environmentName: '在线商城生产环境',
+    },
   ],
   derived: [
-    { apiVersion: 'apps/v1', kind: 'ReplicaSet', name: 'shop-web-7f9d4b86c5', class: 'derived', derivedFrom: 'Deployment/shop-web' },
+    {
+      apiVersion: 'apps/v1',
+      kind: 'Deployment',
+      name: 'shop-web',
+      class: 'derived',
+      derivedFrom: 'AgentEnvironment/env-shop-web-prod',
+    },
+    {
+      apiVersion: 'v1',
+      kind: 'ConfigMap',
+      name: 'shop-config',
+      class: 'derived',
+      derivedFrom: 'AgentEnvironment/env-shop-web-prod',
+    },
+    {
+      apiVersion: 'apps/v1',
+      kind: 'DaemonSet',
+      name: 'node-log-collector',
+      class: 'derived',
+      derivedFrom: 'AgentEnvironment/env-shop-web-prod',
+    },
+    {
+      apiVersion: 'apps/v1',
+      kind: 'ReplicaSet',
+      name: 'shop-web-7f9d4b86c5',
+      class: 'derived',
+      derivedFrom: 'Deployment/shop-web',
+    },
   ],
-  counts: { declared: 3, derived: 1 },
+  counts: { declared: 1, derived: 4 },
 }
 
 function sessionPolicy(overrides: Partial<AgentSessionModificationApproval> = {}): AgentSessionModificationApproval {
@@ -178,8 +210,9 @@ describe('session modification policy dialog', () => {
     expect(memberRows()[0]).toContain('调整工作负载副本数')
     expect(memberRows()[0]).toContain('更换容器镜像')
 
-    // Only remaining declared apps/v1 workloads are offered: the already-added
-    // Deployment is excluded, as are the ConfigMap and the derived ReplicaSet.
+    // Only remaining group workloads under apps/v1 are offered: the
+    // already-added Deployment is excluded, as are the anchor, ConfigMap and
+    // ReplicaSet; the derived DaemonSet is offered through its anchor.
     const memberRoot = selectRoot('session-policy-member-select')
     fireEvent.mouseDown(memberRoot.querySelector('.ant-select-selector') || memberRoot)
     await waitFor(() => expect(selectOptionsText()).toContain('DaemonSet / node-log-collector'))
@@ -202,7 +235,7 @@ describe('session modification policy dialog', () => {
     fireEvent.click(button('add-session-policy-members'))
     await waitFor(() => expect(memberRows()).toHaveLength(2))
     expect(memberRows()[1]).toContain('DaemonSet / node-log-collector')
-    expect(memberRows()[1]).toContain('保存时由服务端按已声明成员解析')
+    expect(memberRows()[1]).toContain('保存时由服务端按组成员解析')
     expect(memberRows()[1]).toContain('更换容器镜像')
     expect(memberRows()[1]).toContain('重启工作负载')
     expect(memberRows()[1]).toContain('删除工作负载')
@@ -287,7 +320,7 @@ describe('session modification policy dialog', () => {
     fireEvent.click(button('add-session-policy-members'))
     await waitFor(() => expect(memberRows()).toHaveLength(1))
     expect(memberRows()[0]).toContain('Deployment / shop-web')
-    expect(memberRows()[0]).toContain('保存时由服务端按已声明成员解析')
+    expect(memberRows()[0]).toContain('保存时由服务端按组成员解析')
 
     fireEvent.click(button('save-session-policy'))
     await waitFor(() =>
@@ -335,7 +368,7 @@ describe('session modification policy dialog', () => {
     renderDialog(api, sessionPolicy())
     await screen.findByRole('dialog')
 
-    expect(await screen.findByText('已声明成员加载失败')).toBeTruthy()
+    expect(await screen.findByText('组成员加载失败')).toBeTruthy()
     expect(screen.getByText(/成员列表暂时不可用/)).toBeTruthy()
     expect(memberRows()).toHaveLength(1)
     expect((document.querySelector('#session-policy-timeout') as HTMLInputElement).value).toBe('10m')

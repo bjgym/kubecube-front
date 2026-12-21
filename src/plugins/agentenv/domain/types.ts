@@ -733,9 +733,10 @@ export interface CreateEnvironmentPayload {
   cluster: string
   namespace?: string
   isolation_mode?: string
-  group_uid: string
-  group_name: string
-  group_namespace: string
+  /** Supplying a resource group requires all three group fields. */
+  group_uid?: string
+  group_name?: string
+  group_namespace?: string
   tenant?: string
   project?: string
   ttl_minutes?: int

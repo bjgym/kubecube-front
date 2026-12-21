@@ -138,7 +138,7 @@ export function defaultApprovalMemberKey(input: { cluster: string; namespace: st
   return `${input.cluster}/${input.namespace}/${input.kind}/${input.name}`
 }
 
-/** A declared member the session editor may offer as a default-approved target. */
+/** A group workload member the session editor may offer as a default-approved target. */
 export interface SessionPolicyMemberOption {
   key: string
   cluster: string
@@ -149,23 +149,26 @@ export interface SessionPolicyMemberOption {
 }
 
 /**
- * Declared workload members that can still be added to a session policy.
+ * Group workload members that can still be added to a session policy.
  *
- * Only declared rows of the three modification kinds under `apps/v1` are
- * eligible; derived objects, ConfigMaps and already-listed members are left
- * out. The namespace falls back to the group namespace because the member list
- * does not repeat it on every declared row.
+ * Only the three modification kinds under `apps/v1` are eligible. With an
+ * environment anchor as the one declared member, those workloads are derived:
+ * they belong to the group through the anchor's ownerReference. Declared
+ * non-anchor workloads stay eligible for compatibility, while anchors,
+ * ConfigMaps and already-listed members are left out. The namespace falls back
+ * to the group namespace because the member list does not repeat it on every
+ * row.
  */
 export function defaultApprovalMemberOptions(
-  declared: readonly AgentMemberView[],
+  members: readonly AgentMemberView[],
   context: { cluster: string; namespace: string },
   existing: readonly AgentModificationDefaultApprovedMember[] = [],
 ): SessionPolicyMemberOption[] {
   const existingKeys = new Set(existing.map(defaultApprovalMemberKey))
   const seen = new Set<string>()
   const options: SessionPolicyMemberOption[] = []
-  for (const member of declared) {
-    if (member.class !== 'declared' || member.apiVersion !== 'apps/v1') continue
+  for (const member of members) {
+    if (member.apiVersion !== 'apps/v1') continue
     if (!isModificationDefaultApprovalKind(member.kind)) continue
     const namespace = member.namespace || context.namespace
     const key = defaultApprovalMemberKey({ cluster: context.cluster, namespace, kind: member.kind, name: member.name })

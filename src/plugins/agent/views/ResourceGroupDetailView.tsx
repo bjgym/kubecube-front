@@ -55,7 +55,7 @@ export function ResourceGroupDetailView({
   cluster?: string
   /** Namespaces the workspace scope can currently reach; passed to the authorization pickers. */
   scopeNamespaces?: string[]
-  /** A namespace-grain workspace: only readonly sessions and declared members are available. */
+  /** A namespace-grain workspace: readonly sessions are available, but it cannot host environment anchors. */
   restricted?: boolean
   ctx?: Context
   onBack: () => void
@@ -94,8 +94,8 @@ export function ResourceGroupDetailView({
         description={
           record
             ? restricted
-              ? '先添加组成员，再创建只读会话并接入 AI；读取范围由组成员决定。'
-              : '先添加组成员，再创建会话并接入 AI；额外读取范围在对应会话中追加。'
+              ? '受限工作空间不能绑定环境锚点；直接创建只读会话并接入 AI，读取范围由组默认授权决定。'
+              : '先绑定环境锚点作为组成员，再创建会话并接入 AI；额外读取范围在对应会话中追加。'
             : '查看资源组的状态、成员、AI 会话与接入配置。'
         }
         actions={
@@ -170,13 +170,14 @@ export function ResourceGroupDetailView({
                 <PanelBody>
                   <Section
                     title="组成员"
-                    description="AI 只能读取这里列出的对象及其下级对象。点击「添加成员」把一个已有对象加入组；它的下级对象会自动纳入，无需逐个添加。"
+                    description="AI 只能读取这里列出的对象及其下级对象。点击「添加成员」把环境锚点绑定到本组；环境内的运行时、服务、Secret 等资源随锚点自动纳入，无需逐个添加。"
                   >
                     {!restricted ? <GroupDefaultScope api={api} group={record} /> : null}
                     <MemberList
                       api={api}
                       group={record}
                       cluster={groupCluster}
+                      restricted={restricted}
                       showHint={false}
                       onChanged={() => setWatchUntil(Date.now() + 35_000)}
                     />

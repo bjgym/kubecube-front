@@ -4,11 +4,11 @@ import { ArrowLeft } from 'lucide-react'
 /**
  * The standing notice of a namespace-grain workspace.
  *
- * A grain workspace supports resource groups, declared members and readonly
- * sessions only. The centre stays usable for those; the notice names what is
- * not available and says the limit comes from the workspace rather than from a
- * missing permission, so an operator does not go looking for an authorization
- * that would change nothing.
+ * A grain workspace supports resource groups and readonly sessions only. It
+ * runs no environment anchor CRD, so creating environments and binding their
+ * anchors are refused too. The notice names what is not available and says the
+ * limit comes from the workspace rather than from a missing permission, so an
+ * operator does not go looking for an authorization that would change nothing.
  */
 export function AgentGrainNotice({ cluster, namespace }: { cluster?: string; namespace?: string }) {
   return (
@@ -37,7 +37,7 @@ export function AgentGrainNotice({ cluster, namespace }: { cluster?: string; nam
             写会话、变更请求、手动追加授权、权限申请和审批；也不支持修改申请、会话审批策略与管理员保护策略。只读会话的读取范围仍由资源组与组默认授权决定。
           </div>
           <div className="mt-1">
-            资源组、组成员与只读会话可正常使用；侧边栏中的「审批」与「策略」在受限工作空间不可用。这些限制来自受限工作空间本身，不是账号缺少授权。
+            受限工作空间不运行环境锚点，也不能创建环境或绑定、解绑环境锚点；资源组与只读会话仍可使用。侧边栏中的「审批」与「策略」在受限工作空间不可用。这些限制来自受限工作空间本身，不是账号缺少授权。
           </div>
         </div>
       }
@@ -69,8 +69,8 @@ export function AgentGrainUnsupportedTabNotice({
       title={policies ? '受限工作空间不支持管理员保护策略' : '受限工作空间不支持权限申请与审批'}
       description={
         policies
-          ? '受限工作空间仅支持资源组、组成员与只读智能体会话，不提供管理员保护策略，也不提供修改申请、会话审批策略与审批；侧边栏「策略」仅在完整集群工作空间可用。只读会话的读取范围仍由资源组与组默认授权决定。'
-          : '受限工作空间仅支持资源组、组成员与只读智能体会话，不提供手动追加授权、权限申请、变更请求与审批；也不提供修改申请、会话审批策略与管理员保护策略；侧边栏「审批」与「策略」仅在完整集群工作空间可用。'
+          ? '受限工作空间仅支持资源组与只读智能体会话，不提供管理员保护策略，也不提供修改申请、会话审批策略与审批；侧边栏「策略」仅在完整集群工作空间可用。只读会话的读取范围仍由资源组与组默认授权决定。'
+          : '受限工作空间仅支持资源组与只读智能体会话，不提供手动追加授权、权限申请、变更请求与审批；也不提供修改申请、会话审批策略与管理员保护策略；侧边栏「审批」与「策略」仅在完整集群工作空间可用。'
       }
       action={
         <Button size="small" icon={<ArrowLeft size={13} />} data-test="agent-grain-back-to-groups" onClick={onBackToGroups}>

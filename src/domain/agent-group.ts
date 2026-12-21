@@ -49,11 +49,11 @@ const CONDITION_REASON_LABELS: Record<string, string> = {
 const NEGATIVE_CONDITION_TYPES = new Set(['MembershipStripped', 'InventoryConflicted'])
 
 const CONDITION_MESSAGES: Record<string, string> = {
-  NoMembers: '还没有成员。点击「添加成员」，把已有对象加入资源组，组随后会就绪。',
-  MembersDeclared: '成员已添加；它们及其下级对象构成了组的可达清单。',
-  InventoryDegraded: '清单不可信：有成员丢失了本组标签，或对象归属与其他资源组冲突。请查看「成员标签丢失」与「清单冲突」条件。',
-  MemberLostLabel: '有已添加的成员丢失了本组标签，已不再属于本组。请查看条件消息中的对象明细。',
-  AllMembersLabelled: '所有已添加的成员仍带有本组标签。',
+  NoMembers: '还没有成员。点击「添加成员」绑定一个环境锚点，组随后会就绪。',
+  MembersDeclared: '成员已添加；环境锚点及其下级资源构成了组的可达清单。',
+  InventoryDegraded: '清单不可信：有环境锚点丢失了本组标签，或对象归属与其他资源组冲突。请查看「成员标签丢失」与「清单冲突」条件。',
+  MemberLostLabel: '有已绑定的环境锚点丢失了本组标签，已不再属于本组。请查看条件消息中的对象明细。',
+  AllMembersLabelled: '所有已绑定的环境锚点仍带有本组标签。',
   MembershipConflict: '有对象的归属与其他资源组冲突，派生链在此中断。请查看条件消息中的对象明细。',
   NoConflict: '没有对象的归属与其他资源组冲突。',
 }
@@ -121,7 +121,7 @@ export function groupOverview(group: ResourceGroup, restricted = false): GroupOv
  */
 export function canDeclareMember(group: ResourceGroup): { allowed: boolean; reason: string } {
   if (statusGroupUid(group)) return { allowed: true, reason: '' }
-  return { allowed: false, reason: '控制器还没有观测到这个资源组（组 UID 为空），暂时无法添加成员；请稍后刷新。' }
+  return { allowed: false, reason: '控制器还没有观测到这个资源组（组 UID 为空），暂时无法绑定环境锚点；请稍后刷新。' }
 }
 
 function statusGroupUid(group: ResourceGroup): string {
