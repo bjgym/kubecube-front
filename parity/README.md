@@ -63,21 +63,22 @@ receive/query.
 
 On 2026-12-21 the cluster-grain member `member-arm64-6002` came back normal.
 A platform administrator created and onboarded a workspace for the live
-tenant/project on it (`live-member-space`, holding `live-member-pod`). The
-member pod and cluster switch cases now pass against the VM. The quick start
-case still fails on the deployed console image because the flat `/user` name
-fix is not deployed; it passes against a local Vite build carrying the fix.
-Logseer remains disabled on the VM, so the three logseer cases still fail in a
-full run.
+tenant/project on it (`live-member-space`, holding `live-member-pod`). The run
+also carried the console image with the flat `/user` name fix (commit
+`b36756358`), restored the host logseer adapter, enabled `logseer` in the VM's
+feature config, and temporarily gave the netmgmt pod a trailing-dot Cube URL to
+avoid the resolver search suffix (chart fix `d388cfc2d`). After aligning the
+stale live selectors, the full suite at 15:32 Asia/Shanghai reported **51
+passed, 0 failed and 0 skipped**. The quick start, all three logseer cases and
+the member cases now pass.
 
 `matrix.md`'s Modern entry column names the current files under `src/` (or the
 Dockerfile for the build rows), not the removed Vue component names. The matrix
 carries `live:` evidence and `Live verified` on the rows whose operations the
-passing suite actually exercised (64 rows), and marks the remaining member-dependent
-row (`Quick start inline quota/member`) as `Blocked`. Rows the suite does not touch stay `Mock verified`; a page load alone
-does not promote a row. The quick start case still fails on the deployed console image until the flat
-`/user` name fix is deployed, and the chart, audit and KubeCube changes that
-unblock the run are not rolled out through Helm yet.
+passing suite actually exercised (65 rows). No row is `Blocked`; rows the suite
+does not touch stay `Mock verified`, and a page load alone does not promote a
+row. The chart, audit and KubeCube changes that unblocked the run — including
+the netmgmt FQDN fix — are not rolled out through Helm yet.
 
 ## Rules
 
