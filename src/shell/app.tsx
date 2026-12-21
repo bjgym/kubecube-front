@@ -8,6 +8,7 @@ import { FeatureContext, useFeatureState } from './feature-service.ts'
 import { I18nProvider, useT } from './i18n/react.tsx'
 import { PageShell } from './page-shell.tsx'
 import { documentTitleFor } from '@/utils/document-title'
+import { brandName } from '@/utils/brand'
 import { QueryProvider } from './query.tsx'
 import { ScopeContext } from './scope-service.ts'
 import { ThemeContext } from './theme-service.ts'
@@ -200,12 +201,11 @@ function AppContent({ ctx, auth }: { ctx: Context; auth: AuthState }) {
 }
 
 function Header({ ctx }: { ctx: Context }) {
-  const t = useT()
   return (
     <>
       <div className="shell-brand">
         <span className="shell-brand-mark">K</span>
-        <span>{t('shell.brand')}</span>
+        <span>{brandName()}</span>
       </div>
       <div className="shell-header-slot">
         <Slot ctx={ctx} name="header" />

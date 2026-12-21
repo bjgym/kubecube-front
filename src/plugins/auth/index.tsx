@@ -3,6 +3,7 @@ import { Alert, Button, Divider, Form, Input, Modal, Space, Typography, message 
 import { KeyRound, LockKeyhole, LogIn, ShieldCheck, UserRound } from 'lucide-react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { authApi, userApi } from '@/api/auth'
+import { brandName } from '@/utils/brand'
 import { isSafeInternalPath } from '@/utils/last-location'
 import { resolveLoginDestination, storedLocationPath } from '@/utils/login-destination'
 import { storage } from '@/utils/storage'
@@ -234,7 +235,7 @@ export function LoginPage({ ctx }: { ctx: Context }) {
           </span>
           <span>
             <Typography.Title level={3} className="!mb-0 !text-base">
-              KubeCube
+              {brandName()}
             </Typography.Title>
             <Typography.Text type="secondary">企业级云原生管理平台</Typography.Text>
           </span>

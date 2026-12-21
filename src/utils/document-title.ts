@@ -1,3 +1,5 @@
+import { brandName } from './brand'
+
 /**
  * The browser tab title for a console page.
  *
@@ -6,11 +8,13 @@
  * with the tab. The old console set the title from each route's `meta.title`;
  * the React shell assigned nothing, so every tab in every window read the same.
  */
-export const PRODUCT_TITLE = 'KubeCube · 云原生管理平台'
+export function productTitle(): string {
+  return `${brandName()} · 云原生管理平台`
+}
 
 export function documentTitleFor(label: string | undefined, path: string): string {
   const trimmed = (label || '').trim()
-  if (trimmed) return `${trimmed} · KubeCube`
-  if (path === '/login') return '登录 · KubeCube'
-  return PRODUCT_TITLE
+  if (trimmed) return `${trimmed} · ${brandName()}`
+  if (path === '/login') return `登录 · ${brandName()}`
+  return productTitle()
 }
