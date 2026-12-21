@@ -50,7 +50,7 @@ with the test patch enabling logseer, the suite reported **48 passed, 3 skipped
 and 0 failed**. A rerun at 23:33 PST the same day reported 45 passed, 3 failed
 and 3 skipped: the three failures are the log-search, logconfig-wizard and
 log-stream cases because the shared VM's `kubecube-feature-config` then had
-`logseer=disabled`, so those pages answered 无权访问. The skipped cases need a
+`logseer=disabled`, so those pages answered 无权访问. The skipped cases initially needed a
 reachable cluster-grain member with a workspace in the project. The live-only defects found along the way were
 fixed in the console (a Job's Pods dialog field selector the API rejects, a missing
 logseer plugin injection, the audit export reading a Blob as text, and a create
@@ -61,14 +61,23 @@ on a member that cannot answer). The dashboard passed after the shared VM's
 monitoring stack was brought back to one replica of Prometheus and thanos
 receive/query.
 
+On 2026-12-21 the cluster-grain member `member-arm64-6002` came back normal.
+A platform administrator created and onboarded a workspace for the live
+tenant/project on it (`live-member-space`, holding `live-member-pod`). The
+member pod and cluster switch cases now pass against the VM. The quick start
+case still fails on the deployed console image because the flat `/user` name
+fix is not deployed; it passes against a local Vite build carrying the fix.
+Logseer remains disabled on the VM, so the three logseer cases still fail in a
+full run.
+
 `matrix.md`'s Modern entry column names the current files under `src/` (or the
 Dockerfile for the build rows), not the removed Vue component names. The matrix
 carries `live:` evidence and `Live verified` on the rows whose operations the
-passing suite actually exercised (63 rows), and marks the two member-dependent
-rows (`Cluster switch`, `Quick start inline quota/member`) as `Blocked`. Rows the suite does not touch stay `Mock verified`; a page load alone
-does not promote a row. Three live cases still skip without a cluster-grain member with a workspace,
-and the chart, audit and KubeCube changes that unblock the run are not rolled out
-through Helm yet.
+passing suite actually exercised (64 rows), and marks the remaining member-dependent
+row (`Quick start inline quota/member`) as `Blocked`. Rows the suite does not touch stay `Mock verified`; a page load alone
+does not promote a row. The quick start case still fails on the deployed console image until the flat
+`/user` name fix is deployed, and the chart, audit and KubeCube changes that
+unblock the run are not rolled out through Helm yet.
 
 ## Rules
 
