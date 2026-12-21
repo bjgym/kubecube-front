@@ -10,6 +10,7 @@ import { PluginManagerService } from '@/shell/plugin-manager'
 import { PolicyService } from '@/shell/policy-service'
 import { RouterService } from '@/shell/router'
 import { ScopeService } from '@/shell/scope-service'
+import { ThemeService } from '@/shell/theme-service'
 import { UiService } from '@/shell/ui-service'
 
 vi.mock('@/api/auth', async () => {
@@ -31,6 +32,7 @@ async function createContext() {
   await ctx.plugin(class extends AuthService {})
   await ctx.plugin(class extends FeatureService {})
   await ctx.plugin(class extends ScopeService {})
+  await ctx.plugin(class extends ThemeService {})
   await ctx.plugin(class extends PluginManagerService {})
   return ctx
 }
@@ -54,19 +56,27 @@ describe('agent environment plugins', () => {
     expect(ctx.ui.list('nav.menu')).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: 'ctrl-baseline' }), expect.objectContaining({ id: 'ctrl-agentenv' })]),
     )
+    expect(ctx.ui.list('nav.menu')).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'ctrl-agentenv-ai-environments', parentId: 'ctrl-agentenv' })]),
+    )
     expect(ctx.router.redirectTarget(BASELINE_PATH)).toBe(BASELINE_PROJECTS_PATH)
     expect(ctx.router.resolve(BASELINE_PROJECTS_PATH)).not.toBeNull()
+    expect(ctx.router.resolve('/control/agentenv/ai-environments')).not.toBeNull()
 
     await ctx.plugins.deactivate('kubecube-agentenv')
     expect(ctx.ui.list('nav.menu').some((entry) => entry.id === 'ctrl-agentenv')).toBe(false)
+    expect(ctx.ui.list('nav.menu').some((entry) => entry.id === 'ctrl-agentenv-ai-environments')).toBe(false)
     expect(ctx.ui.list('nav.menu').some((entry) => entry.id === 'ctrl-baseline')).toBe(true)
     expect(ctx.router.resolve('/control/agentenv/environments')).toBeNull()
+    expect(ctx.router.resolve('/control/agentenv/ai-environments')).toBeNull()
     expect(ctx.router.resolve(BASELINE_PROJECTS_PATH)).not.toBeNull()
 
     await ctx.plugins.activate('kubecube-agentenv')
     expect(ctx.ui.list('nav.menu').some((entry) => entry.id === 'ctrl-agentenv')).toBe(true)
+    expect(ctx.ui.list('nav.menu').some((entry) => entry.id === 'ctrl-agentenv-ai-environments')).toBe(true)
     expect(ctx.ui.list('nav.menu').some((entry) => entry.id === 'ctrl-baseline')).toBe(true)
     expect(ctx.router.resolve('/control/agentenv/environments')).not.toBeNull()
+    expect(ctx.router.resolve('/control/agentenv/ai-environments')).not.toBeNull()
     expect(JSON.parse(localStorage.getItem('kubecube-cordis.disabled-plugins') ?? '[]')).toEqual([])
   })
 
@@ -81,5 +91,35 @@ describe('agent environment plugins', () => {
 
     expect(ctx.policy.policyForPath('/control/agentenv/environments')).toEqual({ feature: 'agentenv' })
     expect(ctx.policy.canAccessPath('/control/agentenv/environments')).toBe(true)
+  })
+
+  it('places the agent surfaces under the workspace rail areas', async () => {
+    const ctx = await createContext()
+    await ctx.features.initialize()
+    ctx.plugins.declare([
+      { name: 'kubecube-baseline', label: '基准环境', plugin: baselinePlugin, core: false, feature: 'agentenv' },
+      { name: 'kubecube-agentenv', label: '智能体环境', plugin: agentenvPlugin, core: false, feature: 'agentenv' },
+      { name: 'kubecube-agent', label: '智能体申请中心', plugin: agentPlugin, core: false, feature: 'mcp' },
+    ])
+    await ctx.plugins.mountAll()
+
+    const menu = ctx.ui.list('nav.menu')
+    for (const id of ['ctrl-baseline', 'ctrl-agentenv', 'ctrl-agent']) {
+      expect(menu.find((entry) => entry.id === id)?.area, `${id} menu area`).toBe('workspace')
+    }
+    for (const id of ['ctrl-baseline-projects', 'ctrl-agentenv-environments', 'ctrl-agentenv-ai-environments']) {
+      expect(menu.find((entry) => entry.id === id)?.area, `${id} menu area`).toBe('workspace')
+    }
+
+    const pages = ctx.ui.list('page')
+    for (const path of [
+      BASELINE_PROJECTS_PATH,
+      '/control/agentenv/:view',
+      '/control/agent',
+      '/control/agent/resource-groups/:namespace/:name',
+    ]) {
+      const page = pages.find((entry) => entry.path === path)
+      expect(page?.area, `${path} page area`).toBe('workspace')
+    }
   })
 })

@@ -32,8 +32,8 @@ async function login(page: Page, next = '/namespace') {
 }
 
 async function expandAdvancedConfiguration(page: Page) {
-  // The group's advanced sections are folded behind an explicit toggle; the
-  // general view is the overview and the AI working environment card.
+  // The group's advanced sections are folded behind an explicit toggle; AI
+  // working environments live on their own page under 智能体环境.
   await page.getByRole('button', { name: '展开高级配置' }).click()
 }
 
@@ -676,43 +676,65 @@ test('agentenv restores a deleted environment', async ({ page }) => {
   await expect(row.getByRole('button', { name: /销\s*毁/ })).toBeVisible()
 })
 
-test('cloud environment groups core menus and collapses independently', async ({ page }) => {
+test('workspace and control rails keep their own menu groups and collapse independently', async ({ page }) => {
   await installExtensionRoutes(page)
   await login(page, `/control/deployments/list?${scope}`)
   const sidebar = page.locator('.shell-sidebar')
   const cloud = sidebar.getByRole('button', { name: '云环境', exact: true })
   const childLabels = ['工作负载', '服务与发现', '存储声明', '配置中心', 'YAML 编排', '自定义资源', 'Cloud Shell']
+  const workspaceLabels = ['基准环境', '智能体环境', '智能体申请中心']
 
   await expect(cloud).toBeVisible()
   await expect(cloud).toHaveAttribute('aria-expanded', 'false')
-  const agentenv = sidebar.getByRole('button', { name: '智能体环境', exact: true })
-  await expect(agentenv).toBeVisible()
-  await expect(agentenv).toHaveAttribute('aria-expanded', 'false')
+  for (const label of workspaceLabels) {
+    await expect(sidebar.getByRole('button', { name: label, exact: true })).toHaveCount(0)
+  }
   for (const label of childLabels) await expect(sidebar.getByText(label, { exact: true })).toHaveCount(0)
 
   await cloud.click()
   await expect(cloud).toHaveAttribute('aria-expanded', 'true')
   for (const label of childLabels) await expect(sidebar.getByText(label, { exact: true })).toBeVisible()
   const cloudPadding = await cloud.evaluate((element) => getComputedStyle(element).paddingLeft)
-  const agentenvPadding = await agentenv.evaluate((element) => getComputedStyle(element).paddingLeft)
   const workloadPadding = await sidebar
     .getByRole('button', { name: '工作负载', exact: true })
     .evaluate((element) => getComputedStyle(element).paddingLeft)
   const pvcPadding = await sidebar
     .getByRole('button', { name: '存储声明', exact: true })
     .evaluate((element) => getComputedStyle(element).paddingLeft)
-  expect(cloudPadding).toBe(agentenvPadding)
   expect(workloadPadding).toBe(pvcPadding)
 
   await cloud.click()
   for (const label of childLabels) await expect(sidebar.getByText(label, { exact: true })).toHaveCount(0)
+
+  const workspaceRail = page.getByRole('button', { name: '工作空间', exact: true })
+  await workspaceRail.click()
+  await expect(page.getByRole('heading', { name: '空间总览', exact: true }).first()).toBeVisible()
+  await expect(workspaceRail).toHaveAttribute('aria-current', 'page')
+  await expect(sidebar.getByRole('button', { name: '云环境', exact: true })).toHaveCount(0)
+  for (const label of workspaceLabels) {
+    await expect(sidebar.getByRole('button', { name: label, exact: true })).toBeVisible()
+  }
+
+  const agentenv = sidebar.getByRole('button', { name: '智能体环境', exact: true })
+  const baseline = sidebar.getByRole('button', { name: '基准环境', exact: true })
+  await expect(agentenv).toHaveAttribute('aria-expanded', 'false')
+  await expect(sidebar.getByRole('button', { name: '运行时实例', exact: true })).toHaveCount(0)
+  const agentenvPadding = await agentenv.evaluate((element) => getComputedStyle(element).paddingLeft)
+  expect(agentenvPadding).toBe(cloudPadding)
+
   await agentenv.click()
   await expect(agentenv).toHaveAttribute('aria-expanded', 'true')
-  await expect(cloud).toHaveAttribute('aria-expanded', 'false')
-  for (const label of childLabels) await expect(sidebar.getByText(label, { exact: true })).toHaveCount(0)
+  await expect(sidebar.getByRole('button', { name: '运行时实例', exact: true })).toBeVisible()
+  await expect(baseline).toHaveAttribute('aria-expanded', 'false')
+  await baseline.click()
+  await expect(baseline).toHaveAttribute('aria-expanded', 'true')
+  await expect(sidebar.getByRole('button', { name: '项目库', exact: true })).toBeVisible()
+  await expect(agentenv).toHaveAttribute('aria-expanded', 'true')
 
-  await cloud.click()
-  for (const label of childLabels) await expect(sidebar.getByText(label, { exact: true })).toBeVisible()
+  await agentenv.click()
+  await expect(agentenv).toHaveAttribute('aria-expanded', 'false')
+  await expect(sidebar.getByRole('button', { name: '运行时实例', exact: true })).toHaveCount(0)
+  await expect(baseline).toHaveAttribute('aria-expanded', 'true')
 })
 
 test('plugin console deactivates and restores a non-core plugin and runs a runtime ESM plugin', async ({ page }) => {
@@ -736,11 +758,17 @@ test('plugin console deactivates and restores a non-core plugin and runs a runti
     'the reactivated plugin route must be restored',
   ).toBe(true)
 
+  await page.getByRole('button', { name: '打开插件控制台', exact: true }).click()
+  await expect(panel).toBeHidden()
+  await page.getByRole('button', { name: '工作空间', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '空间总览', exact: true }).first()).toBeVisible()
   const sidebar = page.locator('.shell-sidebar')
   const baseline = sidebar.getByRole('button', { name: '基准环境', exact: true })
   const agentenv = sidebar.getByRole('button', { name: '智能体环境', exact: true })
   await expect(baseline).toBeVisible()
   await expect(agentenv).toBeVisible()
+  await page.getByRole('button', { name: '打开插件控制台', exact: true }).click()
+  await expect(panel).toBeVisible()
   const agentenvRow = panel.locator('.plugin-console-row').filter({ hasText: '智能体环境' })
   await agentenvRow.getByRole('switch').click()
   await expect(agentenv).toHaveCount(0)

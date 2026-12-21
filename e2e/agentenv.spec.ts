@@ -6,6 +6,7 @@ const pageErrors = new WeakMap<Page, string[]>()
 
 const views = [
   ['environments', '运行时实例', 'agentenv-environments-view'],
+  ['ai-environments', 'AI 工作环境', 'agentenv-ai-environments-view'],
   ['templates', '运行时模版', 'agentenv-env-templates-view'],
   ['middleware-templates', '中间件模板', 'agentenv-middleware-templates-view'],
   ['middleware-instances', '中间件实例', 'agentenv-middleware-instances-view'],
@@ -50,6 +51,46 @@ function expectScope(page: Page) {
   expect(url.searchParams.get('cluster')).toBe('production-shanghai')
   expect(url.searchParams.get('namespace')).toBe('online-shop')
 }
+
+test('AI working environments are created and managed under 智能体环境', async ({ page }) => {
+  await login(page, `/control/agentenv/ai-environments?${scope}`)
+  await expect(page.getByTestId('agentenv-ai-environments-view')).toBeVisible()
+
+  const row = page.getByRole('row').filter({ hasText: 'shop-web' }).first()
+  await expect(row).toContainText('在线商城')
+  await expect(row).toContainText('未创建')
+
+  await row.getByRole('button', { name: '为 AI 准备工作环境', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByText('在线商城（online-shop/shop-web）', { exact: true })).toBeVisible()
+  await expect(dialog.locator('[data-test="ai-environment-group"]')).toHaveClass(/ant-select-disabled/)
+  await dialog.getByRole('button', { name: /创\s*建/ }).click()
+
+  await expect(row).toContainText('可用')
+  await expect(row).toContainText('只读分析')
+  await row.getByRole('button', { name: '打开 AI 工作台', exact: true }).click()
+  const workbench = page.getByRole('dialog', { name: 'AI 工作台' })
+  await workbench.getByPlaceholder('例如：看看这个应用最近有没有报错，并说明原因').fill('检查应用是否正常')
+  await workbench.getByRole('button', { name: '开始任务', exact: true }).click()
+  await expect(workbench.getByText('mock: 已完成任务「检查应用是否正常」', { exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  await row.getByRole('button', { name: /停\s*用/ }).click()
+  await expect(row).toContainText('已停用')
+  await row.getByRole('button', { name: '重新创建', exact: true }).click()
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: /创\s*建/ })
+    .click()
+  await expect(row).toContainText('可用')
+  await row.getByRole('button', { name: '移除', exact: true }).click()
+  await page
+    .getByRole('dialog')
+    .filter({ hasText: '移除 AI 工作环境' })
+    .getByRole('button', { name: /移\s*除/ })
+    .click()
+  await expect(row).toContainText('未创建')
+})
 
 test('agentenv submenus navigate all views and preserve workspace scope', async ({ page }) => {
   await login(page, `/control/agentenv?${scope}`)

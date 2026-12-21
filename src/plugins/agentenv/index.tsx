@@ -1,9 +1,10 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Alert } from 'antd'
-import { Bot, Boxes, Database, KeyRound, LayoutTemplate, Network, Package, ScrollText } from 'lucide-react'
+import { Bot, Boxes, Database, KeyRound, LayoutTemplate, Network, Package, ScrollText, Sparkles } from 'lucide-react'
 import { useMemo } from 'react'
 import { AgentEnvConsole, type AgentEnvView } from './AgentEnvConsole'
 import { AgentEnvApi } from './domain/api'
+import { clusterIsRestricted } from '@/domain/cluster-grain'
 import { useAuthState } from '@/shell/auth-service'
 import { useScopeState } from '@/shell/scope-service'
 import { NavGroup, NavItem } from '../shared'
@@ -17,6 +18,7 @@ const agentEnvViews: Array<{
   order: number
 }> = [
   { view: 'environments', label: '运行时实例', icon: Boxes, order: 10 },
+  { view: 'ai-environments', label: 'AI 工作环境', icon: Sparkles, order: 15 },
   { view: 'templates', label: '运行时模版', icon: LayoutTemplate, order: 20 },
   { view: 'middleware-templates', label: '中间件模板', icon: Package, order: 30 },
   { view: 'middleware-instances', label: '中间件实例', icon: Database, order: 40 },
@@ -32,6 +34,7 @@ function isAgentEnvView(value: string | undefined): value is AgentEnvView {
 export function AgentEnvStandalonePage({ ctx, view }: { ctx: Context; view?: string }) {
   const auth = useAuthState()
   const scope = useScopeState()
+  const currentCluster = scope.clusters.find((cluster) => cluster.clusterName === scope.cluster)
   const api = useMemo(
     () =>
       new AgentEnvApi('/api/v1/agentenv', {
@@ -51,11 +54,14 @@ export function AgentEnvStandalonePage({ ctx, view }: { ctx: Context; view?: str
       activeView={view}
       onNavigate={(nextView) => void ctx.router.navigate(`${AGENTENV_PATH}/${nextView}`)}
       platformAdmin={Boolean(auth.identities.platformAdmin)}
+      restricted={clusterIsRestricted(currentCluster)}
       scope={{
         cluster: scope.cluster,
         namespace: scope.namespace,
         tenant: scope.tenant,
         project: scope.project,
+        allNamespaces: scope.allNamespaces,
+        namespaces: scope.namespaces.map((namespace) => namespace.metadata.name),
       }}
     />
   )
@@ -68,7 +74,7 @@ export const agentenvPlugin: Plugin.Object<void> = {
     ctx.ui.place('nav.menu', {
       id: 'ctrl-agentenv',
       order: 25,
-      area: 'control',
+      area: 'workspace',
       component: (navProps) => <NavGroup navProps={navProps} label="智能体环境" icon={Bot} />,
     })
 
@@ -77,7 +83,7 @@ export const agentenvPlugin: Plugin.Object<void> = {
       ctx.ui.place('nav.menu', {
         id: `ctrl-agentenv-${item.view}`,
         order: item.order,
-        area: 'control',
+        area: 'workspace',
         parentId: 'ctrl-agentenv',
         label: item.label,
         path,
@@ -89,7 +95,7 @@ export const agentenvPlugin: Plugin.Object<void> = {
       id: 'agentenv-page',
       order: 92,
       path: `${AGENTENV_PATH}/:view`,
-      area: 'control',
+      area: 'workspace',
       label: '智能体环境',
       showScope: true,
       policy: { feature: 'agentenv' },

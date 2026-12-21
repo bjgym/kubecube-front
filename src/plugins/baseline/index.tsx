@@ -67,7 +67,7 @@ export const baselinePlugin: Plugin.Object<void> = {
     ctx.ui.place('nav.menu', {
       id: 'ctrl-baseline',
       order: 24,
-      area: 'control',
+      area: 'workspace',
       component: (navProps) => <NavGroup navProps={navProps} label="基准环境" icon={FolderKanban} />,
     })
 
@@ -75,7 +75,7 @@ export const baselinePlugin: Plugin.Object<void> = {
       ctx.ui.place('nav.menu', {
         id: `ctrl-baseline-${item.view}`,
         order: item.order,
-        area: 'control',
+        area: 'workspace',
         parentId: 'ctrl-baseline',
         label: item.label,
         path: item.path,
@@ -85,7 +85,7 @@ export const baselinePlugin: Plugin.Object<void> = {
         id: `baseline-${item.view}-page`,
         order: 90 + item.order / 10,
         path: item.path,
-        area: 'control',
+        area: 'workspace',
         label: item.label,
         showScope: true,
         policy: { feature: 'agentenv' },

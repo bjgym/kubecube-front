@@ -40,6 +40,7 @@ import type {
   ResourceGroup,
 } from '@/types/agent'
 import type { KubeResource, ListResponse } from '@/types/api'
+import type { AIEnvironmentRecord, AIEnvironmentTask } from '@/api/agent-environment'
 import { sessionModificationApprovalIsEmpty } from '@/domain/agent-modification'
 
 type MockConfig = Parameters<AxiosAdapter>[0]
@@ -84,6 +85,10 @@ const logConfigItems: ObjectRecord[] = [
     status: { status: 'loaded' },
   },
 ]
+
+const mockAIEnvironments = new Map<string, AIEnvironmentRecord>()
+const mockAIEnvironmentTasks = new Map<string, AIEnvironmentTask[]>()
+let mockAIEnvironmentTaskSeq = 0
 
 function response<T>(config: MockConfig, data: T, status = 200): AxiosResponse<T> {
   return { data, status, statusText: 'OK', headers: {}, config }
@@ -1581,6 +1586,183 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       agentenv: 'enabled',
       mcp: 'enabled',
     })
+
+  // ---- AI working environments (agentenv v1) --------------------------------
+  // The per-group record mirrors the persisted singleton the agentenv service
+  // keeps. Mock records become ready immediately so the console can exercise
+  // the lifecycle without a running agentenv component.
+  const aiEnvironmentPath = '/api/v1/agentenv/v1/ai-environments'
+  if (path === aiEnvironmentPath || path === `${aiEnvironmentPath}/options`) {
+    if (path.endsWith('/options')) {
+      if (method !== 'GET') fail(config, 501, `本地 mock 不支持 AI 工作环境选项 ${method} 操作`)
+      const requestedCluster = text(params.cluster)
+      const restricted = Boolean(grainClusterOf(requestedCluster))
+      return response(config, {
+        presets: [
+          { name: 'analyze', available: true },
+          {
+            name: 'sandbox',
+            available: !restricted,
+            ...(restricted ? { reason: '受限工作空间只支持只读分析' } : {}),
+          },
+        ],
+        defaultTTLSeconds: 7200,
+        maxTTLSeconds: 7200,
+        unlimitedAllowed: false,
+      })
+    }
+    if (method === 'GET') {
+      const groupUID = text(params.group_uid)
+      if (groupUID) {
+        const stored = mockAIEnvironments.get(groupUID)
+        return response(config, {
+          items: stored ? [clone(stored)] : [],
+          total: stored ? 1 : 0,
+        })
+      }
+      const items = Array.from(mockAIEnvironments.values())
+        .filter((item) => !params.cluster || item.group_cluster === text(params.cluster))
+        .filter((item) => !params.namespace || item.group_namespace === text(params.namespace))
+        .map((item) => clone(item))
+      return response(config, { items, total: items.length })
+    }
+    if (method === 'POST') {
+      const groupRef = record(data.group)
+      const groupUID = text(groupRef.uid)
+      const group =
+        resourceGroups.find((item) => item.metadata.uid === groupUID || item.status?.groupUID === groupUID) ||
+        resourceGroups.find(
+          (item) =>
+            item.metadata.name === text(groupRef.name) &&
+            item.metadata.namespace === text(groupRef.namespace) &&
+            item.spec.cluster === text(groupRef.cluster),
+        )
+      if (!group) fail(config, 400, 'AI 工作环境的目标资源组不存在')
+      const resolvedUID = group.metadata.uid || group.status?.groupUID || groupUID
+      if (!resolvedUID) fail(config, 400, 'AI 工作环境的目标资源组还没有 UID')
+      const preset = text(data.preset)
+      if (preset !== 'analyze' && preset !== 'sandbox') fail(config, 400, 'preset 必须是 analyze 或 sandbox')
+      if (preset === 'sandbox' && grainClusterOf(group.spec.cluster)) fail(config, 400, '受限工作空间只支持只读分析')
+      const existing = mockAIEnvironments.get(resolvedUID)
+      if (existing?.state === 'preparing') fail(config, 409, 'AI 工作环境正在准备中，请稍后再试')
+      if (existing?.state === 'ready' && !data.replace) fail(config, 409, '这个应用已有 AI 工作环境，请确认后替换')
+      const ttlSeconds = Number(data.ttl_seconds ?? 0)
+      if (!Number.isFinite(ttlSeconds) || (ttlSeconds < 0 && ttlSeconds !== -1)) fail(config, 400, 'ttl_seconds 必须为正数或 -1')
+      const resolvedTTL = ttlSeconds || 7200
+      const now = new Date().toISOString()
+      const expires = new Date(Date.now() + (resolvedTTL === -1 ? 100 * 365 * 24 * 3600 : resolvedTTL) * 1000).toISOString()
+      const environment: AIEnvironmentRecord = {
+        group_uid: resolvedUID,
+        group_cluster: group.spec.cluster,
+        group_namespace: group.metadata.namespace || text(groupRef.namespace),
+        group_name: group.metadata.name,
+        preset,
+        ttl_seconds: resolvedTTL,
+        session_namespace: 'agentenv-ai-sessions',
+        session_name: `ai-session-${resolvedUID}`,
+        environment_id: existing?.environment_id || `ai-env-${resolvedUID}`,
+        owner_user: 'admin',
+        last_operator: 'admin',
+        state: 'ready',
+        expires_at: expires,
+        created_at: existing?.created_at || now,
+        updated_at: now,
+      }
+      mockAIEnvironments.set(resolvedUID, environment)
+      mockAIEnvironmentTasks.set(resolvedUID, mockAIEnvironmentTasks.get(resolvedUID) || [])
+      return response(config, { environment: clone(environment) }, 202)
+    }
+    fail(config, 501, `本地 mock 不支持 AI 工作环境 ${method} 操作`)
+  }
+  if (path.startsWith(`${aiEnvironmentPath}/`)) {
+    const rest = path.slice(aiEnvironmentPath.length + 1)
+    const taskMatch = rest.match(/^([^/]+)\/tasks(?:\/([^/]+))?$/)
+    if (taskMatch) {
+      const groupUID = decode(taskMatch[1])
+      const runID = decode(taskMatch[2])
+      const recordItem = mockAIEnvironments.get(groupUID)
+      if (!recordItem) fail(config, 404, 'AI working environment not found', 'NotFound')
+      if (recordItem.state !== 'ready') fail(config, 409, 'AI 工作环境尚未就绪')
+      const tasks = mockAIEnvironmentTasks.get(groupUID) || []
+      if (method === 'GET' && !runID) return response(config, { items: clone(tasks), total: tasks.length })
+      if (method === 'GET' && runID) {
+        const found = tasks.find((item) => item.id === runID)
+        if (!found) fail(config, 404, '任务记录不存在', 'NotFound')
+        return response(config, clone(found))
+      }
+      if (method === 'POST' && !runID) {
+        const prompt = text(data.prompt).trim()
+        if (!prompt) fail(config, 400, 'prompt is required')
+        mockAIEnvironmentTaskSeq += 1
+        const now = new Date().toISOString()
+        const run: AIEnvironmentTask = {
+          id: `mock-task-${mockAIEnvironmentTaskSeq}`,
+          env_id: recordItem.environment_id || '',
+          trigger_user: 'admin',
+          mode: 'async_cli',
+          cli_name: text(data.cli_name) || 'claude',
+          prompt_or_command: prompt,
+          status: 'passed',
+          exit_code: 0,
+          log_summary: `mock: 已完成任务「${prompt}」`,
+          created_at: now,
+          started_at: now,
+          finished_at: now,
+        }
+        tasks.unshift(run)
+        mockAIEnvironmentTasks.set(groupUID, tasks)
+        return response(config, clone(run), 202)
+      }
+      fail(config, 501, `本地 mock 不支持 AI 工作环境任务 ${method} 操作`)
+    }
+    const stopMatch = rest.match(/^([^/]+)\/(stop|retry|renew)$/)
+    if (stopMatch && method === 'POST') {
+      const groupUID = decode(stopMatch[1])
+      const action = stopMatch[2]
+      const current = mockAIEnvironments.get(groupUID)
+      if (!current) fail(config, 404, 'AI working environment not found', 'NotFound')
+      const now = new Date().toISOString()
+      if (action === 'stop') {
+        if (current.state === 'preparing') fail(config, 409, 'AI 工作环境正在准备中，请稍后再试')
+        current.state = 'stopped'
+        current.failure_reason = undefined
+        current.last_operator = 'admin'
+        current.updated_at = now
+      } else if (action === 'retry') {
+        if (current.state !== 'failed') fail(config, 409, 'only a failed AI working environment can be retried')
+        current.state = 'ready'
+        current.failure_reason = undefined
+        current.last_operator = 'admin'
+        current.updated_at = now
+      } else {
+        if (current.state !== 'ready') fail(config, 409, 'only a ready AI working environment can be renewed')
+        const ttlSeconds = Number(data.ttl_seconds ?? current.ttl_seconds ?? 7200)
+        current.ttl_seconds = Number.isFinite(ttlSeconds) ? ttlSeconds : current.ttl_seconds
+        current.expires_at = new Date(
+          Date.now() + (current.ttl_seconds === -1 ? 100 * 365 * 24 * 3600 : Math.max(1, current.ttl_seconds || 7200)) * 1000,
+        ).toISOString()
+        current.last_operator = 'admin'
+        current.updated_at = now
+      }
+      mockAIEnvironments.set(groupUID, current)
+      return response(config, { environment: clone(current) })
+    }
+    const singleMatch = rest.match(/^([^/]+)$/)
+    if (singleMatch && method === 'GET') {
+      const groupUID = decode(singleMatch[1])
+      const current = mockAIEnvironments.get(groupUID)
+      if (!current) fail(config, 404, 'AI working environment not found', 'NotFound')
+      return response(config, { environment: clone(current) })
+    }
+    if (singleMatch && method === 'DELETE') {
+      const groupUID = decode(singleMatch[1])
+      if (!mockAIEnvironments.has(groupUID)) fail(config, 404, 'AI working environment not found', 'NotFound')
+      mockAIEnvironments.delete(groupUID)
+      mockAIEnvironmentTasks.delete(groupUID)
+      return response(config, { deleted: groupUID })
+    }
+    fail(config, 501, `本地 mock 不支持 AI 工作环境 ${method} 操作`)
+  }
 
   // The member page reads the RoleBindings a scope namespace holds, so that it
   // names the object it deletes instead of deriving a name of its own.

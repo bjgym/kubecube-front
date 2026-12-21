@@ -3,7 +3,7 @@ import { Alert, Button, Input, Modal, Spin, Tag, Typography, message } from 'ant
 import { Play } from 'lucide-react'
 import { useState } from 'react'
 import { getAIEnvironmentTask, listAIEnvironmentTasks, startAIEnvironmentTask, type AIEnvironmentTask } from '@/api/agent-environment'
-import { userFacingError } from '../../shared'
+import { errorMessage } from '../domain/helpers'
 
 const quickTasks = ['检查应用是否正常', '找出最近的报错', '修改配置并验证']
 
@@ -34,7 +34,7 @@ function isLive(run?: AIEnvironmentTask | null): boolean {
  * language; the platform runs the prepared agent CLI inside the group's
  * environment, where both MCP surfaces are already connected.
  */
-export function GroupAIWorkbench({ groupUID, open, onClose }: { groupUID: string; open: boolean; onClose: () => void }) {
+export function AIEnvironmentWorkbench({ groupUID, open, onClose }: { groupUID: string; open: boolean; onClose: () => void }) {
   const queryClient = useQueryClient()
   const [prompt, setPrompt] = useState('')
   const [activeRunId, setActiveRunId] = useState('')
@@ -60,7 +60,7 @@ export function GroupAIWorkbench({ groupUID, open, onClose }: { groupUID: string
       setPrompt('')
       void queryClient.invalidateQueries({ queryKey: ['agent', 'ai-environment-tasks', groupUID] })
     },
-    onError: (error) => void message.error(userFacingError(error)),
+    onError: (error) => void message.error(errorMessage(error)),
   })
 
   return (
@@ -96,10 +96,8 @@ export function GroupAIWorkbench({ groupUID, open, onClose }: { groupUID: string
             </Button>
           </div>
         </div>
-        {tasks.isError ? <Alert type="warning" showIcon title="任务记录加载失败" description={userFacingError(tasks.error)} /> : null}
-        {activeRun.isError ? (
-          <Alert type="warning" showIcon title="任务状态读取失败" description={userFacingError(activeRun.error)} />
-        ) : null}
+        {tasks.isError ? <Alert type="warning" showIcon title="任务记录加载失败" description={errorMessage(tasks.error)} /> : null}
+        {activeRun.isError ? <Alert type="warning" showIcon title="任务状态读取失败" description={errorMessage(activeRun.error)} /> : null}
         {latest ? (
           <div className="rounded-lg border border-line-soft p-3">
             <div className="mb-2 flex flex-wrap items-center gap-2">

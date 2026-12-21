@@ -49,8 +49,9 @@ function RailButton({ definition, navProps }: { definition: RailDefinition; navP
   const scope = useScopeState()
   if (definition.area === 'platform' && !hasAnyRole(auth.identities, managerRoles)) return null
   const Icon = definition.icon
-  const active =
-    definition.area === 'workspace'
+  const active = navProps.area
+    ? definition.area === navProps.area
+    : definition.area === 'workspace'
       ? navProps.current === '/' || navProps.current === '/namespace'
       : navProps.current === `/${definition.area}` || navProps.current.startsWith(`/${definition.area}/`)
   const path =

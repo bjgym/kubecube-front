@@ -1,3 +1,5 @@
+import type { AIEnvironmentState } from '@/api/agent-environment'
+
 /** The lifetime value the agentenv API reads as "no practical time limit". */
 export const UNLIMITED_TTL_SECONDS = -1
 
@@ -23,4 +25,35 @@ export function aiEnvironmentTtlChoices(maxSeconds: number, unlimitedAllowed: bo
   if (allowed.length) return [...allowed]
   const minutes = Math.max(1, Math.floor(maxSeconds / 60))
   return [{ seconds: minutes * 60, label: `${minutes} 分钟` }]
+}
+
+/** The state the console shows for an AI working environment record. */
+export const AI_ENVIRONMENT_STATE_LABEL: Record<AIEnvironmentState, string> = {
+  preparing: '准备中',
+  ready: '可用',
+  failed: '失败',
+  stopped: '已停用',
+}
+
+/** The semantic tone for each environment state. */
+export const AI_ENVIRONMENT_STATE_TONE: Record<AIEnvironmentState, 'warning' | 'success' | 'danger' | 'neutral'> = {
+  preparing: 'warning',
+  ready: 'success',
+  failed: 'danger',
+  stopped: 'neutral',
+}
+
+export const AI_ENVIRONMENT_PRESET_LABEL: Record<string, string> = {
+  analyze: '只读分析',
+  sandbox: '试用副本试改',
+}
+
+export const AI_ENVIRONMENT_PRESET_DESCRIPTION: Record<string, string> = {
+  analyze: 'AI 可以查看本应用的资源、日志和事件，不能修改。',
+  sandbox: 'AI 可在隔离的试用副本中修改、验证和运行命令，不会改动正式环境。',
+}
+
+/** Query key shared by every reader of one group's AI environment record. */
+export function aiEnvironmentQueryKey(groupUID: string): readonly ['agent', 'ai-environment', string] {
+  return ['agent', 'ai-environment', groupUID] as const
 }

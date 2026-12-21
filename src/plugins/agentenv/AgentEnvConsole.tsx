@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { AgentEnvContextStore } from './domain/context'
 import type { AgentEnvScope, AgentEnvContext as AgentEnvContextValue } from './domain/context'
 import type { AgentEnvApi } from './domain/api'
+import { AIEnvironmentsView } from './views/AIEnvironmentsView'
 import { CredentialsView } from './views/CredentialsView'
 import { EnvTemplatesView } from './views/EnvTemplatesView'
 import { EnvironmentsView } from './views/EnvironmentsView'
@@ -12,23 +13,25 @@ import { RunsView } from './views/RunsView'
 import './agentenv.css'
 
 export type AgentEnvView =
-  'environments' | 'templates' | 'middleware-templates' | 'middleware-instances' | 'gateways' | 'credentials' | 'runs'
+  'environments' | 'ai-environments' | 'templates' | 'middleware-templates' | 'middleware-instances' | 'gateways' | 'credentials' | 'runs'
 
 export function AgentEnvConsole({
   api,
   scope,
   platformAdmin = false,
+  restricted = false,
   activeView,
   onNavigate,
 }: {
   api: AgentEnvApi
   scope: AgentEnvScope
   platformAdmin?: boolean
+  restricted?: boolean
   activeView: AgentEnvView
   onNavigate: (view: AgentEnvView) => void
 }) {
   const [selectedEnvId, setSelectedEnvId] = useState('')
-  const context: AgentEnvContextValue = { api, scope, platformAdmin }
+  const context: AgentEnvContextValue = { api, scope, platformAdmin, restricted }
 
   return (
     <AgentEnvContextStore.Provider value={context}>
@@ -58,6 +61,7 @@ export function AgentEnvConsole({
             }}
           />
         ) : null}
+        {activeView === 'ai-environments' ? <AIEnvironmentsView context={context} /> : null}
         {activeView === 'templates' ? <EnvTemplatesView context={context} /> : null}
         {activeView === 'middleware-templates' ? (
           <MiddlewareTemplatesView context={context} onDeployed={() => onNavigate('middleware-instances')} />

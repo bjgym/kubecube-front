@@ -93,7 +93,7 @@ export const agentPlugin: Plugin.Object<void> = {
     ctx.ui.place('nav.menu', {
       id: 'ctrl-agent',
       order: 91,
-      area: 'control',
+      area: 'workspace',
       label: '智能体申请中心',
       path: AGENT_PATH,
       component: (navProps) => <NavItem navProps={navProps} path={AGENT_PATH} label="智能体申请中心" icon={ShieldCheck} />,
@@ -122,7 +122,7 @@ export const agentPlugin: Plugin.Object<void> = {
       id: 'agent-group-page',
       order: 92,
       path: '/control/agent/resource-groups/:namespace/:name',
-      area: 'control',
+      area: 'workspace',
       label: '资源组详情',
       showScope: false,
       policy: { feature: 'mcp' },
@@ -135,7 +135,7 @@ export const agentPlugin: Plugin.Object<void> = {
       id: 'agent-page',
       order: 91,
       path: AGENT_PATH,
-      area: 'control',
+      area: 'workspace',
       label: '智能体申请中心',
       showScope: true,
       // Session owners reach their own modification queue here, so the page is

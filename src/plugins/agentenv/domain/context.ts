@@ -6,12 +6,18 @@ export interface AgentEnvScope {
   namespace: string
   tenant: string
   project: string
+  /** True when the workspace covers every namespace of the selected cluster. */
+  allNamespaces?: boolean
+  /** Namespaces the workspace scope can currently reach. */
+  namespaces?: string[]
 }
 
 export interface AgentEnvContext {
   api: AgentEnvApi
   scope: AgentEnvScope
   platformAdmin?: boolean
+  /** A namespace-grain workspace: only readonly AI environments are available. */
+  restricted?: boolean
 }
 
 export const AgentEnvContextStore = createContext<AgentEnvContext | null>(null)

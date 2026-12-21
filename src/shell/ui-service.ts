@@ -23,6 +23,8 @@ export interface UiContribution<P = unknown> {
 export interface NavMenuProps {
   activate: (path: string) => void
   current: string
+  /** The navigation area the current page belongs to. */
+  area?: string
   children?: ReactNode
   nested?: boolean
   depth?: number

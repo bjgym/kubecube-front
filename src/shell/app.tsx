@@ -93,8 +93,9 @@ function AppContent({ ctx, auth }: { ctx: Context; auth: AuthState }) {
         void ctx.router.navigate(path)
       },
       current: router.path,
+      area,
     }),
-    [ctx, router.path],
+    [area, ctx, router.path],
   )
   const pageProps = useMemo<PageProps>(() => ({ route: router.path, params: resolved?.params ?? {} }), [resolved?.params, router.path])
 
@@ -391,6 +392,15 @@ function readSidebarCollapsed(): boolean {
 }
 
 function areaForPath(path: string): string | undefined {
+  if (
+    path === '/control/agent' ||
+    path.startsWith('/control/agent/') ||
+    path === '/control/agentenv' ||
+    path.startsWith('/control/agentenv/') ||
+    path === '/control/baseline' ||
+    path.startsWith('/control/baseline/')
+  )
+    return 'workspace'
   if (path.startsWith('/control')) return 'control'
   if (path.startsWith('/platform')) return 'platform'
   if (path.startsWith('/settings')) return 'settings'

@@ -25,8 +25,8 @@ async function login(page: Page, next = '/namespace') {
 }
 
 async function expandAdvancedConfiguration(page: Page) {
-  // The group's advanced sections are folded behind an explicit toggle; the
-  // general view is the overview and the AI working environment card.
+  // The group's advanced sections are folded behind an explicit toggle; AI
+  // working environments live on their own page under 智能体环境.
   await page.getByRole('button', { name: '展开高级配置' }).click()
 }
 
