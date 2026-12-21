@@ -4,7 +4,7 @@ import { Alert, Button, Modal, Popconfirm, Segmented, Space, Table, Tag, Tooltip
 import { Copy, KeyRound, Plus, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
-import { getAgentEnvironmentAccess } from '@/api/agent-environment'
+import { listAIEnvironments } from '@/api/agent-environment'
 import { useAuthState } from '@/shell/auth-service'
 import { useFeatureState } from '@/shell/feature-service'
 import type { Tone } from '@/shell/components/feedback.tsx'
@@ -81,10 +81,10 @@ export function SessionsView({
     refetchInterval: () => (autoOnboard ? 1000 : false),
   })
   const sessionItems = sessions.data?.items ?? []
-  const environmentAccess = useQuery({
-    queryKey: ['agent', 'environment-access', groupCluster, namespace, name, groupUID],
-    queryFn: ({ signal }) => getAgentEnvironmentAccess({ cluster: groupCluster, namespace, name, uid: groupUID }, signal),
-    enabled: environmentEnabled && Boolean(revealed) && Boolean(groupUID && groupCluster && namespace && name),
+  const aiEnvironment = useQuery({
+    queryKey: ['agent', 'ai-environment', groupUID],
+    queryFn: ({ signal }) => listAIEnvironments(groupUID, signal).then((items) => items[0] ?? null),
+    enabled: environmentEnabled && Boolean(revealed) && Boolean(groupUID),
     retry: false,
   })
   const permissions = useAgentPermissions(api, namespace, !restricted)
@@ -283,13 +283,10 @@ export function SessionsView({
         ? '暂无进行中的会话，已撤销或过期的记录在回收站'
         : '该资源组下暂无会话'
 
-  const environmentBinding = environmentEnabled && revealed ? environmentAccess.data?.binding : undefined
   const environmentEndpoint =
-    environmentAccess.data?.accessible && environmentBinding ? agentEnvironmentMcpEndpoint(window.location.origin) : undefined
-  const environmentBlocked =
-    environmentEnabled && revealed && environmentAccess.data && !environmentAccess.data.accessible
-      ? environmentAccess.data.blocked_reason || '当前未接入可用的环境'
-      : ''
+    environmentEnabled && aiEnvironment.data?.state === 'ready' && revealed
+      ? agentEnvironmentMcpEndpoint(window.location.origin)
+      : undefined
 
   return (
     <div>
@@ -520,10 +517,8 @@ export function SessionsView({
           title={`接入 AI · ${revealed.name}`}
           description={
             environmentEndpoint
-              ? `令牌只属于当前会话；平台只保存 jti，关闭后不能恢复明文。该会话同时接通了资源组的智能体环境（${environmentBinding?.template_name || environmentBinding?.name || '已接入的环境'}），配置中已包含两个 MCP 入口，共用同一个令牌。`
-              : environmentBlocked
-                ? `令牌只属于当前会话；平台只保存 jti，关闭后不能恢复明文。当前没有接通智能体环境：${environmentBlocked}。可在资源组页的“智能体环境接入”中调整。`
-                : '令牌只属于当前会话；平台只保存 jti，关闭后不能恢复明文。'
+              ? '令牌只属于当前会话；平台只保存 jti，关闭后不能恢复明文。该会话同时接通了资源组的智能体环境，配置中已包含两个 MCP 入口，共用同一个令牌。'
+              : '令牌只属于当前会话；平台只保存 jti，关闭后不能恢复明文。'
           }
           endpoint={agentMcpEndpoint(window.location.origin)}
           additionalEndpoints={environmentEndpoint ? [{ label: '智能体环境 MCP Endpoint', endpoint: environmentEndpoint }] : undefined}
