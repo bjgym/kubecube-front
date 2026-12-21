@@ -28,11 +28,11 @@ ships only the React console.
 Two optional components render their flows here, and each ships a topic diagram in its own
 repository documentation:
 
-| Plugin                                                  | Route                                    | The question its diagram answers                                                                                                                                                      |
-| ------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Agent application centre](./docs/agent-governance.png) | `/control/agent`                         | How a session is established, when a tool call is refused, how a refusal becomes a request someone can approve, and how an owner or target authority reviews and executes a typed modification request                              |
-| [AI environment runtime](./docs/agent-runtime.png)      | `/control/agentenv`, `/control/baseline` | How an application blueprint becomes a deliverable environment — middleware, build, deploy, model proxy — and how far a failure rolls back                                            |
-| [Network management](./docs/network-management.png)     | `/control/netmgmt`                       | What a business user troubleshooting read-only sees versus what an operator reviewing a write sees, and why incomplete coverage yields an impact preview instead of a permitted write |
+| Plugin                                                  | Route                                    | The question its diagram answers                                                                                                                                                                       |
+| ------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [Agent application centre](./docs/agent-governance.png) | `/control/agent`                         | How a session is established, when a tool call is refused, how a refusal becomes a request someone can approve, and how an owner or target authority reviews and executes a typed modification request |
+| [AI environment runtime](./docs/agent-runtime.png)      | `/control/agentenv`, `/control/baseline` | How an application blueprint becomes a deliverable environment — middleware, build, deploy, model proxy — and how far a failure rolls back                                                             |
+| [Network management](./docs/network-management.png)     | `/control/netmgmt`                       | What a business user troubleshooting read-only sees versus what an operator reviewing a write sees, and why incomplete coverage yields an impact preview instead of a permitted write                  |
 
 The plugins are only reachable when their component is installed: `global.componentsEnable.mcp`
 for the agent surface, `netmgmt` and `agentenv` for the other two — all `"false"` in a default
