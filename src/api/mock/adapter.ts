@@ -1866,19 +1866,18 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     // Only an AgentEnvironment anchor can be declared. Environment runtime,
     // services, secrets and everything else join through the anchor's owner
     // chain, so the picker never offers those kinds on their own. The anchor's
-    // template name is checked against the group's template policy, like the
-    // backend's Declaration.Check.
-    const templatePolicy = (
-      group.spec as ResourceGroup['spec'] & {
-        templatePolicy?: {
-          allowedEnvironmentTemplates?: string[]
-          deniedEnvironmentTemplates?: string[]
-        }
-      }
-    ).templatePolicy
+    // template names, environment and current middleware, are checked against
+    // the group's template policy, like the backend's Declaration.Check.
+    const templatePolicy = group.spec.templatePolicy
     const allowsTemplate = (name: string): boolean => {
       const allowed = templatePolicy?.allowedEnvironmentTemplates ?? []
       const denied = templatePolicy?.deniedEnvironmentTemplates ?? []
+      if (allowed.length && !allowed.includes(name)) return false
+      return !denied.includes(name)
+    }
+    const allowsMiddleware = (name: string): boolean => {
+      const allowed = templatePolicy?.allowedMiddlewareTemplates ?? []
+      const denied = templatePolicy?.deniedMiddlewareTemplates ?? []
       if (allowed.length && !allowed.includes(name)) return false
       return !denied.includes(name)
     }
@@ -1887,6 +1886,11 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       .filter((item) => {
         const owner = record(item.metadata?.labels)['kubecube.io/resource-group']
         return !owner || owner === group.status?.groupUID || owner === group.metadata.uid
+      })
+      .filter((item) => {
+        const middlewares = record(item.spec).middlewareTemplates
+        if (!Array.isArray(middlewares)) return true
+        return middlewares.every((name) => allowsMiddleware(text(name)))
       })
       .map((item) => {
         const spec = record(item.spec)
@@ -2263,6 +2267,37 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     const owner = record(anchor.metadata?.labels)['kubecube.io/resource-group']
     if (owner && owner !== group.status?.groupUID && owner !== group.metadata.uid) {
       fail(config, 400, `环境锚点 ${memberName} 已属于其他资源组，一个锚点最多属于一个资源组`, 'BadRequest')
+    }
+    // The anchor's stated template names, environment and current middleware,
+    // must fit the group's template policy, like the backend's Declaration.Check.
+    const policy = group.spec.templatePolicy
+    if (policy) {
+      const spec = record(anchor.spec)
+      const templateName = text(spec.templateName)
+      const allowedEnv = policy.allowedEnvironmentTemplates ?? []
+      const deniedEnv = policy.deniedEnvironmentTemplates ?? []
+      const allowsEnv = (name: string): boolean => !deniedEnv.includes(name) && (!allowedEnv.length || allowedEnv.includes(name))
+      const allowedMw = policy.allowedMiddlewareTemplates ?? []
+      const deniedMw = policy.deniedMiddlewareTemplates ?? []
+      const allowsMw = (name: string): boolean => !deniedMw.includes(name) && (!allowedMw.length || allowedMw.includes(name))
+      if (!templateName) {
+        fail(config, 400, `环境锚点 ${memberName} 没有声明环境模板，资源组无法检查模板策略`, 'BadRequest')
+      }
+      if (!allowsEnv(templateName)) {
+        fail(config, 400, `环境锚点 ${memberName} 使用的环境模板「${templateName}」不被本资源组允许`, 'BadRequest')
+      }
+      const middlewares = Array.isArray(spec.middlewareTemplates) ? spec.middlewareTemplates : []
+      const denied = middlewares.map((value) => text(value)).find((name) => !name || !allowsMw(name))
+      if (denied !== undefined) {
+        fail(
+          config,
+          400,
+          denied
+            ? `环境锚点 ${memberName} 使用的中间件模板「${denied}」不被本资源组允许`
+            : `环境锚点 ${memberName} 列出的中间件模板名为空，资源组无法检查模板策略`,
+          'BadRequest',
+        )
+      }
     }
     const declared = [...(group.members || [])]
     if (!declared.some((member) => member.kind === kind && member.name === memberName)) {

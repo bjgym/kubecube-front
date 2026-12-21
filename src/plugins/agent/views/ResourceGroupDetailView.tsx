@@ -25,6 +25,7 @@ import { AgentGrainNotice } from '../GrainNotice'
 import { GroupDefaultScope } from './GroupDefaultScope'
 import { GroupExtraPermissions } from './GroupPermissions'
 import { GroupSandboxNetwork } from './GroupSandboxNetwork'
+import { GroupTemplatePolicy } from './GroupTemplatePolicy'
 import { PermissionSimulator } from './PermissionSimulator'
 import { MemberList } from './ResourceGroupsView'
 import { SessionsView } from './SessionsView'
@@ -165,6 +166,7 @@ export function ResourceGroupDetailView({
                 <GroupExtraPermissions api={api} group={record} cluster={groupCluster} scopeNamespaces={scopeNamespaces} ctx={ctx} />
               ) : null}
               {!restricted ? <PermissionSimulator api={api} group={record} cluster={groupCluster} /> : null}
+              {!restricted ? <GroupTemplatePolicy api={api} group={record} cluster={groupCluster} /> : null}
               {!restricted ? <GroupSandboxNetwork api={api} group={record} cluster={groupCluster} /> : null}
               <Panel className="mb-4" data-test="group-members">
                 <PanelBody>

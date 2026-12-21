@@ -873,6 +873,10 @@ export const resourceGroups: ResourceGroup[] = [
       description: 'shop-web 前端与配置，供 AI 会话只读排查与沙箱验证。',
       cluster: agentCluster,
       scope: { deniedKinds: ['v1/Secret'] },
+      templatePolicy: {
+        allowedEnvironmentTemplates: ['builtin-agent-runtime'],
+        deniedMiddlewareTemplates: ['redis'],
+      },
       agent: { defaultMode: 'readonly', maxSessionTTL: '2h' },
     },
     status: {

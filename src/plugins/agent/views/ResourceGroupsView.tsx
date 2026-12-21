@@ -13,6 +13,7 @@ import { formatDate } from '@/utils/format'
 import { groupCreateDenied, memberReleaseDenied } from '@/domain/agent-access'
 import { canDeclareMember, groupStatus, groupSubtitle } from '@/domain/agent-group'
 import { sessionModeLabel } from '@/domain/agent-session'
+import { cleanTemplatePolicy, templatePolicyIsEmpty, templatePolicyProblem } from '@/domain/agent-template-policy'
 import {
   canRelease,
   DECLARE_MEMBER_HINT,
@@ -33,6 +34,7 @@ import {
   validateMemberName,
 } from '@/domain/agent-member'
 import { useAgentAccess } from '../use-access'
+import { TemplatePolicyFields } from './GroupTemplatePolicy'
 import './resource-groups.css'
 
 const environmentLabel: Record<string, string> = { prod: '生产', staging: '预发', dev: '开发' }
@@ -492,6 +494,12 @@ interface GroupForm {
   description?: string
   cluster: string
   defaultMode?: 'readonly' | 'sandbox'
+  templatePolicy?: {
+    allowedEnvironmentTemplates?: string[]
+    deniedEnvironmentTemplates?: string[]
+    allowedMiddlewareTemplates?: string[]
+    deniedMiddlewareTemplates?: string[]
+  }
 }
 
 /** 资源组：一个空间内被划定为 AI 会话可用范围的对象集合。 */
@@ -553,6 +561,12 @@ export function ResourceGroupsView({
     }
     try {
       const values = await form.validateFields()
+      const policy = cleanTemplatePolicy(values.templatePolicy)
+      const policyProblem = templatePolicyProblem(policy)
+      if (policyProblem) {
+        void message.error(policyProblem)
+        return
+      }
       await api.createResourceGroup({
         namespace: scope.namespace,
         name: values.name,
@@ -560,6 +574,7 @@ export function ResourceGroupsView({
         description: values.description,
         cluster: restricted ? scope.cluster : values.cluster || scope.cluster,
         defaultMode: restricted ? 'readonly' : values.defaultMode,
+        templatePolicy: templatePolicyIsEmpty(policy) ? undefined : policy,
       })
       void message.success(`资源组 ${values.name} 已创建`)
       onCreateOpenChange(false)
@@ -806,6 +821,13 @@ export function ResourceGroupsView({
                   ]}
                 />
               </Form.Item>
+              <div className="mb-3 rounded-md border border-line-soft p-3" data-test="group-template-policy-fields">
+                <Typography.Text strong>模板策略（可选）</Typography.Text>
+                <Typography.Paragraph type="secondary" className="!mt-1 !mb-2 text-xs">
+                  按模板名称收取或拒绝本组环境使用的模板；模板定义在“智能体环境”中维护，允许列表留空表示不限制，禁止优先。
+                </Typography.Paragraph>
+                <TemplatePolicyFields />
+              </div>
             </>
           )}
         </Form>

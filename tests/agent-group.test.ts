@@ -37,6 +37,7 @@ describe('group overview', () => {
       '组 UID',
       '默认会话模式',
       '会话最长有效期',
+      '模板策略',
       '手动添加',
       '自动纳入',
       '标签丢失告警',
@@ -45,6 +46,7 @@ describe('group overview', () => {
     expect(facts.find((fact) => fact.label === '环境')?.value).toBe('生产')
     expect(facts.find((fact) => fact.label === '手动添加')?.value).toBe('2')
     expect(facts.find((fact) => fact.label === '自动纳入')?.value).toBe('5')
+    expect(facts.find((fact) => fact.label === '模板策略')?.value).toBe('不限')
   })
 
   it('shows a dash rather than omitting what the controller has not written', () => {

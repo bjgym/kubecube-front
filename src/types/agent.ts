@@ -268,7 +268,22 @@ export interface ResourceGroupSpec {
   description?: string
   cluster: string
   scope?: { allowedKinds?: string[]; deniedKinds?: string[] }
+  templatePolicy?: AgentTemplatePolicy
   agent?: { defaultMode?: AgentSessionMode; maxSessionTTL?: string; sandboxQuotaCap?: Record<string, string> }
+}
+
+/**
+ * A group's narrowing of the templates its environments may use.
+ *
+ * Template definitions live in agentenv; the group only states the names it
+ * accepts. An empty allow list admits every name outside the deny list, and a
+ * deny always wins.
+ */
+export interface AgentTemplatePolicy {
+  allowedEnvironmentTemplates?: string[]
+  deniedEnvironmentTemplates?: string[]
+  allowedMiddlewareTemplates?: string[]
+  deniedMiddlewareTemplates?: string[]
 }
 
 export interface ResourceGroupStatus {

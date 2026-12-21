@@ -1,5 +1,6 @@
 import type { AgentCondition, ResourceGroup } from '@/types/agent'
 import { sessionModeLabel } from './agent-session'
+import { templatePolicySummary } from './agent-template-policy'
 
 /**
  * What a resource group's detail page states.
@@ -105,6 +106,7 @@ export function groupOverview(group: ResourceGroup, restricted = false): GroupOv
     { label: '组 UID', value: status.groupUID || '—' },
     { label: '默认会话模式', value: groupModeLabel(spec.agent?.defaultMode, restricted) },
     { label: '会话最长有效期', value: spec.agent?.maxSessionTTL || '—' },
+    { label: '模板策略', value: templatePolicySummary(spec.templatePolicy) },
     { label: '手动添加', value: String(statusMembers?.declared ?? 0) },
     { label: '自动纳入', value: String(statusMembers?.derived ?? 0) },
     { label: '标签丢失告警', value: String(statusMembers?.unlabelledWarnings ?? 0) },
