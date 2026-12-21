@@ -285,7 +285,7 @@ test('live log search queries Elasticsearch logs', async ({ page }) => {
   await expect(page.locator('.ant-table').getByText('upstream request timeout', { exact: false }).first()).toBeVisible({
     timeout: 60_000,
   })
-  await expect(page.getByRole('button', { name: '导出', exact: true })).toBeEnabled()
+  await expect(page.getByRole('button', { name: /^导出当前页/ })).toBeEnabled()
   // A histogram bar is a button in the console's own chart, labelled with the
   // range and the count it holds.
   await page.getByRole('group', { name: '日志时间分布' }).getByRole('button').first().click()
@@ -298,7 +298,7 @@ test('live log search queries Elasticsearch logs', async ({ page }) => {
   await expect(page.getByText('live-log-favorite', { exact: true }).first()).toBeVisible({ timeout: 30_000 })
   // Export is a browser download of the CSV built by the page.
   const download = page.waitForEvent('download')
-  await page.getByRole('button', { name: '导出', exact: true }).click()
+  await page.getByRole('button', { name: /^导出当前页/ }).click()
   await download
 })
 
@@ -312,6 +312,7 @@ test('live logconfig wizard creates a structured config', async ({ page }) => {
   // kind's own label, not 创建 LogConfig.
   await expect(page.locator('main').getByRole('heading', { name: /LogConfig|自定义资源/, exact: false })).toBeVisible({ timeout: 90_000 })
   await page.getByPlaceholder('例如 order-service').fill(name)
+  await page.getByRole('button', { name: '解析、过滤与保留（可选）', exact: true }).click()
   await page.getByRole('button', { name: '添加匹配字段', exact: true }).click()
   await page.getByPlaceholder('匹配字段名，例如 app').fill('app')
   await page.getByPlaceholder('匹配值，多个值用逗号分隔').fill('shop-web')
@@ -432,8 +433,9 @@ test('live CRD create and YAML edit', async ({ page }) => {
 
     await page.goto(`/control/crd/Cluster/${crdName}/v1?${scope}`)
     await expect(page.locator('main').getByRole('heading', { name: crdName, exact: true })).toBeVisible({ timeout: 90_000 })
-    await page.getByRole('button', { name: 'YAML 设置', exact: true }).click()
-    const editDialog = page.getByRole('dialog').filter({ hasText: 'CRD YAML' }).first()
+    await page.getByRole('button', { name: '编辑 CRD 定义', exact: true }).click()
+    await page.getByRole('button', { name: '继续编辑', exact: true }).click()
+    const editDialog = page.getByRole('dialog').filter({ hasText: 'CRD 定义 YAML' }).first()
     await expect(editDialog).toBeVisible({ timeout: 30_000 })
     const current = (await (await page.request.get(crdUrl)).json()) as { metadata?: { resourceVersion?: string } }
     const resourceVersion = current.metadata?.resourceVersion || ''
@@ -1088,7 +1090,12 @@ test('live member add, account toggle and remove', async ({ page }) => {
     await expect(addDialog).toBeVisible({ timeout: 30_000 })
     await addDialog.getByRole('combobox', { name: '成员账号' }).click()
     await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: user }).first().click()
-    // 项目范围只有 project-admin，添加对话框已默认选中它。
+    await addDialog.getByRole('combobox', { name: '角色' }).click()
+    await page
+      .locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+      .filter({ hasText: /^project-admin$/ })
+      .first()
+      .click()
     await addDialog.getByRole('button', { name: '确认添加', exact: true }).click()
     await expect(page.getByText('成员添加成功')).toBeVisible({ timeout: 60_000 })
 
@@ -1429,7 +1436,7 @@ test('live role page lists bound subjects', async ({ page }) => {
     .toBe(true)
   await page.goto(`/platform/role/tenant?${scope}`)
   await expect(page.locator('main').getByRole('heading', { name: '角色管理', exact: true })).toBeVisible({ timeout: 90_000 })
-  await expect(page.getByText('绑定主体', { exact: true })).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByText('当前持有成员', { exact: true })).toBeVisible({ timeout: 60_000 })
   const subjectRow = page.locator('.ant-table-row').filter({ hasText: user }).first()
   await expect(subjectRow).toBeVisible({ timeout: 60_000 })
   await expect(subjectRow).toContainText('User')
@@ -1489,7 +1496,11 @@ test('live member role change with a custom project role', async ({ page }) => {
     const roleDialog = page.getByRole('dialog', { name: '修改成员角色' })
     await expect(roleDialog).toBeVisible({ timeout: 30_000 })
     await roleDialog.getByRole('combobox', { name: '新角色' }).click()
-    await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: 'project-admin' }).first().click()
+    await page
+      .locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+      .filter({ hasText: /^project-admin$/ })
+      .first()
+      .click()
     await roleDialog.getByRole('button', { name: '确认修改', exact: true }).click()
     await expect(page.getByText('成员角色已修改', { exact: true })).toBeVisible({ timeout: 60_000 })
     await expect(page.locator('.ant-table-row').filter({ hasText: user }).first()).toContainText('project-admin')
@@ -2014,7 +2025,7 @@ test('live quick start saves inline quota and member', async ({ page }) => {
     await page.getByLabel('账号', { exact: true }).click()
     await pick(/live-quick-member/)
     await page.getByLabel('角色', { exact: true }).click()
-    await pick(/project-admin/)
+    await pick(/^project-admin$/)
     await page.getByRole('button', { name: '绑定项目成员', exact: true }).click()
     await expect(page.getByText(/项目成员绑定成功|成功/).first()).toBeVisible({ timeout: 60_000 })
   } finally {
