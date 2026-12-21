@@ -1207,7 +1207,7 @@ test('live member-cluster pod list and detail', async ({ page }) => {
   await expect(page.getByText('容器', { exact: true }).first()).toBeVisible()
   await page.getByRole('button', { name: containerName, exact: true }).first().click()
   await expect(page.locator('main').getByRole('heading', { name: containerName, exact: true })).toBeVisible({ timeout: 90_000 })
-  await expect(page.getByText('镜像', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('镜像拉取策略', { exact: true }).first()).toBeVisible()
   await screenshot(page, '05-live-pod-detail')
 })
 
@@ -1988,25 +1988,33 @@ test('live quick start saves inline quota and member', async ({ page }) => {
     // The tenant and cluster pickers of the quota form are the two borderless
     // selects above the numeric fields.
     const quotaSelects = page.locator('main .ant-select')
+    // Ant Design's accessible listbox for a virtualized Select lives in a
+    // height:0 element; the clickable option is the visible dropdown item.
+    const pick = (name: string | RegExp) =>
+      page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: name }).last().click()
     await quotaSelects.nth(0).click()
-    await page.getByRole('option', { name: /Live Quick Tenant/ }).click()
+    await pick(/Live Quick Tenant/)
     await quotaSelects.nth(1).click()
-    await page.getByRole('option', { name: new RegExp(member!.label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }).click()
+    await pick(new RegExp(member!.label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
     await page.getByLabel('CPU Request（Cores）').fill('1')
-    await page.getByRole('button', { name: '保存租户配额', exact: true }).click()
+    // While the quota read is in flight the Ant Design button carries a
+    // loading icon, so its exact accessible name is not the visible label yet.
+    const saveQuota = page.locator('button').filter({ hasText: '保存租户配额' }).first()
+    await expect(saveQuota).toBeEnabled({ timeout: 60_000 })
+    await saveQuota.click()
     await expect(page.getByText(/配额.*成功|已保存/).first()).toBeVisible({ timeout: 60_000 })
 
     await page.locator('.ant-steps-item').filter({ hasText: '绑定项目成员' }).click()
     await page.getByRole('button', { name: '绑定项目成员', exact: true }).waitFor()
     // The step's tenant and project pickers sit above 账号 and 角色.
     await quotaSelects.nth(0).click()
-    await page.getByRole('option', { name: /Live Quick Tenant/ }).click()
+    await pick(/Live Quick Tenant/)
     await quotaSelects.nth(1).click()
-    await page.getByRole('option', { name: /Live Quick Project/ }).click()
+    await pick(/Live Quick Project/)
     await page.getByLabel('账号', { exact: true }).click()
-    await page.getByRole('option', { name: /live-quick-member/ }).click()
+    await pick(/live-quick-member/)
     await page.getByLabel('角色', { exact: true }).click()
-    await page.locator('.ant-select-dropdown:visible .ant-select-item-option').first().click()
+    await pick(/project-admin/)
     await page.getByRole('button', { name: '绑定项目成员', exact: true }).click()
     await expect(page.getByText(/项目成员绑定成功|成功/).first()).toBeVisible({ timeout: 60_000 })
   } finally {
