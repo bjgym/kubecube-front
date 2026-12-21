@@ -464,6 +464,7 @@ export interface EnvironmentInstance {
   project?: string
   cluster: string
   namespace: string
+  group_uid?: string
   isolation_mode: 'space_shared' | 'dedicated_ns'
   owner_user: string
   status: string
@@ -719,6 +720,7 @@ export interface Setting {
 export interface EnvironmentFilter {
   cluster?: string
   namespace?: string
+  group_uid?: string
   tenant?: string
   project?: string
   owner?: string
@@ -729,8 +731,11 @@ export interface CreateEnvironmentPayload {
   name: string
   template_id?: number
   cluster: string
-  namespace: string
-  isolation_mode: string
+  namespace?: string
+  isolation_mode?: string
+  group_uid: string
+  group_name: string
+  group_namespace: string
   tenant?: string
   project?: string
   ttl_minutes?: int

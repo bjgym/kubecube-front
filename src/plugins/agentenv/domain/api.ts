@@ -134,6 +134,7 @@ export class AgentEnvApi {
     const query = toQueryString({
       cluster: filter.cluster,
       namespace: filter.namespace,
+      group_uid: filter.group_uid,
       tenant: filter.tenant,
       project: filter.project,
       owner: filter.owner,

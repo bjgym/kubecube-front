@@ -345,7 +345,8 @@ test('agentenv creates Multica environment with an integration credential refere
         name: createPayload.name,
         template_id: 11,
         cluster: 'production-shanghai',
-        namespace: createPayload.namespace,
+        namespace: longNamespace,
+        group_uid: createPayload.group_uid,
         isolation_mode: 'space_shared',
         owner_user: 'admin',
         status: 'running',
@@ -385,7 +386,8 @@ test('agentenv creates Multica environment with an integration credential refere
   await expect(createDialog).toContainText('创建运行时实例')
   await expect(createDialog.getByLabel('TTL（分钟）', { exact: true })).toHaveValue('10080')
   await createDialog.getByLabel('环境名称').fill('multica-credential-e2e')
-  await createDialog.getByLabel('目标命名空间').fill(longNamespace)
+  await createDialog.getByLabel('所属资源组').click()
+  await page.locator('.ant-select-dropdown:visible').getByText('shop-web · online-shop', { exact: true }).click()
   await createDialog.getByLabel('环境模板').click()
   await page.getByText('builtin-agent-runtime (runtime:test)', { exact: true }).click()
   await expect(createDialog.getByLabel('TTL（分钟）', { exact: true })).toHaveValue('240')
@@ -436,6 +438,9 @@ test('agentenv creates Multica environment with an integration credential refere
   const payloadText = JSON.stringify(createPayload)
   expect(payloadText).not.toContain('mul-e2e-secret')
   expect(createPayload).toMatchObject({
+    group_uid: 'rg-shop-web-7f1c4a62',
+    group_name: 'shop-web',
+    group_namespace: 'online-shop',
     ttl_minutes: 360,
     env_groups: ['multica'],
     env_credential_refs: { MULTICA_TOKEN: 55 },
@@ -515,7 +520,8 @@ test('agentenv manages a templateless environment, dynamic middleware, sharing, 
         tenant: 'digital-retail',
         project: 'online-business',
         cluster: 'production-shanghai',
-        namespace: createPayload.namespace,
+        namespace: 'online-shop',
+        group_uid: createPayload.group_uid,
         isolation_mode: 'space_shared',
         owner_user: 'admin',
         status: 'running',
@@ -685,6 +691,8 @@ test('agentenv manages a templateless environment, dynamic middleware, sharing, 
   await page.getByRole('button', { name: '新建环境', exact: true }).click()
   const createDialog = page.getByRole('dialog')
   await createDialog.getByLabel('环境名称').fill('dynamic-e2e')
+  await createDialog.getByLabel('所属资源组').click()
+  await page.locator('.ant-select-dropdown:visible').getByText('shop-web · online-shop', { exact: true }).click()
   await createDialog.getByLabel('环境模板').click()
   await page.locator('.ant-select-dropdown:visible').getByText('不预设模板（空白动态环境）', { exact: true }).click()
   await expect(createDialog.getByLabel('Runtime 镜像（可选）')).toHaveAttribute('placeholder', '留空使用内置 Agent Runtime 镜像')
@@ -693,6 +701,7 @@ test('agentenv manages a templateless environment, dynamic middleware, sharing, 
   await expect(environmentRow).toContainText('运行中')
   expect(createPayload).not.toBeNull()
   expect(createPayload).not.toHaveProperty('template_id')
+  expect(createPayload).toMatchObject({ group_uid: 'rg-shop-web-7f1c4a62', group_name: 'shop-web', group_namespace: 'online-shop' })
 
   await environmentRow.getByRole('button', { name: '详情', exact: true }).click()
   await page.getByText('动态中间件', { exact: true }).click()

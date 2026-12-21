@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Checkbox, Collapse, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Tag, message } from 'antd'
 import { Eye, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
+import { agentApi } from '@/api/agent'
+import type { ResourceGroup } from '@/types/agent'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage, llmProviderRouteLabel } from '../domain/helpers'
 import { middlewareModeLabel, networkModeLabel } from '../domain/labels'
@@ -17,8 +19,7 @@ interface CreateEnvironmentForm {
   name: string
   template_id: number
   runtime_image?: string
-  namespace: string
-  isolation_mode: 'space_shared' | 'dedicated_ns'
+  resource_group_uid: string
   ttl_minutes: number
   git_branch?: string
   git_commit?: string
@@ -32,6 +33,14 @@ interface CreateEnvironmentForm {
   env_credential_refs?: Record<string, number>
   middlewares?: MiddlewarePreset[]
   replace_template_presets?: boolean
+}
+
+function resourceGroupUID(group: ResourceGroup): string {
+  return group.metadata.uid || group.status?.groupUID || ''
+}
+
+function resourceGroupOptionLabel(group: ResourceGroup): string {
+  return `${group.metadata.name} · ${group.metadata.namespace || '—'}`
 }
 
 export function EnvironmentsView({
@@ -60,6 +69,27 @@ export function EnvironmentsView({
   const selectedTemplateId = Form.useWatch('template_id', createForm)
   const selectedProviderId = Form.useWatch('llm_provider_id', createForm)
   const selectedSecretSources = Form.useWatch('env_secret_sources', createForm) ?? {}
+  const groupNamespaces = context.scope.allNamespaces
+    ? (context.scope.namespaces ?? [])
+    : context.scope.namespace
+      ? [context.scope.namespace]
+      : []
+  const resourceGroups = useQuery({
+    queryKey: [
+      'agentenv',
+      'environments',
+      'groups',
+      context.scope.cluster,
+      context.scope.allNamespaces ? 'all' : context.scope.namespace,
+      groupNamespaces.join(','),
+    ],
+    queryFn: async () => {
+      const pages = await Promise.all(groupNamespaces.map((namespace) => agentApi.listResourceGroups(namespace, context.scope.cluster)))
+      return pages.flatMap((page) => page.items).filter((group) => Boolean(resourceGroupUID(group)))
+    },
+    enabled: createOpen && Boolean(context.scope.cluster && groupNamespaces.length),
+  })
+  const groupItems = resourceGroups.data ?? []
 
   const environments = useQuery({
     queryKey: [
@@ -130,6 +160,8 @@ export function EnvironmentsView({
 
   const create = useMutation({
     mutationFn: async (values: CreateEnvironmentForm) => {
+      const group = groupItems.find((item) => resourceGroupUID(item) === values.resource_group_uid)
+      if (!group) throw new Error('请选择所属资源组')
       const overrides: Record<string, string> = Object.fromEntries(
         (values.env_overrides ?? '')
           .split('\n')
@@ -156,9 +188,10 @@ export function EnvironmentsView({
         name: values.name.trim(),
         template_id: values.template_id || undefined,
         runtime_image: values.template_id ? undefined : values.runtime_image?.trim() || undefined,
-        cluster: context.scope.cluster,
-        namespace: values.namespace.trim(),
-        isolation_mode: values.isolation_mode,
+        cluster: group.spec.cluster || context.scope.cluster,
+        group_uid: resourceGroupUID(group),
+        group_name: group.metadata.name,
+        group_namespace: group.metadata.namespace || '',
         tenant: context.scope.tenant || undefined,
         project: context.scope.project || undefined,
         ttl_minutes: values.ttl_minutes,
@@ -375,13 +408,14 @@ export function EnvironmentsView({
         onOk={() => createForm.submit()}
       >
         {formError ? <Alert className="mb-3" type="error" showIcon title={formError} /> : null}
+        {resourceGroups.isError ? (
+          <Alert className="mb-3" type="error" showIcon title="资源组读取失败" description={errorMessage(resourceGroups.error)} />
+        ) : null}
         <Form
           form={createForm}
           layout="vertical"
           initialValues={{
             template_id: 0,
-            namespace: context.scope.namespace || 'default',
-            isolation_mode: 'space_shared',
             ttl_minutes: 10080,
             use_own_llm_key: false,
             replace_template_presets: false,
@@ -391,6 +425,24 @@ export function EnvironmentsView({
           <div className="grid gap-3 md:grid-cols-2">
             <Form.Item name="name" label="环境名称" rules={[{ required: true, message: '请输入环境名称' }]}>
               <Input placeholder="小写 DNS 标签，例如 checkout-e2e" />
+            </Form.Item>
+            <Form.Item
+              name="resource_group_uid"
+              label="所属资源组"
+              rules={[{ required: true, message: '请选择所属资源组' }]}
+              extra="环境位于该资源组的成员命名空间，创建的资源全部归属该资源组。"
+            >
+              <Select
+                showSearch
+                optionFilterProp="label"
+                loading={resourceGroups.isLoading}
+                placeholder="选择资源组"
+                notFoundContent={resourceGroups.isLoading ? '正在读取资源组…' : '当前范围没有可用的资源组'}
+                options={groupItems.map((group) => ({
+                  value: resourceGroupUID(group),
+                  label: resourceGroupOptionLabel(group),
+                }))}
+              />
             </Form.Item>
             <Form.Item name="template_id" label="环境模板">
               <Select
@@ -420,17 +472,6 @@ export function EnvironmentsView({
                 <Input placeholder="留空使用内置 Agent Runtime 镜像" />
               </Form.Item>
             ) : null}
-            <Form.Item name="namespace" label="目标命名空间" rules={[{ required: true, message: '请输入命名空间' }]}>
-              <Input placeholder="Space 对应命名空间" />
-            </Form.Item>
-            <Form.Item name="isolation_mode" label="隔离模式">
-              <Select
-                options={[
-                  { value: 'space_shared', label: '共享空间（space_shared）' },
-                  { value: 'dedicated_ns', label: '独占命名空间（dedicated_ns）' },
-                ]}
-              />
-            </Form.Item>
             <Form.Item name="ttl_minutes" label="TTL（分钟）">
               <InputNumber min={15} max={10080} className="w-full" />
             </Form.Item>
