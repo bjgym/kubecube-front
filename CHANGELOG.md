@@ -80,6 +80,7 @@
 
 ## Build
 
+- use `docker-hub.gitee.work/gitee-test` for the console build script and AgentEnv runtime and Alpine defaults
 - build the React 19 application with Node.js 24 in the container image; remove host-platform build-argument requirements, so plain `docker build` and buildx both work
 - keep the React application at the repository root and exclusively use the root npm commands; the legacy Vue trees are removed
 - override DOMPurify to the patched 3.4.17 release for the Monaco dependency tree

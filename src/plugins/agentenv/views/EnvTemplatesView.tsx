@@ -78,7 +78,7 @@ function emptyTemplate(): EnvironmentTemplate {
   return {
     id: 0,
     name: '',
-    runtime_image: 'docker.io/kubecube/agentenv-runtime-node-python:v0.1.0',
+    runtime_image: 'docker-hub.gitee.work/gitee-test/agentenv-runtime-node-python:v0.1.0',
     runtime_resources: {},
     agent_cli_config: {},
     env_schema: [],
@@ -412,10 +412,10 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                 showSearch
                 optionFilterProp="label"
                 options={[
-                  { value: 'docker.io/kubecube/agentenv-runtime-node-python:v0.1.0', label: 'Node 22 + Python 3.12' },
-                  { value: 'docker.io/kubecube/agentenv-runtime-java:v0.1.0', label: 'Java 21 + Maven/Gradle' },
-                  { value: 'docker.io/kubecube/agentenv-runtime-go:v0.1.0', label: 'Go 1.22' },
-                  { value: 'docker.io/kubecube/agentenv-runtime-ubuntu:v0.1.0', label: 'Ubuntu 24.04 + Agent CLI + Multica' },
+                  { value: 'docker-hub.gitee.work/gitee-test/agentenv-runtime-node-python:v0.1.0', label: 'Node 22 + Python 3.12' },
+                  { value: 'docker-hub.gitee.work/gitee-test/agentenv-runtime-java:v0.1.0', label: 'Java 21 + Maven/Gradle' },
+                  { value: 'docker-hub.gitee.work/gitee-test/agentenv-runtime-go:v0.1.0', label: 'Go 1.22' },
+                  { value: 'docker-hub.gitee.work/gitee-test/agentenv-runtime-ubuntu:v0.1.0', label: 'Ubuntu 24.04 + Agent CLI + Multica' },
                 ]}
               />
             </Form.Item>

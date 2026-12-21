@@ -68,6 +68,7 @@ _*
 .env
 # build.sh
 build.sh
+!/build.sh
 
 .yarnrc
 # .npmrc
