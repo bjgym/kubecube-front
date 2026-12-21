@@ -23,6 +23,7 @@ import {
 import { userFacingError } from '../../shared'
 import { AgentGrainNotice } from '../GrainNotice'
 import { GroupAIEnvironment } from './GroupAIEnvironment'
+import { GroupEnvironmentAccess } from './GroupEnvironmentAccess'
 import { GroupDefaultScope } from './GroupDefaultScope'
 import { GroupExtraPermissions } from './GroupPermissions'
 import { GroupSandboxNetwork } from './GroupSandboxNetwork'
@@ -163,6 +164,7 @@ export function ResourceGroupDetailView({
             </PanelBody>
           </Panel>
           <GroupAIEnvironment group={record} cluster={groupCluster} restricted={restricted} />
+          <GroupEnvironmentAccess group={record} cluster={groupCluster} />
           {advancedOpen ? (
             <>
               {!restricted ? (
@@ -251,7 +253,7 @@ export function ResourceGroupDetailView({
             <PanelBody>
               <Section
                 title="高级配置"
-                description="会话、组成员、授权、沙箱网络与状态条件，供技术人员使用；一般配置只需要上方的 AI 工作环境。"
+                description="会话、组成员、授权、沙箱网络与状态条件，供技术人员使用；一般配置只需要上方的 AI 工作环境与智能体环境接入。"
               >
                 <Button onClick={() => setAdvancedOpen((value) => !value)}>{advancedOpen ? '收起高级配置' : '展开高级配置'}</Button>
               </Section>
