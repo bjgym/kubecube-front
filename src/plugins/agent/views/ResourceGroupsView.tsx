@@ -12,6 +12,7 @@ import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { formatDate } from '@/utils/format'
 import { groupCreateDenied, memberReleaseDenied } from '@/domain/agent-access'
 import { canDeclareMember, groupPhaseLabel, groupReadyExplanation, groupSubtitle } from '@/domain/agent-group'
+import { sessionModeLabel } from '@/domain/agent-session'
 import {
   canRelease,
   DECLARE_MEMBER_HINT,
@@ -684,7 +685,7 @@ export function ResourceGroupsView({
                 </Typography.Text>
               </Form.Item>
               <Form.Item label="默认会话模式" extra="受限工作空间只支持只读会话，不提供沙箱模式。">
-                <Typography.Text data-test="group-default-mode-fixed">只读（readonly）</Typography.Text>
+                <Typography.Text data-test="group-default-mode-fixed">{`${sessionModeLabel('readonly', true)}（readonly）`}</Typography.Text>
               </Form.Item>
             </>
           ) : (
@@ -695,7 +696,7 @@ export function ResourceGroupsView({
               <Form.Item name="defaultMode" label="默认会话模式">
                 <Select
                   options={[
-                    { value: 'readonly', label: '只读（readonly）' },
+                    { value: 'readonly', label: `${sessionModeLabel('readonly')}（readonly）` },
                     { value: 'sandbox', label: '沙箱（sandbox）' },
                   ]}
                 />

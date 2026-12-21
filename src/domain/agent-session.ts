@@ -15,9 +15,25 @@ import { agentReadTools } from '@/types/agent'
 
 /** The modes a session can run in, with the words the console shows. */
 export const SESSION_MODES: Array<{ value: SessionInput['mode']; label: string; hint: string }> = [
-  { value: 'readonly', label: '只读', hint: '会话可以查询对象，不能写入' },
+  {
+    value: 'readonly',
+    label: '读取与申请',
+    hint: '会话可以读取对象、事件和日志，可提交权限申请或变更单，不能直接写入',
+  },
   { value: 'sandbox', label: '沙箱', hint: '会话可以在沙箱内写入，产出走变更单' },
 ]
+
+/**
+ * The console word for one session mode.
+ *
+ * A restricted workspace offers the readonly mode without its proposal and
+ * approval paths, so the mode keeps the narrower 只读 word there.
+ */
+export function sessionModeLabel(mode: string | undefined, restricted = false): string {
+  if (mode === 'sandbox') return '沙箱'
+  if (mode === 'readonly' || !mode) return restricted ? '只读' : '读取与申请'
+  return mode
+}
 
 /** The lifecycle phases a session row can carry. */
 export const SESSION_PHASE_LABELS: Record<string, string> = {
@@ -39,7 +55,12 @@ export function sessionPhaseLabel(phase: string | undefined): string {
  * sandbox appears there only as a value the caller has to override.
  */
 export function sessionModesFor(restricted = false): Array<{ value: SessionInput['mode']; label: string; hint: string }> {
-  return restricted ? SESSION_MODES.filter((mode) => mode.value === 'readonly') : [...SESSION_MODES]
+  if (!restricted) return [...SESSION_MODES]
+  return SESSION_MODES.filter((mode) => mode.value === 'readonly').map((mode) => ({
+    ...mode,
+    label: sessionModeLabel(mode.value, true),
+    hint: '受限工作空间只能读取对象、事件和日志，不能直接写入，也不提供申请与审批',
+  }))
 }
 
 /** The durations the TTL fields offer, as the duration strings the API takes. */

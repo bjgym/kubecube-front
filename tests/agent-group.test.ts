@@ -60,7 +60,10 @@ describe('group overview', () => {
     expect(environmentLabel('edge-zone')).toBe('edge-zone')
     expect(environmentLabel(undefined)).toBe('—')
     expect(groupModeLabel('sandbox')).toBe('沙箱')
-    expect(groupModeLabel(undefined)).toBe('只读')
+    expect(groupModeLabel(undefined)).toBe('读取与申请')
+    expect(groupModeLabel('readonly', true)).toBe('只读')
+    const restrictedFacts = groupOverview(group({ spec: { cluster: 'pivot-cluster', agent: { defaultMode: 'readonly' } } }), true)
+    expect(restrictedFacts.find((fact) => fact.label === '默认会话模式')?.value).toBe('只读')
   })
 
   it('labels the phase', () => {

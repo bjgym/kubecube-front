@@ -1,4 +1,5 @@
 import type { AgentCondition, ResourceGroup } from '@/types/agent'
+import { sessionModeLabel } from './agent-session'
 
 /**
  * What a resource group's detail page states.
@@ -81,8 +82,8 @@ export function groupSubtitle(group: ResourceGroup): string {
 }
 
 /** The mode word, with read-only as the platform's default. */
-export function groupModeLabel(mode: string | undefined): string {
-  return mode === 'sandbox' ? '沙箱' : '只读'
+export function groupModeLabel(mode: string | undefined, restricted = false): string {
+  return sessionModeLabel(mode, restricted)
 }
 
 /**
@@ -93,7 +94,7 @@ export function groupModeLabel(mode: string | undefined): string {
  * has not observed this group" is itself information the operator needs before
  * declaring members.
  */
-export function groupOverview(group: ResourceGroup): GroupOverviewFact[] {
+export function groupOverview(group: ResourceGroup, restricted = false): GroupOverviewFact[] {
   const status = group.status || {}
   const spec = group.spec || { cluster: '' }
   const statusMembers = status.members
@@ -102,7 +103,7 @@ export function groupOverview(group: ResourceGroup): GroupOverviewFact[] {
     { label: '集群', value: spec.cluster || '—' },
     { label: '环境', value: environmentLabel(status.environment) },
     { label: '组 UID', value: status.groupUID || '—' },
-    { label: '默认会话模式', value: groupModeLabel(spec.agent?.defaultMode) },
+    { label: '默认会话模式', value: groupModeLabel(spec.agent?.defaultMode, restricted) },
     { label: '会话最长有效期', value: spec.agent?.maxSessionTTL || '—' },
     { label: '手动添加', value: String(statusMembers?.declared ?? 0) },
     { label: '自动纳入', value: String(statusMembers?.derived ?? 0) },

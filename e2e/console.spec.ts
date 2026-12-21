@@ -1138,9 +1138,11 @@ test('agent session flow creates a session and reveals its token once', async ({
   await page.getByRole('button', { name: 'shop-web', exact: true }).click()
   await expect(page.getByRole('heading', { name: '在线商城', exact: true })).toBeVisible()
   await expandAdvancedConfiguration(page)
+  await expect(page.locator('tr').filter({ hasText: 'sess-audit-readonly' }).first()).toContainText('读取与申请')
 
   await page.getByRole('button', { name: '新建会话', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: /新建会话/ })
+  await expect(dialog.locator('[data-test="session-mode"]')).toContainText('读取与申请')
   const name = `sess-e2e-${Date.now().toString(36)}`
   await dialog.locator('[data-test="session-name"]').fill(name)
   await dialog.getByRole('button', { name: '创 建', exact: true }).click()

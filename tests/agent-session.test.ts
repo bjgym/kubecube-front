@@ -15,6 +15,7 @@ import {
   sessionConnectBlockedReason,
   sessionBucketsOf,
   sessionInput,
+  sessionModeLabel,
   sessionModesFor,
   sessionPhaseLabel,
   sessionProblem,
@@ -51,6 +52,10 @@ describe('session input', () => {
 
   it('offers only session durations the 24-hour API limit accepts', () => {
     expect(SESSION_MODES.map((entry) => entry.value)).toEqual(['readonly', 'sandbox'])
+    const readonly = SESSION_MODES.find((entry) => entry.value === 'readonly')
+    expect(readonly?.label).toBe('读取与申请')
+    expect(readonly?.hint).toContain('权限申请')
+    expect(readonly?.hint).toContain('变更单')
     expect(TTL_OPTIONS.map((entry) => entry.value)).toEqual(['', '30m', '2h', '8h', '24h', '168h'])
     expect(SESSION_TTL_OPTIONS.map((entry) => entry.value)).toEqual(['', '30m', '2h', '8h', '24h'])
     expect(SESSION_MODES.find((entry) => entry.value === 'sandbox')?.hint).toContain('变更单')
@@ -59,6 +64,11 @@ describe('session input', () => {
   it('offers readonly only in a namespace-grain workspace', () => {
     expect(sessionModesFor(true).map((entry) => entry.value)).toEqual(['readonly'])
     expect(sessionModesFor(false).map((entry) => entry.value)).toEqual(['readonly', 'sandbox'])
+    expect(sessionModesFor(true)[0]?.label).toBe('只读')
+    expect(sessionModesFor(false)[0]?.label).toBe('读取与申请')
+    expect(sessionModeLabel('readonly')).toBe('读取与申请')
+    expect(sessionModeLabel('readonly', true)).toBe('只读')
+    expect(sessionModeLabel('sandbox')).toBe('沙箱')
     // Callers may sort or filter the list without mutating the shared table.
     expect(sessionModesFor(false)).not.toBe(SESSION_MODES)
   })

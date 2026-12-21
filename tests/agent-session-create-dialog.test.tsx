@@ -454,9 +454,9 @@ describe('session create dialog', () => {
     renderDialog(api, { mode: 'rebuild', sourceSession: sessions[0], sessions })
     const dialog = await screen.findByRole('dialog')
 
-    await chooseOptionFrom(testSelectRoot('session-mode'), '只读：会话可以查询对象，不能写入')
+    await chooseOptionFrom(testSelectRoot('session-mode'), '读取与申请：会话可以读取对象、事件和日志，可提交权限申请或变更单，不能直接写入')
     await waitFor(() => expect(document.querySelector('[data-test="session-ttl"]')).toBeNull())
-    expect(selectedTextFrom(testSelectRoot('session-mode'))).toContain('只读')
+    expect(selectedTextFrom(testSelectRoot('session-mode'))).toContain('读取与申请')
     expect(clientInput().value).toBe('Claude Code')
 
     fireEvent.click(submitButton(dialog))

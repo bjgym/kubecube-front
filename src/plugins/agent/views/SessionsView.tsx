@@ -14,7 +14,13 @@ import type { AgentSession, ResourceGroup } from '@/types/agent'
 import { sessionCreateDenied } from '@/domain/agent-access'
 import { sessionGrantsForSession } from '@/domain/agent-permission'
 import { canConfigureSessionPolicy, sessionDefaultApprovalCount, sessionHasModificationApproval } from '@/domain/agent-session-policy'
-import { isSessionTerminal, sessionConnectBlockedReason, sessionBucketsOf, sessionPhaseLabel } from '@/domain/agent-session'
+import {
+  isSessionTerminal,
+  sessionConnectBlockedReason,
+  sessionBucketsOf,
+  sessionModeLabel,
+  sessionPhaseLabel,
+} from '@/domain/agent-session'
 import { agentEnvironmentMcpEndpoint, agentMcpClientConfigs, agentMcpEndpoint } from '@/domain/agent-onboarding'
 import { userFacingError } from '../../shared'
 import { formatDate, fromNow } from '@/utils/format'
@@ -31,8 +37,6 @@ import { SessionPermissionsDialog } from './SessionPermissions'
  * while the colour comes from the shell's tone palette.
  */
 const phaseTone: Record<string, Tone> = { Ready: 'success', Pending: 'warning', Expired: 'neutral', Revoked: 'danger' }
-const modeLabel: Record<string, string> = { readonly: '只读', sandbox: '沙箱' }
-
 /** 会话：资源组下的 AI 会话记录，Ready 后才能签发一次性令牌。 */
 export function SessionsView({
   api,
@@ -405,7 +409,7 @@ export function SessionsView({
                     </div>
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ink-weak">
                       <Tag color={session.spec.mode === 'sandbox' ? toneTagColor('info') : undefined}>
-                        {modeLabel[session.spec.mode || 'readonly'] || session.spec.mode}
+                        {sessionModeLabel(session.spec.mode, restricted)}
                       </Tag>
                       <span>{session.spec.owner?.user || '—'}</span>
                       <span>到期 {session.status?.expiresAt ? fromNow(session.status.expiresAt) : '—'}</span>
@@ -438,7 +442,7 @@ export function SessionsView({
                     </Typography.Text>
                     <div className="mt-1 flex flex-wrap items-center gap-1 text-xs text-ink-weak">
                       <Tag color={record.spec.mode === 'sandbox' ? toneTagColor('info') : undefined}>
-                        {modeLabel[record.spec.mode || 'readonly'] || record.spec.mode}
+                        {sessionModeLabel(record.spec.mode, restricted)}
                       </Tag>
                       <span>
                         {record.spec.owner?.user || '—'}

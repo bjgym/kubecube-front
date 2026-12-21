@@ -150,7 +150,7 @@ export function ResourceGroupDetailView({
                 bordered
                 size="small"
                 column={{ xs: 1, md: 2, xl: 3 }}
-                items={groupOverview(record).map((fact, index) => ({
+                items={groupOverview(record, restricted).map((fact, index) => ({
                   key: String(index),
                   label: fact.label,
                   children: fact.value,

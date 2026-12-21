@@ -4,7 +4,7 @@ import { Play } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import { PERMISSION_OPERATIONS, OPERATION_LABELS } from '@/domain/agent-permission-draft'
-import { parseMatchLabels } from '@/domain/agent-session'
+import { parseMatchLabels, sessionModeLabel } from '@/domain/agent-session'
 import { simulatePermissions, type SimulationResult } from '@/domain/agent-permission-simulate'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { toneTagColor } from '@/shell/components/feedback.tsx'
@@ -92,7 +92,7 @@ export function PermissionSimulator({ api, group, cluster }: { api: AgentApi; gr
                   loading={sessions.isLoading}
                   options={(sessions.data?.items || []).map((session) => ({
                     value: session.metadata.name,
-                    label: `${session.metadata.name} · ${session.spec.mode || 'readonly'}`,
+                    label: `${session.metadata.name} · ${sessionModeLabel(session.spec.mode)}`,
                   }))}
                   onChange={(value) => setSessionName(value || '')}
                   data-test="simulator-session"
