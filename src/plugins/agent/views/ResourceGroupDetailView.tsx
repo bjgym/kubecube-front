@@ -8,6 +8,7 @@ import { PageHeader } from '@/shell/components/PageHeader.tsx'
 import { ErrorState, LoadingState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import type { ResourceGroup } from '@/types/agent'
+import { MEMBER_LIST_DISPLAY_HINT } from '@/domain/agent-member'
 import {
   groupConditionDetail,
   groupConditionHealthy,
@@ -172,7 +173,8 @@ export function ResourceGroupDetailView({
                 <PanelBody>
                   <Section
                     title="组成员"
-                    description="AI 只能读取这里列出的对象及其下级对象。点击「添加成员」把环境锚点绑定到本组；环境内的运行时、服务、Secret 等资源随锚点自动纳入，无需逐个添加。"
+
+                    description={`AI 只能读取这里列出的对象及其下级对象。点击「添加成员」把环境锚点绑定到本组；环境内的运行时、服务、Secret 等资源随锚点自动纳入，无需逐个添加。${MEMBER_LIST_DISPLAY_HINT}`}
                   >
                     {!restricted ? <GroupDefaultScope api={api} group={record} /> : null}
                     <MemberList

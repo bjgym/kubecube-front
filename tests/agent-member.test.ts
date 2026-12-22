@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildMemberTree,
   canRelease,
+  DECLARE_MEMBER_HINT,
   DECLARE_MEMBER_PERMISSION,
   filterMemberRows,
   memberDeclarationDenied,
@@ -10,6 +12,7 @@ import {
   memberCandidateMatches,
   memberCandidateOptions,
   memberFromForm,
+  memberRefsFromSelection,
   MEMBER_API_VERSION_BY_KIND,
   MEMBER_API_VERSIONS,
   MEMBER_KINDS,
@@ -63,8 +66,39 @@ describe('member form', () => {
     expect(MEMBER_API_VERSIONS).toEqual(['app.kubecube.io/v1'])
     expect(MEMBER_KINDS).toEqual(['AgentEnvironment'])
     expect(MEMBER_API_VERSION_BY_KIND).toEqual({ AgentEnvironment: 'app.kubecube.io/v1' })
+    expect(DECLARE_MEMBER_HINT).toContain('多个')
     expect(MEMBER_OBJECT_EXPLANATION).toContain('环境锚点')
+    expect(MEMBER_OBJECT_EXPLANATION).toContain('多个')
     expect(MEMBER_OBJECT_EXPLANATION).toContain('不会创建环境')
+  })
+})
+
+describe('member selection', () => {
+  const candidates = [
+    anchor({ name: 'env-shop-web-canary', environmentName: '在线商城金丝雀环境' }),
+    anchor({ name: 'env-order-preview', environmentName: '订单预览环境' }),
+  ]
+
+  it('resolves candidate keys and typed IDs into unique declarations and reports invalid IDs', () => {
+    const result = memberRefsFromSelection(
+      ['AgentEnvironment/env-shop-web-canary', ' env-order-preview ', 'env-shop-web-canary', 'Bad_Name'],
+      candidates,
+      { apiVersion: 'app.kubecube.io/v1', kind: 'AgentEnvironment' },
+    )
+    expect(result.members).toEqual([
+      { apiVersion: 'app.kubecube.io/v1', kind: 'AgentEnvironment', name: 'env-shop-web-canary' },
+      { apiVersion: 'app.kubecube.io/v1', kind: 'AgentEnvironment', name: 'env-order-preview' },
+    ])
+    expect(result.problems).toEqual(['Bad_Name：对象名称只能包含小写字母、数字、- 和 .，并以字母或数字开头结尾'])
+  })
+
+  it('asks for at least one ID and a complete type when nothing resolvable is selected', () => {
+    expect(memberRefsFromSelection([], candidates, { apiVersion: 'app.kubecube.io/v1', kind: 'AgentEnvironment' }).problems).toEqual([
+      '请选择或输入至少一个环境 ID',
+    ])
+    expect(memberRefsFromSelection(['env-order-preview'], candidates, { apiVersion: '', kind: 'AgentEnvironment' }).problems).toEqual([
+      '请填写完整的 API 版本、资源类型与环境 ID',
+    ])
   })
 })
 
@@ -154,6 +188,122 @@ describe('member candidates', () => {
     expect(filterMemberRows(rows, '自动').map((row) => row.name)).toEqual(['shop-web'])
     expect(filterMemberRows(rows, 'env-shop').map((row) => row.name)).toEqual(['env-shop-web-prod', 'shop-web'])
     expect(filterMemberRows(rows, 'missing')).toEqual([])
+  })
+})
+
+describe('member tree', () => {
+  it('folds derived members under the declared member whose scope reached them', () => {
+    const declared = [
+      { ...anchor(), class: 'declared' as const },
+      { ...anchor({ name: 'env-order-preview' }), class: 'declared' as const },
+    ]
+    const derived = [
+      {
+        apiVersion: 'apps/v1',
+        kind: 'Deployment',
+        name: 'shop-web',
+        class: 'derived' as const,
+        derivedFrom: 'AgentEnvironment/env-shop-web-prod',
+      },
+      {
+        apiVersion: 'v1',
+        kind: 'ConfigMap',
+        name: 'shop-config',
+        class: 'derived' as const,
+        derivedFrom: 'AgentEnvironment/env-shop-web-prod',
+      },
+      {
+        apiVersion: 'apps/v1',
+        kind: 'ReplicaSet',
+        name: 'shop-web-7f9d4b86c5',
+        class: 'derived' as const,
+        derivedFrom: 'Deployment/shop-web',
+      },
+      {
+        apiVersion: 'v1',
+        kind: 'Pod',
+        name: 'shop-web-7f9d4b86c5-lhzz6',
+        class: 'derived' as const,
+        derivedFrom: 'ReplicaSet/shop-web-7f9d4b86c5',
+      },
+    ]
+
+    const tree = buildMemberTree(declared, derived)
+    expect(tree.map((row) => row.name)).toEqual(['env-shop-web-prod', 'env-order-preview'])
+    expect(tree[0]?.children?.map((row) => row.name)).toEqual([
+      'shop-web',
+      'shop-config',
+      'shop-web-7f9d4b86c5',
+      'shop-web-7f9d4b86c5-lhzz6',
+    ])
+    expect(tree[1]?.children).toBeUndefined()
+    expect(tree[0]?.children?.[0]?.children).toBeUndefined()
+    expect(declared[0]).not.toHaveProperty('children')
+  })
+
+  it('leaves derived members without a declared root out of the folded tree but still searchable', () => {
+    const declared = [
+      {
+        apiVersion: 'app.kubecube.io/v1',
+        kind: 'AgentEnvironment',
+        name: 'env-shop-web-prod',
+        class: 'declared' as const,
+      },
+    ]
+    const derived = [
+      {
+        apiVersion: 'apps/v1',
+        kind: 'Deployment',
+        name: 'shop-web',
+        class: 'derived' as const,
+        derivedFrom: 'AgentEnvironment/env-shop-web-prod',
+      },
+      {
+        apiVersion: 'v1',
+        kind: 'ConfigMap',
+        name: 'orphan-config',
+        class: 'derived' as const,
+        derivedFrom: 'ConfigMap/not-declared',
+      },
+    ]
+
+    const tree = buildMemberTree(declared, derived)
+    expect(tree.map((row) => row.name)).toEqual(['env-shop-web-prod'])
+    expect(tree[0]?.children?.map((row) => row.name)).toEqual(['shop-web'])
+    expect(tree.flatMap((row) => row.children || []).map((row) => row.name)).not.toContain('orphan-config')
+    expect(filterMemberRows([...declared, ...derived], 'orphan').map((row) => row.name)).toEqual(['orphan-config'])
+  })
+
+  it('does not loop when derived ownership cycles and leaves the cycle searchable', () => {
+    const declared = [
+      {
+        apiVersion: 'app.kubecube.io/v1',
+        kind: 'AgentEnvironment',
+        name: 'env-shop-web-prod',
+        class: 'declared' as const,
+      },
+    ]
+    const derived = [
+      {
+        apiVersion: 'apps/v1',
+        kind: 'Deployment',
+        name: 'cycle-a',
+        class: 'derived' as const,
+        derivedFrom: 'Deployment/cycle-b',
+      },
+      {
+        apiVersion: 'apps/v1',
+        kind: 'Deployment',
+        name: 'cycle-b',
+        class: 'derived' as const,
+        derivedFrom: 'Deployment/cycle-a',
+      },
+    ]
+
+    const tree = buildMemberTree(declared, derived)
+    expect(tree.map((row) => row.name)).toEqual(['env-shop-web-prod'])
+    expect(tree[0]?.children).toBeUndefined()
+    expect(filterMemberRows([...declared, ...derived], 'cycle').map((row) => row.name)).toEqual(['cycle-a', 'cycle-b'])
   })
 })
 
