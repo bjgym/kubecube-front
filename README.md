@@ -1,6 +1,6 @@
 # KubeCube Frontend
 
-[![License](http://img.shields.io/badge/license-apache%20v2-blue.svg)](https://github.com/kubecube-io/kubecube/blob/main/LICENSE)
+[![License](https://img.shields.io/badge/license-MITC-blue.svg)](LICENSE)
 
 KubeCube Frontend is the web console for KubeCube: multi-cluster and multi-tenant
 Kubernetes resource management, platform administration, observability, YAML authoring,
@@ -153,4 +153,4 @@ and verification contract.
 
 Copyright 2021 KubeCube Authors
 
-Licensed under the Apache License, Version 2.0. See [LICENSE](https://github.com/kubecube-io/kubecube/blob/main/LICENSE).
+Licensed under the MITC License. See [LICENSE](LICENSE).

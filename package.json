@@ -2,6 +2,7 @@
   "name": "@kubecube/console",
   "version": "1.0.0",
   "private": true,
+  "license": "MITC",
   "type": "module",
   "engines": {
     "node": ">=22.12.0"
