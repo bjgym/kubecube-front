@@ -43,11 +43,32 @@ const members: AgentMemberList = {
   namespace: 'online-shop',
   groupUID: 'group-uid',
   declared: [
-    { apiVersion: 'apps/v1', kind: 'Deployment', name: 'shop-web', class: 'declared' },
-    { apiVersion: 'v1', kind: 'ConfigMap', name: 'shop-config', class: 'declared' },
+    {
+      apiVersion: 'app.kubecube.io/v1',
+      kind: 'AgentEnvironment',
+      name: 'env-shop-web-prod',
+      namespace: 'online-shop',
+      class: 'declared',
+      environmentName: '在线商城生产环境',
+    },
   ],
-  derived: [],
-  counts: { declared: 2, derived: 0 },
+  derived: [
+    {
+      apiVersion: 'apps/v1',
+      kind: 'Deployment',
+      name: 'shop-web',
+      class: 'derived',
+      derivedFrom: 'AgentEnvironment/env-shop-web-prod',
+    },
+    {
+      apiVersion: 'v1',
+      kind: 'ConfigMap',
+      name: 'shop-config',
+      class: 'derived',
+      derivedFrom: 'AgentEnvironment/env-shop-web-prod',
+    },
+  ],
+  counts: { declared: 1, derived: 2 },
 }
 
 function session(

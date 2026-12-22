@@ -1,5 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Checkbox, Collapse, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Tag, message } from 'antd'
+import {
+  Alert,
+  AutoComplete,
+  Button,
+  Checkbox,
+  Collapse,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Popconfirm,
+  Select,
+  Space,
+  Tag,
+  message,
+} from 'antd'
 import { Eye, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { agentApi } from '@/api/agent'
@@ -19,7 +34,9 @@ interface CreateEnvironmentForm {
   name: string
   template_id: number
   runtime_image?: string
-  resource_group_uid: string
+  resource_group_uid?: string
+  namespace: string
+  isolation_mode: 'space_shared' | 'dedicated_ns'
   ttl_minutes: number
   git_branch?: string
   git_commit?: string
@@ -41,6 +58,13 @@ function resourceGroupUID(group: ResourceGroup): string {
 
 function resourceGroupOptionLabel(group: ResourceGroup): string {
   return `${group.metadata.name} · ${group.metadata.namespace || '—'}`
+}
+
+/** The namespaces an independent environment may name as its source namespace. */
+function namespaceOptions(context: AgentEnvContext): string[] {
+  const listed = context.scope.namespaces ?? []
+  if (listed.length) return listed
+  return context.scope.namespace ? [context.scope.namespace] : []
 }
 
 export function EnvironmentsView({
@@ -68,6 +92,10 @@ export function EnvironmentsView({
   const [resetForm] = Form.useForm<ResetEnvironmentPayload>()
   const selectedTemplateId = Form.useWatch('template_id', createForm)
   const selectedProviderId = Form.useWatch('llm_provider_id', createForm)
+  const selectedGroupUID = Form.useWatch('resource_group_uid', createForm)
+  const selectedIsolationMode = Form.useWatch('isolation_mode', createForm)
+  const grainRestricted = Boolean(context.restricted)
+  const defaultNamespace = context.scope.namespace || namespaceOptions(context)[0] || ''
   const selectedSecretSources = Form.useWatch('env_secret_sources', createForm) ?? {}
   const groupNamespaces = context.scope.allNamespaces
     ? (context.scope.namespaces ?? [])
@@ -90,6 +118,13 @@ export function EnvironmentsView({
     enabled: createOpen && Boolean(context.scope.cluster && groupNamespaces.length),
   })
   const groupItems = resourceGroups.data ?? []
+
+  // The creation form keeps its values between opens; reapply the scope's
+  // current namespace whenever an independent environment is about to be
+  // created, so a workspace switch does not leave a stale namespace behind.
+  useEffect(() => {
+    if (createOpen && !selectedGroupUID) createForm.setFieldsValue({ namespace: defaultNamespace })
+  }, [createOpen, defaultNamespace, selectedGroupUID, createForm])
 
   const environments = useQuery({
     queryKey: [
@@ -160,8 +195,8 @@ export function EnvironmentsView({
 
   const create = useMutation({
     mutationFn: async (values: CreateEnvironmentForm) => {
-      const group = groupItems.find((item) => resourceGroupUID(item) === values.resource_group_uid)
-      if (!group) throw new Error('请选择所属资源组')
+      const group = values.resource_group_uid ? groupItems.find((item) => resourceGroupUID(item) === values.resource_group_uid) : undefined
+      if (values.resource_group_uid && !group) throw new Error('所选资源组已不可用，请重新选择')
       const overrides: Record<string, string> = Object.fromEntries(
         (values.env_overrides ?? '')
           .split('\n')
@@ -184,14 +219,21 @@ export function EnvironmentsView({
         const value = values.env_values?.[variable.key]?.trim()
         if (value) overrides[variable.key] = value
       }
+      const groupPayload = group
+        ? {
+            group_uid: resourceGroupUID(group),
+            group_name: group.metadata.name,
+            group_namespace: group.metadata.namespace || '',
+          }
+        : {}
       return context.api.createEnvironment({
         name: values.name.trim(),
         template_id: values.template_id || undefined,
         runtime_image: values.template_id ? undefined : values.runtime_image?.trim() || undefined,
-        cluster: group.spec.cluster || context.scope.cluster,
-        group_uid: resourceGroupUID(group),
-        group_name: group.metadata.name,
-        group_namespace: group.metadata.namespace || '',
+        cluster: group?.spec.cluster || context.scope.cluster,
+        namespace: group ? undefined : values.namespace.trim(),
+        isolation_mode: group ? undefined : values.isolation_mode,
+        ...groupPayload,
         tenant: context.scope.tenant || undefined,
         project: context.scope.project || undefined,
         ttl_minutes: values.ttl_minutes,
@@ -261,6 +303,14 @@ export function EnvironmentsView({
 
   return (
     <section className="grid min-w-0 gap-3" data-testid="agentenv-environments-view">
+      {grainRestricted ? (
+        <Alert
+          type="warning"
+          showIcon
+          title="受限工作空间不支持创建运行时环境"
+          description="命名空间粒度成员不运行环境锚点（AgentEnvironment），环境及其资源只能在集群粒度工作空间创建；只读 AI 工作环境不受此限制。"
+        />
+      ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <Input
           allowClear
@@ -283,7 +333,7 @@ export function EnvironmentsView({
         >
           刷新
         </Button>
-        <Button type="primary" icon={<Plus size={14} />} onClick={() => setCreateOpen(true)}>
+        <Button type="primary" icon={<Plus size={14} />} disabled={grainRestricted} onClick={() => setCreateOpen(true)}>
           新建环境
         </Button>
       </div>
@@ -416,6 +466,8 @@ export function EnvironmentsView({
           layout="vertical"
           initialValues={{
             template_id: 0,
+            namespace: defaultNamespace,
+            isolation_mode: 'space_shared',
             ttl_minutes: 10080,
             use_own_llm_key: false,
             replace_template_presets: false,
@@ -428,15 +480,19 @@ export function EnvironmentsView({
             </Form.Item>
             <Form.Item
               name="resource_group_uid"
-              label="所属资源组"
-              rules={[{ required: true, message: '请选择所属资源组' }]}
-              extra="环境位于该资源组的成员命名空间，创建的资源全部归属该资源组。"
+              label="所属资源组（可选）"
+              extra={
+                selectedGroupUID
+                  ? '环境创建在该资源组的成员命名空间，使用共享空间，并在创建时绑定为组成员；环境内部资源随锚点自动纳入。'
+                  : '不选则先独立创建，之后可到资源组页面绑定环境锚点；创建时不属于任何资源组。'
+              }
             >
               <Select
+                allowClear
                 showSearch
                 optionFilterProp="label"
                 loading={resourceGroups.isLoading}
-                placeholder="选择资源组"
+                placeholder="不选择则独立创建"
                 notFoundContent={resourceGroups.isLoading ? '正在读取资源组…' : '当前范围没有可用的资源组'}
                 options={groupItems.map((group) => ({
                   value: resourceGroupUID(group),
@@ -444,6 +500,39 @@ export function EnvironmentsView({
                 }))}
               />
             </Form.Item>
+            {selectedGroupUID ? null : (
+              <>
+                <Form.Item
+                  name="namespace"
+                  label="命名空间"
+                  rules={[{ required: true, message: '请选择命名空间' }]}
+                  extra={
+                    selectedIsolationMode === 'dedicated_ns'
+                      ? '独占命名空间会由平台另外创建；这里选择的是创建前检查访问权限的源命名空间。'
+                      : '环境资源创建在该命名空间内。'
+                  }
+                >
+                  <AutoComplete
+                    placeholder="选择或输入命名空间"
+                    options={namespaceOptions(context).map((name) => ({ value: name, label: name }))}
+                  />
+                </Form.Item>
+                <Form.Item
+                  name="isolation_mode"
+                  label="隔离模式"
+                  extra={
+                    selectedIsolationMode === 'dedicated_ns' ? '独占命名空间为环境单独创建一个命名空间。' : '共享空间直接使用所选命名空间。'
+                  }
+                >
+                  <Select
+                    options={[
+                      { value: 'space_shared', label: '共享空间' },
+                      { value: 'dedicated_ns', label: '独占命名空间' },
+                    ]}
+                  />
+                </Form.Item>
+              </>
+            )}
             <Form.Item name="template_id" label="环境模板">
               <Select
                 showSearch

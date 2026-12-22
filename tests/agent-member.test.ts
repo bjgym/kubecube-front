@@ -19,10 +19,18 @@ import {
   validateMemberName,
 } from '@/domain/agent-member'
 
+const anchor = (overrides: Partial<{ name: string; environmentName?: string; templateName?: string }> = {}) => ({
+  apiVersion: 'app.kubecube.io/v1',
+  kind: 'AgentEnvironment',
+  name: 'env-shop-web-prod',
+  namespace: 'online-shop',
+  ...overrides,
+})
+
 describe('member name validation', () => {
   it('accepts the names Kubernetes itself accepts', () => {
-    expect(validateMemberName('shop-web')).toBeNull()
-    expect(validateMemberName('shop-web.v2')).toBeNull()
+    expect(validateMemberName('env-shop-web-prod')).toBeNull()
+    expect(validateMemberName('env-shop.v2')).toBeNull()
     expect(validateMemberName('a1')).toBeNull()
   })
 
@@ -38,104 +46,113 @@ describe('member name validation', () => {
 
 describe('member form', () => {
   it('builds the reference the API takes once the form is valid', () => {
-    expect(memberFromForm({ apiVersion: 'apps/v1', kind: 'Deployment', name: ' shop-web ' })).toEqual({
-      apiVersion: 'apps/v1',
-      kind: 'Deployment',
-      name: 'shop-web',
+    expect(memberFromForm({ apiVersion: 'app.kubecube.io/v1', kind: 'AgentEnvironment', name: ' env-shop-web-prod ' })).toEqual({
+      apiVersion: 'app.kubecube.io/v1',
+      kind: 'AgentEnvironment',
+      name: 'env-shop-web-prod',
     })
   })
 
   it('returns nothing while the form is incomplete', () => {
-    expect(memberFromForm({ apiVersion: '', kind: 'Deployment', name: 'shop-web' })).toBeNull()
-    expect(memberFromForm({ apiVersion: 'apps/v1', kind: '', name: 'shop-web' })).toBeNull()
-    expect(memberFromForm({ apiVersion: 'apps/v1', kind: 'Deployment', name: 'Shop-Web' })).toBeNull()
+    expect(memberFromForm({ apiVersion: '', kind: 'AgentEnvironment', name: 'env-shop-web-prod' })).toBeNull()
+    expect(memberFromForm({ apiVersion: 'app.kubecube.io/v1', kind: '', name: 'env-shop-web-prod' })).toBeNull()
+    expect(memberFromForm({ apiVersion: 'app.kubecube.io/v1', kind: 'AgentEnvironment', name: 'Env-Shop' })).toBeNull()
   })
 
-  it('offers the four api versions and kinds the console documented', () => {
-    expect(MEMBER_API_VERSIONS).toEqual(['apps/v1', 'v1', 'batch/v1', 'networking.k8s.io/v1'])
-    expect(MEMBER_KINDS).toEqual(['Deployment', 'StatefulSet', 'ConfigMap', 'Service'])
-    expect(MEMBER_API_VERSION_BY_KIND).toEqual({
-      Deployment: 'apps/v1',
-      StatefulSet: 'apps/v1',
-      ConfigMap: 'v1',
-      Service: 'v1',
-    })
-    expect(MEMBER_OBJECT_EXPLANATION).toContain('Kubernetes 资源')
-    expect(MEMBER_OBJECT_EXPLANATION).toContain('不会新建对象')
+  it('offers only the environment anchor kind and its API version', () => {
+    expect(MEMBER_API_VERSIONS).toEqual(['app.kubecube.io/v1'])
+    expect(MEMBER_KINDS).toEqual(['AgentEnvironment'])
+    expect(MEMBER_API_VERSION_BY_KIND).toEqual({ AgentEnvironment: 'app.kubecube.io/v1' })
+    expect(MEMBER_OBJECT_EXPLANATION).toContain('环境锚点')
+    expect(MEMBER_OBJECT_EXPLANATION).toContain('不会创建环境')
   })
 })
 
 describe('member release', () => {
-  it('refuses a member nobody declared', () => {
-    expect(canRelease('declared')).toBe(true)
-    expect(canRelease('derived')).toBe(false)
+  it('allows releasing only a declared environment anchor', () => {
+    expect(canRelease('declared', 'AgentEnvironment')).toBe(true)
+    expect(canRelease('derived', 'AgentEnvironment')).toBe(false)
+    expect(canRelease('declared', 'Deployment')).toBe(false)
   })
 
   it('says what releasing does and does not do', () => {
-    const message = releaseMessage('Deployment', 'shop-web')
-    expect(message).toContain('Deployment/shop-web')
+    const message = releaseMessage('AgentEnvironment', 'env-shop-web-prod')
+    expect(message).toContain('AgentEnvironment/env-shop-web-prod')
     expect(message).toContain('不会被删除')
+    expect(message).toContain('对 AI 暂不可见')
+    expect(message).toContain('重新绑定')
   })
 })
 
 describe('member candidates', () => {
   const candidates = [
-    { apiVersion: 'v1', kind: 'ConfigMap', name: 'shop-web-config', namespace: 'online-shop' },
-    { apiVersion: 'apps/v1', kind: 'Deployment', name: 'order-service', namespace: 'online-shop' },
-    { apiVersion: 'v1', kind: 'Service', name: 'shop-web', namespace: 'online-shop' },
-    { apiVersion: 'apps/v1', kind: 'Deployment', name: 'shop-web', namespace: 'online-shop' },
-    { apiVersion: 'v1', kind: 'Pod', name: 'shop-web-00-x7d9f', namespace: 'online-shop' },
+    anchor({ name: 'env-shop-web-canary', environmentName: '在线商城金丝雀环境', templateName: 'runtime-v1' }),
+    anchor({ name: 'env-order-preview', environmentName: '订单预览环境', templateName: 'runtime-v1' }),
+    anchor({ name: 'env-shop-web-prod', templateName: 'runtime-v1' }),
   ]
 
-  it('keys and labels a candidate by kind and name, and finds it back from the key', () => {
-    const deployment = candidates[3]!
-    expect(memberCandidateKey(deployment)).toBe('Deployment/shop-web')
-    expect(memberCandidateLabel(deployment)).toBe('Deployment / shop-web')
-    expect(memberCandidateByKey(candidates, 'Deployment/shop-web')).toEqual(deployment)
-    expect(memberCandidateByKey(candidates, 'Deployment/missing')).toBeUndefined()
+  it('keys a candidate by kind and name, labels it by environment name and finds it back by key', () => {
+    const canary = candidates[0]!
+    expect(memberCandidateKey(canary)).toBe('AgentEnvironment/env-shop-web-canary')
+    expect(memberCandidateLabel(canary)).toBe('环境锚点 / 在线商城金丝雀环境')
+    expect(memberCandidateLabel(candidates[2]!)).toBe('环境锚点 / env-shop-web-prod')
+    expect(memberCandidateByKey(candidates, 'AgentEnvironment/env-shop-web-canary')).toEqual(canary)
+    expect(memberCandidateByKey(candidates, 'AgentEnvironment/missing')).toBeUndefined()
   })
 
-  it('sorts usual member kinds first and keeps a kind outside the list after them', () => {
+  it('sorts anchors by name and keeps a kind outside the list after them', () => {
     const sorted = sortMemberCandidates([...candidates, { apiVersion: 'v1', kind: 'Widget', name: 'alpha', namespace: 'online-shop' }])
     expect(sorted.map(memberCandidateKey)).toEqual([
-      'Deployment/order-service',
-      'Deployment/shop-web',
-      'ConfigMap/shop-web-config',
-      'Service/shop-web',
-      'Pod/shop-web-00-x7d9f',
+      'AgentEnvironment/env-order-preview',
+      'AgentEnvironment/env-shop-web-canary',
+      'AgentEnvironment/env-shop-web-prod',
       'Widget/alpha',
     ])
     // The input order is not changed in place.
-    expect(candidates[0]?.kind).toBe('ConfigMap')
+    expect(candidates[0]?.name).toBe('env-shop-web-canary')
   })
 
   it('turns sorted candidates into AutoComplete options with unique keys', () => {
-    expect(memberCandidateOptions(candidates).slice(0, 2)).toEqual([
-      { value: 'Deployment/order-service', label: 'Deployment / order-service' },
-      { value: 'Deployment/shop-web', label: 'Deployment / shop-web' },
+    expect(memberCandidateOptions(candidates)).toEqual([
+      { value: 'AgentEnvironment/env-order-preview', label: '环境锚点 / 订单预览环境' },
+      { value: 'AgentEnvironment/env-shop-web-canary', label: '环境锚点 / 在线商城金丝雀环境' },
+      { value: 'AgentEnvironment/env-shop-web-prod', label: '环境锚点 / env-shop-web-prod' },
     ])
   })
 
-  it('matches kind, name, API version and Kind/name while requiring every typed token', () => {
-    const deployment = candidates[3]!
-    expect(memberCandidateMatches(deployment, '')).toBe(true)
-    expect(memberCandidateMatches(deployment, 'shop')).toBe(true)
-    expect(memberCandidateMatches(deployment, 'deploy shop')).toBe(true)
-    expect(memberCandidateMatches(deployment, 'apps/v1')).toBe(true)
-    expect(memberCandidateMatches(deployment, 'Deployment/shop-web')).toBe(true)
-    expect(memberCandidateMatches(deployment, 'config')).toBe(false)
-    expect(memberCandidateMatches(deployment, 'shop config')).toBe(false)
+  it('matches kind, name, environment name, API version and Kind/name while requiring every typed token', () => {
+    const canary = candidates[0]!
+    expect(memberCandidateMatches(canary, '')).toBe(true)
+    expect(memberCandidateMatches(canary, '在线商城')).toBe(true)
+    expect(memberCandidateMatches(canary, 'canary')).toBe(true)
+    expect(memberCandidateMatches(canary, 'order')).toBe(false)
+    expect(memberCandidateMatches(canary, 'app.kubecube.io/v1')).toBe(true)
+    expect(memberCandidateMatches(canary, 'AgentEnvironment/env-shop-web-canary')).toBe(true)
+    expect(memberCandidateMatches(canary, '在线 金丝雀')).toBe(true)
+    expect(memberCandidateMatches(canary, 'deploy shop')).toBe(false)
   })
 
-  it('filters the member table by kind, name, owner or class words', () => {
+  it('filters the member table by kind, name, environment name, owner or class words', () => {
     const rows = [
-      { kind: 'Deployment', name: 'shop-web', class: 'declared' as const, derivedFrom: '' },
-      { kind: 'ReplicaSet', name: 'shop-web-6d8f', class: 'derived' as const, derivedFrom: 'Deployment/shop-web' },
+      {
+        kind: 'AgentEnvironment',
+        name: 'env-shop-web-prod',
+        environmentName: '在线商城生产环境',
+        class: 'declared' as const,
+        derivedFrom: '',
+      },
+      {
+        kind: 'Deployment',
+        name: 'shop-web',
+        class: 'derived' as const,
+        derivedFrom: 'AgentEnvironment/env-shop-web-prod',
+      },
     ]
     expect(filterMemberRows(rows, '')).toEqual(rows)
-    expect(filterMemberRows(rows, 'deploy shop').map((row) => row.name)).toEqual(['shop-web', 'shop-web-6d8f'])
-    expect(filterMemberRows(rows, '自动').map((row) => row.name)).toEqual(['shop-web-6d8f'])
-    expect(filterMemberRows(rows, 'replicaset 6d8f').map((row) => row.name)).toEqual(['shop-web-6d8f'])
+    expect(filterMemberRows(rows, '在线商城').map((row) => row.name)).toEqual(['env-shop-web-prod'])
+    expect(filterMemberRows(rows, 'deploy shop').map((row) => row.name)).toEqual(['shop-web'])
+    expect(filterMemberRows(rows, '自动').map((row) => row.name)).toEqual(['shop-web'])
+    expect(filterMemberRows(rows, 'env-shop').map((row) => row.name)).toEqual(['env-shop-web-prod', 'shop-web'])
     expect(filterMemberRows(rows, 'missing')).toEqual([])
   })
 })
@@ -146,5 +163,6 @@ describe('member declaration permission', () => {
     expect(message).toContain('test-gym')
     expect(message).toContain(DECLARE_MEMBER_PERMISSION)
     expect(message).toContain('平台管理员')
+    expect(message).toContain('绑定环境锚点')
   })
 })

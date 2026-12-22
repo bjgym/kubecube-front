@@ -48,11 +48,14 @@ export function SessionModificationPolicyFields({
     retry: false,
   })
 
-  const declared = useMemo(() => members.data?.declared ?? [], [members.data])
-  const eligibleDeclared = useMemo(() => defaultApprovalMemberOptions(declared, { cluster, namespace }, []), [declared, cluster, namespace])
+  const memberRows = useMemo(() => [...(members.data?.declared ?? []), ...(members.data?.derived ?? [])], [members.data])
+  const eligibleDeclared = useMemo(
+    () => defaultApprovalMemberOptions(memberRows, { cluster, namespace }, []),
+    [memberRows, cluster, namespace],
+  )
   const eligibleOptions = useMemo(
-    () => defaultApprovalMemberOptions(declared, { cluster, namespace }, draft.members),
-    [declared, cluster, namespace, draft.members],
+    () => defaultApprovalMemberOptions(memberRows, { cluster, namespace }, draft.members),
+    [memberRows, cluster, namespace, draft.members],
   )
   const selectedOptions = eligibleOptions.filter((option) => selectedMemberKeys.includes(option.key))
   const selectedKinds = selectedOptions.map((option) => option.kind)
@@ -117,13 +120,13 @@ export function SessionModificationPolicyFields({
   const emptyMembersText = rejectChosen
     ? '默认处理为立即拒绝时不能配置默认审批组员；如需按组员放行，请改回人工审批。'
     : members.isLoading
-      ? '正在读取已声明成员…'
-      : declared.length === 0
-        ? '该资源组还没有已声明的组成员；请先到资源组页面添加成员。'
+      ? '正在读取组成员…'
+      : memberRows.length === 0
+        ? '该资源组还没有组成员；请先在资源组页面绑定环境锚点。'
         : eligibleDeclared.length === 0
-          ? '该资源组没有已声明的可默认审批工作负载成员（仅支持 Deployment、StatefulSet、DaemonSet）。'
+          ? '该资源组没有可默认审批的工作负载成员（仅支持 Deployment、StatefulSet、DaemonSet；环境锚点的下级资源自动属于组）。'
           : eligibleOptions.length === 0 && draft.members.length
-            ? '所有已声明的可审批工作负载成员都已添加。'
+            ? '所有可审批的工作负载成员都已添加。'
             : '尚未配置默认审批组员；未命中默认审批的修改申请仍按人工审批流程处理。'
 
   const memberToolHint = rejectChosen
@@ -205,7 +208,7 @@ export function SessionModificationPolicyFields({
           <div>
             <Typography.Text strong>默认审批组员</Typography.Text>
             <div className="mt-1 text-xs text-ink-weak">
-              仅可选择该资源组中已声明的工作负载成员（Deployment、StatefulSet、DaemonSet）。命中后跳过人工审批，以所有者身份执行一次；仍校验成员资格、目标
+              可选择该资源组中的工作负载成员（Deployment、StatefulSet、DaemonSet）：环境锚点下随锚点自动纳入的资源会列在这里。命中后跳过人工审批，以所有者身份执行一次；仍校验成员资格、目标
               UID 与实时 RBAC。
             </div>
           </div>
@@ -225,7 +228,7 @@ export function SessionModificationPolicyFields({
             className="mt-3"
             type="warning"
             showIcon
-            title="已声明成员加载失败"
+            title="组成员加载失败"
             description={`${userFacingError(members.error)}。已保存的默认审批组员仍可移除；成员列表恢复后可继续添加新组员。`}
           />
         ) : null}
@@ -247,10 +250,10 @@ export function SessionModificationPolicyFields({
                 rejectChosen
                   ? '立即拒绝时不能配置默认审批组员'
                   : members.isLoading
-                    ? '正在读取已声明成员…'
+                    ? '正在读取组成员…'
                     : eligibleOptions.length === 0
-                      ? '没有可添加的已声明工作负载成员'
-                      : '选择已声明的组成员（可多选）'
+                      ? '没有可添加的工作负载成员'
+                      : '选择组成员（可多选）'
               }
               value={selectedMemberKeys}
               options={memberOptions}
@@ -317,7 +320,7 @@ export function SessionModificationPolicyFields({
                       {member.cluster} / {member.namespace}
                     </div>
                     <div className="mt-1 break-all text-xs text-ink-weak">
-                      {member.uid ? `UID ${member.uid}` : 'UID 在保存时由服务端按已声明成员解析'}
+                      {member.uid ? `UID ${member.uid}` : 'UID 在保存时由服务端按组成员解析'}
                     </div>
                   </div>
                 ),

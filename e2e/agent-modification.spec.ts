@@ -243,19 +243,9 @@ test('a session owner configures per-session default-approved members from the s
   await expect(nonOwnedRow.locator('[data-test="session-policy-sess-sandbox-deploy"]')).toHaveCount(0)
   await expect(ownedRow.locator('[data-test="session-policy-tag-sess-audit-readonly"]')).toContainText('默认审批 1 项')
 
-  // Declare a DaemonSet workload so the editor proves its scale tool is excluded.
-  await page.getByRole('button', { name: '添加成员', exact: true }).click()
-  const memberDialog = page.getByRole('dialog', { name: '添加成员' })
-  await expect(memberDialog).toBeVisible()
-  await memberDialog.locator('[data-test="declare-member-name"]').fill('node-log-collector')
-  await page
-    .locator('.ant-select-dropdown:visible .ant-select-item-option-content')
-    .filter({ hasText: 'DaemonSet / node-log-collector' })
-    .click()
-  await memberDialog.getByRole('button', { name: '添加成员', exact: true }).click()
-  await expect(page.getByText('已添加成员 DaemonSet/node-log-collector，控制器观测后状态会更新')).toBeVisible()
-  await expect(page.locator('[data-test="member-list"] tr[data-row-key="DaemonSet/node-log-collector"]')).toBeVisible()
-
+  // The environment anchor's derived DaemonSet workload is already a group
+  // member, so the editor proves its scale tool is excluded without declaring
+  // anything by hand.
   await ownedRow.locator('[data-test="session-policy-sess-audit-readonly"]').click()
   const policyDialog = page.locator('.ant-modal').filter({ hasText: '会话审批策略 · sess-audit-readonly' })
   await expect(policyDialog).toBeVisible()
@@ -285,7 +275,7 @@ test('a session owner configures per-session default-approved members from the s
   await policyDialog.locator('[data-test="add-session-policy-members"]').click()
   await expect(memberRows).toHaveCount(2)
   await expect(memberRows.nth(1)).toContainText('DaemonSet / node-log-collector')
-  await expect(memberRows.nth(1)).toContainText('保存时由服务端按已声明成员解析')
+  await expect(memberRows.nth(1)).toContainText('保存时由服务端按组成员解析')
 
   // Reject cannot coexist with default-approved members: the client blocks save.
   await policyDialog.getByText('立即拒绝', { exact: true }).click()

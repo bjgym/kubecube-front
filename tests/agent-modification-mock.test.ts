@@ -796,7 +796,7 @@ describe('embedded session modification approval mock', () => {
       {
         spec: { defaultApprovedMembers: [member({ name: 'not-declared' })] },
         status: 400,
-        message: '不是会话所属资源组的已声明工作负载成员',
+        message: '不是会话所属资源组的工作负载成员',
       },
       { spec: { defaultApprovedMembers: [member({ cluster: 'other-cluster' })] }, status: 400, message: '集群或命名空间' },
       { spec: { defaultApprovedMembers: [member({ uid: 'wrong-uid' })] }, status: 409, message: 'UID' },
@@ -810,7 +810,7 @@ describe('embedded session modification approval mock', () => {
       {
         spec: { defaultApprovedMembers: [member({ kind: 'StatefulSet', name: 'redis-cart' })] },
         status: 400,
-        message: '已声明工作负载成员',
+        message: '不是会话所属资源组的工作负载成员',
       },
     ]
     for (const [index, entry] of invalid.entries()) {

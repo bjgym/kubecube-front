@@ -4,6 +4,7 @@
 
 - add the global KubeCube Assistant drawer to the console: a floating entry on every workspace page opens a per-user conversation panel with runtime state/controls, owner-scoped conversations, page-context preview, message sending, turn polling/cancel and structured UI-action execution against registered console routes only; page plugins contribute sanitized context through the `assistantContext` service.
 - remove the legacy AI working environment page, dialog, workbench, API/domain module and mock state from the agentenv console, along with the old resource-group AI-environment session onboarding extra; the resource-group and session surfaces no longer call `ai-environments` or `/mcp/group`.
+- let people create and edit a resource group's template policy from the 资源组 surface: both normal and cluster-grain groups offer allow/deny lists for environment and middleware template names (restricted namespace-grain workspaces do not), the group overview shows a one-line policy summary, the group detail 高级配置 holds an editable policy panel, the form trims and de-duplicates names and refuses a name that is both allowed and denied before saving, and the mock API stores and enforces the same policy when creating groups and declaring environment anchors.
 - trim the resource-group list status column to one concise status: an empty group reads 空组 instead of the verbose Ready and Pending explanation, while a group with members keeps its phase badge; the full condition text stays on the group's detail page.
 - make every resource-group row in 智能体申请中心 open the group's detail page, not only its name link; the member expand button still expands the group's member list in place without navigating.
 - move 智能体申请中心's 资源组, 审批 and 策略 from an in-page tab control into a 工作空间 sidebar submenu at `/control/agent/resource-groups`, `/control/agent/approvals` and `/control/agent/policies`: the three entries share the page's existing identity and namespace-grain rules (策略 is manager-only, grain keeps 资源组), and old `/control/agent?tab=...` bookmarks plus the legacy session, permission, change-request and request paths still land on the surface they name.
@@ -81,6 +82,7 @@
 
 ## Build
 
+- use `docker-hub.gitee.work/gitee-test` for the console build script and AgentEnv runtime and Alpine defaults
 - build the React 19 application with Node.js 24 in the container image; remove host-platform build-argument requirements, so plain `docker build` and buildx both work
 - keep the React application at the repository root and exclusively use the root npm commands; the legacy Vue trees are removed
 - override DOMPurify to the patched 3.4.17 release for the Monaco dependency tree

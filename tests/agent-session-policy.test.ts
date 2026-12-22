@@ -278,7 +278,7 @@ describe('session policy draft and embedded spec', () => {
 })
 
 describe('default-approved member options', () => {
-  it('offers only declared apps/v1 workloads and excludes members already configured', () => {
+  it('offers apps/v1 workload members from declared and derived rows and excludes members already configured', () => {
     const declared = [
       memberView({ kind: 'ConfigMap', name: 'shop-config' }),
       memberView({ kind: 'StatefulSet', name: 'redis-cart' }),
@@ -300,6 +300,7 @@ describe('default-approved member options', () => {
     ])
     expect(options.map((option) => option.label)).toEqual([
       'Deployment / shop-web-canary',
+      'Deployment / shop-web-derived',
       'StatefulSet / redis-cart',
       'DaemonSet / node-log-collector',
     ])

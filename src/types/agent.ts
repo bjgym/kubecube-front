@@ -163,6 +163,10 @@ export interface AgentMemberView extends AgentMemberRef {
   class: 'declared' | 'derived'
   namespace?: string
   derivedFrom?: string
+  /** The environment display name an anchor reports, when the anchor carries one. */
+  environmentName?: string
+  /** The environment template an anchor reports, for template-policy readers. */
+  templateName?: string
 }
 
 /** The member list a group answers with: the rows and the counts beside them. */
@@ -177,14 +181,18 @@ export interface AgentMemberList {
 }
 
 /**
- * One object in a group's namespace that a person could declare next.
+ * One environment anchor in a group's namespace that a person could bind next.
  *
  * The candidate list is a discovery aid, not stored membership: the picker
- * uses it to fill a declaration, and an object disappears from the list once
- * it is declared or reached through a declared member's owner chain.
+ * uses it to fill a declaration, and an anchor disappears from the list once
+ * it is declared or reached through a declared member's owner chain. Only an
+ * AgentEnvironment anchor is offered: environment resources join through the
+ * anchor's ownerReference and cannot be declared on their own.
  */
 export interface AgentMemberCandidate extends AgentMemberRef {
   namespace?: string
+  environmentName?: string
+  templateName?: string
 }
 
 /** The candidate list a group answers with for its add-member picker. */
@@ -260,7 +268,22 @@ export interface ResourceGroupSpec {
   description?: string
   cluster: string
   scope?: { allowedKinds?: string[]; deniedKinds?: string[] }
+  templatePolicy?: AgentTemplatePolicy
   agent?: { defaultMode?: AgentSessionMode; maxSessionTTL?: string; sandboxQuotaCap?: Record<string, string> }
+}
+
+/**
+ * A group's narrowing of the templates its environments may use.
+ *
+ * Template definitions live in agentenv; the group only states the names it
+ * accepts. An empty allow list admits every name outside the deny list, and a
+ * deny always wins.
+ */
+export interface AgentTemplatePolicy {
+  allowedEnvironmentTemplates?: string[]
+  deniedEnvironmentTemplates?: string[]
+  allowedMiddlewareTemplates?: string[]
+  deniedMiddlewareTemplates?: string[]
 }
 
 export interface ResourceGroupStatus {

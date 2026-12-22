@@ -21,6 +21,7 @@ import type {
   AgentReceipt,
   AgentSession,
   AgentSessionModificationApproval,
+  AgentTemplatePolicy,
   AgentSessionMode,
   AgentTool,
   AgentTargetObject,
@@ -144,6 +145,7 @@ export interface ResourceGroupInput {
   cluster: string
   defaultMode?: AgentSessionMode
   maxSessionTTL?: string
+  templatePolicy?: AgentTemplatePolicy
 }
 
 export interface SessionInput {
@@ -197,6 +199,7 @@ function groupBody(input: ResourceGroupInput): ResourceGroup {
       ...(input.displayName ? { displayName: input.displayName } : {}),
       ...(input.description ? { description: input.description } : {}),
       cluster: input.cluster,
+      ...(input.templatePolicy ? { templatePolicy: input.templatePolicy } : {}),
       agent: {
         ...(input.defaultMode ? { defaultMode: input.defaultMode } : {}),
         ...(input.maxSessionTTL ? { maxSessionTTL: input.maxSessionTTL } : {}),

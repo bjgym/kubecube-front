@@ -13,7 +13,7 @@ export const AGENT_GUIDE_STEPS: readonly AgentGuideStep[] = [
   },
   {
     title: '添加成员',
-    description: '把已有对象加入组；组就绪后 AI 才能读取。',
+    description: '把环境锚点绑定到组；组就绪后 AI 才能读取环境及其资源。',
   },
   {
     title: '建会话并接入 AI',
@@ -26,22 +26,18 @@ export const AGENT_GUIDE_STEPS: readonly AgentGuideStep[] = [
 ]
 
 /**
- * The three steps a namespace-grain workspace actually has.
+ * The two steps a namespace-grain workspace actually has.
  *
- * Grain supports resource groups, declared members and readonly sessions; it
- * has no authorizations, no permission requests and no change approvals, so
- * the guide must not show a step that promises them. The step count matches
- * the `current` states the guide can reach, so the last step is the one the
- * workspace finishes on.
+ * A namespace-grain member runs no environment anchor CRD, so it cannot create
+ * environments or bind their anchors; it has no manual members to add. It
+ * still has resource groups and readonly sessions, and no authorizations,
+ * permission requests or change approvals, so the guide keeps only the steps
+ * that can actually be completed.
  */
 export const AGENT_GUIDE_STEPS_GRAIN: readonly AgentGuideStep[] = [
   {
     title: '建资源组',
     description: '在受限工作空间里新建资源组，圈定只读会话可以读取的应用。',
-  },
-  {
-    title: '添加成员',
-    description: '把已有对象加入组；组就绪后 AI 才能读取。',
   },
   {
     title: '建只读会话并接入 AI',
@@ -63,7 +59,7 @@ export interface AgentGuideState {
 }
 
 export interface AgentGuideOptions {
-  /** A namespace-grain workspace runs a readonly three-step flow. */
+  /** A namespace-grain workspace runs the readonly two-step flow. */
   restricted?: boolean
 }
 
@@ -75,8 +71,8 @@ export interface AgentGuideOptions {
  * group is the place from which a session is created. The final step is
  * conditional — it appears when the AI files a request or a change — so the
  * guide never claims it is waiting for a normal setup to finish it. A grain
- * workspace runs the same states against its three-step readonly flow, which
- * has no authorization or approval step.
+ * workspace has no environment anchors to bind, so its readonly flow goes
+ * straight from the group list to creating a readonly session.
  */
 export function agentGuideState(groups: ResourceGroup[], options: AgentGuideOptions = {}): AgentGuideState {
   const restricted = options.restricted === true
@@ -93,11 +89,19 @@ export function agentGuideState(groups: ResourceGroup[], options: AgentGuideOpti
     }
   }
 
+  if (restricted) {
+    return {
+      current: 1,
+      action: { type: 'open', label: '打开资源组，创建只读会话', group: ready[0] ?? groups[0]! },
+      summary: '受限工作空间不能绑定环境锚点；打开资源组，创建只读会话并接入 AI。',
+    }
+  }
+
   if (!ready.length) {
     return {
       current: 1,
       action: { type: 'open', label: '打开资源组，添加成员', group: needsMembers[0] ?? groups[0]! },
-      summary: `已有 ${groups.length} 个资源组，但还没有一个就绪。打开一个资源组，添加一个成员后它就会就绪。`,
+      summary: `已有 ${groups.length} 个资源组，但还没有一个就绪。打开一个资源组，绑定一个环境锚点后它就会就绪。`,
     }
   }
 

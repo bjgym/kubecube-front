@@ -92,7 +92,7 @@ function localDockerfilePreview(values: Partial<ProjectForm> | undefined): strin
       ].join('\n')
     case 'go':
       return [
-        'FROM alpine:3.20',
+        'FROM docker-hub.gitee.work/gitee-test/alpine:3.20',
         'WORKDIR /app',
         'COPY .dist/app /app/app',
         `EXPOSE ${deploy.container_port || 8080}`,
