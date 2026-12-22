@@ -122,7 +122,7 @@ export function SessionModificationPolicyFields({
     : members.isLoading
       ? '正在读取组成员…'
       : memberRows.length === 0
-        ? '该资源组还没有组成员；请先在资源组页面绑定环境锚点。'
+        ? '该资源组还没有组成员；请先在资源组页面添加一个成员。'
         : eligibleDeclared.length === 0
           ? '该资源组没有可默认审批的工作负载成员（仅支持 Deployment、StatefulSet、DaemonSet；环境锚点的下级资源自动属于组）。'
           : eligibleOptions.length === 0 && draft.members.length

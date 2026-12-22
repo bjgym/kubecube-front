@@ -49,17 +49,17 @@ describe('agent setup guide', () => {
 })
 
 describe('namespace-grain setup guide', () => {
-  it('shows two readonly steps and never promises authorization or approvals', () => {
+  it('shows three readonly steps and never promises authorization or approvals', () => {
     const steps = agentGuideSteps(true)
-    expect(steps).toHaveLength(2)
-    expect(steps.map((step) => step.title)).toEqual(['建资源组', '建只读会话并接入 AI'])
+    expect(steps).toHaveLength(3)
+    expect(steps.map((step) => step.title)).toEqual(['建资源组', '添加成员', '建只读会话并接入 AI'])
     expect(steps.some((step) => /授权|审批/.test(`${step.title}${step.description}`))).toBe(false)
     // The normal flow keeps its fourth, conditional step.
     expect(agentGuideSteps(false)).toHaveLength(4)
     expect(agentGuideSteps(false).some((step) => step.title === '按需授权与审批')).toBe(true)
   })
 
-  it('stays data-aware for grain: create a group, then create a readonly session', () => {
+  it('stays data-aware for grain: create, declare a member, then create a readonly session', () => {
     const empty = agentGuideState([], { restricted: true })
     expect(empty.current).toBe(0)
     expect(empty.action).toEqual({ type: 'create', label: '新建资源组' })
@@ -67,12 +67,10 @@ describe('namespace-grain setup guide', () => {
 
     const pending = agentGuideState([group('vendor-portal', 'Pending')], { restricted: true })
     expect(pending.current).toBe(1)
-    expect(pending.action).toMatchObject({ type: 'open', label: '打开资源组，创建只读会话' })
-    expect(pending.summary).toContain('只读会话')
-    expect(pending.summary).not.toMatch(/授权|审批/)
+    expect(pending.action.label).toContain('添加成员')
 
     const ready = agentGuideState([group('vendor-portal', 'Ready')], { restricted: true })
-    expect(ready.current).toBe(1)
+    expect(ready.current).toBe(2)
     expect(ready.action).toMatchObject({ type: 'open', label: '打开资源组，创建只读会话' })
     expect(ready.summary).toContain('只读会话')
     expect(ready.summary).not.toMatch(/授权|审批/)

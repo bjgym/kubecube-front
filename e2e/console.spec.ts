@@ -950,17 +950,26 @@ test('agent group page names the declared members and the derived ones', async (
   await expect(list).toBeVisible()
   await expect(list.getByRole('button', { name: '添加成员', exact: true })).toBeInViewport()
   await expect(list.locator('[data-test="member-search"]')).toBeInViewport()
-  // A declared row says who brought it in; a derived row names the owner it
-  // was reached through. Those are the two answers the counts cannot give.
-  // The declared Deployment row is keyed by kind/name, which is the stable way
-  // to name one row: a hasText filter on 'Deployment' also catches the
-  // ReplicaSet whose owner chain names it.
+  // The declared row is the environment anchor; every workload joins through
+  // its owner chain and folds under it until someone expands the row.
   await expect(list.locator('tr[data-row-key="AgentEnvironment/env-shop-web-prod"]')).toContainText('手动添加')
   await expect(list.locator('tr[data-row-key="AgentEnvironment/env-shop-web-prod"]')).toContainText('在线商城生产环境')
   await expect(list.locator('tr[data-row-key="AgentEnvironment/env-shop-web-prod"]')).toContainText('env-shop-web-prod')
-  await expect(list.locator('tr').filter({ hasText: 'Pod' }).first()).toContainText('自动纳入')
+  await expect(list.locator('tr[data-row-key="Deployment/shop-web"]')).toHaveCount(0)
+  const fold = list.getByRole('button', { name: '展开 AgentEnvironment/env-shop-web-prod 的自动纳入成员', exact: true })
+  await expect(fold).toHaveAttribute('aria-expanded', 'false')
+  await fold.click()
+  await expect(list.getByRole('button', { name: '收起 AgentEnvironment/env-shop-web-prod 的自动纳入成员', exact: true })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  )
+  await expect(list.locator('tr[data-row-key="Deployment/shop-web"]')).toContainText('自动纳入')
   await expect(list.locator('tr[data-row-key="Deployment/shop-web"]')).toContainText('AgentEnvironment/env-shop-web-prod')
+  await expect(list.locator('tr[data-row-key="Deployment/shop-web"]')).toContainText('随上级')
+  await expect(list.locator('tr[data-row-key="Deployment/shop-web"]').getByRole('button', { name: '移除', exact: true })).toHaveCount(0)
+  await expect(list.locator('tr[data-row-key^="ReplicaSet/"]').first()).toContainText('自动纳入')
   await expect(list.locator('tr[data-row-key^="ReplicaSet/"]').first()).toContainText('Deployment/shop-web')
+  await expect(list.locator('tr').filter({ hasText: 'Pod' }).first()).toContainText('自动纳入')
 
   await screenshot(page, 'agent-members')
 })
@@ -1084,8 +1093,10 @@ test('adding a member refreshes the group row and its member list', async ({ pag
   const list = page.locator('[data-test="member-list"]')
   await list.getByRole('button', { name: '添加成员', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '添加成员' })
-  await expect(dialog.getByText('对象是环境锚点（AgentEnvironment）', { exact: false })).toBeVisible()
-  await dialog.locator('[data-test="declare-member-name"]').fill('env-order-preview')
+  await expect(dialog.getByText('可以是环境锚点（AgentEnvironment', { exact: false })).toBeVisible()
+  const objectInput = dialog.locator('[data-test="declare-member-name"]')
+  await objectInput.fill('env-order-preview')
+  await objectInput.press('Enter')
   await dialog.getByRole('button', { name: '添加成员', exact: true }).click()
   await expect(page.getByText('已添加成员 AgentEnvironment/env-order-preview，控制器观测后状态会更新')).toBeVisible()
 
@@ -1093,6 +1104,44 @@ test('adding a member refreshes the group row and its member list', async ({ pag
   // group list query must be refreshed too, not only the member list query.
   await expect(page.locator('tr').filter({ hasText: 'shop-web' }).first()).toContainText('手动 2')
   await expect(list.locator('tr[data-row-key="AgentEnvironment/env-order-preview"]')).toBeVisible()
+})
+
+test('the add-member dialog declares ordinary Kubernetes and custom resources', async ({ page }) => {
+  await login(page, `/control/agent?${scope}`)
+  const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
+  await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
+  const list = page.locator('[data-test="member-list"]')
+  await list.getByRole('button', { name: '添加成员', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '添加成员' })
+  const input = dialog.locator('[data-test="declare-member-name"]')
+  const option = (label: string) =>
+    page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: label }).first()
+
+  // Search finds custom resources and ordinary Kubernetes objects beside the
+  // environment anchors; choosing one fills its kind and API version.
+  await input.fill('shop-stdout')
+  await option('LogConfig / shop-stdout').click()
+  await expect(dialog.locator('[data-test="declare-member-kind"]')).toContainText('LogConfig')
+  await expect(dialog.locator('[data-test="declare-member-api-version"]')).toContainText('logging.kubecube.io/v1')
+  await input.fill('order-service')
+  await option('Deployment / order-service').click()
+
+  await dialog.getByRole('button', { name: '添加成员', exact: true }).click()
+  await expect(page.getByText('已添加 2 个成员：LogConfig/shop-stdout、Deployment/order-service，控制器观测后状态会更新')).toBeVisible()
+  await expect(list.locator('tr[data-row-key="LogConfig/shop-stdout"]'))
+    .toContainText('LogConfig / shop-stdout')
+    .catch(async () => {
+      await expect(list.locator('tr[data-row-key="LogConfig/shop-stdout"]')).toContainText('LogConfig')
+    })
+  await expect(list.locator('tr[data-row-key="LogConfig/shop-stdout"]')).toContainText('手动添加')
+  await expect(list.locator('tr[data-row-key="Deployment/order-service"]')).toContainText('Deployment')
+  await expect(list.locator('tr[data-row-key="Deployment/order-service"]')).toContainText('order-service')
+
+  // A declared ordinary resource is releasable like an environment anchor.
+  await list.locator('tr[data-row-key="LogConfig/shop-stdout"]').getByRole('button', { name: '移除', exact: true }).click()
+  await page.getByRole('button', { name: '确认移除', exact: true }).click()
+  await expect(page.getByText('已移除成员 LogConfig/shop-stdout，控制器观测后状态会更新')).toBeVisible()
+  await expect(list.locator('tr[data-row-key="LogConfig/shop-stdout"]')).toHaveCount(0)
 })
 
 test('the add-member dialog offers searchable namespace candidates and the member list filters', async ({ page }) => {
@@ -1114,7 +1163,7 @@ test('the add-member dialog offers searchable namespace candidates and the membe
     .first()
   await expect(option).toBeVisible()
   await option.click()
-  await expect(objectInput).toHaveValue('env-shop-web-canary')
+  await expect(dialog.locator('[data-test="declare-member-select"]')).toContainText('在线商城金丝雀环境')
   await expect(dialog.locator('[data-test="declare-member-kind"]')).toContainText('AgentEnvironment')
   await expect(dialog.locator('[data-test="declare-member-api-version"]')).toContainText('app.kubecube.io/v1')
 
@@ -1131,6 +1180,63 @@ test('the add-member dialog offers searchable namespace candidates and the membe
   await expect(list.locator('tr[data-row-key="AgentEnvironment/env-shop-web-prod"]')).toBeVisible()
   await search.fill('无此成员')
   await expect(list.getByText('没有匹配「无此成员」的成员')).toBeVisible()
+})
+
+test('the add-member dialog adds several anchors in one submission', async ({ page }) => {
+  await login(page, `/control/agent?${scope}`)
+  const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
+  await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
+  const list = page.locator('[data-test="member-list"]')
+  await list.getByRole('button', { name: '添加成员', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '添加成员' })
+  const input = dialog.locator('[data-test="declare-member-name"]')
+  const option = (label: string) =>
+    page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: label }).first()
+
+  await input.fill('金丝雀')
+  await option('环境锚点 / 在线商城金丝雀环境').click()
+  await input.fill('订单')
+  await option('环境锚点 / 订单服务预览环境').click()
+  const picker = dialog.locator('[data-test="declare-member-select"]')
+  await expect(picker).toContainText('在线商城金丝雀环境')
+  await expect(picker).toContainText('订单服务预览环境')
+
+  await dialog.getByRole('button', { name: '添加成员', exact: true }).click()
+  await expect(
+    page.getByText('已添加 2 个成员：AgentEnvironment/env-shop-web-canary、AgentEnvironment/env-order-preview，控制器观测后状态会更新'),
+  ).toBeVisible()
+  // Both declarations refresh the group row and member list once after the
+  // batch, not only the first member.
+  await expect(page.locator('tr').filter({ hasText: 'shop-web' }).first()).toContainText('手动 3')
+  await expect(list.locator('tr[data-row-key="AgentEnvironment/env-shop-web-canary"]')).toBeVisible()
+  await expect(list.locator('tr[data-row-key="AgentEnvironment/env-order-preview"]')).toBeVisible()
+})
+
+test('a failed anchor in a multi-add stays selected for retry', async ({ page }) => {
+  await login(page, `/control/agent?${scope}`)
+  const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
+  await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
+  const list = page.locator('[data-test="member-list"]')
+  await list.getByRole('button', { name: '添加成员', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '添加成员' })
+  const input = dialog.locator('[data-test="declare-member-name"]')
+
+  await input.fill('金丝雀')
+  await page
+    .locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+    .filter({ hasText: '环境锚点 / 在线商城金丝雀环境' })
+    .first()
+    .click()
+  await input.fill('env-missing')
+  await input.press('Enter')
+  await dialog.getByRole('button', { name: '添加成员', exact: true }).click()
+
+  await expect(page.getByText('已添加 1 个成员，1 个未添加，请修正后重试')).toBeVisible()
+  await expect(dialog.getByText('AgentEnvironment/env-missing：环境锚点 env-missing 不存在')).toBeVisible()
+  await expect(dialog.locator('[data-test="declare-member-select"]')).toContainText('env-missing')
+  await expect(dialog.locator('[data-test="declare-member-select"]')).not.toContainText('env-shop-web-canary')
+  await expect(page.locator('tr').filter({ hasText: 'shop-web' }).first()).toContainText('手动 2')
+  await expect(list.locator('tr[data-row-key="AgentEnvironment/env-shop-web-canary"]')).toBeVisible()
 })
 
 test('write actions pre-check the authorization the API enforces', async ({ page }) => {

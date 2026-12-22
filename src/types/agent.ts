@@ -181,13 +181,15 @@ export interface AgentMemberList {
 }
 
 /**
- * One environment anchor in a group's namespace that a person could bind next.
+ * One namespaced object in a group's namespace that a person could declare
+ * next.
  *
  * The candidate list is a discovery aid, not stored membership: the picker
- * uses it to fill a declaration, and an anchor disappears from the list once
- * it is declared or reached through a declared member's owner chain. Only an
- * AgentEnvironment anchor is offered: environment resources join through the
- * anchor's ownerReference and cannot be declared on their own.
+ * uses it to fill a declaration, and an object disappears from the list once
+ * it is declared or reached through a declared member's owner chain. Any
+ * top-level namespaced Kubernetes or custom resource is eligible; an
+ * AgentEnvironment anchor carries the optional environment display and
+ * template names.
  */
 export interface AgentMemberCandidate extends AgentMemberRef {
   namespace?: string

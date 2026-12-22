@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, AutoComplete, Button, Form, Input, Modal, Select, Table, Tag, Tooltip, Typography, message } from 'antd'
+import { Alert, Button, Form, Input, Modal, Select, Table, Tag, Tooltip, Typography, message } from 'antd'
 import { ChevronRight, Plus, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
 import type { ResourceGroup } from '@/types/agent'
@@ -15,11 +15,13 @@ import { canDeclareMember, groupStatus, groupSubtitle } from '@/domain/agent-gro
 import { sessionModeLabel } from '@/domain/agent-session'
 import { cleanTemplatePolicy, templatePolicyIsEmpty, templatePolicyProblem } from '@/domain/agent-template-policy'
 import {
+  buildMemberTree,
   canRelease,
   DECLARE_MEMBER_HINT,
   DECLARE_MEMBER_RESOURCE,
   DECLARE_MEMBER_SUBRESOURCE,
   filterMemberRows,
+  MEMBER_LIST_DISPLAY_HINT,
   MEMBER_API_VERSIONS,
   MEMBER_API_VERSION_BY_KIND,
   MEMBER_KINDS,
@@ -27,11 +29,11 @@ import {
   memberCandidateByKey,
   memberCandidateMatches,
   memberCandidateOptions,
-  memberFromForm,
   memberDeclarationDenied,
   memberObjectLabel,
+  memberRefsFromSelection,
   releaseMessage,
-  validateMemberName,
+  type AgentMemberTreeRow,
 } from '@/domain/agent-member'
 import { useAgentAccess } from '../use-access'
 import { TemplatePolicyFields } from './GroupTemplatePolicy'
@@ -39,19 +41,15 @@ import './resource-groups.css'
 
 const environmentLabel: Record<string, string> = { prod: '生产', staging: '预发', dev: '开发' }
 
-/** Why a namespace-grain workspace cannot bind or release an environment anchor. */
-const GRAIN_MEMBER_UNAVAILABLE =
-  '受限工作空间只管理一个命名空间，不运行环境锚点（AgentEnvironment），不能绑定或解绑环境；请到完整集群工作空间创建环境并绑定资源组。'
-
 /**
  * The member list one expanded row carries.
  *
  * It is fetched when the row opens, because most readers only ever need one
- * group's membership and the answer walks the group's whole namespace. The two
- * halves stay two lists: a declared row was brought in by a person, a derived
- * row appeared because of its owner. The console says 手动添加 and 自动纳入 for
- * the two classes, and the overview uses the same words so the counts above and
- * the rows below answer to each other.
+ * group's membership and the answer walks the group's whole namespace. Declared
+ * rows are the default roots: a declared row was brought in by a person, and
+ * the derived rows it reached fold under it until someone expands it. The
+ * console says 手动添加 and 自动纳入 for the two classes, and the overview uses
+ * the same words so the counts above and the rows below answer to each other.
  */
 export function MemberList({
   api,
@@ -70,18 +68,20 @@ export function MemberList({
   showHint?: boolean
   /** The expanded list adds its own frame; the detail page already has a panel. */
   className?: string
-  /** A namespace-grain workspace cannot host environment anchors. */
+  /** A namespace-grain workspace runs no environment anchors; ordinary resources remain declarable. */
   restricted?: boolean
 }) {
   const namespace = group.metadata.namespace || ''
   const groupCluster = cluster || group.spec.cluster || ''
   const queryClient = useQueryClient()
+  const defaultKind = restricted ? 'Deployment' : MEMBER_KINDS[0]
+  const defaultApiVersion = MEMBER_API_VERSION_BY_KIND[defaultKind] || MEMBER_API_VERSIONS[0]
   const [declareOpen, setDeclareOpen] = useState(false)
   const [declaring, setDeclaring] = useState(false)
-  const [form, setForm] = useState<{ apiVersion: string; kind: string; name: string }>({
-    apiVersion: MEMBER_API_VERSIONS[0],
-    kind: MEMBER_KINDS[0],
-    name: '',
+  const [form, setForm] = useState<{ apiVersion: string; kind: string; names: string[] }>({
+    apiVersion: defaultApiVersion,
+    kind: defaultKind,
+    names: [],
   })
   const [formError, setFormError] = useState('')
   const [memberQuery, setMemberQuery] = useState('')
@@ -90,8 +90,7 @@ export function MemberList({
     queryFn: () => api.listMembers(namespace, group.metadata.name, groupCluster),
   })
   const readiness = canDeclareMember(group)
-  const grainBlocked = restricted
-  const membershipAllowed = readiness.allowed && !grainBlocked
+  const membershipAllowed = readiness.allowed
   const candidatesQuery = useQuery({
     queryKey: ['agent', 'member-candidates', groupCluster, namespace, group.metadata.name],
     queryFn: () => api.listMemberCandidates(namespace, group.metadata.name, groupCluster),
@@ -115,44 +114,40 @@ export function MemberList({
     subresource: DECLARE_MEMBER_SUBRESOURCE,
     enabled: membershipAllowed && Boolean(groupCluster && namespace),
   })
-  const permissionDenied = !grainBlocked && permission.data === false
+  const permissionDenied = permission.data === false
   const checkingPermission = membershipAllowed && permission.isLoading
   const blocked = !membershipAllowed || checkingPermission || permissionDenied
-  const unavailableReason = grainBlocked
-    ? GRAIN_MEMBER_UNAVAILABLE
-    : !readiness.allowed
-      ? readiness.reason
-      : permissionDenied
-        ? memberDeclarationDenied(namespace)
-        : ''
-  const unavailableTitle = grainBlocked ? '受限工作空间不支持绑定环境锚点' : readiness.allowed ? '没有添加成员的权限' : '暂时无法添加成员'
-  const releaseDenied = !grainBlocked && releasePermission.data === false
+  const unavailableReason = !readiness.allowed ? readiness.reason : permissionDenied ? memberDeclarationDenied(namespace) : ''
+  const unavailableTitle = readiness.allowed ? '没有添加成员的权限' : '暂时无法添加成员'
+  const releaseDenied = releasePermission.data === false
   const releaseBlocked = !membershipAllowed || releasePermission.isLoading || releaseDenied
-  const releaseBlockedReason = grainBlocked
-    ? GRAIN_MEMBER_UNAVAILABLE
-    : !readiness.allowed
-      ? readiness.reason
-      : releaseDenied
-        ? memberReleaseDenied(namespace)
-        : releasePermission.isLoading
-          ? '正在检查释放权限'
-          : ''
+  const releaseBlockedReason = !readiness.allowed
+    ? readiness.reason
+    : releaseDenied
+      ? memberReleaseDenied(namespace)
+      : releasePermission.isLoading
+        ? '正在检查释放权限'
+        : ''
   const hasDeclared = Boolean(members.data?.declared?.length)
   const candidateItems = (candidatesQuery.data?.candidates ?? []).filter(
-    (candidate) => candidate.kind === MEMBER_KINDS[0] && candidate.apiVersion === MEMBER_API_VERSIONS[0],
+    (candidate) => !restricted || candidate.kind !== 'AgentEnvironment',
   )
   const candidateOptions = memberCandidateOptions(candidateItems)
-  const candidateKinds = [...MEMBER_KINDS]
-  const candidateApiVersions = [...MEMBER_API_VERSIONS]
-  const candidateHint = grainBlocked
-    ? GRAIN_MEMBER_UNAVAILABLE
-    : candidatesQuery.isLoading
-      ? '正在查找命名空间中的环境锚点…'
-      : candidatesQuery.isError
-        ? `环境锚点读取失败（${userFacingError(candidatesQuery.error)}），仍可手动填写环境 ID。`
-        : candidateItems.length > 0
-          ? `可搜索或选择 ${candidateItems.length} 个尚未绑定的环境锚点；选择后自动填入环境 ID 与 API 版本，也可直接输入环境 ID。`
-          : '当前命名空间没有可绑定的环境锚点；可在「智能体环境」创建环境后重试，或直接输入环境 ID。'
+  const candidateKinds = Array.from(new Set<string>([...MEMBER_KINDS, ...candidateItems.map((candidate) => candidate.kind)])).filter(
+    (kind) => !restricted || kind !== 'AgentEnvironment',
+  )
+  const candidateApiVersions = Array.from(
+    new Set<string>([...MEMBER_API_VERSIONS, ...candidateItems.map((candidate) => candidate.apiVersion)]),
+  )
+  const candidateHint = candidatesQuery.isLoading
+    ? '正在查找命名空间中的可选对象…'
+    : candidatesQuery.isError
+      ? `候选对象读取失败（${userFacingError(candidatesQuery.error)}），仍可手动选择资源类型并填写对象名称。`
+      : candidateItems.length > 0
+        ? `可搜索或选择 ${candidateItems.length} 个尚未加入本组的对象（包括环境锚点、Kubernetes 资源与自定义资源）；支持一次添加多个，选择后自动匹配资源类型与 API 版本，也可直接输入对象名称。`
+        : '没有找到可选的已有对象（下级对象通常随上级自动纳入）；仍可手动选择资源类型并填写对象名称。'
+
+  const hintText = restricted ? `受限工作空间不运行环境锚点，可添加普通 Kubernetes 或自定义资源。${candidateHint}` : candidateHint
 
   const reload = () =>
     Promise.all([
@@ -165,13 +160,14 @@ export function MemberList({
       queryClient.invalidateQueries({ queryKey: ['agent', 'groups'] }),
     ])
 
-  const chooseObject = (value: string) => {
-    const candidate = memberCandidateByKey(candidateItems, value)
-    if (candidate) {
-      setForm({ apiVersion: candidate.apiVersion, kind: candidate.kind, name: candidate.name })
-    } else {
-      setForm((current) => ({ ...current, name: value }))
-    }
+  const chooseObjects = (values: string[]) => {
+    const names = [...new Set(values.map((value) => value.trim()).filter(Boolean))]
+    const picked = names.map((value) => memberCandidateByKey(candidateItems, value)).find((candidate) => candidate !== undefined)
+    setForm((current) => ({
+      ...current,
+      names,
+      ...(picked ? { apiVersion: picked.apiVersion, kind: picked.kind } : {}),
+    }))
     setFormError('')
   }
 
@@ -185,34 +181,65 @@ export function MemberList({
   }
 
   const declare = async () => {
-    // The name is validated before the call: the API rejects a malformed name
-    // with a generic 400 that gives the operator nothing to correct.
-    const nameError = validateMemberName(form.name)
-    if (nameError) {
-      setFormError(nameError)
+    // Every selected tag is validated before any call is made: the API
+    // rejects a malformed name with a generic 400 that gives the operator
+    // nothing to correct.
+    const { members, problems } = memberRefsFromSelection(form.names, candidateItems, form)
+    if (problems.length) {
+      setFormError(problems.join('；'))
       return
     }
-    const member = memberFromForm(form)
-    if (!member) {
-      setFormError('请填写完整的 API 版本、资源类型与环境 ID')
+    if (!members.length) {
+      setFormError('请选择或输入至少一个对象名称')
       return
     }
-    if (member.kind !== MEMBER_KINDS[0] || member.apiVersion !== MEMBER_API_VERSIONS[0]) {
-      setFormError('只能添加环境锚点（AgentEnvironment，app.kubecube.io/v1）')
+    if (restricted && members.some((member) => member.kind === 'AgentEnvironment')) {
+      setFormError('受限工作空间不运行环境锚点（AgentEnvironment），不能添加环境锚点；请添加普通 Kubernetes 资源或自定义资源')
       return
     }
     setDeclaring(true)
     try {
-      await api.declareMember(namespace, group.metadata.name, member, groupCluster)
-      void message.success(`已添加成员 ${member.kind}/${member.name}，控制器观测后状态会更新`)
-      setDeclareOpen(false)
-      setForm({ apiVersion: MEMBER_API_VERSIONS[0], kind: MEMBER_KINDS[0], name: '' })
-      setFormError('')
-      await reload()
-      onChanged?.()
+      const results = await Promise.allSettled(
+        members.map((member) => api.declareMember(namespace, group.metadata.name, member, groupCluster)),
+      )
+      const added = members.filter((_, index) => results[index]?.status === 'fulfilled')
+      const failed = members.flatMap((member, index) => {
+        const result = results[index]
+        return result?.status === 'rejected' ? [{ member, reason: userFacingError(result.reason) }] : []
+      })
+      if (failed.length === 0) {
+        void message.success(
+          added.length === 1
+            ? `已添加成员 ${added[0].kind}/${added[0].name}，控制器观测后状态会更新`
+            : `已添加 ${added.length} 个成员：${added.map((member) => `${member.kind}/${member.name}`).join('、')}，控制器观测后状态会更新`,
+        )
+        setDeclareOpen(false)
+        setForm({ apiVersion: defaultApiVersion, kind: defaultKind, names: [] })
+        setFormError('')
+        await reload()
+        onChanged?.()
+        return
+      }
+      if (added.length > 0) {
+        await reload()
+        onChanged?.()
+      }
+      // Keep the failed tags selected so the operator can correct or retry
+      // them without re-adding the anchors that already succeeded.
+      const failedKeys = new Set(failed.map(({ member }) => `${member.kind}/${member.name}`))
+      const failedTags = form.names.filter((value) => {
+        const candidate = memberCandidateByKey(candidateItems, value)
+        const kind = candidate?.kind ?? form.kind
+        const name = candidate?.name ?? value.trim()
+        return failedKeys.has(`${kind}/${name}`)
+      })
+      setForm((current) => ({ ...current, names: failedTags }))
+      setFormError(failed.map(({ member, reason }) => `${member.kind}/${member.name}：${reason}`).join('；'))
+      if (added.length > 0) {
+        void message.warning(`已添加 ${added.length} 个成员，${failed.length} 个未添加，请修正后重试`)
+      }
     } catch (error) {
-      // The request layer reports its own error; keep the dialog open so the
-      // name can be corrected.
+      // Keep the dialog open so the selection can be corrected.
       setFormError(userFacingError(error))
     } finally {
       setDeclaring(false)
@@ -234,15 +261,19 @@ export function MemberList({
     return <ErrorState title="成员清单读取失败" description={userFacingError(members.error)} />
   }
 
-  const rows = [...(members.data?.declared || []), ...(members.data?.derived || [])]
-  const visibleRows = filterMemberRows(rows, memberQuery)
+  const declared = members.data?.declared || []
+  const derived = members.data?.derived || []
+  const rows = [...declared, ...derived]
+  // Any declared member can be a root, not only an environment anchor: the
+  // derived rows fold under the manual member whose scope reached them.
+  const visibleRows: AgentMemberTreeRow[] = memberQuery.trim() ? filterMemberRows(rows, memberQuery) : buildMemberTree(declared, derived)
 
   return (
     <div className={cn('member-list', className)} data-test="member-list">
       <div className="member-list-toolbar mb-3 flex flex-wrap items-center justify-between gap-3">
         {showHint ? (
           <Typography.Text type="secondary" className="min-w-64 flex-1 text-xs leading-5">
-            {DECLARE_MEMBER_HINT}
+            {DECLARE_MEMBER_HINT} {MEMBER_LIST_DISPLAY_HINT}
           </Typography.Text>
         ) : (
           <span />
@@ -279,7 +310,7 @@ export function MemberList({
         {unavailableReason ? (
           <Alert
             className="mb-3"
-            type={readiness.allowed && !grainBlocked ? 'warning' : 'info'}
+            type={readiness.allowed ? 'warning' : 'info'}
             showIcon
             title={unavailableTitle}
             description={unavailableReason}
@@ -328,9 +359,8 @@ export function MemberList({
       ) : rows.length === 0 ? (
         <div className="member-list-state">
           <Typography.Text type="secondary">
-            {grainBlocked
-              ? '该组还没有成员。受限工作空间不运行环境锚点，不能创建环境或绑定组成员。'
-              : '该组还没有成员。先在「智能体环境」创建环境，再用「添加成员」把它的环境锚点绑定到本组；环境内的运行时、服务、Secret 等资源随锚点自动纳入。'}
+            该组还没有成员。用「添加成员」把一个已有的环境锚点、Kubernetes
+            资源或自定义资源加入本组；它的下级对象会自动跟着进来。受限工作空间不运行环境锚点，但可以添加普通资源。
           </Typography.Text>
         </div>
       ) : (
@@ -341,18 +371,27 @@ export function MemberList({
           pagination={false}
           size="small"
           scroll={{ x: 760 }}
+          expandable={{
+            defaultExpandAllRows: false,
+            expandRowByClick: false,
+            expandIcon: ({ expanded, onExpand, record }) =>
+              record.children?.length ? (
+                <Button
+                  type="text"
+                  size="small"
+                  className="resource-group-expand-button"
+                  icon={<ChevronRight size={15} strokeWidth={1.8} />}
+                  aria-label={`${expanded ? '收起' : '展开'} ${record.kind}/${record.name} 的自动纳入成员`}
+                  aria-expanded={expanded}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    onExpand(record, event)
+                  }}
+                />
+              ) : null,
+          }}
           locale={memberQuery.trim() ? { emptyText: `没有匹配「${memberQuery.trim()}」的成员` } : undefined}
           columns={[
-            {
-              title: '来源',
-              key: 'class',
-              width: 104,
-              render: (_, row) => (
-                <Tag color={row.class === 'declared' ? toneTagColor('info') : 'default'} className="!mr-0 !px-1.5 text-2xs">
-                  {row.class === 'declared' ? '手动添加' : '自动纳入'}
-                </Tag>
-              ),
-            },
             {
               title: '对象',
               key: 'object',
@@ -373,11 +412,21 @@ export function MemberList({
               ),
             },
             {
+              title: '来源',
+              key: 'class',
+              width: 104,
+              render: (_, row) => (
+                <Tag color={row.class === 'declared' ? toneTagColor('info') : 'default'} className="!mr-0 !px-1.5 text-2xs">
+                  {row.class === 'declared' ? '手动添加' : '自动纳入'}
+                </Tag>
+              ),
+            },
+            {
               title: '纳入原因',
               key: 'why',
               render: (_, row) =>
                 row.class === 'declared' ? (
-                  <span className="text-xs text-ink-weak">手动加入：给环境锚点打上了本组标签</span>
+                  <span className="text-xs text-ink-weak">手动加入：给它打上了本组标签</span>
                 ) : (
                   <span className="text-xs text-ink-weak">
                     它是 <span className="member-owner">{row.derivedFrom || '上级对象'}</span> 的下级，随上级自动进入本组，无需手动添加
@@ -409,15 +458,10 @@ export function MemberList({
                       移除
                     </Button>
                   </Tooltip>
-                ) : row.class === 'declared' ? (
-                  // Only an environment anchor can be released; a legacy
-                  // labelled resource keeps its row but has no manual removal.
-                  <Typography.Text type="secondary" className="text-xs">
-                    不可移除
-                  </Typography.Text>
                 ) : (
                   // A derived member is in the group because its owner is; the
-                  // owner chain would put it back on the next reconcile.
+                  // owner chain would put it back on the next reconcile. Only
+                  // declared members are ever manually added or removed.
                   <Typography.Text type="secondary" className="text-xs">
                     随上级
                   </Typography.Text>
@@ -438,34 +482,40 @@ export function MemberList({
         <Alert className="mb-3" type="info" showIcon title={DECLARE_MEMBER_HINT} description={MEMBER_OBJECT_EXPLANATION} />
         <Form layout="vertical">
           <Form.Item
-            label="环境锚点"
+            label="对象"
             required
             validateStatus={formError ? 'error' : undefined}
             help={formError || undefined}
             extra={
               <Typography.Text data-test="member-candidate-hint" type={candidatesQuery.isError ? 'warning' : 'secondary'}>
-                {candidateHint}
+                {hintText}
               </Typography.Text>
             }
           >
-            <AutoComplete
-              value={form.name}
+            <Select
+              mode="tags"
+              value={form.names}
               options={candidateOptions}
-              onChange={chooseObject}
+              onChange={chooseObjects}
+              tokenSeparators={[',', '，', '\n']}
+              allowClear
+              className="w-full"
               showSearch={{
                 filterOption: (input, option) => {
                   const candidate = memberCandidateByKey(candidateItems, String(option?.value || ''))
                   return candidate ? memberCandidateMatches(candidate, input) : true
                 },
               }}
-            >
-              <Input data-test="declare-member-name" maxLength={253} placeholder="输入环境名称或环境 ID，或选择已有环境锚点" />
-            </AutoComplete>
+              notFoundContent={null}
+              placeholder="搜索并选择已有对象，或选择下方资源类型后输入名称回车（可添加多个）"
+              data-test="declare-member-select"
+              components={{ input: <input data-test="declare-member-name" /> }}
+            />
           </Form.Item>
           <Form.Item
             label="资源类型"
             required
-            extra="只允许手动添加环境锚点（AgentEnvironment）；环境内的运行时、服务、Secret 等资源随锚点自动纳入，不能单独添加或移除。"
+            extra="用于手动输入的对象名称。选择已有对象后会自动匹配类型与 API 版本；环境内的运行时、服务、Secret 等资源随环境锚点自动纳入，但普通资源与自定义资源也可以单独添加。"
           >
             <Select
               value={form.kind}
@@ -474,7 +524,7 @@ export function MemberList({
               data-test="declare-member-kind"
             />
           </Form.Item>
-          <Form.Item label="API 版本" required extra="环境锚点固定使用 app.kubecube.io/v1，选择已有锚点后自动匹配。">
+          <Form.Item label="API 版本" required extra="选择资源类型或已有对象后会自动匹配；一般不需要手动修改。">
             <Select
               value={form.apiVersion}
               options={candidateApiVersions.map((value) => ({ label: value, value }))}
@@ -656,8 +706,8 @@ export function ResourceGroupsView({
                 api={api}
                 group={record}
                 cluster={record.spec.cluster || scope.cluster}
-                className="member-list-expanded"
                 restricted={restricted}
+                className="member-list-expanded"
                 onChanged={() => setWatchUntil(Date.now() + 35_000)}
               />
             ),
@@ -769,8 +819,8 @@ export function ResourceGroupsView({
           title="资源组把要交给 AI 使用的对象圈在一起"
           description={
             restricted
-              ? `受限工作空间不运行环境锚点，不能为组绑定成员；创建组后可直接创建只读会话，读取范围由组默认授权决定。资源组将创建于受限工作空间 ${scope.cluster} / ${scope.namespace}。`
-              : `例如把在线商城的环境放进来。先在「智能体环境」创建环境，再在组里绑定它的环境锚点，组就绪后 AI 会话才能读取环境及其资源。资源组将创建于 ${scope.cluster} / ${scope.namespace}。`
+              ? `受限工作空间不运行环境锚点，不能绑定环境；创建组后可以添加普通 Kubernetes 或自定义资源，并创建只读会话。资源组将创建于受限工作空间 ${scope.cluster} / ${scope.namespace}。`
+              : `把要交给 AI 使用的环境锚点、Kubernetes 资源或自定义资源加入组；例如绑定在线商城的环境锚点，环境及其资源会随锚点纳入。资源组将创建于 ${scope.cluster} / ${scope.namespace}。`
           }
         />
         {createDenied ? (

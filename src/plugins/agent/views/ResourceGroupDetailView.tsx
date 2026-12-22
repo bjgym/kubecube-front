@@ -8,6 +8,7 @@ import { PageHeader } from '@/shell/components/PageHeader.tsx'
 import { ErrorState, LoadingState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import type { ResourceGroup } from '@/types/agent'
+import { MEMBER_LIST_DISPLAY_HINT } from '@/domain/agent-member'
 import {
   groupConditionDetail,
   groupConditionHealthy,
@@ -95,8 +96,8 @@ export function ResourceGroupDetailView({
         description={
           record
             ? restricted
-              ? '受限工作空间不能绑定环境锚点；直接创建只读会话并接入 AI，读取范围由组默认授权决定。'
-              : '先绑定环境锚点作为组成员，再创建会话并接入 AI；额外读取范围在对应会话中追加。'
+              ? '受限工作空间不能绑定环境锚点，但可以添加普通 Kubernetes 或自定义资源；随后创建只读会话并接入 AI，读取范围由组默认授权决定。'
+              : '先把环境锚点、Kubernetes 资源或自定义资源加入资源组，再创建会话并接入 AI；额外读取范围在对应会话中追加。'
             : '查看资源组的状态、成员、AI 会话与接入配置。'
         }
         actions={
@@ -172,7 +173,8 @@ export function ResourceGroupDetailView({
                 <PanelBody>
                   <Section
                     title="组成员"
-                    description="AI 只能读取这里列出的对象及其下级对象。点击「添加成员」把环境锚点绑定到本组；环境内的运行时、服务、Secret 等资源随锚点自动纳入，无需逐个添加。"
+
+                    description={`AI 只能读取这里列出的对象及其下级对象。点击「添加成员」把已有的环境锚点、Kubernetes 资源或自定义资源加入本组；任何成员的下级对象都会随上级自动纳入。${MEMBER_LIST_DISPLAY_HINT}`}
                   >
                     {!restricted ? <GroupDefaultScope api={api} group={record} /> : null}
                     <MemberList

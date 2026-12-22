@@ -13,7 +13,7 @@ export const AGENT_GUIDE_STEPS: readonly AgentGuideStep[] = [
   },
   {
     title: '添加成员',
-    description: '把环境锚点绑定到组；组就绪后 AI 才能读取环境及其资源。',
+    description: '把环境锚点、Kubernetes 资源或自定义资源加入组；组就绪后 AI 才能读取成员及其下级资源。',
   },
   {
     title: '建会话并接入 AI',
@@ -29,8 +29,8 @@ export const AGENT_GUIDE_STEPS: readonly AgentGuideStep[] = [
  * The two steps a namespace-grain workspace actually has.
  *
  * A namespace-grain member runs no environment anchor CRD, so it cannot create
- * environments or bind their anchors; it has no manual members to add. It
- * still has resource groups and readonly sessions, and no authorizations,
+ * environments or bind their anchors, but ordinary Kubernetes and custom
+ * resources can still be declared as members. It has no authorizations,
  * permission requests or change approvals, so the guide keeps only the steps
  * that can actually be completed.
  */
@@ -38,6 +38,10 @@ export const AGENT_GUIDE_STEPS_GRAIN: readonly AgentGuideStep[] = [
   {
     title: '建资源组',
     description: '在受限工作空间里新建资源组，圈定只读会话可以读取的应用。',
+  },
+  {
+    title: '添加成员',
+    description: '把普通 Kubernetes 资源或自定义资源加入组；受限工作空间不能绑定环境锚点。',
   },
   {
     title: '建只读会话并接入 AI',
@@ -71,8 +75,8 @@ export interface AgentGuideOptions {
  * group is the place from which a session is created. The final step is
  * conditional — it appears when the AI files a request or a change — so the
  * guide never claims it is waiting for a normal setup to finish it. A grain
- * workspace has no environment anchors to bind, so its readonly flow goes
- * straight from the group list to creating a readonly session.
+ * workspace can declare ordinary resources but cannot bind an environment
+ * anchor; its readonly flow still adds a member before creating a session.
  */
 export function agentGuideState(groups: ResourceGroup[], options: AgentGuideOptions = {}): AgentGuideState {
   const restricted = options.restricted === true
@@ -90,10 +94,17 @@ export function agentGuideState(groups: ResourceGroup[], options: AgentGuideOpti
   }
 
   if (restricted) {
+    if (!ready.length) {
+      return {
+        current: 1,
+        action: { type: 'open', label: '打开资源组，添加成员', group: needsMembers[0] ?? groups[0]! },
+        summary: `已有 ${groups.length} 个资源组，但还没有一个就绪。受限工作空间不能绑定环境锚点，但可以在资源组里添加 Kubernetes 或自定义资源。`,
+      }
+    }
     return {
-      current: 1,
-      action: { type: 'open', label: '打开资源组，创建只读会话', group: ready[0] ?? groups[0]! },
-      summary: '受限工作空间不能绑定环境锚点；打开资源组，创建只读会话并接入 AI。',
+      current: 2,
+      action: { type: 'open', label: '打开资源组，创建只读会话', group: ready[0]! },
+      summary: `有 ${ready.length} 个资源组已就绪。打开一个资源组，创建只读会话并接入 AI。`,
     }
   }
 
@@ -101,7 +112,7 @@ export function agentGuideState(groups: ResourceGroup[], options: AgentGuideOpti
     return {
       current: 1,
       action: { type: 'open', label: '打开资源组，添加成员', group: needsMembers[0] ?? groups[0]! },
-      summary: `已有 ${groups.length} 个资源组，但还没有一个就绪。打开一个资源组，绑定一个环境锚点后它就会就绪。`,
+      summary: `已有 ${groups.length} 个资源组，但还没有一个就绪。打开一个资源组，添加一个成员后它就会就绪。`,
     }
   }
 

@@ -67,13 +67,13 @@ test('a namespace-grain workspace opens the readonly agent centre instead of a w
   await expect(sidebar.getByRole('button', { name: '策略', exact: true })).toHaveCount(0)
   await expect(sidebar.getByRole('button', { name: '授权', exact: true })).toHaveCount(0)
 
-  // The guide is data-aware and describes only the two readonly steps.
+  // The guide is data-aware and describes only the three readonly steps.
   const guide = page.locator('[data-test="agent-guide"]')
   await expect(guide).toBeVisible()
-  await expect(guide.locator('.ant-steps-item')).toHaveCount(2)
+  await expect(guide.locator('.ant-steps-item')).toHaveCount(3)
   await expect(guide.getByText('建资源组', { exact: true })).toBeVisible()
+  await expect(guide.getByText('添加成员', { exact: true })).toBeVisible()
   await expect(guide.getByText('建只读会话并接入 AI', { exact: true })).toBeVisible()
-  await expect(guide.getByText('添加成员', { exact: true })).toHaveCount(0)
   await expect(guide.getByText('按需授权与审批', { exact: true })).toHaveCount(0)
   // The seeded grain group is ready, so the guide opens it for a readonly session.
   await expect(guide.locator('[data-test="agent-guide-action"]')).toContainText('打开资源组，创建只读会话')
@@ -82,8 +82,8 @@ test('a namespace-grain workspace opens the readonly agent centre instead of a w
   const vendorRow = page.locator('tr').filter({ hasText: 'vendor-portal' }).first()
   await expect(vendorRow).toBeVisible()
   await expect(vendorRow).toContainText('供应商门户')
-  await expect(vendorRow).toContainText('手动 0')
-  await expect(vendorRow).toContainText('空组')
+  await expect(vendorRow).toContainText('手动 1')
+  await expect(vendorRow).toContainText('就绪')
   await expect(page.locator('tr').filter({ hasText: 'shop-web' })).toHaveCount(0)
 })
 
@@ -133,14 +133,29 @@ test('grain creates a group and connects a readonly session without binding memb
   await expect(page.getByText('沙箱与到期', { exact: true })).toHaveCount(0)
   await expect(page.getByRole('columnheader', { name: '到期', exact: true })).toBeVisible()
 
-  // --- a grain group cannot bind an environment anchor ---
+  // --- a grain group can add ordinary Kubernetes resources ---
   const list = page.locator('[data-test="member-list"]')
-  await expect(list.getByText('受限工作空间不支持绑定环境锚点')).toBeVisible()
-  await expect(list.getByText('受限工作空间只管理一个命名空间，不运行环境锚点（AgentEnvironment）', { exact: false })).toBeVisible()
-  await expect(list.getByRole('button', { name: '添加成员', exact: true })).toBeDisabled()
-  await expect(list.getByText('该组还没有成员。受限工作空间不运行环境锚点', { exact: false })).toBeVisible()
-  await expect(detailStatus).toHaveText('空组')
-  await expect(detailStatus).toHaveAttribute('data-phase', 'Empty')
+  await expect(list.getByRole('button', { name: '添加成员', exact: true })).toBeEnabled()
+  await expect(list.getByText('该组还没有成员。用「添加成员」把一个已有的环境锚点、Kubernetes', { exact: false })).toBeVisible()
+  await list.getByRole('button', { name: '添加成员', exact: true }).click()
+  const memberDialog = page.getByRole('dialog', { name: '添加成员' })
+  await expect(memberDialog).toBeVisible()
+  await expect(memberDialog.locator('[data-test="declare-member-kind"]')).toContainText('Deployment')
+  const objectInput = memberDialog.locator('[data-test="declare-member-name"]')
+  await objectInput.click()
+  await objectInput.fill('vendor-portal-api')
+  await page
+    .locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+    .filter({ hasText: 'Deployment / vendor-portal-api' })
+    .first()
+    .click()
+  await memberDialog.getByRole('button', { name: '添加成员', exact: true }).click()
+  await expect(page.getByText('已添加成员 Deployment/vendor-portal-api，控制器观测后状态会更新')).toBeVisible()
+  await expect(list.locator('tr[data-row-key="Deployment/vendor-portal-api"]')).toBeVisible()
+  await expect(list.locator('tr[data-row-key="Deployment/vendor-portal-api"]')).toContainText('手动添加')
+  await expect(detailStatus).toHaveText('就绪')
+  await expect(detailStatus).toHaveAttribute('data-phase', 'Ready')
+  await expect(detailStatus).toHaveAttribute('data-tone', 'success')
 
   // --- create a readonly session: no sandbox option, no sandbox TTL ---
   await page.locator('[data-test="create-session"]').click()
@@ -184,11 +199,11 @@ test('grain creates a group and connects a readonly session without binding memb
   await expect(page).toHaveURL(/\/control\/agent/)
   const createdRow = page.locator('tr').filter({ hasText: groupName }).first()
   await expect(createdRow).toBeVisible()
-  await expect(createdRow).toContainText('手动 0')
-  await expect(createdRow).toContainText('空组')
+  await expect(createdRow).toContainText('手动 1')
+  await expect(createdRow).toContainText('就绪')
 })
 
-test('grain group pages refuse member candidates and release', async ({ page }) => {
+test('grain group pages offer ordinary member candidates and release', async ({ page }) => {
   await login(page, grainPath)
   await page.locator('[data-test="group-vendor-portal"]').click()
   await expect(page).toHaveURL(/\/control\/agent\/resource-groups\/vendor-prod\/vendor-portal/)
@@ -197,10 +212,35 @@ test('grain group pages refuse member candidates and release', async ({ page }) 
   await expect(page.getByRole('button', { name: /额外授权/ })).toHaveCount(0)
 
   const list = page.locator('[data-test="member-list"]')
-  await expect(list.getByText('受限工作空间不支持绑定环境锚点')).toBeVisible()
-  await expect(list.getByRole('button', { name: '添加成员', exact: true })).toBeDisabled()
-  await expect(list.getByRole('button', { name: '移除', exact: true })).toHaveCount(0)
-  await expect(list.getByText('该组还没有成员。受限工作空间不运行环境锚点', { exact: false })).toBeVisible()
+  await expect(list.locator('tr[data-row-key="Deployment/vendor-portal"]')).toBeVisible()
+  await list.getByRole('button', { name: '添加成员', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '添加成员' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('[data-test="member-candidate-hint"]')).toContainText('受限工作空间不运行环境锚点')
+
+  // The object can be found by typing its name and chosen from the list; the
+  // kind and API version follow the chosen object instead of being guessed.
+  const objectInput = dialog.locator('[data-test="declare-member-name"]')
+  await objectInput.click()
+  await objectInput.fill('vendor-portal-config')
+  const option = page
+    .locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+    .filter({ hasText: 'ConfigMap / vendor-portal-config' })
+    .first()
+  await expect(option).toBeVisible()
+  await option.click()
+  await expect(dialog.locator('[data-test="declare-member-kind"]')).toContainText('ConfigMap')
+  await expect(dialog.locator('[data-test="declare-member-api-version"]')).toContainText('v1')
+
+  await dialog.getByRole('button', { name: '添加成员', exact: true }).click()
+  await expect(page.getByText('已添加成员 ConfigMap/vendor-portal-config，控制器观测后状态会更新')).toBeVisible()
+  const declaredRow = list.locator('tr[data-row-key="ConfigMap/vendor-portal-config"]')
+  await expect(declaredRow).toBeVisible()
+
+  await declaredRow.getByRole('button', { name: '移除', exact: true }).click()
+  await page.getByRole('button', { name: '确认移除', exact: true }).click()
+  await expect(page.getByText('已移除成员 ConfigMap/vendor-portal-config，控制器观测后状态会更新')).toBeVisible()
+  await expect(list.locator('tr[data-row-key="ConfigMap/vendor-portal-config"]')).toHaveCount(0)
 })
 
 test('a grain approval bookmark shows an unsupported notice while the old authorization tab lands on groups', async ({ page }) => {
