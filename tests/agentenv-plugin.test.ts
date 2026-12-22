@@ -5,6 +5,7 @@ import { agentPlugin } from '@/plugins/agent'
 import { agentenvPlugin } from '@/plugins/agentenv'
 import { BASELINE_PATH, BASELINE_PROJECTS_PATH, baselinePlugin } from '@/plugins/baseline'
 import { AuthService } from '@/shell/auth-service'
+import { AssistantContextService } from '@/shell/assistant-context-service'
 import { FeatureService } from '@/shell/feature-service'
 import { PluginManagerService } from '@/shell/plugin-manager'
 import { PolicyService } from '@/shell/policy-service'
@@ -30,6 +31,7 @@ async function createContext() {
   await ctx.plugin(class extends PolicyService {})
   await ctx.plugin(class extends UiService {})
   await ctx.plugin(class extends AuthService {})
+  await ctx.plugin(class extends AssistantContextService {})
   await ctx.plugin(class extends FeatureService {})
   await ctx.plugin(class extends ScopeService {})
   await ctx.plugin(class extends ThemeService {})
@@ -56,27 +58,25 @@ describe('agent environment plugins', () => {
     expect(ctx.ui.list('nav.menu')).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: 'ctrl-baseline' }), expect.objectContaining({ id: 'ctrl-agentenv' })]),
     )
-    expect(ctx.ui.list('nav.menu')).toEqual(
-      expect.arrayContaining([expect.objectContaining({ id: 'ctrl-agentenv-ai-environments', parentId: 'ctrl-agentenv' })]),
-    )
+    expect(ctx.ui.list('nav.menu').some((entry) => entry.id === 'ctrl-agentenv-ai-environments')).toBe(false)
+    expect(ctx.ui.list('floating').some((entry) => entry.id === 'kubecube-assistant')).toBe(true)
+    expect(ctx.assistantContext.collect().page).toMatchObject({ path: expect.any(String) })
     expect(ctx.router.redirectTarget(BASELINE_PATH)).toBe(BASELINE_PROJECTS_PATH)
     expect(ctx.router.resolve(BASELINE_PROJECTS_PATH)).not.toBeNull()
-    expect(ctx.router.resolve('/control/agentenv/ai-environments')).not.toBeNull()
+    expect(ctx.router.resolve('/control/agentenv/environments')).not.toBeNull()
 
     await ctx.plugins.deactivate('kubecube-agentenv')
     expect(ctx.ui.list('nav.menu').some((entry) => entry.id === 'ctrl-agentenv')).toBe(false)
-    expect(ctx.ui.list('nav.menu').some((entry) => entry.id === 'ctrl-agentenv-ai-environments')).toBe(false)
+    expect(ctx.ui.list('floating').some((entry) => entry.id === 'kubecube-assistant')).toBe(false)
     expect(ctx.ui.list('nav.menu').some((entry) => entry.id === 'ctrl-baseline')).toBe(true)
     expect(ctx.router.resolve('/control/agentenv/environments')).toBeNull()
-    expect(ctx.router.resolve('/control/agentenv/ai-environments')).toBeNull()
     expect(ctx.router.resolve(BASELINE_PROJECTS_PATH)).not.toBeNull()
 
     await ctx.plugins.activate('kubecube-agentenv')
     expect(ctx.ui.list('nav.menu').some((entry) => entry.id === 'ctrl-agentenv')).toBe(true)
-    expect(ctx.ui.list('nav.menu').some((entry) => entry.id === 'ctrl-agentenv-ai-environments')).toBe(true)
+    expect(ctx.ui.list('floating').some((entry) => entry.id === 'kubecube-assistant')).toBe(true)
     expect(ctx.ui.list('nav.menu').some((entry) => entry.id === 'ctrl-baseline')).toBe(true)
     expect(ctx.router.resolve('/control/agentenv/environments')).not.toBeNull()
-    expect(ctx.router.resolve('/control/agentenv/ai-environments')).not.toBeNull()
     expect(JSON.parse(localStorage.getItem('kubecube-cordis.disabled-plugins') ?? '[]')).toEqual([])
   })
 
@@ -107,7 +107,7 @@ describe('agent environment plugins', () => {
     for (const id of ['ctrl-baseline', 'ctrl-agentenv', 'ctrl-agent']) {
       expect(menu.find((entry) => entry.id === id)?.area, `${id} menu area`).toBe('workspace')
     }
-    for (const id of ['ctrl-baseline-projects', 'ctrl-agentenv-environments', 'ctrl-agentenv-ai-environments']) {
+    for (const id of ['ctrl-baseline-projects', 'ctrl-agentenv-environments']) {
       expect(menu.find((entry) => entry.id === id)?.area, `${id} menu area`).toBe('workspace')
     }
 

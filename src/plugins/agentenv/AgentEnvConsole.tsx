@@ -3,7 +3,6 @@ import { useState } from 'react'
 import { AgentEnvContextStore } from './domain/context'
 import type { AgentEnvScope, AgentEnvContext as AgentEnvContextValue } from './domain/context'
 import type { AgentEnvApi } from './domain/api'
-import { AIEnvironmentsView } from './views/AIEnvironmentsView'
 import { CredentialsView } from './views/CredentialsView'
 import { EnvTemplatesView } from './views/EnvTemplatesView'
 import { EnvironmentsView } from './views/EnvironmentsView'
@@ -13,7 +12,7 @@ import { RunsView } from './views/RunsView'
 import './agentenv.css'
 
 export type AgentEnvView =
-  'environments' | 'ai-environments' | 'templates' | 'middleware-templates' | 'middleware-instances' | 'gateways' | 'credentials' | 'runs'
+  'environments' | 'templates' | 'middleware-templates' | 'middleware-instances' | 'gateways' | 'credentials' | 'runs'
 
 export function AgentEnvConsole({
   api,
@@ -61,7 +60,6 @@ export function AgentEnvConsole({
             }}
           />
         ) : null}
-        {activeView === 'ai-environments' ? <AIEnvironmentsView context={context} /> : null}
         {activeView === 'templates' ? <EnvTemplatesView context={context} /> : null}
         {activeView === 'middleware-templates' ? (
           <MiddlewareTemplatesView context={context} onDeployed={() => onNavigate('middleware-instances')} />

@@ -249,7 +249,7 @@ export function ResourceGroupDetailView({
             <PanelBody>
               <Section
                 title="高级配置"
-                description="会话、组成员、授权、沙箱网络与状态条件，供技术人员使用；AI 工作环境在“智能体环境”中准备。"
+                description="会话、组成员、授权、沙箱网络与状态条件，供技术人员使用；环境与运行时在“智能体环境”中管理。"
               >
                 <Button onClick={() => setAdvancedOpen((value) => !value)}>{advancedOpen ? '收起高级配置' : '展开高级配置'}</Button>
               </Section>

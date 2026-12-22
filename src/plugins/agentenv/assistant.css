@@ -1,0 +1,100 @@
+.assistant-launcher {
+  box-shadow: var(--shadow-hover);
+}
+
+.assistant-panel {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px 16px;
+}
+
+.assistant-context-hint {
+  font-size: 12px;
+}
+
+.assistant-runtime-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-line-soft);
+  border-radius: var(--radius-md);
+  background: var(--color-lane);
+}
+
+.assistant-runtime-error {
+  font-size: 12px;
+}
+
+.assistant-conversation-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.assistant-conversation-bar .ant-select {
+  min-width: 0;
+  flex: 1;
+}
+
+.assistant-turns {
+  display: flex;
+  min-height: 180px;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.assistant-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.assistant-turn-prompt {
+  align-self: flex-end;
+  max-width: 88%;
+  padding: 8px 10px;
+  border-radius: 10px 10px 2px 10px;
+  border: 1px solid var(--color-line-soft);
+  background: var(--color-accent-soft);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.assistant-turn-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.assistant-turn-output {
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--color-line-soft);
+  border-radius: var(--radius-md);
+  background: var(--color-lane);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.assistant-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-line-soft);
+}
+
+.assistant-composer .ant-input-textarea {
+  min-width: 0;
+  flex: 1;
+}

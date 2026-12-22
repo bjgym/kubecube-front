@@ -1,8 +1,9 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Alert } from 'antd'
-import { Bot, Boxes, Database, KeyRound, LayoutTemplate, Network, Package, ScrollText, Sparkles } from 'lucide-react'
+import { Bot, Boxes, Database, KeyRound, LayoutTemplate, Network, Package, ScrollText } from 'lucide-react'
 import { useMemo } from 'react'
 import { AgentEnvConsole, type AgentEnvView } from './AgentEnvConsole'
+import { AssistantLauncher } from './AssistantPanel'
 import { AgentEnvApi } from './domain/api'
 import { clusterIsRestricted } from '@/domain/cluster-grain'
 import { useAuthState } from '@/shell/auth-service'
@@ -18,7 +19,6 @@ const agentEnvViews: Array<{
   order: number
 }> = [
   { view: 'environments', label: '运行时实例', icon: Boxes, order: 10 },
-  { view: 'ai-environments', label: 'AI 工作环境', icon: Sparkles, order: 15 },
   { view: 'templates', label: '运行时模版', icon: LayoutTemplate, order: 20 },
   { view: 'middleware-templates', label: '中间件模板', icon: Package, order: 30 },
   { view: 'middleware-instances', label: '中间件实例', icon: Database, order: 40 },
@@ -69,7 +69,7 @@ export function AgentEnvStandalonePage({ ctx, view }: { ctx: Context; view?: str
 
 export const agentenvPlugin: Plugin.Object<void> = {
   name: 'kubecube-agentenv',
-  inject: ['ui', 'auth', 'scope', 'router', 'policy'],
+  inject: ['ui', 'auth', 'scope', 'router', 'policy', 'assistantContext'],
   apply(ctx: Context) {
     ctx.ui.place('nav.menu', {
       id: 'ctrl-agentenv',
@@ -102,5 +102,42 @@ export const agentenvPlugin: Plugin.Object<void> = {
       component: (props) => <AgentEnvStandalonePage ctx={ctx} view={props.params.view} />,
     })
     ctx.router.registerRedirect(AGENTENV_PATH, `${AGENTENV_PATH}/environments`)
+
+    // Global KubeCube Assistant entry: a per-user console drawer, independent of
+    // the assistant's own runtime lifecycle and available on every workspace page.
+    ctx.ui.place('floating', {
+      id: 'kubecube-assistant',
+      order: 20,
+      component: () => <AssistantLauncher ctx={ctx} />,
+    })
+
+    // Structured page context contributed by the workspace shell: the four-level
+    // scope and, on resource-group detail routes, the logical group reference.
+    ctx.effect(() =>
+      ctx.assistantContext.register('kubecube-workspace', () => {
+        const scope = ctx.scope.list()
+        const resolved = ctx.router.resolve(ctx.router.path)
+        const params = resolved?.params ?? {}
+        const page: Record<string, unknown> = {
+          workspace: {
+            cluster: scope.cluster,
+            namespace: scope.namespace,
+            tenant: scope.tenant,
+            project: scope.project,
+            all_namespaces: scope.allNamespaces,
+          },
+        }
+        if (ctx.router.path.startsWith('/control/agent/resource-groups/') && params.namespace && params.name) {
+          page.resource_group = {
+            apiVersion: 'app.kubecube.io/v1',
+            kind: 'ResourceGroup',
+            cluster: scope.cluster,
+            namespace: params.namespace,
+            name: params.name,
+          }
+        }
+        return page
+      }),
+    )
   },
 }
