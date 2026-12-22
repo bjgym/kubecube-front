@@ -2,6 +2,8 @@
 
 ## Feature
 
+- add the global KubeCube Assistant drawer to the console: a floating entry on every workspace page opens a per-user conversation panel with runtime state/controls, owner-scoped conversations, page-context preview, message sending, turn polling/cancel and structured UI-action execution against registered console routes only; page plugins contribute sanitized context through the `assistantContext` service.
+- remove the legacy AI working environment page, dialog, workbench, API/domain module and mock state from the agentenv console, along with the old resource-group AI-environment session onboarding extra; the resource-group and session surfaces no longer call `ai-environments` or `/mcp/group`.
 - trim the resource-group list status column to one concise status: an empty group reads 空组 instead of the verbose Ready and Pending explanation, while a group with members keeps its phase badge; the full condition text stays on the group's detail page.
 - make every resource-group row in 智能体申请中心 open the group's detail page, not only its name link; the member expand button still expands the group's member list in place without navigating.
 - move 智能体申请中心's 资源组, 审批 and 策略 from an in-page tab control into a 工作空间 sidebar submenu at `/control/agent/resource-groups`, `/control/agent/approvals` and `/control/agent/policies`: the three entries share the page's existing identity and namespace-grain rules (策略 is manager-only, grain keeps 资源组), and old `/control/agent?tab=...` bookmarks plus the legacy session, permission, change-request and request paths still land on the surface they name.

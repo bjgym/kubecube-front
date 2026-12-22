@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { Context } from '@deepseek-ai/cordis'
 import { App } from './shell/app.tsx'
 import { ActionsService } from './shell/actions-service.ts'
+import { AssistantContextService } from './shell/assistant-context-service.ts'
 import { AuthService } from './shell/auth-service.ts'
 import { FeatureService } from './shell/feature-service.ts'
 import { HttpService } from './shell/http-service.ts'
@@ -71,6 +72,7 @@ export async function boot(): Promise<Context> {
   await ctx.plugin(class extends FeatureService {})
   await ctx.plugin(class extends ScopeService {})
   await ctx.plugin(class extends ActionsService {})
+  await ctx.plugin(class extends AssistantContextService {})
   await ctx.plugin(class extends PluginManagerService {})
   await ctx.plugin(class extends RuntimePluginService {})
   await ctx.plugin(class extends PluginCenterService {})
