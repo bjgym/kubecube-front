@@ -30,6 +30,7 @@ import { navPlugin } from './plugins/nav.tsx'
 import { netmgmtPlugin } from './plugins/netmgmt/index.tsx'
 import { openapiPlugin } from './plugins/openapi/index.tsx'
 import { platformClusterPlugin } from './plugins/platform-cluster/index.tsx'
+import { platformMcpPlugin } from './plugins/platform-mcp/index.tsx'
 import { platformOrgPlugin } from './plugins/platform-org/index.tsx'
 import { toolsPlugin } from './plugins/tools/index.tsx'
 import { workspaceOverviewPlugin } from './plugins/workspace-overview/index.tsx'
@@ -57,6 +58,7 @@ export const MANIFEST: DeclaredPlugin[] = [
   { name: 'kubecube-cloudshell', label: 'Cloud Shell', plugin: cloudShellPlugin },
   { name: 'kubecube-tools', label: '常用工具', plugin: toolsPlugin },
   { name: 'kubecube-openapi', label: '开放密钥', plugin: openapiPlugin },
+  { name: 'kubecube-platform-mcp', label: '平台 MCP 与助手', plugin: platformMcpPlugin, core: true },
 ]
 
 export async function boot(): Promise<Context> {

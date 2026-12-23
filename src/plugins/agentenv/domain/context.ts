@@ -10,6 +10,9 @@ export interface AgentEnvScope {
   allNamespaces?: boolean
   /** Namespaces the workspace scope can currently reach. */
   namespaces?: string[]
+  /** Tenant/project choices the session migration wizard can prefill. */
+  tenants?: Array<{ name: string; uid?: string }>
+  projects?: Array<{ name: string; uid?: string }>
 }
 
 export interface AgentEnvContext {
@@ -18,6 +21,8 @@ export interface AgentEnvContext {
   platformAdmin?: boolean
   /** A namespace-grain workspace: only readonly AI environments are available. */
   restricted?: boolean
+  /** Signed-in account used as the owner of a migrated resource session. */
+  currentUser?: string
 }
 
 export const AgentEnvContextStore = createContext<AgentEnvContext | null>(null)

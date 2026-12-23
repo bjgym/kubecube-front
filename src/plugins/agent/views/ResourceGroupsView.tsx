@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Form, Input, Modal, Select, Table, Tag, Tooltip, Typography, message } from 'antd'
 import { ChevronRight, Plus, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
-import type { ResourceGroup } from '@/types/agent'
+import type { AgentMemberView, ResourceGroup } from '@/types/agent'
 import type { AgentApi } from '@/api/agent'
 import { agentGroupsQueryKey, agentListsAllNamespaces, listGroupsForScope, type AgentScope } from '../scope'
 import { userFacingError } from '../../shared'
@@ -59,6 +59,7 @@ export function MemberList({
   showHint = true,
   className,
   restricted = false,
+  onAccessResource,
 }: {
   api: AgentApi
   group: ResourceGroup
@@ -70,6 +71,8 @@ export function MemberList({
   className?: string
   /** A namespace-grain workspace runs no environment anchors; ordinary resources remain declarable. */
   restricted?: boolean
+  /** Open the session wizard prefilled to one member for single-resource AI access. */
+  onAccessResource?: (member: AgentMemberView) => void
 }) {
   const namespace = group.metadata.namespace || ''
   const groupCluster = cluster || group.spec.cluster || ''
@@ -436,36 +439,49 @@ export function MemberList({
             {
               title: '操作',
               key: 'actions',
-              width: 80,
-              render: (_, row) =>
-                canRelease(row.class, row.kind) ? (
-                  <Tooltip title={releaseBlockedReason || undefined}>
+              width: 130,
+              render: (_, row) => (
+                <div className="flex flex-wrap items-center gap-1">
+                  {onAccessResource ? (
                     <Button
                       type="link"
                       size="small"
-                      danger
-                      disabled={releaseBlocked}
-                      onClick={() =>
-                        Modal.confirm({
-                          title: '移除成员',
-                          content: releaseMessage(row.kind, row.name),
-                          okText: '确认移除',
-                          okButtonProps: { danger: true },
-                          onOk: () => release(row.kind, row.name, row.apiVersion),
-                        })
-                      }
+                      onClick={() => onAccessResource(row)}
+                      data-test={`member-access-${row.kind}-${row.name}`}
                     >
-                      移除
+                      接入 AI
                     </Button>
-                  </Tooltip>
-                ) : (
-                  // A derived member is in the group because its owner is; the
-                  // owner chain would put it back on the next reconcile. Only
-                  // declared members are ever manually added or removed.
-                  <Typography.Text type="secondary" className="text-xs">
-                    随上级
-                  </Typography.Text>
-                ),
+                  ) : null}
+                  {canRelease(row.class, row.kind) ? (
+                    <Tooltip title={releaseBlockedReason || undefined}>
+                      <Button
+                        type="link"
+                        size="small"
+                        danger
+                        disabled={releaseBlocked}
+                        onClick={() =>
+                          Modal.confirm({
+                            title: '移除成员',
+                            content: releaseMessage(row.kind, row.name),
+                            okText: '确认移除',
+                            okButtonProps: { danger: true },
+                            onOk: () => release(row.kind, row.name, row.apiVersion),
+                          })
+                        }
+                      >
+                        移除
+                      </Button>
+                    </Tooltip>
+                  ) : (
+                    // A derived member is in the group because its owner is; the
+                    // owner chain would put it back on the next reconcile. Only
+                    // declared members are ever manually added or removed.
+                    <Typography.Text type="secondary" className="text-xs">
+                      随上级
+                    </Typography.Text>
+                  )}
+                </div>
+              ),
             },
           ]}
         />

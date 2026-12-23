@@ -1,0 +1,717 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Alert, Button, Dropdown, Input, Modal, Popconfirm, Segmented, Table, Tag, Tooltip, Typography, message } from 'antd'
+import type { MenuProps } from 'antd'
+import { Copy, Eye, KeyRound, MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw, ScrollText, ShieldCheck, Trash2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import type { AgentApi } from '@/api/agent'
+import { useAuthState } from '@/shell/auth-service'
+import { EmptyState, LoadingState, StatusBadge, type Tone } from '@/shell/components/feedback.tsx'
+import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
+import type { AgentSessionUnified } from '@/types/agent-session-unified'
+import {
+  SESSION_APPROVAL_ACTION_LABELS,
+  SESSION_APPROVAL_OPERATION_LABELS,
+  SESSION_CAPABILITY_LABELS,
+  SESSION_SCOPE_LEVEL_LABELS,
+  isSessionPhaseTerminal,
+  sessionOwnerOf,
+  sessionScenarioText,
+  sessionScopeText,
+  sessionSelectionText,
+  splitSessionBuckets,
+} from '@/domain/agent-session-unified'
+import { sessionPhaseLabel } from '@/domain/agent-session'
+import { isAgentManager } from '@/domain/agent-navigation'
+import { agentMcpEndpoint, agentResourceMcpClientConfigs } from '@/domain/agent-onboarding'
+import { formatDate, fromNow } from '@/utils/format'
+import { McpOnboardingDialog } from '../../shared/McpOnboardingDialog'
+import { userFacingError } from '../../shared'
+import type { AgentScope } from '../scope'
+import { SessionEffectivePreview } from './SessionEffectivePreview'
+import { SessionWizard, type SessionWizardMode } from './SessionWizard'
+
+type SessionTab = 'mine' | 'managed' | 'trash'
+
+const PHASE_TONES: Record<string, Tone> = { Ready: 'success', Pending: 'warning', Expired: 'neutral', Revoked: 'danger' }
+
+function sessionClusterOf(session: AgentSessionUnified, fallback?: string): string | undefined {
+  return session.spec.scope?.ref.cluster || session.spec.groupRef?.cluster || fallback || undefined
+}
+
+/**
+ * 会话管理 — the independent three-level session surface.
+ *
+ * It lists sessions visible to the current caller split into own sessions,
+ * manageable sessions (managers only) and the recycle bin. Row actions cover
+ * the full lifecycle: connect one session to AI through the unified `/mcp`
+ * entry, inspect the server-generated effective permissions, edit the config
+ * in the four-step wizard, inspect the approval policy, clone, rebuild and
+ * revoke.
+ */
+export function SessionsManagementView({
+  api,
+  scope,
+  filterGroup,
+  onNavigate,
+}: {
+  api: AgentApi
+  scope: AgentScope
+  filterGroup?: { namespace?: string; name: string }
+  onNavigate?: (path: string) => void
+}) {
+  const auth = useAuthState()
+  const queryClient = useQueryClient()
+  const currentUser = auth.user?.AccountId || ''
+  const manager = isAgentManager(auth.identities)
+  const restricted = Boolean((scope as AgentScope & { restricted?: boolean }).restricted)
+  const [tab, setTab] = useState<SessionTab>('mine')
+  const [search, setSearch] = useState('')
+  const [wizard, setWizard] = useState<{ mode: SessionWizardMode; source?: AgentSessionUnified } | null>(null)
+  const [previewSession, setPreviewSession] = useState<AgentSessionUnified | null>(null)
+  const [policySession, setPolicySession] = useState<AgentSessionUnified | null>(null)
+  const [recordSession, setRecordSession] = useState<AgentSessionUnified | null>(null)
+  const [revealed, setRevealed] = useState<{ name: string; token: string } | null>(null)
+
+  const sessionsQuery = useQuery({
+    queryKey: ['agent', 'unified-sessions'],
+    queryFn: () => api.listAgentSessions(),
+    retry: false,
+  })
+  const filterGroupQuery = useQuery({
+    queryKey: ['agent', 'group', scope.cluster || '', filterGroup?.namespace || scope.namespace || '', filterGroup?.name || ''],
+    queryFn: () =>
+      api.getResourceGroup(filterGroup?.namespace || scope.namespace || '', filterGroup?.name || '', scope.cluster || undefined),
+    enabled: Boolean(filterGroup?.name && (filterGroup.namespace || scope.namespace)),
+    retry: false,
+  })
+  const sessions = useMemo(() => sessionsQuery.data?.items ?? [], [sessionsQuery.data])
+
+  const groupFiltered = useMemo(() => {
+    if (!filterGroup?.name) return sessions
+    const groupNamespace = filterGroup.namespace || scope.namespace || ''
+    return sessions.filter((session) => {
+      const ref = session.spec.scope?.kind === 'ResourceGroup' ? session.spec.scope.ref : session.spec.groupRef
+      if (!ref) return false
+      if (ref.name !== filterGroup.name) return false
+      if (groupNamespace && ref.namespace && ref.namespace !== groupNamespace) return false
+      return true
+    })
+  }, [sessions, filterGroup, scope.namespace])
+
+  const searched = useMemo(() => {
+    const keyword = search.trim().toLowerCase()
+    if (!keyword) return groupFiltered
+    return groupFiltered.filter((session) => {
+      const haystack = [session.metadata.name, sessionOwnerOf(session), session.spec.scope?.ref.name || '', sessionScenarioText(session)]
+        .join(' ')
+        .toLowerCase()
+      return haystack.includes(keyword)
+    })
+  }, [groupFiltered, search])
+
+  const { active, trashed } = useMemo(() => splitSessionBuckets(searched), [searched])
+  const mine = active.filter((session) => sessionOwnerOf(session) === currentUser)
+  const managed = active.filter((session) => sessionOwnerOf(session) !== currentUser)
+  const visible =
+    tab === 'trash'
+      ? manager
+        ? trashed
+        : trashed.filter((session) => sessionOwnerOf(session) === currentUser)
+      : tab === 'managed'
+        ? manager
+          ? managed
+          : []
+        : mine
+
+  const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['agent', 'unified-sessions'] })
+
+  const issueToken = useMutation({
+    mutationFn: (session: AgentSessionUnified) =>
+      api.issueSessionToken(session.metadata.namespace || '', session.metadata.name, sessionClusterOf(session, scope.cluster)),
+    onSuccess: ({ token }, session) => {
+      setRevealed({ name: session.metadata.name, token })
+      invalidate()
+    },
+    onError: (error) => void message.error(userFacingError(error)),
+  })
+  const revoke = useMutation({
+    mutationFn: (session: AgentSessionUnified) =>
+      api.revokeSession(session.metadata.namespace || '', session.metadata.name, sessionClusterOf(session, scope.cluster)),
+    onSuccess: () => {
+      void message.success('会话已吊销，令牌立即失效并移入回收站')
+      invalidate()
+    },
+    onError: (error) => void message.error(userFacingError(error)),
+  })
+
+  const connectBlockedReason = (session: AgentSessionUnified): string | null => {
+    const phase = session.status?.phase || 'Pending'
+    if (phase === 'Ready') return null
+    if (phase === 'Pending') return '会话还在准备中，就绪后才能接入 AI'
+    if (phase === 'Expired') return '会话已过期，不能再签发令牌；请新建会话'
+    if (phase === 'Revoked') return '会话已吊销，不能接入；请新建会话'
+    return '只有就绪的会话可以接入 AI'
+  }
+
+  const openWizard = (mode: SessionWizardMode, source?: AgentSessionUnified) => setWizard({ mode, source })
+
+  const tabOptions = [
+    { value: 'mine', label: `我的会话 (${mine.length})` },
+    ...(manager ? [{ value: 'managed', label: `可管理会话 (${managed.length})` }] : []),
+    {
+      value: 'trash',
+      label: `回收站 (${tab === 'trash' ? visible.length : manager ? trashed.length : trashed.filter((session) => sessionOwnerOf(session) === currentUser).length})`,
+    },
+  ]
+
+  const actions = (session: AgentSessionUnified) => {
+    const phase = session.status?.phase || 'Pending'
+    const blocked = connectBlockedReason(session)
+    const terminal = isSessionPhaseTerminal(phase)
+    const owner = sessionOwnerOf(session) === currentUser
+    const canEdit = owner && !restricted
+    const canClone = owner && !restricted
+    const canRebuild = owner && terminal && !restricted
+    const select = (
+      <Button
+        size="small"
+        type="link"
+        icon={<KeyRound size={13} />}
+        data-test={`session-connect-${session.metadata.name}`}
+        disabled={Boolean(blocked) || issueToken.isPending}
+        onClick={() => issueToken.mutate(session)}
+      >
+        接入 AI
+      </Button>
+    )
+    const extraActions: MenuProps['items'] = [
+      ...(canEdit
+        ? [
+            {
+              key: 'edit',
+              icon: <Pencil size={13} />,
+              label: <span data-test={`session-edit-${session.metadata.name}`}>编辑配置</span>,
+              onClick: () => openWizard('edit', session),
+            },
+          ]
+        : []),
+      {
+        key: 'approval',
+        icon: <ShieldCheck size={13} />,
+        label: <span data-test={`session-approval-${session.metadata.name}`}>查看审批策略</span>,
+        onClick: () => setPolicySession(session),
+      },
+      {
+        key: 'records',
+        icon: <ScrollText size={13} />,
+        label: <span data-test={`session-records-${session.metadata.name}`}>查看操作记录</span>,
+        onClick: () => setRecordSession(session),
+      },
+      ...(canClone
+        ? [
+            {
+              key: 'clone',
+              icon: <Copy size={13} />,
+              label: <span data-test={`session-clone-${session.metadata.name}`}>克隆</span>,
+              onClick: () => openWizard('clone', session),
+            },
+          ]
+        : []),
+      ...(canRebuild
+        ? [
+            {
+              key: 'rebuild',
+              icon: <RotateCcw size={13} />,
+              label: <span data-test={`session-rebuild-${session.metadata.name}`}>重建</span>,
+              onClick: () => openWizard('rebuild', session),
+            },
+          ]
+        : []),
+    ]
+    return (
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1" data-test={`session-actions-${session.metadata.name}`}>
+        {blocked ? (
+          <Tooltip title={blocked}>
+            <span className="inline-flex">{select}</span>
+          </Tooltip>
+        ) : (
+          select
+        )}
+        <Button
+          size="small"
+          type="link"
+          icon={<Eye size={13} />}
+          data-test={`session-effective-${session.metadata.name}`}
+          onClick={() => setPreviewSession(session)}
+        >
+          查看有效权限
+        </Button>
+        <Dropdown menu={{ items: extraActions }} trigger={['click']} placement="bottomRight">
+          <Button
+            size="small"
+            type="link"
+            icon={<MoreHorizontal size={13} />}
+            data-test={`session-more-${session.metadata.name}`}
+            aria-label={`更多操作 ${session.metadata.name}`}
+          >
+            更多
+          </Button>
+        </Dropdown>
+        {!terminal ? (
+          <Popconfirm
+            title={`吊销会话 ${session.metadata.name}？`}
+            description="吊销后该会话的令牌立即失效；记录会放入回收站保留用于审计。"
+            okText="吊销"
+            okButtonProps={{ danger: true }}
+            cancelText="取消"
+            onConfirm={() => revoke.mutate(session)}
+          >
+            <Button
+              size="small"
+              type="link"
+              danger
+              icon={<Trash2 size={13} />}
+              data-test={`session-revoke-${session.metadata.name}`}
+              disabled={!owner}
+            >
+              吊销
+            </Button>
+          </Popconfirm>
+        ) : null}
+      </div>
+    )
+  }
+
+  const scopeForWizard = {
+    ...scope,
+    restricted,
+  }
+
+  return (
+    <div className="pb-20 xl:pr-20" data-test="agent-sessions-management">
+      {sessionsQuery.isError ? (
+        <Alert
+          className="mb-3"
+          type="error"
+          showIcon
+          title="会话列表加载失败"
+          description={userFacingError(sessionsQuery.error)}
+          action={
+            <Button size="small" onClick={() => void sessionsQuery.refetch()}>
+              重试
+            </Button>
+          }
+        />
+      ) : null}
+      {filterGroup?.name ? (
+        <Alert
+          className="mb-3"
+          type="info"
+          showIcon
+          title={`仅显示资源组 ${filterGroup.name} 的会话`}
+          description={
+            filterGroupQuery.data?.spec.displayName
+              ? `${filterGroupQuery.data.spec.displayName}（${filterGroup.namespace || scope.namespace || ''}/${filterGroup.name}）`
+              : '从资源组详情进入时按资源组筛选；可直接新建该资源组的会话。'
+          }
+          action={
+            onNavigate ? (
+              <Button size="small" onClick={() => onNavigate('/control/agent/sessions')}>
+                查看全部会话
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : null}
+      <Panel>
+        <PanelToolbar
+          start={
+            <div className="min-w-0">
+              <Typography.Text strong>会话管理</Typography.Text>
+              <div className="mt-1 text-xs text-ink-weak">
+                一个会话对应一份 AI 接入配置。租户级、项目级、资源组级分别创建会话，权限互不继承；点击「接入
+                AI」签发一次性令牌并只生成一个资源 MCP 入口。
+              </div>
+            </div>
+          }
+          end={
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                allowClear
+                size="small"
+                className="!w-48"
+                placeholder="搜索会话名称、所有者或范围"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                data-test="session-search"
+              />
+              <Button
+                size="small"
+                icon={<RefreshCw size={14} />}
+                loading={sessionsQuery.isFetching}
+                onClick={() => void sessionsQuery.refetch()}
+              >
+                刷新
+              </Button>
+              <Button
+                size="small"
+                type="primary"
+                icon={<Plus size={14} />}
+                data-test="open-session-wizard"
+                disabled={restricted}
+                onClick={() => openWizard('create')}
+              >
+                新建会话
+              </Button>
+            </div>
+          }
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft px-3 py-2">
+          <Segmented
+            size="small"
+            value={tab}
+            options={tabOptions}
+            onChange={(value) => setTab(value as SessionTab)}
+            data-test="session-tabs"
+          />
+          <Typography.Text type="secondary" className="text-xs">
+            {manager ? '管理员可查看并处理可见会话；编辑、克隆与重建仍仅限会话所有者。' : '这里只显示你的会话与回收站；他人会话不可见。'}
+          </Typography.Text>
+        </div>
+        {sessionsQuery.isLoading ? (
+          <div className="p-6">
+            <LoadingState text="正在读取会话" />
+          </div>
+        ) : visible.length === 0 ? (
+          <div className="p-6">
+            <EmptyState
+              text={
+                tab === 'trash'
+                  ? '回收站为空'
+                  : tab === 'managed'
+                    ? '没有可管理的其他会话'
+                    : '还没有会话；点击「新建会话」通过四步向导创建第一个会话'
+              }
+            />
+          </div>
+        ) : (
+          <Table<AgentSessionUnified>
+            rowKey={(session) => session.metadata.uid || `${session.metadata.namespace || ''}/${session.metadata.name}`}
+            dataSource={visible}
+            pagination={false}
+            size="small"
+            scroll={{ x: 1180 }}
+            data-test="session-table"
+            columns={[
+              {
+                title: '会话名称',
+                key: 'name',
+                width: 210,
+                render: (_, session) => (
+                  <div className="min-w-0">
+                    <Typography.Text strong className="break-all">
+                      {session.metadata.name}
+                    </Typography.Text>
+                    <div className="mt-1 flex flex-wrap items-center gap-1 text-xs text-ink-weak">
+                      <Tag>{sessionOwnerOf(session) || '—'}</Tag>
+                      {session.spec.owner?.client ? <span>{session.spec.owner.client}</span> : null}
+                    </div>
+                  </div>
+                ),
+              },
+              {
+                title: '级别 / 作用范围',
+                key: 'scope',
+                width: 180,
+                render: (_, session) => (
+                  <div>
+                    <div>
+                      {SESSION_SCOPE_LEVEL_LABELS[session.spec.scope?.kind || 'ResourceGroup']} ·{' '}
+                      {session.spec.scope?.ref.name || session.spec.groupRef?.name || '—'}
+                    </div>
+                    <div className="mt-1 text-xs text-ink-weak">{sessionSelectionText(session)}</div>
+                  </div>
+                ),
+              },
+              {
+                title: '使用场景 / 能力',
+                key: 'scenario',
+                width: 190,
+                render: (_, session) => (
+                  <div>
+                    <div>{sessionScenarioText(session)}</div>
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {(session.spec.capabilities || []).map((capability) => (
+                        <Tag key={capability}>{SESSION_CAPABILITY_LABELS[capability] || capability}</Tag>
+                      ))}
+                    </div>
+                  </div>
+                ),
+              },
+              {
+                title: '有效期',
+                key: 'ttl',
+                width: 130,
+                render: (_, session) => (
+                  <div>
+                    <div>{session.spec.ttl || '不限制'}</div>
+                    {session.status?.expiresAt ? (
+                      <div className="mt-1 text-xs text-ink-weak">到期 {fromNow(session.status.expiresAt)}</div>
+                    ) : null}
+                  </div>
+                ),
+              },
+              {
+                title: '状态',
+                key: 'phase',
+                width: 100,
+                render: (_, session) => {
+                  const phase = session.status?.phase || 'Pending'
+                  return (
+                    <StatusBadge status={phase} tone={PHASE_TONES[phase] || 'neutral'}>
+                      {sessionPhaseLabel(phase)}
+                    </StatusBadge>
+                  )
+                },
+              },
+              {
+                title: '操作',
+                key: 'actions',
+                width: 360,
+                fixed: 'right',
+                render: (_, session) => actions(session),
+              },
+            ]}
+          />
+        )}
+      </Panel>
+      {wizard ? (
+        <SessionWizard
+          api={api}
+          scope={scopeForWizard}
+          group={filterGroupQuery.data}
+          mode={wizard.mode}
+          sourceSession={wizard.source}
+          existingNames={sessions.map((session) => session.metadata.name)}
+          currentUser={currentUser}
+          onClose={() => setWizard(null)}
+          onCreated={() => {
+            setWizard(null)
+            invalidate()
+          }}
+          onUpdated={() => {
+            setWizard(null)
+            invalidate()
+          }}
+        />
+      ) : null}
+      {previewSession ? (
+        <SessionEffectivePermissionsDialog
+          api={api}
+          session={previewSession}
+          cluster={sessionClusterOf(previewSession, scope.cluster)}
+          onClose={() => setPreviewSession(null)}
+        />
+      ) : null}
+      {policySession ? <SessionApprovalPolicyDialog session={policySession} onClose={() => setPolicySession(null)} /> : null}
+      {recordSession ? <SessionRecordDialog session={recordSession} onClose={() => setRecordSession(null)} /> : null}
+      {revealed ? (
+        <McpOnboardingDialog
+          open
+          title={`接入 AI · ${revealed.name}`}
+          description="令牌只属于当前会话；平台只保存 jti，关闭后不能恢复明文。资源 MCP 统一使用同一个 /mcp 入口与这一次性令牌，不再需要单独的环境 MCP 入口。"
+          endpoint={agentMcpEndpoint(window.location.origin)}
+          token={revealed.token}
+          configs={agentResourceMcpClientConfigs(agentMcpEndpoint(window.location.origin), revealed.token)}
+          onClose={() => setRevealed(null)}
+        />
+      ) : null}
+      {restricted ? (
+        <Alert
+          className="mt-3"
+          type="info"
+          showIcon
+          title="受限工作空间仅支持资源组级只读会话"
+          description="可在资源组详情中创建只读会话；租户级、项目级会话与写能力在此工作空间不提供。"
+        />
+      ) : null}
+    </div>
+  )
+}
+
+function SessionEffectivePermissionsDialog({
+  api,
+  session,
+  cluster,
+  onClose,
+}: {
+  api: AgentApi
+  session: AgentSessionUnified
+  cluster?: string
+  onClose: () => void
+}) {
+  const namespace = session.metadata.namespace || ''
+  const query = useQuery({
+    queryKey: ['agent', 'session-effective', cluster || '', namespace, session.metadata.name],
+    queryFn: () => api.getAgentSessionEffectivePermissions(namespace, session.metadata.name, cluster),
+    retry: false,
+  })
+  return (
+    <Modal
+      open
+      title={`有效权限 · ${session.metadata.name}`}
+      onCancel={onClose}
+      width={860}
+      footer={<Button onClick={onClose}>关闭</Button>}
+      data-test="session-effective-dialog"
+    >
+      <div className="grid gap-3">
+        <Typography.Text type="secondary" className="text-xs">
+          以下内容由后端依据当前会话、资源组与上级限制实时计算；前端不自行推导。
+        </Typography.Text>
+        <SessionEffectivePreview
+          preview={query.data}
+          loading={query.isLoading}
+          error={query.error ? userFacingError(query.error) : ''}
+          onRetry={() => void query.refetch()}
+        />
+      </div>
+    </Modal>
+  )
+}
+
+function SessionApprovalPolicyDialog({ session, onClose }: { session: AgentSessionUnified; onClose: () => void }) {
+  const approval = session.spec.approval
+  const kindRules = approval?.kindRules || []
+  const resourceRules = approval?.resourceRules || []
+  const legacy = session.spec.modificationApproval
+  return (
+    <Modal
+      open
+      title={`审批策略 · ${session.metadata.name}`}
+      onCancel={onClose}
+      width={860}
+      footer={<Button onClick={onClose}>关闭</Button>}
+      data-test="session-approval-dialog"
+    >
+      <div className="grid gap-3">
+        <Alert
+          type="info"
+          showIcon
+          title="策略按资源类型与具体资源拆分，规则优先级固定"
+          description="明确禁止与强制审批不可降级；具体资源 + 操作规则优先于资源类型规则，资源类型规则优先于会话默认规则，最后回到平台默认人工审批。"
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Typography.Text strong>默认审批方式</Typography.Text>
+          <StatusBadge tone="info">
+            {SESSION_APPROVAL_ACTION_LABELS[approval?.defaultAction || 'Manual'] || approval?.defaultAction || '人工审批'}
+          </StatusBadge>
+          <Tag>{SESSION_SCOPE_LEVEL_LABELS[session.spec.scope?.kind || 'ResourceGroup']}</Tag>
+          <Tag>{sessionScopeText(session)}</Tag>
+        </div>
+        <div>
+          <Typography.Text strong>按资源类型规则</Typography.Text>
+          {kindRules.length ? (
+            <ul className="mt-1 grid gap-1 p-0 text-sm" data-test="session-approval-kind-rules">
+              {kindRules.map((rule, index) => (
+                <li key={`${rule.kind}-${rule.action}-${index}`} className="list-none rounded-md border border-line-soft px-2 py-1">
+                  <Tag>{rule.kind}</Tag>
+                  <span>
+                    {(rule.operations || []).length
+                      ? (rule.operations || []).map((operation) => SESSION_APPROVAL_OPERATION_LABELS[operation] || operation).join('、')
+                      : '全部操作'}
+                  </span>
+                  <span className="ml-2 text-ink-weak">→ {SESSION_APPROVAL_ACTION_LABELS[rule.action] || rule.action}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <Typography.Text type="secondary" className="ml-2 text-xs">
+              未配置类型规则
+            </Typography.Text>
+          )}
+        </div>
+        <div>
+          <Typography.Text strong>具体资源例外</Typography.Text>
+          {resourceRules.length ? (
+            <ul className="mt-1 grid gap-1 p-0 text-sm" data-test="session-approval-resource-rules">
+              {resourceRules.map((rule, index) => (
+                <li key={`${rule.uid}-${rule.action}-${index}`} className="list-none rounded-md border border-line-soft px-2 py-1">
+                  <Tag>{rule.kind || '资源'}</Tag>
+                  <span>
+                    {rule.name || '—'} · UID {rule.uid}
+                  </span>
+                  <span className="ml-2 text-ink-weak">
+                    {(rule.operations || []).length
+                      ? (rule.operations || []).map((operation) => SESSION_APPROVAL_OPERATION_LABELS[operation] || operation).join('、')
+                      : '全部操作'}{' '}
+                    → {SESSION_APPROVAL_ACTION_LABELS[rule.action] || rule.action}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <Typography.Text type="secondary" className="ml-2 text-xs">
+              未配置具体资源例外
+            </Typography.Text>
+          )}
+        </div>
+        {legacy && (legacy.defaultApprovedMembers?.length || legacy.allowedTools?.length || legacy.decisionTimeout) ? (
+          <Alert
+            type="warning"
+            showIcon
+            title="该会话保留存量修改申请默认审批策略"
+            description="存量默认审批组员、允许工具与决策时限仍参与判定；管理员保护策略与明确禁止优先。新建会话请使用资源类型与具体资源规则。"
+          />
+        ) : null}
+      </div>
+    </Modal>
+  )
+}
+
+function SessionRecordDialog({ session, onClose }: { session: AgentSessionUnified; onClose: () => void }) {
+  const status = session.status
+  return (
+    <Modal
+      open
+      title={`操作记录 · ${session.metadata.name}`}
+      onCancel={onClose}
+      width={680}
+      footer={<Button onClick={onClose}>关闭</Button>}
+      data-test="session-record-dialog"
+    >
+      <div className="grid gap-2 text-sm">
+        <div>
+          <Typography.Text type="secondary">创建时间：</Typography.Text>
+          {formatDate(session.metadata.creationTimestamp)}
+        </div>
+        <div>
+          <Typography.Text type="secondary">当前状态：</Typography.Text>
+          {sessionPhaseLabel(status?.phase || 'Pending')}
+        </div>
+        <div>
+          <Typography.Text type="secondary">调用次数：</Typography.Text>
+          {status?.actions ?? 0}
+        </div>
+        <div>
+          <Typography.Text type="secondary">最近使用：</Typography.Text>
+          {status?.lastUsedAt ? formatDate(status.lastUsedAt) : '尚未使用'}
+        </div>
+        <div>
+          <Typography.Text type="secondary">到期时间：</Typography.Text>
+          {status?.expiresAt ? formatDate(status.expiresAt) : '—'}
+        </div>
+        <div>
+          <Typography.Text type="secondary">令牌签发：</Typography.Text>
+          {status?.tokenJTI ? '已签发（平台仅保存 jti）' : '尚未签发'}
+        </div>
+        <Alert
+          type="info"
+          showIcon
+          title="详细调用与审批记录请在操作审计中检索"
+          description="会话自身的调用计数与最近使用时间展示在这里；具体工具调用、拒绝原因、申请人、审批人与执行证据由平台审计记录保存，并按会话身份可追溯。"
+        />
+      </div>
+    </Modal>
+  )
+}

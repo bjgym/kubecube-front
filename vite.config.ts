@@ -81,6 +81,12 @@ export default defineConfig(({ mode }) => {
           changeOrigin: true,
           ws: true,
         },
+        '/mcp/platform': {
+          target: cubeTarget,
+          secure: false,
+          changeOrigin: true,
+          agent: cubeAgent,
+        },
         '/mcp': {
           target: agentenvTarget,
           changeOrigin: true,

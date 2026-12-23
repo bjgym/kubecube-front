@@ -66,7 +66,6 @@ describe('legacy deep links', () => {
     await ctx.plugin(openapiPlugin)
 
     const legacy = [
-      ['/control/agent/sessions', '/control/agent/resource-groups'],
       ['/control/agent/permissions', '/control/agent/resource-groups'],
       ['/control/agent/change-requests', '/control/agent/approvals?approval=change'],
       ['/control/agent/requests', '/control/agent/approvals?approval=permission'],
@@ -74,10 +73,10 @@ describe('legacy deep links', () => {
     for (const [path, target] of legacy) {
       expect(ctx.router.redirectTarget(path)).toBe(target)
     }
-    // A bookmarked old tab path carries its workspace query onto the new URL.
-    expect(ctx.router.redirectTarget('/control/agent/sessions?tenant=digital-retail&cluster=pivot-cluster')).toBe(
-      '/control/agent/resource-groups?tenant=digital-retail&cluster=pivot-cluster',
-    )
+    // Session management is its own primary surface now rather than a legacy
+    // redirect, so the old path resolves to the page it used to jump to.
+    expect(ctx.router.redirectTarget('/control/agent/sessions')).toBeNull()
+    expect(ctx.router.redirectTarget('/control/agent/sessions?tenant=digital-retail&cluster=pivot-cluster')).toBeNull()
     // The resource group list is a page again rather than a legacy redirect.
     expect(ctx.router.redirectTarget('/control/agent/resource-groups')).toBeNull()
     expect(ctx.router.resolve('/control/agent/resource-groups')).not.toBeNull()

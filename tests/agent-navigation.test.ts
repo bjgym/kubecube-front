@@ -22,10 +22,10 @@ const reviewer = { reviewer: true }
 const owner = {}
 
 describe('agent tabs by identity', () => {
-  it('gives every manager the three surfaces including administrator policies', () => {
+  it('gives every manager the four surfaces including session management and administrator policies', () => {
     for (const identities of [platformAdmin, tenantAdmin, projectAdmin]) {
       expect(agentTabsFor(identities)).toEqual(AGENT_TAB_OPTIONS.map((option) => option.value))
-      expect(agentTabsFor(identities)).toEqual(['groups', 'approvals', 'policies'])
+      expect(agentTabsFor(identities)).toEqual(['sessions', 'groups', 'approvals', 'policies'])
     }
   })
 
@@ -40,15 +40,16 @@ describe('agent tabs by identity', () => {
     expect(agentApprovalKindsFor(reviewer)).toEqual(['permission'])
   })
 
-  it('gives an ordinary session owner groups and approvals but never administrator policies', () => {
-    expect(agentTabsFor(owner)).toEqual(['groups', 'approvals'])
-    expect(agentDefaultTab(owner)).toBe('approvals')
-    expect(agentTabFromSearch('', owner)).toBe('approvals')
+  it('gives an ordinary session owner sessions, groups and approvals but never administrator policies', () => {
+    expect(agentTabsFor(owner)).toEqual(['sessions', 'groups', 'approvals'])
+    expect(agentDefaultTab(owner)).toBe('sessions')
+    expect(agentTabFromSearch('', owner)).toBe('sessions')
     expect(agentTabFromSearch('?tab=approvals', owner)).toBe('approvals')
     // The owner reaches the session rows under 资源组 to configure the
     // per-session default approval; the administrator policy tab stays closed.
+    expect(agentTabFromSearch('?tab=sessions', owner)).toBe('sessions')
     expect(agentTabFromSearch('?tab=groups', owner)).toBe('groups')
-    expect(agentTabFromSearch('?tab=policies', owner)).toBe('approvals')
+    expect(agentTabFromSearch('?tab=policies', owner)).toBe('sessions')
     expect(agentTabFromSearch('?tab=approvals&approval=policy', owner)).toBe('approvals')
     expect(agentApprovalKindsFor(owner)).toEqual(['modification'])
     expect(agentApprovalFromSearch('', owner)).toBe('modification')
@@ -62,8 +63,8 @@ describe('agent tabs by identity', () => {
 
   it('keeps a reviewer who is also a manager on the manager default', () => {
     const both = { ...reviewer, platformAdmin: true }
-    expect(agentTabsFor(both)).toHaveLength(3)
-    expect(agentDefaultTab(both)).toBe('groups')
+    expect(agentTabsFor(both)).toHaveLength(4)
+    expect(agentDefaultTab(both)).toBe('sessions')
     expect(agentApprovalKindsFor(both)).toEqual(['permission', 'change', 'modification'])
   })
 
@@ -71,13 +72,14 @@ describe('agent tabs by identity', () => {
     expect(agentTabFromSearch('?tab=permissions&tenant=t', platformAdmin)).toBe('groups')
     expect(agentTabFromSearch('?tab=approvals', platformAdmin)).toBe('approvals')
     expect(agentTabFromSearch('?tab=policies', platformAdmin)).toBe('policies')
-    expect(agentTabFromSearch('?tab=unknown', platformAdmin)).toBe('groups')
-    expect(agentTabFromSearch('', platformAdmin)).toBe('groups')
+    expect(agentTabFromSearch('?tab=sessions', platformAdmin)).toBe('sessions')
+    expect(agentTabFromSearch('?tab=unknown', platformAdmin)).toBe('sessions')
+    expect(agentTabFromSearch('', platformAdmin)).toBe('sessions')
   })
 
   it('maps the removed tabs onto the surfaces that now own their content', () => {
     expect(agentTabFromSearch('?tab=permissions', platformAdmin)).toBe('groups')
-    expect(agentTabFromSearch('?tab=sessions&group=cube-dev', platformAdmin)).toBe('groups')
+    expect(agentTabFromSearch('?tab=sessions&group=cube-dev', platformAdmin)).toBe('sessions')
     expect(agentTabFromSearch('?tab=changes', platformAdmin)).toBe('approvals')
     expect(agentTabFromSearch('?tab=requests', platformAdmin)).toBe('approvals')
     // The policy pane left 审批: both an old policy tab value and the old
@@ -89,6 +91,7 @@ describe('agent tabs by identity', () => {
 
   it('says which tabs need a cluster', () => {
     expect(agentTabNeedsCluster('groups')).toBe(true)
+    expect(agentTabNeedsCluster('sessions')).toBe(false)
     expect(agentTabNeedsCluster('approvals')).toBe(false)
     expect(agentTabNeedsCluster('policies')).toBe(false)
   })
@@ -184,6 +187,9 @@ describe('agent URL state', () => {
     )
     expect(agentTabPath('groups', scope, { group: null })).toBe(
       '/control/agent/resource-groups?tenant=digital-retail&project=test001&cluster=pivot-cluster&namespace=test-gym',
+    )
+    expect(agentTabPath('sessions', scope)).toBe(
+      '/control/agent/sessions?tenant=digital-retail&project=test001&cluster=pivot-cluster&namespace=test-gym',
     )
     expect(agentTabPath('approvals', scope, { approval: 'change' })).toBe(
       '/control/agent/approvals?tenant=digital-retail&project=test001&cluster=pivot-cluster&namespace=test-gym&approval=change',

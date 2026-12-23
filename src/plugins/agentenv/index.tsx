@@ -55,6 +55,7 @@ export function AgentEnvStandalonePage({ ctx, view }: { ctx: Context; view?: str
       onNavigate={(nextView) => void ctx.router.navigate(`${AGENTENV_PATH}/${nextView}`)}
       platformAdmin={Boolean(auth.identities.platformAdmin)}
       restricted={clusterIsRestricted(currentCluster)}
+      currentUser={auth.user?.AccountId || ''}
       scope={{
         cluster: scope.cluster,
         namespace: scope.namespace,
@@ -62,6 +63,8 @@ export function AgentEnvStandalonePage({ ctx, view }: { ctx: Context; view?: str
         project: scope.project,
         allNamespaces: scope.allNamespaces,
         namespaces: scope.namespaces.map((namespace) => namespace.metadata.name),
+        tenants: scope.tenants.map((tenant) => ({ name: tenant.metadata.name, uid: tenant.metadata.uid })),
+        projects: scope.projects.map((project) => ({ name: project.metadata.name, uid: project.metadata.uid })),
       }}
     />
   )

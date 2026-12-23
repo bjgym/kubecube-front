@@ -46,11 +46,46 @@ export type AgentTool =
   | 'run_smoke_test'
   | 'destroy_sandbox'
   | 'propose_change'
-  | 'agent_environment'
   | 'request_scale_workload'
   | 'request_set_container_image'
   | 'request_restart_workload'
   | 'request_delete_workload'
+  | 'agent_environment'
+  | 'helm_list_releases'
+  | 'helm_get_release'
+  | 'helm_release_history'
+  | 'helm_release_values'
+  | 'helm_render_release'
+  | 'helm_release_diff'
+  | 'helm_install'
+  | 'helm_upgrade'
+  | 'helm_rollback'
+  | 'helm_uninstall'
+  | 'env_describe'
+  | 'env_endpoints'
+  | 'env_reset'
+  | 'env_delete'
+  | 'env_expose'
+  | 'shell_exec'
+  | 'process_start'
+  | 'process_list'
+  | 'process_stop'
+  | 'service_logs'
+  | 'file_list'
+  | 'file_read'
+  | 'file_write'
+  | 'browser_navigate'
+  | 'browser_click'
+  | 'browser_type'
+  | 'browser_snapshot'
+  | 'browser_screenshot'
+  | 'browser_console'
+  | 'browser_network'
+  | 'browser_eval'
+  | 'middleware_status'
+  | 'middleware_query'
+  | 'middleware_reset_seed'
+  | 'middleware_mount'
 
 /** The group-reading tools an AgentPermission may narrow. */
 export const agentReadTools: AgentTool[] = [
@@ -162,6 +197,8 @@ export interface AgentMemberRef {
 export interface AgentMemberView extends AgentMemberRef {
   class: 'declared' | 'derived'
   namespace?: string
+  /** Object UID when the API supplies it, for UID-bound session rules. */
+  uid?: string
   derivedFrom?: string
   /** The environment display name an anchor reports, when the anchor carries one. */
   environmentName?: string
@@ -265,12 +302,41 @@ export interface AgentCondition {
   lastTransitionTime?: string
 }
 
+export interface AgentReadPolicy {
+  allowMembers?: boolean
+  contents?: string[]
+}
+
+export interface AgentOperationLimit {
+  operation: string
+  action: 'Auto' | 'Manual' | 'ChangeRequest' | 'Deny'
+}
+
+export interface AgentEnvironmentPolicy {
+  allowedCapabilities?: string[]
+  deniedCapabilities?: string[]
+}
+
+export interface AgentHelmReleaseBinding {
+  cluster: string
+  namespace: string
+  name: string
+  uid?: string
+  chartVersion?: string
+  revision?: number
+  resources?: AgentTargetObject[]
+}
+
 export interface ResourceGroupSpec {
   displayName?: string
   description?: string
   cluster: string
-  scope?: { allowedKinds?: string[]; deniedKinds?: string[] }
+  scope?: { allowedKinds?: string[]; deniedKinds?: string[]; allowedObjects?: AgentTargetObject[]; deniedObjects?: AgentTargetObject[] }
   templatePolicy?: AgentTemplatePolicy
+  readPolicy?: AgentReadPolicy
+  operationLimits?: AgentOperationLimit[]
+  environmentPolicy?: AgentEnvironmentPolicy
+  helmBindings?: AgentHelmReleaseBinding[]
   agent?: { defaultMode?: AgentSessionMode; maxSessionTTL?: string; sandboxQuotaCap?: Record<string, string> }
 }
 

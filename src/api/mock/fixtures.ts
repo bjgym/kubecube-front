@@ -12,6 +12,7 @@ import type {
   AgentSession,
   ResourceGroup,
 } from '@/types/agent'
+import type { AgentChangeApprovalPolicy, AgentSessionUnified } from '@/types/agent-session-unified'
 
 const created = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString()
 
@@ -877,6 +878,25 @@ export const resourceGroups: ResourceGroup[] = [
         allowedEnvironmentTemplates: ['builtin-agent-runtime'],
         deniedMiddlewareTemplates: ['redis'],
       },
+      helmBindings: [
+        {
+          cluster: agentCluster,
+          namespace: agentNamespace,
+          name: 'shop-web-release',
+          uid: 'helm-release-shop-web-uid',
+          chartVersion: '1.2.0',
+          revision: 3,
+          resources: [
+            {
+              apiVersion: 'apps/v1',
+              kind: 'Deployment',
+              name: 'shop-web',
+              namespace: agentNamespace,
+              uid: 'deployment-shop-web',
+            },
+          ],
+        },
+      ],
       agent: { defaultMode: 'readonly', maxSessionTTL: '2h' },
     },
     status: {
@@ -2230,3 +2250,177 @@ export const agentModificationTechnicals: Record<string, AgentModificationTechni
     modificationTechnicalOf(request),
   ]),
 )
+
+/**
+ * Three-level sessions served by the unified `GET/POST /agentsessions`
+ * endpoints. These mirror `session_scope_types.go` and `agentsession_types.go`
+ * so the session-management page and the four-step wizard can be exercised
+ * against realistic records.
+ */
+export const agentUnifiedSessions: AgentSessionUnified[] = [
+  {
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'AgentSession',
+    metadata: {
+      name: 'sess-tenant-inspect',
+      namespace: 'kubecube-system',
+      uid: 'sess-tenant-inspect-uid',
+      creationTimestamp: created(5),
+    },
+    spec: {
+      owner: { user: 'admin', client: 'Claude Code' },
+      scope: {
+        kind: 'Tenant',
+        ref: {
+          name: 'digital-retail',
+          uid: tenants[0]?.metadata.uid || 'tenant-digital-retail-uid',
+          cluster: 'pivot-cluster',
+        },
+      },
+      selection: { mode: 'All' },
+      capabilities: ['kubernetes'],
+      tools: ['list_resources', 'get_resource', 'get_events', 'get_logs'],
+      approval: { defaultAction: 'Deny' },
+      sandbox: { enabled: false },
+      ttl: '2h',
+      mode: 'readonly',
+    },
+    status: {
+      phase: 'Ready',
+      expiresAt: new Date(Date.now() + 110 * 60_000).toISOString(),
+      tokenJTI: 'jti-tenant-inspect',
+      lastUsedAt: created(0.5),
+      actions: 8,
+    },
+  },
+  {
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'AgentSession',
+    metadata: {
+      name: 'sess-project-troubleshoot',
+      namespace: 'kubecube-system',
+      uid: 'sess-project-troubleshoot-uid',
+      creationTimestamp: created(3),
+    },
+    spec: {
+      owner: { user: 'admin', client: 'Cursor' },
+      scope: {
+        kind: 'Project',
+        ref: {
+          name: 'online-business',
+          uid: projects[0]?.metadata.uid || 'project-online-business-uid',
+          cluster: 'pivot-cluster',
+          namespace: 'online-business',
+        },
+      },
+      selection: { mode: 'All' },
+      capabilities: ['kubernetes'],
+      tools: ['list_resources', 'get_resource', 'get_events', 'get_logs', 'request_permission'],
+      approval: { defaultAction: 'Deny' },
+      sandbox: { enabled: false },
+      ttl: '4h',
+      mode: 'readonly',
+    },
+    status: { phase: 'Pending', actions: 0 },
+  },
+  {
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'AgentSession',
+    metadata: {
+      name: 'sess-group-env-dev',
+      namespace: agentNamespace,
+      uid: 'sess-group-env-dev-uid',
+      creationTimestamp: created(2),
+    },
+    spec: {
+      owner: { user: 'admin', client: 'Claude Code' },
+      scope: {
+        kind: 'ResourceGroup',
+        ref: {
+          name: 'shop-web',
+          uid: agentGroupUID,
+          cluster: agentCluster,
+          namespace: agentNamespace,
+        },
+      },
+      selection: {
+        mode: 'Explicit',
+        resources: [
+          {
+            apiVersion: 'app.kubecube.io/v1',
+            kind: 'AgentEnvironment',
+            name: shopWebEnvironmentId,
+            namespace: agentNamespace,
+            uid: shopWebAnchorUID,
+          },
+        ],
+      },
+      capabilities: ['environment'],
+      environmentCapabilities: ['status', 'access', 'file_read'],
+      tools: ['list_group_resources', 'list_permissions', 'describe_group', 'agent_environment'],
+      approval: {
+        defaultAction: 'Manual',
+        kindRules: [
+          { kind: 'AgentEnvironment', operations: ['reset', 'mount_middleware'], action: 'Manual' },
+          { kind: 'AgentEnvironment', operations: ['delete'], action: 'Deny' },
+        ],
+      },
+      sandbox: { enabled: false },
+      ttl: '8h',
+      mode: 'readonly',
+    },
+    status: {
+      phase: 'Ready',
+      expiresAt: new Date(Date.now() + 7 * 3_600_000).toISOString(),
+      tokenJTI: 'jti-group-env-dev',
+      lastUsedAt: created(0.1),
+      actions: 3,
+    },
+  },
+  {
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'AgentSession',
+    metadata: {
+      name: 'sess-group-old',
+      namespace: agentNamespace,
+      uid: 'sess-group-old-uid',
+      creationTimestamp: created(48),
+    },
+    spec: {
+      owner: { user: 'admin' },
+      scope: {
+        kind: 'ResourceGroup',
+        ref: {
+          name: 'shop-web',
+          uid: agentGroupUID,
+          cluster: agentCluster,
+          namespace: agentNamespace,
+        },
+      },
+      selection: { mode: 'All' },
+      capabilities: ['kubernetes'],
+      tools: ['list_resources', 'get_resource'],
+      approval: { defaultAction: 'Deny' },
+      ttl: '2h',
+      mode: 'readonly',
+    },
+    status: { phase: 'Revoked', actions: 1 },
+  },
+]
+
+export const agentChangeApprovalPolicies: AgentChangeApprovalPolicy[] = [
+  {
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'ChangeApprovalPolicy',
+    metadata: {
+      name: 'platform',
+      namespace: 'kubecube-system',
+      uid: 'change-approval-platform-uid',
+      creationTimestamp: created(200),
+      resourceVersion: '1',
+    },
+    spec: {
+      requiredApprovers: { dev: 0, staging: 1, prod: 2 },
+    },
+  },
+]

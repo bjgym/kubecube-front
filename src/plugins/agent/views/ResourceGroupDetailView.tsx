@@ -7,7 +7,9 @@ import type { AgentApi } from '@/api/agent'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
 import { ErrorState, LoadingState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
-import type { ResourceGroup } from '@/types/agent'
+import type { AgentTargetObject, ResourceGroup } from '@/types/agent'
+import type { AgentQuickConfigId } from '@/domain/agent-session-unified'
+import { useAuthState } from '@/shell/auth-service'
 import { MEMBER_LIST_DISPLAY_HINT } from '@/domain/agent-member'
 import {
   groupConditionDetail,
@@ -23,6 +25,7 @@ import {
 } from '@/domain/agent-group'
 import { userFacingError } from '../../shared'
 import { AgentGrainNotice } from '../GrainNotice'
+import { GroupAccessPolicy } from './GroupAccessPolicy'
 import { GroupDefaultScope } from './GroupDefaultScope'
 import { GroupExtraPermissions } from './GroupPermissions'
 import { GroupSandboxNetwork } from './GroupSandboxNetwork'
@@ -30,6 +33,7 @@ import { GroupTemplatePolicy } from './GroupTemplatePolicy'
 import { PermissionSimulator } from './PermissionSimulator'
 import { MemberList } from './ResourceGroupsView'
 import { SessionsView } from './SessionsView'
+import { SessionWizard } from './SessionWizard'
 
 /**
  * A resource group is the place where an AI gets its scope and its connection.
@@ -63,8 +67,13 @@ export function ResourceGroupDetailView({
   onBack: () => void
 }) {
   const queryClient = useQueryClient()
+  const auth = useAuthState()
   const [watchUntil, setWatchUntil] = useState(0)
   const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [accessTarget, setAccessTarget] = useState<{
+    quickConfig: AgentQuickConfigId
+    selection: AgentTargetObject[]
+  } | null>(null)
   const routeCluster = cluster || ''
   const group = useQuery({
     queryKey: ['agent', 'group', routeCluster, namespace, name],
@@ -161,6 +170,26 @@ export function ResourceGroupDetailView({
               ) : null}
             </PanelBody>
           </Panel>
+          <GroupAccessPolicy
+            api={api}
+            group={record}
+            cluster={groupCluster}
+            restricted={restricted}
+            onConnectHelm={(binding) =>
+              setAccessTarget({
+                quickConfig: 'helm',
+                selection: [
+                  {
+                    apiVersion: 'helm.sh/v3',
+                    kind: 'HelmRelease',
+                    name: binding.name,
+                    namespace: binding.namespace,
+                    ...(binding.uid ? { uid: binding.uid } : {}),
+                  },
+                ],
+              })
+            }
+          />
           {advancedOpen ? (
             <>
               {!restricted ? (
@@ -183,6 +212,21 @@ export function ResourceGroupDetailView({
                       cluster={groupCluster}
                       restricted={restricted}
                       showHint={false}
+                      onAccessResource={(member) =>
+                        setAccessTarget({
+                          quickConfig:
+                            member.kind === 'AgentEnvironment' ? 'environment' : member.kind === 'HelmRelease' ? 'helm' : 'custom',
+                          selection: [
+                            {
+                              apiVersion: member.apiVersion,
+                              kind: member.kind,
+                              name: member.name,
+                              namespace: member.namespace || record.metadata.namespace || namespace,
+                              ...(member.uid ? { uid: member.uid } : {}),
+                            },
+                          ],
+                        })
+                      }
                       onChanged={() => setWatchUntil(Date.now() + 35_000)}
                     />
                   </Section>
@@ -258,6 +302,32 @@ export function ResourceGroupDetailView({
               </Section>
             </PanelBody>
           </Panel>
+          {accessTarget ? (
+            <SessionWizard
+              api={api}
+              scope={{
+                cluster: groupCluster,
+                namespace: record.metadata.namespace || namespace,
+                tenant: '',
+                project: '',
+                allNamespaces: false,
+                clusters: [{ value: groupCluster, label: groupCluster }],
+                namespaces: scopeNamespaces?.length ? scopeNamespaces : [record.metadata.namespace || namespace],
+                restricted,
+              }}
+              group={record}
+              initialQuickConfig={accessTarget.quickConfig}
+              initialSelection={accessTarget.selection}
+              currentUser={auth.user?.AccountId || ''}
+              onClose={() => setAccessTarget(null)}
+              onCreated={() => {
+                setAccessTarget(null)
+                setWatchUntil(Date.now() + 35_000)
+                void queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', groupCluster, namespace, name] })
+                void queryClient.invalidateQueries({ queryKey: ['agent', 'unified-sessions'] })
+              }}
+            />
+          ) : null}
         </>
       ) : null}
     </div>

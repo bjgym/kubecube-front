@@ -14,6 +14,11 @@ export interface AgentScope {
   allNamespaces: boolean
   clusters: Array<{ value: string; label: string; disabled?: boolean; title?: string }>
   namespaces: string[]
+  /** True in a namespace-grain workspace: readonly resource-group sessions only. */
+  restricted?: boolean
+  /** Tenant/project choices for the session wizard; current scope may add one. */
+  tenants?: Array<{ name: string; uid?: string }>
+  projects?: Array<{ name: string; uid?: string }>
 }
 
 /** A namespace cannot contain underscores, so this cannot collide with one. */

@@ -111,6 +111,7 @@ describe('agent environment plugins', () => {
       expect(menu.find((entry) => entry.id === id)?.area, `${id} menu area`).toBe('workspace')
     }
     for (const [id, label, path] of [
+      ['ctrl-agent-sessions', '会话管理', '/control/agent/sessions'],
       ['ctrl-agent-groups', '资源组', '/control/agent/resource-groups'],
       ['ctrl-agent-approvals', '审批', '/control/agent/approvals'],
       ['ctrl-agent-policies', '策略', '/control/agent/policies'],
@@ -129,6 +130,7 @@ describe('agent environment plugins', () => {
       BASELINE_PROJECTS_PATH,
       '/control/agentenv/:view',
       '/control/agent',
+      '/control/agent/sessions',
       '/control/agent/resource-groups',
       '/control/agent/approvals',
       '/control/agent/policies',

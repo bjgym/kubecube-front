@@ -20,6 +20,7 @@ export function AgentEnvConsole({
   scope,
   platformAdmin = false,
   restricted = false,
+  currentUser = '',
   activeView,
   onNavigate,
 }: {
@@ -27,11 +28,12 @@ export function AgentEnvConsole({
   scope: AgentEnvScope
   platformAdmin?: boolean
   restricted?: boolean
+  currentUser?: string
   activeView: AgentEnvView
   onNavigate: (view: AgentEnvView) => void
 }) {
   const [selectedEnvId, setSelectedEnvId] = useState('')
-  const context: AgentEnvContextValue = { api, scope, platformAdmin, restricted }
+  const context: AgentEnvContextValue = { api, scope, platformAdmin, restricted, currentUser }
 
   return (
     <AgentEnvContextStore.Provider value={context}>

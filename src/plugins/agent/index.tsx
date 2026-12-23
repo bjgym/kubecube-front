@@ -1,6 +1,6 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Alert } from 'antd'
-import { Boxes, ClipboardCheck, Shield, ShieldCheck } from 'lucide-react'
+import { Boxes, ClipboardCheck, KeyRound, Shield, ShieldCheck } from 'lucide-react'
 import { useSyncExternalStore } from 'react'
 import { AgentConsole } from './AgentConsole'
 import { agentApi } from '@/api/agent'
@@ -12,9 +12,9 @@ import { useScopeState } from '@/shell/scope-service'
 import { NavGroup, NavItem } from '../shared'
 import type { NavMenuProps, PageProps } from '@/shell/ui-service'
 import { ResourceGroupDetailView } from './views/ResourceGroupDetailView'
-import { AGENT_APPROVALS_PATH, AGENT_GROUPS_PATH, AGENT_PATH, AGENT_POLICIES_PATH } from './paths'
+import { AGENT_APPROVALS_PATH, AGENT_GROUPS_PATH, AGENT_PATH, AGENT_POLICIES_PATH, AGENT_SESSIONS_PATH } from './paths'
 
-export { AGENT_APPROVALS_PATH, AGENT_GROUPS_PATH, AGENT_PATH, AGENT_POLICIES_PATH } from './paths'
+export { AGENT_APPROVALS_PATH, AGENT_GROUPS_PATH, AGENT_PATH, AGENT_POLICIES_PATH, AGENT_SESSIONS_PATH } from './paths'
 
 const AGENT_SURFACES: Array<{
   tab: AgentTab
@@ -23,6 +23,7 @@ const AGENT_SURFACES: Array<{
   icon: typeof Boxes
   policy: { feature: 'mcp'; requiresManager?: boolean }
 }> = [
+  { tab: 'sessions', path: AGENT_SESSIONS_PATH, label: '会话管理', icon: KeyRound, policy: { feature: 'mcp' } },
   { tab: 'groups', path: AGENT_GROUPS_PATH, label: '资源组', icon: Boxes, policy: { feature: 'mcp' } },
   { tab: 'approvals', path: AGENT_APPROVALS_PATH, label: '审批', icon: ClipboardCheck, policy: { feature: 'mcp' } },
   { tab: 'policies', path: AGENT_POLICIES_PATH, label: '策略', icon: Shield, policy: { feature: 'mcp', requiresManager: true } },
@@ -68,6 +69,13 @@ function AgentStandalonePage({ ctx, surface }: { ctx: Context; surface?: AgentTa
         allNamespaces: scope.allNamespaces,
         clusters: scope.clusters.map((cluster) => clusterTargetOption(cluster, cluster.clusterDisplayName || cluster.clusterName)),
         namespaces: scope.namespaces.map((namespace) => namespace.metadata.name),
+        tenants: scope.tenants
+          .map((tenant) => ({ name: tenant.metadata.name, uid: tenant.metadata.uid }))
+          .filter((tenant) => Boolean(tenant.name)),
+        projects: scope.projects
+          .map((project) => ({ name: project.metadata.name, uid: project.metadata.uid }))
+          .filter((project) => Boolean(project.name)),
+        restricted: clusterIsRestricted(currentCluster),
       }}
     />
   )
@@ -154,7 +162,6 @@ export const agentPlugin: Plugin.Object<void> = {
     // surface that owns its content: sessions and authorizations belong to a
     // group/session, and the two request queues are the switches inside 审批.
     const legacyRoutes: Array<[string, string]> = [
-      ['/control/agent/sessions', AGENT_GROUPS_PATH],
       ['/control/agent/permissions', AGENT_GROUPS_PATH],
       ['/control/agent/change-requests', `${AGENT_APPROVALS_PATH}?approval=change`],
       ['/control/agent/requests', `${AGENT_APPROVALS_PATH}?approval=permission`],

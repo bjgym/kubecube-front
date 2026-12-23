@@ -1,6 +1,7 @@
 import { request } from './http'
 import type {
   AgentChangeRequest,
+  AgentHelmReleaseBinding,
   AgentList,
   AgentMemberCandidateList,
   AgentMemberRef,
@@ -27,6 +28,18 @@ import type {
   AgentTargetObject,
   ResourceGroup,
 } from '@/types/agent'
+import type {
+  AgentChangeApprovalPolicy,
+  AgentChangeApprovalPolicySpec,
+  AgentSessionCreateInput,
+  AgentSessionListParams,
+  AgentSessionPatchInput,
+  AgentSessionPreview,
+  AgentSessionPreviewItem,
+  AgentSessionPreviewOutcome,
+  AgentSessionUnified,
+  AgentSessionUnifiedSpec,
+} from '@/types/agent-session-unified'
 
 /**
  * The human-facing agent API (§4.5).
@@ -129,12 +142,140 @@ function permissionPreviewOf(data: Record<string, unknown>): AgentPermissionReso
   }
 }
 
+const SESSION_PREVIEW_OUTCOMES: readonly AgentSessionPreviewOutcome[] = [
+  'Allowed',
+  'ApprovalRequired',
+  'ChangeRequired',
+  'PermissionRequired',
+  'Denied',
+]
+
+function sessionPreviewOutcomeOf(value: unknown): AgentSessionPreviewOutcome {
+  return SESSION_PREVIEW_OUTCOMES.includes(value as AgentSessionPreviewOutcome) ? (value as AgentSessionPreviewOutcome) : 'Denied'
+}
+
+function previewText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed || undefined
+}
+
+function previewScopeText(value: unknown): string | undefined {
+  if (!value) return undefined
+  if (typeof value === 'string') return value.trim() || undefined
+  const scope = recordOf(value)
+  const kind = previewText(scope.kind)
+  const name = previewText(recordOf(scope.ref).name)
+  return [kind, name].filter(Boolean).join(' · ') || undefined
+}
+
+function previewItemsOfResources(resources: unknown): AgentSessionPreviewItem[] {
+  if (!Array.isArray(resources)) return []
+  const items: AgentSessionPreviewItem[] = []
+  for (const rawResource of resources) {
+    const resource = recordOf(rawResource)
+    const kind = previewText(resource.kind)
+    const name = previewText(resource.name)
+    const target = [kind, name].filter(Boolean).join('/') || previewText(resource.namespace) || '资源'
+    const operations = Array.isArray(resource.operations) ? resource.operations : []
+    for (const rawOperation of operations) {
+      const operation = recordOf(rawOperation)
+      const action = previewText(operation.operation)
+      const outcome = sessionPreviewOutcomeOf(operation.outcome)
+      const reason = previewText(operation.reason)
+      const tool = previewText(operation.tool)
+      const grant = previewText(operation.grant)
+      const factors = [...(tool ? [{ label: '工具', value: tool }] : []), ...(grant ? [{ label: '授权', value: grant }] : [])]
+      items.push({
+        label: action ? `${target} · ${action}` : target,
+        outcome,
+        ...(reason ? { reason } : {}),
+        ...(factors.length ? { factors } : {}),
+      })
+    }
+  }
+  return items
+}
+
+function normalizePreviewItems(rawItems: unknown[]): AgentSessionPreviewItem[] {
+  return rawItems
+    .map((entry) => {
+      if (typeof entry === 'string') {
+        return { label: entry, outcome: 'Allowed' as AgentSessionPreviewOutcome }
+      }
+      const item = recordOf(entry)
+      const label = String(item.label || item.summary || item.text || '').trim()
+      if (!label) return null
+      const factors = Array.isArray(item.factors)
+        ? item.factors
+            .map((factor) => {
+              const value = recordOf(factor)
+              const factorLabel = String(value.label || '').trim()
+              if (!factorLabel) return null
+              return { label: factorLabel, value: String(value.value || '') }
+            })
+            .filter((factor): factor is { label: string; value: string } => Boolean(factor))
+        : undefined
+      const reason = String(item.reason || '').trim()
+      const entryOutcome = sessionPreviewOutcomeOf(item.outcome)
+      return {
+        label,
+        outcome: entryOutcome,
+        ...(reason ? { reason } : {}),
+        ...(factors?.length ? { factors } : {}),
+      }
+    })
+    .filter((item): item is AgentSessionPreviewItem => Boolean(item))
+}
+
+/**
+ * Normalises the server-generated effective permission preview.
+ *
+ * The console renders these rows verbatim; it never re-derives an outcome from
+ * the session draft. The real effective-permissions response carries
+ * `resources[].operations[]`; the legacy `items` and bare-array spellings stay
+ * accepted so one reader serves every answer the backend has shipped.
+ */
+export function sessionPreviewOf(payload: unknown): AgentSessionPreview {
+  const data = recordOf(payload)
+  const items = Array.isArray(payload)
+    ? normalizePreviewItems(payload)
+    : Array.isArray(data.items)
+      ? normalizePreviewItems(data.items)
+      : previewItemsOfResources(data.resources)
+  const tools = Array.isArray(data.tools) ? data.tools.map((tool) => String(tool)).filter(Boolean) : undefined
+  const ttl = previewText(data.ttl) || previewText(recordOf(data.session).ttl)
+  const scope = previewScopeText(data.scope) || previewScopeText(recordOf(data.session).scope)
+  return {
+    items,
+    ...(ttl ? { ttl } : {}),
+    ...(scope ? { scope } : {}),
+    ...(tools?.length ? { tools: tools as AgentSessionPreview['tools'] } : {}),
+    ...(data.truncated !== undefined ? { truncated: Boolean(data.truncated) } : {}),
+  }
+}
+
 export function toAgentList<T>(payload: unknown): AgentList<T> {
   if (Array.isArray(payload)) return { items: payload as T[], total: payload.length }
   const data = recordOf(payload)
   const items = Array.isArray(data.items) ? (data.items as T[]) : []
   const total = Number(data.total)
   return { items, total: Number.isFinite(total) ? total : items.length }
+}
+
+/** One request to associate an existing Helm release with a group. */
+export interface AgentHelmBindingInput {
+  name: string
+  /** Without this the server only renders the binding and answers its digest. */
+  confirm?: boolean
+  /** The digest the preview answered with; required when `confirm` is true. */
+  digest?: string
+}
+
+/** The preview (and the confirmed result) of one Helm release association. */
+export interface AgentHelmBindingPreview {
+  binding: AgentHelmReleaseBinding
+  digest: string
 }
 
 export interface ResourceGroupInput {
@@ -276,6 +417,22 @@ export const agentApi = {
       url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
       method: 'DELETE',
       params: agentParams(undefined, cluster),
+    }),
+  /**
+   * Associate one existing Helm release with a group.
+   *
+   * A call without `confirm` renders the binding and answers with the digest of
+   * that exact preview; the release is not written. The confirmed call repeats
+   * the same route with `confirm: true` and the digest, so a release whose
+   * revision changed between preview and confirmation is refused instead of
+   * silently bound at its new state.
+   */
+  bindHelmRelease: (namespace: string, group: string, input: AgentHelmBindingInput, cluster?: string) =>
+    request<AgentHelmBindingPreview>({
+      url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(group)}/helm-bindings`,
+      method: 'POST',
+      params: agentParams(undefined, cluster),
+      data: input,
     }),
   declareMember: (namespace: string, group: string, member: AgentMemberRef & { namespace?: string }, cluster?: string) =>
     request<unknown>({
@@ -663,6 +820,89 @@ export const agentApi = {
     request<unknown>({
       url: `${base}/modificationapprovalpolicies/${encodeURIComponent(name)}`,
       method: 'DELETE',
+      silent: true,
+    }),
+
+  // Three-level resource sessions. The collection route lists and creates any
+  // supported scope; the legacy per-group routes above stay available for
+  // sessions that still live in a group's page.
+  async listAgentSessions(params: AgentSessionListParams = {}): Promise<AgentList<AgentSessionUnified>> {
+    const query: Record<string, string> = {}
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== null && value !== '') query[key] = String(value)
+    }
+    return toAgentList<AgentSessionUnified>(
+      await request<unknown>({
+        url: `${base}/agentsessions`,
+        params: Object.keys(query).length ? query : undefined,
+        silent: true,
+      }),
+    )
+  },
+  async createAgentSession(input: AgentSessionCreateInput): Promise<AgentSessionUnified> {
+    const payload = await request<unknown>({
+      url: `${base}/agentsessions`,
+      method: 'POST',
+      params: agentParams(input.namespace, input.cluster),
+      data: {
+        apiVersion: 'app.kubecube.io/v1',
+        kind: 'AgentSession',
+        metadata: { name: input.name, ...(input.namespace ? { namespace: input.namespace } : {}) },
+        spec: input.spec,
+        ...(input.recreate ? { recreate: true } : {}),
+      },
+    })
+    return (recordOf(payload).session as AgentSessionUnified | undefined) || (payload as AgentSessionUnified)
+  },
+  /**
+   * The server's effective-permission preview for a draft session.
+   *
+   * The console never computes this locally; it sends the same `spec` it would
+   * create and renders the answer in step four of the wizard.
+   */
+  async previewAgentSession(
+    spec: AgentSessionUnifiedSpec,
+    options: { namespace?: string; cluster?: string } = {},
+  ): Promise<AgentSessionPreview> {
+    const payload = await request<unknown>({
+      url: `${base}/agentsessions/preview`,
+      method: 'POST',
+      params: agentParams(options.namespace, options.cluster),
+      data: { spec },
+      silent: true,
+    })
+    return sessionPreviewOf(payload)
+  },
+  async patchAgentSession(input: AgentSessionPatchInput): Promise<AgentSessionUnified> {
+    const payload = await request<unknown>({
+      url: `${base}/agentsessions/${encodeURIComponent(input.namespace)}/${encodeURIComponent(input.name)}`,
+      method: 'PATCH',
+      params: agentParams(undefined, input.cluster),
+      data: { spec: input.spec },
+      silent: true,
+    })
+    return (recordOf(payload).session as AgentSessionUnified | undefined) || (payload as AgentSessionUnified)
+  },
+  /** The effective permissions of an existing session, generated by the server. */
+  async getAgentSessionEffectivePermissions(namespace: string, name: string, cluster?: string): Promise<AgentSessionPreview> {
+    const payload = await request<unknown>({
+      url: `${base}/agentsessions/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/effective-permissions`,
+      params: agentParams(undefined, cluster),
+      silent: true,
+    })
+    return sessionPreviewOf(payload)
+  },
+
+  // Platform change-order approval counts. Only a platform administrator may
+  // change them; the console omits the controls for every other identity.
+  async listChangeApprovalPolicies(): Promise<AgentList<AgentChangeApprovalPolicy>> {
+    return toAgentList<AgentChangeApprovalPolicy>(await request<unknown>({ url: `${base}/changeapprovalpolicies`, silent: true }))
+  },
+  updateChangeApprovalPolicy: (name: string, spec: AgentChangeApprovalPolicySpec) =>
+    request<AgentChangeApprovalPolicy>({
+      url: `${base}/changeapprovalpolicies/${encodeURIComponent(name)}`,
+      method: 'PUT',
+      data: { spec },
       silent: true,
     }),
 }

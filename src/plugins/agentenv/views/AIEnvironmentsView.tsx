@@ -135,6 +135,13 @@ export function AIEnvironmentsView({ context }: { context: AgentEnvContext }) {
           </>
         }
       />
+      <Alert
+        type="info"
+        showIcon
+        title="AI 工作环境与资源 MCP 会话分工"
+        description="本页负责准备和人工管理 AI 工作环境，不作为资源 MCP 授权来源；旧版 AI 工作环境不会自动升级或携带旧令牌授权。控制台助手与个人授权由平台 MCP（/mcp/platform）管理；需要 AI 访问资源时，请到智能体申请中心「会话管理」创建资源会话并通过 /mcp 接入。"
+        data-test="ai-environment-division-notice"
+      />
       {groupsQuery.isError ? (
         <ErrorState
           title="AI 工作环境列表加载失败"

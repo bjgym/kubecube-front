@@ -1,0 +1,1116 @@
+import type { AgentHelmReleaseBinding, AgentTargetObject, AgentTool } from '@/types/agent'
+import type {
+  AgentChangeApprovalPolicySpec,
+  AgentDeploymentEnvironment,
+  AgentEnvironmentCapability,
+  AgentSessionApproval,
+  AgentSessionApprovalAction,
+  AgentSessionApprovalOperation,
+  AgentSessionCapability,
+  AgentSessionKindRule,
+  AgentSessionPreview,
+  AgentSessionPreviewItem,
+  AgentSessionPreviewOutcome,
+  AgentSessionResourceRule,
+  AgentSessionScope,
+  AgentSessionScopeLevel,
+  AgentSessionSelectionMode,
+  AgentSessionUnified,
+  AgentSessionUnifiedSpec,
+} from '@/types/agent-session-unified'
+import { CHANGE_APPROVAL_POLICY_NAME, DEFAULT_CHANGE_APPROVER_COUNTS, MAX_CHANGE_APPROVERS } from '@/types/agent-session-unified'
+import { validTtl } from './agent-session'
+
+/**
+ * The console model for three-level resource MCP sessions.
+ *
+ * The field spellings follow the Go session types: `scope`, `selection.mode`
+ * (`All` / `Explicit` / `Dynamic`), `capabilities`, `environmentCapabilities`,
+ * `approval.kindRules` / `approval.resourceRules` and the four approval
+ * actions. Quick configurations only fill this draft; the effective permission
+ * shown before creation is always the server's preview answer.
+ */
+
+export const SESSION_SCOPE_LEVELS: ReadonlyArray<{ value: AgentSessionScopeLevel; label: string; hint: string }> = [
+  { value: 'Tenant', label: '租户级', hint: '覆盖一个租户内获得授权的资源，适合巡检、诊断与申请' },
+  { value: 'Project', label: '项目级', hint: '覆盖一个项目内获得授权的资源，适合项目级排查与申请' },
+  { value: 'ResourceGroup', label: '资源组级', hint: '覆盖一个资源组内选定的资源，可精细配置操作与审批' },
+]
+
+export const SESSION_SCOPE_LEVEL_LABELS: Record<AgentSessionScopeLevel, string> = {
+  Tenant: '租户级',
+  Project: '项目级',
+  ResourceGroup: '资源组级',
+}
+
+export const SESSION_SELECTION_MODE_LABELS: Record<AgentSessionSelectionMode, string> = {
+  All: '继承作用域内全部资源',
+  Explicit: '仅允许指定资源',
+  Dynamic: '按条件动态匹配',
+}
+
+export const SESSION_CAPABILITY_LABELS: Record<AgentSessionCapability, string> = {
+  kubernetes: 'Kubernetes',
+  environment: '智能体环境',
+  helm: 'Helm',
+  sandbox: '沙箱',
+  database: '数据库',
+  network: '网络',
+  pipeline: '流水线',
+}
+
+export const SESSION_APPROVAL_ACTION_OPTIONS: ReadonlyArray<{
+  value: AgentSessionApprovalAction
+  label: string
+  hint: string
+}> = [
+  { value: 'Auto', label: '免审批', hint: '满足授权后直接执行，不再逐次人工确认' },
+  { value: 'Manual', label: '人工审批', hint: '提交修改申请，由人工确认后执行' },
+  { value: 'ChangeRequest', label: '变更单审批', hint: '进入平台变更单流程，按环境所需人数审批' },
+  { value: 'Deny', label: '禁止', hint: '明确禁止该操作，更具体的规则也不能解除' },
+]
+
+export const SESSION_APPROVAL_ACTION_LABELS: Record<AgentSessionApprovalAction, string> = {
+  Auto: '免审批',
+  Manual: '人工审批',
+  ChangeRequest: '变更单审批',
+  Deny: '禁止',
+}
+
+export const SESSION_APPROVAL_OPERATION_LABELS: Record<AgentSessionApprovalOperation, string> = {
+  get: '查看',
+  list: '列出',
+  events: '查看事件',
+  logs: '查看日志',
+  yaml: '查看 YAML',
+  apply: '修改',
+  delete: '删除',
+  exec: 'Exec',
+  scale: '扩缩容',
+  restart: '重启',
+  set_image: '修改镜像',
+  render: '渲染',
+  validate: '校验',
+  chart_versions: '查看 Chart 版本',
+  install: '安装',
+  upgrade: '升级',
+  rollback: '回滚',
+  uninstall: '卸载',
+  reset: '重置环境',
+  mount_middleware: '挂载中间件',
+  file_read: '读取文件',
+  file_write: '修改文件',
+  shell: '执行 Shell',
+  browser: '使用浏览器',
+}
+
+export const SESSION_PREVIEW_OUTCOMES: ReadonlyArray<{
+  value: AgentSessionPreviewOutcome
+  label: string
+  tone: 'success' | 'warning' | 'info' | 'danger' | 'neutral'
+}> = [
+  { value: 'Allowed', label: '可以直接执行', tone: 'success' },
+  { value: 'ApprovalRequired', label: '需要人工审批', tone: 'warning' },
+  { value: 'ChangeRequired', label: '需要变更单', tone: 'info' },
+  { value: 'PermissionRequired', label: '可申请临时权限', tone: 'warning' },
+  { value: 'Denied', label: '禁止执行', tone: 'danger' },
+]
+
+export const SESSION_PREVIEW_OUTCOME_LABELS: Record<AgentSessionPreviewOutcome, string> = Object.fromEntries(
+  SESSION_PREVIEW_OUTCOMES.map((outcome) => [outcome.value, outcome.label]),
+) as Record<AgentSessionPreviewOutcome, string>
+
+export const ENVIRONMENT_CAPABILITY_OPTIONS: ReadonlyArray<{
+  value: AgentEnvironmentCapability
+  label: string
+  hint: string
+  defaultEnabled: boolean
+}> = [
+  { value: 'status', label: '查看状态', hint: '查看环境及其运行时状态', defaultEnabled: true },
+  { value: 'access', label: '查看访问地址', hint: '查看环境的访问入口与地址', defaultEnabled: true },
+  { value: 'file_read', label: '读取文件', hint: '读取环境内允许路径的文件', defaultEnabled: true },
+  { value: 'file_write', label: '修改文件', hint: '写入环境内文件；可与只读文件能力分开授权', defaultEnabled: false },
+  { value: 'shell', label: '执行 Shell', hint: '高权限能力：可执行任意命令并可能间接修改文件、启动进程', defaultEnabled: false },
+  { value: 'process', label: '管理进程', hint: '查看或管理环境内运行的进程', defaultEnabled: false },
+  { value: 'browser', label: '使用浏览器', hint: '操作环境内浏览器进行页面验证', defaultEnabled: false },
+  { value: 'middleware_status', label: '查看中间件状态', hint: '查看环境已挂载中间件的运行状态', defaultEnabled: false },
+  { value: 'middleware_query', label: '查询中间件数据', hint: '查询已挂载中间件的数据', defaultEnabled: false },
+  { value: 'middleware_mount', label: '挂载中间件', hint: '按环境模板挂载中间件', defaultEnabled: false },
+  { value: 'reset', label: '重置环境', hint: '将环境恢复到模板初始状态', defaultEnabled: false },
+  { value: 'delete', label: '删除环境', hint: '删除整个环境及其运行时资源', defaultEnabled: false },
+  { value: 'expose_port', label: '暴露外部访问端口', hint: '开放环境端口供外部访问', defaultEnabled: false },
+]
+
+const KUBERNETES_APPROVAL_KINDS = ['Deployment', 'StatefulSet', 'DaemonSet', 'Service', 'ConfigMap', 'Pod'] as const
+
+const KIND_OPERATIONS: Record<string, AgentSessionApprovalOperation[]> = {
+  Deployment: ['scale', 'restart', 'set_image', 'delete'],
+  StatefulSet: ['scale', 'restart', 'set_image', 'delete'],
+  DaemonSet: ['restart', 'set_image', 'delete'],
+  Service: ['apply', 'delete'],
+  ConfigMap: ['apply', 'delete'],
+  Pod: ['exec', 'delete'],
+  Ingress: ['apply', 'delete'],
+  AgentEnvironment: ['reset', 'mount_middleware', 'delete'],
+  HelmRelease: ['install', 'upgrade', 'rollback', 'uninstall'],
+}
+
+export function approvalKindsForCapabilities(capabilities: readonly AgentSessionCapability[]): string[] {
+  const kinds: string[] = []
+  if (capabilities.includes('kubernetes') || capabilities.includes('sandbox')) {
+    kinds.push(...KUBERNETES_APPROVAL_KINDS)
+  }
+  if (capabilities.includes('environment')) kinds.push('AgentEnvironment')
+  if (capabilities.includes('helm')) kinds.push('HelmRelease')
+  return [...new Set(kinds)]
+}
+
+export function approvalActionsForKindOperation(kind: string, operation: AgentSessionApprovalOperation): AgentSessionApprovalAction[] {
+  if (kind === 'HelmRelease') return operation === 'install' ? ['Deny'] : ['ChangeRequest', 'Deny']
+  return ['Auto', 'Manual', 'ChangeRequest', 'Deny']
+}
+
+export interface ApprovalRow {
+  kind: string
+  operation: AgentSessionApprovalOperation
+  label: string
+  action: AgentSessionApprovalAction
+  actions: AgentSessionApprovalAction[]
+}
+
+export function approvalRows(draft: SessionWizardDraft): ApprovalRow[] {
+  const rows: ApprovalRow[] = []
+  for (const kind of approvalKindsForCapabilities(draft.capabilities)) {
+    for (const operation of KIND_OPERATIONS[kind] || []) {
+      rows.push({
+        kind,
+        operation,
+        label: SESSION_APPROVAL_OPERATION_LABELS[operation] || operation,
+        action: kind === 'HelmRelease' && operation === 'install' ? 'Deny' : effectiveKindAction(draft, kind, operation),
+        actions: approvalActionsForKindOperation(kind, operation),
+      })
+    }
+  }
+  return rows
+}
+
+export function effectiveKindAction(
+  draft: Pick<SessionWizardDraft, 'kindRules' | 'approvalDefault'>,
+  kind: string,
+  operation: AgentSessionApprovalOperation,
+): AgentSessionApprovalAction {
+  const rules = draft.kindRules.filter((rule) => rule.kind === kind)
+  const specific = [...rules].reverse().find((rule) => rule.operations?.includes(operation))
+  if (specific) return specific.action
+  const wildcard = [...rules].reverse().find((rule) => !rule.operations?.length)
+  if (wildcard) return wildcard.action
+  return draft.approvalDefault
+}
+
+export function setKindRuleAction(
+  draft: SessionWizardDraft,
+  kind: string,
+  operation: AgentSessionApprovalOperation,
+  action: AgentSessionApprovalAction,
+): SessionWizardDraft {
+  const remaining = draft.kindRules.filter((rule) => !(rule.kind === kind && rule.operations?.includes(operation)))
+  const next: SessionWizardDraft = { ...draft, kindRules: remaining }
+  const fallback = effectiveKindAction(next, kind, operation)
+  if (action !== fallback) {
+    next.kindRules = [...remaining, { kind, operations: [operation], action }]
+  }
+  return next
+}
+
+export function setApprovalDefault(draft: SessionWizardDraft, action: AgentSessionApprovalAction): SessionWizardDraft {
+  return {
+    ...draft,
+    approvalDefault: action,
+    kindRules: draft.kindRules.filter((rule) => rule.action !== action),
+  }
+}
+
+export function defaultEnvironmentCapabilities(): AgentEnvironmentCapability[] {
+  return ENVIRONMENT_CAPABILITY_OPTIONS.filter((option) => option.defaultEnabled).map((option) => option.value)
+}
+
+export function setEnvironmentCapability(
+  draft: SessionWizardDraft,
+  capability: AgentEnvironmentCapability,
+  enabled: boolean,
+): SessionWizardDraft {
+  const current = new Set(draft.environmentCapabilities)
+  if (enabled) current.add(capability)
+  else current.delete(capability)
+  const order = ENVIRONMENT_CAPABILITY_OPTIONS.map((option) => option.value).filter((value) => current.has(value))
+  return { ...draft, environmentCapabilities: order }
+}
+
+const CONTROL_TOOLS: AgentTool[] = ['list_group_resources', 'list_permissions', 'describe_group']
+const READ_TOOLS: AgentTool[] = [
+  ...CONTROL_TOOLS,
+  'get_resource',
+  'list_resources',
+  'get_events',
+  'get_logs',
+  'render_member',
+  'validate_change',
+]
+const REQUEST_TOOLS: AgentTool[] = [
+  'request_scale_workload',
+  'request_set_container_image',
+  'request_restart_workload',
+  'request_delete_workload',
+]
+
+const HELM_TOOLS: AgentTool[] = [
+  'list_chart_versions',
+  'helm_list_releases',
+  'helm_get_release',
+  'helm_release_history',
+  'helm_release_values',
+  'helm_render_release',
+  'helm_release_diff',
+  'helm_upgrade',
+  'helm_rollback',
+  'helm_uninstall',
+]
+
+/**
+ * The capability each MCP tool is gated by on the platform side.
+ *
+ * Session-control tools name no capability; the environment family is admitted
+ * through `agent_environment`. A quick configuration must not offer a tool
+ * whose capability it does not carry, or the API refuses the call at execution
+ * time even though the tool appears in the draft.
+ */
+export const AGENT_TOOL_CAPABILITY: Record<AgentTool, AgentSessionCapability | ''> = {
+  list_group_resources: '',
+  list_permissions: '',
+  describe_group: '',
+  request_permission: '',
+  get_request: '',
+  list_requests: '',
+  await_request: '',
+  cancel_request: '',
+  get_resource: 'kubernetes',
+  list_resources: 'kubernetes',
+  get_events: 'kubernetes',
+  get_logs: 'kubernetes',
+  render_member: 'kubernetes',
+  validate_change: 'kubernetes',
+  list_chart_versions: 'helm',
+  resource_apply: 'kubernetes',
+  resource_delete: 'kubernetes',
+  pod_exec: 'kubernetes',
+  sandbox_apply: 'sandbox',
+  sandbox_rollback: 'sandbox',
+  run_smoke_test: 'sandbox',
+  destroy_sandbox: 'sandbox',
+  propose_change: 'kubernetes',
+  request_scale_workload: 'kubernetes',
+  request_set_container_image: 'kubernetes',
+  request_restart_workload: 'kubernetes',
+  request_delete_workload: 'kubernetes',
+  agent_environment: 'environment',
+  helm_list_releases: 'helm',
+  helm_get_release: 'helm',
+  helm_release_history: 'helm',
+  helm_release_values: 'helm',
+  helm_render_release: 'helm',
+  helm_release_diff: 'helm',
+  helm_install: 'helm',
+  helm_upgrade: 'helm',
+  helm_rollback: 'helm',
+  helm_uninstall: 'helm',
+  env_describe: 'environment',
+  env_endpoints: 'environment',
+  env_reset: 'environment',
+  env_delete: 'environment',
+  env_expose: 'environment',
+  shell_exec: 'environment',
+  process_start: 'environment',
+  process_list: 'environment',
+  process_stop: 'environment',
+  service_logs: 'environment',
+  file_list: 'environment',
+  file_read: 'environment',
+  file_write: 'environment',
+  browser_navigate: 'environment',
+  browser_click: 'environment',
+  browser_type: 'environment',
+  browser_snapshot: 'environment',
+  browser_screenshot: 'environment',
+  browser_console: 'environment',
+  browser_network: 'environment',
+  browser_eval: 'environment',
+  middleware_status: 'environment',
+  middleware_query: 'environment',
+  middleware_reset_seed: 'environment',
+  middleware_mount: 'environment',
+}
+
+function denyDeleteRules(kinds: readonly string[]): AgentSessionKindRule[] {
+  return kinds.map((kind) => ({ kind, operations: ['delete'], action: 'Deny' as const }))
+}
+
+export type AgentQuickConfigId = 'inspect' | 'troubleshoot' | 'change' | 'operate' | 'sandbox' | 'environment' | 'helm' | 'custom'
+
+export interface AgentQuickConfigDefinition {
+  id: AgentQuickConfigId
+  label: string
+  description: string
+  levels: AgentSessionScopeLevel[]
+  selectionMode: AgentSessionSelectionMode
+  capabilities: AgentSessionCapability[]
+  environmentCapabilities: AgentEnvironmentCapability[]
+  tools: AgentTool[]
+  approval: AgentSessionApproval
+  target?: 'environment' | 'helm'
+}
+
+export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = [
+  {
+    id: 'inspect',
+    label: '只读巡检',
+    description: '查看资源、事件与日志；写操作保持禁止。',
+    levels: ['Tenant', 'Project', 'ResourceGroup'],
+    selectionMode: 'All',
+    capabilities: ['kubernetes'],
+    environmentCapabilities: [],
+    tools: READ_TOOLS,
+    approval: { defaultAction: 'Deny' },
+  },
+  {
+    id: 'troubleshoot',
+    label: '故障排查',
+    description: '读取资源与日志，并可提交临时权限申请；不直接修改。',
+    levels: ['Tenant', 'Project', 'ResourceGroup'],
+    selectionMode: 'All',
+    capabilities: ['kubernetes'],
+    environmentCapabilities: [],
+    tools: [...READ_TOOLS, 'request_permission'],
+    approval: { defaultAction: 'Deny' },
+  },
+  {
+    id: 'change',
+    label: '变更申请',
+    description: '读取资源并提交一次具体修改申请，由人工确认后执行。',
+    levels: ['Tenant', 'Project', 'ResourceGroup'],
+    selectionMode: 'All',
+    capabilities: ['kubernetes'],
+    environmentCapabilities: [],
+    tools: [...READ_TOOLS, 'request_permission', ...REQUEST_TOOLS],
+    approval: { defaultAction: 'Manual' },
+  },
+  {
+    id: 'operate',
+    label: '日常运维',
+    description: '常用扩缩容免审批；删除与高风险操作保持禁止或人工审批。',
+    levels: ['ResourceGroup'],
+    selectionMode: 'All',
+    capabilities: ['kubernetes', 'environment'],
+    environmentCapabilities: defaultEnvironmentCapabilities(),
+    tools: [...READ_TOOLS, 'request_permission', ...REQUEST_TOOLS, 'agent_environment'],
+    approval: {
+      defaultAction: 'Manual',
+      kindRules: [
+        { kind: 'Deployment', operations: ['scale'], action: 'Auto' },
+        ...denyDeleteRules(['Deployment', 'StatefulSet', 'DaemonSet', 'Service', 'ConfigMap', 'Pod', 'AgentEnvironment']),
+        { kind: 'Pod', operations: ['exec'], action: 'Deny' },
+      ],
+    },
+  },
+  {
+    id: 'sandbox',
+    label: '沙箱验证',
+    description: '在独立沙箱内试跑变更，验证通过后提交变更单。',
+    levels: ['ResourceGroup'],
+    selectionMode: 'All',
+    capabilities: ['kubernetes', 'sandbox'],
+    environmentCapabilities: [],
+    tools: [...READ_TOOLS, 'sandbox_apply', 'sandbox_rollback', 'run_smoke_test', 'destroy_sandbox', 'propose_change'],
+    approval: {
+      defaultAction: 'Manual',
+      kindRules: [...denyDeleteRules(['Deployment', 'StatefulSet', 'DaemonSet']), { kind: 'Pod', operations: ['exec'], action: 'Deny' }],
+    },
+  },
+  {
+    id: 'environment',
+    label: '环境开发',
+    description: '只针对所选智能体环境，按环境能力逐项授权。',
+    levels: ['ResourceGroup'],
+    selectionMode: 'Explicit',
+    capabilities: ['environment'],
+    environmentCapabilities: defaultEnvironmentCapabilities(),
+    tools: [...CONTROL_TOOLS, 'agent_environment'],
+    approval: {
+      defaultAction: 'Manual',
+      kindRules: [
+        { kind: 'AgentEnvironment', operations: ['reset', 'mount_middleware'], action: 'Manual' },
+        { kind: 'AgentEnvironment', operations: ['delete'], action: 'Deny' },
+      ],
+    },
+    target: 'environment',
+  },
+  {
+    id: 'helm',
+    label: 'Helm 管理',
+    description: '查询与渲染所选 Release；升级、回滚与卸载按变更单审批；安装默认不可用。',
+    levels: ['ResourceGroup'],
+    selectionMode: 'Explicit',
+    capabilities: ['helm'],
+    environmentCapabilities: [],
+    tools: [...CONTROL_TOOLS, ...HELM_TOOLS],
+    approval: {
+      defaultAction: 'Deny',
+      kindRules: [
+        { kind: 'HelmRelease', operations: ['upgrade', 'rollback', 'uninstall'], action: 'ChangeRequest' },
+        { kind: 'HelmRelease', operations: ['install'], action: 'Deny' },
+      ],
+    },
+    target: 'helm',
+  },
+  {
+    id: 'custom',
+    label: '自定义配置',
+    description: '从空白配置开始，自行选择资源范围、能力与审批规则。',
+    levels: ['Tenant', 'Project', 'ResourceGroup'],
+    selectionMode: 'All',
+    capabilities: ['kubernetes'],
+    environmentCapabilities: [],
+    tools: READ_TOOLS,
+    approval: { defaultAction: 'Manual' },
+  },
+]
+
+export function quickConfigById(id: AgentQuickConfigId): AgentQuickConfigDefinition {
+  return SESSION_QUICK_CONFIGS.find((config) => config.id === id) || SESSION_QUICK_CONFIGS[SESSION_QUICK_CONFIGS.length - 1]!
+}
+
+export function quickConfigsForLevel(level: AgentSessionScopeLevel): AgentQuickConfigDefinition[] {
+  return SESSION_QUICK_CONFIGS.filter((config) => config.levels.includes(level))
+}
+
+export function quickConfigsForSessionLevel(session: AgentSessionUnified): AgentQuickConfigDefinition[] {
+  return quickConfigsForLevel(scopeLevelOf(session))
+}
+
+export interface SessionWizardDraft {
+  name: string
+  level: AgentSessionScopeLevel
+  tenant: string
+  tenantUID: string
+  project: string
+  projectUID: string
+  groupName: string
+  groupNamespace: string
+  groupUID: string
+  groupCluster: string
+  ttl: string
+  client: string
+  quickConfig: AgentQuickConfigId
+  selectionMode: AgentSessionSelectionMode
+  selectionResources: AgentTargetObject[]
+  capabilities: AgentSessionCapability[]
+  environmentCapabilities: AgentEnvironmentCapability[]
+  tools: AgentTool[]
+  approvalDefault: AgentSessionApprovalAction
+  kindRules: AgentSessionKindRule[]
+  resourceRules: AgentSessionResourceRule[]
+  environmentTargets: AgentTargetObject[]
+  helmTargets: AgentTargetObject[]
+  sandboxEnabled: boolean
+  sandboxTtl: string
+}
+
+export interface SessionWizardSeed {
+  name?: string
+  level?: AgentSessionScopeLevel
+  tenant?: string
+  tenantUID?: string
+  project?: string
+  projectUID?: string
+  group?: { name: string; namespace?: string; uid?: string; cluster?: string }
+  cluster?: string
+  ttl?: string
+  client?: string
+  quickConfig?: AgentQuickConfigId
+  selectionResources?: AgentTargetObject[]
+  environmentTargets?: AgentTargetObject[]
+  sandboxTtl?: string
+}
+
+export function applyQuickConfig(draft: SessionWizardDraft, id: AgentQuickConfigId, keepTargets = false): SessionWizardDraft {
+  const config = quickConfigById(id)
+  const next: SessionWizardDraft = {
+    ...draft,
+    quickConfig: config.id,
+    selectionMode: config.selectionMode,
+    selectionResources: [],
+    capabilities: [...config.capabilities],
+    environmentCapabilities: config.target === 'environment' ? [...config.environmentCapabilities] : [],
+    tools: [...config.tools],
+    approvalDefault: config.approval.defaultAction || 'Manual',
+    kindRules: (config.approval.kindRules || []).map((rule) => ({
+      ...rule,
+      ...(rule.operations ? { operations: [...rule.operations] } : {}),
+    })),
+    resourceRules: [],
+    environmentTargets: config.target === 'environment' && keepTargets ? [...draft.environmentTargets] : [],
+    helmTargets: config.target === 'helm' && keepTargets ? [...draft.helmTargets] : [],
+    sandboxEnabled: config.capabilities.includes('sandbox'),
+    sandboxTtl: config.capabilities.includes('sandbox') ? draft.sandboxTtl || '2h' : '',
+  }
+  return next
+}
+
+export function emptySessionWizardDraft(seed: SessionWizardSeed = {}): SessionWizardDraft {
+  const quickConfig = seed.quickConfig || 'inspect'
+  const seedResources = seed.selectionResources || []
+  const environmentTargets =
+    seed.environmentTargets?.length || quickConfig !== 'environment'
+      ? seed.environmentTargets || []
+      : seedResources.filter((resource) => resource.kind === 'AgentEnvironment')
+  const helmTargets =
+    quickConfig === 'helm' && !seed.environmentTargets?.length ? seedResources.filter((resource) => resource.kind === 'HelmRelease') : []
+  const otherResources = seedResources.filter(
+    (resource) =>
+      !(quickConfig === 'environment' && resource.kind === 'AgentEnvironment') &&
+      !(quickConfig === 'helm' && resource.kind === 'HelmRelease'),
+  )
+  const base: SessionWizardDraft = {
+    name: seed.name || '',
+    level: seed.level || 'ResourceGroup',
+    tenant: seed.tenant || '',
+    tenantUID: seed.tenantUID || '',
+    project: seed.project || '',
+    projectUID: seed.projectUID || '',
+    groupName: seed.group?.name || '',
+    groupNamespace: seed.group?.namespace || '',
+    groupUID: seed.group?.uid || '',
+    groupCluster: seed.group?.cluster || seed.cluster || '',
+    ttl: seed.ttl || '2h',
+    client: seed.client || '',
+    quickConfig,
+    selectionMode: 'All',
+    selectionResources: [...otherResources],
+    capabilities: [],
+    environmentCapabilities: [],
+    tools: [],
+    approvalDefault: 'Manual',
+    kindRules: [],
+    resourceRules: [],
+    environmentTargets: [...environmentTargets],
+    helmTargets: [...helmTargets],
+    sandboxEnabled: false,
+    sandboxTtl: seed.sandboxTtl || '',
+  }
+  const withQuick = applyQuickConfig(base, quickConfig, true)
+  const hasExplicitSeed = Boolean(seed.selectionResources?.length || seed.environmentTargets?.length)
+  if (hasExplicitSeed) {
+    return {
+      ...withQuick,
+      selectionMode: 'Explicit',
+      selectionResources: [...otherResources],
+      environmentTargets: [...environmentTargets],
+      helmTargets: [...helmTargets],
+    }
+  }
+  return withQuick
+}
+
+function inferQuickConfig(session: AgentSessionUnified): AgentQuickConfigId {
+  const spec = session.spec
+  const capabilities = spec.capabilities || []
+  const tools = new Set(spec.tools || [])
+  if (capabilities.includes('helm')) return 'helm'
+  if (capabilities.includes('environment') && spec.selection?.mode === 'Explicit') return 'environment'
+  if (capabilities.includes('sandbox') || spec.sandbox?.enabled === true || spec.mode === 'sandbox') return 'sandbox'
+  if (capabilities.includes('environment')) return 'operate'
+  if ((spec.approval?.defaultAction || 'Manual') === 'Deny') {
+    return tools.has('request_permission') ? 'troubleshoot' : 'inspect'
+  }
+  if (REQUEST_TOOLS.some((tool) => tools.has(tool))) return 'change'
+  return 'custom'
+}
+
+export function draftFromSession(session: AgentSessionUnified): SessionWizardDraft {
+  const scope = session.spec.scope
+  const level = scope?.kind || 'ResourceGroup'
+  const ref = scope?.ref || {
+    name: session.spec.groupRef?.name || '',
+    uid: session.spec.groupRef?.uid,
+    cluster: session.spec.groupRef?.cluster,
+    namespace: session.spec.groupRef?.namespace,
+  }
+  const selectionResources = session.spec.selection?.resources || []
+  const environmentTargets = selectionResources.filter((resource) => resource.kind === 'AgentEnvironment')
+  const helmTargets = selectionResources.filter((resource) => resource.kind === 'HelmRelease')
+  const otherResources = selectionResources.filter((resource) => resource.kind !== 'AgentEnvironment' && resource.kind !== 'HelmRelease')
+  const quickConfig = inferQuickConfig(session)
+  const draft: SessionWizardDraft = {
+    name: session.metadata.name,
+    level,
+    tenant: level === 'Tenant' ? ref.name : '',
+    tenantUID: level === 'Tenant' ? ref.uid || '' : '',
+    project: level === 'Project' ? ref.name : '',
+    projectUID: level === 'Project' ? ref.uid || '' : '',
+    groupName: level === 'ResourceGroup' ? ref.name : '',
+    groupNamespace: level === 'ResourceGroup' ? ref.namespace || '' : '',
+    groupUID: level === 'ResourceGroup' ? ref.uid || '' : '',
+    groupCluster: level === 'ResourceGroup' ? ref.cluster || '' : ref.cluster || session.spec.scope?.ref.cluster || '',
+    ttl: session.spec.ttl || '2h',
+    client: session.spec.owner?.client || '',
+    quickConfig,
+    selectionMode: session.spec.selection?.mode || 'All',
+    selectionResources: [...otherResources],
+    capabilities: [...(session.spec.capabilities || ['kubernetes'])],
+    environmentCapabilities: [...(session.spec.environmentCapabilities || [])],
+    tools: [...(session.spec.tools || [])],
+    approvalDefault: session.spec.approval?.defaultAction || 'Manual',
+    kindRules: (session.spec.approval?.kindRules || []).map((rule) => ({
+      ...rule,
+      ...(rule.operations ? { operations: [...rule.operations] } : {}),
+    })),
+    resourceRules: (session.spec.approval?.resourceRules || []).map((rule) => ({
+      ...rule,
+      ...(rule.operations ? { operations: [...rule.operations] } : {}),
+    })),
+    environmentTargets: environmentTargets.length ? [...environmentTargets] : [],
+    helmTargets: helmTargets.length ? [...helmTargets] : [],
+    sandboxEnabled:
+      session.spec.sandbox?.enabled === true ||
+      (session.spec.sandbox?.enabled === undefined && (session.spec.mode === 'sandbox' || quickConfig === 'sandbox')),
+    sandboxTtl: session.spec.sandbox?.ttl || '',
+  }
+  if (level === 'ResourceGroup' && !draft.groupName) {
+    draft.groupName = ref.name
+  }
+  return draft
+}
+
+export function scopeLevelOf(session: AgentSessionUnified): AgentSessionScopeLevel {
+  return session.spec.scope?.kind || (session.spec.groupRef ? 'ResourceGroup' : 'ResourceGroup')
+}
+
+/**
+ * Fills missing selection UIDs from the live member list or permission options.
+ *
+ * An explicit selection is bound by UID. Callers may seed a resource before the
+ * group's members have loaded; this resolves the UID from the same resource
+ * name instead of making the operator retype it.
+ */
+export function enrichWizardDraft(draft: SessionWizardDraft, candidates: readonly AgentTargetObject[]): SessionWizardDraft {
+  const usable = candidates.filter((candidate) => candidate.uid)
+  if (!usable.length) return draft
+  const fill = (resources: AgentTargetObject[]): AgentTargetObject[] =>
+    resources.map((resource) => {
+      if (resource.uid) return resource
+      const match = usable.find(
+        (candidate) =>
+          candidate.kind === resource.kind &&
+          candidate.name === resource.name &&
+          (!resource.namespace || !candidate.namespace || candidate.namespace === resource.namespace),
+      )
+      if (!match) return resource
+      return {
+        ...resource,
+        ...(match.uid ? { uid: match.uid } : {}),
+        ...(resource.apiVersion ? {} : { apiVersion: match.apiVersion }),
+      }
+    })
+  return {
+    ...draft,
+    selectionResources: fill(draft.selectionResources),
+    environmentTargets: fill(draft.environmentTargets),
+    helmTargets: fill(draft.helmTargets),
+  }
+}
+
+export function resourcesForDraft(draft: SessionWizardDraft): AgentTargetObject[] {
+  if (draft.selectionMode !== 'Explicit') return []
+  const resources = [...draft.environmentTargets, ...draft.helmTargets, ...draft.selectionResources]
+  const seen = new Set<string>()
+  const unique: AgentTargetObject[] = []
+  for (const resource of resources) {
+    if (!resource.kind && !resource.name) continue
+    const key = [resource.apiVersion || '', resource.kind || '', resource.namespace || '', resource.name || '', resource.uid || ''].join(
+      '|',
+    )
+    if (seen.has(key)) continue
+    seen.add(key)
+    unique.push({ ...resource })
+  }
+  return unique
+}
+
+/**
+ * Expands each selected Helm Release into the actual resource set the release
+ * owns. The backend checks a session's explicit selection against those
+ * objects, not against a synthetic HelmRelease entry; the selected binding is
+ * kept as the Release identity while every managed object joins the explicit
+ * selection. A binding without resources contributes nothing, which surfaces
+ * as an incomplete explicit selection instead of silently granting the group.
+ */
+export function helmTargetSelectionResources(draft: SessionWizardDraft, bindings: readonly AgentHelmReleaseBinding[]): AgentTargetObject[] {
+  if (draft.quickConfig !== 'helm' || !draft.helmTargets.length || !bindings.length) return draft.selectionResources
+  const identity = (resource: AgentTargetObject) =>
+    [resource.apiVersion || '', resource.kind || '', resource.namespace || '', resource.name || ''].join('|')
+  const result = draft.selectionResources.map((resource) => ({ ...resource }))
+  const index = new Map<string, number>()
+  result.forEach((resource, i) => index.set(identity(resource), i))
+  for (const target of draft.helmTargets) {
+    const binding = bindings.find(
+      (entry) =>
+        entry.name === target.name &&
+        (!target.namespace || entry.namespace === target.namespace) &&
+        (!target.uid || !entry.uid || target.uid === entry.uid),
+    )
+    if (!binding) continue
+    for (const source of binding.resources || []) {
+      const resource: AgentTargetObject = {
+        ...source,
+        ...(source.namespace ? {} : binding.namespace ? { namespace: binding.namespace } : {}),
+      }
+      const key = identity(resource)
+      const existing = index.get(key)
+      if (existing === undefined) {
+        index.set(key, result.length)
+        result.push(resource)
+        continue
+      }
+      if (!result[existing]?.uid && resource.uid) {
+        result[existing] = { ...result[existing], ...resource }
+      }
+    }
+  }
+  return result
+}
+
+export function scopeForDraft(draft: SessionWizardDraft): AgentSessionScope {
+  if (draft.level === 'Tenant') {
+    return {
+      kind: 'Tenant',
+      ref: {
+        name: draft.tenant.trim(),
+        ...(draft.tenantUID.trim() ? { uid: draft.tenantUID.trim() } : {}),
+        ...(draft.groupCluster ? { cluster: draft.groupCluster } : {}),
+      },
+    }
+  }
+  if (draft.level === 'Project') {
+    return {
+      kind: 'Project',
+      ref: {
+        name: draft.project.trim(),
+        ...(draft.projectUID.trim() ? { uid: draft.projectUID.trim() } : {}),
+        ...(draft.groupCluster ? { cluster: draft.groupCluster } : {}),
+        ...(draft.groupNamespace ? { namespace: draft.groupNamespace } : {}),
+      },
+    }
+  }
+  return {
+    kind: 'ResourceGroup',
+    ref: {
+      name: draft.groupName.trim(),
+      ...(draft.groupUID ? { uid: draft.groupUID } : {}),
+      ...(draft.groupCluster ? { cluster: draft.groupCluster } : {}),
+      ...(draft.groupNamespace ? { namespace: draft.groupNamespace } : {}),
+    },
+  }
+}
+
+function compactKindRules(rules: readonly AgentSessionKindRule[], defaultAction: AgentSessionApprovalAction): AgentSessionKindRule[] {
+  const grouped = new Map<string, AgentSessionKindRule>()
+  for (const rule of rules) {
+    if (!rule.kind || rule.action === defaultAction) continue
+    const wildcard = !rule.operations?.length
+    if (wildcard) {
+      const key = `${rule.kind}|*|${rule.action}`
+      if (!grouped.has(key)) grouped.set(key, { kind: rule.kind, action: rule.action })
+      continue
+    }
+    const operations = [...new Set(rule.operations || [])]
+    const key = `${rule.kind}|${operations.join(',')}|${rule.action}`
+    if (!grouped.has(key)) grouped.set(key, { kind: rule.kind, operations, action: rule.action })
+  }
+  return [...grouped.values()]
+}
+
+function compactResourceRules(rules: readonly AgentSessionResourceRule[]): AgentSessionResourceRule[] {
+  const grouped = new Map<string, AgentSessionResourceRule>()
+  for (const rule of rules) {
+    const uid = rule.uid.trim()
+    if (!uid) continue
+    const wildcard = !rule.operations?.length
+    if (wildcard) {
+      const key = `${uid}|*|${rule.action}`
+      if (!grouped.has(key)) {
+        grouped.set(key, {
+          uid,
+          ...(rule.apiVersion ? { apiVersion: rule.apiVersion } : {}),
+          ...(rule.kind ? { kind: rule.kind } : {}),
+          ...(rule.namespace ? { namespace: rule.namespace } : {}),
+          ...(rule.name ? { name: rule.name } : {}),
+          ...(rule.cluster ? { cluster: rule.cluster } : {}),
+          action: rule.action,
+        })
+      }
+      continue
+    }
+    const operations = [...new Set(rule.operations || [])]
+    const key = `${uid}|${operations.join(',')}|${rule.action}`
+    if (!grouped.has(key)) {
+      grouped.set(key, {
+        uid,
+        ...(rule.apiVersion ? { apiVersion: rule.apiVersion } : {}),
+        ...(rule.kind ? { kind: rule.kind } : {}),
+        ...(rule.namespace ? { namespace: rule.namespace } : {}),
+        ...(rule.name ? { name: rule.name } : {}),
+        ...(rule.cluster ? { cluster: rule.cluster } : {}),
+        operations,
+        action: rule.action,
+      })
+    }
+  }
+  return [...grouped.values()]
+}
+
+export function buildUnifiedSpec(draft: SessionWizardDraft, user: string): AgentSessionUnifiedSpec {
+  const approval: AgentSessionApproval = {
+    defaultAction: draft.approvalDefault,
+    kindRules: compactKindRules(draft.kindRules, draft.approvalDefault),
+    resourceRules: compactResourceRules(draft.resourceRules),
+  }
+  const selectionMode = draft.selectionMode
+  const selection =
+    selectionMode === 'Explicit'
+      ? { mode: 'Explicit' as const, resources: resourcesForDraft(draft) }
+      : selectionMode === 'Dynamic'
+        ? { mode: 'Dynamic' as const, kinds: [], matchLabels: {} }
+        : { mode: 'All' as const }
+  const ttl = draft.ttl.trim()
+  const sandboxEnabled = draft.sandboxEnabled || draft.capabilities.includes('sandbox')
+  return {
+    owner: { user, ...(draft.client.trim() ? { client: draft.client.trim() } : {}) },
+    scope: scopeForDraft(draft),
+    selection,
+    capabilities: [...draft.capabilities],
+    ...(draft.environmentCapabilities.length ? { environmentCapabilities: [...draft.environmentCapabilities] } : {}),
+    tools: [...draft.tools],
+    approval,
+    sandbox: { enabled: sandboxEnabled, ...(draft.sandboxTtl.trim() ? { ttl: draft.sandboxTtl.trim() } : {}) },
+    ...(ttl ? { ttl } : {}),
+    mode: sandboxEnabled ? 'sandbox' : 'readonly',
+  }
+}
+
+export function buildClonedUnifiedSpec(draft: SessionWizardDraft, user: string, source: AgentSessionUnified): AgentSessionUnifiedSpec {
+  const spec = buildUnifiedSpec(draft, user)
+  if (source.spec.modificationApproval) {
+    spec.modificationApproval = source.spec.modificationApproval
+  }
+  return spec
+}
+
+export function sessionNameProblem(name: string): string | null {
+  const trimmed = name.trim()
+  if (!trimmed) return '请填写会话名称'
+  if (!/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(trimmed)) return '会话名称请使用小写字母、数字或中划线'
+  return null
+}
+
+export function wizardStepProblem(draft: SessionWizardDraft, step: number): string | null {
+  if (step === 0) {
+    const nameProblem = sessionNameProblem(draft.name)
+    if (nameProblem) return nameProblem
+    const ttl = draft.ttl.trim()
+    if (ttl && !validTtl(ttl)) return '有效期请写成 30m、2h、8h 这样的时长，或留空表示不限制'
+    if (draft.level === 'Tenant') {
+      if (!draft.tenant.trim()) return '请选择所属租户'
+      if (!draft.tenantUID.trim()) return '未能解析所属租户的 UID；请重新选择租户后再创建会话'
+    } else if (draft.level === 'Project') {
+      if (!draft.project.trim()) return '请选择所属项目'
+      if (!draft.projectUID.trim()) return '未能解析所属项目的 UID；请重新选择项目后再创建会话'
+    } else {
+      if (!draft.groupName.trim()) return '请选择资源组'
+      if (!draft.groupUID.trim()) return '未能解析资源组的 UID；请刷新资源组后重试'
+    }
+    return null
+  }
+  if (step === 1) {
+    const config = quickConfigById(draft.quickConfig)
+    if (!config.levels.includes(draft.level)) return '当前会话级别不支持所选的快捷配置'
+    if (config.target === 'environment' && draft.environmentTargets.length === 0) return '请至少选择一个智能体环境'
+    if (config.target === 'helm' && draft.helmTargets.length === 0) return '请至少选择一个 Helm Release'
+    return null
+  }
+  if (step === 2) {
+    const explicitResources = resourcesForDraft(draft)
+    if (draft.selectionMode === 'Explicit') {
+      if (!explicitResources.length) {
+        return '仅允许指定资源时，请至少选择一个资源；空列表不会回退为全部资源'
+      }
+      const incomplete = explicitResources.find((resource) => !resource.uid || !resource.kind || !resource.name)
+      if (incomplete) {
+        return `指定资源 ${incomplete.kind || '资源'}/${incomplete.name || '未命名'} 缺少对象 UID、类型或名称，无法按 UID 绑定范围`
+      }
+      const seenUids = new Set<string>()
+      for (const resource of explicitResources) {
+        if (seenUids.has(resource.uid || '')) return `指定资源重复列出 UID ${resource.uid}`
+        seenUids.add(resource.uid || '')
+      }
+    }
+    for (const rule of draft.kindRules) {
+      if (!rule.kind) return '审批规则缺少资源类型'
+      if (!rule.operations?.length) return `请为 ${rule.kind} 指定至少一个操作`
+      if (!SESSION_APPROVAL_ACTION_OPTIONS.some((option) => option.value === rule.action)) {
+        return `资源类型 ${rule.kind} 的审批动作不合法`
+      }
+    }
+    for (const rule of draft.resourceRules) {
+      if (!rule.uid.trim()) return '具体资源审批规则需要填写对象 UID'
+      if (!rule.operations?.length) return '具体资源审批规则请至少选择一个操作'
+      if (!SESSION_APPROVAL_ACTION_OPTIONS.some((option) => option.value === rule.action)) {
+        return '具体资源审批规则的审批动作不合法'
+      }
+    }
+    if (draft.sandboxTtl.trim() && !validTtl(draft.sandboxTtl.trim())) {
+      return '沙箱有效期请写成 30m、2h、8h 这样的时长，或留空与会话共用期限规则'
+    }
+    return null
+  }
+  return null
+}
+
+export function resourceRuleKey(rule: AgentSessionResourceRule): string {
+  return `${rule.uid}|${(rule.operations || []).join(',')}|${rule.action}`
+}
+
+export function addResourceRule(draft: SessionWizardDraft, rule: AgentSessionResourceRule): SessionWizardDraft {
+  return {
+    ...draft,
+    resourceRules: [...draft.resourceRules, { ...rule, ...(rule.operations ? { operations: [...rule.operations] } : {}) }],
+  }
+}
+
+export function removeResourceRule(draft: SessionWizardDraft, key: string): SessionWizardDraft {
+  return { ...draft, resourceRules: draft.resourceRules.filter((rule) => resourceRuleKey(rule) !== key) }
+}
+
+export function previewGroups(preview: AgentSessionPreview | undefined): Array<{
+  outcome: AgentSessionPreviewOutcome
+  label: string
+  tone: 'success' | 'warning' | 'info' | 'danger' | 'neutral'
+  items: AgentSessionPreviewItem[]
+}> {
+  if (!preview?.items?.length) return []
+  return SESSION_PREVIEW_OUTCOMES.map((outcome) => ({
+    outcome: outcome.value,
+    label: outcome.label,
+    tone: outcome.tone,
+    items: preview.items.filter((item) => item.outcome === outcome.value),
+  })).filter((group) => group.items.length > 0)
+}
+
+export function previewIsEmpty(preview: AgentSessionPreview | undefined): boolean {
+  return !preview?.items?.length
+}
+
+export function sessionScopeText(session: AgentSessionUnified): string {
+  const scope = session.spec.scope
+  if (!scope) {
+    const ref = session.spec.groupRef
+    return ref ? `${SESSION_SCOPE_LEVEL_LABELS.ResourceGroup} · ${ref.name}` : SESSION_SCOPE_LEVEL_LABELS.ResourceGroup
+  }
+  return `${SESSION_SCOPE_LEVEL_LABELS[scope.kind] || scope.kind} · ${scope.ref.name}`
+}
+
+export function sessionSelectionText(session: AgentSessionUnified): string {
+  const selection = session.spec.selection
+  const mode = selection?.mode || 'All'
+  if (mode === 'Explicit') {
+    const resources = selection?.resources || []
+    if (!resources.length) return '仅指定资源（空）'
+    return `仅指定 ${resources.length} 个资源`
+  }
+  if (mode === 'Dynamic') return '动态匹配'
+  return '继承作用域内全部资源'
+}
+
+export function sessionScenarioText(session: AgentSessionUnified): string {
+  const capabilities = session.spec.capabilities || []
+  if (capabilities.includes('helm')) return 'Helm 管理'
+  if (capabilities.includes('environment') && session.spec.selection?.mode === 'Explicit') return '环境开发'
+  if (capabilities.includes('sandbox') || session.spec.mode === 'sandbox') return '沙箱验证'
+  if (capabilities.includes('environment')) return '日常运维'
+  const tools = new Set(session.spec.tools || [])
+  if (REQUEST_TOOLS.some((tool) => tools.has(tool))) return '变更申请'
+  if ((session.spec.approval?.defaultAction || 'Manual') === 'Deny') {
+    return tools.has('request_permission') ? '故障排查' : '只读巡检'
+  }
+  return '自定义配置'
+}
+
+export function sessionOwnerOf(session: AgentSessionUnified): string {
+  return session.spec.owner?.user || ''
+}
+
+export function isSessionPhaseTerminal(phase: string | undefined): boolean {
+  return phase === 'Expired' || phase === 'Revoked'
+}
+
+export function splitSessionBuckets<T extends AgentSessionUnified>(sessions: readonly T[]): { active: T[]; trashed: T[] } {
+  const active: T[] = []
+  const trashed: T[] = []
+  for (const session of sessions) {
+    if (isSessionPhaseTerminal(session.status?.phase)) trashed.push(session)
+    else active.push(session)
+  }
+  return { active, trashed }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Platform change-order approval policy                                     */
+/* ------------------------------------------------------------------------- */
+
+export const CHANGE_ENVIRONMENT_OPTIONS: ReadonlyArray<{ value: AgentDeploymentEnvironment; label: string }> = [
+  { value: 'dev', label: '开发环境' },
+  { value: 'staging', label: '预发布环境' },
+  { value: 'prod', label: '生产环境' },
+]
+
+export type ChangeApproverCounts = Record<AgentDeploymentEnvironment, number>
+
+export function changeApprovalCountsOf(spec: AgentChangeApprovalPolicySpec | undefined): ChangeApproverCounts {
+  return {
+    dev: spec?.requiredApprovers?.dev ?? DEFAULT_CHANGE_APPROVER_COUNTS.dev,
+    staging: spec?.requiredApprovers?.staging ?? DEFAULT_CHANGE_APPROVER_COUNTS.staging,
+    prod: spec?.requiredApprovers?.prod ?? DEFAULT_CHANGE_APPROVER_COUNTS.prod,
+  }
+}
+
+export function changeApprovalCountsProblem(counts: ChangeApproverCounts): string | null {
+  for (const environment of CHANGE_ENVIRONMENT_OPTIONS) {
+    const value = counts[environment.value]
+    if (!Number.isInteger(value) || value < 0 || value > MAX_CHANGE_APPROVERS) {
+      return `${environment.label}所需审批人数必须是 0 到 ${MAX_CHANGE_APPROVERS} 的整数`
+    }
+  }
+  return null
+}
+
+export function changeApprovalSpecFromCounts(counts: ChangeApproverCounts): AgentChangeApprovalPolicySpec {
+  return {
+    requiredApprovers: {
+      dev: counts.dev,
+      staging: counts.staging,
+      prod: counts.prod,
+    },
+  }
+}
+
+export function isPlatformChangeApprovalPolicy(policy: { metadata?: { name?: string } }): boolean {
+  return (policy.metadata?.name || '') === CHANGE_APPROVAL_POLICY_NAME
+}

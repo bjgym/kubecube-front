@@ -2,7 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tabs, Tag, Typography, message } from 'antd'
 import { Box, Copy, GitBranch, KeyRound, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { agentApi } from '@/api/agent'
+import { SessionWizard } from '@/plugins/agent/views/SessionWizard'
 import type { AgentEnvContext } from '../domain/context'
+import { environmentSelection, migrationWizardScope } from '../domain/session-migration'
 import { errorMessage, llmProviderRouteLabel } from '../domain/helpers'
 import { credentialScopeLabel, integrationCredentialTypeLabel, registryModeLabel } from '../domain/labels'
 import type {
@@ -229,6 +232,9 @@ export function CredentialsView({
     serverName: string
   } | null>(null)
   const [issuedGatewayToken, setIssuedGatewayToken] = useState<MCPGatewayToken | null>(null)
+  const [migrationTarget, setMigrationTarget] = useState<
+    { kind: 'environment'; envId: string } | { kind: 'gateway'; token: MCPGatewayToken } | null
+  >(null)
   const [dialogError, setDialogError] = useState('')
   const [providerForm] = Form.useForm<ProviderForm>()
   const [integrationForm] = Form.useForm<IntegrationCredentialForm>()
@@ -290,6 +296,22 @@ export function CredentialsView({
   const gatewayTokens = useQuery({
     queryKey: ['agentenv', 'mcp-gateway-tokens'],
     queryFn: ({ signal }) => context.api.listMCPGatewayTokens(undefined, { signal }),
+  })
+  const migrationEnv =
+    migrationTarget?.kind === 'environment'
+      ? environments.data?.items.find((item) => item.id === migrationTarget.envId)
+      : migrationTarget?.kind === 'gateway' && migrationTarget.token.scope_type === 'env'
+        ? environments.data?.items.find((item) => item.id === migrationTarget.token.env_id)
+        : undefined
+  const migrationGroup = useQuery({
+    queryKey: ['agentenv', 'credentials', 'migration-group', migrationEnv?.cluster, migrationEnv?.namespace, migrationEnv?.group_uid],
+    queryFn: async () => {
+      if (!migrationEnv?.group_uid) return null
+      const page = await agentApi.listResourceGroups(migrationEnv.namespace, migrationEnv.cluster)
+      return page.items.find((group) => (group.metadata.uid || group.status?.groupUID) === migrationEnv.group_uid) || null
+    },
+    enabled: Boolean(migrationTarget && migrationEnv?.group_uid && migrationEnv.namespace && migrationEnv.cluster),
+    retry: false,
   })
 
   useEffect(() => {
@@ -700,6 +722,16 @@ export function CredentialsView({
       {section === 'mcp' && gatewayTokens.error ? (
         <Alert type="error" showIcon title="MCP 网关令牌加载失败" description={errorMessage(gatewayTokens.error)} />
       ) : null}
+      {section === 'mcp' ? (
+        <Alert
+          className="mb-3"
+          type="warning"
+          showIcon
+          title="旧版环境与网关凭据只保留现状，不提供升级"
+          description="旧凭据不会自动获得更大授权，也没有原地升级入口。请在对应行点击「重建为会话」，通过四步向导以最小权限创建新的资源 MCP 会话；新会话由所有者重新确认资源范围、能力与审批，旧令牌保持原范围直至吊销或过期。旧 AI 工作环境仍用于人工管理环境；控制台助手与个人授权由平台 MCP 管理（/mcp/platform），资源访问统一使用会话的 /mcp。"
+          data-test="legacy-credentials-notice"
+        />
+      ) : null}
 
       {section === 'integrations' ? (
         <Panel>
@@ -927,27 +959,44 @@ export function CredentialsView({
                     {
                       title: '操作',
                       key: 'actions',
-                      width: 90,
+                      width: 190,
                       fixed: 'right',
-                      render: (_value, row) => (
-                        <Popconfirm
-                          title={`吊销网关令牌 ${row.name}？`}
-                          description="吊销后使用该令牌的 Agent 与 CI 将立即无法访问网关。"
-                          okText="确认吊销"
-                          cancelText="取消"
-                          onConfirm={() => revokeGatewayToken.mutate(row.id)}
-                        >
-                          <Button
-                            type="link"
-                            danger
-                            size="small"
-                            disabled={row.status !== 'active' || revokeGatewayToken.isPending}
-                            loading={revokeGatewayToken.isPending && revokeGatewayToken.variables === row.id}
-                          >
-                            吊销
-                          </Button>
-                        </Popconfirm>
-                      ),
+                      render: (_value, row) => {
+                        const canMigrate =
+                          row.scope_type !== 'env' || Boolean(row.env_id && environments.data?.items.some((item) => item.id === row.env_id))
+                        return (
+                          <Space size={0} wrap>
+                            <Button
+                              type="link"
+                              size="small"
+                              icon={<KeyRound size={13} />}
+                              data-test={`migrate-gateway-token-${row.id}`}
+                              disabled={!canMigrate}
+                              title={canMigrate ? undefined : '当前工作空间未找到该环境，无法预填迁移向导'}
+                              onClick={() => setMigrationTarget({ kind: 'gateway', token: row })}
+                            >
+                              重建为会话
+                            </Button>
+                            <Popconfirm
+                              title={`吊销网关令牌 ${row.name}？`}
+                              description="吊销后使用该令牌的 Agent 与 CI 将立即无法访问网关。"
+                              okText="确认吊销"
+                              cancelText="取消"
+                              onConfirm={() => revokeGatewayToken.mutate(row.id)}
+                            >
+                              <Button
+                                type="link"
+                                danger
+                                size="small"
+                                disabled={row.status !== 'active' || revokeGatewayToken.isPending}
+                                loading={revokeGatewayToken.isPending && revokeGatewayToken.variables === row.id}
+                              >
+                                吊销
+                              </Button>
+                            </Popconfirm>
+                          </Space>
+                        )
+                      },
                     },
                   ]}
                 />
@@ -1108,26 +1157,45 @@ export function CredentialsView({
                       {
                         title: '操作',
                         key: 'actions',
-                        width: 80,
-                        render: (_value, row) => (
-                          <Popconfirm
-                            title={`吊销 MCP 会话 ${row.client_name || row.id}？`}
-                            description="吊销后使用该令牌的客户端将立即无法访问此环境。"
-                            okText="确认吊销"
-                            cancelText="取消"
-                            onConfirm={() => revokeMCP.mutate(row.id)}
-                          >
-                            <Button
-                              type="link"
-                              danger
-                              size="small"
-                              disabled={row.status !== 'active' || revokeMCP.isPending}
-                              loading={revokeMCP.isPending && revokeMCP.variables === row.id}
-                            >
-                              吊销
-                            </Button>
-                          </Popconfirm>
-                        ),
+                        width: 190,
+                        render: (_value, row) => {
+                          const canMigrate = Boolean(
+                            (row.env_id || selectedEnvId) &&
+                            environments.data?.items.some((item) => item.id === (row.env_id || selectedEnvId)),
+                          )
+                          return (
+                            <Space size={0} wrap>
+                              <Button
+                                type="link"
+                                size="small"
+                                icon={<KeyRound size={13} />}
+                                data-test={`migrate-mcp-session-${row.id}`}
+                                disabled={!canMigrate}
+                                title={canMigrate ? undefined : '当前工作空间未找到该环境，无法预填迁移向导'}
+                                onClick={() => setMigrationTarget({ kind: 'environment', envId: row.env_id || selectedEnvId })}
+                              >
+                                重建为会话
+                              </Button>
+                              <Popconfirm
+                                title={`吊销 MCP 会话 ${row.client_name || row.id}？`}
+                                description="吊销后使用该令牌的客户端将立即无法访问此环境。"
+                                okText="确认吊销"
+                                cancelText="取消"
+                                onConfirm={() => revokeMCP.mutate(row.id)}
+                              >
+                                <Button
+                                  type="link"
+                                  danger
+                                  size="small"
+                                  disabled={row.status !== 'active' || revokeMCP.isPending}
+                                  loading={revokeMCP.isPending && revokeMCP.variables === row.id}
+                                >
+                                  吊销
+                                </Button>
+                              </Popconfirm>
+                            </Space>
+                          )
+                        },
                       },
                     ]}
                   />
@@ -1684,6 +1752,30 @@ export function CredentialsView({
           </Space>
         </div>
       </Modal>
+      {migrationTarget ? (
+        <SessionWizard
+          api={agentApi}
+          scope={migrationWizardScope(context, migrationEnv)}
+          group={migrationGroup.data || undefined}
+          initialQuickConfig={migrationTarget.kind === 'gateway' && migrationTarget.token.scope_type !== 'env' ? 'inspect' : 'environment'}
+          initialSelection={migrationEnv ? environmentSelection(migrationEnv) : undefined}
+          initialLevel={
+            migrationTarget.kind === 'gateway' && migrationTarget.token.scope_type !== 'env'
+              ? migrationTarget.token.project
+                ? 'Project'
+                : 'Tenant'
+              : 'ResourceGroup'
+          }
+          initialTenant={migrationTarget.kind === 'gateway' ? migrationTarget.token.tenant || context.scope.tenant : context.scope.tenant}
+          initialProject={migrationTarget.kind === 'gateway' ? migrationTarget.token.project || '' : context.scope.project}
+          currentUser={context.currentUser || ''}
+          onClose={() => setMigrationTarget(null)}
+          onCreated={() => {
+            setMigrationTarget(null)
+            void queryClient.invalidateQueries({ queryKey: ['agent', 'unified-sessions'] })
+          }}
+        />
+      ) : null}
     </section>
   )
 }

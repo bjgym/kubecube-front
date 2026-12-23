@@ -1,0 +1,1220 @@
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { Alert, Button, Checkbox, Input, Modal, Select, Segmented, Space, Steps, Table, Tag, Typography, message } from 'antd'
+import { Plus, Trash2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import type { AgentApi } from '@/api/agent'
+import type { AgentMemberView, AgentTargetObject, ResourceGroup } from '@/types/agent'
+import type { AgentSessionApprovalAction, AgentSessionApprovalOperation, AgentSessionUnified } from '@/types/agent-session-unified'
+import {
+  ENVIRONMENT_CAPABILITY_OPTIONS,
+  SESSION_APPROVAL_ACTION_LABELS,
+  SESSION_APPROVAL_ACTION_OPTIONS,
+  SESSION_APPROVAL_OPERATION_LABELS,
+  SESSION_CAPABILITY_LABELS,
+  SESSION_SCOPE_LEVELS,
+  SESSION_SELECTION_MODE_LABELS,
+  addResourceRule,
+  applyQuickConfig,
+  approvalRows,
+  buildClonedUnifiedSpec,
+  buildUnifiedSpec,
+  draftFromSession,
+  emptySessionWizardDraft,
+  enrichWizardDraft,
+  helmTargetSelectionResources,
+  quickConfigsForLevel,
+  removeResourceRule,
+  resourceRuleKey,
+  resourcesForDraft,
+  setApprovalDefault,
+  setEnvironmentCapability,
+  setKindRuleAction,
+  wizardStepProblem,
+  type AgentQuickConfigId,
+  type ApprovalRow,
+  type SessionWizardDraft,
+} from '@/domain/agent-session-unified'
+import { TTL_OPTIONS, suggestCloneSessionName } from '@/domain/agent-session'
+import type { AgentScope } from '../scope'
+import { userFacingError } from '../../shared'
+import { SessionEffectivePreview } from './SessionEffectivePreview'
+
+export type SessionWizardMode = 'create' | 'edit' | 'clone' | 'rebuild'
+
+const STEPS = [{ title: '选择使用范围' }, { title: '选择使用场景' }, { title: '配置权限与审批' }, { title: '确认生效权限' }]
+
+const API_VERSION_BY_KIND: Record<string, string> = {
+  Deployment: 'apps/v1',
+  StatefulSet: 'apps/v1',
+  DaemonSet: 'apps/v1',
+  Service: 'v1',
+  ConfigMap: 'v1',
+  Pod: 'v1',
+  Ingress: 'networking.k8s.io/v1',
+  AgentEnvironment: 'app.kubecube.io/v1',
+  HelmRelease: 'helm.sh/v3',
+}
+
+function resourceKey(resource: AgentTargetObject): string {
+  return [resource.apiVersion || '', resource.kind || '', resource.namespace || '', resource.name || '', resource.uid || ''].join('|')
+}
+
+function resourceLabel(resource: AgentTargetObject): string {
+  return `${resource.kind || '资源'}/${resource.name || '未命名'}`
+}
+
+function targetFromMember(member: AgentMemberView, fallbackNamespace: string): AgentTargetObject {
+  return {
+    apiVersion: member.apiVersion,
+    kind: member.kind,
+    name: member.name,
+    namespace: member.namespace || fallbackNamespace,
+    ...(member.uid ? { uid: member.uid } : {}),
+  }
+}
+
+/**
+ * The four-step session wizard.
+ *
+ * Step one chooses the three-level scope, step two a quick configuration,
+ * step three the resource range, operations and approval rules, and step four
+ * shows the server's effective-permission preview. The wizard never decides
+ * what a configuration effectively allows; it only sends the draft spec and
+ * renders the preview answer.
+ */
+export function SessionWizard({
+  api,
+  scope,
+  group,
+  mode = 'create',
+  sourceSession,
+  initialSelection,
+  initialQuickConfig,
+  initialLevel,
+  initialTenant,
+  initialProject,
+  existingNames = [],
+  currentUser = '',
+  onClose,
+  onCreated,
+  onUpdated,
+}: {
+  api: AgentApi
+  scope: AgentScope & { restricted?: boolean }
+  group?: ResourceGroup
+  mode?: SessionWizardMode
+  sourceSession?: AgentSessionUnified
+  initialSelection?: AgentTargetObject[]
+  initialQuickConfig?: AgentQuickConfigId
+  initialLevel?: SessionWizardDraft['level']
+  initialTenant?: string
+  initialProject?: string
+  existingNames?: string[]
+  currentUser?: string
+  onClose: () => void
+  onCreated?: (session: AgentSessionUnified) => void
+  onUpdated?: (session: AgentSessionUnified) => void
+}) {
+  const restricted = Boolean(scope.restricted)
+  const scopeNamespace = scope.namespace || ''
+  const scopeCluster = scope.cluster || ''
+  const [step, setStep] = useState(0)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [submitError, setSubmitError] = useState('')
+  const [manualKind, setManualKind] = useState('Deployment')
+  const [manualName, setManualName] = useState('')
+  const [manualUid, setManualUid] = useState('')
+  const [ruleResourceKey, setRuleResourceKey] = useState('')
+  const [ruleUid, setRuleUid] = useState('')
+  const [ruleOperation, setRuleOperation] = useState<AgentSessionApprovalOperation>('scale')
+  const [ruleAction, setRuleAction] = useState<AgentSessionApprovalAction>('Manual')
+
+  const [draft, setDraft] = useState<SessionWizardDraft>(() => {
+    if (sourceSession) {
+      const fromSession = draftFromSession(sourceSession)
+      if (mode === 'clone') {
+        fromSession.name = suggestCloneSessionName(sourceSession.metadata.name, existingNames)
+      }
+      return fromSession
+    }
+    const level = initialLevel || 'ResourceGroup'
+    const tenant = initialTenant || scope.tenant || ''
+    const project = initialProject || scope.project || ''
+    return emptySessionWizardDraft({
+      name: '',
+      level: level === 'Tenant' || level === 'Project' ? level : 'ResourceGroup',
+      tenant,
+      tenantUID: scope.tenants?.find((entry) => entry.name === tenant)?.uid || '',
+      project,
+      projectUID: scope.projects?.find((entry) => entry.name === project)?.uid || '',
+      group: group
+        ? {
+            name: group.metadata.name,
+            namespace: group.metadata.namespace,
+            uid: group.metadata.uid || group.status?.groupUID,
+            cluster: group.spec.cluster || scopeCluster,
+          }
+        : { name: '', namespace: scopeNamespace, uid: '', cluster: scopeCluster },
+      cluster: scopeCluster,
+      ttl: '2h',
+      quickConfig: restricted ? 'inspect' : initialQuickConfig || 'inspect',
+      selectionResources: initialSelection,
+    })
+  })
+
+  const levelOptions = useMemo(() => SESSION_SCOPE_LEVELS.filter((level) => !restricted || level.value === 'ResourceGroup'), [restricted])
+  const groupNamespace = draft.groupNamespace || group?.metadata.namespace || scopeNamespace
+  const groupCluster = draft.groupCluster || group?.spec.cluster || scopeCluster
+  const groupsEnabled = draft.level === 'ResourceGroup' && !group && Boolean(groupNamespace && groupCluster)
+  const groupsQuery = useQuery({
+    queryKey: ['agent', 'session-wizard-groups', groupCluster, groupNamespace],
+    queryFn: () => api.listResourceGroups(groupNamespace, groupCluster),
+    enabled: groupsEnabled,
+    retry: false,
+  })
+  const groupChoices = useMemo(() => {
+    const list: ResourceGroup[] = groupsQuery.data?.items ? [...groupsQuery.data.items] : []
+    if (group && !list.some((item) => item.metadata.name === group.metadata.name && item.metadata.namespace === group.metadata.namespace)) {
+      list.unshift(group)
+    }
+    return list.map((item) => ({
+      value: `${item.metadata.namespace || ''}/${item.metadata.name}`,
+      label: `${item.spec.displayName || item.metadata.name}${item.metadata.namespace ? ` · ${item.metadata.namespace}` : ''}`,
+      group: item,
+    }))
+  }, [groupsQuery.data, group])
+  const membersQuery = useQuery({
+    queryKey: ['agent', 'members', groupCluster, groupNamespace, draft.groupName],
+    queryFn: () => api.listMembers(draft.groupNamespace || groupNamespace, draft.groupName, groupCluster),
+    enabled: draft.level === 'ResourceGroup' && Boolean(draft.groupName && (draft.groupNamespace || groupNamespace)),
+    retry: false,
+  })
+  const members = useMemo(() => [...(membersQuery.data?.declared || []), ...(membersQuery.data?.derived || [])], [membersQuery.data])
+  // Member rows do not always carry a UID, while an explicit selection must be
+  // bound by UID. The authorization picker already walks the same namespace and
+  // returns UIDs, so ask it for the objects the group can reach when the caller
+  // holds that permission; a refusal only leaves the member's own UID (or a
+  // manual entry) in charge.
+  const permissionOptionsQuery = useQuery({
+    queryKey: ['agent', 'session-wizard-permission-options', groupCluster, groupNamespace, draft.groupName],
+    queryFn: () =>
+      api.listPermissionOptions(draft.groupNamespace || groupNamespace, draft.groupName, {
+        cluster: groupCluster,
+        kinds: [
+          'apps/v1/Deployment',
+          'apps/v1/StatefulSet',
+          'apps/v1/DaemonSet',
+          'v1/Service',
+          'v1/ConfigMap',
+          'v1/Pod',
+          'networking.k8s.io/v1/Ingress',
+          'app.kubecube.io/v1/AgentEnvironment',
+        ],
+      }),
+    enabled:
+      draft.level === 'ResourceGroup' &&
+      !restricted &&
+      Boolean(draft.groupName && (draft.groupNamespace || groupNamespace) && groupCluster) &&
+      membersQuery.isSuccess,
+    retry: false,
+  })
+  const memberResources = useMemo(
+    () =>
+      members.map((member) => {
+        const resource = targetFromMember(member, draft.groupNamespace || groupNamespace)
+        if (!resource.uid) {
+          const object = (permissionOptionsQuery.data?.objects || []).find(
+            (item) =>
+              item.kind === resource.kind &&
+              item.name === resource.name &&
+              (!item.namespace || item.namespace === (resource.namespace || draft.groupNamespace || groupNamespace)),
+          )
+          if (object?.uid) resource.uid = object.uid
+        }
+        return resource
+      }),
+    [members, draft.groupNamespace, groupNamespace, permissionOptionsQuery.data],
+  )
+  const memberOptions = useMemo(
+    () => memberResources.map((resource) => ({ value: resourceKey(resource), label: resourceLabel(resource) })),
+    [memberResources],
+  )
+  const environmentChoices = useMemo(
+    () =>
+      members
+        .filter((member) => member.kind === 'AgentEnvironment')
+        .map((member) => ({
+          value: member.name,
+          label: member.environmentName || member.name,
+          resource: targetFromMember(member, draft.groupNamespace || groupNamespace),
+        })),
+    [members, draft.groupNamespace, groupNamespace],
+  )
+  const selectedGroup = useMemo(
+    () =>
+      group ||
+      groupChoices.find(
+        (choice) =>
+          choice.group.metadata.name === draft.groupName && (choice.group.metadata.namespace || '') === (draft.groupNamespace || ''),
+      )?.group,
+    [group, groupChoices, draft.groupName, draft.groupNamespace],
+  )
+  const helmChoices = useMemo(() => {
+    const memberTargetsByName = new Map(
+      members
+        .filter((entry) => entry.kind === 'HelmRelease')
+        .map((member) => [member.name, targetFromMember(member, draft.groupNamespace || groupNamespace)]),
+    )
+    return (selectedGroup?.spec.helmBindings || []).map((binding) => {
+      const uid = binding.uid || memberTargetsByName.get(binding.name)?.uid
+      const resources = (binding.resources || []).map((resource) => ({
+        apiVersion: resource.apiVersion,
+        kind: resource.kind,
+        name: resource.name,
+        ...(resource.namespace || binding.namespace ? { namespace: resource.namespace || binding.namespace } : {}),
+        ...(resource.uid ? { uid: resource.uid } : {}),
+      }))
+      return {
+        value: binding.name,
+        label: `${binding.name}${binding.chartVersion ? ` · ${binding.chartVersion}` : ''}`,
+        resource: {
+          apiVersion: 'helm.sh/v3',
+          kind: 'HelmRelease',
+          name: binding.name,
+          namespace: binding.namespace || draft.groupNamespace || groupNamespace,
+          ...(uid ? { uid } : {}),
+        },
+        ...(resources.length ? { resources } : {}),
+      }
+    })
+  }, [members, selectedGroup, draft.groupNamespace, groupNamespace])
+  const selectedQuickConfig = quickConfigsForLevel(draft.level).find((config) => config.id === draft.quickConfig)
+  const selectedEnvironmentNames = draft.environmentTargets.map((resource) => resource.name)
+  const selectedHelmNames = draft.helmTargets.map((resource) => resource.name)
+  const effectiveDraft = useMemo(() => {
+    const enriched = enrichWizardDraft(draft, memberResources)
+    const environmentNames = new Set(environmentChoices.map((choice) => choice.value))
+    const helmNames = new Set(helmChoices.map((choice) => choice.value))
+    const filtered = {
+      ...enriched,
+      environmentTargets: enriched.environmentTargets.filter((resource) => environmentNames.has(resource.name || '')),
+      helmTargets: enriched.helmTargets.filter((resource) => helmNames.has(resource.name || '')),
+    }
+    return {
+      ...filtered,
+      selectionResources: helmTargetSelectionResources(filtered, selectedGroup?.spec.helmBindings || []),
+    }
+  }, [draft, memberResources, environmentChoices, helmChoices, selectedGroup])
+  const explicitResources = resourcesForDraft(effectiveDraft)
+  const previewSpec = useMemo(() => buildUnifiedSpec(effectiveDraft, currentUser), [effectiveDraft, currentUser])
+  const previewNamespace = draft.level === 'ResourceGroup' ? draft.groupNamespace || groupNamespace : undefined
+  const previewCluster = groupCluster || scopeCluster || undefined
+  const previewQuery = useQuery({
+    queryKey: ['agent', 'session-preview', currentUser, JSON.stringify(previewSpec)],
+    queryFn: () => api.previewAgentSession(previewSpec, { namespace: previewNamespace, cluster: previewCluster }),
+    enabled: step === 3,
+    retry: false,
+  })
+  const approvalTableRows = useMemo(() => approvalRows(effectiveDraft), [effectiveDraft])
+
+  const updateDraft = (updater: (current: SessionWizardDraft) => SessionWizardDraft) => {
+    setSubmitError('')
+    setDraft((current) => updater(current))
+  }
+
+  const chooseLevel = (level: string) => {
+    const nextLevel = level as SessionWizardDraft['level']
+    updateDraft((current) => {
+      const next: SessionWizardDraft = {
+        ...current,
+        level: nextLevel,
+        quickConfig:
+          quickConfigsForLevel(nextLevel).some((config) => config.id === current.quickConfig) || !restricted
+            ? current.quickConfig
+            : 'inspect',
+      }
+      if (!quickConfigsForLevel(nextLevel).some((config) => config.id === next.quickConfig)) {
+        return applyQuickConfig({ ...next, quickConfig: 'inspect' }, 'inspect', true)
+      }
+      return next
+    })
+  }
+
+  const chooseTenant = (value: string) => {
+    const found = scope.tenants?.find((tenant) => tenant.name === value)
+    updateDraft((current) => ({ ...current, tenant: value, tenantUID: found?.uid || '' }))
+  }
+
+  const chooseProject = (value: string) => {
+    const found = scope.projects?.find((project) => project.name === value)
+    updateDraft((current) => ({ ...current, project: value, projectUID: found?.uid || '' }))
+  }
+
+  const chooseGroup = (value: string) => {
+    const found = groupChoices.find((choice) => choice.value === value)
+    if (!found) return
+    updateDraft((current) => ({
+      ...current,
+      groupName: found.group.metadata.name,
+      groupNamespace: found.group.metadata.namespace || '',
+      groupUID: found.group.metadata.uid || found.group.status?.groupUID || '',
+      groupCluster: found.group.spec.cluster || groupCluster,
+    }))
+  }
+
+  const chooseEnvironmentTargets = (names: string[]) => {
+    const byName = new Map(environmentChoices.map((choice) => [choice.value, choice.resource]))
+    updateDraft((current) => ({
+      ...current,
+      environmentTargets: names.map((name) => byName.get(name)).filter((resource): resource is AgentTargetObject => Boolean(resource)),
+    }))
+  }
+
+  const chooseHelmTargets = (names: string[]) => {
+    const byName = new Map<string, AgentTargetObject>(helmChoices.map((choice) => [choice.value, choice.resource]))
+    updateDraft((current) => ({
+      ...current,
+      helmTargets: names.map((name) => byName.get(name)).filter((resource): resource is AgentTargetObject => Boolean(resource)),
+    }))
+  }
+
+  const chooseExplicitResources = (keys: string[]) => {
+    const byKey = new Map(memberResources.map((resource) => [resourceKey(resource), resource]))
+    updateDraft((current) => {
+      const preserved = current.selectionResources.filter((resource) => !byKey.has(resourceKey(resource)))
+      const chosen = keys.map((key) => byKey.get(key)).filter((resource): resource is AgentTargetObject => Boolean(resource))
+      return { ...current, selectionResources: [...preserved, ...chosen] }
+    })
+  }
+
+  const addManualResource = () => {
+    const name = manualName.trim()
+    if (!name) return
+    updateDraft((current) => ({
+      ...current,
+      selectionResources: [
+        ...current.selectionResources,
+        {
+          apiVersion: API_VERSION_BY_KIND[manualKind] || '',
+          kind: manualKind,
+          name,
+          namespace: current.groupNamespace || groupNamespace || undefined,
+          ...(manualUid.trim() ? { uid: manualUid.trim() } : {}),
+        },
+      ],
+    }))
+    setManualName('')
+    setManualUid('')
+  }
+
+  const removeExplicitResource = (key: string) => {
+    updateDraft((current) => ({
+      ...current,
+      selectionResources: current.selectionResources.filter((resource) => resourceKey(resource) !== key),
+    }))
+  }
+
+  const selectedRuleResource = explicitResources.find((resource) => resourceKey(resource) === ruleResourceKey)
+  const chooseRuleResource = (key: string) => {
+    setRuleResourceKey(key)
+    const resource = explicitResources.find((entry) => resourceKey(entry) === key)
+    if (resource?.uid) setRuleUid(resource.uid)
+  }
+
+  const addApprovalResourceRule = () => {
+    const uid = ruleUid.trim()
+    if (!uid || !ruleOperation) return
+    updateDraft((current) =>
+      addResourceRule(current, {
+        uid,
+        ...(selectedRuleResource?.apiVersion ? { apiVersion: selectedRuleResource.apiVersion } : {}),
+        ...(selectedRuleResource?.kind ? { kind: selectedRuleResource.kind } : {}),
+        ...(selectedRuleResource?.namespace ? { namespace: selectedRuleResource.namespace } : {}),
+        ...(selectedRuleResource?.name ? { name: selectedRuleResource.name } : {}),
+        ...(current.groupCluster ? { cluster: current.groupCluster } : {}),
+        operations: [ruleOperation],
+        action: ruleAction,
+      }),
+    )
+    setRuleUid('')
+    setRuleResourceKey('')
+  }
+
+  const createMutation = useMutation({
+    mutationFn: (input: Parameters<AgentApi['createAgentSession']>[0]) => api.createAgentSession(input),
+    onSuccess: (session) => {
+      void message.success(`会话 ${session.metadata.name} 已创建，就绪后可接入 AI`)
+      onCreated?.(session)
+    },
+    onError: (error) => setSubmitError(userFacingError(error)),
+  })
+  const updateMutation = useMutation({
+    mutationFn: (input: Parameters<AgentApi['patchAgentSession']>[0]) => api.patchAgentSession(input),
+    onSuccess: (session) => {
+      void message.success(`会话 ${session.metadata.name} 已更新`)
+      onUpdated?.(session)
+    },
+    onError: (error) => setSubmitError(userFacingError(error)),
+  })
+  const busy = createMutation.isPending || updateMutation.isPending
+
+  const close = () => {
+    if (busy) return
+    onClose()
+  }
+
+  const goNext = () => {
+    const problem = wizardStepProblem(effectiveDraft, step)
+    if (problem) {
+      setSubmitError(problem)
+      return
+    }
+    setSubmitError('')
+    setStep((current) => Math.min(3, current + 1))
+  }
+
+  const goBack = () => {
+    setSubmitError('')
+    setStep((current) => Math.max(0, current - 1))
+  }
+
+  const submit = () => {
+    if (busy) return
+    for (let index = 0; index < 3; index += 1) {
+      const problem = wizardStepProblem(effectiveDraft, index)
+      if (problem) {
+        setStep(index)
+        setSubmitError(problem)
+        return
+      }
+    }
+    if (step === 3 && (!previewQuery.data || previewQuery.isFetching || previewQuery.isError)) {
+      setSubmitError('请等待生效权限预览完成后再提交')
+      return
+    }
+    setSubmitError('')
+    if (mode === 'edit' && sourceSession) {
+      const namespace = sourceSession.metadata.namespace || draft.groupNamespace || ''
+      if (!namespace) {
+        setSubmitError('缺少会话命名空间，无法保存修改')
+        return
+      }
+      updateMutation.mutate({
+        namespace,
+        name: sourceSession.metadata.name,
+        ...(previewCluster ? { cluster: previewCluster } : {}),
+        spec: buildUnifiedSpec(effectiveDraft, currentUser),
+      })
+      return
+    }
+    const namespace = draft.level === 'ResourceGroup' ? draft.groupNamespace || groupNamespace : undefined
+    const spec =
+      mode === 'clone' && sourceSession
+        ? buildClonedUnifiedSpec(effectiveDraft, currentUser, sourceSession)
+        : buildUnifiedSpec(effectiveDraft, currentUser)
+    createMutation.mutate({
+      name: draft.name.trim(),
+      ...(namespace ? { namespace } : {}),
+      ...(previewCluster ? { cluster: previewCluster } : {}),
+      spec,
+      ...(mode === 'rebuild' ? { recreate: true } : {}),
+    })
+  }
+
+  const title =
+    mode === 'edit'
+      ? `编辑会话 · ${sourceSession?.metadata.name || draft.name || draft.groupName}`
+      : mode === 'rebuild'
+        ? `重建会话 · ${sourceSession?.metadata.name || draft.name}`
+        : mode === 'clone'
+          ? `克隆会话 · ${sourceSession?.metadata.name || draft.name}`
+          : '新建会话'
+  const submitText = mode === 'edit' ? '保存修改' : mode === 'rebuild' ? '重建会话' : mode === 'clone' ? '克隆会话' : '创建会话'
+  const stepProblem = wizardStepProblem(effectiveDraft, step)
+  const previewReady = Boolean(previewQuery.data) && !previewQuery.isFetching && !previewQuery.isError
+  const nameLocked = mode === 'rebuild' || mode === 'edit'
+  const groupSelectDisabled = Boolean(group) || restricted
+  const targetQuickConfig = selectedQuickConfig?.target
+  const selectionLocked = targetQuickConfig === 'environment' || targetQuickConfig === 'helm'
+
+  return (
+    <Modal
+      open
+      title={title}
+      onCancel={close}
+      width={960}
+      destroyOnHidden
+      data-test="session-wizard"
+      mask={{ closable: !busy }}
+      closable={!busy}
+      keyboard={!busy}
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button disabled={busy} onClick={close}>
+            取消
+          </Button>
+          <Space wrap>
+            {step > 0 ? (
+              <Button disabled={busy} onClick={goBack} data-test="wizard-back">
+                上一步
+              </Button>
+            ) : null}
+            {step < 3 ? (
+              <Button type="primary" disabled={Boolean(stepProblem)} onClick={goNext} data-test="wizard-next">
+                下一步
+              </Button>
+            ) : (
+              <Button
+                type="primary"
+                loading={busy}
+                disabled={!previewReady || Boolean(stepProblem)}
+                onClick={submit}
+                data-test="wizard-submit"
+              >
+                {submitText}
+              </Button>
+            )}
+          </Space>
+        </div>
+      }
+    >
+      <div className="grid gap-4">
+        <Steps size="small" current={step} items={STEPS} data-test="wizard-steps" />
+        {restricted ? (
+          <Alert
+            type="info"
+            showIcon
+            title="受限工作空间仅支持资源组级只读会话"
+            description="租户级、项目级、日常运维、沙箱、环境开发与 Helm 管理在此工作空间不可用；只读范围仍由资源组与组默认授权约束。"
+          />
+        ) : null}
+        {step === 0 ? (
+          <div className="grid gap-3" data-test="wizard-step-scope">
+            <div>
+              <Typography.Text strong>会话名称</Typography.Text>
+              <Input
+                className="mt-1"
+                value={draft.name}
+                disabled={nameLocked}
+                placeholder="如 web-daily-ops"
+                data-test="wizard-name"
+                onChange={(event) => updateDraft((current) => ({ ...current, name: event.target.value }))}
+              />
+            </div>
+            <div>
+              <Typography.Text strong>会话级别</Typography.Text>
+              <div className="mt-1">
+                <Segmented
+                  block
+                  value={draft.level}
+                  disabled={restricted}
+                  options={levelOptions.map((level) => ({ value: level.value, label: level.label }))}
+                  onChange={(value) => chooseLevel(String(value))}
+                  data-test="wizard-level"
+                />
+              </div>
+              <div className="mt-1 text-xs text-ink-weak">{SESSION_SCOPE_LEVELS.find((level) => level.value === draft.level)?.hint}</div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <Typography.Text strong>所属租户</Typography.Text>
+                <Select
+                  className="mt-1 w-full"
+                  aria-label="所属租户"
+                  value={draft.tenant || undefined}
+                  disabled={draft.level === 'Project' || draft.level === 'ResourceGroup'}
+                  placeholder="选择租户"
+                  options={(scope.tenants || []).map((tenant) => ({
+                    value: tenant.name,
+                    label: `${tenant.name}${tenant.uid ? ` · ${tenant.uid}` : ''}`,
+                  }))}
+                  onChange={(value) => chooseTenant(String(value || ''))}
+                  data-test="wizard-tenant"
+                />
+              </div>
+              <div>
+                <Typography.Text strong>所属项目</Typography.Text>
+                <Select
+                  className="mt-1 w-full"
+                  aria-label="所属项目"
+                  value={draft.project || undefined}
+                  disabled={draft.level === 'Tenant' || draft.level === 'ResourceGroup'}
+                  placeholder="选择项目"
+                  options={(scope.projects || []).map((project) => ({
+                    value: project.name,
+                    label: `${project.name}${project.uid ? ` · ${project.uid}` : ''}`,
+                  }))}
+                  onChange={(value) => chooseProject(String(value || ''))}
+                  data-test="wizard-project"
+                />
+              </div>
+            </div>
+            {draft.level === 'ResourceGroup' ? (
+              <div>
+                <Typography.Text strong>资源组</Typography.Text>
+                <Select
+                  className="mt-1 w-full"
+                  aria-label="资源组"
+                  value={draft.groupName ? `${draft.groupNamespace}/${draft.groupName}` : undefined}
+                  disabled={groupSelectDisabled}
+                  loading={groupsQuery.isFetching}
+                  placeholder={groupNamespace ? '选择资源组' : '请先在页面顶部选择空间'}
+                  options={groupChoices.map((choice) => ({ value: choice.value, label: choice.label }))}
+                  onChange={(value) => chooseGroup(String(value || ''))}
+                  data-test="wizard-group"
+                />
+                {groupsQuery.isError ? (
+                  <Alert
+                    className="mt-2"
+                    type="warning"
+                    showIcon
+                    title="资源组列表加载失败"
+                    description={userFacingError(groupsQuery.error)}
+                  />
+                ) : null}
+              </div>
+            ) : null}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <Typography.Text strong>有效期</Typography.Text>
+                <Select
+                  className="mt-1 w-full"
+                  aria-label="有效期"
+                  value={draft.ttl}
+                  options={TTL_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
+                  onChange={(value) => updateDraft((current) => ({ ...current, ttl: String(value || '') }))}
+                  data-test="wizard-ttl"
+                />
+              </div>
+              <div>
+                <Typography.Text strong>AI 客户端（可选）</Typography.Text>
+                <Input
+                  className="mt-1"
+                  value={draft.client}
+                  placeholder="例如 Claude Code；留空使用默认客户端"
+                  data-test="wizard-client"
+                  onChange={(event) => updateDraft((current) => ({ ...current, client: event.target.value }))}
+                />
+              </div>
+            </div>
+          </div>
+        ) : null}
+        {step === 1 ? (
+          <div className="grid gap-3" data-test="wizard-step-scenario">
+            <Typography.Text type="secondary">
+              快捷配置只负责填入资源范围、工具能力与初始审批规则；提交前仍可在下一步调整，最终生效权限以第四步的服务端预览为准。
+            </Typography.Text>
+            <div className="grid gap-2 sm:grid-cols-2" data-test="wizard-quick-configs">
+              {quickConfigsForLevel(draft.level).map((config) => {
+                const selected = draft.quickConfig === config.id
+                return (
+                  <button
+                    key={config.id}
+                    type="button"
+                    className={`rounded-md border p-3 text-left transition ${
+                      selected ? 'border-primary bg-primary/5' : 'border-line-soft hover:border-primary'
+                    }`}
+                    data-test={`wizard-quick-${config.id}`}
+                    aria-pressed={selected}
+                    onClick={() => updateDraft((current) => applyQuickConfig(current, config.id))}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <Typography.Text strong>{config.label}</Typography.Text>
+                      {selected ? <Tag color="processing">已选择</Tag> : null}
+                    </div>
+                    <div className="mt-1 text-xs text-ink-weak">{config.description}</div>
+                  </button>
+                )
+              })}
+            </div>
+            {selectedQuickConfig?.target === 'environment' ? (
+              <div className="rounded-md border border-line-soft p-3" data-test="wizard-environment-targets">
+                <Typography.Text strong>选择环境</Typography.Text>
+                <div className="mt-1 text-xs text-ink-weak">
+                  会话资源范围将限定为所选环境；普通 Kubernetes 工具、Helm 与沙箱能力默认关闭，环境能力在下一步逐项配置。
+                </div>
+                {environmentChoices.length === 0 ? (
+                  <Alert
+                    className="mt-2"
+                    type="info"
+                    showIcon
+                    title={membersQuery.isLoading ? '正在读取资源组成员' : '该资源组没有可选的智能体环境'}
+                    description={
+                      membersQuery.isLoading ? undefined : '请先在资源组中添加 AgentEnvironment 成员；也可以返回上一步选择其他快捷配置。'
+                    }
+                  />
+                ) : (
+                  <Select
+                    className="mt-2 w-full"
+                    mode="multiple"
+                    allowClear
+                    aria-label="选择环境"
+                    placeholder="选择要开放给会话的环境"
+                    value={selectedEnvironmentNames}
+                    options={environmentChoices.map((choice) => ({ value: choice.value, label: choice.label }))}
+                    onChange={(values) => chooseEnvironmentTargets(values as string[])}
+                    data-test="wizard-environment-select"
+                  />
+                )}
+                {selectedEnvironmentNames.length > 0 ? (
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {selectedEnvironmentNames.map((name) => (
+                      <Tag key={name}>{name}</Tag>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            {selectedQuickConfig?.target === 'helm' ? (
+              <div className="rounded-md border border-line-soft p-3" data-test="wizard-helm-targets">
+                <Typography.Text strong>选择 Helm Release</Typography.Text>
+                <div className="mt-1 text-xs text-ink-weak">
+                  查询、状态、版本、脱敏 Values 与渲染默认允许；升级、回滚与卸载按变更单审批；安装默认不可用。
+                </div>
+                {helmChoices.length === 0 ? (
+                  <Alert
+                    className="mt-2"
+                    type="info"
+                    showIcon
+                    title={
+                      membersQuery.isLoading || groupsQuery.isLoading
+                        ? '正在读取资源组关联的 Helm Release'
+                        : '该资源组没有关联的 Helm Release'
+                    }
+                    description={
+                      membersQuery.isLoading || groupsQuery.isLoading
+                        ? undefined
+                        : '请先在资源组详情中关联 Helm Release；也可以返回上一步选择其他快捷配置。'
+                    }
+                  />
+                ) : (
+                  <Select
+                    className="mt-2 w-full"
+                    mode="multiple"
+                    allowClear
+                    aria-label="选择 Helm Release"
+                    placeholder="选择要开放给会话的 Helm Release"
+                    value={selectedHelmNames}
+                    options={helmChoices.map((choice) => ({ value: choice.value, label: choice.label }))}
+                    onChange={(values) => chooseHelmTargets(values as string[])}
+                    data-test="wizard-helm-select"
+                  />
+                )}
+              </div>
+            ) : null}
+            {membersQuery.isError ? (
+              <Alert
+                className="mt-1"
+                type="warning"
+                showIcon
+                title="资源组成员加载失败"
+                description={`${userFacingError(membersQuery.error)}；环境与资源选择可能不完整。`}
+              />
+            ) : null}
+          </div>
+        ) : null}
+        {step === 2 ? (
+          <div className="grid gap-4" data-test="wizard-step-config">
+            <div>
+              <Typography.Text strong>资源访问范围</Typography.Text>
+              <div className="mt-1">
+                <Segmented
+                  block
+                  value={draft.selectionMode === 'Explicit' ? 'Explicit' : 'All'}
+                  disabled={selectionLocked}
+                  options={[
+                    { value: 'All', label: SESSION_SELECTION_MODE_LABELS.All },
+                    { value: 'Explicit', label: SESSION_SELECTION_MODE_LABELS.Explicit },
+                  ]}
+                  onChange={(value) =>
+                    updateDraft((current) => {
+                      const selectionMode = value === 'Explicit' ? 'Explicit' : 'All'
+                      return {
+                        ...current,
+                        selectionMode,
+                        ...(selectionMode === 'All' ? { selectionResources: [], environmentTargets: [], helmTargets: [] } : {}),
+                      }
+                    })
+                  }
+                  data-test="wizard-selection-mode"
+                />
+              </div>
+              <div className="mt-1 text-xs text-ink-weak">
+                {selectionLocked
+                  ? '当前快捷配置已限定目标资源；资源范围仅包含所选目标。'
+                  : '会话范围先于资源组 Baseline 与额外授权生效；空指定资源不会自动回退为全部资源。'}
+              </div>
+              {draft.selectionMode === 'Explicit' ? (
+                <div className="mt-2 grid gap-2" data-test="wizard-explicit-selection">
+                  {targetQuickConfig === 'environment' ? (
+                    <div className="flex flex-wrap gap-1">
+                      {draft.environmentTargets.length ? (
+                        draft.environmentTargets.map((resource) => <Tag key={resourceKey(resource)}>{resourceLabel(resource)}</Tag>)
+                      ) : (
+                        <Typography.Text type="warning">尚未选择环境</Typography.Text>
+                      )}
+                    </div>
+                  ) : targetQuickConfig === 'helm' ? (
+                    <div className="flex flex-wrap gap-1">
+                      {draft.helmTargets.length ? (
+                        draft.helmTargets.map((resource) => <Tag key={resourceKey(resource)}>{resourceLabel(resource)}</Tag>)
+                      ) : (
+                        <Typography.Text type="warning">尚未选择 Helm Release</Typography.Text>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <Select
+                        mode="multiple"
+                        allowClear
+                        aria-label="选择指定资源"
+                        placeholder={draft.groupName ? '选择资源组成员' : '选择资源组后可从成员中选择，或在下方手动添加'}
+                        value={draft.selectionResources
+                          .filter((resource) => memberResources.some((member) => resourceKey(member) === resourceKey(resource)))
+                          .map(resourceKey)}
+                        options={memberOptions}
+                        disabled={!draft.groupName}
+                        onChange={(keys) => chooseExplicitResources(keys as string[])}
+                        data-test="wizard-resource-select"
+                      />
+                      <div className="flex flex-wrap items-end gap-2">
+                        <label className="grid gap-1 text-xs">
+                          <span>资源类型</span>
+                          <Input
+                            value={manualKind}
+                            className="!w-36"
+                            onChange={(event) => setManualKind(event.target.value)}
+                            data-test="wizard-manual-kind"
+                          />
+                        </label>
+                        <label className="grid gap-1 text-xs">
+                          <span>资源名称</span>
+                          <Input
+                            value={manualName}
+                            className="!w-44"
+                            placeholder="输入对象名称"
+                            onChange={(event) => setManualName(event.target.value)}
+                            data-test="wizard-manual-name"
+                          />
+                        </label>
+                        <label className="grid gap-1 text-xs">
+                          <span>对象 UID</span>
+                          <Input
+                            value={manualUid}
+                            className="!w-52"
+                            placeholder="显式范围需按 UID 绑定"
+                            onChange={(event) => setManualUid(event.target.value)}
+                            data-test="wizard-manual-uid"
+                          />
+                        </label>
+                        <Button icon={<Plus size={14} />} onClick={addManualResource} data-test="wizard-add-resource">
+                          添加资源
+                        </Button>
+                      </div>
+                      {draft.selectionResources.length > 0 ? (
+                        <div className="flex flex-wrap gap-1" data-test="wizard-selected-resources">
+                          {draft.selectionResources.map((resource) => (
+                            <Tag
+                              key={resourceKey(resource)}
+                              closable
+                              onClose={(event) => {
+                                event.preventDefault()
+                                removeExplicitResource(resourceKey(resource))
+                              }}
+                            >
+                              {resourceLabel(resource)}
+                            </Tag>
+                          ))}
+                        </div>
+                      ) : null}
+                    </>
+                  )}
+                </div>
+              ) : null}
+            </div>
+            <div>
+              <Typography.Text strong>默认审批方式</Typography.Text>
+              <Select
+                className="mt-1 w-full"
+                aria-label="默认审批方式"
+                value={draft.approvalDefault}
+                options={SESSION_APPROVAL_ACTION_OPTIONS.map((option) => ({
+                  value: option.value,
+                  label: `${option.label}：${option.hint}`,
+                }))}
+                onChange={(value) => updateDraft((current) => setApprovalDefault(current, value as AgentSessionApprovalAction))}
+                data-test="wizard-approval-default"
+              />
+              <div className="mt-1 text-xs text-ink-weak">
+                未命中资源类型或具体资源规则时使用；明确禁止与强制审批不可被更具体的规则降级。
+              </div>
+            </div>
+            <div>
+              <Typography.Text strong>按资源类型配置审批</Typography.Text>
+              <Table<ApprovalRow>
+                className="mt-2"
+                rowKey={(row) => `${row.kind}/${row.operation}`}
+                dataSource={approvalTableRows}
+                pagination={false}
+                size="small"
+                locale={{ emptyText: '当前能力没有可配置的资源类型' }}
+                columns={[
+                  { title: '资源类型', dataIndex: 'kind', width: 160 },
+                  { title: '操作', dataIndex: 'label', width: 140 },
+                  {
+                    title: '审批方式',
+                    key: 'action',
+                    render: (_, row) => (
+                      <span data-test={`wizard-approval-${row.kind}-${row.operation}`}>
+                        <Select
+                          size="small"
+                          className="!min-w-40"
+                          aria-label={`${row.kind} ${row.label} 审批方式`}
+                          value={row.action}
+                          options={row.actions.map((action) => ({
+                            value: action,
+                            label: SESSION_APPROVAL_ACTION_LABELS[action],
+                          }))}
+                          onChange={(value) =>
+                            updateDraft((current) =>
+                              setKindRuleAction(current, row.kind, row.operation, value as AgentSessionApprovalAction),
+                            )
+                          }
+                        />
+                      </span>
+                    ),
+                  },
+                ]}
+              />
+              {draft.capabilities.includes('environment') ? (
+                <div className="mt-3 rounded-md border border-line-soft p-3" data-test="wizard-environment-capabilities">
+                  <Typography.Text strong>环境能力</Typography.Text>
+                  <div className="mt-1 text-xs text-ink-weak">
+                    环境作为整体资源管理；Shell 属于高权限能力，允许执行任意命令可能间接具备修改文件和进程管理能力。
+                    环境内修改不会绕过资源组环境上限。
+                  </div>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                    {ENVIRONMENT_CAPABILITY_OPTIONS.map((option) => (
+                      <span key={option.value} data-test={`wizard-env-cap-${option.value}`}>
+                        <Checkbox
+                          checked={draft.environmentCapabilities.includes(option.value)}
+                          disabled={Boolean(restricted)}
+                          onChange={(event) =>
+                            updateDraft((current) => setEnvironmentCapability(current, option.value, event.target.checked))
+                          }
+                        >
+                          <span className="text-sm">{option.label}</span>
+                          <span className="ml-1 text-xs text-ink-weak">{option.hint}</span>
+                        </Checkbox>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+              {draft.capabilities.includes('sandbox') && !restricted ? (
+                <div className="mt-3 rounded-md border border-line-soft p-3">
+                  <span data-test="wizard-sandbox-enabled">
+                    <Checkbox
+                      checked={draft.sandboxEnabled}
+                      onChange={(event) => updateDraft((current) => ({ ...current, sandboxEnabled: event.target.checked }))}
+                    >
+                      启用独立沙箱（sandbox.enabled）
+                    </Checkbox>
+                  </span>
+                  <div className="mt-1 text-xs text-ink-weak">
+                    沙箱是资源组级会话的独立能力，与直接操作资格分开；会话有效期与沙箱有效期彼此独立。
+                  </div>
+                  <Select
+                    className="mt-2 !w-48"
+                    aria-label="沙箱有效期"
+                    value={draft.sandboxTtl}
+                    disabled={!draft.sandboxEnabled || restricted}
+                    options={TTL_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
+                    onChange={(value) => updateDraft((current) => ({ ...current, sandboxTtl: String(value || '') }))}
+                    data-test="wizard-sandbox-ttl"
+                  />
+                </div>
+              ) : null}
+            </div>
+            <div>
+              <Button type="link" className="!px-0" onClick={() => setAdvancedOpen((value) => !value)} data-test="wizard-advanced-toggle">
+                {advancedOpen ? '收起高级设置' : '展开高级设置'}
+              </Button>
+              {advancedOpen ? (
+                <div className="mt-2 grid gap-3 rounded-md border border-line-soft p-3" data-test="wizard-advanced">
+                  <div>
+                    <Typography.Text strong>具体资源审批例外</Typography.Text>
+                    <div className="mt-1 text-xs text-ink-weak">
+                      同一资源类型可添加多个具体对象例外；明确禁止不可被覆盖。规则以对象 UID 绑定，对象删除后同名重建不会继承旧规则。
+                    </div>
+                    <div className="mt-2 grid gap-2">
+                      <Select
+                        allowClear
+                        className="w-full"
+                        aria-label="从已选资源选择具体对象"
+                        placeholder="从已选资源中选择（可留空直接填写 UID）"
+                        value={ruleResourceKey || undefined}
+                        options={explicitResources.map((resource) => ({
+                          value: resourceKey(resource),
+                          label: resource.uid ? `${resourceLabel(resource)} · ${resource.uid}` : resourceLabel(resource),
+                        }))}
+                        onChange={(value) => chooseRuleResource(String(value || ''))}
+                        data-test="wizard-rule-resource"
+                      />
+                      <div className="flex flex-wrap items-end gap-2">
+                        <label className="grid gap-1 text-xs">
+                          <span>对象 UID</span>
+                          <Input
+                            value={ruleUid}
+                            className="!w-64"
+                            placeholder="填写具体对象 UID"
+                            onChange={(event) => setRuleUid(event.target.value)}
+                            data-test="wizard-rule-uid"
+                          />
+                        </label>
+                        <label className="grid gap-1 text-xs">
+                          <span>操作</span>
+                          <Select
+                            className="!w-40"
+                            aria-label="具体资源操作"
+                            value={ruleOperation}
+                            options={Object.entries(SESSION_APPROVAL_OPERATION_LABELS).map(([value, label]) => ({
+                              value,
+                              label,
+                            }))}
+                            onChange={(value) => setRuleOperation(value as AgentSessionApprovalOperation)}
+                          />
+                        </label>
+                        <label className="grid gap-1 text-xs">
+                          <span>审批方式</span>
+                          <Select
+                            className="!w-36"
+                            aria-label="具体资源审批方式"
+                            value={ruleAction}
+                            options={SESSION_APPROVAL_ACTION_OPTIONS.map((option) => ({
+                              value: option.value,
+                              label: option.label,
+                            }))}
+                            onChange={(value) => setRuleAction(value as AgentSessionApprovalAction)}
+                          />
+                        </label>
+                        <Button
+                          icon={<Plus size={14} />}
+                          disabled={!ruleUid.trim()}
+                          onClick={addApprovalResourceRule}
+                          data-test="wizard-add-resource-rule"
+                        >
+                          添加规则
+                        </Button>
+                      </div>
+                    </div>
+                    {draft.resourceRules.length > 0 ? (
+                      <ul className="m-0 mt-2 grid gap-1 p-0" data-test="wizard-resource-rules">
+                        {draft.resourceRules.map((rule) => (
+                          <li
+                            key={resourceRuleKey(rule)}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line-soft px-2 py-1 text-xs"
+                          >
+                            <span>
+                              {rule.kind || '资源'} / {rule.name || rule.uid} · UID {rule.uid} ·{' '}
+                              {(rule.operations || []).map((operation) => SESSION_APPROVAL_OPERATION_LABELS[operation]).join('、')} ·{' '}
+                              {SESSION_APPROVAL_ACTION_LABELS[rule.action]}
+                            </span>
+                            <Button
+                              size="small"
+                              type="link"
+                              danger
+                              icon={<Trash2 size={12} />}
+                              onClick={() => updateDraft((current) => removeResourceRule(current, resourceRuleKey(rule)))}
+                            >
+                              移除
+                            </Button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+        {step === 3 ? (
+          <div className="grid gap-3" data-test="wizard-step-preview">
+            <div className="rounded-md border border-line-soft p-3" data-test="wizard-preview-summary">
+              <div className="grid gap-1 text-sm">
+                <div>
+                  <Typography.Text type="secondary">会话名称：</Typography.Text>
+                  <Typography.Text strong>{draft.name.trim() || '—'}</Typography.Text>
+                </div>
+                <div>
+                  <Typography.Text type="secondary">级别与作用域：</Typography.Text>
+                  <Typography.Text>
+                    {SESSION_SCOPE_LEVELS.find((level) => level.value === draft.level)?.label || draft.level}
+                    {' · '}
+                    {draft.level === 'Tenant'
+                      ? draft.tenant
+                      : draft.level === 'Project'
+                        ? draft.project
+                        : `${draft.groupNamespace}/${draft.groupName}`}
+                  </Typography.Text>
+                </div>
+                <div>
+                  <Typography.Text type="secondary">有效期：</Typography.Text>
+                  <Typography.Text>{draft.ttl || '不限制'}</Typography.Text>
+                </div>
+                <div>
+                  <Typography.Text type="secondary">资源范围：</Typography.Text>
+                  <Typography.Text>
+                    {draft.selectionMode === 'Explicit'
+                      ? explicitResources.length
+                        ? explicitResources.map(resourceLabel).join('、')
+                        : '仅指定资源（空）'
+                      : SESSION_SELECTION_MODE_LABELS.All}
+                  </Typography.Text>
+                </div>
+                <div>
+                  <Typography.Text type="secondary">能力：</Typography.Text>
+                  <span className="inline-flex flex-wrap gap-1 align-middle">
+                    {draft.capabilities.map((capability) => (
+                      <Tag key={capability}>{SESSION_CAPABILITY_LABELS[capability] || capability}</Tag>
+                    ))}
+                    {draft.environmentCapabilities.map((capability) => (
+                      <Tag key={`env-${capability}`}>
+                        环境 · {ENVIRONMENT_CAPABILITY_OPTIONS.find((option) => option.value === capability)?.label || capability}
+                      </Tag>
+                    ))}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <Typography.Text type="secondary" className="text-xs">
+              以下权限预览由后端依据当前配置、资源组与上级限制实际计算；前端不自行推断。
+            </Typography.Text>
+            <SessionEffectivePreview
+              preview={previewQuery.data}
+              loading={previewQuery.isLoading || (previewQuery.isFetching && !previewQuery.data)}
+              error={previewQuery.error ? userFacingError(previewQuery.error) : ''}
+              onRetry={() => void previewQuery.refetch()}
+            />
+          </div>
+        ) : null}
+        {stepProblem ? (
+          <Alert type="warning" showIcon title="当前步骤尚不能继续" description={stepProblem} data-test="wizard-step-problem" />
+        ) : null}
+        {submitError ? <Alert type="error" showIcon title="会话配置未完成" description={submitError} data-test="wizard-error" /> : null}
+      </div>
+    </Modal>
+  )
+}
+
+export function SessionWizardStatusTags({ session }: { session: AgentSessionUnified }) {
+  const capabilities = session.spec.capabilities || []
+  return (
+    <span className="inline-flex flex-wrap gap-1">
+      {capabilities.map((capability) => (
+        <Tag key={capability}>{SESSION_CAPABILITY_LABELS[capability] || capability}</Tag>
+      ))}
+    </span>
+  )
+}

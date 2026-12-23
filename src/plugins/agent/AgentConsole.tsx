@@ -24,8 +24,9 @@ import { agentConsolePath, agentGroupDetailPath, agentTabPath } from './paths'
 import { agentGroupsQueryKey, agentListsAllNamespaces, listGroupsForScope, type AgentScope } from './scope'
 import { AgentGuide } from './views/AgentGuide'
 import { ApprovalsView } from './views/ApprovalsView'
-import { ModificationPoliciesView } from './views/ModificationPoliciesView'
+import { ChangeApprovalPolicyView } from './views/ChangeApprovalPolicyView'
 import { ResourceGroupsView } from './views/ResourceGroupsView'
+import { SessionsManagementView } from './views/SessionsManagementView'
 
 export type { AgentTab } from '@/domain/agent-navigation'
 export type { AgentScope } from './scope'
@@ -104,7 +105,7 @@ export function AgentConsole({
   const legacyGroup = agentGroupFromSearch(search)
   const workspaceRequested = Boolean(rawParams.get('cluster') || rawParams.get('namespace'))
   const legacySessions =
-    !grainUnsupportedTab && (requestedTab === 'sessions' || (Boolean(legacyGroup) && (!requestedTab || requestedTab === 'groups')))
+    !grainUnsupportedTab && Boolean(legacyGroup) && (!requestedTab || requestedTab === 'groups' || requestedTab === 'sessions')
   const legacyNamespace = rawParams.get('namespace') || scope.namespace
   useEffect(() => {
     if (!legacySessions) return
@@ -140,10 +141,10 @@ export function AgentConsole({
             {restricted
               ? '把要交给 AI 读取的资源圈进资源组，为只读会话签发接入配置；受限工作空间不提供权限申请与审批。'
               : manager
-                ? '把要交给 AI 读取的资源圈进资源组，为会话签发接入配置；AI 的权限申请、变更单与修改申请在侧边栏「审批」中处理，默认审批组员与允许工具保存在各会话的「审批策略」中（新建、克隆或重建时可继承），管理员保护策略在侧边栏「策略」中管理。'
+                ? '在「会话管理」创建租户级、项目级或资源组级会话并签发接入配置；「资源组」维护成员与权限范围；「审批」处理三类申请；「策略」只配置平台变更单审批人数。会话的类型规则与具体资源例外保存在各会话上。'
                 : reviewerOnly
                   ? '查看并处理 AI 提交的权限申请；审批人账号不参与修改申请的审批。'
-                  : '查看并处理你的 AI 会话提交的修改申请：所有者先同意，目标范围管理员完成最终审批，最后一位审批人立即执行一次绑定修改。默认审批组员、允许工具与决策时限可在资源组的会话行点击「审批策略」按会话配置，新建、克隆或重建会话时也可继承已有会话的策略。'}
+                  : '在「会话管理」创建并接入自己的会话；会话的默认审批、资源类型规则与具体资源例外保存在会话上，修改申请在「审批」中处理。'}
             {clusterReady ? (
               <>
                 {' '}
@@ -196,6 +197,18 @@ export function AgentConsole({
               }
             />
           ) : null}
+          {activeTab === 'sessions' ? (
+            <SessionsManagementView
+              api={api}
+              scope={{ ...scope, restricted }}
+              filterGroup={
+                rawParams.get('group')
+                  ? { name: rawParams.get('group') || '', namespace: rawParams.get('namespace') || scope.namespace }
+                  : undefined
+              }
+              onNavigate={navigate}
+            />
+          ) : null}
           {clusterReady && activeTab === 'groups' ? (
             <>
               {manager ? (
@@ -233,9 +246,7 @@ export function AgentConsole({
               identities={auth.identities}
             />
           ) : null}
-          {!restricted && activeTab === 'policies' ? (
-            <ModificationPoliciesView api={api} identities={auth.identities} tenant={scope.tenant} project={scope.project} />
-          ) : null}
+          {!restricted && activeTab === 'policies' ? <ChangeApprovalPolicyView api={api} identities={auth.identities} /> : null}
         </>
       )}
     </section>

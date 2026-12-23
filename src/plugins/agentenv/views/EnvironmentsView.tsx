@@ -15,11 +15,13 @@ import {
   Tag,
   message,
 } from 'antd'
-import { Eye, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
+import { Eye, KeyRound, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { agentApi } from '@/api/agent'
+import { SessionWizard } from '@/plugins/agent/views/SessionWizard'
 import type { ResourceGroup } from '@/types/agent'
 import type { AgentEnvContext } from '../domain/context'
+import { environmentSelection, migrationWizardScope } from '../domain/session-migration'
 import { errorMessage, llmProviderRouteLabel } from '../domain/helpers'
 import { middlewareModeLabel, networkModeLabel } from '../domain/labels'
 import type { EnvironmentInstance, MiddlewarePreset, ResetEnvironmentPayload } from '../domain/types'
@@ -87,6 +89,7 @@ export function EnvironmentsView({
   const [createOpen, setCreateOpen] = useState(false)
   const [resetTarget, setResetTarget] = useState<EnvironmentInstance | null>(null)
   const [inspectTarget, setInspectTarget] = useState<EnvironmentInstance | null>(null)
+  const [connectTarget, setConnectTarget] = useState<EnvironmentInstance | null>(null)
   const [formError, setFormError] = useState('')
   const [createForm] = Form.useForm<CreateEnvironmentForm>()
   const [resetForm] = Form.useForm<ResetEnvironmentPayload>()
@@ -118,6 +121,16 @@ export function EnvironmentsView({
     enabled: createOpen && Boolean(context.scope.cluster && groupNamespaces.length),
   })
   const groupItems = resourceGroups.data ?? []
+  const connectGroup = useQuery({
+    queryKey: ['agentenv', 'environments', 'connect-group', connectTarget?.cluster, connectTarget?.namespace, connectTarget?.group_uid],
+    queryFn: async () => {
+      if (!connectTarget?.group_uid) return null
+      const page = await agentApi.listResourceGroups(connectTarget.namespace, connectTarget.cluster)
+      return page.items.find((group) => (group.metadata.uid || group.status?.groupUID) === connectTarget.group_uid) || null
+    },
+    enabled: Boolean(connectTarget?.group_uid && connectTarget.namespace && connectTarget.cluster),
+    retry: false,
+  })
 
   // The creation form keeps its values between opens; reapply the scope's
   // current namespace whenever an independent environment is about to be
@@ -391,6 +404,15 @@ export function EnvironmentsView({
                 <Space size={0} wrap>
                   <Button type="link" size="small" icon={<Eye size={13} />} onClick={() => setInspectTarget(row)}>
                     详情
+                  </Button>
+                  <Button
+                    type="link"
+                    size="small"
+                    icon={<KeyRound size={13} />}
+                    onClick={() => setConnectTarget(row)}
+                    data-test={`environment-connect-ai-${row.id}`}
+                  >
+                    接入 AI
                   </Button>
                   {row.status === 'deleted' ? (
                     <Popconfirm
@@ -859,6 +881,21 @@ export function EnvironmentsView({
       </Modal>
 
       <EnvironmentInspector open={Boolean(inspectTarget)} env={inspectTarget} context={context} onClose={() => setInspectTarget(null)} />
+      {connectTarget ? (
+        <SessionWizard
+          api={agentApi}
+          scope={migrationWizardScope(context, connectTarget)}
+          group={connectGroup.data || undefined}
+          initialQuickConfig="environment"
+          initialSelection={environmentSelection(connectTarget)}
+          currentUser={context.currentUser || ''}
+          onClose={() => setConnectTarget(null)}
+          onCreated={() => {
+            setConnectTarget(null)
+            void queryClient.invalidateQueries({ queryKey: ['agent', 'unified-sessions'] })
+          }}
+        />
+      ) : null}
     </section>
   )
 }

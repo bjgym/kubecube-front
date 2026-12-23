@@ -10,7 +10,7 @@ import type { RoleIdentities } from '@/types/api'
  * embedded policy is configured from its session row. The old tab values are still accepted
  * from bookmarks and map onto these surfaces.
  */
-export type AgentTab = 'groups' | 'approvals' | 'policies'
+export type AgentTab = 'sessions' | 'groups' | 'approvals' | 'policies'
 
 /**
  * The queues inside 审批.
@@ -39,6 +39,7 @@ export interface AgentTabOptions {
 }
 
 export const AGENT_TAB_OPTIONS: readonly AgentTabOption[] = [
+  { value: 'sessions', label: '会话管理' },
   { value: 'groups', label: '资源组' },
   { value: 'approvals', label: '审批' },
   { value: 'policies', label: '策略' },
@@ -63,13 +64,14 @@ export function agentTabsFor(identities: RoleIdentities | undefined, options: Ag
   if (!identities) return ALL_TABS
   if (isAgentManager(identities)) return ALL_TABS
   if (identities?.reviewer) return ['approvals']
-  return ['groups', 'approvals']
+  return ['sessions', 'groups', 'approvals']
 }
 
 /** The tab to open when the URL names none, or names one this identity cannot use. */
 export function agentDefaultTab(identities: RoleIdentities | undefined, options: AgentTabOptions = {}): AgentTab {
   if (options.restricted) return 'groups'
-  return identities && !isAgentManager(identities) ? 'approvals' : 'groups'
+  if (identities?.reviewer && !isAgentManager(identities)) return 'approvals'
+  return 'sessions'
 }
 
 /**
@@ -87,7 +89,7 @@ export function agentTabFromSearch(search: string, identities: RoleIdentities | 
   const requested = params.get('tab')
   const approval = params.get('approval')
   const translated =
-    requested === 'permissions' || requested === 'sessions'
+    requested === 'permissions'
       ? 'groups'
       : requested === 'changes' || requested === 'requests'
         ? 'approvals'
@@ -95,6 +97,9 @@ export function agentTabFromSearch(search: string, identities: RoleIdentities | 
           ? 'policies'
           : requested
   if (translated && (allowed as string[]).includes(translated)) return translated as AgentTab
+  // A legacy policy bookmark inside 审批 cannot take a caller to a surface its
+  // identity does not own; an ordinary member stays on the queue they named.
+  if (translated === 'policies' && requested && (allowed as string[]).includes(requested)) return requested as AgentTab
   const fallback = agentDefaultTab(identities, options)
   return allowed.includes(fallback) ? fallback : (allowed[0] ?? 'groups')
 }

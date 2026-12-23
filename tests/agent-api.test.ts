@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { http, request } from '@/api/http'
-import { agentApi, toAgentList } from '@/api/agent'
+import { agentApi, sessionPreviewOf, toAgentList } from '@/api/agent'
 import { canAccessResource } from '@/api/auth'
 import { mockAdapter } from '@/api/mock/adapter'
 
@@ -20,6 +20,110 @@ describe('agent API contract', () => {
     expect(toAgentList([{ metadata: { name: 'a' } }])).toEqual({ items: [{ metadata: { name: 'a' } }], total: 1 })
     expect(toAgentList({ items: [1, 2], total: 5 })).toEqual({ items: [1, 2], total: 5 })
     expect(toAgentList(undefined)).toEqual({ items: [], total: 0 })
+  })
+
+  it('reads the real effective-permissions resources and operations shape', () => {
+    const preview = sessionPreviewOf({
+      preview: true,
+      scope: { kind: 'ResourceGroup', ref: { name: 'shop-web', namespace: 'online-shop' } },
+      session: { ttl: '2h' },
+      tools: ['get_resource', 'helm_upgrade'],
+      resources: [
+        {
+          namespace: 'online-shop',
+          apiVersion: 'apps/v1',
+          kind: 'Deployment',
+          name: 'frontend',
+          uid: 'frontend-uid',
+          operations: [
+            {
+              operation: 'get',
+              tool: 'get_resource',
+              outcome: 'Allowed',
+              allowed: true,
+              reason: 'the session may use get_resource',
+              grant: 'baseline-1',
+            },
+            {
+              operation: 'scale',
+              tool: 'request_scale_workload',
+              outcome: 'ApprovalRequired',
+              allowed: false,
+              reason: 'a person has to approve the scale',
+            },
+          ],
+        },
+        {
+          namespace: 'online-shop',
+          apiVersion: 'helm.sh/v3',
+          kind: 'HelmRelease',
+          name: 'shop-web-release',
+          uid: 'release-uid',
+          operations: [
+            {
+              operation: 'upgrade',
+              tool: 'helm_upgrade',
+              outcome: 'ChangeRequired',
+              allowed: false,
+              reason: 'a change order is required',
+            },
+          ],
+        },
+        {
+          namespace: 'online-shop',
+          apiVersion: 'v1',
+          kind: 'Pod',
+          name: 'api-1',
+          uid: 'pod-uid',
+          operations: [
+            {
+              operation: 'delete',
+              tool: 'request_delete_workload',
+              outcome: 'Denied',
+              allowed: false,
+              reason: 'deleting is forbidden',
+            },
+          ],
+        },
+      ],
+      truncated: true,
+    })
+    expect(preview.scope).toBe('ResourceGroup · shop-web')
+    expect(preview.ttl).toBe('2h')
+    expect(preview.tools).toEqual(['get_resource', 'helm_upgrade'])
+    expect(preview.truncated).toBe(true)
+    expect(preview.items).toEqual([
+      {
+        label: 'Deployment/frontend · get',
+        outcome: 'Allowed',
+        reason: 'the session may use get_resource',
+        factors: [
+          { label: '工具', value: 'get_resource' },
+          { label: '授权', value: 'baseline-1' },
+        ],
+      },
+      {
+        label: 'Deployment/frontend · scale',
+        outcome: 'ApprovalRequired',
+        reason: 'a person has to approve the scale',
+        factors: [{ label: '工具', value: 'request_scale_workload' }],
+      },
+      {
+        label: 'HelmRelease/shop-web-release · upgrade',
+        outcome: 'ChangeRequired',
+        reason: 'a change order is required',
+        factors: [{ label: '工具', value: 'helm_upgrade' }],
+      },
+      {
+        label: 'Pod/api-1 · delete',
+        outcome: 'Denied',
+        reason: 'deleting is forbidden',
+        factors: [{ label: '工具', value: 'request_delete_workload' }],
+      },
+    ])
+    expect(sessionPreviewOf({ items: [{ label: '读取日志', outcome: 'Allowed' }] }).items).toEqual([
+      { label: '读取日志', outcome: 'Allowed' },
+    ])
   })
 
   it('asks the authorization gate before offering a member declaration', async () => {
@@ -650,5 +754,78 @@ describe('namespace-grain agent workspaces', () => {
     } finally {
       window.localStorage.removeItem('kubecube-mock-role')
     }
+  })
+
+  it('patches the resource group access-policy fields the group editor sends', async () => {
+    const policy = {
+      readPolicy: { allowMembers: true, contents: ['configmaps'] },
+      operationLimits: [{ operation: 'apply', action: 'ChangeRequest' as const }],
+      environmentPolicy: {
+        allowedCapabilities: ['status', 'access'],
+        deniedCapabilities: ['shell'],
+      },
+      helmBindings: [
+        {
+          cluster: 'production-shanghai',
+          namespace: 'online-shop',
+          name: 'shop-web-release',
+          uid: 'helm-release-shop-web-uid',
+          chartVersion: '1.2.0',
+          revision: 4,
+          resources: [
+            {
+              apiVersion: 'apps/v1',
+              kind: 'Deployment',
+              name: 'shop-web',
+              namespace: 'online-shop',
+              uid: 'deployment-shop-web',
+            },
+          ],
+        },
+      ],
+    }
+    const patched = await agentApi.patchResourceGroup('online-shop', 'shop-web', { spec: policy })
+    expect(patched.spec.readPolicy).toEqual(policy.readPolicy)
+    expect(patched.spec.operationLimits).toEqual(policy.operationLimits)
+    expect(patched.spec.environmentPolicy).toEqual(policy.environmentPolicy)
+    expect(patched.spec.helmBindings).toEqual(policy.helmBindings)
+  })
+
+  it('previews a Helm Release binding and only writes it after the digest is confirmed', async () => {
+    const preview = await agentApi.bindHelmRelease('online-shop', 'shop-web', { name: 'order-cache-release' }, 'production-shanghai')
+    expect(preview.binding).toMatchObject({
+      cluster: 'production-shanghai',
+      namespace: 'online-shop',
+      name: 'order-cache-release',
+    })
+    expect(preview.binding.resources?.length).toBeGreaterThan(0)
+    expect(preview.digest).toBeTruthy()
+
+    const before = await agentApi.getResourceGroup('online-shop', 'shop-web', 'production-shanghai')
+    expect(before.spec.helmBindings?.some((binding) => binding.name === 'order-cache-release')).toBe(false)
+
+    await expect(
+      agentApi.bindHelmRelease(
+        'online-shop',
+        'shop-web',
+        { name: 'order-cache-release', confirm: true, digest: 'stale-digest' },
+        'production-shanghai',
+      ),
+    ).rejects.toMatchObject({ status: 409 })
+
+    const confirmed = await agentApi.bindHelmRelease(
+      'online-shop',
+      'shop-web',
+      { name: 'order-cache-release', confirm: true, digest: preview.digest },
+      'production-shanghai',
+    )
+    expect(confirmed.binding.name).toBe('order-cache-release')
+
+    const after = await agentApi.getResourceGroup('online-shop', 'shop-web', 'production-shanghai')
+    expect(after.spec.helmBindings?.some((binding) => binding.name === 'order-cache-release')).toBe(true)
+
+    await expect(
+      agentApi.bindHelmRelease('online-shop', 'shop-web', { name: 'order-cache-release' }, 'production-shanghai'),
+    ).rejects.toMatchObject({ status: 409 })
   })
 })
