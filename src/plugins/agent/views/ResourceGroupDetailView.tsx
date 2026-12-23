@@ -1,16 +1,27 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Descriptions, Table, Typography } from 'antd'
-import { ArrowLeft, RefreshCw } from 'lucide-react'
+import { Alert, Button, Descriptions, Table, Tooltip, Typography } from 'antd'
+import { ArrowLeft, RefreshCw, Sparkles } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
 import { ErrorState, LoadingState, StatusBadge } from '@/shell/components/feedback.tsx'
+import { useFeatureState } from '@/shell/feature-service'
+import { agentEnvGroupLinkQuery } from '@/domain/agent-environment'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import type { AgentTargetObject, ResourceGroup } from '@/types/agent'
 import type { AgentQuickConfigId } from '@/domain/agent-session-unified'
 import { useAuthState } from '@/shell/auth-service'
 import { MEMBER_LIST_DISPLAY_HINT } from '@/domain/agent-member'
+
+/**
+ * The AI working environment console for one resource group.
+ *
+ * The link carries the group's location and never its UID: the console reads the
+ * group again with the current account's own credential and uses the UID the
+ * server answers, so writing a UID into a URL can never authorize anything.
+ */
+const AGENTENV_AI_PATH = '/control/agentenv/ai-environments'
 import {
   groupConditionDetail,
   groupConditionHealthy,
@@ -83,6 +94,12 @@ export function ResourceGroupDetailView({
   })
   const record = group.data as ResourceGroup | undefined
   const groupCluster = record?.spec.cluster || routeCluster
+  const features = useFeatureState()
+  // The AI working environment console is an optional component, and it is only
+  // offered where the console can actually be opened: the agentenv feature must
+  // be on, the page must pass the same policy the standalone page uses, and the
+  // group's location has to be known. Everything else stays a plain group page.
+  const aiWorkbenchEnabled = Boolean(features.features.agentenv)
   const titleText = (record?.spec.displayName || record?.metadata.name || name).trim()
   const rawDescription = (record?.spec.description || '').trim()
   const descriptionText = rawDescription && rawDescription !== titleText && rawDescription !== name ? rawDescription : ''
@@ -114,6 +131,26 @@ export function ResourceGroupDetailView({
             <Button icon={<ArrowLeft size={14} />} onClick={onBack}>
               返回列表
             </Button>
+            {aiWorkbenchEnabled && record ? (
+              <Tooltip title="打开为这个应用准备的 AI 工作环境；进入后只读取本应用，不会列出其他租户的资源组。">
+                <Button
+                  type="primary"
+                  icon={<Sparkles size={14} />}
+                  onClick={() => {
+                    // Only the group's location travels. The console reads the
+                    // group with the current account and takes the server's UID.
+                    const link = {
+                      cluster: groupCluster || record.spec.cluster || '',
+                      namespace: record.metadata.namespace || namespace,
+                      name: record.metadata.name || name,
+                    }
+                    void ctx?.router.navigate(`${AGENTENV_AI_PATH}?${agentEnvGroupLinkQuery(link)}`)
+                  }}
+                >
+                  打开 AI 工作台
+                </Button>
+              </Tooltip>
+            ) : null}
             <Button icon={<RefreshCw size={14} />} loading={group.isFetching} onClick={() => void refresh()}>
               刷新
             </Button>

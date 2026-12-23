@@ -1,6 +1,6 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Modal, Space, Spin, Tooltip, Typography, message } from 'antd'
-import { MessageSquare, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
+import { ArrowLeft, MessageSquare, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { agentApi } from '@/api/agent'
 import {
@@ -12,6 +12,7 @@ import {
   type AIEnvironmentRecord,
 } from '@/api/agent-environment'
 import type { ResourceGroup } from '@/types/agent'
+import { agentEnvGroupLink, linkedGroupUID } from '@/domain/agent-environment'
 import {
   AI_ENVIRONMENT_PRESET_LABEL,
   AI_ENVIRONMENT_STATE_LABEL,
@@ -45,10 +46,23 @@ function environmentTtlLabel(record: AIEnvironmentRecord): string {
  * are prepared per resource group (application) there; the resource group page
  * keeps its own members, sessions and authorizations.
  */
-export function AIEnvironmentsView({ context }: { context: AgentEnvContext }) {
+export function AIEnvironmentsView({
+  context,
+  search,
+  onOpenGroup,
+}: {
+  context: AgentEnvContext
+  search?: string
+  onOpenGroup?: (link: { cluster: string; namespace: string; name: string }) => void
+}) {
   const queryClient = useQueryClient()
   const [dialog, setDialog] = useState<{ groupUID?: string; lockGroup: boolean } | null>(null)
   const [workbench, setWorkbench] = useState<{ groupUID: string; environmentId?: string } | null>(null)
+  // A deep link from a resource group's own page names one group by location.
+  // The page then reads that group from the server for the current account and
+  // uses the answer's UID — never a UID carried in the URL, which nobody could
+  // authorize against.
+  const groupLink = agentEnvGroupLink(search || '', context.scope.cluster)
 
   const namespaces = context.scope.allNamespaces
     ? (context.scope.namespaces ?? [])
@@ -72,10 +86,36 @@ export function AIEnvironmentsView({ context }: { context: AgentEnvContext }) {
         total: pages.reduce((total, page) => total + page.total, 0),
       }
     },
-    enabled: Boolean(cluster && namespaces.length),
+    // A deep link addresses one group; listing every group of the scope would
+    // reach across tenants for no reason the operator asked for.
+    enabled: Boolean(cluster && namespaces.length) && !groupLink,
   })
-  const groups = groupsQuery.data?.items ?? EMPTY_GROUPS
-  const creatableGroups = groups.filter((group) => Boolean(aiEnvironmentGroupUID(group)))
+  // The single-group read a deep link needs. It uses the current account's own
+  // credential through the same agent API the detail page uses, so the backend
+  // re-checks that this account may read this group and its real UID comes from
+  // the server. Nothing is listed across tenants: exactly one group is asked for
+  // by location.
+  const linkedGroupQuery = useQuery({
+    queryKey: ['agent', 'ai-environments', 'linked-group', groupLink?.cluster, groupLink?.namespace, groupLink?.name],
+    queryFn: ({ signal }: { signal?: AbortSignal }) =>
+      agentApi.getResourceGroup(groupLink!.namespace, groupLink!.name, groupLink!.cluster, signal),
+    enabled: Boolean(groupLink),
+    retry: false,
+  })
+  const linkedGroup = linkedGroupQuery.data ?? null
+  // The UID used for every AI call is the one the server answered for the linked
+  // group, and only when that answer is the same group. A UID in the URL is
+  // never read, so a link cannot name one group and act on another.
+  const linkedUID = linkedGroupUID(groupLink, linkedGroup)
+  const linkedGroupMismatch = Boolean(groupLink) && Boolean(linkedGroup) && !linkedUID
+  const listedGroups = groupsQuery.data?.items ?? EMPTY_GROUPS
+  // The deep link owns the list when it named a group: exactly that group, or
+  // nothing at all while it loads or after it was refused.
+  const groups = useMemo(
+    () => (groupLink ? (linkedGroup && linkedUID ? [linkedGroup] : EMPTY_GROUPS) : listedGroups),
+    [groupLink, linkedGroup, linkedUID, listedGroups],
+  )
+  const creatableGroups = useMemo(() => groups.filter((group) => Boolean(aiEnvironmentGroupUID(group))), [groups])
   const environments = useQueries({
     queries: groups.map((group) => {
       const groupUID = aiEnvironmentGroupUID(group)
@@ -114,14 +154,59 @@ export function AIEnvironmentsView({ context }: { context: AgentEnvContext }) {
 
   if (!cluster) return <Alert type="warning" showIcon title="请先选择集群" description="选择集群后可查看并准备 AI 工作环境。" />
 
+  // A deep link from a resource group's own page reads exactly that group. If
+  // the server refuses it — the account may not read this group, the group is
+  // gone, or its namespace belongs to another tenant — the page says so and
+  // offers the way back to the group, instead of falling back to a scope-wide
+  // list that would silently show other groups.
+  if (groupLink && (linkedGroupQuery.isError || linkedGroupMismatch)) {
+    // A mismatched answer means the server did not return the group the link
+    // named. Acting on it would be acting on a group the operator did not open,
+    // so the page refuses instead of using whatever UID came back.
+    return (
+      <section className="grid min-w-0 gap-3" data-testid="agentenv-ai-environments-view">
+        <ViewHeader title="AI 工作环境" description="为资源组（应用）准备 AI 工作环境。" />
+        <ErrorState
+          title="无法打开该应用的 AI 工作环境"
+          description={
+            linkedGroupMismatch
+              ? `服务端返回的资源组与链接中的 ${groupLink.namespace}/${groupLink.name} 不一致，已停止，避免操作到其他应用。请返回该应用重试。`
+              : `${errorMessage(linkedGroupQuery.error)}\n请确认你在 ${groupLink.cluster} / ${groupLink.namespace} 下可以查看应用 ${groupLink.name}，再返回该应用重试。`
+          }
+          onRetry={linkedGroupMismatch ? undefined : () => void linkedGroupQuery.refetch()}
+        />
+        {onOpenGroup ? (
+          <div className="flex">
+            <Button icon={<ArrowLeft size={14} />} onClick={() => onOpenGroup(groupLink)}>
+              返回应用详情
+            </Button>
+          </div>
+        ) : null}
+      </section>
+    )
+  }
+
   return (
     <section className="grid min-w-0 gap-3" data-testid="agentenv-ai-environments-view">
       <ViewHeader
-        title="AI 工作环境"
-        description="为资源组（应用）准备 AI 工作环境。你只需要选择 AI 能做什么以及用多久，其余由平台准备。"
+        title={groupLink && linkedGroup ? `AI 工作环境 · ${linkedGroup.spec.displayName || linkedGroup.metadata.name}` : 'AI 工作环境'}
+        description={
+          groupLink
+            ? '这个应用的 AI 工作环境。你只需要选择 AI 能做什么以及用多久，其余由平台准备。'
+            : '为资源组（应用）准备 AI 工作环境。你只需要选择 AI 能做什么以及用多久，其余由平台准备。'
+        }
         actions={
           <>
-            <Button icon={<RefreshCw size={14} />} loading={groupsQuery.isFetching || environmentsFetching} onClick={refresh}>
+            {groupLink && onOpenGroup ? (
+              <Button icon={<ArrowLeft size={14} />} onClick={() => onOpenGroup(groupLink)}>
+                返回应用详情
+              </Button>
+            ) : null}
+            <Button
+              icon={<RefreshCw size={14} />}
+              loading={groupsQuery.isFetching || linkedGroupQuery.isFetching || environmentsFetching}
+              onClick={refresh}
+            >
               刷新
             </Button>
             <Button
@@ -150,7 +235,7 @@ export function AIEnvironmentsView({ context }: { context: AgentEnvContext }) {
         />
       ) : null}
       <Panel>
-        {groupsQuery.isLoading ? (
+        {groupsQuery.isLoading || (groupLink && linkedGroupQuery.isLoading) ? (
           <div className="flex items-center gap-2 px-4 py-10 text-ink-weak">
             <Spin size="small" /> 正在读取资源组与 AI 工作环境…
           </div>

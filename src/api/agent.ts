@@ -400,10 +400,11 @@ export const agentApi = {
       params: agentParams(input.namespace, input.cluster),
       data: groupBody(input),
     }),
-  getResourceGroup: (namespace: string, name: string, cluster?: string) =>
+  getResourceGroup: (namespace: string, name: string, cluster?: string, signal?: AbortSignal) =>
     request<ResourceGroup>({
       url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
       params: agentParams(undefined, cluster),
+      signal,
     }),
   patchResourceGroup: (namespace: string, name: string, patch: Record<string, unknown>, cluster?: string) =>
     request<ResourceGroup>({
