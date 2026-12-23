@@ -199,7 +199,7 @@ export interface IntegrationCredential {
   updated_at: string
 }
 
-export type IntegrationCredentialType = 'multica_token' | 'git_https' | 'git_ssh' | 'container_registry'
+export type IntegrationCredentialType = 'mesh_token' | 'multica_token' | 'git_https' | 'git_ssh' | 'container_registry'
 
 export interface CreateIntegrationCredentialPayload {
   name: string
@@ -665,6 +665,7 @@ export interface LLMModel {
   context_window?: number
   max_output_tokens?: number
   reasoning_effort?: string
+  supports_responses?: boolean
 }
 
 export interface LLMVirtualKey {

@@ -1,3 +1,14 @@
+import type { EnvironmentInstance } from './types'
+
+export function bootstrapFailure(env: EnvironmentInstance): string | undefined {
+  if (env.status !== 'failed' || !env.status_message?.startsWith('bootstrap_script:')) return
+  // Bootstrap output can include secrets. Only show known diagnostics.
+  if (env.status_message.includes('Could not reach the Mesh server')) {
+    return '无法连接 Mesh 服务，请检查 Pod 内的域名解析、服务地址和网络连通性。'
+  }
+  return '运行时初始化脚本执行失败，请检查模板配置和初始化日志。'
+}
+
 /**
  * Chinese labels for the enumerated values the AgentEnv API carries. The raw
  * value stays in the request; only the human-readable surfaces use these.
@@ -28,6 +39,7 @@ export function credentialScopeLabel(value: string | undefined): string {
 }
 
 export function integrationCredentialTypeLabel(value: string | undefined): string {
+  if (value === 'mesh_token') return 'Mesh Token'
   if (value === 'multica_token') return 'Multica Token'
   if (value === 'git_https') return 'Git HTTPS'
   if (value === 'git_ssh') return 'Git SSH'

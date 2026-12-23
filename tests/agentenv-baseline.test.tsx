@@ -160,6 +160,47 @@ afterEach(() => {
 })
 
 describe('baseline views', () => {
+  it('preserves Chat and saves Codex Responses support for the selected provider model', async () => {
+    const provider = {
+      id: 15,
+      name: 'Chat gateway',
+      scope: 'platform',
+      protocol: 'openai',
+      base_url: 'https://gateway.example/v1',
+      wire_api: 'openai-chat',
+      models: [{ id: 'custom', display_name: 'Custom' }],
+      allowed_models: ['custom'],
+      default_model: 'custom',
+      enabled: true,
+    }
+    const empty = vi.fn().mockResolvedValue({ items: [], total: 0 })
+    const api = {
+      listEnvironments: empty,
+      listLLMProviders: vi.fn().mockResolvedValue({ items: [provider], total: 1 }),
+      listIntegrationCredentials: empty,
+      listMCPSessions: empty,
+      listEnvLLMKeys: empty,
+      listMCPGatewayTokens: empty,
+      updateLLMProvider: vi.fn().mockResolvedValue(provider),
+    }
+    render(withQueryClient(<CredentialsView context={contextWith(api)} selectedEnvId="" onSelectEnvironment={vi.fn()} />))
+    fireEvent.click(screen.getByRole('tab', { name: '模型与虚拟 Key' }))
+    fireEvent.click(await screen.findByRole('button', { name: /编\s*辑/ }))
+    const toggle = await screen.findByRole('switch', { name: '兼容 Responses' })
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }))
+    await waitFor(() =>
+      expect(api.updateLLMProvider).toHaveBeenCalledWith(
+        provider.id,
+        expect.objectContaining({
+          wire_api: 'openai-chat',
+          models: [expect.objectContaining({ id: 'custom', supports_responses: true })],
+        }),
+      ),
+    )
+  })
+
   it('uses the versioned baseline REST paths for presets, environments, pipeline logs and registry status', async () => {
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')

@@ -59,6 +59,11 @@ export function AgentEnvStandalonePage({ ctx, view }: { ctx: Context; view?: str
         cluster: scope.cluster,
         namespace: scope.namespace,
         tenant: scope.tenant,
+        tenantOptions: scope.tenants.map(({ metadata, spec }) => {
+          const value = metadata.name
+          const displayName = String(spec?.displayName || value)
+          return { value, label: displayName === value ? value : `${displayName} (${value})` }
+        }),
         project: scope.project,
         allNamespaces: scope.allNamespaces,
         namespaces: scope.namespaces.map((namespace) => namespace.metadata.name),

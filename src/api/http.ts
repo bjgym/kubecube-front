@@ -28,7 +28,8 @@ const mockAdapter = (config: InternalAxiosRequestConfig) => import('./mock/adapt
 
 export const http = axios.create({
   timeout: 30_000,
-  adapter: import.meta.env.VITE_USE_MOCK === 'true' ? mockAdapter : undefined,
+  // Keep fixture initialization out of the production startup path.
+  adapter: import.meta.env.VITE_USE_MOCK === 'true' ? async (config) => (await import('./mock/adapter')).mockAdapter(config) : undefined,
 })
 
 /**

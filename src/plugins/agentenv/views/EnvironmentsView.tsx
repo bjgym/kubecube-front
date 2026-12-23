@@ -17,11 +17,13 @@ import {
 } from 'antd'
 import { Eye, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
+import { namespaceApi } from '@/api/cluster'
+import { ApiError } from '@/api/http'
 import { agentApi } from '@/api/agent'
 import type { ResourceGroup } from '@/types/agent'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage, llmProviderRouteLabel } from '../domain/helpers'
-import { middlewareModeLabel, networkModeLabel } from '../domain/labels'
+import { bootstrapFailure, middlewareModeLabel, networkModeLabel } from '../domain/labels'
 import type { EnvironmentInstance, MiddlewarePreset, ResetEnvironmentPayload } from '../domain/types'
 import { statusLabel } from '@/domain/status-label'
 import { AgentEnvTable } from '../components/AgentEnvTable'
@@ -45,6 +47,7 @@ interface CreateEnvironmentForm {
   llm_provider_id?: number
   llm_model?: string
   llm_max_tokens?: number
+  env_groups?: string[]
   env_values?: Record<string, string>
   env_secret_sources?: Record<string, 'credential' | 'manual'>
   env_credential_refs?: Record<string, number>
@@ -59,6 +62,9 @@ function resourceGroupUID(group: ResourceGroup): string {
 function resourceGroupOptionLabel(group: ResourceGroup): string {
   return `${group.metadata.name} · ${group.metadata.namespace || '—'}`
 }
+
+const dnsLabel = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/
+const dnsHint = '请输入 1～63 个小写英文字母、数字或短横线，首尾不能是短横线'
 
 /** The namespaces an independent environment may name as its source namespace. */
 function namespaceOptions(context: AgentEnvContext): string[] {
@@ -90,12 +96,14 @@ export function EnvironmentsView({
   const [formError, setFormError] = useState('')
   const [createForm] = Form.useForm<CreateEnvironmentForm>()
   const [resetForm] = Form.useForm<ResetEnvironmentPayload>()
+  const runtimeImage = Form.useWatch('runtime_image', createForm)
   const selectedTemplateId = Form.useWatch('template_id', createForm)
   const selectedProviderId = Form.useWatch('llm_provider_id', createForm)
   const selectedGroupUID = Form.useWatch('resource_group_uid', createForm)
   const selectedIsolationMode = Form.useWatch('isolation_mode', createForm)
   const grainRestricted = Boolean(context.restricted)
   const defaultNamespace = context.scope.namespace || namespaceOptions(context)[0] || ''
+  const enabledGroups = Form.useWatch('env_groups', createForm) ?? []
   const selectedSecretSources = Form.useWatch('env_secret_sources', createForm) ?? {}
   const groupNamespaces = context.scope.allNamespaces
     ? (context.scope.namespaces ?? [])
@@ -149,6 +157,8 @@ export function EnvironmentsView({
         },
         { signal },
       ),
+    refetchInterval: ({ state }) =>
+      state.data?.items.some((env) => ['pending', 'provisioning', 'seeding', 'resetting'].includes(env.status)) ? 5000 : false,
     enabled: Boolean(context.scope.cluster),
   })
   const templates = useQuery({
@@ -178,8 +188,18 @@ export function EnvironmentsView({
   })
 
   const selectedTemplate = templates.data?.items.find((item) => item.id === selectedTemplateId)
+  const keyTemplate =
+    selectedTemplateId || runtimeImage?.trim()
+      ? selectedTemplate
+      : templates.data?.items.find((item) => item.name === 'builtin-agent-runtime')
+  const allowOwnKey = keyTemplate?.agent_cli_config?.allow_secret_override === true
   const selectedProvider = providers.data?.items.find((item) => item.id === selectedProviderId)
+  useEffect(() => {
+    if (createOpen && !allowOwnKey) createForm.setFieldValue('use_own_llm_key', false)
+  }, [allowOwnKey, createForm, createOpen])
+
   const variableGroups = [...new Set((selectedTemplate?.env_schema ?? []).map((item) => item.group).filter(Boolean))] as string[]
+  const activeGroups = variableGroups.filter((group) => enabledGroups.includes(group))
   useEffect(() => {
     const items = environments.data?.items
     if (!items) return
@@ -197,6 +217,16 @@ export function EnvironmentsView({
     mutationFn: async (values: CreateEnvironmentForm) => {
       const group = values.resource_group_uid ? groupItems.find((item) => resourceGroupUID(item) === values.resource_group_uid) : undefined
       if (values.resource_group_uid && !group) throw new Error('所选资源组已不可用，请重新选择')
+      if (!group && !namespaceOptions(context).includes(values.namespace.trim())) {
+        try {
+          await namespaceApi.get(context.scope.cluster, values.namespace.trim(), { silent: true })
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 404)
+            throw new Error('命名空间不存在，请选择已有命名空间或先创建空间', { cause: error })
+          // Namespace-scoped callers may lack permission to read the namespace object.
+          if (!(error instanceof ApiError && error.status === 403)) throw error
+        }
+      }
       const overrides: Record<string, string> = Object.fromEntries(
         (values.env_overrides ?? '')
           .split('\n')
@@ -210,6 +240,10 @@ export function EnvironmentsView({
       const template = templates.data?.items.find((item) => item.id === values.template_id)
       const credentialRefs: Record<string, number> = {}
       for (const variable of template?.env_schema ?? []) {
+        if (variable.group && !values.env_groups?.includes(variable.group)) {
+          delete overrides[variable.key]
+          continue
+        }
         if (variable.type === 'secret' && variable.credential_type && values.env_secret_sources?.[variable.key] !== 'manual') {
           const credentialID = values.env_credential_refs?.[variable.key]
           if (credentialID) credentialRefs[variable.key] = credentialID
@@ -239,12 +273,12 @@ export function EnvironmentsView({
         ttl_minutes: values.ttl_minutes,
         git_branch: values.git_branch?.trim() || undefined,
         git_commit: values.git_commit?.trim() || undefined,
-        use_own_llm_key: values.use_own_llm_key,
+        use_own_llm_key: allowOwnKey && values.use_own_llm_key,
         llm_provider_id: values.llm_provider_id,
         llm_model: values.llm_model?.trim() || undefined,
         llm_max_tokens: values.llm_max_tokens,
         env_overrides: overrides,
-        env_groups: [...new Set((template?.env_schema ?? []).map((item) => item.group).filter(Boolean))] as string[],
+        env_groups: values.env_groups ?? [],
         env_credential_refs: credentialRefs,
         middlewares: values.middlewares?.length
           ? values.middlewares.map((preset) => ({
@@ -379,7 +413,14 @@ export function EnvironmentsView({
               title: '状态',
               dataIndex: 'status',
               width: 110,
-              render: (value: string) => <Tag color={toneTagColor(environmentStatusTone(value))}>{statusLabel(value)}</Tag>,
+              render: (value: string, row) => {
+                const failure = bootstrapFailure(row)
+                return (
+                  <Tag title={failure} color={toneTagColor(environmentStatusTone(value))}>
+                    {failure ? '初始化失败' : statusLabel(value)}
+                  </Tag>
+                )
+              },
             },
             { title: '过期时间', dataIndex: 'expires_at', width: 190 },
             {
@@ -475,8 +516,17 @@ export function EnvironmentsView({
           onFinish={(values) => create.mutate(values)}
         >
           <div className="grid gap-3 md:grid-cols-2">
-            <Form.Item name="name" label="环境名称" rules={[{ required: true, message: '请输入环境名称' }]}>
-              <Input placeholder="小写 DNS 标签，例如 checkout-e2e" />
+            <Form.Item
+              name="name"
+              label="环境名称"
+              validateFirst
+              extra="仅支持小写英文字母、数字和短横线，例如 mesh-runtime"
+              rules={[
+                { required: true, whitespace: true, message: '请输入环境名称' },
+                { pattern: dnsLabel, transform: (value: string) => value?.trim(), message: dnsHint },
+              ]}
+            >
+              <Input placeholder="例如 mesh-runtime" />
             </Form.Item>
             <Form.Item
               name="resource_group_uid"
@@ -505,11 +555,15 @@ export function EnvironmentsView({
                 <Form.Item
                   name="namespace"
                   label="命名空间"
-                  rules={[{ required: true, message: '请选择命名空间' }]}
+                  validateFirst
+                  rules={[
+                    { required: true, whitespace: true, message: '请选择命名空间' },
+                    { pattern: dnsLabel, transform: (value: string) => value?.trim(), message: dnsHint },
+                  ]}
                   extra={
                     selectedIsolationMode === 'dedicated_ns'
                       ? '独占命名空间会由平台另外创建；这里选择的是创建前检查访问权限的源命名空间。'
-                      : '环境资源创建在该命名空间内。'
+                      : '请选择已有命名空间，共享空间不会自动创建命名空间。'
                   }
                 >
                   <AutoComplete
@@ -540,11 +594,17 @@ export function EnvironmentsView({
                 optionFilterProp="label"
                 onChange={(templateId) => {
                   const template = templates.data?.items.find((item) => item.id === templateId)
+                  createForm.resetFields(['env_values', 'env_secret_sources', 'env_credential_refs'])
                   createForm.setFieldsValue({
+                    use_own_llm_key: false,
                     ttl_minutes: template?.default_ttl_minutes || 10080,
-                    env_values: {},
-                    env_secret_sources: {},
-                    env_credential_refs: {},
+                    env_groups: [
+                      ...new Set(
+                        (template?.env_schema ?? []).flatMap(({ group }) =>
+                          group && group !== 'mesh' && group !== 'multica' ? [group] : [],
+                        ),
+                      ),
+                    ],
                   })
                 }}
                 options={[
@@ -565,7 +625,7 @@ export function EnvironmentsView({
               <InputNumber min={15} max={10080} className="w-full" />
             </Form.Item>
             <Form.Item name="use_own_llm_key" label="模型密钥模式" valuePropName="checked">
-              <Checkbox>允许使用模板绑定的用户自带密钥</Checkbox>
+              <Checkbox disabled={!allowOwnKey}>{allowOwnKey ? '使用模板绑定的用户自带密钥' : '当前模板不允许使用自带模型密钥'}</Checkbox>
             </Form.Item>
           </div>
           <Collapse
@@ -661,7 +721,17 @@ export function EnvironmentsView({
                     ))}
                 </Section>
               ) : null}
-              {variableGroups.map((group) => {
+              {variableGroups.length > 0 && (
+                <Form.Item name="env_groups" label="启用参数组">
+                  <Checkbox.Group
+                    options={variableGroups.map((group) => ({
+                      value: group,
+                      label: group === 'multica' ? 'Multica' : group === 'mesh' ? 'Mesh' : group,
+                    }))}
+                  />
+                </Form.Item>
+              )}
+              {activeGroups.map((group) => {
                 const variables = (selectedTemplate?.env_schema ?? []).filter((item) => item.group === group)
                 return (
                   <div className="mb-3" key={group} data-testid={`agentenv-env-group-${group}`}>
@@ -704,7 +774,7 @@ export function EnvironmentsView({
                             >
                               <Select
                                 options={options}
-                                placeholder={options.length ? '选择集成凭据' : '请先在凭据中心创建 Multica Token'}
+                                placeholder={options.length ? '选择集成凭据' : `请先在凭据中心创建${variable.label}`}
                               />
                             </Form.Item>
                           ) : (

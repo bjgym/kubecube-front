@@ -21,7 +21,7 @@ import type { FitAddon } from '@xterm/addon-fit'
 import type { Terminal } from '@xterm/xterm'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage } from '../domain/helpers'
-import { gatewayTypeLabel, middlewareModeLabel } from '../domain/labels'
+import { bootstrapFailure, gatewayTypeLabel, middlewareModeLabel } from '../domain/labels'
 import type { EnvironmentInstance, EnvironmentStatus, ExposedEndpoint } from '../domain/types'
 import { DynamicMiddlewaresPanel } from './DynamicMiddlewaresPanel'
 import { StateBlock } from './StateBlock'
@@ -172,8 +172,10 @@ function OverviewPanel({
   onUnexpose: (endpointId: string) => void
 }) {
   const runtime = status.runtime
+  const failure = bootstrapFailure(status.environment)
   return (
     <>
+      {failure ? <Alert type="error" showIcon title="初始化失败" description={failure} /> : null}
       <div className="grid gap-3 md:grid-cols-2">
         <Panel>
           <PanelToolbar
@@ -186,7 +188,9 @@ function OverviewPanel({
           />
           <PanelBody>
             <Space size={[6, 6]} wrap>
-              <Tag color={runtime.ready ? 'success' : 'warning'}>Pod {runtime.pod_name || '等待就绪'}</Tag>
+              <Tag color={runtime.ready ? 'success' : 'warning'}>
+                {runtime.ready ? 'Pod 已就绪' : 'Pod 未就绪'} {runtime.pod_name}
+              </Tag>
               <Tag color={runtime.envd_ok ? 'success' : 'default'}>envd {runtime.envd_ok ? '在线' : '未就绪'}</Tag>
               <Tag color={runtime.cdp_ready ? 'success' : 'default'}>CDP {runtime.cdp_ready ? '就绪' : '未开启'}</Tag>
             </Space>

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Collapse, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tag, message } from 'antd'
-import { Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { Copy, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
 import { cloneEnvironmentTemplate, clonePreset, errorMessage, lines, llmProviderRouteLabel } from '../domain/helpers'
@@ -93,6 +93,16 @@ function emptyTemplate(): EnvironmentTemplate {
   }
 }
 
+function copyName(name: string, templates: EnvironmentTemplate[]): string {
+  const names = new Set(templates.map((item) => item.name))
+  const chars = Array.from(name)
+  for (let i = 1; ; i++) {
+    const suffix = i === 1 ? '-copy' : `-copy-${i}`
+    const candidate = chars.slice(0, 128 - suffix.length).join('') + suffix
+    if (!names.has(candidate)) return candidate
+  }
+}
+
 function formValues(template: EnvironmentTemplate): TemplateFormValues {
   return {
     name: template.name,
@@ -173,7 +183,7 @@ function optionalLines(
 
 export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
   const queryClient = useQueryClient()
-  const [editorOpen, setEditorOpen] = useState(false)
+  const [editorTitle, setEditorTitle] = useState('')
   const [editingBase, setEditingBase] = useState<EnvironmentTemplate | null>(null)
   const [formError, setFormError] = useState('')
   const [form] = Form.useForm<TemplateFormValues>()
@@ -193,7 +203,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
   const middlewareKits = useQuery({
     queryKey: ['agentenv', 'middleware-templates', context.scope.cluster],
     queryFn: ({ signal }) => context.api.listMiddlewareTemplates({ signal }),
-    enabled: editorOpen,
+    enabled: Boolean(editorTitle),
   })
 
   const save = useMutation({
@@ -269,7 +279,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
       return context.api.createEnvTemplate(payload)
     },
     onSuccess: async () => {
-      setEditorOpen(false)
+      setEditorTitle('')
       setEditingBase(null)
       setFormError('')
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'env-templates'] })
@@ -286,17 +296,24 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
     onError: (error) => void message.error(errorMessage(error)),
   })
 
-  const openEditor = (template?: EnvironmentTemplate) => {
+  const openEditor = (template?: EnvironmentTemplate, copy = false) => {
     const next = template ? cloneEnvironmentTemplate(template) : emptyTemplate()
+    if (copy) {
+      next.id = 0
+      next.name = copyName(next.name, templates.data?.items ?? [])
+      delete next.agent_cli_config.builtin
+    }
     setEditingBase(next)
     setFormError('')
+    form.resetFields()
     form.setFieldsValue(formValues(next))
-    setEditorOpen(true)
+    setEditorTitle(copy ? '复制环境模板' : template ? '编辑环境模板' : '新建环境模板')
   }
+  const runtimePreset = templates.data?.items.find((item) => item.name === 'builtin-agent-runtime' && item.agent_cli_config?.mesh_cli)
   const sharedInstances: MiddlewareInstance[] = (instances.data?.items ?? []).filter((item) => !item.owner_env_id)
 
   return (
-    <section className="grid min-w-0 gap-3" data-testid="agentenv-env-templates-view">
+    <section className="grid min-w-0 grid-cols-1 gap-3" data-testid="agentenv-env-templates-view">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-ink-sub">定义 Runtime、Browser、Git、Bootstrap、网络策略和中间件绑定。</span>
         <Button className="ml-auto" icon={<RefreshCw size={14} />} loading={templates.isFetching} onClick={() => void templates.refetch()}>
@@ -317,36 +334,39 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
           size="small"
           dataSource={templates.data?.items ?? []}
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
-          scroll={{ x: 980 }}
+          scroll={{ x: 920 }}
           columns={[
             {
               title: '模板名称',
               dataIndex: 'name',
-              minWidth: 220,
+              width: 200,
               fixed: 'left',
+              onHeaderCell: () => ({ style: { background: 'var(--color-surface)' } }),
               render: (value: string, row) => (
-                <Space size={4}>
-                  <span>{value}</span>
+                <div className="flex items-center gap-1">
+                  <span className="truncate" title={value}>
+                    {value}
+                  </span>
                   {row.agent_cli_config?.builtin ? <Tag color={toneTagColor('info')}>预制</Tag> : null}
-                </Space>
+                </div>
               ),
             },
             {
               title: 'Runtime 镜像',
               dataIndex: 'runtime_image',
-              minWidth: 260,
+              minWidth: 160,
               render: (value: string) => <span className="font-mono">{value}</span>,
             },
             {
               title: 'Browser',
               dataIndex: 'browser_enabled',
-              width: 100,
+              width: 80,
               render: (value: boolean) => <Tag color={value ? 'success' : 'default'}>{value ? '开启' : '关闭'}</Tag>,
             },
             {
               title: '网络策略',
               key: 'network',
-              width: 150,
+              width: 100,
               render: (_value, row) => (
                 <Tag>{(row.network_policy_spec?.mode || 'standard') === 'strict_no_egress' ? '禁止出站' : '标准'}</Tag>
               ),
@@ -354,19 +374,23 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
             {
               title: '中间件',
               key: 'presets',
-              width: 110,
+              width: 75,
               render: (_value, row) => `${(row.middleware_presets ?? []).length} 项`,
             },
-            { title: '默认 TTL', dataIndex: 'default_ttl_minutes', width: 110, render: (value: number) => `${value} 分` },
+            { title: '默认 TTL', dataIndex: 'default_ttl_minutes', width: 90, render: (value: number) => `${value} 分` },
             {
               title: '操作',
               key: 'actions',
-              width: 150,
+              width: 210,
               fixed: 'right',
+              onHeaderCell: () => ({ style: { background: 'var(--color-surface)' } }),
               render: (_value, row) => (
                 <Space size={0}>
                   <Button type="link" size="small" icon={<Pencil size={13} />} onClick={() => openEditor(row)}>
                     编辑
+                  </Button>
+                  <Button type="link" size="small" icon={<Copy size={13} />} onClick={() => openEditor(row, true)}>
+                    复制
                   </Button>
                   <Popconfirm
                     title={`删除模板 ${row.name}？`}
@@ -387,8 +411,8 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
       </StateBlock>
 
       <Modal
-        open={editorOpen}
-        title={editingBase?.id ? '编辑环境模板' : '新建环境模板'}
+        open={Boolean(editorTitle)}
+        title={editorTitle}
         width="min(900px, 96vw)"
         styles={{ body: { maxHeight: 'calc(100vh - 190px)', overflowY: 'auto' } }}
         destroyOnHidden
@@ -396,7 +420,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
         cancelText="取消"
         confirmLoading={save.isPending}
         onCancel={() => {
-          setEditorOpen(false)
+          setEditorTitle('')
           setEditingBase(null)
         }}
         onOk={() => form.submit()}
@@ -415,7 +439,10 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                   { value: 'docker-hub.gitee.work/gitee-test/agentenv-runtime-node-python:v0.1.0', label: 'Node 22 + Python 3.12' },
                   { value: 'docker-hub.gitee.work/gitee-test/agentenv-runtime-java:v0.1.0', label: 'Java 21 + Maven/Gradle' },
                   { value: 'docker-hub.gitee.work/gitee-test/agentenv-runtime-go:v0.1.0', label: 'Go 1.22' },
-                  { value: 'docker-hub.gitee.work/gitee-test/agentenv-runtime-ubuntu:v0.1.0', label: 'Ubuntu 24.04 + Agent CLI + Multica' },
+                  {
+                    value: 'docker-hub.gitee.work/gitee-test/agentenv-runtime-ubuntu:v0.1.2',
+                    label: 'Ubuntu 24.04 + Agent CLI + Multica + Mesh',
+                  },
                 ]}
               />
             </Form.Item>
@@ -439,6 +466,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
             items={[
               {
                 key: 'browser',
+                forceRender: true,
                 label: 'Browser Sidecar（可选）',
                 children: (
                   <div className="grid gap-3 md:grid-cols-2">
@@ -463,6 +491,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
             items={[
               {
                 key: 'git',
+                forceRender: true,
                 label: 'Git 与 Bootstrap（可选）',
                 children: (
                   <>
@@ -506,6 +535,29 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
           <Panel className="mb-3">
             <PanelBody>
               <Section title="实例环境变量">
+                {runtimePreset && !editingBase?.id && (
+                  <Button
+                    className="mb-3"
+                    onClick={() => {
+                      const current = form.getFieldValue('env_schema') ?? []
+                      const keys = new Set(current.map((item: EnvironmentVariable) => item.key))
+                      const additions = (runtimePreset.env_schema ?? []).filter(
+                        (item) => (item.group === 'mesh' || item.group === 'multica') && !keys.has(item.key),
+                      )
+                      form.setFieldsValue({
+                        runtime_image: runtimePreset.runtime_image,
+                        env_schema: [...current, ...additions],
+                        bootstrap_script: form.getFieldValue('bootstrap_script') || runtimePreset.bootstrap_hooks?.bootstrap_script,
+                        reset_script: form.getFieldValue('reset_script') || runtimePreset.bootstrap_hooks?.reset_script,
+                      })
+                    }}
+                  >
+                    使用 Ubuntu 运行时并填入 Multica 和 Mesh 配置
+                  </Button>
+                )}
+                <p className="mb-3 text-ink-sub">
+                  可在模板中设置服务地址、工作区和 Profile 默认值。创建实例时按需启用参数组，并选择凭据或输入 Token。
+                </p>
                 <Form.List name="env_schema">
                   {(fields, { add, remove }) => (
                     <>
@@ -532,13 +584,19 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                               />
                             </Form.Item>
                             <Form.Item name={[field.name, 'group']} label="参数组">
-                              <Input placeholder="multica，留空表示始终启用" />
+                              <Input placeholder="multica 或 mesh，留空表示始终启用" />
                             </Form.Item>
                             <Form.Item name={[field.name, 'default']} label="非密默认值">
                               <Input placeholder="密钥类型不能设置默认值" />
                             </Form.Item>
                             <Form.Item name={[field.name, 'credential_type']} label="凭据类型">
-                              <Select allowClear options={[{ value: 'multica_token', label: 'Multica Token' }]} />
+                              <Select
+                                allowClear
+                                options={[
+                                  { value: 'multica_token', label: 'Multica Token' },
+                                  { value: 'mesh_token', label: 'Mesh Token' },
+                                ]}
+                              />
                             </Form.Item>
                             <Form.Item name={[field.name, 'required']} label="组启用时必填" valuePropName="checked">
                               <Switch />
@@ -629,6 +687,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
             items={[
               {
                 key: 'dynamic',
+                forceRender: true,
                 label: '动态中间件策略（可选）',
                 children: (
                   <div className="grid gap-3 md:grid-cols-2">
@@ -686,6 +745,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
             items={[
               {
                 key: 'network',
+                forceRender: true,
                 label: '网络策略与模型（可选）',
                 children: (
                   <>

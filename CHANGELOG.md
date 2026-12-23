@@ -2,6 +2,13 @@
 
 ## Feature
 
+- Frontend v1.3.7-multi lets users copy a runtime template, edit the draft and save it as a separate template.
+- Frontend v1.3.6-multi adds a per-model Responses option for Chat providers and selects the Ubuntu v0.1.2 runtime.
+- Frontend v1.3.5-multi distinguishes runtime bootstrap failures from Pod readiness and refreshes provisioning status.
+- Frontend v1.3.4-multi uses searchable workspace tenant lists for Multica and Mesh credentials.
+- Frontend v1.3.3-multi validates runtime names and checks manually entered source namespaces before provisioning.
+- Frontend v1.3.2-multi loads mock data only in mock mode so the login page can open on HTTP NodePorts without crypto.randomUUID.
+
 - let resource groups contain ordinary Kubernetes resources and custom resources as well as environment anchors: the add-member dialog offers top-level anchors, workload/configuration kinds and discovered custom resources, submits several selections in one batch, folds any declared member's derived descendants under it, and lets any declared member be released; namespace-grain workspaces can add ordinary members while still refusing environment anchors.
 - let the resource-group add-member dialog declare several environment anchors in one submission: the picker accepts multiple candidates or manually entered environment IDs, submits one declaration per anchor, keeps failed anchors selected for retry with their resolved errors, and refreshes the member list, counts and candidates once after the batch.
 - fold automatically included group members under the manually added member that brought them in: the member list shows only manually added resources by default, and expanding a manual row reveals its derived descendants while search still filters all members.

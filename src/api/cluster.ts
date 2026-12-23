@@ -102,8 +102,9 @@ export const clusterInstallApi = {
 export const namespaceApi = {
   list: (cluster: string, params?: Record<string, unknown>) =>
     request<ListResponse<NamespaceInfo>>({ url: `/api/v1/cube/proxy/clusters/${encodeURIComponent(cluster)}/api/v1/namespaces`, params }),
-  get: (cluster: string, name: string) =>
+  get: (cluster: string, name: string, options?: { silent?: boolean }) =>
     request<NamespaceInfo>({
+      silent: options?.silent,
       url: `/api/v1/cube/proxy/clusters/${encodeURIComponent(cluster)}/api/v1/namespaces/${encodeURIComponent(name)}`,
     }),
   update: (cluster: string, name: string, data: unknown) =>

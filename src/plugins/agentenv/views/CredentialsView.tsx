@@ -238,6 +238,8 @@ export function CredentialsView({
   const providerScope = Form.useWatch('scope', providerForm)
   const integrationScope = Form.useWatch('scope', integrationForm)
   const integrationType = Form.useWatch('type', integrationForm)
+  const isTokenCredential = integrationType === 'multica_token' || integrationType === 'mesh_token'
+  const tenantOptions = context.scope.tenantOptions ?? []
   const providerProtocol = Form.useWatch('protocol', providerForm)
   const providerModels = Form.useWatch('models', providerForm)
   const gatewayTokenScope = Form.useWatch('scope_type', gatewayTokenForm)
@@ -307,6 +309,7 @@ export function CredentialsView({
           context_window: Number(model.context_window || 0),
           max_output_tokens: Number(model.max_output_tokens || 0),
           reasoning_effort: model.reasoning_effort?.trim() || undefined,
+          supports_responses: model.supports_responses || undefined,
         }))
         .filter((model) => model.id)
       const allowedModels = models.map((model) => model.id)
@@ -711,6 +714,9 @@ export function CredentialsView({
                   <Space className="ml-auto" size={4} wrap>
                     <Button type="primary" size="small" icon={<Plus size={13} />} onClick={() => openIntegration('multica_token')}>
                       新增 Multica Token
+                    </Button>
+                    <Button size="small" icon={<Plus size={13} />} onClick={() => openIntegration('mesh_token')}>
+                      新增 Mesh Token
                     </Button>
                     <Button size="small" icon={<GitBranch size={13} />} onClick={() => openIntegration('git_https')}>
                       新增 Git HTTPS
@@ -1223,7 +1229,7 @@ export function CredentialsView({
               ? '新增 Git SSH 凭据'
               : integrationType === 'container_registry'
                 ? '新增容器镜像仓库凭据'
-                : '新增 Multica Token 凭据'
+                : `新增${integrationCredentialTypeLabel(integrationType)} 凭据`
         }
         width="min(560px, 96vw)"
         destroyOnHidden
@@ -1239,7 +1245,11 @@ export function CredentialsView({
             <Input />
           </Form.Item>
           <Form.Item name="name" label="凭据名称" rules={[{ required: true, message: '请输入凭据名称' }]}>
-            <Input placeholder={integrationType === 'container_registry' ? 'harbor-shop' : 'multica-osc'} />
+            <Input
+              placeholder={
+                integrationType === 'container_registry' ? 'harbor-shop' : integrationType === 'mesh_token' ? 'mesh-osc' : 'multica-osc'
+              }
+            />
           </Form.Item>
           <Form.Item name="scope" label="作用域" rules={[{ required: true }]}>
             <Select
@@ -1250,12 +1260,37 @@ export function CredentialsView({
             />
           </Form.Item>
           {integrationScope === 'tenant' ? (
-            <Form.Item name="tenant" label="租户" rules={[{ required: true, message: '请输入租户' }]}>
-              <Input />
+            <Form.Item
+              name="tenant"
+              label="租户"
+              rules={
+                isTokenCredential
+                  ? [
+                      { required: true, message: '请选择租户' },
+                      { type: 'enum', enum: tenantOptions.map(({ value }) => value), message: '请重新选择可用租户' },
+                    ]
+                  : [{ required: true, message: '请输入租户' }]
+              }
+            >
+              {isTokenCredential ? (
+                <Select
+                  showSearch
+                  optionFilterProp="label"
+                  placeholder="请选择租户"
+                  options={tenantOptions}
+                  notFoundContent="没有匹配的可用租户"
+                />
+              ) : (
+                <Input />
+              )}
             </Form.Item>
           ) : null}
-          {integrationType === 'multica_token' ? (
-            <Form.Item name="secret" label="Multica Token" rules={[{ required: true, message: '请输入 Multica Token' }]}>
+          {isTokenCredential ? (
+            <Form.Item
+              name="secret"
+              label={integrationCredentialTypeLabel(integrationType)}
+              rules={[{ required: true, message: '请输入 Token' }]}
+            >
               <Input.Password autoComplete="off" />
             </Form.Item>
           ) : null}
@@ -1445,7 +1480,11 @@ export function CredentialsView({
               )}
             </Form.List>
           </Form.Item>
-          <Form.Item label="模型目录" required>
+          <Form.Item
+            label="模型目录"
+            required
+            extra="仅当 OpenAI Chat 接口也支持 /v1/responses 时，为该模型开启兼容选项供 Codex 使用。原生 Responses 路由自动生效。"
+          >
             <Form.List name="models">
               {(fields, { add, remove }) => (
                 <div className="agentenv-model-editor">
@@ -1455,6 +1494,7 @@ export function CredentialsView({
                     <span>上下文窗口</span>
                     <span>最大输出</span>
                     <span>思考等级</span>
+                    <span title="仅当 OpenAI Chat 接口同时支持 /v1/responses 时开启，原生 Responses 路由自动生效">兼容 Responses</span>
                     <span />
                   </div>
                   {fields.map((field) => (
@@ -1481,6 +1521,9 @@ export function CredentialsView({
                             { value: 'xhigh', label: 'xhigh' },
                           ]}
                         />
+                      </Form.Item>
+                      <Form.Item name={[field.name, 'supports_responses']} valuePropName="checked">
+                        <Switch aria-label="兼容 Responses" />
                       </Form.Item>
                       <Button
                         aria-label="删除模型"

@@ -277,6 +277,32 @@ test('agentenv deploys and retains a PostgreSQL middleware instance', async ({ p
   )
 })
 
+test('agentenv distinguishes failed Mesh bootstrap from a ready Pod', async ({ page }) => {
+  const env = {
+    id: 'env-mesh',
+    name: 'mesh-runtime',
+    namespace: 'online-shop',
+    isolation_mode: 'space_shared',
+    status: 'failed',
+    status_message: 'bootstrap_script: exit 2: Could not reach the Mesh server. private-output',
+  }
+  await page.route('**/api/v1/agentenv/v1/environments**', (route) =>
+    route.fulfill({
+      json: route.request().url().endsWith('/env-mesh/status')
+        ? { environment: env, runtime: { ready: true, envd_ok: true, pod_name: 'mesh-pod' }, middlewares: [] }
+        : { items: [env], total: 1 },
+    }),
+  )
+  await login(page, `/control/agentenv/environments?${scope}`)
+  const row = page.getByRole('row').filter({ hasText: 'mesh-runtime' })
+  await expect(row).toContainText('初始化失败')
+  await row.getByRole('button', { name: '详情' }).click()
+  const details = page.getByRole('dialog')
+  await expect(details).toContainText('Pod 已就绪')
+  await expect(details).toContainText('无法连接 Mesh 服务')
+  await expect(details).not.toContainText('private-output')
+})
+
 test('agentenv creates Multica environment with an integration credential reference', async ({ page }) => {
   const longNamespace = 'online-shop-with-a-very-long-namespace-for-ellipsis-verification'
   const template = {
@@ -315,6 +341,7 @@ test('agentenv creates Multica environment with an integration credential refere
     if (request.method() === 'POST' && path.endsWith('/v1/credentials')) {
       const payload = JSON.parse(request.postData() || '{}') as Record<string, unknown>
       expect(payload.secret).toBe('mul-e2e-secret')
+      expect(payload.tenant).toBe('digital-retail')
       credential = {
         id: 55,
         name: payload.name,
@@ -332,7 +359,15 @@ test('agentenv creates Multica environment with an integration credential refere
         json({
           items: [
             template,
-            { ...template, id: 12, name: 'alternate-runtime', default_ttl_minutes: 720, env_schema: [], middleware_presets: [] },
+            {
+              ...template,
+              id: 12,
+              name: 'alternate-runtime',
+              agent_cli_config: { allow_secret_override: true },
+              default_ttl_minutes: 720,
+              env_schema: [],
+              middleware_presets: [],
+            },
           ],
           total: 2,
         }),
@@ -366,8 +401,22 @@ test('agentenv creates Multica environment with an integration credential refere
 
   await login(page, `/control/agentenv/credentials?${scope}`)
   await page.getByRole('tab', { name: '集成凭据', exact: true }).click()
+  await page.getByRole('button', { name: '新增 Mesh Token', exact: true }).click()
+  const meshDialog = page.getByRole('dialog')
+  const meshTenant = meshDialog.getByRole('combobox', { name: /租户$/ })
+  await expect(meshDialog.getByText('数字零售事业部 (digital-retail)', { exact: true })).toBeVisible()
+  await meshTenant.fill('data-ai')
+  await page.locator('.ant-select-dropdown:visible').getByText('数据与智能中心 (data-ai)', { exact: true }).click()
+  await expect(page.locator('.ant-select-dropdown:visible')).toHaveCount(0)
+  await expect(meshDialog.getByTitle('数据与智能中心 (data-ai)', { exact: true }).filter({ visible: true })).toBeVisible()
+  await meshDialog.getByLabel('作用域').click()
+  await page.locator('.ant-select-dropdown:visible').getByText('平台', { exact: true }).click()
+  await expect(meshTenant).toHaveCount(0)
+  await meshDialog.getByRole('button', { name: /取\s*消/ }).click()
   await page.getByRole('button', { name: '新增 Multica Token', exact: true }).click()
   const credentialDialog = page.getByRole('dialog')
+  await expect(credentialDialog.getByRole('combobox', { name: /租户$/ })).toBeVisible()
+  await expect(credentialDialog.getByText('数字零售事业部 (digital-retail)', { exact: true })).toBeVisible()
   await credentialDialog.getByLabel('凭据名称').fill('multica-osc')
   await credentialDialog.getByLabel('Multica Token', { exact: true }).fill('mul-e2e-secret')
   await credentialDialog.getByLabel('说明').fill('E2E credential')
@@ -390,6 +439,7 @@ test('agentenv creates Multica environment with an integration credential refere
   await page.locator('.ant-select-dropdown:visible').getByText('shop-web · online-shop', { exact: true }).click()
   await createDialog.getByLabel('环境模板').click()
   await page.getByText('builtin-agent-runtime (runtime:test)', { exact: true }).click()
+  await createDialog.getByRole('checkbox', { name: 'Multica', exact: true }).check()
   await expect(createDialog.getByLabel('TTL（分钟）', { exact: true })).toHaveValue('240')
   await expect(createDialog.getByLabel('Multica Server URL', { exact: true })).toBeVisible()
   await expect(createDialog.getByTestId('agentenv-env-group-multica').getByRole('switch')).toHaveCount(0)
@@ -407,11 +457,16 @@ test('agentenv creates Multica environment with an integration credential refere
 
   await createDialog.getByLabel('环境模板').click()
   await page.getByText('alternate-runtime (runtime:test)', { exact: true }).click()
+  await createDialog.getByRole('checkbox', { name: '使用模板绑定的用户自带密钥' }).check()
   await expect(createDialog.getByLabel('TTL（分钟）', { exact: true })).toHaveValue('720')
   await expect(createDialog.getByLabel('Multica Server URL', { exact: true })).toHaveCount(0)
   await createDialog.getByLabel('环境模板').click()
   await page.getByText('builtin-agent-runtime (runtime:test)', { exact: true }).click()
+  await createDialog.getByRole('checkbox', { name: 'Multica', exact: true }).check()
   await expect(createDialog.getByLabel('TTL（分钟）', { exact: true })).toHaveValue('240')
+  const ownKey = createDialog.getByRole('checkbox', { name: '当前模板不允许使用自带模型密钥' })
+  await expect(ownKey).toBeDisabled()
+  await expect(ownKey).not.toBeChecked()
   await createDialog.getByLabel('TTL（分钟）', { exact: true }).fill('360')
   await createDialog.getByLabel('Multica Server URL', { exact: true }).fill('http://127.0.0.1:8080')
   await createDialog.getByLabel('Multica App URL', { exact: true }).fill('http://127.0.0.1:5173')
@@ -442,6 +497,7 @@ test('agentenv creates Multica environment with an integration credential refere
     group_name: 'shop-web',
     group_namespace: 'online-shop',
     ttl_minutes: 360,
+    use_own_llm_key: false,
     env_groups: ['multica'],
     env_credential_refs: { MULTICA_TOKEN: 55 },
     env_overrides: {
@@ -690,6 +746,21 @@ test('agentenv manages a templateless environment, dynamic middleware, sharing, 
   await login(page, `/control/agentenv/environments?${scope}`)
   await page.getByRole('button', { name: '新建环境', exact: true }).click()
   const createDialog = page.getByRole('dialog')
+  const name = createDialog.getByLabel('环境名称')
+  for (const invalid of ['mesh运行时', 'Mesh', '-mesh', 'mesh-', 'mesh_runtime', 'a'.repeat(64)]) {
+    await name.fill(invalid)
+    await createDialog.getByRole('button', { name: '创建并编排', exact: true }).click()
+    await expect(createDialog.getByText(/请输入 1～63/)).toBeVisible()
+    expect(createPayload).toBeNull()
+  }
+  await name.fill('mesh-runtime')
+  await expect(createDialog.getByText(/请输入 1～63/)).toHaveCount(0)
+  const namespaceInput = createDialog.getByLabel('命名空间')
+  await namespaceInput.fill('mesh-runtime')
+  await createDialog.getByRole('button', { name: '创建并编排', exact: true }).click()
+  await expect(createDialog.getByText('命名空间不存在，请选择已有命名空间或先创建空间')).toBeVisible()
+  expect(createPayload).toBeNull()
+  await namespaceInput.fill('online-shop')
   await createDialog.getByLabel('环境名称').fill('dynamic-e2e')
   await expect(createDialog.getByLabel('命名空间')).toBeVisible()
   await expect(createDialog.getByLabel('隔离模式')).toBeVisible()
