@@ -504,7 +504,7 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
         />
 
         {path === 'namespace' ? (
-          <NamespaceOnboardForm onSubmit={(values) => namespaceMutation.mutate(values)} />
+          <NamespaceOnboardForm form={namespaceForm} onSubmit={(values) => namespaceMutation.mutate(values)} />
         ) : path === 'push' ? (
           <PushOnboardForm form={pushForm} onSubmit={(values) => addMutation.mutate(values)} />
         ) : (
@@ -555,8 +555,13 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
 // the platform does not manage. The credential only needs full rights inside
 // that namespace — the backend proves it with a dry-run before accepting, and
 // refuses with the missing verbs if the credential is short.
-function NamespaceOnboardForm({ onSubmit }: { onSubmit: (values: NamespaceOnboardForm) => void }) {
-  const [form] = Form.useForm<NamespaceOnboardForm>()
+function NamespaceOnboardForm({
+  form,
+  onSubmit,
+}: {
+  form: ReturnType<typeof Form.useForm<NamespaceOnboardForm>>[0]
+  onSubmit: (values: NamespaceOnboardForm) => void
+}) {
   return (
     <>
       <Alert
