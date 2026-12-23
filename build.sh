@@ -18,6 +18,11 @@ BUILDX_BUILDER="${BUILDX_BUILDER:-}"
 IMAGE_NAME="${IMAGE_NAME:-frontend}"
 TAG="${TAG:-v1.3.0-multi}"
 VITE_BRAND_NAME="${VITE_BRAND_NAME:-KubeCube}"
+DOCKER_HUB_MIRROR="${DOCKER_HUB_MIRROR:-}"
+DOCKER_HUB_MIRROR="${DOCKER_HUB_MIRROR%/}"
+NODE_IMAGE="${NODE_IMAGE:-${DOCKER_HUB_MIRROR:+${DOCKER_HUB_MIRROR}/library/node:24-alpine}}"
+NGINX_IMAGE="${NGINX_IMAGE:-${DOCKER_HUB_MIRROR:+${DOCKER_HUB_MIRROR}/library/nginx:1.27}}"
+NPM_REGISTRY="${NPM_REGISTRY:-}"
 
 TARGET_IMAGE="${REGISTRY}/${NAMESPACE}/${IMAGE_NAME}:${TAG}"
 DOCKERFILE="${SCRIPT_DIR}/Dockerfile.multiarch"
@@ -56,8 +61,17 @@ set -- buildx build --platform "${PLATFORMS}"
 if [ -n "${BUILDX_BUILDER}" ]; then
   set -- "$@" --builder "${BUILDX_BUILDER}"
 fi
-set -- "$@" --build-arg "VITE_BRAND_NAME=${VITE_BRAND_NAME}" \
-  -f "${DOCKERFILE}" -t "${TARGET_IMAGE}" "${OUTPUT_FLAG}" "${CONTEXT}"
+set -- "$@" --build-arg "VITE_BRAND_NAME=${VITE_BRAND_NAME}"
+if [ -n "${NODE_IMAGE}" ]; then
+  set -- "$@" --build-arg "NODE_IMAGE=${NODE_IMAGE}"
+fi
+if [ -n "${NGINX_IMAGE}" ]; then
+  set -- "$@" --build-arg "NGINX_IMAGE=${NGINX_IMAGE}"
+fi
+if [ -n "${NPM_REGISTRY}" ]; then
+  set -- "$@" --build-arg "NPM_REGISTRY=${NPM_REGISTRY}"
+fi
+set -- "$@" -f "${DOCKERFILE}" -t "${TARGET_IMAGE}" "${OUTPUT_FLAG}" "${CONTEXT}"
 
 if [ "${DRY_RUN}" = "true" ]; then
   printf 'DRY_RUN: target image: %s\n' "${TARGET_IMAGE}"

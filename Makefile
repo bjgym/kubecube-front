@@ -6,7 +6,7 @@
 # The published tag carries a -multi suffix, which means buildx assembles the
 # manifest from both architectures. The static Vite bundle and the Node.js 24
 # builder need no architecture-specific native compilation.
-IMG ?= kubecube/frontend:dev
+IMG ?= docker-hub.gitee.work/gitee-test/frontend:v1.3.0-multi
 BRAND ?= Kubecube
 
 image:

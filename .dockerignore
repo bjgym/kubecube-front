@@ -1,6 +1,8 @@
 # The image builds its own bundle, so a local build output must not reach the
 # context; a local node_modules would shadow the container's dependencies.
 node_modules
+# Local test directories are ignored by Git but picked up by tsc.
+**/__tests__
 .npm-cache
 playwright-report
 test-results
