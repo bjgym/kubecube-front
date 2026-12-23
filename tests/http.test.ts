@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
 import { http, request } from '@/api/http'
 
@@ -74,6 +74,37 @@ describe('error messages', () => {
     } catch (error) {
       expect((error as Error).message).not.toContain('<html')
       expect((error as Error).message).not.toContain('DOCTYPE')
+    }
+  })
+})
+
+describe('mock initialization', () => {
+  it('leaves the real adapter in place when crypto.randomUUID is unavailable', async () => {
+    const randomUUID = Object.getOwnPropertyDescriptor(crypto, 'randomUUID')
+    Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true })
+    vi.stubEnv('VITE_USE_MOCK', 'false')
+    vi.resetModules()
+    try {
+      const real = await import('@/api/http')
+      expect(typeof real.http.defaults.adapter).not.toBe('function')
+    } finally {
+      vi.unstubAllEnvs()
+      if (randomUUID) Object.defineProperty(crypto, 'randomUUID', randomUUID)
+      else delete (crypto as { randomUUID?: unknown }).randomUUID
+      vi.resetModules()
+    }
+  })
+
+  it('loads the mock adapter only when a mock request runs', async () => {
+    vi.stubEnv('VITE_USE_MOCK', 'true')
+    vi.resetModules()
+    try {
+      const mock = await import('@/api/http')
+      expect(typeof mock.http.defaults.adapter).toBe('function')
+      await expect(mock.request({ url: '/api/v1/cube/user', silent: true })).resolves.toBeTruthy()
+    } finally {
+      vi.unstubAllEnvs()
+      vi.resetModules()
     }
   })
 })

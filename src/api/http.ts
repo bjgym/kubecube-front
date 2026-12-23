@@ -1,6 +1,5 @@
-import axios, { AxiosError, type AxiosRequestConfig, type AxiosResponse } from 'axios'
+import axios, { AxiosError, type AxiosRequestConfig, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
 import { message } from 'antd'
-import { mockAdapter } from './mock/adapter'
 import { storage } from '@/utils/storage'
 import { isAuthLocation, locationFromUrl } from '@/utils/last-location'
 import { notifyUnauthorizedHandler } from '@/utils/unauthorized'
@@ -20,6 +19,12 @@ export class ApiError<T = unknown> extends Error {
     this.name = 'ApiError'
   }
 }
+
+// The mock fixtures generate identifiers while their module evaluates. Load
+// them only when mock mode actually runs a request: the real bundle can be
+// served over plain HTTP on a private address, where crypto.randomUUID does
+// not exist outside a secure context and would blank the console at startup.
+const mockAdapter = (config: InternalAxiosRequestConfig) => import('./mock/adapter').then(({ mockAdapter: adapter }) => adapter(config))
 
 export const http = axios.create({
   timeout: 30_000,

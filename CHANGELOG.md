@@ -90,6 +90,7 @@
 
 ## Bug fix
 
+- keep the mock fixtures out of the real console startup: the request adapter now imports the mock module only when a mock request runs, so a production bundle served over plain HTTP on a private address no longer evaluates mock UUID generation (which requires a secure context for `crypto.randomUUID`) and boots to the login page instead of a blank screen; mock mode still loads the adapter lazily on its first request
 - give the workspace 空间 selector an explicit 全部空间 option: the choice is kept in the URL and the header, it survives reloads and navigation, and namespace-bound views keep their existing 请选择空间 safeguard instead of querying with an empty namespace
 - let the agent centre's 资源组 list read 全部空间: it aggregates every namespace in the selected scope instead of stopping at a 请先选择集群与命名空间 banner, and 新建资源组 stays disabled until one namespace is selected
 - remove the agent centre's separate 授权 tab and place authorizations with the objects that own them: group detail manages the default read scope (pause/restore), each session owns its 额外授权 (view, add, revoke, delete), and a manually added grant now binds the session it belongs to instead of a group
