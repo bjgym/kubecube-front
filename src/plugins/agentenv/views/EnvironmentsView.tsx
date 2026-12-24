@@ -24,8 +24,10 @@ import type { ResourceGroup } from '@/types/agent'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage, llmProviderRouteLabel } from '../domain/helpers'
 import { bootstrapFailure, middlewareModeLabel, networkModeLabel } from '../domain/labels'
+import { environmentToolchainState, environmentToolchainUpdatedAt, toolchainStateLabel, toolchainTone } from '../domain/toolchain'
 import type { EnvironmentInstance, MiddlewarePreset, ResetEnvironmentPayload } from '../domain/types'
 import { statusLabel } from '@/domain/status-label'
+import { formatDate } from '@/utils/format'
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { EnvironmentInspector } from '../components/EnvironmentInspector'
 import { StateBlock } from '../components/StateBlock'
@@ -422,6 +424,22 @@ export function EnvironmentsView({
                 )
               },
             },
+            {
+              title: '工具链',
+              key: 'toolchain',
+              width: 170,
+              render: (_value, row) => {
+                const state = environmentToolchainState(row)
+                if (!state) return <Tag>待查询</Tag>
+                const updatedAt = environmentToolchainUpdatedAt(row)
+                return (
+                  <div className="grid gap-1 justify-items-start">
+                    <Tag color={toneTagColor(toolchainTone(state))}>{toolchainStateLabel(state)}</Tag>
+                    {updatedAt ? <span className="text-2xs text-ink-weak">{formatDate(updatedAt, true)}</span> : null}
+                  </div>
+                )
+              },
+            },
             { title: '过期时间', dataIndex: 'expires_at', width: 190 },
             {
               title: '操作',
@@ -698,6 +716,14 @@ export function EnvironmentsView({
                 }`}
                 description={`模板网络策略 ${networkModeLabel(selectedTemplate.network_policy_spec.mode)}；Git ${
                   selectedTemplate.git_config.repo_url || '未配置'
+                }；开发工具链 ${
+                  selectedTemplate.toolchain?.enabled
+                    ? Object.entries(selectedTemplate.toolchain.tools ?? {})
+                        .map(([tool, version]) => `${tool}@${version}`)
+                        .join('、') || '未选择工具'
+                    : selectedTemplate.toolchain
+                      ? '已关闭'
+                      : '未配置'
                 }。`}
               />
             </div>

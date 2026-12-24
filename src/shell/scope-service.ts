@@ -181,11 +181,8 @@ export class ScopeService extends Service {
    * A scope change is transactional: it navigates first and only records the
    * new scope once the router and its leave guards have accepted the target.
    *
-   * Tenant and project changes drop the dependent scope and return to the
-   * workspace overview; a cluster change or a change made on a resource detail
-   * or editor page returns to that resource's list, because the detail page's
-   * object belongs to the scope that was just left. `scope-transition.ts` owns
-   * that decision and the query it produces.
+   * `scope-transition.ts` chooses the destination and drops dependent scope
+   * values that no longer apply.
    *
    * The store used to write the new state, commit the query and then force the
    * navigation through the guards. A dirty editor's refusal therefore arrived

@@ -11,6 +11,9 @@ export function cloneValue<T>(value: T): T {
 export function cloneEnvironmentTemplate(template: EnvironmentTemplate): EnvironmentTemplate {
   return {
     ...template,
+    ...(template.toolchain !== undefined
+      ? { toolchain: { enabled: template.toolchain.enabled, tools: { ...template.toolchain.tools } } }
+      : {}),
     runtime_resources: cloneValue(template.runtime_resources ?? {}),
     agent_cli_config: cloneValue(template.agent_cli_config ?? {}),
     env_schema: (template.env_schema ?? []).map((item) => ({ ...item })),

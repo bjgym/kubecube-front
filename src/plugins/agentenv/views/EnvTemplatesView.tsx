@@ -1,9 +1,35 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Collapse, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tag, message } from 'antd'
+import {
+  Alert,
+  AutoComplete,
+  Button,
+  Collapse,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Popconfirm,
+  Select,
+  Space,
+  Switch,
+  Tag,
+  message,
+} from 'antd'
 import { Copy, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
 import { cloneEnvironmentTemplate, clonePreset, errorMessage, lines, llmProviderRouteLabel } from '../domain/helpers'
+import {
+  normalizeToolchain,
+  toolSourceAggregateStatus,
+  toolSourceArchs,
+  toolSourceStatusLabel,
+  toolSourceStatusTone,
+  toolSourceTools,
+  toolSourceVersions,
+  toolchainEntries,
+  toolchainFromEntries,
+} from '../domain/toolchain'
 import type {
   DynamicMiddlewarePolicy,
   EnvironmentSQLScript,
@@ -11,6 +37,7 @@ import type {
   EnvironmentVariable,
   MiddlewareInstance,
   MiddlewarePreset,
+  RuntimeDefaults,
 } from '../domain/types'
 import { StateBlock } from '../components/StateBlock'
 import { AgentEnvTable } from '../components/AgentEnvTable'
@@ -25,6 +52,8 @@ interface TemplateFormValues {
   name: string
   description?: string
   runtime_image: string
+  toolchain_enabled: boolean
+  toolchain_tools: Array<{ tool?: string; version?: string }>
   runtime_class_name?: string
   workspace_pvc_name?: string
   runtime_resources_json?: string
@@ -56,6 +85,8 @@ interface TemplateFormValues {
   default_ttl_minutes: number
 }
 
+const FALLBACK_RUNTIME_IMAGE = 'docker-hub.gitee.work/gitee-test/agentenv-runtime-ubuntu:v0.1.3'
+
 const defaultDynamicMiddlewarePolicy: DynamicMiddlewarePolicy = {
   enabled: true,
   allowed_templates: [],
@@ -74,11 +105,12 @@ function dynamicPolicyValues(policy?: DynamicMiddlewarePolicy): DynamicMiddlewar
   }
 }
 
-function emptyTemplate(): EnvironmentTemplate {
+function emptyTemplate(defaults?: RuntimeDefaults): EnvironmentTemplate {
   return {
     id: 0,
     name: '',
-    runtime_image: 'docker-hub.gitee.work/gitee-test/agentenv-runtime-node-python:v0.1.0',
+    runtime_image: defaults?.runtime_image || FALLBACK_RUNTIME_IMAGE,
+    ...(defaults?.toolchain ? { toolchain: normalizeToolchain(defaults.toolchain) } : {}),
     runtime_resources: {},
     agent_cli_config: {},
     env_schema: [],
@@ -108,6 +140,8 @@ function formValues(template: EnvironmentTemplate): TemplateFormValues {
     name: template.name,
     description: template.description ?? '',
     runtime_image: template.runtime_image,
+    toolchain_enabled: template.toolchain?.enabled ?? false,
+    toolchain_tools: toolchainEntries(template.toolchain).map(({ tool, version }) => ({ tool, version })),
     runtime_class_name: template.runtime_class_name ?? '',
     workspace_pvc_name: template.workspace_pvc_name ?? '',
     runtime_resources_json: pretty(template.runtime_resources),
@@ -185,11 +219,13 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
   const queryClient = useQueryClient()
   const [editorTitle, setEditorTitle] = useState('')
   const [editingBase, setEditingBase] = useState<EnvironmentTemplate | null>(null)
+  const [newTemplate, setNewTemplate] = useState(false)
   const [formError, setFormError] = useState('')
   const [form] = Form.useForm<TemplateFormValues>()
 
   const templates = useQuery({
-    queryKey: ['agentenv', 'env-templates', context.scope.cluster],
+    queryKey: ['agentenv', 'env-templates', context.scope.cluster, context.scope.tenant],
+    staleTime: 0,
     queryFn: ({ signal }) => context.api.listEnvTemplates({ signal }),
   })
   const instances = useQuery({
@@ -205,12 +241,69 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
     queryFn: ({ signal }) => context.api.listMiddlewareTemplates({ signal }),
     enabled: Boolean(editorTitle),
   })
+  const runtimeDefaults = useQuery({
+    queryKey: ['agentenv', 'runtime-defaults'],
+    queryFn: async ({ signal }) => {
+      if (typeof context.api.getRuntimeDefaults !== 'function') {
+        return { runtime_image: FALLBACK_RUNTIME_IMAGE, toolchain: { enabled: true, tools: {} } }
+      }
+      const defaults = await context.api.getRuntimeDefaults({ signal })
+      return {
+        runtime_image: defaults?.runtime_image || FALLBACK_RUNTIME_IMAGE,
+        toolchain: normalizeToolchain(defaults?.toolchain ?? { enabled: true, tools: {} }),
+      }
+    },
+    staleTime: 60_000,
+  })
+  const toolSourceToolsQuery = useQuery({
+    queryKey: ['agentenv', 'tool-source-tools'],
+    queryFn: async ({ signal }) => {
+      if (typeof context.api.listToolSourceTools !== 'function') return { items: [], total: 0 }
+      return context.api.listToolSourceTools({ page_size: 200 }, { signal })
+    },
+    enabled: Boolean(editorTitle),
+    staleTime: 30_000,
+  })
+  const watchedRuntimeImage = Form.useWatch('runtime_image', form)
+  const watchedToolchainTools = Form.useWatch('toolchain_tools', form) ?? []
+
+  // A new template opened before the defaults arrive adopts the Chart's
+  // configured unified Runtime image once the query resolves. Existing
+  // templates keep the image they already stored.
+  useEffect(() => {
+    if (!editorTitle || !editingBase || !newTemplate) return
+    const configured = runtimeDefaults.data?.runtime_image
+    if (!configured) return
+    if (watchedRuntimeImage !== configured && (!watchedRuntimeImage || watchedRuntimeImage === FALLBACK_RUNTIME_IMAGE)) {
+      form.setFieldValue('runtime_image', configured)
+    }
+    if (!editingBase.toolchain && runtimeDefaults.data?.toolchain) {
+      const currentRows = (form.getFieldValue('toolchain_tools') as unknown[] | undefined) ?? []
+      if (!form.getFieldValue('toolchain_enabled') && currentRows.length === 0) {
+        form.setFieldsValue({
+          toolchain_enabled: runtimeDefaults.data.toolchain.enabled,
+          toolchain_tools: toolchainEntries(runtimeDefaults.data.toolchain).map(({ tool, version }) => ({ tool, version })),
+        })
+      }
+    }
+  }, [editingBase, editorTitle, form, newTemplate, runtimeDefaults.data, watchedRuntimeImage])
 
   const save = useMutation({
     mutationFn: async (values: TemplateFormValues) => {
       const base = cloneEnvironmentTemplate(editingBase ?? emptyTemplate())
       const runtimeResources = parseObject(values.runtime_resources_json, 'Runtime Resources')
       const sqlScripts = parseArray(values.sql_scripts_json, 'SQL scripts')
+      const toolRows = (values.toolchain_tools ?? [])
+        .map((item) => ({ tool: item.tool?.trim() || '', version: item.version?.trim() || '' }))
+        .filter((item) => item.tool || item.version)
+      const seenTools = new Set<string>()
+      for (const row of toolRows) {
+        if (!row.tool || !row.version) continue
+        if (seenTools.has(row.tool)) throw new Error(`同一工具只能选择一次：${row.tool}`)
+        seenTools.add(row.tool)
+      }
+      const toolchainEnabled = Boolean(values.toolchain_enabled)
+      const hasToolchain = base.toolchain !== undefined || toolchainEnabled || toolRows.length > 0
       const presets = values.middleware_presets.map((preset) => ({
         alias: preset.alias.trim(),
         mode: preset.mode,
@@ -226,6 +319,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
         tenant: base.tenant || context.scope.tenant || undefined,
         project: base.project || context.scope.project || undefined,
         runtime_image: values.runtime_image.trim(),
+        ...(hasToolchain ? { toolchain: toolchainFromEntries(toolchainEnabled, toolRows) } : {}),
         runtime_class_name: values.runtime_class_name?.trim() || undefined,
         workspace_pvc_name: values.workspace_pvc_name?.trim() || undefined,
         runtime_resources: { ...base.runtime_resources, ...runtimeResources },
@@ -281,6 +375,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
     onSuccess: async () => {
       setEditorTitle('')
       setEditingBase(null)
+      setNewTemplate(false)
       setFormError('')
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'env-templates'] })
       void message.success('环境模板已保存')
@@ -297,13 +392,14 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
   })
 
   const openEditor = (template?: EnvironmentTemplate, copy = false) => {
-    const next = template ? cloneEnvironmentTemplate(template) : emptyTemplate()
+    const next = template ? cloneEnvironmentTemplate(template) : emptyTemplate(runtimeDefaults.data)
     if (copy) {
       next.id = 0
       next.name = copyName(next.name, templates.data?.items ?? [])
       delete next.agent_cli_config.builtin
     }
     setEditingBase(next)
+    setNewTemplate(!template)
     setFormError('')
     form.resetFields()
     form.setFieldsValue(formValues(next))
@@ -311,6 +407,15 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
   }
   const runtimePreset = templates.data?.items.find((item) => item.name === 'builtin-agent-runtime' && item.agent_cli_config?.mesh_cli)
   const sharedInstances: MiddlewareInstance[] = (instances.data?.items ?? []).filter((item) => !item.owner_env_id)
+  const toolSourceItems = toolSourceToolsQuery.data?.items ?? []
+  const availableToolNames = toolSourceTools(toolSourceItems)
+  const defaultRuntimeImage = runtimeDefaults.data?.runtime_image || FALLBACK_RUNTIME_IMAGE
+  const runtimeImageOptions = [
+    { value: defaultRuntimeImage, label: '统一 Runtime 镜像（推荐）' },
+    ...(editingBase?.runtime_image && editingBase.runtime_image !== defaultRuntimeImage
+      ? [{ value: editingBase.runtime_image, label: '当前模板镜像（保留实际引用）' }]
+      : []),
+  ]
 
   return (
     <section className="grid min-w-0 grid-cols-1 gap-3" data-testid="agentenv-env-templates-view">
@@ -356,6 +461,26 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
               dataIndex: 'runtime_image',
               minWidth: 160,
               render: (value: string) => <span className="font-mono">{value}</span>,
+            },
+            {
+              title: '工具链',
+              key: 'toolchain',
+              minWidth: 170,
+              render: (_value, row) => {
+                if (!row.toolchain) return <span className="text-ink-weak">未配置</span>
+                const entries = toolchainEntries(row.toolchain)
+                if (!row.toolchain.enabled) return <Tag>已关闭</Tag>
+                if (!entries.length) return <Tag>未选择工具</Tag>
+                return (
+                  <Space size={[4, 4]} wrap>
+                    {entries.map(({ tool, version }) => (
+                      <Tag key={tool}>
+                        {tool}@{version}
+                      </Tag>
+                    ))}
+                  </Space>
+                )
+              },
             },
             {
               title: 'Browser',
@@ -422,6 +547,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
         onCancel={() => {
           setEditorTitle('')
           setEditingBase(null)
+          setNewTemplate(false)
         }}
         onOk={() => form.submit()}
       >
@@ -431,20 +557,13 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
             <Form.Item name="name" label="模板名称" rules={[{ required: true, message: '请输入模板名称' }]}>
               <Input placeholder="例如 fullstack-node-mysql" />
             </Form.Item>
-            <Form.Item name="runtime_image" label="Runtime 基础镜像" rules={[{ required: true, message: '请输入 Runtime 镜像' }]}>
-              <Select
-                showSearch
-                optionFilterProp="label"
-                options={[
-                  { value: 'docker-hub.gitee.work/gitee-test/agentenv-runtime-node-python:v0.1.0', label: 'Node 22 + Python 3.12' },
-                  { value: 'docker-hub.gitee.work/gitee-test/agentenv-runtime-java:v0.1.0', label: 'Java 21 + Maven/Gradle' },
-                  { value: 'docker-hub.gitee.work/gitee-test/agentenv-runtime-go:v0.1.0', label: 'Go 1.22' },
-                  {
-                    value: 'docker-hub.gitee.work/gitee-test/agentenv-runtime-ubuntu:v0.1.2',
-                    label: 'Ubuntu 24.04 + Agent CLI + Multica + Mesh',
-                  },
-                ]}
-              />
+            <Form.Item
+              name="runtime_image"
+              label="Runtime 基础镜像"
+              extra="默认使用 Chart 配置的统一 Runtime 镜像；也可以直接输入自定义镜像引用。"
+              rules={[{ required: true, message: '请输入 Runtime 镜像' }]}
+            >
+              <AutoComplete options={runtimeImageOptions} placeholder="选择统一镜像或输入自定义镜像引用" />
             </Form.Item>
             <Form.Item name="description" label="描述">
               <Input placeholder="模板用途与适用场景" />
@@ -459,6 +578,108 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
               <Input placeholder="可选共享 PVC" />
             </Form.Item>
           </div>
+
+          <Panel className="mb-3">
+            <PanelBody>
+              <Section
+                title="开发工具链（可选）"
+                description="工具预选会写入模板默认值，不是全局预装；同一工具以项目 mise.toml 为准。没有预选时不强制选择开发语言。"
+              >
+                <Form.Item name="toolchain_enabled" label="启用模板工具预选" valuePropName="checked">
+                  <Switch />
+                </Form.Item>
+                <Alert
+                  className="mb-3"
+                  type="info"
+                  showIcon
+                  title="同一工具以项目 mise.toml 为准"
+                  description="预选只是该环境的用户级默认值，项目同名声明会覆盖模板。预选不是全局预装，也不会强制选择开发语言。"
+                />
+                {toolSourceToolsQuery.error ? (
+                  <Alert
+                    className="mb-3"
+                    type="warning"
+                    showIcon
+                    title="工具目录读取失败"
+                    description={errorMessage(toolSourceToolsQuery.error)}
+                  />
+                ) : null}
+                <Form.List name="toolchain_tools">
+                  {(fields, { add, remove }) => (
+                    <>
+                      {fields.map((field) => {
+                        const current = watchedToolchainTools[field.name] ?? {}
+                        const tool = current.tool
+                        const version = current.version
+                        const versions = toolSourceVersions(toolSourceItems, tool)
+                        const versionOptions = versions.map((item) => ({ value: item, label: item }))
+                        if (version && !versions.includes(version)) {
+                          versionOptions.unshift({ value: version, label: `${version}（当前）` })
+                        }
+                        const toolOptions = [...new Set([...availableToolNames, ...(tool ? [tool] : [])])].map((item) => ({
+                          value: item,
+                          label: item,
+                        }))
+                        const archs = toolSourceArchs(toolSourceItems, tool, version)
+                        const cacheStatus = toolSourceAggregateStatus(toolSourceItems, tool, version)
+                        return (
+                          <Card className="mb-2" tone="sunken" key={field.key}>
+                            <div className="grid gap-3 md:grid-cols-2">
+                              <Form.Item
+                                name={[field.name, 'tool']}
+                                label="工具"
+                                rules={[
+                                  { required: true, message: '请选择工具' },
+                                  {
+                                    validator: async (_rule, value: string | undefined) => {
+                                      if (!value) return
+                                      const rows = (form.getFieldValue('toolchain_tools') as Array<{ tool?: string }> | undefined) ?? []
+                                      if (rows.filter((row) => row?.tool === value).length > 1) {
+                                        throw new Error(`工具 ${value} 已选择，不能重复`)
+                                      }
+                                    },
+                                  },
+                                ]}
+                              >
+                                <Select
+                                  showSearch
+                                  optionFilterProp="label"
+                                  placeholder="选择工具"
+                                  options={toolOptions}
+                                  onChange={() => form.setFieldValue(['toolchain_tools', field.name, 'version'], undefined)}
+                                />
+                              </Form.Item>
+                              <Form.Item name={[field.name, 'version']} label="版本" rules={[{ required: true, message: '请选择版本' }]}>
+                                <Select
+                                  showSearch
+                                  optionFilterProp="label"
+                                  placeholder={tool ? '选择版本' : '先选择工具'}
+                                  disabled={!tool}
+                                  options={versionOptions}
+                                />
+                              </Form.Item>
+                            </div>
+                            <Space size={[6, 6]} wrap>
+                              <Tag>架构 {archs.length ? archs.join(' / ') : '未知'}</Tag>
+                              <Tag color={toneTagColor(toolSourceStatusTone(cacheStatus))}>{toolSourceStatusLabel(cacheStatus)}</Tag>
+                            </Space>
+                            <div className="mt-2">
+                              <Button danger size="small" onClick={() => remove(field.name)}>
+                                移除工具
+                              </Button>
+                            </div>
+                          </Card>
+                        )
+                      })}
+                      <Button size="small" icon={<Plus size={13} />} onClick={() => add({ tool: undefined, version: undefined })}>
+                        添加工具预选
+                      </Button>
+                    </>
+                  )}
+                </Form.List>
+              </Section>
+            </PanelBody>
+          </Panel>
 
           <Collapse
             size="small"

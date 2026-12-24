@@ -11,7 +11,8 @@ const views = [
   ['middleware-templates', '中间件模板', 'agentenv-middleware-templates-view'],
   ['middleware-instances', '中间件实例', 'agentenv-middleware-instances-view'],
   ['gateways', '网关与路由', 'agentenv-gateways-view'],
-  ['credentials', 'MCP 与模型凭据', 'agentenv-credentials-view'],
+  ['llm', 'LLM配置', 'agentenv-llm-view'],
+  ['credentials', 'MCP 与集成凭据', 'agentenv-credentials-view'],
   ['runs', 'E2E 执行记录', 'agentenv-runs-view'],
 ] as const
 
@@ -25,6 +26,7 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/v1/agentenv/**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [], total: 0 }) }),
   )
+  await page.route('**/api/v1/agentenv/v1/environments/*/toolchain', (route) => route.fulfill({ json: { state: 'ready', tools: [] } }))
 })
 
 test.afterEach(async ({ page }) => {
@@ -51,6 +53,29 @@ function expectScope(page: Page) {
   expect(url.searchParams.get('cluster')).toBe('production-shanghai')
   expect(url.searchParams.get('namespace')).toBe('online-shop')
 }
+
+test('runtime templates stay open and reload when switching tenants', async ({ page }) => {
+  const path = '/control/agentenv/templates'
+  let name = 'initial-template'
+  await page.route('**/api/v1/agentenv/v1/env-templates', (route) =>
+    route.fulfill({ json: { items: [{ id: 1, name, runtime_image: 'runtime:test', default_ttl_minutes: 60 }], total: 1 } }),
+  )
+  const templates = page.getByTestId('agentenv-env-templates-view')
+  await login(page, `${path}?${scope}`)
+  await expect(templates.getByText('initial-template')).toBeVisible()
+
+  for (const [label, tenant] of [
+    ['数据与智能中心', 'data-ai'],
+    ['数字零售事业部', 'digital-retail'],
+  ] as const) {
+    await page.locator('.scope-select').filter({ hasText: '租户' }).getByRole('combobox').click()
+    name = tenant + '-template'
+    await page.locator('.ant-select-dropdown:visible').getByText(label, { exact: true }).click()
+    await expect(page).toHaveURL((url) => url.pathname === path && url.searchParams.get('tenant') === tenant)
+    await expect(templates.getByText(name, { exact: true })).toBeVisible()
+    await expect(page.locator('.scope-select').filter({ hasText: '租户' })).toContainText(label)
+  }
+})
 
 test('AI working environments are created and managed under 智能体环境', async ({ page }) => {
   await login(page, `/control/agentenv/ai-environments?${scope}`)
@@ -132,6 +157,55 @@ test('agentenv submenus navigate all views and preserve workspace scope', async 
   await expect(parent).toHaveAttribute('aria-expanded', 'false')
   await parent.click()
   await expect(sidebar.getByRole('button', { name: '中间件实例', exact: true })).toHaveClass(/active/)
+})
+
+test('LLM配置 opens directly and shows virtual keys for the selected environment', async ({ page }) => {
+  const environments = [
+    { id: 'env-a', name: 'shop-web' },
+    { id: 'env-b', name: 'shop-api' },
+  ]
+  const provider = {
+    id: 1,
+    name: 'shop-provider',
+    scope: 'tenant',
+    protocol: 'openai',
+    wire_api: 'openai-chat',
+    base_url: 'https://gateway.example/v1',
+    default_model: 'shop-model',
+    allowed_models: ['shop-model'],
+    enabled: true,
+  }
+  await page.route('**/api/v1/agentenv/v1/environments?*', (route) => route.fulfill({ json: { items: environments, total: 2 } }))
+  await page.route('**/api/v1/agentenv/v1/llm/providers', (route) => route.fulfill({ json: { items: [provider], total: 1 } }))
+  for (const { id } of environments) {
+    await page.route(`**/api/v1/agentenv/v1/environments/${id}/llm-keys`, (route) => {
+      if (route.request().method() === 'POST') return route.fulfill({ json: { key: `mock-${id}` } })
+      return route.fulfill({ json: { items: [{ id: `key-${id}`, provider_id: 1, used_tokens: 10, status: 'active' }], total: 1 } })
+    })
+  }
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await login(page, `/control/agentenv/llm?${scope}`)
+  const view = page.getByTestId('agentenv-llm-view')
+  await expect(view.getByText('shop-provider')).toBeVisible()
+  await expect(view.getByText('key-env-a')).toBeVisible()
+  await expect(view.getByRole('tab')).toHaveCount(0)
+  await view.getByRole('combobox').click()
+  await page.locator('.ant-select-dropdown:visible').getByText('shop-api (env-b)').click()
+  await expect(view.getByText('key-env-b')).toBeVisible()
+  await expect(view.getByText('key-env-a')).toHaveCount(0)
+  await expect(view.getByRole('button', { name: '签发虚拟 Key' })).toBeEnabled()
+  expectScope(page)
+  await page.locator('.shell-sidebar').getByRole('button', { name: '智能体环境', exact: true }).click()
+  await expect(page.locator('.ant-select-dropdown:visible')).toHaveCount(0)
+  await screenshot(page, 'agentenv-llm-config')
+  await view.getByRole('button', { name: '签发虚拟 Key' }).click()
+  const dialog = page.getByRole('dialog', { name: '签发环境虚拟 LLM Key' })
+  await expect(dialog).toContainText('shop-provider')
+  await dialog.getByRole('button', { name: '确认签发' }).click()
+  const issued = page.getByRole('dialog', { name: '环境虚拟 LLM Key', exact: true })
+  await expect(issued.getByRole('textbox')).toHaveValue(/VIRTUAL_LLM_KEY=mock-env-b/)
+  await issued.getByRole('button', { name: '我已妥善保存' }).click()
+  await expect(issued).toHaveCount(0)
 })
 
 test('agentenv deploys and retains a PostgreSQL middleware instance', async ({ page }) => {
@@ -286,12 +360,9 @@ test('agentenv distinguishes failed Mesh bootstrap from a ready Pod', async ({ p
     status: 'failed',
     status_message: 'bootstrap_script: exit 2: Could not reach the Mesh server. private-output',
   }
-  await page.route('**/api/v1/agentenv/v1/environments**', (route) =>
-    route.fulfill({
-      json: route.request().url().endsWith('/env-mesh/status')
-        ? { environment: env, runtime: { ready: true, envd_ok: true, pod_name: 'mesh-pod' }, middlewares: [] }
-        : { items: [env], total: 1 },
-    }),
+  await page.route('**/api/v1/agentenv/v1/environments?*', (route) => route.fulfill({ json: { items: [env], total: 1 } }))
+  await page.route('**/api/v1/agentenv/v1/environments/env-mesh/status', (route) =>
+    route.fulfill({ json: { environment: env, runtime: { ready: true, envd_ok: true, pod_name: 'mesh-pod' }, middlewares: [] } }),
   )
   await login(page, `/control/agentenv/environments?${scope}`)
   const row = page.getByRole('row').filter({ hasText: 'mesh-runtime' })
@@ -818,7 +889,7 @@ test('agentenv manages a templateless environment, dynamic middleware, sharing, 
   await expect(sharedRow).toContainText('允许共享（租户内）')
   expect(sharingPayload).toMatchObject({ shareable: true, share_scope: 'tenant', share_description: '给 CI 使用的共享缓存' })
 
-  await sidebar.getByRole('button', { name: 'MCP 与模型凭据', exact: true }).click()
+  await sidebar.getByRole('button', { name: 'MCP 与集成凭据', exact: true }).click()
   await page.getByRole('button', { name: '签发网关令牌', exact: true }).click()
   const tokenDialog = page.getByRole('dialog')
   await tokenDialog.getByLabel('令牌名称').fill('local-claude')

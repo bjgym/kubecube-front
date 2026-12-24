@@ -1,6 +1,12 @@
 # V2.0.0
 
+## Fix
+
+- Frontend v1.3.8-multi keeps the runtime template list open and refreshes it when the workspace tenant changes.
+
 ## Feature
+
+- Frontend v1.3.9-multi moves providers and environment virtual keys to 智能体环境 → LLM配置. MCP, integration credentials and the built-in registry remain under MCP 与集成凭据.
 
 - Frontend v1.3.7-multi lets users copy a runtime template, edit the draft and save it as a separate template.
 - Frontend v1.3.6-multi adds a per-model Responses option for Chat providers and selects the Ubuntu v0.1.2 runtime.

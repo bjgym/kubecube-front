@@ -14,6 +14,7 @@ import type {
   DynamicMiddlewareAttachPayload,
   DynamicMiddlewareResult,
   E2ERun,
+  EnvironmentToolchain,
   EnvironmentFilter,
   EnvironmentInstance,
   EnvironmentStatus,
@@ -39,8 +40,19 @@ import type {
   ProjectRepo,
   ProjectRepoPayload,
   ResetEnvironmentPayload,
+  RuntimeDefaults,
   Setting,
   StartRunPayload,
+  ToolSourceJob,
+  ToolSourceJobList,
+  ToolSourceJobPayload,
+  ToolSourceSettings,
+  ToolSourceSettingsPayload,
+  ToolSourceStatus,
+  ToolSourceToolList,
+  ToolSourceUploadCreatePayload,
+  ToolSourceUploadPartResult,
+  ToolSourceUploadSession,
   UpdateInstanceSharingPayload,
 } from './types'
 
@@ -64,6 +76,24 @@ interface RequestOptions {
   signal?: AbortSignal
 }
 
+export interface ToolSourceUploadProgress {
+  uploadedBytes: number
+  totalBytes: number
+  partNumber: number
+  totalParts: number
+}
+
+export interface ToolSourceUploadOptions {
+  uploadId?: string
+  chunkSize?: number
+  fileName?: string
+  sha256?: string
+  onProgress?: (progress: ToolSourceUploadProgress) => void
+  signal?: AbortSignal
+}
+
+export const TOOL_SOURCE_UPLOAD_CHUNK_SIZE = 8 * 1024 * 1024
+
 function toQueryString(params: Record<string, string | undefined>): string {
   const search = new URLSearchParams()
   for (const [key, value] of Object.entries(params)) {
@@ -82,15 +112,21 @@ export class AgentEnvApi {
     this.hooks = hooks
   }
 
-  private async request<T>(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
+  private async requestRaw<T>(
+    method: string,
+    path: string,
+    body: BodyInit | undefined,
+    contentType: string | undefined,
+    options: RequestOptions = {},
+  ): Promise<T> {
     const response = await fetch(`${this.base}${path}`, {
       method,
       credentials: 'same-origin',
       headers: {
         Accept: 'application/json',
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(contentType ? { 'Content-Type': contentType } : {}),
       },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      ...(body !== undefined ? { body } : {}),
       signal: options.signal,
     })
     if (response.status === 204) return undefined as T
@@ -111,6 +147,16 @@ export class AgentEnvApi {
       throw new ApiError(response.status, code, message)
     }
     return parsed as T
+  }
+
+  private request<T>(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
+    return this.requestRaw<T>(
+      method,
+      path,
+      body === undefined ? undefined : JSON.stringify(body),
+      body === undefined ? undefined : 'application/json',
+      options,
+    )
   }
 
   listClusters(options?: RequestOptions): Promise<ListEnvelope<{ clusterName: string; isMemberCluster?: boolean }>> {
@@ -153,6 +199,14 @@ export class AgentEnvApi {
 
   getEnvironmentStatus(envId: string, options?: RequestOptions): Promise<EnvironmentStatus> {
     return this.request('GET', `/v1/environments/${encodeURIComponent(envId)}/status`, undefined, options)
+  }
+
+  getEnvironmentToolchain(envId: string, options?: RequestOptions): Promise<EnvironmentToolchain> {
+    return this.request('GET', `/v1/environments/${encodeURIComponent(envId)}/toolchain`, undefined, options)
+  }
+
+  retryEnvironmentToolchain(envId: string): Promise<EnvironmentToolchain> {
+    return this.request('POST', `/v1/environments/${encodeURIComponent(envId)}/toolchain/retry`, {})
   }
 
   getEnvironmentMiddlewareCatalog(envId: string, options?: RequestOptions): Promise<MiddlewareCatalog> {
@@ -205,6 +259,130 @@ export class AgentEnvApi {
 
   deleteEnvTemplate(id: number): Promise<void> {
     return this.request('DELETE', `/v1/env-templates/${id}`)
+  }
+
+  getRuntimeDefaults(options?: RequestOptions): Promise<RuntimeDefaults> {
+    return this.request('GET', '/v1/runtime-defaults', undefined, options)
+  }
+
+  listToolSourceTools(
+    filter: { tool?: string; os?: string; arch?: string; page?: number; page_size?: number } = {},
+    options?: RequestOptions,
+  ): Promise<ToolSourceToolList> {
+    const query = toQueryString({
+      tool: filter.tool,
+      os: filter.os,
+      arch: filter.arch,
+      page: filter.page ? String(filter.page) : undefined,
+      page_size: filter.page_size ? String(filter.page_size) : undefined,
+    })
+    return this.request('GET', `/v1/tool-source/tools${query}`, undefined, options)
+  }
+
+  getToolSourceStatus(options?: RequestOptions): Promise<ToolSourceStatus> {
+    return this.request('GET', '/v1/tool-source/status', undefined, options)
+  }
+
+  getToolSourceSettings(options?: RequestOptions): Promise<ToolSourceSettings> {
+    return this.request('GET', '/v1/settings/tool-source', undefined, options)
+  }
+
+  updateToolSourceSettings(payload: ToolSourceSettingsPayload): Promise<ToolSourceSettings> {
+    return this.request('PUT', '/v1/settings/tool-source', payload)
+  }
+
+  checkToolSourceUpstream(id: string): Promise<Record<string, unknown>> {
+    return this.request('POST', `/v1/tool-source/upstreams/${encodeURIComponent(id)}/check`, {})
+  }
+
+  listToolSourceJobs(options?: RequestOptions): Promise<ToolSourceJobList> {
+    return this.request('GET', '/v1/tool-source/jobs', undefined, options)
+  }
+
+  getToolSourceJob(id: string, options?: RequestOptions): Promise<ToolSourceJob> {
+    return this.request('GET', `/v1/tool-source/jobs/${encodeURIComponent(id)}`, undefined, options)
+  }
+
+  createToolSourceJob(payload: ToolSourceJobPayload): Promise<ToolSourceJob> {
+    return this.request('POST', '/v1/tool-source/jobs', payload)
+  }
+
+  retryToolSourceJob(id: string): Promise<ToolSourceJob> {
+    return this.request('POST', `/v1/tool-source/jobs/${encodeURIComponent(id)}/retry`, {})
+  }
+
+  toolSourceJobArchiveUrl(id: string): string {
+    return `${this.base}/v1/tool-source/jobs/${encodeURIComponent(id)}/archive`
+  }
+
+  getToolSourceUpload(id: string, options?: RequestOptions): Promise<ToolSourceUploadSession> {
+    return this.request('GET', `/v1/tool-source/uploads/${encodeURIComponent(id)}`, undefined, options)
+  }
+
+  createToolSourceUpload(payload: ToolSourceUploadCreatePayload): Promise<ToolSourceUploadSession> {
+    return this.request('POST', '/v1/tool-source/uploads', payload)
+  }
+
+  uploadToolSourcePart(
+    uploadId: string,
+    partNumber: number,
+    chunk: Blob | ArrayBuffer | Uint8Array,
+    options: RequestOptions = {},
+  ): Promise<ToolSourceUploadPartResult> {
+    return this.requestRaw(
+      'PUT',
+      `/v1/tool-source/uploads/${encodeURIComponent(uploadId)}/parts/${partNumber}`,
+      chunk as BodyInit,
+      'application/octet-stream',
+      options,
+    )
+  }
+
+  /**
+   * Uploads an offline package as binary chunks. An existing upload session is
+   * resumed from its verified part numbers instead of restarting from zero.
+   */
+  async uploadToolSourceArchive(
+    file: Blob,
+    options: ToolSourceUploadOptions = {},
+  ): Promise<{ upload: ToolSourceUploadSession; parts: number }> {
+    const chunkSize = options.chunkSize ?? TOOL_SOURCE_UPLOAD_CHUNK_SIZE
+    const totalParts = Math.max(1, Math.ceil(file.size / chunkSize))
+    let upload = options.uploadId
+      ? await this.getToolSourceUpload(options.uploadId, { signal: options.signal })
+      : await this.createToolSourceUpload({
+          file_name: options.fileName ?? (file instanceof File ? file.name : 'upload.tar.gz'),
+          size: file.size,
+          ...(options.sha256 ? { sha256: options.sha256 } : {}),
+        })
+    if (!upload?.id) throw new ApiError(500, 'UPLOAD_SESSION_MISSING', '上传会话缺少 ID')
+    const verified = new Set(
+      [...(upload.verified_parts ?? []), ...(upload.parts ?? [])].map((part) => Number(part)).filter(Number.isFinite),
+    )
+    for (let partNumber = 1; partNumber <= totalParts; partNumber += 1) {
+      if (verified.has(partNumber)) {
+        options.onProgress?.({
+          uploadedBytes: Math.min(file.size, partNumber * chunkSize),
+          totalBytes: file.size,
+          partNumber,
+          totalParts,
+        })
+        continue
+      }
+      const start = (partNumber - 1) * chunkSize
+      const end = Math.min(file.size, start + chunkSize)
+      const chunk = file.slice(start, end)
+      await this.uploadToolSourcePart(upload.id, partNumber, chunk, { signal: options.signal })
+      verified.add(partNumber)
+      options.onProgress?.({
+        uploadedBytes: end,
+        totalBytes: file.size,
+        partNumber,
+        totalParts,
+      })
+    }
+    upload = { ...upload, verified_parts: [...verified].sort((left, right) => left - right) }
+    return { upload, parts: totalParts }
   }
 
   listMiddlewareTemplates(options?: RequestOptions): Promise<ListEnvelope<MiddlewareTemplate>> {

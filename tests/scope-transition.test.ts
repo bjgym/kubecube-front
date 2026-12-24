@@ -39,6 +39,13 @@ describe('scope changes', () => {
     })
   })
 
+  it('keeps tenant changes on the runtime template list only', () => {
+    const templates = route('/control/agentenv/templates')
+    expect(scopeChangePath('tenant', templates)).toBe(templates.path)
+    expect(scopeChangePath('tenant', route('/control/agentenv/environments'))).toBe('/namespace')
+    expect(scopeChangePath('project', templates)).toBe('/namespace')
+  })
+
   it('returns tenant and project changes to the space overview', () => {
     expect(scopeChangePath('tenant', route('/control/deployments/list', 'deployments'))).toBe('/namespace')
     expect(scopeChangePath('project', route('/control/deployments/shop-web/info', 'deployments'))).toBe('/namespace')

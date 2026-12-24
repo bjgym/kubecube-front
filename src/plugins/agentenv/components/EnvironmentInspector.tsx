@@ -25,6 +25,7 @@ import { bootstrapFailure, gatewayTypeLabel, middlewareModeLabel } from '../doma
 import type { EnvironmentInstance, EnvironmentStatus, ExposedEndpoint } from '../domain/types'
 import { DynamicMiddlewaresPanel } from './DynamicMiddlewaresPanel'
 import { StateBlock } from './StateBlock'
+import { ToolchainStatusPanel, environmentSupportsToolchain } from './ToolchainStatusPanel'
 import { Panel, PanelBody, PanelToolbar, Section, SectionTitle } from '@/shell/components/primitives.tsx'
 import { fontFamily, terminalTheme } from '@/shell/token-values.ts'
 
@@ -119,6 +120,7 @@ export function EnvironmentInspector({
 
             {panel === 'overview' ? (
               <OverviewPanel
+                context={context}
                 status={statusData}
                 git={template.data?.git_config}
                 exposeError={exposeError}
@@ -151,6 +153,7 @@ export function EnvironmentInspector({
 }
 
 function OverviewPanel({
+  context,
   status,
   git,
   exposeError,
@@ -161,6 +164,7 @@ function OverviewPanel({
   onExpose,
   onUnexpose,
 }: {
+  context: AgentEnvContext
   status: EnvironmentStatus
   git?: { repo_url?: string; branch?: string; commit?: string; subdir?: string }
   exposeError: string
@@ -221,6 +225,8 @@ function OverviewPanel({
           </PanelBody>
         </Panel>
       </div>
+
+      {environmentSupportsToolchain(status.environment) ? <ToolchainStatusPanel context={context} envId={status.environment.id} /> : null}
 
       <Panel>
         <PanelBody>

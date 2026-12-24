@@ -48,7 +48,7 @@ function environmentTtlLabel(record: AIEnvironmentRecord): string {
 export function AIEnvironmentsView({ context }: { context: AgentEnvContext }) {
   const queryClient = useQueryClient()
   const [dialog, setDialog] = useState<{ groupUID?: string; lockGroup: boolean } | null>(null)
-  const [workbenchUID, setWorkbenchUID] = useState('')
+  const [workbench, setWorkbench] = useState<{ groupUID: string; environmentId?: string } | null>(null)
 
   const namespaces = context.scope.allNamespaces
     ? (context.scope.namespaces ?? [])
@@ -210,7 +210,7 @@ export function AIEnvironmentsView({ context }: { context: AgentEnvContext }) {
                   <AIEnvironmentRowActions
                     row={row}
                     onEdit={(groupUID) => setDialog({ groupUID, lockGroup: true })}
-                    onWorkbench={(groupUID) => setWorkbenchUID(groupUID)}
+                    onWorkbench={(groupUID) => setWorkbench({ groupUID, environmentId: row.record?.environment_id })}
                   />
                 ),
               },
@@ -232,7 +232,15 @@ export function AIEnvironmentsView({ context }: { context: AgentEnvContext }) {
           }}
         />
       ) : null}
-      {workbenchUID ? <AIEnvironmentWorkbench groupUID={workbenchUID} open onClose={() => setWorkbenchUID('')} /> : null}
+      {workbench ? (
+        <AIEnvironmentWorkbench
+          context={context}
+          groupUID={workbench.groupUID}
+          environmentId={workbench.environmentId}
+          open
+          onClose={() => setWorkbench(null)}
+        />
+      ) : null}
     </section>
   )
 }

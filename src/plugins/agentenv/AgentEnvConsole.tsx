@@ -8,12 +8,23 @@ import { CredentialsView } from './views/CredentialsView'
 import { EnvTemplatesView } from './views/EnvTemplatesView'
 import { EnvironmentsView } from './views/EnvironmentsView'
 import { GatewaysView } from './views/GatewaysView'
+import { LLMConfigView } from './views/LLMConfigView'
 import { MiddlewareInstancesView, MiddlewareTemplatesView } from './views/MiddlewareView'
 import { RunsView } from './views/RunsView'
+import { ToolSourceView } from './views/ToolSourceView'
 import './agentenv.css'
 
 export type AgentEnvView =
-  'environments' | 'ai-environments' | 'templates' | 'middleware-templates' | 'middleware-instances' | 'gateways' | 'credentials' | 'runs'
+  | 'environments'
+  | 'ai-environments'
+  | 'templates'
+  | 'tool-source'
+  | 'middleware-templates'
+  | 'middleware-instances'
+  | 'gateways'
+  | 'llm'
+  | 'credentials'
+  | 'runs'
 
 export function AgentEnvConsole({
   api,
@@ -36,7 +47,7 @@ export function AgentEnvConsole({
   return (
     <AgentEnvContextStore.Provider value={context}>
       <section className="grid gap-4" data-testid="agentenv-console">
-        {!scope.cluster ? (
+        {!scope.cluster && activeView !== 'tool-source' ? (
           <Alert
             type="warning"
             showIcon
@@ -63,11 +74,15 @@ export function AgentEnvConsole({
         ) : null}
         {activeView === 'ai-environments' ? <AIEnvironmentsView context={context} /> : null}
         {activeView === 'templates' ? <EnvTemplatesView context={context} /> : null}
+        {activeView === 'tool-source' ? <ToolSourceView context={context} /> : null}
         {activeView === 'middleware-templates' ? (
           <MiddlewareTemplatesView context={context} onDeployed={() => onNavigate('middleware-instances')} />
         ) : null}
         {activeView === 'middleware-instances' ? <MiddlewareInstancesView context={context} /> : null}
         {activeView === 'gateways' ? <GatewaysView context={context} /> : null}
+        {activeView === 'llm' ? (
+          <LLMConfigView context={context} selectedEnvId={selectedEnvId} onSelectEnvironment={setSelectedEnvId} />
+        ) : null}
         {activeView === 'credentials' ? (
           <CredentialsView context={context} selectedEnvId={selectedEnvId} onSelectEnvironment={setSelectedEnvId} />
         ) : null}
