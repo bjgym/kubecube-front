@@ -3,7 +3,7 @@ import { Alert, Button, Drawer, Form, Input, InputNumber, Modal, Select, Space, 
 import { Ban, Download, FileSearch, Play, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
-import { errorMessage } from '../domain/helpers'
+import { environmentListRequest, errorMessage } from '../domain/helpers'
 import type { E2ERun, EnvironmentInstance } from '../domain/types'
 import { JsonPreview } from '../components/JsonPreview'
 import { StateBlock } from '../components/StateBlock'
@@ -33,6 +33,10 @@ export function RunsView({
   const [dialogError, setDialogError] = useState('')
   const [form] = Form.useForm<RunForm>()
 
+  const environmentsRequest = environmentListRequest(context.scope, {
+    platformAdmin: context.platformAdmin,
+    includeAllNamespaces: true,
+  })
   const environments = useQuery({
     queryKey: [
       'agentenv',
@@ -41,19 +45,12 @@ export function RunsView({
       context.scope.namespace,
       context.scope.tenant,
       context.scope.project,
+      context.platformAdmin,
       true,
       false,
     ],
-    queryFn: ({ signal }) =>
-      context.api.listEnvironments(
-        {
-          cluster: context.scope.cluster || undefined,
-          tenant: context.scope.tenant || undefined,
-          project: context.scope.project || undefined,
-        },
-        { signal },
-      ),
-    enabled: Boolean(context.scope.cluster),
+    queryFn: ({ signal }) => context.api.listEnvironments(environmentsRequest.filter, { signal }),
+    enabled: environmentsRequest.enabled,
   })
   const selectedEnvironment = environments.data?.items.find((item: EnvironmentInstance) => item.id === selectedEnvId)
   const runs = useQuery({

@@ -22,7 +22,7 @@ import { SessionWizard } from '@/plugins/agent/views/SessionWizard'
 import type { ResourceGroup } from '@/types/agent'
 import type { AgentEnvContext } from '../domain/context'
 import { environmentSelection, migrationWizardScope } from '../domain/session-migration'
-import { errorMessage, llmProviderRouteLabel } from '../domain/helpers'
+import { environmentListRequest, errorMessage, llmProviderRouteLabel } from '../domain/helpers'
 import { middlewareModeLabel, networkModeLabel } from '../domain/labels'
 import type { EnvironmentInstance, MiddlewarePreset, ResetEnvironmentPayload } from '../domain/types'
 import { statusLabel } from '@/domain/status-label'
@@ -139,6 +139,13 @@ export function EnvironmentsView({
     if (createOpen && !selectedGroupUID) createForm.setFieldsValue({ namespace: defaultNamespace })
   }, [createOpen, defaultNamespace, selectedGroupUID, createForm])
 
+  const environmentsRequest = environmentListRequest(context.scope, {
+    platformAdmin: context.platformAdmin,
+    includeAllNamespaces: allNamespaces,
+    omitTenancyWhenAllNamespaces: true,
+    includeDeleted,
+  })
+  const namespaceRequired = !context.platformAdmin && !context.scope.namespace
   const environments = useQuery({
     queryKey: [
       'agentenv',
@@ -151,18 +158,8 @@ export function EnvironmentsView({
       allNamespaces,
       includeDeleted,
     ],
-    queryFn: ({ signal }) =>
-      context.api.listEnvironments(
-        {
-          cluster: context.scope.cluster || undefined,
-          namespace: allNamespaces ? undefined : context.scope.namespace || undefined,
-          tenant: context.platformAdmin && allNamespaces ? undefined : context.scope.tenant || undefined,
-          project: context.platformAdmin && allNamespaces ? undefined : context.scope.project || undefined,
-          includeDeleted,
-        },
-        { signal },
-      ),
-    enabled: Boolean(context.scope.cluster),
+    queryFn: ({ signal }) => context.api.listEnvironments(environmentsRequest.filter, { signal }),
+    enabled: environmentsRequest.enabled,
   })
   const templates = useQuery({
     queryKey: ['agentenv', 'env-templates', context.scope.cluster],
@@ -332,7 +329,11 @@ export function EnvironmentsView({
           placeholder="按名称或 ID 过滤环境"
           onChange={(event) => setKeyword(event.target.value)}
         />
-        <Checkbox checked={allNamespaces} onChange={(event) => setAllNamespaces(event.target.checked)}>
+        <Checkbox
+          checked={Boolean(context.platformAdmin) && allNamespaces}
+          disabled={!context.platformAdmin}
+          onChange={(event) => setAllNamespaces(event.target.checked)}
+        >
           包含独占命名空间
         </Checkbox>
         <Checkbox checked={includeDeleted} onChange={(event) => setIncludeDeleted(event.target.checked)}>
@@ -351,11 +352,14 @@ export function EnvironmentsView({
         </Button>
       </div>
 
+      {namespaceRequired ? (
+        <Alert type="info" showIcon title="请先选择命名空间" description="环境列表按命名空间授权；选择命名空间后再查看运行时实例。" />
+      ) : null}
       {environments.error ? <Alert type="error" showIcon title="环境列表加载失败" description={errorMessage(environments.error)} /> : null}
       <StateBlock
         loading={environments.isLoading}
         empty={!environments.isLoading && !environments.error && filtered.length === 0}
-        emptyText="当前作用域暂无环境实例"
+        emptyText={namespaceRequired ? '请选择命名空间后查看环境实例' : '当前作用域暂无环境实例'}
       >
         <AgentEnvTable<EnvironmentInstance>
           rowKey="id"

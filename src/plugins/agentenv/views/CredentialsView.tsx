@@ -6,7 +6,7 @@ import { agentApi } from '@/api/agent'
 import { SessionWizard } from '@/plugins/agent/views/SessionWizard'
 import type { AgentEnvContext } from '../domain/context'
 import { environmentSelection, migrationWizardScope } from '../domain/session-migration'
-import { errorMessage, llmProviderRouteLabel } from '../domain/helpers'
+import { environmentListRequest, errorMessage, llmProviderRouteLabel } from '../domain/helpers'
 import { credentialScopeLabel, integrationCredentialTypeLabel, registryModeLabel } from '../domain/labels'
 import type {
   EnvironmentInstance,
@@ -248,6 +248,10 @@ export function CredentialsView({
   const providerModels = Form.useWatch('models', providerForm)
   const gatewayTokenScope = Form.useWatch('scope_type', gatewayTokenForm)
 
+  const environmentsRequest = environmentListRequest(context.scope, {
+    platformAdmin: context.platformAdmin,
+    includeAllNamespaces: true,
+  })
   const environments = useQuery({
     queryKey: [
       'agentenv',
@@ -256,19 +260,12 @@ export function CredentialsView({
       context.scope.namespace,
       context.scope.tenant,
       context.scope.project,
+      context.platformAdmin,
       true,
       false,
     ],
-    queryFn: ({ signal }) =>
-      context.api.listEnvironments(
-        {
-          cluster: context.scope.cluster || undefined,
-          tenant: context.scope.tenant || undefined,
-          project: context.scope.project || undefined,
-        },
-        { signal },
-      ),
-    enabled: Boolean(context.scope.cluster),
+    queryFn: ({ signal }) => context.api.listEnvironments(environmentsRequest.filter, { signal }),
+    enabled: environmentsRequest.enabled,
   })
   const providers = useQuery({
     queryKey: ['agentenv', 'llm-providers'],

@@ -1,4 +1,42 @@
-import type { EnvironmentTemplate, LLMProvider, MiddlewarePreset } from './types'
+import type { AgentEnvScope } from './context'
+import type { EnvironmentFilter, EnvironmentTemplate, LLMProvider, MiddlewarePreset } from './types'
+
+export interface EnvironmentListOptions {
+  platformAdmin?: boolean
+  /** List across namespaces; only a platform administrator can use this. */
+  includeAllNamespaces?: boolean
+  /** Drop tenant/project filters when listing across namespaces. */
+  omitTenancyWhenAllNamespaces?: boolean
+  includeDeleted?: boolean
+}
+
+export interface EnvironmentListRequest {
+  filter: EnvironmentFilter
+  enabled: boolean
+}
+
+/**
+ * Builds the runtime-environment list request from the workspace scope.
+ *
+ * Non-platform administrators can only list their selected namespace: even when
+ * the list's "include all namespaces" switch is on, that switch only applies to
+ * platform administrators. Without a selected namespace such a request must not
+ * be sent at all instead of asking the backend for cluster=... without namespace.
+ */
+export function environmentListRequest(scope: AgentEnvScope, options: EnvironmentListOptions = {}): EnvironmentListRequest {
+  const allNamespaces = Boolean(options.platformAdmin && options.includeAllNamespaces)
+  const includeTenancy = !(allNamespaces && options.omitTenancyWhenAllNamespaces)
+  return {
+    filter: {
+      cluster: scope.cluster || undefined,
+      namespace: allNamespaces ? undefined : scope.namespace || undefined,
+      tenant: includeTenancy ? scope.tenant || undefined : undefined,
+      project: includeTenancy ? scope.project || undefined : undefined,
+      includeDeleted: options.includeDeleted,
+    },
+    enabled: Boolean(scope.cluster) && (Boolean(options.platformAdmin) || Boolean(scope.namespace)),
+  }
+}
 
 export function cloneValue<T>(value: T): T {
   if (Array.isArray(value)) return value.map((item) => cloneValue(item)) as T
