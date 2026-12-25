@@ -7,6 +7,7 @@ import type { ApplicationBlueprint, EnvironmentInstance, PipelineRun, ProjectPre
 import { AppEnvironmentsView } from '@/plugins/agentenv/views/AppEnvironmentsView'
 import { ApplicationsView } from '@/plugins/agentenv/views/ApplicationsView'
 import { CredentialsView, mcpReadTools } from '@/plugins/agentenv/views/CredentialsView'
+import { LLMConfigView } from '@/plugins/agentenv/views/LLMConfigView'
 import { ProjectsView } from '@/plugins/agentenv/views/ProjectsView'
 
 vi.setConfig({ testTimeout: 15_000 })
@@ -160,6 +161,46 @@ afterEach(() => {
 })
 
 describe('baseline views', () => {
+  it('preserves Chat and Codex Responses support when adding a native Anthropic route', async () => {
+    const provider = {
+      id: 15,
+      name: 'Chat gateway',
+      scope: 'platform',
+      protocol: 'openai',
+      base_url: 'https://gateway.example/v1',
+      wire_api: 'openai-chat',
+      models: [{ id: 'custom', display_name: 'Custom' }],
+      allowed_models: ['custom'],
+      default_model: 'custom',
+      enabled: true,
+    }
+    const empty = vi.fn().mockResolvedValue({ items: [], total: 0 })
+    const api = {
+      listEnvironments: empty,
+      listLLMProviders: vi.fn().mockResolvedValue({ items: [provider], total: 1 }),
+      updateLLMProvider: vi.fn().mockResolvedValue(provider),
+    }
+    render(withQueryClient(<LLMConfigView context={contextWith(api)} selectedEnvId="" onSelectEnvironment={vi.fn()} />))
+    fireEvent.click(await screen.findByRole('button', { name: /编\s*辑/ }))
+    const toggle = await screen.findByRole('switch', { name: '兼容 Responses' })
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByRole('button', { name: '添加兼容路由' }))
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }))
+    await waitFor(() =>
+      expect(api.updateLLMProvider).toHaveBeenCalledWith(
+        provider.id,
+        expect.objectContaining({
+          wire_api: 'openai-chat',
+          routes: [
+            expect.objectContaining({ client_protocol: 'anthropic', upstream_protocol: 'anthropic', wire_api: 'anthropic-messages' }),
+          ],
+          models: [expect.objectContaining({ id: 'custom', supports_responses: true })],
+        }),
+      ),
+    )
+  })
+
   it('uses the versioned baseline REST paths for presets, environments, pipeline logs and registry status', async () => {
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
@@ -379,6 +420,8 @@ describe('baseline views', () => {
     render(withQueryClient(<CredentialsView context={contextWith(api)} selectedEnvId="" onSelectEnvironment={vi.fn()} />))
 
     expect(await screen.findByText('MCP 网关访问令牌（PAT）')).toBeTruthy()
+    expect(screen.queryByRole('tab', { name: '模型与虚拟 Key' })).toBeNull()
+    expect(api.listLLMProviders).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('tab', { name: '集成凭据' }))
     fireEvent.click(screen.getByRole('button', { name: '新增 Git HTTPS' }))
     expect(await screen.findByLabelText('用户名')).toBeTruthy()

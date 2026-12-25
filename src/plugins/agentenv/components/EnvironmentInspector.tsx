@@ -20,11 +20,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FitAddon } from '@xterm/addon-fit'
 import type { Terminal } from '@xterm/xterm'
 import type { AgentEnvContext } from '../domain/context'
-import { errorMessage } from '../domain/helpers'
-import { gatewayTypeLabel, middlewareModeLabel } from '../domain/labels'
-import type { EnvironmentInstance, EnvironmentStatus, ExposedEndpoint } from '../domain/types'
+import { errorMessage, gitRepos } from '../domain/helpers'
+import { bootstrapFailure, gatewayTypeLabel, middlewareModeLabel } from '../domain/labels'
+import type { EnvironmentGitConfig, EnvironmentInstance, EnvironmentStatus, ExposedEndpoint } from '../domain/types'
 import { DynamicMiddlewaresPanel } from './DynamicMiddlewaresPanel'
 import { StateBlock } from './StateBlock'
+import { ToolchainStatusPanel, environmentSupportsToolchain } from './ToolchainStatusPanel'
 import { Panel, PanelBody, PanelToolbar, Section, SectionTitle } from '@/shell/components/primitives.tsx'
 import { fontFamily, terminalTheme } from '@/shell/token-values.ts'
 
@@ -119,6 +120,7 @@ export function EnvironmentInspector({
 
             {panel === 'overview' ? (
               <OverviewPanel
+                context={context}
                 status={statusData}
                 git={template.data?.git_config}
                 exposeError={exposeError}
@@ -151,6 +153,7 @@ export function EnvironmentInspector({
 }
 
 function OverviewPanel({
+  context,
   status,
   git,
   exposeError,
@@ -161,8 +164,9 @@ function OverviewPanel({
   onExpose,
   onUnexpose,
 }: {
+  context: AgentEnvContext
   status: EnvironmentStatus
-  git?: { repo_url?: string; branch?: string; commit?: string; subdir?: string }
+  git?: EnvironmentGitConfig
   exposeError: string
   exposeLoading: boolean
   unexposeLoading: boolean
@@ -172,8 +176,11 @@ function OverviewPanel({
   onUnexpose: (endpointId: string) => void
 }) {
   const runtime = status.runtime
+  const failure = bootstrapFailure(status.environment)
+  const repos = gitRepos(git)
   return (
     <>
+      {failure ? <Alert type="error" showIcon title="初始化失败" description={failure} /> : null}
       <div className="grid gap-3 md:grid-cols-2">
         <Panel>
           <PanelToolbar
@@ -186,7 +193,9 @@ function OverviewPanel({
           />
           <PanelBody>
             <Space size={[6, 6]} wrap>
-              <Tag color={runtime.ready ? 'success' : 'warning'}>Pod {runtime.pod_name || '等待就绪'}</Tag>
+              <Tag color={runtime.ready ? 'success' : 'warning'}>
+                {runtime.ready ? 'Pod 已就绪' : 'Pod 未就绪'} {runtime.pod_name}
+              </Tag>
               <Tag color={runtime.envd_ok ? 'success' : 'default'}>envd {runtime.envd_ok ? '在线' : '未就绪'}</Tag>
               <Tag color={runtime.cdp_ready ? 'success' : 'default'}>CDP {runtime.cdp_ready ? '就绪' : '未开启'}</Tag>
             </Space>
@@ -201,14 +210,18 @@ function OverviewPanel({
         <Panel>
           <PanelBody>
             <Section title="Git 工作区">
-              {git?.repo_url ? (
-                <div className="grid gap-2 text-sm">
-                  <span className="font-mono break-all">{git.repo_url}</span>
-                  <Space size={[6, 6]} wrap>
-                    <Tag>{git.branch || '默认分支'}</Tag>
-                    {git.commit ? <Tag>{git.commit}</Tag> : null}
-                    {git.subdir ? <Tag>{git.subdir}</Tag> : null}
-                  </Space>
+              {repos.length ? (
+                <div className="grid gap-3 text-sm">
+                  {repos.map((repo, index) => (
+                    <div className="grid gap-1.5" key={`${repo.repo_url}-${index}`}>
+                      <span className="font-mono break-all">{repo.repo_url}</span>
+                      <Space size={[6, 6]} wrap>
+                        <Tag>{repo.branch || '默认分支'}</Tag>
+                        {repo.commit ? <Tag>{repo.commit}</Tag> : null}
+                        {repo.subdir ? <Tag>{repo.subdir}</Tag> : null}
+                      </Space>
+                    </div>
+                  ))}
                 </div>
               ) : (
                 <Typography.Text type="secondary">模板未配置 Git 仓库</Typography.Text>
@@ -217,6 +230,8 @@ function OverviewPanel({
           </PanelBody>
         </Panel>
       </div>
+
+      {environmentSupportsToolchain(status.environment) ? <ToolchainStatusPanel context={context} envId={status.environment.id} /> : null}
 
       <Panel>
         <PanelBody>

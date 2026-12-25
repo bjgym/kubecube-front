@@ -1,6 +1,6 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Alert } from 'antd'
-import { Bot, Boxes, Database, KeyRound, LayoutTemplate, Network, Package, ScrollText, Sparkles } from 'lucide-react'
+import { Bot, Boxes, BrainCircuit, Database, KeyRound, LayoutTemplate, Network, Package, ScrollText, Sparkles, Wrench } from 'lucide-react'
 import { useMemo } from 'react'
 import { AgentEnvConsole, type AgentEnvView } from './AgentEnvConsole'
 import { AgentEnvApi } from './domain/api'
@@ -20,10 +20,12 @@ const agentEnvViews: Array<{
   { view: 'environments', label: '运行时实例', icon: Boxes, order: 10 },
   { view: 'ai-environments', label: 'AI 工作环境', icon: Sparkles, order: 15 },
   { view: 'templates', label: '运行时模版', icon: LayoutTemplate, order: 20 },
+  { view: 'tool-source', label: '开发工具源', icon: Wrench, order: 25 },
   { view: 'middleware-templates', label: '中间件模板', icon: Package, order: 30 },
   { view: 'middleware-instances', label: '中间件实例', icon: Database, order: 40 },
   { view: 'gateways', label: '网关与路由', icon: Network, order: 50 },
-  { view: 'credentials', label: 'MCP 与模型凭据', icon: KeyRound, order: 60 },
+  { view: 'llm', label: 'LLM配置', icon: BrainCircuit, order: 55 },
+  { view: 'credentials', label: 'MCP 与集成凭据', icon: KeyRound, order: 60 },
   { view: 'runs', label: 'E2E 执行记录', icon: ScrollText, order: 70 },
 ]
 
@@ -42,7 +44,7 @@ export function AgentEnvStandalonePage({ ctx, view }: { ctx: Context; view?: str
       }),
     [ctx],
   )
-  if (!scope.cluster) {
+  if (!scope.cluster && view !== 'tool-source') {
     return <Alert type="warning" showIcon title="请先选择集群" description="智能体环境控制台需要明确的目标集群。" />
   }
   if (!isAgentEnvView(view)) {
@@ -60,6 +62,11 @@ export function AgentEnvStandalonePage({ ctx, view }: { ctx: Context; view?: str
         cluster: scope.cluster,
         namespace: scope.namespace,
         tenant: scope.tenant,
+        tenantOptions: scope.tenants.map(({ metadata, spec }) => {
+          const value = metadata.name
+          const displayName = String(spec?.displayName || value)
+          return { value, label: displayName === value ? value : `${displayName} (${value})` }
+        }),
         project: scope.project,
         allNamespaces: scope.allNamespaces,
         namespaces: scope.namespaces.map((namespace) => namespace.metadata.name),
@@ -94,6 +101,16 @@ export const agentenvPlugin: Plugin.Object<void> = {
       })
     }
 
+    ctx.ui.place('page', {
+      id: 'agentenv-tool-source-page',
+      order: 91,
+      path: `${AGENTENV_PATH}/tool-source`,
+      area: 'workspace',
+      label: '开发工具源',
+      showScope: false,
+      policy: { feature: 'agentenv' },
+      component: () => <AgentEnvStandalonePage ctx={ctx} view="tool-source" />,
+    })
     ctx.ui.place('page', {
       id: 'agentenv-page',
       order: 92,

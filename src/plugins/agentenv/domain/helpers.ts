@@ -1,5 +1,12 @@
 import type { AgentEnvScope } from './context'
-import type { EnvironmentFilter, EnvironmentTemplate, LLMProvider, MiddlewarePreset } from './types'
+import type {
+  EnvironmentFilter,
+  EnvironmentGitConfig,
+  EnvironmentGitRepo,
+  EnvironmentTemplate,
+  LLMProvider,
+  MiddlewarePreset,
+} from './types'
 
 export interface EnvironmentListOptions {
   platformAdmin?: boolean
@@ -49,6 +56,9 @@ export function cloneValue<T>(value: T): T {
 export function cloneEnvironmentTemplate(template: EnvironmentTemplate): EnvironmentTemplate {
   return {
     ...template,
+    ...(template.toolchain !== undefined
+      ? { toolchain: { enabled: template.toolchain.enabled, tools: { ...template.toolchain.tools } } }
+      : {}),
     runtime_resources: cloneValue(template.runtime_resources ?? {}),
     agent_cli_config: cloneValue(template.agent_cli_config ?? {}),
     env_schema: (template.env_schema ?? []).map((item) => ({ ...item })),
@@ -64,7 +74,10 @@ export function cloneEnvironmentTemplate(template: EnvironmentTemplate): Environ
           },
         }
       : {}),
-    git_config: { ...template.git_config },
+    git_config: {
+      ...template.git_config,
+      ...(template.git_config?.repos !== undefined ? { repos: template.git_config.repos.map((repo) => ({ ...repo })) } : {}),
+    },
     bootstrap_hooks: {
       ...template.bootstrap_hooks,
       ...(template.bootstrap_hooks?.wait_tcp_targets !== undefined
@@ -92,6 +105,74 @@ export function clonePreset(preset: MiddlewarePreset): MiddlewarePreset {
     ...preset,
     spec_override: cloneValue(preset.spec_override ?? {}),
   }
+}
+
+export function isSafeGitSubdir(subdir: string): boolean {
+  const value = subdir.trim()
+  if (!value) return true
+  if (value.startsWith('/') || value.startsWith('-') || value.includes('\\')) return false
+  return value.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..')
+}
+
+export function gitRepos(config?: EnvironmentGitConfig): EnvironmentGitRepo[] {
+  if (config?.repos?.length) return config.repos.map((repo) => ({ ...repo }))
+  if (config?.repo_url?.trim()) {
+    return [
+      {
+        repo_url: config.repo_url,
+        branch: config.branch,
+        commit: config.commit,
+        auth_secret_name: config.auth_secret_name,
+        subdir: config.subdir,
+      },
+    ]
+  }
+  return []
+}
+
+function trimGitRepo(row: EnvironmentGitRepo): EnvironmentGitRepo {
+  const next: EnvironmentGitRepo = { repo_url: (row.repo_url ?? '').trim() }
+  const branch = row.branch?.trim()
+  const commit = row.commit?.trim()
+  const auth = row.auth_secret_name?.trim()
+  const subdir = row.subdir?.trim()
+  if (branch) next.branch = branch
+  if (commit) next.commit = commit
+  if (auth) next.auth_secret_name = auth
+  if (subdir) next.subdir = subdir
+  return next
+}
+
+export function buildGitConfig(base: EnvironmentGitConfig | undefined, rows: EnvironmentGitRepo[]): EnvironmentGitConfig {
+  const cleaned: EnvironmentGitRepo[] = []
+  for (const row of rows) {
+    const repo = trimGitRepo(row)
+    if (!repo.repo_url && !repo.branch && !repo.commit && !repo.auth_secret_name && !repo.subdir) continue
+    if (!repo.repo_url) throw new Error('请输入 Git 仓库地址')
+    if (repo.subdir && !isSafeGitSubdir(repo.subdir)) throw new Error(`Git 仓库子目录不合法：${repo.subdir}`)
+    cleaned.push(repo)
+  }
+  if (!cleaned.length) return { repo_url: '' }
+  if (cleaned.length > 1) {
+    const seen = new Set<string>()
+    for (const repo of cleaned) {
+      if (!repo.subdir) throw new Error('配置多个 Git 仓库时，每个仓库必须填写唯一的子目录')
+      if (seen.has(repo.subdir)) throw new Error(`Git 仓库子目录重复：${repo.subdir}`)
+      seen.add(repo.subdir)
+    }
+  }
+  const first = cleaned[0]!
+  const config: EnvironmentGitConfig = { repo_url: first.repo_url }
+  if (first.branch) config.branch = first.branch
+  if (first.commit) config.commit = first.commit
+  if (first.auth_secret_name) config.auth_secret_name = first.auth_secret_name
+  if (first.subdir) config.subdir = first.subdir
+  if (cleaned.length > 1) {
+    config.repos = cleaned.map((repo) => ({ ...repo }))
+  } else if (base?.repos !== undefined) {
+    config.repos = [{ ...first }]
+  }
+  return config
 }
 
 export function csv(value: string): string[] {

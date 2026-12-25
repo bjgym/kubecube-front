@@ -70,6 +70,9 @@ export const baselinePolicies: Array<PolicyEntry> = [
   // entry and the backend still filters with SSAR.
   { prefix: '/control/netmgmt', policy: { feature: 'netmgmt', requiresManager: true } },
   { prefix: '/control/baseline', policy: { feature: 'agentenv' } },
+  // The platform tool source is system-wide: only platform administrators may
+  // enter it, while ordinary users keep read access to tools through templates.
+  { prefix: '/control/agentenv/tool-source', policy: { feature: 'agentenv', roles: ['platformAdmin'] } },
   { prefix: '/control/agentenv', policy: { feature: 'agentenv' } },
   // The MCP application centre is owner-accessible: a session owner must be
   // able to consent to or reject the modification requests their own session

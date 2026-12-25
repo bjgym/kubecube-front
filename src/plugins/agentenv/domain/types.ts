@@ -115,12 +115,21 @@ export interface MiddlewarePreset {
   reset_hook?: string
 }
 
+export interface EnvironmentGitRepo {
+  repo_url: string
+  branch?: string
+  commit?: string
+  auth_secret_name?: string
+  subdir?: string
+}
+
 export interface EnvironmentGitConfig {
   repo_url: string
   branch?: string
   commit?: string
   auth_secret_name?: string
   subdir?: string
+  repos?: EnvironmentGitRepo[]
 }
 
 export interface EnvironmentSQLScript {
@@ -149,6 +158,8 @@ export interface EnvironmentTemplate {
   project?: string
   description?: string
   runtime_image: string
+  /** Declarative default toolchain for the environment; project mise.toml overrides it. */
+  toolchain?: ToolchainConfig
   runtime_class_name?: string
   workspace_pvc_name?: string
   runtime_resources: Record<string, unknown>
@@ -165,6 +176,16 @@ export interface EnvironmentTemplate {
   default_ttl_minutes: number
   created_at?: string
   updated_at?: string
+}
+
+export interface ToolchainConfig {
+  enabled: boolean
+  tools: Record<string, string>
+}
+
+export interface RuntimeDefaults {
+  runtime_image: string
+  toolchain: ToolchainConfig
 }
 
 export interface DynamicMiddlewarePolicy {
@@ -199,7 +220,7 @@ export interface IntegrationCredential {
   updated_at: string
 }
 
-export type IntegrationCredentialType = 'multica_token' | 'git_https' | 'git_ssh' | 'container_registry'
+export type IntegrationCredentialType = 'mesh_token' | 'multica_token' | 'git_https' | 'git_ssh' | 'container_registry'
 
 export interface CreateIntegrationCredentialPayload {
   name: string
@@ -474,6 +495,10 @@ export interface EnvironmentInstance {
   env_key?: string
   mode?: string
   runtime_enabled?: boolean
+  /** Last known toolchain summary carried by the environment list; details are queried on demand. */
+  toolchain?: EnvironmentToolchain
+  toolchain_state?: string
+  toolchain_updated_at?: string
   dynamic_policy?: DynamicMiddlewarePolicy
   app_services?: AppEnvironmentService[]
   branch_overrides?: Record<string, string>
@@ -484,6 +509,166 @@ export interface EnvironmentInstance {
   expires_at: string
   created_at: string
   updated_at: string
+}
+
+export interface EnvironmentToolchainTool {
+  tool: string
+  requested: string
+  version?: string
+  state: string
+  code?: string
+  message?: string
+  source?: string
+  retryable?: boolean
+}
+
+export interface EnvironmentToolchain {
+  state: string
+  tools: EnvironmentToolchainTool[]
+  updated_at?: string
+  checked_at?: string
+  code?: string
+  message?: string
+}
+
+export interface ToolSourceTool {
+  tool: string
+  version: string
+  spec?: string
+  arch: string
+  sha256: string
+  size: number
+  source: string
+  os?: string
+  cached?: boolean | string
+  cache_state?: string
+  cache_status?: string
+  available?: boolean
+  missing?: boolean
+  on_demand?: boolean
+  preset?: boolean
+  verified?: boolean
+  state?: string
+  status?: string
+}
+
+export interface ToolReadiness {
+  readiness?: 'ready' | 'partial' | 'failed' | 'initializing' | 'unavailable'
+  counts?: { target: number; ready: number; failed?: number; pending?: number; retrying?: number }
+}
+
+export interface ToolSourceToolList extends ToolReadiness {
+  items: ToolSourceTool[]
+  total?: number
+}
+
+export interface ToolSourceStatus extends ToolReadiness {
+  limits?: { allow_on_demand: boolean; allow_public: boolean }
+  targets?: { platform: string; spec: string; status: string; message?: string; attempts: number; next_retry?: string }[]
+  catalog_error?: string
+  index_digest?: string
+  by_platform?: { platform: string; target: number; ready: number }[]
+  allow_public?: boolean
+  revision: string
+  total_bytes: number
+  used_bytes: number
+  allow_on_demand: boolean
+  mode: string
+  initialized?: boolean
+  staging_bytes?: number
+  reclaimable_bytes?: number
+  preset_bytes?: number
+  upstreams?: Array<{
+    id: string
+    healthy?: boolean
+    message?: string
+    checked_at?: string
+  }>
+}
+
+export interface ToolSourceUpstream {
+  id: string
+  base_url: string
+  credentials_secret: string
+}
+
+export interface ToolSourceSettings {
+  allow_public?: boolean
+  revision: string
+  allow_on_demand: boolean
+  upstreams: ToolSourceUpstream[]
+}
+
+export interface ToolSourceSettingsPayload {
+  allow_public?: boolean
+  revision: string
+  allow_on_demand: boolean
+  upstreams: ToolSourceUpstream[]
+}
+
+export interface ToolSourceJobFailure {
+  tool?: string
+  version?: string
+  arch?: string
+  target?: string
+  code?: string
+  message?: string
+  error?: string
+}
+
+export interface ToolSourceJob {
+  id: string
+  operation: string
+  status: string
+  error?: string
+  created_at: string
+  updated_at?: string
+  revision?: string
+  target_revision?: string
+  operator?: string
+  progress?: number
+  failures?: ToolSourceJobFailure[]
+  missing?: ToolSourceJobFailure[]
+}
+
+export interface ToolSourceJobList {
+  items: ToolSourceJob[]
+  total?: number
+}
+
+export interface ToolSourceJobPayload {
+  operation: string
+  revision?: string
+  targets?: string[]
+  platforms?: string[]
+  preview?: boolean
+  upload_id?: string
+  [key: string]: unknown
+}
+
+export interface ToolSourceUploadSession {
+  id: string
+  verified_parts?: Array<number | string>
+  parts?: Array<number | string>
+  expires_at?: string
+  chunk_size?: number
+  [key: string]: unknown
+}
+
+export interface ToolSourceUploadPartResult {
+  part_number?: number
+  verified?: boolean
+  sha256?: string
+  [key: string]: unknown
+}
+
+export interface ToolSourceUploadCreatePayload {
+  file_name?: string
+  size: number
+  parts: number
+  sha256: string
+  operation?: string
+  [key: string]: unknown
 }
 
 export interface MiddlewareCatalogTemplate {
@@ -665,6 +850,7 @@ export interface LLMModel {
   context_window?: number
   max_output_tokens?: number
   reasoning_effort?: string
+  supports_responses?: boolean
 }
 
 export interface LLMVirtualKey {

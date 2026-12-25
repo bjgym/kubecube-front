@@ -1,0 +1,730 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Alert, Button, Form, Input, Progress, Select, Space, Switch, Tabs, Tag, Typography, message } from 'antd'
+import { ArrowDown, ArrowUp, Plus, RefreshCw, RotateCcw, Trash2, Upload } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import type { AgentEnvContext } from '../domain/context'
+import { errorMessage } from '../domain/helpers'
+import { readinessLabel, toolSourceEntryStatus, toolSourceStatusLabel, toolSourceStatusTone } from '../domain/toolchain'
+import type { ToolSourceJob, ToolSourceJobPayload, ToolSourceSettingsPayload, ToolSourceUpstream } from '../domain/types'
+import { formatBytes, formatDate } from '@/utils/format'
+import { toneTagColor } from '@/shell/components/feedback.tsx'
+import {
+  Card,
+  Metric,
+  MetricGroup,
+  Panel,
+  PanelBody,
+  PanelToolbar,
+  Section,
+  SectionTitle,
+  ViewHeader,
+} from '@/shell/components/primitives.tsx'
+import { AgentEnvTable } from '../components/AgentEnvTable'
+
+type ToolSourceTab = 'catalog' | 'settings' | 'jobs' | 'storage'
+
+interface SettingsFormValues {
+  allow_public?: boolean
+  allow_on_demand: boolean
+  upstreams: ToolSourceUpstream[]
+}
+
+function operationLabel(operation?: string): string {
+  if (operation === 'sync') return '同步'
+  if (operation === 'import') return '导入'
+  if (operation === 'export') return '导出'
+  if (operation === 'verify') return '校验'
+  if (operation === 'prune') return '清理'
+  return operation || '—'
+}
+
+function jobStatusLabel(status?: string): string {
+  if (status === 'queued') return '排队中'
+  if (status === 'running') return '执行中'
+  if (status === 'verifying') return '校验中'
+  if (status === 'published' || status === 'succeeded') return '已完成'
+  if (status === 'failed') return '失败'
+  if (status === 'cancelled') return '已取消'
+  return status || '—'
+}
+
+function jobStatusTone(status?: string): 'success' | 'warning' | 'danger' | 'info' | 'neutral' {
+  if (status === 'published' || status === 'succeeded') return 'success'
+  if (status === 'failed') return 'danger'
+  if (status === 'queued' || status === 'running' || status === 'verifying') return 'warning'
+  if (status === 'cancelled') return 'neutral'
+  return 'info'
+}
+
+function modeLabel(mode?: string): string {
+  if (mode === 'online') return '在线'
+  if (mode === 'offline') return '离线'
+  return mode || '—'
+}
+
+function jobFailureText(job: ToolSourceJob): string {
+  if (job.error) return job.error
+  const failures = [...(job.failures ?? []), ...(job.missing ?? [])]
+  return failures
+    .map((failure) => {
+      const target = [failure.tool, failure.version, failure.arch, failure.target].filter(Boolean).join('@')
+      const reason = failure.message || failure.error || failure.code || '失败'
+      return target ? `${target}: ${reason}` : reason
+    })
+    .join('；')
+}
+
+export function ToolSourceView({ context }: { context: AgentEnvContext }) {
+  const admin = Boolean(context.platformAdmin)
+  const [page, setPage] = useState(1)
+  const [failedOnly, setFailedOnly] = useState(false)
+  const queryClient = useQueryClient()
+  const [tab, setTab] = useState<ToolSourceTab>('catalog')
+  const [toolFilter, setToolFilter] = useState('')
+  const [archFilter, setArchFilter] = useState<string | undefined>(undefined)
+  const [settingsForm] = Form.useForm<SettingsFormValues>()
+  const watchedUpstreams = Form.useWatch('upstreams', settingsForm) ?? []
+  const [prunePreview, setPrunePreview] = useState<ToolSourceJob | null>(null)
+  const [uploadMessage, setUploadMessage] = useState('')
+
+  const status = useQuery({
+    enabled: admin,
+    queryKey: ['agentenv', 'tool-source', 'status'],
+    queryFn: ({ signal }) => context.api.getToolSourceStatus({ signal }),
+    refetchInterval: (q) =>
+      q.state.data?.readiness === 'initializing' || q.state.data?.counts?.pending || q.state.data?.counts?.retrying ? 4000 : false,
+  })
+  const tools = useQuery({
+    queryKey: ['agentenv', 'tool-source', 'tools', toolFilter, archFilter, page],
+    queryFn: ({ signal }) =>
+      context.api.listToolSourceTools(
+        {
+          tool: toolFilter.trim() || undefined,
+          arch: archFilter,
+          page,
+          page_size: 20,
+        },
+        { signal },
+      ),
+  })
+  const settings = useQuery({
+    enabled: admin,
+    queryKey: ['agentenv', 'tool-source', 'settings'],
+    queryFn: ({ signal }) => context.api.getToolSourceSettings({ signal }),
+  })
+  const jobs = useQuery({
+    enabled: admin,
+    queryKey: ['agentenv', 'tool-source', 'jobs'],
+    queryFn: ({ signal }) => context.api.listToolSourceJobs({ signal }),
+    refetchInterval: (query) =>
+      query.state.data?.items?.some((job) => ['queued', 'running', 'verifying'].includes(job.status)) ? 4000 : false,
+  })
+
+  useEffect(() => {
+    if (!settings.data) return
+    settingsForm.setFieldsValue({
+      allow_public: settings.data.allow_public,
+      allow_on_demand: settings.data.allow_on_demand,
+      upstreams: settings.data.upstreams ?? [],
+    })
+  }, [settings.data, settingsForm])
+
+  const invalidate = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['agentenv', 'tool-source', 'status'] }),
+      queryClient.invalidateQueries({ queryKey: ['agentenv', 'tool-source', 'jobs'] }),
+      queryClient.invalidateQueries({ queryKey: ['agentenv', 'tool-source', 'tools'] }),
+    ])
+  }
+  const saveSettings = useMutation({
+    mutationFn: (values: SettingsFormValues) => {
+      const payload: ToolSourceSettingsPayload = {
+        revision: settings.data?.revision ?? '',
+        allow_public: values.allow_public,
+        allow_on_demand: Boolean(values.allow_on_demand),
+        upstreams: (values.upstreams ?? []).map((upstream) => ({
+          id: upstream.id?.trim() ?? '',
+          base_url: upstream.base_url?.trim() ?? '',
+          credentials_secret: upstream.credentials_secret?.trim() ?? '',
+        })),
+      }
+      return context.api.updateToolSourceSettings(payload)
+    },
+    onSuccess: async (updated) => {
+      queryClient.setQueryData(['agentenv', 'tool-source', 'settings'], updated)
+      await invalidate()
+      void message.success('工具源配置已保存')
+    },
+    onError: (error) => void message.error(errorMessage(error)),
+  })
+  const checkUpstream = useMutation({
+    mutationFn: (id: string) => context.api.checkToolSourceUpstream(id),
+    onSuccess: (result, id) => {
+      const detail = typeof result?.message === 'string' ? `：${result.message}` : ''
+      void message.success(`上游 ${id} 连通性检查完成${detail}`)
+      void queryClient.invalidateQueries({ queryKey: ['agentenv', 'tool-source', 'status'] })
+    },
+    onError: (error) => void message.error(errorMessage(error)),
+  })
+  const createJob = useMutation({
+    mutationFn: (payload: ToolSourceJobPayload) => context.api.createToolSourceJob(payload),
+    onSuccess: async (job) => {
+      await invalidate()
+      void message.success(`任务 ${job.id} 已提交`)
+    },
+    onError: (error) => void message.error(errorMessage(error)),
+  })
+  const retryJob = useMutation({
+    mutationFn: (id: string) => context.api.retryToolSourceJob(id),
+    onSuccess: async (job) => {
+      await invalidate()
+      void message.success(`任务 ${job.id} 已重试`)
+    },
+    onError: (error) => void message.error(errorMessage(error)),
+  })
+  const uploadArchive = useMutation({
+    mutationFn: async (file: File) => {
+      setUploadMessage('正在计算离线包和分片摘要…')
+      const uploaded = await context.api.uploadToolSourceArchive(file, {
+        onProgress: ({ partNumber, totalParts }) => setUploadMessage(`正在上传分片 ${partNumber}/${totalParts}…`),
+      })
+      setUploadMessage(`上传完成（${uploaded.parts} 个分片），正在提交导入任务…`)
+      return context.api.createToolSourceJob({ operation: 'import', upload_id: uploaded.upload.id })
+    },
+    onSuccess: async (job) => {
+      setUploadMessage(`已提交导入任务 ${job.id}`)
+      await invalidate()
+      void message.success('离线包已上传并提交导入任务')
+    },
+    onError: (error) => {
+      setUploadMessage(`上传失败：${errorMessage(error)}`)
+      void message.error(errorMessage(error))
+    },
+  })
+  const offline = status.data?.mode === 'offline'
+  const failures = status.data?.targets?.filter((t) => t.status === 'failed') ?? []
+  const retryFailures = (targets: typeof failures) =>
+    createJob.mutate({
+      operation: 'reconcile',
+      targets: [...new Set(targets.map((t) => t.spec))],
+      platforms: [...new Set(targets.map((t) => t.platform))],
+    })
+  const toolItems = tools.data?.items ?? []
+  const jobItems = jobs.data?.items ?? []
+  const archOptions = [...new Set(['amd64', 'arm64', ...toolItems.map((item) => item.arch)])]
+    .filter(Boolean)
+    .map((arch) => ({ value: arch, label: arch }))
+  const usedBytes = Number(status.data?.used_bytes ?? 0)
+  const totalBytes = Number(status.data?.total_bytes ?? 0)
+  const usedPercent = totalBytes > 0 ? Math.min(100, Math.round((usedBytes / totalBytes) * 100)) : 0
+
+  const submitOperation = (operation: string) => {
+    createJob.mutate({ operation, ...(status.data?.revision ? { revision: status.data.revision } : {}) })
+  }
+
+  const runPrunePreview = () => {
+    if (!status.data?.revision) return
+    createJob.mutate(
+      {
+        operation: 'prune',
+        revision: status.data.revision,
+        preview: true,
+      },
+      { onSuccess: (job) => setPrunePreview(job) },
+    )
+  }
+
+  const confirmPrune = () => {
+    if (!status.data?.revision) return
+    createJob.mutate(
+      { operation: 'prune', revision: status.data.revision },
+      {
+        onSuccess: () => setPrunePreview(null),
+      },
+    )
+  }
+
+  return (
+    <section className="grid min-w-0 gap-3" data-testid="agentenv-tool-source-view">
+      <ViewHeader
+        title="开发工具源"
+        description="系统级，共享给所有环境。切换集群不会切换制品库；所有环境共享同一份已发布清单。"
+        actions={
+          <Button
+            icon={<RefreshCw size={14} />}
+            loading={status.isFetching || tools.isFetching || jobs.isFetching}
+            onClick={() => {
+              void tools.refetch()
+              if (!admin) return
+              void status.refetch()
+              void settings.refetch()
+              void jobs.refetch()
+            }}
+          >
+            刷新
+          </Button>
+        }
+      />
+      {admin && (
+        <>
+          {status.error ? <Alert type="error" showIcon title="制品源状态读取失败" description={errorMessage(status.error)} /> : null}
+          <Panel>
+            <PanelBody>
+              <Space size={[8, 8]} wrap>
+                {status.data && <Tag color="green">服务可访问</Tag>}
+                {status.data?.readiness && (
+                  <Tag color={status.data.readiness === 'ready' ? 'green' : 'orange'}>{readinessLabel(status.data)}</Tag>
+                )}
+                {status.data?.by_platform?.map((row) => (
+                  <Tag key={row.platform}>
+                    {row.platform} {row.ready}/{row.target}
+                  </Tag>
+                ))}
+                {failures.length > 0 && <Button onClick={() => setFailedOnly(!failedOnly)}>失败项 {failures.length}</Button>}
+                <Tag>当前清单 {status.data?.revision || '—'}</Tag>
+                <Tag>{modeLabel(status.data?.mode)}模式</Tag>
+                <Tag color={toneTagColor(status.data?.allow_on_demand ? 'success' : 'neutral')}>
+                  {status.data?.allow_on_demand ? '允许回源' : '已关闭回源'}
+                </Tag>
+                <Typography.Text type="secondary">
+                  已用 {formatBytes(status.data?.used_bytes, 'B')} / 总容量 {formatBytes(status.data?.total_bytes, 'B')}
+                </Typography.Text>
+              </Space>
+            </PanelBody>
+          </Panel>
+          {status.data?.catalog_error && (
+            <Alert
+              type="error"
+              title={status.data.catalog_error}
+              action={<Button onClick={() => submitOperation('reconcile')}>重试读取</Button>}
+            />
+          )}
+          {failedOnly && failures.length > 0 && (
+            <Panel>
+              <PanelBody>
+                <Button loading={createJob.isPending} onClick={() => retryFailures(failures)}>
+                  重试全部失败项
+                </Button>
+                {failures.map((t) => (
+                  <div className="flex items-center gap-2" key={t.platform + t.spec}>
+                    <Typography.Text code>{t.spec}</Typography.Text>
+                    {t.platform} · 已尝试 {t.attempts} 次 · {t.message}
+                    <Button type="link" onClick={() => retryFailures([t])}>
+                      重试
+                    </Button>
+                  </div>
+                ))}
+              </PanelBody>
+            </Panel>
+          )}
+        </>
+      )}
+      <Tabs
+        activeKey={admin ? tab : 'catalog'}
+        onChange={(key) => setTab(key as ToolSourceTab)}
+        items={[
+          {
+            key: 'catalog',
+            label: admin ? '工具目录' : '已就绪工具目录',
+            children: (
+              <div className="grid min-w-0 gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    allowClear
+                    aria-label="工具筛选"
+                    className="w-56"
+                    placeholder="按工具过滤"
+                    value={toolFilter}
+                    onChange={(event) => {
+                      setPage(1)
+                      setToolFilter(event.target.value)
+                    }}
+                  />
+                  <Select
+                    allowClear
+                    aria-label="架构筛选"
+                    className="w-40"
+                    placeholder="全部架构"
+                    value={archFilter}
+                    onChange={(value: string | undefined) => {
+                      setPage(1)
+                      setArchFilter(value)
+                    }}
+                    options={archOptions}
+                  />
+                  {admin && (
+                    <Space className="ml-auto" wrap>
+                      <Button loading={createJob.isPending} onClick={() => submitOperation('sync')}>
+                        同步
+                      </Button>
+                      <Button loading={createJob.isPending} onClick={() => submitOperation('import')}>
+                        导入
+                      </Button>
+                      <Button loading={createJob.isPending} onClick={() => submitOperation('export')}>
+                        导出
+                      </Button>
+                      <Button loading={createJob.isPending} onClick={() => submitOperation('verify')}>
+                        校验
+                      </Button>
+                    </Space>
+                  )}
+                </div>
+                {tools.error ? <Alert type="error" showIcon title="工具目录读取失败" description={errorMessage(tools.error)} /> : null}
+                <AgentEnvTable
+                  rowKey={(row) => `${row.tool}-${row.version}-${row.os ?? 'linux'}-${row.arch}-${row.sha256}`}
+                  size="small"
+                  loading={tools.isLoading}
+                  dataSource={toolItems}
+                  pagination={{
+                    current: page,
+                    onChange: setPage,
+                    total: tools.data?.total,
+                    showSizeChanger: false,
+                    pageSize: 20,
+                    hideOnSinglePage: true,
+                  }}
+                  scroll={{ x: 1080 }}
+                  columns={[
+                    { title: '工具', dataIndex: 'tool', width: 120 },
+                    { title: '精确版本', dataIndex: 'version', width: 120 },
+                    {
+                      title: '架构',
+                      dataIndex: 'arch',
+                      width: 110,
+                      render: (value: string, row) => [row.os, value].filter(Boolean).join('/'),
+                    },
+                    { title: '规格', dataIndex: 'spec', width: 140, render: (value?: string) => value || '—' },
+                    { title: '大小', dataIndex: 'size', width: 100, render: (value: number) => formatBytes(value, 'B') },
+                    { title: '来源别名', dataIndex: 'source', width: 130, render: (value?: string) => value || '—' },
+                    {
+                      title: 'SHA-256',
+                      dataIndex: 'sha256',
+                      width: 190,
+                      render: (value?: string) =>
+                        value ? (
+                          <span className="font-mono" title={value}>
+                            {value}
+                          </span>
+                        ) : (
+                          '—'
+                        ),
+                    },
+                    {
+                      title: '缓存状态',
+                      key: 'cache',
+                      width: 110,
+                      render: (_value, row) => {
+                        const cacheStatus = toolSourceEntryStatus(row)
+                        return <Tag color={toneTagColor(toolSourceStatusTone(cacheStatus))}>{toolSourceStatusLabel(cacheStatus)}</Tag>
+                      },
+                    },
+                  ]}
+                />
+              </div>
+            ),
+          },
+          {
+            key: 'settings',
+            label: '上游与策略',
+            children: (
+              <div className="grid min-w-0 gap-3">
+                {offline ? (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    title="当前离线模式"
+                    description="离线模式优先于回源开关；平台不会向上游发起请求，开关不可用。"
+                  />
+                ) : null}
+                {settings.error ? (
+                  <Alert type="error" showIcon title="工具源配置读取失败" description={errorMessage(settings.error)} />
+                ) : null}
+                <Form form={settingsForm} layout="vertical" onFinish={(values) => saveSettings.mutate(values)}>
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <Form.Item
+                      name="allow_on_demand"
+                      label="允许回源（按需下载）"
+                      valuePropName="checked"
+                      extra={offline ? '离线模式优先于回源开关，当前不可开启。' : '关闭后仅使用已缓存制品，缺失项会明确提示离线缺失。'}
+                    >
+                      <Switch disabled={offline || status.data?.limits?.allow_on_demand === false} />
+                    </Form.Item>
+                    <Form.Item name="allow_public" label="允许白名单公网回源" valuePropName="checked" hidden={!status.data?.limits}>
+                      <Switch disabled={offline || !status.data?.limits?.allow_public} />
+                    </Form.Item>
+                    <Form.Item label="当前配置修订号">
+                      <Input value={settings.data?.revision || status.data?.revision || '—'} readOnly />
+                    </Form.Item>
+                  </div>
+                  <Section
+                    title="只读上游"
+                    description="按优先级读取已配置的只读来源。凭据只保存授权别名，凭据内容不会进入配置、响应或审计。"
+                  >
+                    <Form.List name="upstreams">
+                      {(fields, { add, remove, move }) => (
+                        <>
+                          {fields.map((field, index) => {
+                            const id = String(watchedUpstreams[index]?.id ?? '').trim()
+                            const health = status.data?.upstreams?.find((item) => item.id === id)
+                            return (
+                              <Card className="mb-2" tone="sunken" key={field.key}>
+                                <div className="grid gap-3 md:grid-cols-3">
+                                  <Form.Item
+                                    name={[field.name, 'id']}
+                                    label="来源 ID"
+                                    rules={[{ required: true, message: '请输入来源 ID' }]}
+                                  >
+                                    <Input placeholder="corp" />
+                                  </Form.Item>
+                                  <Form.Item
+                                    name={[field.name, 'base_url']}
+                                    label="只读地址"
+                                    rules={[{ required: true, message: '请输入只读地址' }]}
+                                  >
+                                    <Input placeholder="https://tools.example.internal/" />
+                                  </Form.Item>
+                                  <Form.Item name={[field.name, 'credentials_secret']} label="凭据别名">
+                                    <Input placeholder="agentenv-tools-read（不含凭据内容）" />
+                                  </Form.Item>
+                                </div>
+                                <Space wrap>
+                                  {health ? (
+                                    <Tag color={toneTagColor(health.healthy ? 'success' : 'danger')}>
+                                      {health.healthy ? '连通正常' : '连通异常'}
+                                      {health.message ? `：${health.message}` : ''}
+                                    </Tag>
+                                  ) : (
+                                    <Tag>尚未检查</Tag>
+                                  )}
+                                  <Button
+                                    size="small"
+                                    icon={<ArrowUp size={13} />}
+                                    disabled={index === 0}
+                                    onClick={() => move(index, index - 1)}
+                                  >
+                                    上移
+                                  </Button>
+                                  <Button
+                                    size="small"
+                                    icon={<ArrowDown size={13} />}
+                                    disabled={index === fields.length - 1}
+                                    onClick={() => move(index, index + 1)}
+                                  >
+                                    下移
+                                  </Button>
+                                  <Button
+                                    size="small"
+                                    loading={checkUpstream.isPending && checkUpstream.variables === id}
+                                    disabled={!id}
+                                    onClick={() => checkUpstream.mutate(id)}
+                                  >
+                                    测试连通性
+                                  </Button>
+                                  <Button danger size="small" icon={<Trash2 size={13} />} onClick={() => remove(field.name)}>
+                                    移除
+                                  </Button>
+                                </Space>
+                              </Card>
+                            )
+                          })}
+                          <Button
+                            className="mb-3"
+                            size="small"
+                            icon={<Plus size={13} />}
+                            onClick={() => add({ id: '', base_url: '', credentials_secret: '' })}
+                          >
+                            添加上游
+                          </Button>
+                        </>
+                      )}
+                    </Form.List>
+                  </Section>
+                  <Button type="primary" htmlType="submit" loading={saveSettings.isPending}>
+                    保存工具源配置
+                  </Button>
+                </Form>
+              </div>
+            ),
+          },
+          {
+            key: 'jobs',
+            label: '任务记录',
+            children: (
+              <div className="grid min-w-0 gap-3">
+                <Panel>
+                  <PanelToolbar
+                    start={
+                      <div className="grid gap-1">
+                        <SectionTitle>离线包上传</SectionTitle>
+                        <Typography.Text type="secondary">
+                          浏览器按 8 MiB 二进制分片上传，支持断点续传；完成后自动提交导入任务。
+                        </Typography.Text>
+                      </div>
+                    }
+                    end={
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-ink-sub">
+                        <Upload size={14} />
+                        <span>上传离线包</span>
+                        <input
+                          aria-label="上传离线包"
+                          className="max-w-56"
+                          type="file"
+                          accept=".tar.gz,.tgz"
+                          disabled={uploadArchive.isPending}
+                          onChange={(event) => {
+                            const file = event.target.files?.[0]
+                            if (file) uploadArchive.mutate(file)
+                            event.target.value = ''
+                          }}
+                        />
+                      </label>
+                    }
+                  />
+                  {uploadMessage ? (
+                    <PanelBody>
+                      <Typography.Text type={uploadMessage.startsWith('上传失败') ? 'danger' : 'secondary'}>
+                        {uploadMessage}
+                      </Typography.Text>
+                    </PanelBody>
+                  ) : null}
+                </Panel>
+                {jobs.error ? <Alert type="error" showIcon title="任务记录读取失败" description={errorMessage(jobs.error)} /> : null}
+                <AgentEnvTable<ToolSourceJob>
+                  rowKey="id"
+                  size="small"
+                  loading={jobs.isLoading}
+                  dataSource={jobItems}
+                  pagination={{ pageSize: 20, hideOnSinglePage: true }}
+                  scroll={{ x: 900 }}
+                  columns={[
+                    {
+                      title: '任务 ID',
+                      dataIndex: 'id',
+                      width: 180,
+                      render: (value: string) => <span className="font-mono">{value}</span>,
+                    },
+                    {
+                      title: '操作',
+                      dataIndex: 'operation',
+                      width: 100,
+                      render: (value: string) => operationLabel(value),
+                    },
+                    {
+                      title: '状态',
+                      dataIndex: 'status',
+                      width: 110,
+                      render: (value: string) => <Tag color={toneTagColor(jobStatusTone(value))}>{jobStatusLabel(value)}</Tag>,
+                    },
+                    {
+                      title: '失败原因',
+                      key: 'error',
+                      minWidth: 240,
+                      render: (_value, row) => {
+                        const failure = jobFailureText(row)
+                        return failure ? <span className="text-danger">{failure}</span> : '—'
+                      },
+                    },
+                    {
+                      title: '创建时间',
+                      dataIndex: 'created_at',
+                      width: 170,
+                      render: (value: string) => formatDate(value, true),
+                    },
+                    {
+                      title: '操作',
+                      key: 'actions',
+                      width: 130,
+                      render: (_value, row) => (
+                        <Space size={0} wrap>
+                          {row.status === 'failed' ? (
+                            <Button
+                              type="link"
+                              size="small"
+                              icon={<RotateCcw size={13} />}
+                              loading={retryJob.isPending && retryJob.variables === row.id}
+                              onClick={() => retryJob.mutate(row.id)}
+                            >
+                              重试
+                            </Button>
+                          ) : null}
+                          {row.operation === 'export' && (row.status === 'succeeded' || row.status === 'published') ? (
+                            <a href={context.api.toolSourceJobArchiveUrl(row.id)}>下载归档</a>
+                          ) : null}
+                        </Space>
+                      ),
+                    },
+                  ]}
+                />
+              </div>
+            ),
+          },
+          {
+            key: 'storage',
+            label: '存储',
+            children: (
+              <div className="grid min-w-0 gap-3">
+                <MetricGroup>
+                  <Metric label="当前清单" value={status.data?.revision || '—'} />
+                  <Metric label="运行模式" value={modeLabel(status.data?.mode)} />
+                  <Metric
+                    label="已用容量"
+                    value={formatBytes(status.data?.used_bytes, 'B')}
+                    suffix={`/ ${formatBytes(status.data?.total_bytes, 'B')}`}
+                  />
+                  <Metric label="回源策略" value={status.data?.allow_on_demand ? '允许回源' : '已关闭回源'} />
+                </MetricGroup>
+                <Panel>
+                  <PanelBody>
+                    <Section title="容量使用">
+                      <Progress percent={usedPercent} />
+                      <Space size={[8, 8]} wrap>
+                        <Tag>已用 {formatBytes(status.data?.used_bytes, 'B')}</Tag>
+                        <Tag>总容量 {formatBytes(status.data?.total_bytes, 'B')}</Tag>
+                        {status.data?.staging_bytes ? <Tag>暂存 {formatBytes(status.data.staging_bytes, 'B')}</Tag> : null}
+                        {status.data?.preset_bytes ? <Tag>预置 {formatBytes(status.data.preset_bytes, 'B')}</Tag> : null}
+                        {status.data?.reclaimable_bytes !== undefined ? (
+                          <Tag>可回收 {formatBytes(status.data.reclaimable_bytes, 'B')}</Tag>
+                        ) : null}
+                      </Space>
+                    </Section>
+                  </PanelBody>
+                </Panel>
+                <Panel>
+                  <PanelBody>
+                    <Section title="回收清理" description="清理前先预览影响版本与预计释放空间；确认时会重新校验当前清单修订号和活动下载。">
+                      <Space wrap>
+                        <Button loading={createJob.isPending} disabled={!status.data?.revision} onClick={runPrunePreview}>
+                          预览清理影响
+                        </Button>
+                      </Space>
+                      {prunePreview ? (
+                        <Card className="mt-3" tone="sunken">
+                          <div className="grid gap-2">
+                            <Typography.Text strong>清理预览任务 {prunePreview.id}</Typography.Text>
+                            <Typography.Text type="secondary">
+                              当前修订号 {status.data?.revision || '—'}；状态 {jobStatusLabel(prunePreview.status)}
+                              {prunePreview.error ? `；${prunePreview.error}` : ''}
+                            </Typography.Text>
+                            {jobFailureText(prunePreview) ? (
+                              <Typography.Text type="danger">{jobFailureText(prunePreview)}</Typography.Text>
+                            ) : null}
+                            <Space wrap>
+                              <Button danger loading={createJob.isPending} onClick={confirmPrune}>
+                                按修订号 {status.data?.revision || '—'} 确认清理
+                              </Button>
+                              <Button onClick={() => setPrunePreview(null)}>取消</Button>
+                            </Space>
+                          </div>
+                        </Card>
+                      ) : null}
+                    </Section>
+                  </PanelBody>
+                </Panel>
+              </div>
+            ),
+          },
+        ].filter((item) => admin || item.key === 'catalog')}
+      />
+    </section>
+  )
+}

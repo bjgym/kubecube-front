@@ -5,6 +5,7 @@ export interface AgentEnvScope {
   cluster: string
   namespace: string
   tenant: string
+  tenantOptions?: { value: string; label: string }[]
   project: string
   /** True when the workspace covers every namespace of the selected cluster. */
   allNamespaces?: boolean

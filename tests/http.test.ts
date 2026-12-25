@@ -26,6 +26,20 @@ function gatewayHtmlAdapter(config: InternalAxiosRequestConfig): Promise<AxiosRe
   return Promise.reject(new AxiosError('Request failed with status code 502', 'ERR_BAD_RESPONSE', config, undefined, response))
 }
 
+it('initializes the production client on HTTP without crypto.randomUUID', async () => {
+  vi.resetModules()
+  vi.stubEnv('VITE_USE_MOCK', 'false')
+  vi.stubGlobal('crypto', {})
+  try {
+    const { http: client } = await import('@/api/http')
+    expect(client.defaults.adapter).toEqual(originalAdapter)
+  } finally {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    vi.resetModules()
+  }
+})
+
 describe('401 handling', () => {
   beforeEach(() => {
     localStorage.clear()

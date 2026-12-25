@@ -1,3 +1,4 @@
+import { computeBlobDigests } from './upload-hash'
 import type {
   ApplicationBlueprint,
   ApplicationBlueprintPayload,
@@ -14,6 +15,7 @@ import type {
   DynamicMiddlewareAttachPayload,
   DynamicMiddlewareResult,
   E2ERun,
+  EnvironmentToolchain,
   EnvironmentFilter,
   EnvironmentInstance,
   EnvironmentStatus,
@@ -39,8 +41,19 @@ import type {
   ProjectRepo,
   ProjectRepoPayload,
   ResetEnvironmentPayload,
+  RuntimeDefaults,
   Setting,
   StartRunPayload,
+  ToolSourceJob,
+  ToolSourceJobList,
+  ToolSourceJobPayload,
+  ToolSourceSettings,
+  ToolSourceSettingsPayload,
+  ToolSourceStatus,
+  ToolSourceToolList,
+  ToolSourceUploadCreatePayload,
+  ToolSourceUploadPartResult,
+  ToolSourceUploadSession,
   UpdateInstanceSharingPayload,
 } from './types'
 
@@ -64,6 +77,24 @@ interface RequestOptions {
   signal?: AbortSignal
 }
 
+export interface ToolSourceUploadProgress {
+  uploadedBytes: number
+  totalBytes: number
+  partNumber: number
+  totalParts: number
+}
+
+export interface ToolSourceUploadOptions {
+  uploadId?: string
+  chunkSize?: number
+  fileName?: string
+  sha256?: string
+  onProgress?: (progress: ToolSourceUploadProgress) => void
+  signal?: AbortSignal
+}
+
+export const TOOL_SOURCE_UPLOAD_CHUNK_SIZE = 8 * 1024 * 1024
+
 function toQueryString(params: Record<string, string | undefined>): string {
   const search = new URLSearchParams()
   for (const [key, value] of Object.entries(params)) {
@@ -82,15 +113,23 @@ export class AgentEnvApi {
     this.hooks = hooks
   }
 
-  private async request<T>(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
+  private async requestRaw<T>(
+    method: string,
+    path: string,
+    body: BodyInit | undefined,
+    contentType: string | undefined,
+    options: RequestOptions = {},
+    extraHeaders: Record<string, string> = {},
+  ): Promise<T> {
     const response = await fetch(`${this.base}${path}`, {
       method,
       credentials: 'same-origin',
       headers: {
         Accept: 'application/json',
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...extraHeaders,
+        ...(contentType ? { 'Content-Type': contentType } : {}),
       },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      ...(body !== undefined ? { body } : {}),
       signal: options.signal,
     })
     if (response.status === 204) return undefined as T
@@ -111,6 +150,16 @@ export class AgentEnvApi {
       throw new ApiError(response.status, code, message)
     }
     return parsed as T
+  }
+
+  private request<T>(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
+    return this.requestRaw<T>(
+      method,
+      path,
+      body === undefined ? undefined : JSON.stringify(body),
+      body === undefined ? undefined : 'application/json',
+      options,
+    )
   }
 
   listClusters(options?: RequestOptions): Promise<ListEnvelope<{ clusterName: string; isMemberCluster?: boolean }>> {
@@ -153,6 +202,14 @@ export class AgentEnvApi {
 
   getEnvironmentStatus(envId: string, options?: RequestOptions): Promise<EnvironmentStatus> {
     return this.request('GET', `/v1/environments/${encodeURIComponent(envId)}/status`, undefined, options)
+  }
+
+  getEnvironmentToolchain(envId: string, options?: RequestOptions): Promise<EnvironmentToolchain> {
+    return this.request('GET', `/v1/environments/${encodeURIComponent(envId)}/toolchain`, undefined, options)
+  }
+
+  retryEnvironmentToolchain(envId: string): Promise<EnvironmentToolchain> {
+    return this.request('POST', `/v1/environments/${encodeURIComponent(envId)}/toolchain/retry`, {})
   }
 
   getEnvironmentMiddlewareCatalog(envId: string, options?: RequestOptions): Promise<MiddlewareCatalog> {
@@ -205,6 +262,130 @@ export class AgentEnvApi {
 
   deleteEnvTemplate(id: number): Promise<void> {
     return this.request('DELETE', `/v1/env-templates/${id}`)
+  }
+
+  getRuntimeDefaults(options?: RequestOptions): Promise<RuntimeDefaults> {
+    return this.request('GET', '/v1/runtime-defaults', undefined, options)
+  }
+
+  listToolSourceTools(
+    filter: { tool?: string; os?: string; arch?: string; page?: number; page_size?: number } = {},
+    options?: RequestOptions,
+  ): Promise<ToolSourceToolList> {
+    const query = toQueryString({
+      tool: filter.tool,
+      os: filter.os,
+      arch: filter.arch,
+      page: filter.page ? String(filter.page) : undefined,
+      page_size: filter.page_size ? String(filter.page_size) : undefined,
+    })
+    return this.request('GET', `/v1/tool-source/tools${query}`, undefined, options)
+  }
+
+  getToolSourceStatus(options?: RequestOptions): Promise<ToolSourceStatus> {
+    return this.request('GET', '/v1/tool-source/status', undefined, options)
+  }
+
+  getToolSourceSettings(options?: RequestOptions): Promise<ToolSourceSettings> {
+    return this.request('GET', '/v1/settings/tool-source', undefined, options)
+  }
+
+  updateToolSourceSettings(payload: ToolSourceSettingsPayload): Promise<ToolSourceSettings> {
+    return this.request('PUT', '/v1/settings/tool-source', payload)
+  }
+
+  checkToolSourceUpstream(id: string): Promise<Record<string, unknown>> {
+    return this.request('POST', `/v1/tool-source/upstreams/${encodeURIComponent(id)}/check`, {})
+  }
+
+  listToolSourceJobs(options?: RequestOptions): Promise<ToolSourceJobList> {
+    return this.request('GET', '/v1/tool-source/jobs', undefined, options)
+  }
+
+  getToolSourceJob(id: string, options?: RequestOptions): Promise<ToolSourceJob> {
+    return this.request('GET', `/v1/tool-source/jobs/${encodeURIComponent(id)}`, undefined, options)
+  }
+
+  createToolSourceJob(payload: ToolSourceJobPayload): Promise<ToolSourceJob> {
+    return this.request('POST', '/v1/tool-source/jobs', payload)
+  }
+
+  retryToolSourceJob(id: string): Promise<ToolSourceJob> {
+    return this.request('POST', `/v1/tool-source/jobs/${encodeURIComponent(id)}/retry`, {})
+  }
+
+  toolSourceJobArchiveUrl(id: string): string {
+    return `${this.base}/v1/tool-source/jobs/${encodeURIComponent(id)}/archive`
+  }
+
+  getToolSourceUpload(id: string, options?: RequestOptions): Promise<ToolSourceUploadSession> {
+    return this.request('GET', `/v1/tool-source/uploads/${encodeURIComponent(id)}`, undefined, options)
+  }
+
+  createToolSourceUpload(payload: ToolSourceUploadCreatePayload): Promise<ToolSourceUploadSession> {
+    return this.request('POST', '/v1/tool-source/uploads', payload)
+  }
+
+  uploadToolSourcePart(
+    uploadId: string,
+    partNumber: number,
+    chunk: Blob | ArrayBuffer | Uint8Array,
+    digest: string,
+    options: RequestOptions = {},
+  ): Promise<ToolSourceUploadPartResult> {
+    return this.requestRaw(
+      'PUT',
+      `/v1/tool-source/uploads/${encodeURIComponent(uploadId)}/parts/${partNumber}`,
+      chunk as BodyInit,
+      'application/octet-stream',
+      options,
+      { 'X-Part-SHA256': digest },
+    )
+  }
+
+  /**
+   * Uploads an offline package as binary chunks. An existing upload session is
+   * resumed from its verified part numbers instead of restarting from zero.
+   */
+  async uploadToolSourceArchive(
+    file: Blob,
+    options: ToolSourceUploadOptions = {},
+  ): Promise<{ upload: ToolSourceUploadSession; parts: number }> {
+    const chunkSize = options.chunkSize ?? TOOL_SOURCE_UPLOAD_CHUNK_SIZE
+    const digest = await computeBlobDigests(file, chunkSize, options.signal)
+    if (options.sha256 && options.sha256 !== digest.sha256) throw new Error('离线包摘要不匹配')
+    const totalParts = digest.parts.length
+    const key = `mise-upload:${this.base}:${digest.sha256}:${chunkSize}`
+    const previous = options.uploadId ?? globalThis.localStorage?.getItem(key)
+    let upload: ToolSourceUploadSession | undefined
+    if (previous) {
+      try {
+        upload = await this.getToolSourceUpload(previous, { signal: options.signal })
+      } catch (error) {
+        if (options.uploadId || !(error instanceof ApiError) || error.status !== 404) throw error
+      }
+    }
+    upload ??= await this.createToolSourceUpload({
+      file_name: options.fileName ?? (typeof File !== 'undefined' && file instanceof File ? file.name : 'upload.tar.gz'),
+      size: file.size,
+      parts: totalParts,
+      sha256: digest.sha256,
+    })
+    if (!upload?.id) throw new ApiError(500, 'UPLOAD_SESSION_MISSING', '上传会话缺少 ID')
+    globalThis.localStorage?.setItem(key, upload.id)
+    const verified = new Set([...(upload.verified_parts ?? []), ...(upload.parts ?? [])].map(Number))
+    for (let index = 0; index < totalParts; index++) {
+      const start = index * chunkSize
+      const end = Math.min(file.size, start + chunkSize)
+      if (!verified.has(index)) {
+        await this.uploadToolSourcePart(upload.id, index, file.slice(start, end), digest.parts[index], { signal: options.signal })
+        verified.add(index)
+      }
+      options.onProgress?.({ uploadedBytes: end, totalBytes: file.size, partNumber: index + 1, totalParts })
+    }
+    globalThis.localStorage?.removeItem(key)
+    upload = { ...upload, verified_parts: [...verified].sort((left, right) => left - right) }
+    return { upload, parts: totalParts }
   }
 
   listMiddlewareTemplates(options?: RequestOptions): Promise<ListEnvelope<MiddlewareTemplate>> {

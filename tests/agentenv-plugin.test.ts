@@ -91,6 +91,7 @@ describe('agent environment plugins', () => {
 
     expect(ctx.policy.policyForPath('/control/agentenv/environments')).toEqual({ feature: 'agentenv' })
     expect(ctx.policy.canAccessPath('/control/agentenv/environments')).toBe(true)
+    expect(ctx.policy.policyForPath('/control/agentenv/llm')).toEqual({ feature: 'agentenv' })
   })
 
   it('places the agent surfaces under the workspace rail areas', async () => {
@@ -110,6 +111,12 @@ describe('agent environment plugins', () => {
     for (const id of ['ctrl-baseline-projects', 'ctrl-agentenv-environments', 'ctrl-agentenv-ai-environments']) {
       expect(menu.find((entry) => entry.id === id)?.area, `${id} menu area`).toBe('workspace')
     }
+    expect(menu.find((entry) => entry.id === 'ctrl-agentenv-llm')).toMatchObject({
+      parentId: 'ctrl-agentenv',
+      label: 'LLM配置',
+      path: '/control/agentenv/llm',
+      area: 'workspace',
+    })
     for (const [id, label, path] of [
       ['ctrl-agent-sessions', '会话管理', '/control/agent/sessions'],
       ['ctrl-agent-groups', '资源组', '/control/agent/resource-groups'],

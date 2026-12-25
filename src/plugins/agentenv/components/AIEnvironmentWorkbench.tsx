@@ -3,7 +3,9 @@ import { Alert, Button, Input, Modal, Spin, Tag, Typography, message } from 'ant
 import { Play } from 'lucide-react'
 import { useState } from 'react'
 import { getAIEnvironmentTask, listAIEnvironmentTasks, startAIEnvironmentTask, type AIEnvironmentTask } from '@/api/agent-environment'
+import type { AgentEnvContext } from '../domain/context'
 import { errorMessage } from '../domain/helpers'
+import { ToolchainStatusPanel } from './ToolchainStatusPanel'
 
 const quickTasks = ['检查应用是否正常', '找出最近的报错', '修改配置并验证']
 
@@ -34,7 +36,19 @@ function isLive(run?: AIEnvironmentTask | null): boolean {
  * language; the platform runs the prepared agent CLI inside the group's
  * environment, where both MCP surfaces are already connected.
  */
-export function AIEnvironmentWorkbench({ groupUID, open, onClose }: { groupUID: string; open: boolean; onClose: () => void }) {
+export function AIEnvironmentWorkbench({
+  context,
+  groupUID,
+  environmentId,
+  open,
+  onClose,
+}: {
+  context: AgentEnvContext
+  groupUID: string
+  environmentId?: string
+  open: boolean
+  onClose: () => void
+}) {
   const queryClient = useQueryClient()
   const [prompt, setPrompt] = useState('')
   const [activeRunId, setActiveRunId] = useState('')
@@ -69,6 +83,7 @@ export function AIEnvironmentWorkbench({ groupUID, open, onClose }: { groupUID: 
         <Typography.Text type="secondary">
           AI 已连接到这个应用，并按你选择的范围工作。直接说明要它做什么即可；需要修改时只在试用副本中进行。
         </Typography.Text>
+        {environmentId ? <ToolchainStatusPanel context={context} envId={environmentId} /> : null}
         <div>
           <div className="mb-2 flex flex-wrap gap-2">
             {quickTasks.map((task) => (
