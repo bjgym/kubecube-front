@@ -105,7 +105,7 @@ export const agentenvPlugin: Plugin.Object<void> = {
       area: 'workspace',
       label: '开发工具源',
       showScope: false,
-      policy: { feature: 'agentenv', roles: ['platformAdmin'] },
+      policy: { feature: 'agentenv' },
       component: () => <AgentEnvStandalonePage ctx={ctx} view="tool-source" />,
     })
     ctx.ui.place('page', {

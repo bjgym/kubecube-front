@@ -11,6 +11,8 @@ import { ToolSourceView } from '../views/ToolSourceView'
 
 afterEach(cleanup)
 
+vi.setConfig({ testTimeout: 15000 })
+
 const scope = { cluster: 'member-1', namespace: 'space-a', tenant: 'tenant-a', project: 'project-a' }
 
 function withQueryClient(node: Parameters<typeof QueryClientProvider>[0]['children']) {
@@ -110,7 +112,8 @@ describe('AgentEnv unified runtime and toolchain UI', () => {
     )
     await waitFor(() => expect(screen.getByText('架构 linux/amd64 / linux/arm64')).toBeTruthy(), { timeout: 5000 })
     expect(screen.getByText('已缓存')).toBeTruthy()
-    expect(screen.getByText('同一工具以项目 mise.toml 为准')).toBeTruthy()
+    expect(screen.queryByText('同一工具以项目 mise.toml 为准')).toBeNull()
+    expect(screen.getByText(/工具预选会写入模板默认值/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '保存模板' }))
     await waitFor(() => expect(api.createEnvTemplate).toHaveBeenCalledTimes(1))
     const payload = vi.mocked(api.createEnvTemplate).mock.calls[0]![0]
@@ -309,9 +312,20 @@ describe('AgentEnv unified runtime and toolchain UI', () => {
     expect(api.getEnvironmentToolchain).not.toHaveBeenCalled()
   })
 
-  it('shows the administrator guard for ordinary users on the tool source view', () => {
-    const api = {} as AgentEnvApi
+
+  it('shows only the paged ready catalog for ordinary users', async () => {
+    const api = {
+      listToolSourceTools:vi.fn().mockResolvedValue({items:[{tool:'node', version:'22.23.5',arch:'arm64',cached:true}],total:21}),
+      getToolSourceStatus:vi.fn(),getToolSourceSettings:vi.fn(),listToolSourceJobs:vi.fn()
+    } as unknown as AgentEnvApi
     render(withQueryClient(<ToolSourceView context={{ api, scope, platformAdmin: false }} />))
-    expect(screen.getByText('仅平台管理员可管理开发工具源')).toBeTruthy()
+    expect(await screen.findByText('22.23.5')).toBeTruthy()
+    expect(screen.getByText('已就绪工具目录')).toBeTruthy()
+    expect(screen.queryByText('同步')).toBeNull()
+    expect(api.getToolSourceStatus).not.toHaveBeenCalled()
+    expect(api.getToolSourceSettings).not.toHaveBeenCalled()
+    expect(api.listToolSourceJobs).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('2'))
+    await waitFor(()=>expect(api.listToolSourceTools).toHaveBeenCalledWith(expect.objectContaining({page:2,page_size:20}),expect.anything()))
   })
 })

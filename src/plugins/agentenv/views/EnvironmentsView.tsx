@@ -22,7 +22,7 @@ import { ApiError } from '@/api/http'
 import { agentApi } from '@/api/agent'
 import type { ResourceGroup } from '@/types/agent'
 import type { AgentEnvContext } from '../domain/context'
-import { errorMessage, llmProviderRouteLabel } from '../domain/helpers'
+import { errorMessage, gitRepos, llmProviderRouteLabel } from '../domain/helpers'
 import { bootstrapFailure, middlewareModeLabel, networkModeLabel } from '../domain/labels'
 import { environmentToolchainState, environmentToolchainUpdatedAt, toolchainStateLabel, toolchainTone } from '../domain/toolchain'
 import type { EnvironmentInstance, MiddlewarePreset, ResetEnvironmentPayload } from '../domain/types'
@@ -190,6 +190,7 @@ export function EnvironmentsView({
   })
 
   const selectedTemplate = templates.data?.items.find((item) => item.id === selectedTemplateId)
+  const selectedGitRepos = selectedTemplate ? gitRepos(selectedTemplate.git_config) : []
   const keyTemplate =
     selectedTemplateId || runtimeImage?.trim()
       ? selectedTemplate
@@ -656,7 +657,7 @@ export function EnvironmentsView({
                 children: (
                   <div className="grid gap-3 md:grid-cols-2">
                     <Form.Item name="git_branch" label="Git 分支">
-                      <Input placeholder={selectedTemplate?.git_config?.branch || '使用模板分支'} />
+                      <Input placeholder={selectedGitRepos[0]?.branch || '使用模板分支'} />
                     </Form.Item>
                     <Form.Item name="git_commit" label="Git Commit">
                       <Input placeholder="可选 Commit" />
@@ -715,7 +716,11 @@ export function EnvironmentsView({
                   selectedTemplate.middleware_presets.map((item) => `${item.alias}(${middlewareModeLabel(item.mode)})`).join('、') || '无'
                 }`}
                 description={`模板网络策略 ${networkModeLabel(selectedTemplate.network_policy_spec.mode)}；Git ${
-                  selectedTemplate.git_config.repo_url || '未配置'
+                  selectedGitRepos.length > 1
+                    ? `${selectedGitRepos.length} 个仓库：${selectedGitRepos
+                        .map((repo) => `${repo.repo_url}${repo.subdir ? `（${repo.subdir}）` : ''}`)
+                        .join('、')}`
+                    : selectedGitRepos[0]?.repo_url || '未配置'
                 }；开发工具链 ${
                   selectedTemplate.toolchain?.enabled
                     ? Object.entries(selectedTemplate.toolchain.tools ?? {})

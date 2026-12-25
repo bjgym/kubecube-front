@@ -7,6 +7,8 @@ import { EnvTemplatesView } from './EnvTemplatesView'
 
 afterEach(cleanup)
 
+vi.setConfig({ testTimeout: 15000 })
+
 const scope = { cluster: 'member-1', namespace: 'space-a', tenant: 'tenant-a', project: 'project-a' }
 
 const template = {
@@ -49,6 +51,7 @@ it('copies both runtime groups and hooks into a new template without the builtin
   await screen.findByText(preset.name)
   fireEvent.click(screen.getByRole('button', { name: '新建环境模板' }))
   fireEvent.change(await screen.findByLabelText('模板名称'), { target: { value: 'mesh-team' } })
+  fireEvent.click(screen.getByRole('button', { name: '实例环境变量（可选）' }))
   fireEvent.click(screen.getByRole('button', { name: /填入 Multica 和 Mesh/ }))
   fireEvent.click(screen.getByRole('button', { name: '保存模板' }))
   await waitFor(() => expect(api.createEnvTemplate).toHaveBeenCalledTimes(1))

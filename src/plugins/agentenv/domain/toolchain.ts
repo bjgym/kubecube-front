@@ -1,3 +1,4 @@
+import type { ToolReadiness } from './types'
 import type { EnvironmentInstance, ToolSourceTool, ToolchainConfig } from './types'
 
 export type ToolCacheStatus = 'cached' | 'on_demand' | 'missing' | 'unknown'
@@ -159,4 +160,11 @@ export function environmentToolchainState(env: EnvironmentInstance): string | un
 
 export function environmentToolchainUpdatedAt(env: EnvironmentInstance): string | undefined {
   return env.toolchain?.updated_at ?? env.toolchain?.checked_at ?? env.toolchain_updated_at
+}
+
+export function readinessLabel(info?: ToolReadiness) {
+  if (!info?.readiness) return ''
+  if (info.readiness === 'unavailable') return '清单不可读取'
+  const label = { ready: '制品已就绪', partial: '制品部分就绪', failed: '制品初始化失败', initializing: '制品初始化中' }[info.readiness]
+  return info.counts?.target ? label + ' ' + info.counts.ready + '/' + info.counts.target : label
 }

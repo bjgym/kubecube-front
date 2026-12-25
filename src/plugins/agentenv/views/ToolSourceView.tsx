@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, Plus, RefreshCw, RotateCcw, Trash2, Upload } from '
 import { useEffect, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage } from '../domain/helpers'
-import { toolSourceEntryStatus, toolSourceStatusLabel, toolSourceStatusTone } from '../domain/toolchain'
+import { readinessLabel, toolSourceEntryStatus, toolSourceStatusLabel, toolSourceStatusTone } from '../domain/toolchain'
 import type { ToolSourceJob, ToolSourceJobPayload, ToolSourceSettingsPayload, ToolSourceUpstream } from '../domain/types'
 import { formatBytes, formatDate } from '@/utils/format'
 import { toneTagColor } from '@/shell/components/feedback.tsx'
@@ -24,6 +24,7 @@ import { AgentEnvTable } from '../components/AgentEnvTable'
 type ToolSourceTab = 'catalog' | 'settings' | 'jobs' | 'storage'
 
 interface SettingsFormValues {
+  allow_public?: boolean
   allow_on_demand: boolean
   upstreams: ToolSourceUpstream[]
 }
@@ -74,20 +75,9 @@ function jobFailureText(job: ToolSourceJob): string {
 }
 
 export function ToolSourceView({ context }: { context: AgentEnvContext }) {
-  if (!context.platformAdmin) {
-    return (
-      <Alert
-        type="warning"
-        showIcon
-        title="仅平台管理员可管理开发工具源"
-        description="普通用户只能在模板与环境页查询可用工具，不能访问管理操作或私有上游信息。"
-      />
-    )
-  }
-  return <ToolSourceAdminView context={context} />
-}
-
-function ToolSourceAdminView({ context }: { context: AgentEnvContext }) {
+  const admin = Boolean(context.platformAdmin)
+  const [page, setPage] = useState(1)
+  const [failedOnly, setFailedOnly] = useState(false)
   const queryClient = useQueryClient()
   const [tab, setTab] = useState<ToolSourceTab>('catalog')
   const [toolFilter, setToolFilter] = useState('')
@@ -98,26 +88,32 @@ function ToolSourceAdminView({ context }: { context: AgentEnvContext }) {
   const [uploadMessage, setUploadMessage] = useState('')
 
   const status = useQuery({
+    enabled: admin,
     queryKey: ['agentenv', 'tool-source', 'status'],
     queryFn: ({ signal }) => context.api.getToolSourceStatus({ signal }),
+    refetchInterval: (q) =>
+      q.state.data?.readiness === 'initializing' || q.state.data?.counts?.pending || q.state.data?.counts?.retrying ? 4000 : false,
   })
   const tools = useQuery({
-    queryKey: ['agentenv', 'tool-source', 'tools', toolFilter, archFilter],
+    queryKey: ['agentenv', 'tool-source', 'tools', toolFilter, archFilter, page],
     queryFn: ({ signal }) =>
       context.api.listToolSourceTools(
         {
           tool: toolFilter.trim() || undefined,
           arch: archFilter,
-          page_size: 100,
+          page,
+          page_size: 20,
         },
         { signal },
       ),
   })
   const settings = useQuery({
+    enabled: admin,
     queryKey: ['agentenv', 'tool-source', 'settings'],
     queryFn: ({ signal }) => context.api.getToolSourceSettings({ signal }),
   })
   const jobs = useQuery({
+    enabled: admin,
     queryKey: ['agentenv', 'tool-source', 'jobs'],
     queryFn: ({ signal }) => context.api.listToolSourceJobs({ signal }),
     refetchInterval: (query) =>
@@ -127,6 +123,7 @@ function ToolSourceAdminView({ context }: { context: AgentEnvContext }) {
   useEffect(() => {
     if (!settings.data) return
     settingsForm.setFieldsValue({
+      allow_public: settings.data.allow_public,
       allow_on_demand: settings.data.allow_on_demand,
       upstreams: settings.data.upstreams ?? [],
     })
@@ -143,6 +140,7 @@ function ToolSourceAdminView({ context }: { context: AgentEnvContext }) {
     mutationFn: (values: SettingsFormValues) => {
       const payload: ToolSourceSettingsPayload = {
         revision: settings.data?.revision ?? '',
+        allow_public: values.allow_public,
         allow_on_demand: Boolean(values.allow_on_demand),
         upstreams: (values.upstreams ?? []).map((upstream) => ({
           id: upstream.id?.trim() ?? '',
@@ -186,7 +184,7 @@ function ToolSourceAdminView({ context }: { context: AgentEnvContext }) {
   })
   const uploadArchive = useMutation({
     mutationFn: async (file: File) => {
-      setUploadMessage('正在创建上传会话…')
+      setUploadMessage('正在计算离线包和分片摘要…')
       const uploaded = await context.api.uploadToolSourceArchive(file, {
         onProgress: ({ partNumber, totalParts }) => setUploadMessage(`正在上传分片 ${partNumber}/${totalParts}…`),
       })
@@ -204,6 +202,13 @@ function ToolSourceAdminView({ context }: { context: AgentEnvContext }) {
     },
   })
   const offline = status.data?.mode === 'offline'
+  const failures = status.data?.targets?.filter((t) => t.status === 'failed') ?? []
+  const retryFailures = (targets: typeof failures) =>
+    createJob.mutate({
+      operation: 'reconcile',
+      targets: [...new Set(targets.map((t) => t.spec))],
+      platforms: [...new Set(targets.map((t) => t.platform))],
+    })
   const toolItems = tools.data?.items ?? []
   const jobItems = jobs.data?.items ?? []
   const archOptions = [...new Set(['amd64', 'arm64', ...toolItems.map((item) => item.arch)])]
@@ -249,8 +254,9 @@ function ToolSourceAdminView({ context }: { context: AgentEnvContext }) {
             icon={<RefreshCw size={14} />}
             loading={status.isFetching || tools.isFetching || jobs.isFetching}
             onClick={() => {
-              void status.refetch()
               void tools.refetch()
+              if (!admin) return
+              void status.refetch()
               void settings.refetch()
               void jobs.refetch()
             }}
@@ -259,34 +265,67 @@ function ToolSourceAdminView({ context }: { context: AgentEnvContext }) {
           </Button>
         }
       />
-      <Alert
-        type="info"
-        showIcon
-        title="系统级，共享给所有环境"
-        description="开发工具源管理整个平台的制品缓存、只读上游与同步任务。普通用户只能在模板和环境页查询可用工具，不能访问管理操作或私有上游信息。"
-      />
-      {status.error ? <Alert type="error" showIcon title="制品源状态读取失败" description={errorMessage(status.error)} /> : null}
-      <Panel>
-        <PanelBody>
-          <Space size={[8, 8]} wrap>
-            <Tag>当前清单 {status.data?.revision || '—'}</Tag>
-            <Tag>{modeLabel(status.data?.mode)}模式</Tag>
-            <Tag color={toneTagColor(status.data?.allow_on_demand ? 'success' : 'neutral')}>
-              {status.data?.allow_on_demand ? '允许回源' : '已关闭回源'}
-            </Tag>
-            <Typography.Text type="secondary">
-              已用 {formatBytes(status.data?.used_bytes, 'B')} / 总容量 {formatBytes(status.data?.total_bytes, 'B')}
-            </Typography.Text>
-          </Space>
-        </PanelBody>
-      </Panel>
+      {admin && (
+        <>
+          {status.error ? <Alert type="error" showIcon title="制品源状态读取失败" description={errorMessage(status.error)} /> : null}
+          <Panel>
+            <PanelBody>
+              <Space size={[8, 8]} wrap>
+                {status.data && <Tag color="green">服务可访问</Tag>}
+                {status.data?.readiness && (
+                  <Tag color={status.data.readiness === 'ready' ? 'green' : 'orange'}>{readinessLabel(status.data)}</Tag>
+                )}
+                {status.data?.by_platform?.map((row) => (
+                  <Tag key={row.platform}>
+                    {row.platform} {row.ready}/{row.target}
+                  </Tag>
+                ))}
+                {failures.length > 0 && <Button onClick={() => setFailedOnly(!failedOnly)}>失败项 {failures.length}</Button>}
+                <Tag>当前清单 {status.data?.revision || '—'}</Tag>
+                <Tag>{modeLabel(status.data?.mode)}模式</Tag>
+                <Tag color={toneTagColor(status.data?.allow_on_demand ? 'success' : 'neutral')}>
+                  {status.data?.allow_on_demand ? '允许回源' : '已关闭回源'}
+                </Tag>
+                <Typography.Text type="secondary">
+                  已用 {formatBytes(status.data?.used_bytes, 'B')} / 总容量 {formatBytes(status.data?.total_bytes, 'B')}
+                </Typography.Text>
+              </Space>
+            </PanelBody>
+          </Panel>
+          {status.data?.catalog_error && (
+            <Alert
+              type="error"
+              title={status.data.catalog_error}
+              action={<Button onClick={() => submitOperation('reconcile')}>重试读取</Button>}
+            />
+          )}
+          {failedOnly && failures.length > 0 && (
+            <Panel>
+              <PanelBody>
+                <Button loading={createJob.isPending} onClick={() => retryFailures(failures)}>
+                  重试全部失败项
+                </Button>
+                {failures.map((t) => (
+                  <div className="flex items-center gap-2" key={t.platform + t.spec}>
+                    <Typography.Text code>{t.spec}</Typography.Text>
+                    {t.platform} · 已尝试 {t.attempts} 次 · {t.message}
+                    <Button type="link" onClick={() => retryFailures([t])}>
+                      重试
+                    </Button>
+                  </div>
+                ))}
+              </PanelBody>
+            </Panel>
+          )}
+        </>
+      )}
       <Tabs
-        activeKey={tab}
+        activeKey={admin ? tab : 'catalog'}
         onChange={(key) => setTab(key as ToolSourceTab)}
         items={[
           {
             key: 'catalog',
-            label: '工具目录',
+            label: admin ? '工具目录' : '已就绪工具目录',
             children: (
               <div className="grid min-w-0 gap-3">
                 <div className="flex flex-wrap items-center gap-2">
@@ -296,7 +335,10 @@ function ToolSourceAdminView({ context }: { context: AgentEnvContext }) {
                     className="w-56"
                     placeholder="按工具过滤"
                     value={toolFilter}
-                    onChange={(event) => setToolFilter(event.target.value)}
+                    onChange={(event) => {
+                      setPage(1)
+                      setToolFilter(event.target.value)
+                    }}
                   />
                   <Select
                     allowClear
@@ -304,23 +346,28 @@ function ToolSourceAdminView({ context }: { context: AgentEnvContext }) {
                     className="w-40"
                     placeholder="全部架构"
                     value={archFilter}
-                    onChange={(value: string | undefined) => setArchFilter(value)}
+                    onChange={(value: string | undefined) => {
+                      setPage(1)
+                      setArchFilter(value)
+                    }}
                     options={archOptions}
                   />
-                  <Space className="ml-auto" wrap>
-                    <Button loading={createJob.isPending} onClick={() => submitOperation('sync')}>
-                      同步
-                    </Button>
-                    <Button loading={createJob.isPending} onClick={() => submitOperation('import')}>
-                      导入
-                    </Button>
-                    <Button loading={createJob.isPending} onClick={() => submitOperation('export')}>
-                      导出
-                    </Button>
-                    <Button loading={createJob.isPending} onClick={() => submitOperation('verify')}>
-                      校验
-                    </Button>
-                  </Space>
+                  {admin && (
+                    <Space className="ml-auto" wrap>
+                      <Button loading={createJob.isPending} onClick={() => submitOperation('sync')}>
+                        同步
+                      </Button>
+                      <Button loading={createJob.isPending} onClick={() => submitOperation('import')}>
+                        导入
+                      </Button>
+                      <Button loading={createJob.isPending} onClick={() => submitOperation('export')}>
+                        导出
+                      </Button>
+                      <Button loading={createJob.isPending} onClick={() => submitOperation('verify')}>
+                        校验
+                      </Button>
+                    </Space>
+                  )}
                 </div>
                 {tools.error ? <Alert type="error" showIcon title="工具目录读取失败" description={errorMessage(tools.error)} /> : null}
                 <AgentEnvTable
@@ -328,7 +375,14 @@ function ToolSourceAdminView({ context }: { context: AgentEnvContext }) {
                   size="small"
                   loading={tools.isLoading}
                   dataSource={toolItems}
-                  pagination={{ pageSize: 20, hideOnSinglePage: true }}
+                  pagination={{
+                    current: page,
+                    onChange: setPage,
+                    total: tools.data?.total,
+                    showSizeChanger: false,
+                    pageSize: 20,
+                    hideOnSinglePage: true,
+                  }}
                   scroll={{ x: 1080 }}
                   columns={[
                     { title: '工具', dataIndex: 'tool', width: 120 },
@@ -393,7 +447,10 @@ function ToolSourceAdminView({ context }: { context: AgentEnvContext }) {
                       valuePropName="checked"
                       extra={offline ? '离线模式优先于回源开关，当前不可开启。' : '关闭后仅使用已缓存制品，缺失项会明确提示离线缺失。'}
                     >
-                      <Switch disabled={offline} />
+                      <Switch disabled={offline || status.data?.limits?.allow_on_demand === false} />
+                    </Form.Item>
+                    <Form.Item name="allow_public" label="允许白名单公网回源" valuePropName="checked" hidden={!status.data?.limits}>
+                      <Switch disabled={offline || !status.data?.limits?.allow_public} />
                     </Form.Item>
                     <Form.Item label="当前配置修订号">
                       <Input value={settings.data?.revision || status.data?.revision || '—'} readOnly />
@@ -666,7 +723,7 @@ function ToolSourceAdminView({ context }: { context: AgentEnvContext }) {
               </div>
             ),
           },
-        ]}
+        ].filter((item) => admin || item.key === 'catalog')}
       />
     </section>
   )

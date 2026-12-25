@@ -20,9 +20,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FitAddon } from '@xterm/addon-fit'
 import type { Terminal } from '@xterm/xterm'
 import type { AgentEnvContext } from '../domain/context'
-import { errorMessage } from '../domain/helpers'
+import { errorMessage, gitRepos } from '../domain/helpers'
 import { bootstrapFailure, gatewayTypeLabel, middlewareModeLabel } from '../domain/labels'
-import type { EnvironmentInstance, EnvironmentStatus, ExposedEndpoint } from '../domain/types'
+import type { EnvironmentGitConfig, EnvironmentInstance, EnvironmentStatus, ExposedEndpoint } from '../domain/types'
 import { DynamicMiddlewaresPanel } from './DynamicMiddlewaresPanel'
 import { StateBlock } from './StateBlock'
 import { ToolchainStatusPanel, environmentSupportsToolchain } from './ToolchainStatusPanel'
@@ -166,7 +166,7 @@ function OverviewPanel({
 }: {
   context: AgentEnvContext
   status: EnvironmentStatus
-  git?: { repo_url?: string; branch?: string; commit?: string; subdir?: string }
+  git?: EnvironmentGitConfig
   exposeError: string
   exposeLoading: boolean
   unexposeLoading: boolean
@@ -177,6 +177,7 @@ function OverviewPanel({
 }) {
   const runtime = status.runtime
   const failure = bootstrapFailure(status.environment)
+  const repos = gitRepos(git)
   return (
     <>
       {failure ? <Alert type="error" showIcon title="初始化失败" description={failure} /> : null}
@@ -209,14 +210,18 @@ function OverviewPanel({
         <Panel>
           <PanelBody>
             <Section title="Git 工作区">
-              {git?.repo_url ? (
-                <div className="grid gap-2 text-sm">
-                  <span className="font-mono break-all">{git.repo_url}</span>
-                  <Space size={[6, 6]} wrap>
-                    <Tag>{git.branch || '默认分支'}</Tag>
-                    {git.commit ? <Tag>{git.commit}</Tag> : null}
-                    {git.subdir ? <Tag>{git.subdir}</Tag> : null}
-                  </Space>
+              {repos.length ? (
+                <div className="grid gap-3 text-sm">
+                  {repos.map((repo, index) => (
+                    <div className="grid gap-1.5" key={`${repo.repo_url}-${index}`}>
+                      <span className="font-mono break-all">{repo.repo_url}</span>
+                      <Space size={[6, 6]} wrap>
+                        <Tag>{repo.branch || '默认分支'}</Tag>
+                        {repo.commit ? <Tag>{repo.commit}</Tag> : null}
+                        {repo.subdir ? <Tag>{repo.subdir}</Tag> : null}
+                      </Space>
+                    </div>
+                  ))}
                 </div>
               ) : (
                 <Typography.Text type="secondary">模板未配置 Git 仓库</Typography.Text>

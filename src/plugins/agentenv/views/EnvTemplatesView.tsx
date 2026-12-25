@@ -1,3 +1,4 @@
+import { readinessLabel } from '../domain/toolchain'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Alert,
@@ -18,7 +19,16 @@ import {
 import { Copy, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
-import { cloneEnvironmentTemplate, clonePreset, errorMessage, lines, llmProviderRouteLabel } from '../domain/helpers'
+import {
+  buildGitConfig,
+  cloneEnvironmentTemplate,
+  clonePreset,
+  errorMessage,
+  gitRepos,
+  isSafeGitSubdir,
+  lines,
+  llmProviderRouteLabel,
+} from '../domain/helpers'
 import {
   normalizeToolchain,
   toolSourceAggregateStatus,
@@ -32,6 +42,7 @@ import {
 } from '../domain/toolchain'
 import type {
   DynamicMiddlewarePolicy,
+  EnvironmentGitRepo,
   EnvironmentSQLScript,
   EnvironmentTemplate,
   EnvironmentVariable,
@@ -63,13 +74,7 @@ interface TemplateFormValues {
   shm_size?: string
   middleware_presets: PresetForm[]
   dynamic_middleware_policy: DynamicMiddlewarePolicy
-  git_config: {
-    repo_url?: string
-    branch?: string
-    commit?: string
-    auth_secret_name?: string
-    subdir?: string
-  }
+  git_repos: EnvironmentGitRepo[]
   wait_tcp_targets?: string
   sql_scripts_json?: string
   bootstrap_script?: string
@@ -154,7 +159,7 @@ function formValues(template: EnvironmentTemplate): TemplateFormValues {
       spec_json: pretty(preset.spec_override),
     })),
     dynamic_middleware_policy: dynamicPolicyValues(template.dynamic_middleware_policy),
-    git_config: { ...template.git_config },
+    git_repos: gitRepos(template.git_config),
     wait_tcp_targets: (template.bootstrap_hooks?.wait_tcp_targets ?? []).join('\n'),
     sql_scripts_json: pretty(template.bootstrap_hooks?.sql_scripts),
     bootstrap_script: template.bootstrap_hooks?.bootstrap_script ?? '',
@@ -259,7 +264,14 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
     queryKey: ['agentenv', 'tool-source-tools'],
     queryFn: async ({ signal }) => {
       if (typeof context.api.listToolSourceTools !== 'function') return { items: [], total: 0 }
-      return context.api.listToolSourceTools({ page_size: 200 }, { signal })
+      const result = await context.api.listToolSourceTools({ page: 1, page_size: 50 }, { signal })
+      const items = [...result.items]
+      for (let page = 2; items.length < (result.total ?? 0); page++) {
+        const next = await context.api.listToolSourceTools({ page, page_size: 50 }, { signal })
+        if (!next.items.length) break
+        items.push(...next.items)
+      }
+      return { ...result, items: items.filter((t) => !t.missing && t.available !== false && t.cached !== false) }
     },
     enabled: Boolean(editorTitle),
     staleTime: 30_000,
@@ -344,7 +356,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
           ...values.dynamic_middleware_policy,
           allowed_templates: values.dynamic_middleware_policy.allowed_templates ?? [],
         },
-        git_config: { ...base.git_config, ...values.git_config, repo_url: values.git_config.repo_url?.trim() || '' },
+        git_config: buildGitConfig(base.git_config, values.git_repos ?? []),
         bootstrap_hooks: buildBootstrapHooks(base, values, sqlScripts),
         network_policy_spec: {
           ...base.network_policy_spec,
@@ -420,7 +432,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
   return (
     <section className="grid min-w-0 grid-cols-1 gap-3" data-testid="agentenv-env-templates-view">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-ink-sub">定义 Runtime、Browser、Git、Bootstrap、网络策略和中间件绑定。</span>
+        <span className="text-ink-sub">定义 Runtime、Browser、Git、内置 shell 脚本、网络策略和中间件绑定。</span>
         <Button className="ml-auto" icon={<RefreshCw size={14} />} loading={templates.isFetching} onClick={() => void templates.refetch()}>
           刷新
         </Button>
@@ -579,107 +591,128 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
             </Form.Item>
           </div>
 
-          <Panel className="mb-3">
-            <PanelBody>
-              <Section
-                title="开发工具链（可选）"
-                description="工具预选会写入模板默认值，不是全局预装；同一工具以项目 mise.toml 为准。没有预选时不强制选择开发语言。"
-              >
-                <Form.Item name="toolchain_enabled" label="启用模板工具预选" valuePropName="checked">
-                  <Switch />
-                </Form.Item>
-                <Alert
-                  className="mb-3"
-                  type="info"
-                  showIcon
-                  title="同一工具以项目 mise.toml 为准"
-                  description="预选只是该环境的用户级默认值，项目同名声明会覆盖模板。预选不是全局预装，也不会强制选择开发语言。"
-                />
-                {toolSourceToolsQuery.error ? (
-                  <Alert
-                    className="mb-3"
-                    type="warning"
-                    showIcon
-                    title="工具目录读取失败"
-                    description={errorMessage(toolSourceToolsQuery.error)}
-                  />
-                ) : null}
-                <Form.List name="toolchain_tools">
-                  {(fields, { add, remove }) => (
-                    <>
-                      {fields.map((field) => {
-                        const current = watchedToolchainTools[field.name] ?? {}
-                        const tool = current.tool
-                        const version = current.version
-                        const versions = toolSourceVersions(toolSourceItems, tool)
-                        const versionOptions = versions.map((item) => ({ value: item, label: item }))
-                        if (version && !versions.includes(version)) {
-                          versionOptions.unshift({ value: version, label: `${version}（当前）` })
+          <Collapse
+            size="small"
+            className="mb-3"
+            items={[
+              {
+                key: 'toolchain',
+                forceRender: true,
+                label: '开发工具链（可选）',
+                children: (
+                  <>
+                    <p className="mb-3 mt-0 text-xs text-ink-weak">
+                      工具预选会写入模板默认值，不是全局预装；同一工具以项目 mise.toml 为准。没有预选时不强制选择开发语言。
+                    </p>
+                    <Form.Item name="toolchain_enabled" label="启用模板工具预选" valuePropName="checked">
+                      <Switch />
+                    </Form.Item>
+                    {toolSourceToolsQuery.data?.readiness && toolSourceToolsQuery.data.readiness !== 'ready' && (
+                      <Alert
+                        className="mb-3"
+                        type="warning"
+                        showIcon
+                        title={readinessLabel(toolSourceToolsQuery.data)}
+                        action={
+                          context.platformAdmin ? (
+                            <a href="/control/agentenv/tool-source" target="_blank" rel="noreferrer">
+                              查看开发工具源
+                            </a>
+                          ) : null
                         }
-                        const toolOptions = [...new Set([...availableToolNames, ...(tool ? [tool] : [])])].map((item) => ({
-                          value: item,
-                          label: item,
-                        }))
-                        const archs = toolSourceArchs(toolSourceItems, tool, version)
-                        const cacheStatus = toolSourceAggregateStatus(toolSourceItems, tool, version)
-                        return (
-                          <Card className="mb-2" tone="sunken" key={field.key}>
-                            <div className="grid gap-3 md:grid-cols-2">
-                              <Form.Item
-                                name={[field.name, 'tool']}
-                                label="工具"
-                                rules={[
-                                  { required: true, message: '请选择工具' },
-                                  {
-                                    validator: async (_rule, value: string | undefined) => {
-                                      if (!value) return
-                                      const rows = (form.getFieldValue('toolchain_tools') as Array<{ tool?: string }> | undefined) ?? []
-                                      if (rows.filter((row) => row?.tool === value).length > 1) {
-                                        throw new Error(`工具 ${value} 已选择，不能重复`)
-                                      }
-                                    },
-                                  },
-                                ]}
-                              >
-                                <Select
-                                  showSearch
-                                  optionFilterProp="label"
-                                  placeholder="选择工具"
-                                  options={toolOptions}
-                                  onChange={() => form.setFieldValue(['toolchain_tools', field.name, 'version'], undefined)}
-                                />
-                              </Form.Item>
-                              <Form.Item name={[field.name, 'version']} label="版本" rules={[{ required: true, message: '请选择版本' }]}>
-                                <Select
-                                  showSearch
-                                  optionFilterProp="label"
-                                  placeholder={tool ? '选择版本' : '先选择工具'}
-                                  disabled={!tool}
-                                  options={versionOptions}
-                                />
-                              </Form.Item>
-                            </div>
-                            <Space size={[6, 6]} wrap>
-                              <Tag>架构 {archs.length ? archs.join(' / ') : '未知'}</Tag>
-                              <Tag color={toneTagColor(toolSourceStatusTone(cacheStatus))}>{toolSourceStatusLabel(cacheStatus)}</Tag>
-                            </Space>
-                            <div className="mt-2">
-                              <Button danger size="small" onClick={() => remove(field.name)}>
-                                移除工具
-                              </Button>
-                            </div>
-                          </Card>
-                        )
-                      })}
-                      <Button size="small" icon={<Plus size={13} />} onClick={() => add({ tool: undefined, version: undefined })}>
-                        添加工具预选
-                      </Button>
-                    </>
-                  )}
-                </Form.List>
-              </Section>
-            </PanelBody>
-          </Panel>
+                      />
+                    )}
+                    {toolSourceToolsQuery.error ? (
+                      <Alert
+                        className="mb-3"
+                        type="warning"
+                        showIcon
+                        title="工具目录读取失败"
+                        description={errorMessage(toolSourceToolsQuery.error)}
+                      />
+                    ) : null}
+                    <Form.List name="toolchain_tools">
+                      {(fields, { add, remove }) => (
+                        <>
+                          {fields.map((field) => {
+                            const current = watchedToolchainTools[field.name] ?? {}
+                            const tool = current.tool
+                            const version = current.version
+                            const versions = toolSourceVersions(toolSourceItems, tool)
+                            const versionOptions = versions.map((item) => ({ value: item, label: item }))
+                            if (version && !versions.includes(version)) {
+                              versionOptions.unshift({ value: version, label: `${version}（当前）` })
+                            }
+                            const toolOptions = [...new Set([...availableToolNames, ...(tool ? [tool] : [])])].map((item) => ({
+                              value: item,
+                              label: item,
+                            }))
+                            const archs = toolSourceArchs(toolSourceItems, tool, version)
+                            const cacheStatus = toolSourceAggregateStatus(toolSourceItems, tool, version)
+                            return (
+                              <Card className="mb-2" tone="sunken" key={field.key}>
+                                <div className="grid gap-3 md:grid-cols-2">
+                                  <Form.Item
+                                    name={[field.name, 'tool']}
+                                    label="工具"
+                                    rules={[
+                                      { required: true, message: '请选择工具' },
+                                      {
+                                        validator: async (_rule, value: string | undefined) => {
+                                          if (!value) return
+                                          const rows = (form.getFieldValue('toolchain_tools') as Array<{ tool?: string }> | undefined) ?? []
+                                          if (rows.filter((row) => row?.tool === value).length > 1) {
+                                            throw new Error(`工具 ${value} 已选择，不能重复`)
+                                          }
+                                        },
+                                      },
+                                    ]}
+                                  >
+                                    <Select
+                                      showSearch
+                                      optionFilterProp="label"
+                                      placeholder="选择工具"
+                                      options={toolOptions}
+                                      onChange={() => form.setFieldValue(['toolchain_tools', field.name, 'version'], undefined)}
+                                    />
+                                  </Form.Item>
+                                  <Form.Item
+                                    name={[field.name, 'version']}
+                                    label="版本"
+                                    rules={[{ required: true, message: '请选择版本' }]}
+                                  >
+                                    <Select
+                                      showSearch
+                                      optionFilterProp="label"
+                                      placeholder={tool ? '选择版本' : '先选择工具'}
+                                      disabled={!tool}
+                                      options={versionOptions}
+                                    />
+                                  </Form.Item>
+                                </div>
+                                <Space size={[6, 6]} wrap>
+                                  <Tag>架构 {archs.length ? archs.join(' / ') : '未知'}</Tag>
+                                  <Tag color={toneTagColor(toolSourceStatusTone(cacheStatus))}>{toolSourceStatusLabel(cacheStatus)}</Tag>
+                                </Space>
+                                <div className="mt-2">
+                                  <Button danger size="small" onClick={() => remove(field.name)}>
+                                    移除工具
+                                  </Button>
+                                </div>
+                              </Card>
+                            )
+                          })}
+                          <Button size="small" icon={<Plus size={13} />} onClick={() => add({ tool: undefined, version: undefined })}>
+                            添加工具预选
+                          </Button>
+                        </>
+                      )}
+                    </Form.List>
+                  </>
+                ),
+              },
+            ]}
+          />
 
           <Collapse
             size="small"
@@ -713,34 +746,89 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
               {
                 key: 'git',
                 forceRender: true,
-                label: 'Git 与 Bootstrap（可选）',
+                label: 'Git 仓库（可选）',
+                children: (
+                  <Form.List name="git_repos">
+                    {(fields, { add, remove }) => (
+                      <>
+                        {fields.map((field) => (
+                          <Card className="mb-2" tone="sunken" key={field.key}>
+                            <div className="grid gap-3 md:grid-cols-2">
+                              <Form.Item
+                                name={[field.name, 'repo_url']}
+                                label="Git 仓库地址"
+                                rules={[{ required: true, whitespace: true, message: '请输入 Git 仓库地址' }]}
+                              >
+                                <Input placeholder="https://..." />
+                              </Form.Item>
+                              <Form.Item name={[field.name, 'branch']} label="分支">
+                                <Input placeholder="main" />
+                              </Form.Item>
+                              <Form.Item name={[field.name, 'commit']} label="Commit">
+                                <Input placeholder="可选" />
+                              </Form.Item>
+                              <Form.Item
+                                name={[field.name, 'subdir']}
+                                label="子目录"
+                                rules={[
+                                  {
+                                    validator: async (_rule, value: string | undefined) => {
+                                      const current = value?.trim() ?? ''
+                                      const rows = (form.getFieldValue('git_repos') as EnvironmentGitRepo[] | undefined) ?? []
+                                      const multiple = rows.length > 1
+                                      if (multiple && !current) {
+                                        throw new Error('配置多个 Git 仓库时，每个仓库必须填写唯一的子目录')
+                                      }
+                                      if (current && !isSafeGitSubdir(current)) {
+                                        throw new Error(`Git 仓库子目录不合法：${current}`)
+                                      }
+                                      if (multiple && current && rows.filter((row) => (row?.subdir?.trim() ?? '') === current).length > 1) {
+                                        throw new Error(`Git 仓库子目录重复：${current}`)
+                                      }
+                                    },
+                                  },
+                                ]}
+                              >
+                                <Input placeholder="多仓库必填，例如 frontend" />
+                              </Form.Item>
+                              <Form.Item name={[field.name, 'auth_secret_name']} label="Git 凭据 Secret">
+                                <Input placeholder="可选 Secret 名称" />
+                              </Form.Item>
+                            </div>
+                            <Button danger size="small" onClick={() => remove(field.name)}>
+                              移除仓库
+                            </Button>
+                          </Card>
+                        ))}
+                        <Button size="small" icon={<Plus size={13} />} onClick={() => add({ repo_url: '', branch: 'main' })}>
+                          添加 Git 仓库
+                        </Button>
+                      </>
+                    )}
+                  </Form.List>
+                ),
+              },
+            ]}
+          />
+
+          <Collapse
+            size="small"
+            className="mb-3"
+            items={[
+              {
+                key: 'shell',
+                forceRender: true,
+                label: '内置 shell 脚本（可选）',
                 children: (
                   <>
-                    <div className="grid gap-3 md:grid-cols-2">
-                      <Form.Item name={['git_config', 'repo_url']} label="Git 仓库地址">
-                        <Input placeholder="https://..." />
-                      </Form.Item>
-                      <Form.Item name={['git_config', 'branch']} label="分支">
-                        <Input placeholder="main" />
-                      </Form.Item>
-                      <Form.Item name={['git_config', 'commit']} label="Commit">
-                        <Input placeholder="可选" />
-                      </Form.Item>
-                      <Form.Item name={['git_config', 'subdir']} label="子目录">
-                        <Input placeholder="可选" />
-                      </Form.Item>
-                      <Form.Item name={['git_config', 'auth_secret_name']} label="Git 凭据 Secret">
-                        <Input placeholder="可选 Secret 名称" />
-                      </Form.Item>
-                      <Form.Item name="wait_tcp_targets" label="等待 TCP 目标">
-                        <Input.TextArea rows={2} placeholder={'每行一个 host:port'} />
-                      </Form.Item>
-                    </div>
+                    <Form.Item name="wait_tcp_targets" label="等待 TCP 目标">
+                      <Input.TextArea rows={2} placeholder={'每行一个 host:port'} />
+                    </Form.Item>
                     <Form.Item name="sql_scripts_json" label="SQL Seed 脚本（JSON 数组）">
                       <Input.TextArea rows={3} placeholder='[{"alias":"main","script":"SELECT 1"}]' />
                     </Form.Item>
                     <div className="grid gap-3 md:grid-cols-2">
-                      <Form.Item name="bootstrap_script" label="Bootstrap 脚本">
+                      <Form.Item name="bootstrap_script" label="内置 shell 脚本">
                         <Input.TextArea rows={6} />
                       </Form.Item>
                       <Form.Item name="reset_script" label="Reset 脚本">
@@ -753,90 +841,99 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
             ]}
           />
 
-          <Panel className="mb-3">
-            <PanelBody>
-              <Section title="实例环境变量">
-                {runtimePreset && !editingBase?.id && (
-                  <Button
-                    className="mb-3"
-                    onClick={() => {
-                      const current = form.getFieldValue('env_schema') ?? []
-                      const keys = new Set(current.map((item: EnvironmentVariable) => item.key))
-                      const additions = (runtimePreset.env_schema ?? []).filter(
-                        (item) => (item.group === 'mesh' || item.group === 'multica') && !keys.has(item.key),
-                      )
-                      form.setFieldsValue({
-                        runtime_image: runtimePreset.runtime_image,
-                        env_schema: [...current, ...additions],
-                        bootstrap_script: form.getFieldValue('bootstrap_script') || runtimePreset.bootstrap_hooks?.bootstrap_script,
-                        reset_script: form.getFieldValue('reset_script') || runtimePreset.bootstrap_hooks?.reset_script,
-                      })
-                    }}
-                  >
-                    使用 Ubuntu 运行时并填入 Multica 和 Mesh 配置
-                  </Button>
-                )}
-                <p className="mb-3 text-ink-sub">
-                  可在模板中设置服务地址、工作区和 Profile 默认值。创建实例时按需启用参数组，并选择凭据或输入 Token。
-                </p>
-                <Form.List name="env_schema">
-                  {(fields, { add, remove }) => (
-                    <>
-                      {fields.map((field) => (
-                        <Card className="mb-2" tone="sunken" key={field.key}>
-                          <div className="grid gap-3 md:grid-cols-2">
-                            <Form.Item name={[field.name, 'key']} label="变量名" rules={[{ required: true, message: '请输入变量名' }]}>
-                              <Input placeholder="MULTICA_SERVER_URL" />
-                            </Form.Item>
-                            <Form.Item
-                              name={[field.name, 'label']}
-                              label="显示名称"
-                              rules={[{ required: true, message: '请输入显示名称' }]}
-                            >
-                              <Input placeholder="Multica Server URL" />
-                            </Form.Item>
-                            <Form.Item name={[field.name, 'type']} label="类型" rules={[{ required: true }]}>
-                              <Select
-                                options={[
-                                  { value: 'string', label: '字符串' },
-                                  { value: 'url', label: 'HTTP(S) URL' },
-                                  { value: 'secret', label: '密钥' },
-                                ]}
-                              />
-                            </Form.Item>
-                            <Form.Item name={[field.name, 'group']} label="参数组">
-                              <Input placeholder="multica 或 mesh，留空表示始终启用" />
-                            </Form.Item>
-                            <Form.Item name={[field.name, 'default']} label="非密默认值">
-                              <Input placeholder="密钥类型不能设置默认值" />
-                            </Form.Item>
-                            <Form.Item name={[field.name, 'credential_type']} label="凭据类型">
-                              <Select
-                                allowClear
-                                options={[
-                                  { value: 'multica_token', label: 'Multica Token' },
-                                  { value: 'mesh_token', label: 'Mesh Token' },
-                                ]}
-                              />
-                            </Form.Item>
-                            <Form.Item name={[field.name, 'required']} label="组启用时必填" valuePropName="checked">
-                              <Switch />
-                            </Form.Item>
-                          </div>
-                          <Button danger size="small" onClick={() => remove(field.name)}>
-                            移除变量
-                          </Button>
-                        </Card>
-                      ))}
-                      <Button size="small" icon={<Plus size={13} />} onClick={() => add({ type: 'string', required: false })}>
-                        添加环境变量
+          <Collapse
+            size="small"
+            className="mb-3"
+            items={[
+              {
+                key: 'env',
+                forceRender: true,
+                label: '实例环境变量（可选）',
+                children: (
+                  <>
+                    {runtimePreset && !editingBase?.id && (
+                      <Button
+                        className="mb-3"
+                        onClick={() => {
+                          const current = form.getFieldValue('env_schema') ?? []
+                          const keys = new Set(current.map((item: EnvironmentVariable) => item.key))
+                          const additions = (runtimePreset.env_schema ?? []).filter(
+                            (item) => (item.group === 'mesh' || item.group === 'multica') && !keys.has(item.key),
+                          )
+                          form.setFieldsValue({
+                            runtime_image: runtimePreset.runtime_image,
+                            env_schema: [...current, ...additions],
+                            bootstrap_script: form.getFieldValue('bootstrap_script') || runtimePreset.bootstrap_hooks?.bootstrap_script,
+                            reset_script: form.getFieldValue('reset_script') || runtimePreset.bootstrap_hooks?.reset_script,
+                          })
+                        }}
+                      >
+                        使用 Ubuntu 运行时并填入 Multica 和 Mesh 配置
                       </Button>
-                    </>
-                  )}
-                </Form.List>
-              </Section>
-            </PanelBody>
-          </Panel>
+                    )}
+                    <p className="mb-3 text-ink-sub">
+                      可在模板中设置服务地址、工作区和 Profile 默认值。创建实例时按需启用参数组，并选择凭据或输入 Token。
+                    </p>
+                    <Form.List name="env_schema">
+                      {(fields, { add, remove }) => (
+                        <>
+                          {fields.map((field) => (
+                            <Card className="mb-2" tone="sunken" key={field.key}>
+                              <div className="grid gap-3 md:grid-cols-2">
+                                <Form.Item name={[field.name, 'key']} label="变量名" rules={[{ required: true, message: '请输入变量名' }]}>
+                                  <Input placeholder="MULTICA_SERVER_URL" />
+                                </Form.Item>
+                                <Form.Item
+                                  name={[field.name, 'label']}
+                                  label="显示名称"
+                                  rules={[{ required: true, message: '请输入显示名称' }]}
+                                >
+                                  <Input placeholder="Multica Server URL" />
+                                </Form.Item>
+                                <Form.Item name={[field.name, 'type']} label="类型" rules={[{ required: true }]}>
+                                  <Select
+                                    options={[
+                                      { value: 'string', label: '字符串' },
+                                      { value: 'url', label: 'HTTP(S) URL' },
+                                      { value: 'secret', label: '密钥' },
+                                    ]}
+                                  />
+                                </Form.Item>
+                                <Form.Item name={[field.name, 'group']} label="参数组">
+                                  <Input placeholder="multica 或 mesh，留空表示始终启用" />
+                                </Form.Item>
+                                <Form.Item name={[field.name, 'default']} label="非密默认值">
+                                  <Input placeholder="密钥类型不能设置默认值" />
+                                </Form.Item>
+                                <Form.Item name={[field.name, 'credential_type']} label="凭据类型">
+                                  <Select
+                                    allowClear
+                                    options={[
+                                      { value: 'multica_token', label: 'Multica Token' },
+                                      { value: 'mesh_token', label: 'Mesh Token' },
+                                    ]}
+                                  />
+                                </Form.Item>
+                                <Form.Item name={[field.name, 'required']} label="组启用时必填" valuePropName="checked">
+                                  <Switch />
+                                </Form.Item>
+                              </div>
+                              <Button danger size="small" onClick={() => remove(field.name)}>
+                                移除变量
+                              </Button>
+                            </Card>
+                          ))}
+                          <Button size="small" icon={<Plus size={13} />} onClick={() => add({ type: 'string', required: false })}>
+                            添加环境变量
+                          </Button>
+                        </>
+                      )}
+                    </Form.List>
+                  </>
+                ),
+              },
+            ]}
+          />
 
           <Panel className="mb-3">
             <PanelBody>

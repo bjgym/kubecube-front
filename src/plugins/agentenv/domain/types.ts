@@ -115,12 +115,21 @@ export interface MiddlewarePreset {
   reset_hook?: string
 }
 
+export interface EnvironmentGitRepo {
+  repo_url: string
+  branch?: string
+  commit?: string
+  auth_secret_name?: string
+  subdir?: string
+}
+
 export interface EnvironmentGitConfig {
   repo_url: string
   branch?: string
   commit?: string
   auth_secret_name?: string
   subdir?: string
+  repos?: EnvironmentGitRepo[]
 }
 
 export interface EnvironmentSQLScript {
@@ -543,12 +552,23 @@ export interface ToolSourceTool {
   status?: string
 }
 
-export interface ToolSourceToolList {
+export interface ToolReadiness {
+  readiness?: 'ready' | 'partial' | 'failed' | 'initializing' | 'unavailable'
+  counts?: { target: number; ready: number; failed?: number; pending?: number; retrying?: number }
+}
+
+export interface ToolSourceToolList extends ToolReadiness {
   items: ToolSourceTool[]
   total?: number
 }
 
-export interface ToolSourceStatus {
+export interface ToolSourceStatus extends ToolReadiness {
+  limits?: { allow_on_demand: boolean; allow_public: boolean }
+  targets?: { platform: string; spec: string; status: string; message?: string; attempts: number; next_retry?: string }[]
+  catalog_error?: string
+  index_digest?: string
+  by_platform?: { platform: string; target: number; ready: number }[]
+  allow_public?: boolean
   revision: string
   total_bytes: number
   used_bytes: number
@@ -573,12 +593,14 @@ export interface ToolSourceUpstream {
 }
 
 export interface ToolSourceSettings {
+  allow_public?: boolean
   revision: string
   allow_on_demand: boolean
   upstreams: ToolSourceUpstream[]
 }
 
 export interface ToolSourceSettingsPayload {
+  allow_public?: boolean
   revision: string
   allow_on_demand: boolean
   upstreams: ToolSourceUpstream[]
@@ -642,8 +664,9 @@ export interface ToolSourceUploadPartResult {
 
 export interface ToolSourceUploadCreatePayload {
   file_name?: string
-  size?: number
-  sha256?: string
+  size: number
+  parts: number
+  sha256: string
   operation?: string
   [key: string]: unknown
 }

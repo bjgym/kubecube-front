@@ -1,3 +1,4 @@
+import { computeBlobDigests } from './upload-hash'
 import type {
   ApplicationBlueprint,
   ApplicationBlueprintPayload,
@@ -118,12 +119,14 @@ export class AgentEnvApi {
     body: BodyInit | undefined,
     contentType: string | undefined,
     options: RequestOptions = {},
+    extraHeaders: Record<string, string> = {},
   ): Promise<T> {
     const response = await fetch(`${this.base}${path}`, {
       method,
       credentials: 'same-origin',
       headers: {
         Accept: 'application/json',
+        ...extraHeaders,
         ...(contentType ? { 'Content-Type': contentType } : {}),
       },
       ...(body !== undefined ? { body } : {}),
@@ -327,6 +330,7 @@ export class AgentEnvApi {
     uploadId: string,
     partNumber: number,
     chunk: Blob | ArrayBuffer | Uint8Array,
+    digest: string,
     options: RequestOptions = {},
   ): Promise<ToolSourceUploadPartResult> {
     return this.requestRaw(
@@ -335,6 +339,7 @@ export class AgentEnvApi {
       chunk as BodyInit,
       'application/octet-stream',
       options,
+      { 'X-Part-SHA256': digest },
     )
   }
 
@@ -347,40 +352,38 @@ export class AgentEnvApi {
     options: ToolSourceUploadOptions = {},
   ): Promise<{ upload: ToolSourceUploadSession; parts: number }> {
     const chunkSize = options.chunkSize ?? TOOL_SOURCE_UPLOAD_CHUNK_SIZE
-    const totalParts = Math.max(1, Math.ceil(file.size / chunkSize))
-    let upload = options.uploadId
-      ? await this.getToolSourceUpload(options.uploadId, { signal: options.signal })
-      : await this.createToolSourceUpload({
-          file_name: options.fileName ?? (file instanceof File ? file.name : 'upload.tar.gz'),
-          size: file.size,
-          ...(options.sha256 ? { sha256: options.sha256 } : {}),
-        })
-    if (!upload?.id) throw new ApiError(500, 'UPLOAD_SESSION_MISSING', '上传会话缺少 ID')
-    const verified = new Set(
-      [...(upload.verified_parts ?? []), ...(upload.parts ?? [])].map((part) => Number(part)).filter(Number.isFinite),
-    )
-    for (let partNumber = 1; partNumber <= totalParts; partNumber += 1) {
-      if (verified.has(partNumber)) {
-        options.onProgress?.({
-          uploadedBytes: Math.min(file.size, partNumber * chunkSize),
-          totalBytes: file.size,
-          partNumber,
-          totalParts,
-        })
-        continue
+    const digest = await computeBlobDigests(file, chunkSize, options.signal)
+    if (options.sha256 && options.sha256 !== digest.sha256) throw new Error('离线包摘要不匹配')
+    const totalParts = digest.parts.length
+    const key = `mise-upload:${this.base}:${digest.sha256}:${chunkSize}`
+    const previous = options.uploadId ?? globalThis.localStorage?.getItem(key)
+    let upload: ToolSourceUploadSession | undefined
+    if (previous) {
+      try {
+        upload = await this.getToolSourceUpload(previous, { signal: options.signal })
+      } catch (error) {
+        if (options.uploadId || !(error instanceof ApiError) || error.status !== 404) throw error
       }
-      const start = (partNumber - 1) * chunkSize
-      const end = Math.min(file.size, start + chunkSize)
-      const chunk = file.slice(start, end)
-      await this.uploadToolSourcePart(upload.id, partNumber, chunk, { signal: options.signal })
-      verified.add(partNumber)
-      options.onProgress?.({
-        uploadedBytes: end,
-        totalBytes: file.size,
-        partNumber,
-        totalParts,
-      })
     }
+    upload ??= await this.createToolSourceUpload({
+      file_name: options.fileName ?? (typeof File !== 'undefined' && file instanceof File ? file.name : 'upload.tar.gz'),
+      size: file.size,
+      parts: totalParts,
+      sha256: digest.sha256,
+    })
+    if (!upload?.id) throw new ApiError(500, 'UPLOAD_SESSION_MISSING', '上传会话缺少 ID')
+    globalThis.localStorage?.setItem(key, upload.id)
+    const verified = new Set([...(upload.verified_parts ?? []), ...(upload.parts ?? [])].map(Number))
+    for (let index = 0; index < totalParts; index++) {
+      const start = index * chunkSize
+      const end = Math.min(file.size, start + chunkSize)
+      if (!verified.has(index)) {
+        await this.uploadToolSourcePart(upload.id, index, file.slice(start, end), digest.parts[index], { signal: options.signal })
+        verified.add(index)
+      }
+      options.onProgress?.({ uploadedBytes: end, totalBytes: file.size, partNumber: index + 1, totalParts })
+    }
+    globalThis.localStorage?.removeItem(key)
     upload = { ...upload, verified_parts: [...verified].sort((left, right) => left - right) }
     return { upload, parts: totalParts }
   }
