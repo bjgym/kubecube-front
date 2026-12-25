@@ -144,9 +144,9 @@ export class AgentEnvApi {
       }
     }
     if (!response.ok) {
-      if (response.status === 401) this.hooks.onUnauthorized?.()
       const code = typeof parsed.code === 'string' ? parsed.code : 'HTTP_ERROR'
       const message = typeof parsed.error === 'string' ? parsed.error : `请求失败（HTTP ${response.status}）`
+      if (response.status === 401 && code !== 'UPSTREAM_AUTH_DENIED') this.hooks.onUnauthorized?.()
       throw new ApiError(response.status, code, message)
     }
     return parsed as T
