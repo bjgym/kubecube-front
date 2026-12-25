@@ -25,7 +25,6 @@ export function McpOnboardingDialog({
   title,
   description,
   endpoint,
-  additionalEndpoints = [],
   token,
   configs,
   onClose,
@@ -34,7 +33,6 @@ export function McpOnboardingDialog({
   title: string
   description?: ReactNode
   endpoint: string
-  additionalEndpoints?: { label: string; endpoint: string }[]
   token: string
   configs: McpClientConfig[]
   onClose: () => void
@@ -74,16 +72,6 @@ export function McpOnboardingDialog({
             </Typography.Text>
           </div>
         </div>
-        {additionalEndpoints.map((item) => (
-          <div key={`${item.label}-${item.endpoint}`}>
-            <Typography.Text strong>{item.label}</Typography.Text>
-            <div className="mt-2 break-all">
-              <Typography.Text code copyable>
-                {item.endpoint}
-              </Typography.Text>
-            </div>
-          </div>
-        ))}
         <div>
           <Typography.Text strong>一次性令牌</Typography.Text>
           <Input.TextArea

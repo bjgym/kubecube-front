@@ -4,9 +4,7 @@ import { Alert, Button, Modal, Popconfirm, Segmented, Space, Table, Tag, Tooltip
 import { Copy, KeyRound, Plus, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
-import { listAIEnvironments } from '@/api/agent-environment'
 import { useAuthState } from '@/shell/auth-service'
-import { useFeatureState } from '@/shell/feature-service'
 import type { Tone } from '@/shell/components/feedback.tsx'
 import { EmptyState, LoadingState, StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar, SectionTitle } from '@/shell/components/primitives.tsx'
@@ -21,7 +19,7 @@ import {
   sessionModeLabel,
   sessionPhaseLabel,
 } from '@/domain/agent-session'
-import { agentEnvironmentMcpEndpoint, agentMcpClientConfigs, agentMcpEndpoint } from '@/domain/agent-onboarding'
+import { agentMcpClientConfigs, agentMcpEndpoint } from '@/domain/agent-onboarding'
 import { userFacingError } from '../../shared'
 import { formatDate, fromNow } from '@/utils/format'
 import { useAgentAccess } from '../use-access'
@@ -68,12 +66,6 @@ export function SessionsView({
   const namespace = group.metadata.namespace || ''
   const name = group.metadata.name
   const groupCluster = cluster || group.spec.cluster || ''
-  const groupUID = group.metadata.uid || group.status?.groupUID || ''
-  const features = useFeatureState()
-  // The agent environment is optional: only ask for it when the component is
-  // on and a token is being shown, so a console without agentenv never calls
-  // an endpoint that does not exist.
-  const environmentEnabled = Boolean(features.features.agentenv) && import.meta.env.VITE_USE_MOCK !== 'true'
 
   const sessions = useQuery({
     queryKey: ['agent', 'sessions', groupCluster, namespace, name],
@@ -81,12 +73,6 @@ export function SessionsView({
     refetchInterval: () => (autoOnboard ? 1000 : false),
   })
   const sessionItems = sessions.data?.items ?? []
-  const aiEnvironment = useQuery({
-    queryKey: ['agent', 'ai-environment', groupUID],
-    queryFn: ({ signal }) => listAIEnvironments(groupUID, signal).then((items) => items[0] ?? null),
-    enabled: environmentEnabled && Boolean(revealed) && Boolean(groupUID),
-    retry: false,
-  })
   const permissions = useAgentPermissions(api, namespace, !restricted)
   const createPermission = useAgentAccess({
     cluster: groupCluster,
@@ -282,11 +268,6 @@ export function SessionsView({
       : trashedSessions.length > 0
         ? '暂无进行中的会话，已撤销或过期的记录在回收站'
         : '该资源组下暂无会话'
-
-  const environmentEndpoint =
-    environmentEnabled && aiEnvironment.data?.state === 'ready' && revealed
-      ? agentEnvironmentMcpEndpoint(window.location.origin)
-      : undefined
 
   return (
     <div>
@@ -515,15 +496,10 @@ export function SessionsView({
         <McpOnboardingDialog
           open
           title={`接入 AI · ${revealed.name}`}
-          description={
-            environmentEndpoint
-              ? '令牌只属于当前会话；平台只保存 jti，关闭后不能恢复明文。该会话同时接通了资源组的智能体环境，配置中已包含两个 MCP 入口，共用同一个令牌。'
-              : '令牌只属于当前会话；平台只保存 jti，关闭后不能恢复明文。'
-          }
+          description="令牌只属于当前会话；平台只保存 jti，关闭后不能恢复明文。"
           endpoint={agentMcpEndpoint(window.location.origin)}
-          additionalEndpoints={environmentEndpoint ? [{ label: '智能体环境 MCP Endpoint', endpoint: environmentEndpoint }] : undefined}
           token={revealed.token}
-          configs={agentMcpClientConfigs(agentMcpEndpoint(window.location.origin), revealed.token, environmentEndpoint)}
+          configs={agentMcpClientConfigs(agentMcpEndpoint(window.location.origin), revealed.token)}
           onClose={() => setRevealed(null)}
         />
       ) : null}
