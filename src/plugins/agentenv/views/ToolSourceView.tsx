@@ -271,9 +271,9 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
           <Panel>
             <PanelBody>
               <Space size={[8, 8]} wrap>
-                {status.data && <Tag color="green">服务可访问</Tag>}
+                {status.data && <Tag color={toneTagColor('success')}>服务可访问</Tag>}
                 {status.data?.readiness && (
-                  <Tag color={status.data.readiness === 'ready' ? 'green' : 'orange'}>{readinessLabel(status.data)}</Tag>
+                  <Tag color={toneTagColor(status.data.readiness === 'ready' ? 'success' : 'warning')}>{readinessLabel(status.data)}</Tag>
                 )}
                 {status.data?.by_platform?.map((row) => (
                   <Tag key={row.platform}>

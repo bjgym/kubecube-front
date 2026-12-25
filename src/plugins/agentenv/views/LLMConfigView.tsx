@@ -584,7 +584,7 @@ export function LLMConfigView({
           <Form.Item
             label="模型目录"
             required
-            extra="仅当 OpenAI Chat 接口也支持 /v1/responses 时，为该模型开启兼容选项供 Codex 使用。原生 Responses 路由自动生效。"
+            extra="仅记录模型能力，不控制 Codex 配置生成；Codex 配置默认生成，代理只透传 /v1/responses，上游需支持该接口。"
           >
             <Form.List name="models">
               {(fields, { add, remove }) => (
@@ -595,7 +595,7 @@ export function LLMConfigView({
                     <span>上下文窗口</span>
                     <span>最大输出</span>
                     <span>思考等级</span>
-                    <span title="仅当 OpenAI Chat 接口同时支持 /v1/responses 时开启，原生 Responses 路由自动生效">兼容 Responses</span>
+                    <span title="仅记录模型能力，不控制 Codex 配置生成；上游需支持 /v1/responses">兼容 Responses</span>
                     <span />
                   </div>
                   {fields.map((field) => (
