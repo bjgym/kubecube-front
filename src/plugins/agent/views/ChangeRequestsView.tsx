@@ -1,5 +1,7 @@
+import { agentRequestFromSearch } from '@/domain/agent-navigation'
+import { matchRequest, queueDelay, sameRequest, type RequestTarget } from '@/domain/approval-search'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Descriptions, Input, Modal, Popconfirm, Space, Table, Typography, message } from 'antd'
+import { Alert, Button, Descriptions, Input, Select, Modal, Popconfirm, Space, Table, Typography, message } from 'antd'
 import { Rocket, RefreshCw, XCircle } from 'lucide-react'
 import { useRef, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
@@ -116,23 +118,28 @@ function ChangeRequestDetail({ change }: { change: AgentChangeRequest }) {
 }
 
 /** 变更单：AI 在沙箱产出的变更，由人审批并在外部通道落地后记录结果。 */
-export function ChangeRequestsView({ api }: { api: AgentApi }) {
+export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search?: string }) {
   const queryClient = useQueryClient()
-  const [detail, setDetail] = useState<AgentChangeRequest | null>(null)
+  const [focused, setFocused] = useState<RequestTarget | null>(() => agentRequestFromSearch(search))
+  const setDetail = (record: AgentChangeRequest | null) => setFocused(record?.metadata ?? null)
+  const [keyword, setKeyword] = useState('')
+  const [phaseFilter, setPhaseFilter] = useState('')
   const [rejectTarget, setRejectTarget] = useState<AgentChangeRequest | null>(null)
   const [rejectReason, setRejectReason] = useState('')
 
   const changes = useQuery({
     queryKey: ['agent', 'changes'],
     queryFn: () => api.listChangeRequests(),
-    refetchInterval: (query) => {
-      const items = query.state.data?.items
-      if (!items?.some((change) => change.status?.phase === 'Pending')) return false
-      const attempts = query.state.dataUpdateCount + query.state.fetchFailureCount
-      return attempts < 12 ? 5000 : false
-    },
+    refetchInterval: (q) =>
+      queueDelay(
+        q.state.status === 'error',
+        !!q.state.data?.items.some((c) => c.status?.phase === 'Pending'),
+        q.state.dataUpdateCount + q.state.errorUpdateCount,
+        !q.state.data?.items.length,
+      ),
   })
 
+  const detail = focused ? changes.data?.items.find((c) => sameRequest(c.metadata, focused)) : null
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['agent', 'changes'] })
 
   const mutate = (action: 'approve' | 'land' | 'reject' | 'cancel') => ({
@@ -187,7 +194,10 @@ export function ChangeRequestsView({ api }: { api: AgentApi }) {
       title: `审批通过变更单 ${change.metadata.name}？`,
       content: (
         <div>
-          审批只记录决定，不会应用资源；达到所需审批人数后由控制器推进阶段。
+          <ChangeRequestDetail change={change} />
+          <p>
+            目标清单 · {change.spec.changeSet.namespace} / {change.spec.changeSet.configMapRef}
+          </p>
           <ChangeRequestIdentity change={change} />
         </div>
       ),
@@ -219,10 +229,24 @@ export function ChangeRequestsView({ api }: { api: AgentApi }) {
             </Button>
           }
         />
+        {focused && changes.isSuccess && !detail && (
+          <Alert type="warning" message="未找到指定变更单，可能已过期或无权查看" closable onClose={() => setFocused(null)} />
+        )}
+        <Space className="mb-2" wrap>
+          <Input allowClear placeholder="按编号、空间或 UID 查找" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
+          <Select
+            aria-label="变更单阶段"
+            value={phaseFilter}
+            onChange={setPhaseFilter}
+            options={[{ value: '', label: '全部阶段' }, ...Object.entries(phaseLabel).map(([value, label]) => ({ value, label }))]}
+          />
+        </Space>
         <Table<AgentChangeRequest>
           rowKey={(change) => change.metadata.uid || change.metadata.name}
           loading={changes.isLoading}
-          dataSource={changes.data?.items}
+          dataSource={changes.data?.items.filter(
+            (c) => matchRequest(c.metadata, keyword) && (!phaseFilter || (c.status?.phase || 'Pending') === phaseFilter),
+          )}
           pagination={false}
           size="small"
           locale={{ emptyText: '暂无变更单' }}

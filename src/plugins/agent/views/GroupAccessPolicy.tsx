@@ -279,7 +279,20 @@ export function GroupAccessPolicy({
       return
     }
     setError('')
-    save.mutate({ operationLimits: limits })
+    Modal.confirm({
+      title: '变更全组操作上限 · ' + name,
+      content: (
+        <div>
+          影响本组全部会话。请核对新旧上限。
+          <pre className="max-h-72 overflow-auto whitespace-pre-wrap">
+            {JSON.stringify({ 原上限: operationLimits, 新上限: limits }, null, 2)}
+          </pre>
+        </div>
+      ),
+      okText: '确认更新',
+      cancelText: '取消',
+      onOk: () => save.mutateAsync({ operationLimits: limits }),
+    })
   }
 
   const submitCapabilities = async () => {
@@ -295,7 +308,22 @@ export function GroupAccessPolicy({
       return
     }
     setError('')
-    save.mutate({ environmentPolicy: policy })
+    const wider = !!environmentPolicy.allowedCapabilities?.length && !policy.allowedCapabilities?.length
+    Modal.confirm({
+      title: wider ? '允许范围将从指定能力扩大到不限' : '确认变更全组环境能力',
+      content: (
+        <div>
+          对 {name} 当前及未来的所有会话生效。拒绝项仍优先。
+          <pre className="max-h-72 overflow-auto whitespace-pre-wrap">
+            {JSON.stringify({ 原规则: environmentPolicy, 新规则: policy }, null, 2)}
+          </pre>
+        </div>
+      ),
+      okText: '确认更新',
+      okButtonProps: { danger: wider },
+      cancelText: '取消',
+      onOk: () => save.mutateAsync({ environmentPolicy: policy }),
+    })
   }
 
   const removeBinding = (binding: AgentHelmReleaseBinding) => {
@@ -325,7 +353,7 @@ export function GroupAccessPolicy({
                 <div className="min-w-0">
                   <Typography.Text strong>默认读取</Typography.Text>
                   <Typography.Paragraph type="secondary" className="!mt-1 !mb-0 text-xs">
-                    允许会话读取组成员；读取内容按类别分别授权，不开启「完整 YAML」时会话只能看到基本信息。
+                    基本信息、事件、日志与完整 YAML 分别授权。空清单沿用基本信息、事件和日志。暂停默认读取不撤销额外授权。
                   </Typography.Paragraph>
                 </div>
                 <Button
@@ -518,6 +546,7 @@ export function GroupAccessPolicy({
                             size="small"
                             icon={<KeyRound size={13} />}
                             data-test={`helm-binding-connect-${binding.name}`}
+                            aria-label={'接入 AI · Helm ' + binding.name}
                             onClick={() => onConnectHelm(binding)}
                           >
                             接入 AI

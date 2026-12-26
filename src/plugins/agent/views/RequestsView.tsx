@@ -1,3 +1,5 @@
+import { agentRequestFromSearch } from '@/domain/agent-navigation'
+import { matchRequest, queueDelay } from '@/domain/approval-search'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Descriptions, Input, Modal, Segmented, Space, Spin, Table, Tag, Typography, message } from 'antd'
 import { CheckCircle2, Eye, RefreshCw, ShieldCheck, XCircle } from 'lucide-react'
@@ -28,16 +30,13 @@ const phaseLabel: Record<string, string> = {
   Cancelled: '已取消',
 }
 
-type PhaseFilter = '' | 'Pending' | 'Approved' | 'Rejected'
+type PhaseFilter = '' | 'Pending' | 'Approved' | 'Rejected' | 'Expired' | 'Cancelled'
 type Decision = 'approve' | 'reject'
 
 interface RequestIdentity {
   namespace: string
   name: string
 }
-
-const REQUEST_POLL_INTERVAL_MS = 5_000
-const REQUEST_POLL_LIMIT = 12
 
 function RequestDetail({
   view,
@@ -148,10 +147,12 @@ function AccessTag({ view }: { view: AgentPermissionRequestView }) {
 }
 
 /** 权限申请队列：审批 AI 的额外读取范围；变更单在「审批」菜单内切换。 */
-export function RequestsView({ api }: { api: AgentApi }) {
+export function RequestsView({ api, search = '' }: { api: AgentApi; search?: string }) {
   const queryClient = useQueryClient()
   const [phase, setPhase] = useState<PhaseFilter>('')
-  const [detailKey, setDetailKey] = useState<RequestIdentity | null>(null)
+  const [detailKey, setDetailKey] = useState<RequestIdentity | null>(() => agentRequestFromSearch(search))
+  const [keyword, setKeyword] = useState('')
+  const [mine, setMine] = useState(false)
   const [decision, setDecision] = useState<Decision | null>(null)
   const [rejectReason, setRejectReason] = useState('')
 
@@ -159,14 +160,13 @@ export function RequestsView({ api }: { api: AgentApi }) {
     queryKey: ['agent', 'permission-requests', phase],
     queryFn: () => api.listPermissionRequests(phase ? { phase } : {}),
     retry: false,
-    refetchInterval: (query) => {
-      const items = query.state.data?.items
-      if (!items?.some((row) => row.request.status?.phase === 'Pending')) return false
-      // Successful and failed reads both consume the budget. A transient
-      // failure therefore cannot turn a pending queue into an endless poll.
-      const attempts = query.state.dataUpdateCount + query.state.fetchFailureCount
-      return attempts < REQUEST_POLL_LIMIT ? REQUEST_POLL_INTERVAL_MS : false
-    },
+    refetchInterval: (q) =>
+      queueDelay(
+        q.state.status === 'error',
+        !!q.state.data?.items.some((row) => row.request.status?.phase === 'Pending'),
+        q.state.dataUpdateCount + q.state.errorUpdateCount,
+        !q.state.data?.items.length,
+      ),
   })
 
   const rows = requests.data?.items ?? []
@@ -313,6 +313,8 @@ export function RequestsView({ api }: { api: AgentApi }) {
                 { value: 'Pending', label: '待审批' },
                 { value: 'Approved', label: '已通过' },
                 { value: 'Rejected', label: '已驳回' },
+                { value: 'Expired', label: '已过期' },
+                { value: 'Cancelled', label: '已取消' },
               ]}
             />
           }
@@ -322,10 +324,18 @@ export function RequestsView({ api }: { api: AgentApi }) {
             </Button>
           }
         />
+        <Space wrap className="mb-2">
+          <Input allowClear placeholder="按编号、空间或 UID 查找" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
+          <Button type={mine ? 'primary' : 'default'} onClick={() => setMine(!mine)}>
+            待我处理
+          </Button>
+        </Space>
         <Table<AgentPermissionRequestView>
           rowKey={(view) => view.request.metadata.uid || view.request.metadata.name}
           loading={requests.isLoading}
-          dataSource={rows}
+          dataSource={rows.filter(
+            (v) => matchRequest(v.request.metadata, keyword) && (!mine || (v.decidable && v.request.status?.phase === 'Pending')),
+          )}
           pagination={false}
           size="small"
           locale={{ emptyText: '暂无与当前身份相关的申请' }}

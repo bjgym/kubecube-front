@@ -73,7 +73,7 @@ export function SessionModificationPolicyFields({
     const available = defaultApprovalToolsForKinds(kinds, draft.allowedTools)
     setSelectedTools((current) => {
       const kept = current.filter((tool) => available.includes(tool))
-      return kept.length ? kept : available
+      return kept
     })
   }
 
@@ -82,7 +82,7 @@ export function SessionModificationPolicyFields({
     const available = defaultApprovalToolsForKinds(selectedKinds, tools)
     setSelectedTools((current) => {
       const kept = current.filter((tool) => available.includes(tool))
-      return kept.length ? kept : available
+      return kept
     })
   }
 

@@ -442,6 +442,20 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
           description={modificationReasonLabel(status.message)}
         />
       ) : null}
+      {status?.phase === 'Unknown' && (
+        <Alert
+          type="warning"
+          message="只核对结果，请勿重复提交"
+          description={
+            <>
+              <Typography.Text copyable>{'request=' + view.request.metadata.namespace + '/' + view.request.metadata.name}</Typography.Text>
+              <div>
+                <Typography.Text copyable>{[target.cluster, target.namespace, target.kind, target.name].join('/')}</Typography.Text>
+              </div>
+            </>
+          }
+        />
+      )}
       {execution ? (
         <Alert
           className="mt-3"
@@ -497,7 +511,12 @@ export function ModificationRequestsView({
     queryKey: ['agent', 'modification-requests', phase],
     queryFn: () => api.listModificationRequests(phase ? { phase } : {}),
     retry: false,
-    refetchInterval: (query) => (query.state.data?.items.some(isActive) ? POLL_INTERVAL_MS : false),
+    refetchInterval: (query) =>
+      query.state.data?.items.some(isActive)
+        ? POLL_INTERVAL_MS
+        : query.state.status === 'error' || query.state.data?.items.length
+          ? false
+          : 30000,
   })
 
   const rows = useMemo(() => {

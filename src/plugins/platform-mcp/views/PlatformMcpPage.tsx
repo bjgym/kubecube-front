@@ -53,7 +53,13 @@ const grantColumns: TableColumnsType<PlatformMcpGrant> = [
   {
     title: '授权能力',
     key: 'tools',
-    render: (_value, row) => <Typography.Text className="text-xs">{toolsLabel(row)}</Typography.Text>,
+    render: (_value, row) => (
+      <details>
+        <summary>{toolsLabel(row)}</summary>
+        <Typography.Text copyable>{row.id}</Typography.Text>
+        <div className="break-all">{row.tools?.join('、') || '全部可授权能力'}</div>
+      </details>
+    ),
   },
   { title: '创建时间', dataIndex: 'createdAt', key: 'createdAt', render: (value: string) => formatDate(value) },
   { title: '有效期至', dataIndex: 'expiresAt', key: 'expiresAt', render: (value: string) => formatDate(value) },
@@ -230,13 +236,16 @@ export function PlatformMcpPage({ ctx, api }: { ctx: Context; api?: PlatformMcpA
             智能体环境手工管理
           </Button>
         ) : null}
+        {features.features.mcp && ctx.policy?.canAccessPath('/control/agent/sessions') && (
+          <Button onClick={() => void ctx.router.navigate('/control/agent/sessions')}>查看所有会话</Button>
+        )}
         {features.features.mcp ? (
           <Button
             icon={<Boxes size={14} />}
             onClick={() => void ctx.router.navigate('/control/agent/resource-groups')}
             data-test="platform-mcp-resource-groups"
           >
-            资源组会话管理
+            管理资源组
           </Button>
         ) : null}
       </Space>
@@ -306,6 +315,7 @@ export function PlatformMcpPage({ ctx, api }: { ctx: Context; api?: PlatformMcpA
       </Panel>
 
       <GrantCreateModal
+        onRetry={() => void capabilitiesQuery.refetch()}
         open={createOpen}
         capabilities={capabilities}
         capabilitiesLoading={capabilitiesQuery.isLoading}

@@ -64,7 +64,7 @@ export function GroupDefaultScope({ api, group, restricted = false }: { api: Age
             {permissions.isError
               ? userFacingError(permissions.error)
               : paused
-                ? '本组会话已暂停读取组成员。'
+                ? '本组会话已暂停默认读取。已发放的额外授权仍按各自范围生效。'
                 : '本组会话默认可读组成员；额外读取在会话中追加。'}
           </Typography.Text>
         </div>
@@ -87,7 +87,7 @@ export function GroupDefaultScope({ api, group, restricted = false }: { api: Age
         ) : baseline ? (
           <Popconfirm
             title="暂停组默认读取？"
-            description="暂停后，本组会话将不能再读取组成员，直到恢复。"
+            description="暂停后，组默认读取失效。请另行检查额外授权。"
             okText="暂停"
             okButtonProps={{ danger: true }}
             cancelText="取消"

@@ -97,7 +97,22 @@ export function SessionModificationPolicyDialog({
       return
     }
     setSaveError('')
-    save.mutate(sessionPolicySpecFromDraft(draft))
+    const proposed = sessionPolicySpecFromDraft(draft)
+    if (draft.members.length && JSON.stringify(draft.members) !== JSON.stringify(baseDraft.members)) {
+      Modal.confirm({
+        title: '确认自动执行的默认审批 · ' + context.name,
+        content: (
+          <div>
+            <p>以下成员及工具命中后可跳过人工确认。决策时限 {draft.decisionTimeout || '按平台规则'}，管理员保护规则仍优先。</p>
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap">{JSON.stringify(proposed.defaultApprovedMembers, null, 2)}</pre>
+          </div>
+        ),
+        okText: '确认默认审批',
+        okButtonProps: { danger: true },
+        cancelText: '返回修改',
+        onOk: () => save.mutateAsync(proposed),
+      })
+    } else save.mutate(proposed)
   }
 
   return (

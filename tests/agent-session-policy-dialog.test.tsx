@@ -227,8 +227,8 @@ describe('session modification policy dialog', () => {
       )!,
     )
 
-    // A DaemonSet cannot scale, so selecting it drops scale from the tools and
-    // defaults to the three tools it does support.
+    expect(selectionTags('session-policy-tool-select')).toEqual([])
+    for (const tool of ['更换容器镜像', '重启工作负载', '删除工作负载']) await clickSelectOption('session-policy-tool-select', tool)
     await waitFor(() => expect(selectionTags('session-policy-tool-select')).toEqual(['更换容器镜像', '重启工作负载', '删除工作负载']))
     expect(selectionTags('session-policy-tool-select')).not.toContain('调整工作负载副本数')
 
@@ -242,6 +242,8 @@ describe('session modification policy dialog', () => {
     expect(memberRows()[1]).not.toContain('调整工作负载副本数')
 
     fireEvent.click(button('save-session-policy'))
+    expect(api.updateSessionModificationApproval).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole('button', { name: '确认默认审批' }))
     await waitFor(() =>
       expect(api.updateSessionModificationApproval).toHaveBeenCalledWith(
         'online-shop',
@@ -316,6 +318,9 @@ describe('session modification policy dialog', () => {
     expect(screen.getByText('尚未配置')).toBeTruthy()
     expect(document.querySelector('[data-test="clear-session-policy"]')).toBeNull()
     await clickSelectOption('session-policy-member-select', 'Deployment / shop-web')
+    expect(selectionTags('session-policy-tool-select')).toEqual([])
+    for (const tool of ['调整工作负载副本数', '更换容器镜像', '重启工作负载', '删除工作负载'])
+      await clickSelectOption('session-policy-tool-select', tool)
     await waitFor(() => expect(selectionTags('session-policy-tool-select')).toHaveLength(4))
     fireEvent.click(button('add-session-policy-members'))
     await waitFor(() => expect(memberRows()).toHaveLength(1))
@@ -323,6 +328,8 @@ describe('session modification policy dialog', () => {
     expect(memberRows()[0]).toContain('保存时由服务端按组成员解析')
 
     fireEvent.click(button('save-session-policy'))
+    expect(api.updateSessionModificationApproval).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole('button', { name: '确认默认审批' }))
     await waitFor(() =>
       expect(api.updateSessionModificationApproval).toHaveBeenCalledWith(
         'online-shop',

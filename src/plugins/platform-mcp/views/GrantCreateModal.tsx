@@ -1,4 +1,4 @@
-import { Alert, Checkbox, Form, Input, Modal, Select } from 'antd'
+import { Button, Alert, Checkbox, Form, Input, Modal, Select } from 'antd'
 import { useEffect } from 'react'
 import type { PlatformMcpCapability, PlatformMcpGrantInput } from '../domain/types'
 
@@ -28,6 +28,7 @@ export function GrantCreateModal({
   capabilities,
   capabilitiesLoading,
   capabilitiesError,
+  onRetry,
   submitting,
   error,
   onCancel,
@@ -37,6 +38,7 @@ export function GrantCreateModal({
   capabilities: PlatformMcpCapability[]
   capabilitiesLoading: boolean
   capabilitiesError?: string | null
+  onRetry?: () => void
   submitting: boolean
   error: string | null
   onCancel: () => void
@@ -74,7 +76,8 @@ export function GrantCreateModal({
           type="warning"
           showIcon
           title="平台能力列表加载失败"
-          description="仍可创建授权，但无法在表单中限定工具；不选择能力会授权全部可授权平台能力。请在签发前确认平台工具清单。"
+          action={<Button onClick={onRetry}>重试加载</Button>}
+          description="请选择至少一项能力。仅显式勾选授权全部才会发送无限定的工具清单。重试不会清空已填内容。"
           className="mb-3"
         />
       ) : null}
