@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Alert, Button, Input, Select, Space, Table, Typography, message } from 'antd'
+import { useQuery } from '@tanstack/react-query'
+import { Alert, Button, Input, Modal, Select, Space, Table, Typography, message } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { Download, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
@@ -33,22 +33,40 @@ interface AuditRow {
   raw: Record<string, unknown>
 }
 
+const EXTRA_FILTERS = {
+  requestId: 'MCP 请求 ID',
+  tool: '工具',
+  sessionUID: '助手会话 UID',
+  groupUID: '资源组 UID',
+  terminalSession: '终端会话',
+  sourceIpAddress: '来源 IP',
+}
+type ExtraFilters = Partial<Record<keyof typeof EXTRA_FILTERS, string>>
+const extraKeys = Object.keys(EXTRA_FILTERS) as (keyof typeof EXTRA_FILTERS)[]
 interface AuditFilters {
   userName: string
   resourceName: string
   eventName: string
   status?: string
+  eventRequestId: string
+  extra?: ExtraFilters
   rangeKey: string
 }
 
-const DEFAULT_FILTERS: AuditFilters = { userName: '', resourceName: '', eventName: '', rangeKey: '24h' }
+const DEFAULT_FILTERS: AuditFilters = { userName: '', resourceName: '', eventName: '', rangeKey: '24h', eventRequestId: '' }
 
 function auditFilterParams(filters: AuditFilters): Record<string, string> {
   return {
+    ...Object.fromEntries(extraKeys.filter((k) => filters.extra?.[k]?.trim()).map((k) => [k, filters.extra![k]!.trim()])),
     ...(filters.userName.trim() ? { userName: filters.userName.trim() } : {}),
     ...(filters.resourceName.trim() ? { resourceName: filters.resourceName.trim() } : {}),
     ...(filters.eventName.trim() ? { eventName: filters.eventName.trim() } : {}),
-    ...(filters.status ? { responseStatus: filters.status } : {}),
+    ...(filters.eventRequestId.trim() ? { eventRequestId: filters.eventRequestId.trim() } : {}),
+    ...(filters.status
+      ? ['success', 'failed'].includes(filters.status)
+        ? { responseClass: filters.status }
+        : { responseStatus: filters.status }
+      : {}),
   }
 }
 
@@ -126,29 +144,97 @@ function download(blob: Blob, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 
-export function AuditPage({ ctx: _ctx }: { ctx: Context }) {
-  const [userName, setUserName] = useState('')
-  const [resourceName, setResourceName] = useState('')
-  const [eventName, setEventName] = useState('')
-  const [status, setStatus] = useState<string>()
-  const [rangeKey, setRangeKey] = useState('24h')
-  const [applied, setApplied] = useState<AuditFilters>(DEFAULT_FILTERS)
-  const [sortAsc, setSortAsc] = useState(false)
+export function AuditPage({ ctx }: { ctx: Context }) {
+  return <AuditSearch key={ctx.router.search} search={ctx.router.search} />
+}
+export function auditLinkFilters(search: string) {
+  const params = new URLSearchParams(search)
+  const get = (key: string) => params.get(key)?.trim() || ''
+  const status = get('responseClass') || get('responseStatus')
+  const rangeKey = AUDIT_RANGES.find((row) => row.key === get('rangeKey'))?.key || '24h'
+  const extra: ExtraFilters = {}
+  for (const key of extraKeys) if (get(key)) extra[key] = get(key)
+  const start = Number(get('startTime')),
+    end = Number(get('endTime'))
+  const custom = start > 0 && end > start && end < 8640000000000 ? { startTime: Math.floor(start), endTime: Math.floor(end) } : undefined
+  const filters: AuditFilters = {
+    userName: get('userName'),
+    resourceName: get('resourceName'),
+    eventName: get('eventName'),
+    eventRequestId: get('eventRequestId'),
+    rangeKey: custom ? 'custom' : rangeKey,
+    status: /^(?:success|failed|[1-5]\d{2})$/.test(status) ? status : undefined,
+    extra,
+  }
+  return { filters, custom, ascending: get('sortAsc') === 'true' }
+}
+function AuditSearch({ search }: { search: string }) {
+  const [{ filters, custom, ascending }] = useState(() => auditLinkFilters(search))
+  const [userName, setUserName] = useState(filters.userName)
+  const [resourceName, setResourceName] = useState(filters.resourceName)
+  const [eventName, setEventName] = useState(filters.eventName)
+  const [status, setStatus] = useState(filters.status)
+  const [eventRequestId, setRequestId] = useState(filters.eventRequestId)
+  const [extra, setExtra] = useState<ExtraFilters>(filters.extra || {})
+  const [modal, holder] = Modal.useModal()
+  const windowFor = (key: string) => (key === 'custom' && custom ? custom : auditWindowParams(key))
+  const [bounds, setBounds] = useState(() => windowFor(filters.rangeKey))
+  const [rangeKey, setRangeKey] = useState(filters.rangeKey)
+  const [applied, setApplied] = useState<AuditFilters>(filters)
+  const [sortAsc, setSortAsc] = useState(ascending)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
   const [exporting, setExporting] = useState(false)
   const appliedParams = {
     ...auditFilterParams(applied),
-    ...auditWindowParams(applied.rangeKey),
+    ...bounds,
   }
+  const draft = { userName, resourceName, eventName, status, rangeKey, eventRequestId, extra }
+  const dirty = JSON.stringify(auditFilterParams(draft)) !== JSON.stringify(auditFilterParams(applied)) || rangeKey !== applied.rangeKey
+  const windowText =
+    formatDate(new Date(bounds.startTime! * 1000).toISOString(), true) +
+    ' 至 ' +
+    formatDate(new Date(bounds.endTime! * 1000).toISOString(), true)
+  const details = [
+    '账号 ' + (applied.userName || '全部'),
+    '资源 ' + (applied.resourceName || '全部'),
+    '操作 ' + (applied.eventName || '全部'),
+    '状态 ' + (applied.status === 'success' ? '成功' : applied.status === 'failed' ? '失败' : applied.status || '全部'),
+    '审计请求 ID ' + (applied.eventRequestId || '全部'),
+    ...extraKeys.filter((k) => applied.extra?.[k]?.trim()).map((k) => EXTRA_FILTERS[k] + ' ' + applied.extra![k]),
+  ].join(' · ')
   const query = useQuery({
-    queryKey: ['audit-list', applied, page, pageSize, sortAsc],
+    queryKey: ['audit-list', applied, page, pageSize, sortAsc, bounds],
     queryFn: async () => normalizeAudit(await auditApi.list({ ...appliedParams, page, size: pageSize, ...auditSort(sortAsc) })),
-    placeholderData: keepPreviousData,
+    retry: false,
   })
+  const canExport = !dirty && !query.isError && !query.isFetching && Boolean(query.data?.total)
   const exportCsv = async () => {
+    if (!canExport || exporting) return
     setExporting(true)
     try {
+      const preview = await auditApi.preview({ ...appliedParams, ...auditSort(sortAsc) })
+      if (!Number.isFinite(preview?.total) || !Number.isFinite(preview?.exported))
+        throw new Error('无法确认导出条数，请检查审计服务是否支持预览。')
+      if (!preview.exported) throw new Error('当前范围没有可导出的审计记录')
+      const ok = await modal.confirm({
+        title: '确认导出审计记录？',
+        content: (
+          <>
+            <p>{details}</p>
+            <p>
+              {windowText} · {sortAsc ? '最早优先' : '最新优先'}
+            </p>
+            <p>
+              命中 {preview.total} 条，将从首页开始导出 {preview.exported} 条。
+            </p>
+            {preview.truncated && <Alert type="warning" message={'超出 ' + preview.limit + ' 条限制，请缩短范围分批导出。'} />}
+          </>
+        ),
+        okText: '下载 CSV',
+        cancelText: '返回筛选',
+      })
+      if (!ok) return
       const response = await auditApi.export({
         ...appliedParams,
         ...auditSort(sortAsc),
@@ -168,7 +254,9 @@ export function AuditPage({ ctx: _ctx }: { ctx: Context }) {
         new Blob([csv], { type: 'text/csv;charset=utf-8' }),
         auditExportFilename(String(response.headers?.['content-disposition'] || '')),
       )
-      void message.success('CSV 已导出')
+      if (response.headers?.['x-audit-truncated'] === 'true')
+        void message.warning('仅导出了前 ' + response.headers?.['x-audit-exported'] + ' 条，请缩小范围后再次查询。')
+      else void message.success('CSV 已导出')
     } catch (error) {
       void message.error(userFacingError(error))
     } finally {
@@ -176,10 +264,14 @@ export function AuditPage({ ctx: _ctx }: { ctx: Context }) {
     }
   }
   const submit = () => {
-    setApplied({ userName, resourceName, eventName, status, rangeKey })
+    setApplied(draft)
+    setBounds(windowFor(rangeKey))
     setPage(1)
   }
   const reset = () => {
+    setRequestId('')
+    setExtra({})
+    setBounds(auditWindowParams())
     setUserName('')
     setResourceName('')
     setEventName('')
@@ -216,22 +308,55 @@ export function AuditPage({ ctx: _ctx }: { ctx: Context }) {
       dataIndex: 'id',
       key: 'id',
       minWidth: 190,
-      render: (id: string) => <code className="text-ink-weak">{id}</code>,
+      render: (id: string, row) =>
+        value(row.raw, 'RequestId', 'requestId', 'id') ? (
+          <Space wrap>
+            <Typography.Text code copyable>
+              {id}
+            </Typography.Text>
+            <Button
+              type="link"
+              size="small"
+              onClick={() => {
+                setRequestId(id)
+                setApplied({ ...draft, eventRequestId: id })
+                setPage(1)
+                setBounds(windowFor(rangeKey))
+              }}
+            >
+              追踪请求
+            </Button>
+          </Space>
+        ) : (
+          '—'
+        ),
     },
   ]
 
   return (
     <div>
+      {holder}
       <PageHeader
         breadcrumbs={['平台治理', '操作审计']}
         title="操作审计"
         description="查询平台操作事件、来源与响应状态，并按当前条件导出 CSV。"
         actions={
           <>
-            <Button icon={<Download size={14} />} loading={exporting} onClick={() => void exportCsv()}>
+            <Button icon={<Download size={14} />} disabled={!canExport} loading={exporting} onClick={() => void exportCsv()}>
               导出 CSV
             </Button>
-            <Button icon={<RefreshCw size={14} />} loading={query.isFetching} onClick={() => void query.refetch()}>
+            <Button
+              icon={<RefreshCw size={14} />}
+              loading={query.isFetching}
+              onClick={() => {
+                const next = windowFor(applied.rangeKey)
+                if (next.endTime === bounds.endTime) void query.refetch()
+                else {
+                  setBounds(next)
+                  setPage(1)
+                }
+              }}
+            >
               刷新
             </Button>
           </>
@@ -242,13 +367,14 @@ export function AuditPage({ ctx: _ctx }: { ctx: Context }) {
           className="mb-3"
           type="error"
           showIcon
-          message="审计数据加载失败，当前仍显示上次成功加载的数据。"
+          message={query.data ? '审计数据刷新失败，当前显示同一范围上次成功加载的数据。' : '审计数据加载失败'}
+          action={<Button onClick={() => void query.refetch()}>重试</Button>}
           description={userFacingError(query.error)}
         />
       ) : null}
       <Panel className="mb-4">
         <PanelBody>
-          <div className="grid gap-3 xl:grid-cols-6">
+          <div className="grid gap-3 xl:grid-cols-3">
             <Field label="账号">
               <Input value={userName} onChange={(event) => setUserName(event.target.value)} placeholder="操作用户账号" />
             </Field>
@@ -258,57 +384,106 @@ export function AuditPage({ ctx: _ctx }: { ctx: Context }) {
             <Field label="操作">
               <Input value={eventName} onChange={(event) => setEventName(event.target.value)} placeholder="操作名称关键词" />
             </Field>
+            <Field label="审计请求 ID">
+              <Input value={eventRequestId} onChange={(e) => setRequestId(e.target.value)} placeholder="输入完整请求 ID" />
+            </Field>
             <Field label="状态">
               <Select
                 allowClear
                 value={status}
                 placeholder="全部状态"
-                options={['success', 'failed', '200', '400', '500'].map((value) => ({ label: value, value }))}
+                options={[
+                  {
+                    label: '结果类别',
+                    options: [
+                      { label: '成功（200–399）', value: 'success' },
+                      { label: '失败（400 及以上）', value: 'failed' },
+                    ],
+                  },
+                  {
+                    label: 'HTTP 状态码',
+                    options: [200, 201, 202, 204, 301, 302, 400, 401, 403, 404, 409, 422, 429, 500, 502, 503, 504].map((code) => ({
+                      value: String(code),
+                      label: String(code),
+                    })),
+                  },
+                ]}
                 onChange={setStatus}
               />
             </Field>
             <Field label="时间范围">
               <Select
                 value={rangeKey}
-                options={AUDIT_RANGES.map((entry) => ({ label: entry.label, value: entry.key }))}
+                options={[
+                  ...AUDIT_RANGES.map((entry) => ({ label: entry.label, value: entry.key })),
+                  ...(custom ? [{ label: '链接指定时段', value: 'custom' }] : []),
+                ]}
                 onChange={setRangeKey}
               />
             </Field>
-            <Space align="end">
+            <Space wrap align="end">
               <Button icon={<Search size={14} />} type="primary" onClick={submit}>
                 查询
               </Button>
-              <Button onClick={() => setSortAsc((value) => !value)}>{sortAsc ? '按时间正序' : '按时间倒序'}</Button>
+              <Button
+                onClick={() => {
+                  setSortAsc((v) => !v)
+                  setPage(1)
+                }}
+              >
+                {sortAsc ? '切换为最新优先' : '切换为最早优先'}
+              </Button>
               <Button onClick={reset}>重置</Button>
             </Space>
           </div>
+          <details open={Object.keys(applied.extra ?? {}).length > 0}>
+            <summary className="cursor-pointer">助手与来源筛选</summary>
+            <div className="grid gap-3 xl:grid-cols-3">
+              {extraKeys.map((k) => (
+                <Field key={k} label={EXTRA_FILTERS[k]}>
+                  <Input
+                    placeholder={EXTRA_FILTERS[k]}
+                    value={extra[k] || ''}
+                    onChange={(event) => setExtra({ ...extra, [k]: event.target.value })}
+                  />
+                </Field>
+              ))}
+            </div>
+          </details>
+          {dirty && <Alert type="warning" message="筛选有待应用的修改。请点击查询后再导出。" />}
+          <p>已应用 · {details}</p>
+          <p>
+            {windowText} · {sortAsc ? '当前最早优先' : '当前最新优先'}
+          </p>
         </PanelBody>
       </Panel>
-      <Panel>
-        <PanelToolbar
-          start={<SectionTitle>审计事件</SectionTitle>}
-          end={<Typography.Text type="secondary">共 {query.data?.total ?? 0} 条记录</Typography.Text>}
-        />
-        <Table
-          rowKey="id"
-          loading={query.isLoading}
-          columns={columns}
-          dataSource={query.data?.items || []}
-          scroll={{ x: 1120 }}
-          pagination={{
-            current: page,
-            pageSize,
-            total: query.data?.total ?? 0,
-            showSizeChanger: true,
-            pageSizeOptions: [10, 20, 50, 100],
-            onChange: (nextPage, nextSize) => {
-              setPage(nextPage)
-              setPageSize(nextSize)
-            },
-          }}
-          locale={{ emptyText: '当前筛选条件下没有审计记录' }}
-        />
-      </Panel>
+      {(!query.isError || query.data) && (
+        <Panel>
+          <PanelToolbar
+            start={<SectionTitle>审计事件</SectionTitle>}
+            end={<Typography.Text type="secondary">共 {query.data?.total ?? 0} 条记录</Typography.Text>}
+          />
+          <Table
+            rowKey="id"
+            loading={query.isLoading}
+            columns={columns}
+            dataSource={query.data?.items || []}
+            scroll={{ x: 1120 }}
+            pagination={{
+              current: page,
+              pageSize,
+              total: query.data?.total ?? 0,
+              showSizeChanger: true,
+              pageSizeOptions: [10, 20, 50, 100],
+              onChange: (nextPage, nextSize) => {
+                setPage(nextPage)
+                setPageSize(nextSize)
+              },
+            }}
+            locale={{ emptyText: '当前筛选条件下没有审计记录' }}
+          />
+        </Panel>
+      )}
     </div>
   )
 }

@@ -1,3 +1,4 @@
+import { resourceConfigs } from '@/config/resources'
 import { AxiosError, type AxiosAdapter, type AxiosResponse } from 'axios'
 import {
   agentChangeApprovalPolicies,
@@ -3952,16 +3953,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   }
   if (path === '/api/v1/cube/audit/enabled' || path === '/api/v1/audit/enabled') return response(config, true)
   if (path === '/api/v1/cube/audit') return response(config, { items: auditItems, total: auditItems.length })
-  if (path === '/api/v1/audit/export') {
-    const csv = [
-      'id,user,action,resourceType,resourceName,status,timestamp',
-      ...auditItems.map((item) =>
-        [item.id, item.user, item.action, item.resourceType, item.resourceName, item.status, item.timestamp].join(','),
-      ),
-    ].join('\n')
-    return response(config, new Blob([csv], { type: 'text/csv;charset=utf-8' }))
-  }
-  if (path === '/api/v1/audit') {
+  if (path === '/api/v1/audit/export' || path === '/api/v1/audit') {
     const startTime = Number(params.startTime) || 0
     const endTime = Number(params.endTime) || Number.MAX_SAFE_INTEGER
     const filtered = auditItems
@@ -3972,10 +3964,27 @@ export const mockAdapter: AxiosAdapter = async (config) => {
         if (params.sourceIpAddress && !item.sourceIp.includes(text(params.sourceIpAddress))) return false
         if (params.resourceName && !text(item.resourceName).toLowerCase().includes(text(params.resourceName).toLowerCase())) return false
         if (params.eventName && !text(item.action).toLowerCase().includes(text(params.eventName).toLowerCase())) return false
-        if (params.responseStatus !== undefined && String(item.status) !== String(params.responseStatus)) return false
+        if (params.eventRequestId && item.id !== params.eventRequestId) return false
+        if (
+          ['requestId', 'tool', 'sessionUID', 'groupUID', 'terminalSession'].some((key) => params[key] && record(item)[key] !== params[key])
+        )
+          return false
+        if (params.responseClass && item.status !== params.responseClass) return false
+        if (params.responseStatus !== undefined && String(params.responseStatus) !== (item.status === 'success' ? '200' : '500'))
+          return false
         return true
       })
       .sort((a, b) => (params.sortAsc === true ? 1 : -1) * (Date.parse(a.timestamp) - Date.parse(b.timestamp)))
+    if (path === '/api/v1/audit/export') {
+      if (params.preview) return response(config, { total: filtered.length, exported: filtered.length, limit: 10000, truncated: false })
+      const csv = [
+        'id,user,action,resourceType,resourceName,status,timestamp',
+        ...filtered.map((item) =>
+          [item.id, item.user, item.action, item.resourceType, item.resourceName, item.status, item.timestamp].join(','),
+        ),
+      ].join('\n')
+      return response(config, new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+    }
     const page = Math.max(1, Number(params.page) || 1)
     const size = Math.max(1, Number(params.size) || 20)
     return response(config, { items: filtered.slice((page - 1) * size, page * size), total: filtered.length })
@@ -4109,11 +4118,30 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     }
     fail(config, 501, `本地 mock 不支持外部端口 ${method} 操作`)
   }
+  if (method === 'POST' && path.endsWith('/yaml/deploy')) {
+    if (!Array.isArray(data.objects) || !data.objects.length) fail(config, 400, '请提供待创建对象')
+    for (const raw of data.objects) {
+      const item = normalizeResource(raw)
+      const definition = resourceConfigs.find(
+        (c) => c.kind === item.kind && (c.group ? c.group + '/' + c.version : c.version) === item.apiVersion,
+      )
+      if (!definition) fail(config, 400, '当前模拟环境不支持此资源类型')
+      if (!item.metadata.name || (definition.namespaced && !item.metadata.namespace)) fail(config, 400, '名称或空间缺失')
+      const collection = resources[definition.key] ?? []
+      if (collection.some((row) => row.metadata.name === item.metadata.name && row.metadata.namespace === item.metadata.namespace))
+        fail(config, 409, item.metadata.name + ' 已存在')
+      if (String(params.dryRun) !== 'true') resources[definition.key] = [...collection, item]
+    }
+    return response(config, null)
+  }
   if (path.includes('/logs/')) {
     const podName = decode(path.split('/').at(-1) || '')
     const pod = (resources.pods || []).find((item) => resourceName(item) === podName)
     const spec = record(pod?.spec)
-    const containers = Array.isArray(spec.containers) ? spec.containers.map(record) : []
+    const containers = [
+      ...(Array.isArray(spec.containers) ? spec.containers.map(record) : []),
+      ...(Array.isArray(spec.initContainers) ? spec.initContainers.map(record) : []),
+    ]
     const requested = String(record(config.params).containerName || '')
     const containerName = containers.some((item) => item.name === requested) ? requested : String(containers[0]?.name || requested || 'app')
     const previous = String(record(config.params).previous) === 'true'

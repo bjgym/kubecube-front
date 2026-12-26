@@ -17,6 +17,11 @@ export const monitorApi = {
 }
 
 export const auditApi = {
+  preview: (params: Record<string, unknown>) =>
+    request<{ total: number; exported: number; truncated: boolean; limit: number }>({
+      url: '/api/v1/audit/export',
+      params: { ...params, preview: true },
+    }),
   list: (params: Record<string, unknown>) => request<unknown>({ url: '/api/v1/audit', params }),
   export: (params: Record<string, unknown>) => requestResponse<Blob>({ url: '/api/v1/audit/export', params, responseType: 'blob' }),
   enabled: () => request<boolean>({ url: '/api/v1/audit/enabled', silent: true }),

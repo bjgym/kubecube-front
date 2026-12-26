@@ -5,7 +5,7 @@ import { AuditPage } from './AuditPage'
 
 export const auditPlugin: Plugin.Object<void> = {
   name: 'kubecube-audit',
-  inject: ['ui'],
+  inject: ['ui', 'router'],
   apply(ctx: Context) {
     ctx.ui.place('nav.menu', {
       id: 'platform-audit',
