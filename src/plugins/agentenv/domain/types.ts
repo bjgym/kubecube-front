@@ -84,6 +84,8 @@ export interface NetworkDeployment {
   status?: string
   error?: string
   connectivity?: string
+  checked_at?: string
+  health_reason?: string
   resource_refs?: ResourceRef[]
 }
 

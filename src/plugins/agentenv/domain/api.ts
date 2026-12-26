@@ -563,6 +563,43 @@ export class AgentEnvApi {
     return this.request('GET', '/v1/llm/providers', undefined, options)
   }
 
+  listGitSecretNames(cluster: string, namespace: string, options?: RequestOptions): Promise<{ names: string[] }> {
+    return this.request('GET', `/v1/git-secrets${toQueryString({ cluster, namespace })}`, undefined, options)
+  }
+
+  checkGitSecret(cluster: string, namespace: string, name: string, options?: RequestOptions): Promise<{ name: string }> {
+    return this.request('GET', `/v1/git-secrets${toQueryString({ cluster, namespace, name })}`, undefined, options)
+  }
+
+  getIntegrationCredentialUsage(
+    id: number,
+    tenant?: string,
+    options?: RequestOptions,
+  ): Promise<{
+    project_count: number
+    upstream_count: number
+    projects: string[]
+    upstreams: string[]
+    compatible_templates: string[]
+  }> {
+    return this.request('GET', `/v1/credentials/${id}/usage${toQueryString({ tenant })}`, undefined, options)
+  }
+
+  checkNetworkHealth(id: number): Promise<NetworkRouteItem> {
+    return this.request('POST', `/v1/networks/${id}/health`, {})
+  }
+
+  getRunCapabilities(
+    envId: string,
+    options?: RequestOptions,
+  ): Promise<{
+    environment_id: string
+    checked_at: string
+    tools: Array<{ name: string; installed: boolean | null; models: string[]; model_status: string; protocol: string }>
+  }> {
+    return this.request('GET', `/v1/environments/${encodeURIComponent(envId)}/run-capabilities`, undefined, options)
+  }
+
   listIntegrationCredentials(options?: RequestOptions, tenant?: string): Promise<ListEnvelope<IntegrationCredential>> {
     return this.request('GET', `/v1/credentials${toQueryString({ tenant })}`, undefined, options)
   }
@@ -571,8 +608,8 @@ export class AgentEnvApi {
     return this.request('POST', '/v1/credentials', payload)
   }
 
-  deleteIntegrationCredential(id: number): Promise<void> {
-    return this.request('DELETE', `/v1/credentials/${id}`)
+  deleteIntegrationCredential(id: number, tenant?: string): Promise<void> {
+    return this.request('DELETE', `/v1/credentials/${id}${toQueryString({ tenant })}`)
   }
 
   listProjectPresets(options?: RequestOptions): Promise<ListEnvelope<ProjectPreset>> {
