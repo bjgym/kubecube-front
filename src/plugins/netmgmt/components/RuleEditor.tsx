@@ -1,4 +1,4 @@
-import { Button, Checkbox, Input, Select, Space, Typography } from 'antd'
+import { Button, Checkbox, Input, Select, Typography } from 'antd'
 import { Plus, X } from 'lucide-react'
 import { Panel, PanelBody, RowGrid, KeyValueEditor } from '@/shell/components/primitives.tsx'
 import { protocols } from '../domain/diagnosis'
@@ -32,8 +32,8 @@ export function RuleEditor({
   }
 
   return (
-    <div className="grid gap-4">
-      <div className="grid gap-2">
+    <div className="grid min-w-0 grid-cols-1 gap-4">
+      <div className="grid min-w-0 grid-cols-1 gap-2">
         <Typography.Text strong>{peerLabel} · 满足任意一项</Typography.Text>
         {rule.peers.map((peer, index) => (
           <Panel key={index}>
@@ -45,7 +45,7 @@ export function RuleEditor({
                   options={peerTypes}
                   disabled={disabled}
                   aria-label={`${peerLabel} ${index + 1} 类型`}
-                  className="min-w-44"
+                  className="w-44 max-w-full"
                   onChange={(type: PeerType) =>
                     updatePeer(index, {
                       ...emptyPeer(type),
@@ -56,7 +56,7 @@ export function RuleEditor({
                     })
                   }
                 />
-                <div className="grid min-w-0 flex-auto basis-64 gap-2">
+                <div className="grid min-w-0 flex-auto basis-64 grid-cols-1 gap-2">
                   {peer.type === 'namespace' || peer.type === 'combined' ? (
                     <>
                       <Typography.Text type={peer.namespaceLabels.length ? 'secondary' : 'warning'}>
@@ -88,24 +88,32 @@ export function RuleEditor({
                     </>
                   ) : null}
                   {peer.type === 'ipblock' ? (
-                    <Space.Compact className="w-full">
-                      <Input
-                        size="small"
-                        value={peer.cidr}
-                        aria-label={peerLabel + '网段 ' + (index + 1)}
-                        placeholder="CIDR，例如 10.0.0.0/8"
-                        disabled={disabled}
-                        onChange={(event) => updatePeer(index, { cidr: event.target.value })}
-                      />
-                      <Input
-                        size="small"
-                        value={peer.except}
-                        aria-label={peerLabel + '排除网段 ' + (index + 1)}
-                        placeholder="排除网段（逗号分隔，可选）"
-                        disabled={disabled}
-                        onChange={(event) => updatePeer(index, { except: event.target.value })}
-                      />
-                    </Space.Compact>
+                    <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-2">
+                      <label className="grid min-w-0 content-start gap-1 text-xs text-ink-sub">
+                        {peerLabel}网段
+                        <Input.TextArea
+                          size="small"
+                          autoSize
+                          value={peer.cidr}
+                          aria-label={peerLabel + '网段 ' + (index + 1)}
+                          placeholder="CIDR，例如 10.0.0.0/8"
+                          disabled={disabled}
+                          onChange={(event) => updatePeer(index, { cidr: event.target.value })}
+                        />
+                      </label>
+                      <label className="grid min-w-0 content-start gap-1 text-xs text-ink-sub">
+                        排除网段（可选）
+                        <Input.TextArea
+                          size="small"
+                          autoSize
+                          value={peer.except}
+                          aria-label={peerLabel + '排除网段 ' + (index + 1)}
+                          placeholder="多个网段用逗号分隔"
+                          disabled={disabled}
+                          onChange={(event) => updatePeer(index, { except: event.target.value })}
+                        />
+                      </label>
+                    </div>
                   ) : null}
                   {peer.type === 'all' ? <Typography.Text type="warning">不限制{peerLabel}，包括集群外的 IP 地址</Typography.Text> : null}
                 </div>

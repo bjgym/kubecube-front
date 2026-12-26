@@ -57,16 +57,20 @@ export function PolicyForm({
       >
         <FieldGrid>
           <Field label="名称">
-            <Input
-              aria-label="策略名称"
-              value={draft.name}
-              disabled={disabled || mode !== 'create'}
-              placeholder="策略名称"
-              onChange={(event) => update({ name: event.target.value })}
-            />
+            {mode === 'create' ? (
+              <Input
+                aria-label="策略名称"
+                value={draft.name}
+                disabled={disabled}
+                placeholder="策略名称"
+                onChange={(event) => update({ name: event.target.value })}
+              />
+            ) : (
+              <Input.TextArea aria-label="策略名称" value={draft.name} readOnly autoSize />
+            )}
           </Field>
           <Field label="命名空间">
-            <Input value={draft.namespace} disabled />
+            <Input.TextArea aria-label="策略命名空间" value={draft.namespace} readOnly autoSize />
           </Field>
         </FieldGrid>
         <Collapse

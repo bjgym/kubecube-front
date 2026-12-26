@@ -4,6 +4,55 @@ async function fits(view: Locator) {
   await expect.poll(() => view.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
 }
 
+test('policy editor keeps the CIDR and exclusions readable on a phone', async ({ page }) => {
+  const namespace = 'online-shop'
+  const name = 'allow-external-to-mysql-compact-layout-check'
+  const cidr = '192.0.2.8/29'
+  const except = ['192.0.2.11/32', '192.0.2.12/32']
+  const object = {
+    apiVersion: 'networking.k8s.io/v1',
+    kind: 'NetworkPolicy',
+    metadata: { namespace, name },
+    spec: {
+      podSelector: { matchLabels: { app: 'mysql' } },
+      policyTypes: ['Ingress'],
+      ingress: [{ from: [{ ipBlock: { cidr, except } }], ports: [{ protocol: 'TCP', port: 3306, endPort: 3307 }] }],
+    },
+  }
+  await page.route('**/api/v1/netmgmt/**', (route) => {
+    const { pathname } = new URL(route.request().url())
+    if (pathname.endsWith('/namespaces')) return route.fulfill({ json: { items: [namespace], total: 1 } })
+    if (pathname.endsWith('/policies/' + name))
+      return route.fulfill({ json: { object, targetUID: 'policy-1', targetResourceVersion: '30548' } })
+    return route.fulfill({ json: { items: [], total: 0 } })
+  })
+  await page.setViewportSize({ width: 320, height: 844 })
+  await page.goto(
+    '/login?next=' + encodeURIComponent('/platform/cluster/production-shanghai/netmgmt?policyNamespace=' + namespace + '&policy=' + name),
+  )
+  await page.getByPlaceholder('请输入账号').fill('admin')
+  await page.getByPlaceholder('请输入密码').fill('Admin@12345')
+  await page.getByRole('button', { name: /登\s*录/ }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '编辑并预览' }).click()
+  const editor = page.getByTestId('editor-view')
+  const block = editor.getByLabel('来源网段 1', { exact: true })
+  const exclusions = editor.getByLabel('来源排除网段 1', { exact: true })
+  await expect(block).toHaveValue(cidr)
+  for (const width of [320, 390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 844 })
+    await fits(editor)
+    for (const field of [block, exclusions, editor.getByLabel('策略名称', { exact: true })]) {
+      await fits(field)
+      await expect.poll(() => field.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
+    }
+  }
+  await page.setViewportSize({ width: 320, height: 844 })
+  await exclusions.fill('192.0.2.10/32')
+  await editor.getByRole('button', { name: 'JSON 模式' }).click()
+  const json = JSON.parse(await editor.getByLabel('NetworkPolicy JSON').inputValue())
+  expect(json.spec.ingress[0].from[0].ipBlock).toEqual({ cidr, except: ['192.0.2.10/32'] })
+})
+
 test('policy details, YAML and the JSON editor fit long selector and owner fields', async ({ page }) => {
   const cluster = 'production-shanghai'
   const namespace = 'online-shop'
