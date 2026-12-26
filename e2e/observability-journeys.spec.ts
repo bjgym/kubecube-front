@@ -69,6 +69,34 @@ async function open(page: Page, path: string, scenario = '', params = 'online-sh
         await browser.observeRequest({ url })
         return ok({ data: { valid: 'redacted-placeholder' } })
       }
+      if (scenario === 'references' && /\/secrets\/(smtp|hooks)$/.test(url)) {
+        await browser.observeRequest({ url })
+        return ok({ data: { password: 'mock-hidden', cram: 'mock-hidden', endpoint: 'mock-hidden' } })
+      }
+      if (scenario === 'references' && url.endsWith('/alertmanagerconfigs') && req.method.toLowerCase() === 'get') {
+        const response = await mock(req)
+        const config = response.data.items[0]
+        if (!first.has('seed')) {
+          first.add('seed')
+          config.spec.route.matchers = [{ name: 'team', value: 'orders', regex: true }]
+          config.spec.receivers = [
+            {
+              name: 'feishu-oncall',
+              emailConfigs: [
+                {
+                  to: 'ops@example.invalid',
+                  authUsername: 'smtp-user',
+                  authPassword: { name: 'smtp', key: 'password', optional: false },
+                  authSecret: { name: 'smtp', key: 'cram', optional: true },
+                  requireTLS: true,
+                },
+              ],
+              webhookConfigs: [{ urlSecret: { name: 'hooks', key: 'endpoint' }, httpConfig: { followRedirects: false } }],
+            },
+          ]
+        }
+        return response
+      }
       if (scenario === 'rule' && url.includes('/prometheusrules/') && req.method.toLowerCase() === 'get') fail('read-rule')
       if (scenario === 'receiver' && url.endsWith('/alertmanagerconfigs') && req.method.toLowerCase() === 'get') {
         const response = await mock(req)
@@ -360,3 +388,59 @@ for (const source of ['task', 'pod']) {
     ])
   })
 }
+
+test('stored SMTP and webhook selectors survive a form save and isolated preflight', async ({ page }) => {
+  const calls = await open(page, '/control/AlertmanagerConfig/list', 'references')
+  await page
+    .locator('main')
+    .getByRole('button', { name: /编\s*辑/ })
+    .first()
+    .click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByLabel(/SMTP 密码 Secret 名称/)).toHaveValue('smtp')
+  await expect(dialog.getByLabel('SMTP 密码 Secret 键')).toHaveValue('password')
+  await expect(dialog.getByLabel('凭据 Secret 键', { exact: true })).toHaveValue('cram')
+  await expect(dialog.getByLabel('Webhook Secret 键')).toHaveValue('endpoint')
+  await expect(dialog.getByPlaceholder('https://hooks.example.com/alert')).toHaveCount(0)
+  await expect(dialog.locator('input[type=password]')).toHaveCount(0)
+  await dialog.getByRole('button', { name: '预检此渠道' }).first().click()
+  await expect(dialog.getByText(/服务端配置校验通过/)).toHaveCount(1)
+  await dialog.getByRole('button', { name: '预检此渠道' }).last().click()
+  await expect(dialog.getByText(/服务端配置校验通过/)).toHaveCount(2)
+  expect(calls.filter((c) => c.url.includes('/secrets/')).map((c) => c.url.split('/').pop())).toEqual(['smtp', 'hooks'])
+  const previews = calls.filter((c) => c.params?.dryRun === 'All')
+  expect(previews).toHaveLength(2)
+  expect(previews[0]?.body).toMatchObject({
+    spec: {
+      receivers: [{ emailConfigs: [{ authPassword: { name: 'smtp', key: 'password' }, authSecret: { name: 'smtp', key: 'cram' } }] }],
+    },
+  })
+  expect(JSON.stringify(previews[0]?.body)).not.toContain('webhookConfigs')
+  expect(previews[1]?.body).toMatchObject({
+    spec: { receivers: [{ webhookConfigs: [{ urlSecret: { name: 'hooks', key: 'endpoint' } }] }] },
+  })
+  expect(JSON.stringify(previews[1]?.body)).not.toContain('emailConfigs')
+  await dialog.getByPlaceholder('ops@example.com').fill('oncall@example.invalid')
+  await dialog.getByRole('button', { name: '保存策略组' }).click()
+  await expect(dialog).toHaveCount(0)
+  const saved = calls.find((c) => c.url.endsWith('/alertmanagerconfigs/shop-notifications'))?.body
+  expect(saved).toMatchObject({
+    spec: {
+      route: { matchers: [{ name: 'team', value: 'orders', regex: true }] },
+      receivers: [
+        {
+          emailConfigs: [
+            {
+              to: 'oncall@example.invalid',
+              authPassword: { name: 'smtp', key: 'password', optional: false },
+              authSecret: { name: 'smtp', key: 'cram', optional: true },
+              requireTLS: true,
+            },
+          ],
+          webhookConfigs: [{ urlSecret: { name: 'hooks', key: 'endpoint' }, httpConfig: { followRedirects: false } }],
+        },
+      ],
+    },
+  })
+  expect(JSON.stringify(calls)).not.toContain('mock-hidden')
+})

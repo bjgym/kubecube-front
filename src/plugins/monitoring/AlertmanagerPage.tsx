@@ -19,6 +19,8 @@ import {
   type AlertReceiverForm,
   type AlertRouteForm,
   channelProblem,
+  channelPreview,
+  checkChannelReferences,
   channelSummary,
   receiverProblem,
 } from '@/domain/alertmanager'
@@ -64,7 +66,7 @@ function ReceiverTags({ item, compact = false }: { item: KubeResource; compact?:
   )
 }
 
-function ChannelCheck({ target, channel }: { target: AlertTarget; channel: AlertReceiverForm }) {
+function ChannelCheck({ target, channel, source }: { target: AlertTarget; channel: AlertReceiverForm; source?: Record<string, unknown> }) {
   const [checking, setChecking] = useState(false)
   const [result, setResult] = useState<{ message: string; ok: boolean; at: string }>()
   const check = async () => {
@@ -75,21 +77,17 @@ function ChannelCheck({ target, channel }: { target: AlertTarget; channel: Alert
     if (invalid) return complete(invalid)
     setChecking(true)
     try {
-      if (channel.type !== 'webhook' && channel.secretName) {
-        try {
-          const secret = await resourceApi.get(
-            { kind: 'Secret', plural: 'secrets', version: 'v1', namespaced: true },
-            { cluster, namespace, name: channel.secretName },
-          )
-          const data = record(secret.data)
-          if (!Object.hasOwn(data, channel.secretKey) || !data[channel.secretKey])
-            return complete('Secret 中找不到指定的有效键，请核对名称、键和空间。')
-        } catch {
-          return complete('无法读取引用的 Secret，请确认其存在并检查当前空间的读取权限。')
-        }
-      }
+      const issue = await checkChannelReferences(channel, async (name) => {
+        const secret = await request<KubeResource>({
+          url: resourcePath({ kind: 'Secret', plural: 'secrets', version: 'v1', namespaced: true }, { cluster, namespace, name }, true),
+          silent: true,
+        })
+        const data = record(secret.data)
+        return new Set(Object.keys(data).filter((key) => Boolean(data[key])))
+      })
+      if (issue) return complete(issue)
       // Server-side admission only. Never contact endpoints or publish a synthetic alert.
-      const spec = buildAlertmanagerSpec({ receiverName: 'channel-preview', channels: [channel], route: {} })
+      const spec = channelPreview(channel, source)
       await request({
         url: resourcePath(alertmanagerConfigDefinition, { cluster, namespace }),
         method: 'POST',
@@ -135,7 +133,11 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
   const [form] = Form.useForm<ConfigFormValues>()
   const receiverNameValue = Form.useWatch('receiverName', form) || ''
   const routeName = Form.useWatch('routeReceiver', form) || ''
-  const draftChannels = Form.useWatch('channels', form) as AlertReceiverForm[] | undefined
+  const draftChannels = Form.useWatch('channels', { form, preserve: true }) as AlertReceiverForm[] | undefined
+  const source = (Array.isArray(editing?.spec?.receivers) ? editing.spec.receivers : []).find(
+    (entry: Record<string, unknown>) => entry.name === receiverNameValue,
+  )
+  const [matchersEdited, setMatchersEdited] = useState(false)
   const [revision, setRevision] = useState(0)
   const routed =
     routeName === receiverNameValue
@@ -204,6 +206,7 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
   })
   const edit = (item: KubeResource) => {
     form.resetFields()
+    setMatchersEdited(false)
     setEditing(item)
     setRevision((value) => value + 1)
     const spec = record(item.spec)
@@ -221,7 +224,11 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
         groupWait: String(route.groupWait || ''),
         groupInterval: String(route.groupInterval || ''),
         repeatInterval: String(route.repeatInterval || ''),
-        matchers: Array.isArray(route.matchers) ? route.matchers.map(String) : [],
+        matchers: Array.isArray(route.matchers)
+          ? route.matchers.map((m) =>
+              typeof m === 'string' ? m : String(record(m).name) + (record(m).regex ? '=~' : '=') + String(record(m).value ?? ''),
+            )
+          : [],
       },
     })
     setOpen(true)
@@ -229,6 +236,7 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
   const create = () => {
     setEditing(undefined)
     form.resetFields()
+    setMatchersEdited(false)
     form.setFieldsValue({
       name: 'platform-alerts',
       receiverName: 'platform-default',
@@ -428,20 +436,28 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
           className="grid min-w-0 grid-cols-1 gap-4 [&_.ant-form-item]:!mb-0"
           onFinish={(values) => {
             if (refreshing) return
-            const problem = receiverProblem(values.channels || [])
+            // Form's submitted fields omit out-of-view values, including the stable source index.
+            const channels = (form.getFieldValue('channels') as AlertReceiverForm[] | undefined) || []
+            const problem = receiverProblem(channels)
             if (problem) {
               void message.warning(problem)
               return
             }
-            saveMutation.mutate(values, {
-              onSuccess: () => {
-                void message.success(`${resourceLabel}${editing ? '已更新' : '已创建'}`)
-                setOpen(false)
-                form.resetFields()
+            const route = { ...values.route }
+            if (editing && !matchersEdited) delete route.matchers
+            saveMutation.mutate(
+              { ...values, route, channels },
+              {
+                onSuccess: () => {
+                  void message.success(`${resourceLabel}${editing ? '已更新' : '已创建'}`)
+                  setOpen(false)
+                  form.resetFields()
+                },
               },
-            })
+            )
           }}
           onValuesChange={(changed) => {
+            if (changed.route?.matchers !== undefined) setMatchersEdited(true)
             if (changed.channels) setRevision((value) => value + 1)
             if (changed.receiverName !== undefined) form.setFieldsValue({ routeReceiver: changed.receiverName })
           }}
@@ -534,6 +550,13 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
                     />
                     <PanelBody>
                       <FieldGrid>
+                        {draftChannels?.[index]?.origin?.invalid.length ? (
+                          <Alert
+                            className="col-span-full"
+                            type="warning"
+                            message="原凭据不是有效的 Secret 引用，已隐藏原值。请补全名称和键后再保存。"
+                          />
+                        ) : null}
                         <Form.Item name={[field.name, 'type']} label="渠道类型">
                           <Select
                             options={[
@@ -571,10 +594,10 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
                                   <Form.Item name={[field.name, 'agentID']} label="AgentID">
                                     <Input />
                                   </Form.Item>
-                                  <Form.Item name={[field.name, 'secretName']} label="凭据 Secret 名称（apiSecret）">
-                                    <Input placeholder="留空则直接使用上面的字段" />
+                                  <Form.Item name={[field.name, 'apiSecret', 'name']} label="凭据 Secret 名称（apiSecret）">
+                                    <Input />
                                   </Form.Item>
-                                  <Form.Item name={[field.name, 'secretKey']} label="凭据 Secret 键">
+                                  <Form.Item name={[field.name, 'apiSecret', 'key']} label="凭据 Secret 键">
                                     <Input />
                                   </Form.Item>
                                 </>
@@ -594,22 +617,51 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
                                   <Form.Item name={[field.name, 'authUsername']} label="SMTP 用户名">
                                     <Input />
                                   </Form.Item>
-                                  <Form.Item name={[field.name, 'authPassword']} label="SMTP 密码">
-                                    <Input.Password />
+                                  <p className="col-span-full">
+                                    请引用当前命名空间已有的 Secret。密码和 CRAM-MD5 凭据分别设置，不要输入密码原文。
+                                  </p>
+                                  <Form.Item name={[field.name, 'authPassword', 'name']} label="SMTP 密码 Secret 名称（authPassword）">
+                                    <Input />
                                   </Form.Item>
-                                  <Form.Item name={[field.name, 'secretName']} label="凭据 Secret 名称（authSecret）">
-                                    <Input placeholder="留空则直接使用上面的字段" />
+                                  <Form.Item name={[field.name, 'authPassword', 'key']} label="SMTP 密码 Secret 键">
+                                    <Input />
                                   </Form.Item>
-                                  <Form.Item name={[field.name, 'secretKey']} label="凭据 Secret 键">
+                                  <Form.Item name={[field.name, 'authSecret', 'name']} label="CRAM-MD5 凭据 Secret 名称（authSecret）">
+                                    <Input />
+                                  </Form.Item>
+                                  <Form.Item name={[field.name, 'authSecret', 'key']} label="凭据 Secret 键">
                                     <Input />
                                   </Form.Item>
                                 </>
                               )
                             return (
                               <>
-                                <Form.Item name={[field.name, 'url']} label="Webhook URL" className="col-span-full">
-                                  <Input placeholder="https://hooks.example.com/alert" />
+                                <Form.Item name={[field.name, 'urlSource']} label="Webhook 地址来源">
+                                  <Select
+                                    options={[
+                                      { label: '直接输入 URL', value: 'url' },
+                                      { label: '引用 Secret', value: 'urlSecret' },
+                                    ]}
+                                  />
                                 </Form.Item>
+                                {channel?.urlSource === 'urlSecret' ? (
+                                  <>
+                                    <Form.Item name={[field.name, 'urlSecret', 'name']} label="Webhook Secret 名称（urlSecret）">
+                                      <Input />
+                                    </Form.Item>
+                                    <Form.Item name={[field.name, 'urlSecret', 'key']} label="Webhook Secret 键">
+                                      <Input />
+                                    </Form.Item>
+                                  </>
+                                ) : (
+                                  <Form.Item name={[field.name, 'url']} label="Webhook URL" className="col-span-full">
+                                    <Input.Password
+                                      visibilityToggle={false}
+                                      autoComplete="new-password"
+                                      placeholder="https://hooks.example.com/alert"
+                                    />
+                                  </Form.Item>
+                                )}
                                 <Form.Item name={[field.name, 'maxAlerts']} label="最大告警数">
                                   <InputNumber min={0} className="!w-full" />
                                 </Form.Item>
@@ -619,7 +671,7 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
                         </Form.Item>
                       </FieldGrid>
                       {draftChannels?.[index] && (
-                        <ChannelCheck key={revision + '-' + index} channel={draftChannels[index]} target={target} />
+                        <ChannelCheck key={revision + '-' + index} channel={draftChannels[index]} target={target} source={source} />
                       )}
                     </PanelBody>
                   </Panel>

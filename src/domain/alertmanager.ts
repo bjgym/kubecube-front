@@ -1,5 +1,17 @@
+type ChannelType = 'wechat' | 'email' | 'webhook'
+type Credential = 'apiSecret' | 'authPassword' | 'authSecret' | 'urlSecret'
+interface SecretRef {
+  name?: string
+  key?: string
+  optional?: boolean
+}
+const arrays = { wechat: 'wechatConfigs', email: 'emailConfigs', webhook: 'webhookConfigs' } as const
+const secrets: Record<ChannelType, Credential[]> = { wechat: ['apiSecret'], email: ['authPassword', 'authSecret'], webhook: ['urlSecret'] }
+
 export interface AlertReceiverForm {
-  type: 'wechat' | 'email' | 'webhook'
+  type: ChannelType
+  // Stable identity in the loaded receiver. Removing a sibling never shifts this index.
+  origin?: { type: ChannelType; index: number; invalid: Credential[] }
   sendResolved: boolean
   toUser: string
   toParty: string
@@ -11,9 +23,11 @@ export interface AlertReceiverForm {
   from: string
   smarthost: string
   authUsername: string
-  authPassword: string
-  secretName: string
-  secretKey: string
+  authPassword?: SecretRef
+  authSecret?: SecretRef
+  apiSecret?: SecretRef
+  urlSecret?: SecretRef
+  urlSource: 'url' | 'urlSecret'
   url: string
   maxAlerts: number
 }
@@ -32,42 +46,104 @@ export function newAlertReceiver(type: AlertReceiverForm['type'] = 'wechat'): Al
     from: '',
     smarthost: '',
     authUsername: '',
-    authPassword: '',
-    secretName: '',
-    secretKey: '',
+    urlSource: 'url',
     url: '',
     maxAlerts: 0,
   }
 }
 
-export function alertReceiverToKube(channel: AlertReceiverForm): Record<string, unknown> {
-  const secret = channel.secretName ? { name: channel.secretName, ...(channel.secretKey ? { key: channel.secretKey } : {}) } : undefined
-  if (channel.type === 'wechat')
-    return {
-      sendResolved: channel.sendResolved,
-      ...(channel.toUser ? { toUser: channel.toUser } : {}),
-      ...(channel.toParty ? { toParty: channel.toParty } : {}),
-      ...(channel.toTag ? { toTag: channel.toTag } : {}),
-      ...(channel.apiURL ? { apiURL: channel.apiURL } : {}),
-      ...(channel.corpID ? { corpID: channel.corpID } : {}),
-      ...(channel.agentID ? { agentID: channel.agentID } : {}),
-      ...(secret ? { apiSecret: secret } : {}),
+function credentialFields(channel: AlertReceiverForm): Credential[] {
+  return channel.type === 'webhook' && channel.urlSource !== 'urlSecret' ? [] : secrets[channel.type]
+}
+
+function referenceProblem(channel: AlertReceiverForm): string | null {
+  for (const field of credentialFields(channel)) {
+    const ref = channel[field]
+    if (ref !== undefined && (!ref || typeof ref !== 'object' || Array.isArray(ref))) return field + ' 请使用 Secret 引用'
+    const name = ref?.name || '',
+      key = ref?.key || ''
+    if (!name && !key) {
+      if (field === 'urlSecret' || channel.origin?.invalid.includes(field)) return field + ' 需要填写 Secret 名称和键，无法直接使用原有值'
+      continue
     }
-  if (channel.type === 'email')
-    return {
-      sendResolved: channel.sendResolved,
-      to: channel.to,
-      ...(channel.from ? { from: channel.from } : {}),
-      ...(channel.smarthost ? { smarthost: channel.smarthost } : {}),
-      ...(channel.authUsername ? { authUsername: channel.authUsername } : {}),
-      ...(channel.authPassword ? { authPassword: channel.authPassword } : {}),
-      ...(secret ? { authSecret: secret } : {}),
-    }
-  return {
-    sendResolved: channel.sendResolved,
-    url: channel.url,
-    ...(channel.maxAlerts ? { maxAlerts: channel.maxAlerts } : {}),
+    if (!name || !key) return field + ' 的 Secret 名称和键需要一起填写'
+    if (
+      name.length > 253 ||
+      name.split('.').some((part) => !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(part)) ||
+      key.length > 253 ||
+      !/^[-a-zA-Z0-9_.]+$/.test(key) ||
+      key === '.' ||
+      key.startsWith('..')
+    )
+      return field + ' 的 Secret 名称或键格式无效'
   }
+  return null
+}
+
+// The probe reports whether a referenced key exists, never its value.
+export async function checkChannelReferences(
+  channel: AlertReceiverForm,
+  readKeys: (name: string) => Promise<Set<string>>,
+): Promise<string | null> {
+  const issue = referenceProblem(channel)
+  if (issue) return issue
+  const seen = new Map<string, Set<string>>()
+  for (const field of credentialFields(channel)) {
+    const ref = channel[field]
+    if (!ref?.name || !ref.key) continue
+    try {
+      const keys = seen.get(ref.name) ?? (await readKeys(ref.name))
+      seen.set(ref.name, keys)
+      if (!keys.has(ref.key)) return field + ' · Secret 中找不到指定的有效键，请核对名称、键和空间。'
+    } catch {
+      return field + ' · 无法读取引用的 Secret，请确认其存在并检查当前空间的读取权限。'
+    }
+  }
+  return null
+}
+
+export function alertReceiverToKube(channel: AlertReceiverForm, receiver: Record<string, unknown> = {}): Record<string, unknown> {
+  const problem = referenceProblem(channel)
+  if (problem) throw new Error(problem)
+  const entries = receiver[arrays[channel.type]]
+  const original = channel.origin?.type === channel.type && Array.isArray(entries) ? record(entries[channel.origin.index]) : undefined
+  const out: Record<string, unknown> = { ...original }
+  if (!original || 'sendResolved' in original || channel.sendResolved) out.sendResolved = channel.sendResolved
+  const set = (key: string, value: string | number | undefined) => {
+    if (value) out[key] = value
+    else if (original?.[key] !== value) delete out[key]
+  }
+  if (channel.type === 'wechat') {
+    for (const key of ['toUser', 'toParty', 'toTag', 'apiURL', 'corpID', 'agentID'] as const) set(key, channel[key])
+  } else if (channel.type === 'email') {
+    for (const key of ['to', 'from', 'smarthost', 'authUsername'] as const) set(key, channel[key])
+  } else {
+    set('maxAlerts', channel.maxAlerts)
+    if (channel.urlSource === 'urlSecret') {
+      // The CRD gives urlSecret precedence. Keep an existing fallback URL, never add the hidden input's stale value.
+      if (!original?.urlSecret) delete out.url
+    } else {
+      delete out.urlSecret
+      set('url', channel.url)
+    }
+  }
+  for (const field of credentialFields(channel)) {
+    const ref = channel[field]
+    if (ref?.name && ref.key)
+      out[field] = {
+        ...record(original?.[field]),
+        name: ref.name,
+        key: ref.key,
+        ...(ref.optional !== undefined ? { optional: ref.optional } : {}),
+      }
+    else delete out[field]
+  }
+  return out
+}
+
+export function channelPreview(channel: AlertReceiverForm, receiver: Record<string, unknown> = {}) {
+  const name = 'channel-preview'
+  return { route: { receiver: name }, receivers: [{ name, [arrays[channel.type]]: [alertReceiverToKube(channel, receiver)] }] }
 }
 
 export function buildAlertReceiver(channels: AlertReceiverForm[], name: string, existing: Record<string, any> = {}): Record<string, any> {
@@ -76,17 +152,9 @@ export function buildAlertReceiver(channels: AlertReceiverForm[], name: string, 
   delete receiver.webhookConfigs
   delete receiver.emailConfigs
   for (const channel of channels) {
-    const payload = alertReceiverToKube(channel)
-    if (channel.type === 'wechat') {
-      if (!channel.toUser && !channel.toParty && !channel.toTag) continue
-      ;(receiver.wechatConfigs ||= []).push(payload)
-    } else if (channel.type === 'email') {
-      if (!channel.to) continue
-      ;(receiver.emailConfigs ||= []).push(payload)
-    } else {
-      if (!channel.url) continue
-      ;(receiver.webhookConfigs ||= []).push(payload)
-    }
+    if (!channelIsDeliverable(channel)) continue
+    const key = arrays[channel.type]
+    ;(receiver[key] ||= []).push(alertReceiverToKube(channel, existing))
   }
   return receiver
 }
@@ -103,51 +171,42 @@ function record(value: unknown): Record<string, any> {
  */
 export function alertReceiversToForm(receiver: Record<string, any> | undefined): AlertReceiverForm[] {
   const raw = record(receiver)
-  const wechatConfigs = Array.isArray(raw.wechatConfigs) ? raw.wechatConfigs : []
-  const emailConfigs = Array.isArray(raw.emailConfigs) ? raw.emailConfigs : []
-  const webhookConfigs = Array.isArray(raw.webhookConfigs) ? raw.webhookConfigs : []
-  return [
-    ...wechatConfigs.map((config: unknown) => {
+  return (['wechat', 'email', 'webhook'] as const).flatMap((type) => {
+    const entries: unknown[] = Array.isArray(raw[arrays[type]]) ? raw[arrays[type]] : []
+    return entries.map((config, index) => {
       const entry = record(config)
-      const secret = record(entry.apiSecret)
-      return {
-        ...newAlertReceiver('wechat'),
+      const invalid: Credential[] = []
+      const channel: AlertReceiverForm = {
+        ...newAlertReceiver(type),
+        origin: { type, index, invalid },
         sendResolved: Boolean(entry.sendResolved),
-        toUser: String(entry.toUser || ''),
-        toParty: String(entry.toParty || ''),
-        toTag: String(entry.toTag || ''),
-        apiURL: String(entry.apiURL || ''),
-        corpID: String(entry.corpID || ''),
-        agentID: String(entry.agentID || ''),
-        secretName: String(secret.name || ''),
-        secretKey: String(secret.key || ''),
       }
-    }),
-    ...emailConfigs.map((config: unknown) => {
-      const entry = record(config)
-      const secret = record(entry.authSecret)
-      return {
-        ...newAlertReceiver('email'),
-        sendResolved: Boolean(entry.sendResolved),
-        to: String(entry.to || ''),
-        from: String(entry.from || ''),
-        smarthost: String(entry.smarthost || ''),
-        authUsername: String(entry.authUsername || ''),
-        authPassword: String(entry.authPassword || ''),
-        secretName: String(secret.name || ''),
-        secretKey: String(secret.key || ''),
+      for (const field of secrets[type]) {
+        const value = entry[field]
+        if (value == null) continue
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+          invalid.push(field)
+          continue
+        }
+        const ref = record(value)
+        channel[field] = {
+          name: String(ref.name || ''),
+          key: String(ref.key || ''),
+          ...(typeof ref.optional === 'boolean' ? { optional: ref.optional } : {}),
+        }
       }
-    }),
-    ...webhookConfigs.map((config: unknown) => {
-      const entry = record(config)
-      return {
-        ...newAlertReceiver('webhook'),
-        sendResolved: Boolean(entry.sendResolved),
-        url: String(entry.url || ''),
-        maxAlerts: Number(entry.maxAlerts || 0),
+      if (type === 'wechat') {
+        for (const k of ['toUser', 'toParty', 'toTag', 'apiURL', 'corpID', 'agentID'] as const) channel[k] = String(entry[k] || '')
+      } else if (type === 'email') {
+        for (const k of ['to', 'from', 'smarthost', 'authUsername'] as const) channel[k] = String(entry[k] || '')
+      } else {
+        channel.urlSource = entry.urlSecret ? 'urlSecret' : 'url'
+        channel.url = channel.urlSource === 'url' ? String(entry.url || '') : ''
+        channel.maxAlerts = Number(entry.maxAlerts || 0)
       }
-    }),
-  ]
+      return channel
+    })
+  })
 }
 
 /** The route fields the editor owns. Everything else on `route` is carried through untouched. */
@@ -227,7 +286,7 @@ export function buildAlertmanagerSpec({
 export function channelIsDeliverable(channel: AlertReceiverForm): boolean {
   if (channel.type === 'wechat') return [channel.toUser, channel.toParty, channel.toTag].some((value) => value?.trim())
   if (channel.type === 'email') return Boolean(channel.to?.trim())
-  return Boolean(channel.url?.trim())
+  return channel.urlSource === 'urlSecret' ? Boolean(channel.urlSecret?.name && channel.urlSecret?.key) : Boolean(channel.url?.trim())
 }
 
 function validAddress(value: string) {
@@ -240,16 +299,16 @@ function validAddress(value: string) {
 }
 const emailAddress = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/
 export function channelProblem(channel: AlertReceiverForm): string | null {
+  const issue = referenceProblem(channel)
+  if (issue) return issue
   if (!channelIsDeliverable(channel)) return '缺少目标，请填写接收人或地址'
   if (channel.type === 'webhook') {
-    if (!validAddress(channel.url)) return '请输入完整的 HTTP 或 HTTPS Webhook 地址'
+    if (channel.urlSource !== 'urlSecret' && !validAddress(channel.url)) return '请输入完整的 HTTP 或 HTTPS Webhook 地址'
     if (channel.maxAlerts !== null && channel.maxAlerts !== undefined && (!Number.isInteger(channel.maxAlerts) || channel.maxAlerts < 0))
       return '最大告警数必须是非负整数'
     return null
   }
-  if (!!channel.secretName !== !!channel.secretKey) return 'Secret 名称和键需要一起填写'
-  if (channel.secretName && (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(channel.secretName) || !/^[\w.-]+$/.test(channel.secretKey)))
-    return 'Secret 名称或键格式无效'
+
   if (channel.type === 'email') {
     if (channel.to.split(',').some((address) => !emailAddress.test(address.trim()))) return '收件人邮箱格式无效，多个地址请用英文逗号分隔'
     if (channel.from && !emailAddress.test(channel.from)) return '发件人邮箱格式无效'
@@ -257,8 +316,7 @@ export function channelProblem(channel: AlertReceiverForm): string | null {
       const parts = /^(?:[^\s:]+|\[[a-f0-9:]+\]):(\d+)$/i.exec(channel.smarthost)
       if (!parts || Number(parts[1]) < 1 || Number(parts[1]) > 65535) return '请填写 SMTP 主机和有效端口，例如 smtp.example.com:465'
     }
-    if (channel.authPassword && channel.secretName) return '请只选择一种 SMTP 凭据方式'
-    if ((channel.authPassword || channel.secretName) && !channel.authUsername?.trim()) return '使用 SMTP 凭据时请填写用户名'
+    if ((channel.authPassword?.name || channel.authSecret?.name) && !channel.authUsername?.trim()) return '使用 SMTP 凭据时请填写用户名'
   } else {
     if (channel.apiURL && !validAddress(channel.apiURL)) return '企业微信 API URL 必须是完整的 HTTP 或 HTTPS 地址'
     for (const value of [channel.toUser, channel.toParty, channel.toTag])
@@ -266,8 +324,8 @@ export function channelProblem(channel: AlertReceiverForm): string | null {
     if ([channel.toParty, channel.toTag].some((ids) => ids && !/^\d+(?:\|\d+)*$/.test(ids))) return '部门和标签 ID 请用数字，多项用 | 分隔'
     if (channel.agentID && !/^\d+$/.test(channel.agentID)) return 'AgentID 必须为数字'
     if (
-      [channel.corpID, channel.agentID, channel.secretName].some(Boolean) &&
-      !(channel.corpID?.trim() && channel.agentID && channel.secretName)
+      [channel.corpID, channel.agentID, channel.apiSecret?.name].some(Boolean) &&
+      !(channel.corpID?.trim() && channel.agentID && channel.apiSecret?.name)
     )
       return '自定义企业应用需同时填写 CorpID、AgentID 和 Secret'
   }
@@ -284,6 +342,10 @@ export function channelSummary(channels: AlertReceiverForm[]) {
 /** The reason a save is refused, or null when the configuration can notify. */
 export function receiverProblem(channels: AlertReceiverForm[]): string | null {
   if (!channels.length) return '至少添加一个通知渠道，否则该配置不会发出任何告警'
+  for (const [i, c] of channels.entries()) {
+    const issue = referenceProblem(c)
+    if (issue) return '渠道 ' + (i + 1) + ' · ' + issue
+  }
   const deliverable = channels.filter(channelIsDeliverable)
   if (!deliverable.length) return '所有通知渠道都缺少目标，请至少填写一个接收人或地址'
   // An undeliverable channel next to a working one is still a silent loss:

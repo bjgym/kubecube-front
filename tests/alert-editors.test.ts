@@ -52,8 +52,8 @@ describe('notification checks', () => {
     expect(channelProblem(email)).toBeNull()
     expect(channelProblem({ ...email, to: 'no-at' })).toContain('邮箱')
     expect(channelProblem({ ...email, smarthost: 'smtp.example.com:99999' })).toContain('端口')
-    expect(channelProblem({ ...email, secretName: 'smtp' })).toContain('一起填写')
-    expect(channelProblem({ ...email, secretName: 'smtp', secretKey: 'auth' })).toContain('用户名')
+    expect(channelProblem({ ...email, authSecret: { name: 'smtp' } })).toContain('一起填写')
+    expect(channelProblem({ ...email, authPassword: { name: 'smtp', key: 'auth' } })).toContain('用户名')
   })
   it('distinguishes the exact channel with an invalid destination', () => {
     const webhook = { ...newAlertReceiver('webhook'), url: 'https://example.invalid/test' }
@@ -62,7 +62,7 @@ describe('notification checks', () => {
     expect(channelSummary([webhook, { ...webhook, sendResolved: false }])).toBe('Webhook（含恢复）、Webhook（仅告警）')
   })
   it('checks enterprise app identifiers and each destination', () => {
-    const channel = { ...newAlertReceiver('wechat'), toUser: 'ops', corpID: 'id', agentID: '12', secretName: 'wechat', secretKey: 'api' }
+    const channel = { ...newAlertReceiver('wechat'), toUser: 'ops', corpID: 'id', agentID: '12', apiSecret: { name: 'wechat', key: 'api' } }
     expect(channelProblem(channel)).toBeNull()
     expect(channelProblem({ ...channel, toUser: 'ops|' })).toContain('空项')
     expect(channelProblem({ ...channel, agentID: 'not-id' })).toContain('AgentID')

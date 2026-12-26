@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   alertReceiversToForm,
+  alertReceiverToKube,
+  channelPreview,
+  channelProblem,
+  checkChannelReferences,
   buildAlertReceiver,
   buildAlertRoute,
   buildAlertmanagerSpec,
@@ -18,13 +22,12 @@ describe('Alertmanager receiver form', () => {
   it('groups WeCom, email and webhook channels into one receiver', () => {
     const wechat = newAlertReceiver('wechat')
     wechat.toUser = 'ops'
-    wechat.secretName = 'wechat-secret'
-    wechat.secretKey = 'token'
+    wechat.apiSecret = { name: 'wechat-secret', key: 'token' }
     const email = newAlertReceiver('email')
     email.to = 'ops@example.com'
     email.smarthost = 'smtp.example.com:465'
     email.authUsername = 'alert'
-    email.authPassword = 'secret'
+    email.authPassword = { name: 'smtp-credentials', key: 'password' }
     const webhook = newAlertReceiver('webhook')
     webhook.url = 'https://hooks.example.com/alert'
     webhook.maxAlerts = 5
@@ -44,7 +47,7 @@ describe('Alertmanager receiver form', () => {
           to: 'ops@example.com',
           smarthost: 'smtp.example.com:465',
           authUsername: 'alert',
-          authPassword: 'secret',
+          authPassword: { name: 'smtp-credentials', key: 'password' },
         },
       ],
       webhookConfigs: [{ sendResolved: true, url: 'https://hooks.example.com/alert', maxAlerts: 5 }],
@@ -78,7 +81,7 @@ describe('Alertmanager receiver form', () => {
           from: 'alert@example.com',
           smarthost: 'smtp.example.com:465',
           authUsername: 'alert',
-          authPassword: 'secret',
+          authPassword: { name: 'smtp-credentials', key: 'password' },
           authSecret: { name: 'mail-secret', key: 'password' },
         },
       ],
@@ -86,7 +89,11 @@ describe('Alertmanager receiver form', () => {
     }
     expect(channelsOf(receiver).map((channel) => channel.type)).toEqual(['wechat', 'email', 'webhook'])
     expect(channelsOf(receiver)[0]).toMatchObject({ toParty: 'dev', toTag: 'oncall', apiURL: 'https://qyapi.example.com' })
-    expect(channelsOf(receiver)[1]).toMatchObject({ from: 'alert@example.com', secretName: 'mail-secret', secretKey: 'password' })
+    expect(channelsOf(receiver)[1]).toMatchObject({
+      from: 'alert@example.com',
+      authPassword: { name: 'smtp-credentials', key: 'password' },
+      authSecret: { name: 'mail-secret', key: 'password' },
+    })
   })
 
   it('open-then-save keeps the receiver, its channels and the route fields', () => {
@@ -199,5 +206,86 @@ describe('receiver deliverability', () => {
     // A half-filled channel beside a working one would silently never fire.
     expect(receiverProblem([{ ...newAlertReceiver('email'), to: 'ops@example.com' }, newAlertReceiver('webhook')])).toContain('1 个渠道')
     expect(receiverProblem([{ ...newAlertReceiver('email'), to: 'ops@example.com' }])).toBeNull()
+  })
+})
+
+describe('channel references', () => {
+  const mail = {
+    to: 'ops@example.invalid',
+    authUsername: 'operator',
+    authPassword: { name: 'smtp', key: 'password', optional: false },
+    authSecret: { name: 'smtp', key: 'cram', optional: true },
+    requireTLS: true,
+    headers: [{ key: 'team', value: 'payments' }],
+  }
+  const hook = { urlSecret: { name: 'hook', key: 'target', optional: false }, httpConfig: { followRedirects: false }, maxAlerts: 0 }
+  const receiver = { name: 'team', emailConfigs: [mail], webhookConfigs: [hook], slackConfigs: [{ channel: 'ops' }] }
+  it('round-trips independent SMTP keys, URL selectors, unknown fields, and omitted defaults', () => {
+    const channels = channelsOf(receiver)
+    expect(receiverProblem(channels)).toBeNull()
+    expect(buildAlertReceiver(channels, 'team', receiver)).toEqual(receiver)
+    const webhook = channels[1]!
+    expect(webhook.urlSource).toBe('urlSecret')
+    expect(webhook.url).toBe('')
+    expect(channelPreview(webhook, receiver).receivers).toEqual([{ name: 'channel-preview', webhookConfigs: [hook] }])
+  })
+  it('keeps channel-specific properties bound to the original even after a sibling is removed', () => {
+    const row = { ...receiver, webhookConfigs: [{ url: 'https://example.invalid/old', httpConfig: { followRedirects: true } }, hook] }
+    const channels = channelsOf(row)
+    channels.splice(1, 1)
+    channels[1]!.maxAlerts = 7
+    expect(buildAlertReceiver(channels, 'team', row).webhookConfigs).toEqual([{ ...hook, maxAlerts: 7 }])
+    expect(row.webhookConfigs[1]).toMatchObject({ maxAlerts: 0 })
+  })
+  it('switches URL source without retaining the previous active destination', () => {
+    const existing = { webhookConfigs: [{ ...hook, url: 'https://example.invalid/fallback' }] }
+    const row = channelsOf(existing)[0]!
+    expect(row.url).toBe('')
+    expect(alertReceiverToKube(row, existing)).toEqual(existing.webhookConfigs[0])
+    expect(alertReceiverToKube({ ...row, urlSource: 'url', url: 'https://example.invalid/new' }, existing)).toEqual({
+      url: 'https://example.invalid/new',
+      httpConfig: hook.httpConfig,
+      maxAlerts: 0,
+    })
+    const added = {
+      ...newAlertReceiver('webhook'),
+      urlSource: 'urlSecret' as const,
+      url: 'https://example.invalid/stale',
+      urlSecret: hook.urlSecret,
+    }
+    expect(alertReceiverToKube(added)).toEqual({ sendResolved: true, urlSecret: hook.urlSecret })
+    expect(channelProblem({ ...row, urlSecret: { name: 'hook' } })).toContain('一起填写')
+  })
+  it('never renders or resubmits a legacy untyped credential', () => {
+    const existing = { emailConfigs: [{ ...mail, authPassword: 'legacy-test-placeholder' }] }
+    const row = channelsOf(existing)[0]!
+    expect(JSON.stringify(row)).not.toContain('legacy-test-placeholder')
+    expect(channelProblem(row)).toContain('authPassword')
+    expect(() => alertReceiverToKube(row, existing)).toThrow('authPassword')
+    row.authPassword = mail.authPassword
+    expect(alertReceiverToKube(row, existing)).toEqual(mail)
+  })
+  it('checks all active references, once per object, without leaking read errors', async () => {
+    const reads: string[] = []
+    const [email, webhook] = channelsOf(receiver)
+    expect(
+      await checkChannelReferences(email!, async (name) => {
+        reads.push(name)
+        return new Set(['password'])
+      }),
+    ).toContain('authSecret')
+    expect(reads).toEqual(['smtp'])
+    expect(await checkChannelReferences(email!, async () => new Set(['password', 'cram']))).toBeNull()
+    expect(await checkChannelReferences(webhook!, async () => new Set())).toContain('urlSecret')
+    expect(
+      await checkChannelReferences(webhook!, async () => {
+        throw Error('do-not-render')
+      }),
+    ).not.toContain('do-not-render')
+    expect(
+      await checkChannelReferences({ ...webhook!, urlSource: 'url', url: 'https://example.invalid' }, async () => {
+        throw Error('not applicable')
+      }),
+    ).toBeNull()
   })
 })
