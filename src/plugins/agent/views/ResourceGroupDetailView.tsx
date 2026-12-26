@@ -1,3 +1,4 @@
+import { useConsoleDraft } from '@/domain/console-draft'
 import type { Context } from '@deepseek-ai/cordis'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Descriptions, Table, Tooltip, Typography } from 'antd'
@@ -122,6 +123,17 @@ export function ResourceGroupDetailView({
     observer.observe(section, { childList: true, subtree: true })
     return () => observer.disconnect()
   }, [advancedOpen, record, focus])
+  const draftScope = { namespace, group: name, cluster: groupCluster }
+  const memberDraft = useConsoleDraft('resource_group_member_declare', draftScope)
+  const sessionDraft = useConsoleDraft('agent_session_create', draftScope)
+  useEffect(() => {
+    if (!memberDraft && !sessionDraft) return
+    const task = window.setTimeout(() => {
+      setAdvancedOpen(true)
+      setFocus(memberDraft ? 'members' : 'sessions')
+    }, 0)
+    return () => window.clearTimeout(task)
+  }, [memberDraft, sessionDraft])
   const features = useFeatureState()
   // The AI working environment console is an optional component, and it is only
   // offered where the console can actually be opened: the agentenv feature must
@@ -261,7 +273,7 @@ export function ResourceGroupDetailView({
               })
             }
           />
-          {advancedOpen ? (
+          {advancedOpen || memberDraft || sessionDraft ? (
             <>
               {!restricted ? (
                 <GroupExtraPermissions api={api} group={record} cluster={groupCluster} scopeNamespaces={scopeNamespaces} ctx={ctx} />

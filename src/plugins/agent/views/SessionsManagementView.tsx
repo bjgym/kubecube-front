@@ -64,7 +64,8 @@ export function SessionsManagementView({
   const currentUser = auth.user?.AccountId || ''
   const manager = isAgentManager(auth.identities)
   const restricted = Boolean((scope as AgentScope & { restricted?: boolean }).restricted)
-  const [tab, setTab] = useState<SessionTab>('mine')
+  const [selectedTab, setTab] = useState<SessionTab>()
+  const targetUID = new URLSearchParams(window.location.search).get('sessionUID')
   const [search, setSearch] = useState(() => new URLSearchParams(window.location.search).get('session') || '')
   const [wizard, setWizard] = useState<{ mode: SessionWizardMode; source?: AgentSessionUnified } | null>(null)
   const [previewSession, setPreviewSession] = useState<AgentSessionUnified | null>(null)
@@ -144,6 +145,8 @@ export function SessionsManagementView({
   const { active, trashed } = useMemo(() => splitSessionBuckets(searched), [searched])
   const mine = active.filter((session) => sessionOwnerOf(session) === currentUser)
   const managed = active.filter((session) => sessionOwnerOf(session) !== currentUser)
+  const matchesTarget = (session: AgentSessionUnified) => !!targetUID && session.metadata.uid === targetUID
+  const tab = selectedTab ?? (trashed.some(matchesTarget) ? 'trash' : manager && managed.some(matchesTarget) ? 'managed' : 'mine')
   const visible =
     tab === 'trash'
       ? manager
@@ -363,7 +366,15 @@ export function SessionsManagementView({
           }
           action={
             onNavigate ? (
-              <Button size="small" onClick={() => onNavigate('/control/agent/sessions')}>
+              <Button
+                size="small"
+                onClick={() => {
+                  const query = new URLSearchParams(window.location.search)
+                  for (const key of ['group', 'session', 'sessionUID', 'focus', 'tab']) query.delete(key)
+                  setSearch('')
+                  onNavigate('/control/agent/sessions?' + query.toString())
+                }}
+              >
                 查看全部会话
               </Button>
             ) : undefined
@@ -457,6 +468,7 @@ export function SessionsManagementView({
           <Table<AgentSessionUnified>
             rowKey={(session) => session.metadata.uid || `${session.metadata.namespace || ''}/${session.metadata.name}`}
             dataSource={visible}
+            rowClassName={(session) => (matchesTarget(session) ? 'bg-brand-soft' : '')}
             pagination={false}
             size="small"
             scroll={{ x: 1180 }}

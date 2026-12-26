@@ -1,3 +1,4 @@
+import { useConsoleDraft, dismissDraft } from '@/domain/console-draft'
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Modal, Popconfirm, Segmented, Space, Table, Tag, Tooltip, Typography, message } from 'antd'
@@ -56,7 +57,11 @@ export function SessionsView({
 }) {
   const queryClient = useQueryClient()
   const [revealed, setRevealed] = useState<{ name: string; token: string } | null>(null)
-  const [createDialog, setCreateDialog] = useState<{ mode: SessionCreateMode; source?: AgentSession } | null>(null)
+  const [createDialog, setCreateDialog] = useState<{
+    mode: SessionCreateMode
+    source?: AgentSession
+    prepared?: Record<string, string>
+  } | null>(null)
   const [permissionSession, setPermissionSession] = useState<AgentSession | null>(null)
   const [policySession, setPolicySession] = useState<AgentSession | null>(null)
   const [autoOnboard, setAutoOnboard] = useState('')
@@ -80,6 +85,7 @@ export function SessionsView({
     verb: 'create',
     resource: 'agentsessions',
   })
+  const prepared = useConsoleDraft('agent_session_create', { group: name, cluster: groupCluster, namespace })
   const createDenied = createPermission.data === false
 
   const issueToken = useMutation({
@@ -275,6 +281,24 @@ export function SessionsView({
     <div>
       {sessions.isError ? (
         <Alert type="error" showIcon title="会话列表加载失败" description={userFacingError(sessions.error)} className="mb-3" />
+      ) : null}
+      {prepared ? (
+        <Alert
+          type="info"
+          title={'会话草稿 · ' + (prepared.fields.session || name)}
+          description="仅带入名称、可用模式和有效时限。请人工核对权限、工具与审批规则。"
+          action={
+            <Button
+              disabled={createDenied || createPermission.isFetching || !!createDialog}
+              onClick={() => {
+                setCreateDialog({ mode: 'create', prepared: prepared.fields })
+                dismissDraft(prepared)
+              }}
+            >
+              核对会话草稿
+            </Button>
+          }
+        />
       ) : null}
       {createDenied ? (
         <Alert
@@ -526,6 +550,7 @@ export function SessionsView({
           cluster={groupCluster}
           restricted={restricted}
           mode={createDialog.mode}
+          prepared={createDialog.prepared}
           sourceSession={createDialog.source}
           sessions={sessionItems}
           currentUser={currentUser}

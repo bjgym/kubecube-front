@@ -207,6 +207,7 @@ export function AgentConsole({
           ) : null}
           {activeTab === 'sessions' ? (
             <SessionsManagementView
+              key={[rawParams.get('session'), rawParams.get('sessionUID')].join('/')}
               api={api}
               scope={{ ...scope, restricted }}
               filterGroup={

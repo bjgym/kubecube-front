@@ -55,6 +55,7 @@ export function SessionCreateDialog({
   cluster,
   restricted = false,
   mode = 'create',
+  prepared,
   sourceSession,
   sessions,
   currentUser,
@@ -66,6 +67,7 @@ export function SessionCreateDialog({
   cluster: string
   restricted?: boolean
   mode?: SessionCreateMode
+  prepared?: Record<string, string>
   sourceSession?: AgentSession
   sessions: readonly AgentSession[]
   currentUser: string
@@ -89,7 +91,11 @@ export function SessionCreateDialog({
   const defaultMode: AgentSessionMode = restricted ? 'readonly' : sourceMode || group.spec.agent?.defaultMode || 'readonly'
   const initialClient = mode !== 'create' ? sourceSession?.spec.owner?.client?.trim() || '' : ''
   const sourceTtlCandidate =
-    mode !== 'create' && !restricted && sourceMode === 'sandbox' ? sourceSession?.spec.sandbox?.ttl?.trim() || '' : ''
+    mode === 'create' && !restricted && prepared?.mode === 'sandbox' && prepared.ttl
+      ? prepared.ttl
+      : mode !== 'create' && !restricted && sourceMode === 'sandbox'
+        ? sourceSession?.spec.sandbox?.ttl?.trim() || ''
+        : ''
   const sourceTtl = sourceTtlCandidate && validTtl(sourceTtlCandidate) ? sourceTtlCandidate : ''
   const ttlOptions: Array<{ value: string; label: string }> = SESSION_TTL_OPTIONS.map((option) => ({
     value: option.value,
@@ -266,7 +272,16 @@ export function SessionCreateDialog({
           description="创建回答 202，此时还没有令牌。会话就绪后会自动打开接入向导；也可以在会话行点击「接入 AI」。会话到期或撤销后不能再接入，只能新建会话。"
         />
       )}
-      <Form form={form} layout="vertical" initialValues={{ name: initialName, mode: defaultMode, client: initialClient, ttl: sourceTtl }}>
+      <Form
+        form={form}
+        layout="vertical"
+        initialValues={{
+          name: prepared?.session || initialName,
+          mode: restricted ? 'readonly' : prepared?.mode === 'sandbox' || prepared?.mode === 'readonly' ? prepared.mode : defaultMode,
+          client: initialClient,
+          ttl: sourceTtl,
+        }}
+      >
         <Form.Item
           name="name"
           label={nameLocked ? '会话名称（重建锁定）' : '会话名称'}

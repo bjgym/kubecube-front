@@ -1,3 +1,4 @@
+import { useConsoleDraft, dismissDraft } from '@/domain/console-draft'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Form, Input, Modal, Select, Table, Tag, Tooltip, Typography, message } from 'antd'
 import { ChevronRight, Plus, RefreshCw, Search } from 'lucide-react'
@@ -120,6 +121,7 @@ export function MemberList({
   })
   const permissionDenied = permission.data === false
   const checkingPermission = membershipAllowed && permission.isLoading
+  const preparedMember = useConsoleDraft('resource_group_member_declare', { namespace, group: group.metadata.name, cluster: groupCluster })
   const blocked = !membershipAllowed || checkingPermission || permissionDenied
   const unavailableReason = !readiness.allowed ? readiness.reason : permissionDenied ? memberDeclarationDenied(namespace) : ''
   const unavailableTitle = readiness.allowed ? '没有添加成员的权限' : '暂时无法添加成员'
@@ -274,6 +276,29 @@ export function MemberList({
 
   return (
     <div className={cn('member-list', className)} data-test="member-list">
+      {preparedMember ? (
+        <Alert
+          type="info"
+          title={'待添加 · ' + preparedMember.fields.kind + '/' + preparedMember.fields.name}
+          action={
+            <Button
+              disabled={blocked || declareOpen}
+              onClick={() => {
+                const v = preparedMember.fields
+                setForm({
+                  names: v.name ? [v.name] : [],
+                  kind: v.kind || defaultKind,
+                  apiVersion: v.apiVersion || MEMBER_API_VERSION_BY_KIND[v.kind] || defaultApiVersion,
+                })
+                setDeclareOpen(true)
+                dismissDraft(preparedMember)
+              }}
+            >
+              核对添加成员草稿
+            </Button>
+          }
+        />
+      ) : null}
       <div className="member-list-toolbar mb-3 flex flex-wrap items-center justify-between gap-3">
         {showHint ? (
           <Typography.Text type="secondary" className="min-w-[min(16rem,100%)] flex-1 text-xs leading-5">
@@ -632,6 +657,7 @@ export function ResourceGroupsView({
   // without an operator reload, then stop (an old empty group must not poll
   // forever).
   const [watchUntil, setWatchUntil] = useState(0)
+  const prepared = useConsoleDraft('resource_group_create', { namespace: scope.namespace, cluster: scope.cluster })
   const [form] = Form.useForm<GroupForm>()
   const selectedCluster = Form.useWatch('cluster', form) || scope.cluster
   const listingAll = agentListsAllNamespaces(scope)
@@ -731,6 +757,26 @@ export function ResourceGroupsView({
 
   return (
     <div>
+      {prepared ? (
+        <Alert
+          type="info"
+          title={'待创建资源组 · ' + (prepared.fields.name || '未命名')}
+          description="核对集群、命名空间与默认模式后手动提交。"
+          action={
+            <Button
+              disabled={!scope.namespace || createOpen}
+              onClick={() => {
+                const { name, displayName, description } = prepared.fields
+                onCreateOpenChange(true)
+                form.setFieldsValue({ name, displayName, description, cluster: scope.cluster })
+                dismissDraft(prepared)
+              }}
+            >
+              核对资源组草稿
+            </Button>
+          }
+        />
+      ) : null}
       {groups.isError ? (
         <Alert type="error" showIcon title="资源组列表加载失败" description={userFacingError(groups.error)} className="mb-3" />
       ) : null}

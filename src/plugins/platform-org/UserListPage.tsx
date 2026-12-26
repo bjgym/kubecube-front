@@ -1,3 +1,4 @@
+import { useConsoleDraft, dismissDraft } from '@/domain/console-draft'
 import type { Context } from '@deepseek-ai/cordis'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Dropdown, Form, Input, Modal, Space, Table, Typography, Upload, message } from 'antd'
@@ -43,6 +44,7 @@ function download(blob: Blob, filename: string) {
 
 export function UserListPage({ ctx }: { ctx: Context }) {
   const en = ctx.i18n.locale === 'en'
+  const prepared = useConsoleDraft('platform_user', { area: 'user' })
   const compact = useCompactLayout(560)
   const hideLoginTime = useCompactLayout(660)
   const hideContact = useCompactLayout(880)
@@ -355,6 +357,27 @@ export function UserListPage({ ctx }: { ctx: Context }) {
           </Button>
         }
       />
+      {prepared ? (
+        <Alert
+          type="info"
+          title={'助手草稿 · ' + (prepared.fields.username || '待填写账号')}
+          description="请核对账号，补全显示名与本地密码，再手动提交。"
+          action={
+            <Space>
+              <Button
+                onClick={() => {
+                  openCreate()
+                  form.setFieldsValue({ name: prepared.fields.username })
+                  dismissDraft(prepared)
+                }}
+              >
+                填入新增用户表单
+              </Button>
+              <Button onClick={() => dismissDraft(prepared)}>放弃草稿</Button>
+            </Space>
+          }
+        />
+      ) : null}
       {usersQuery.isError && usersQuery.data ? (
         <div className="mb-3">
           <ErrorState

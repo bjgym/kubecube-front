@@ -1,3 +1,4 @@
+import { stageDraft } from '@/domain/console-draft'
 import { ToolArgumentsDialog } from './ToolArgumentsDialog'
 import type { Context } from '@deepseek-ai/cordis'
 import { Alert, Button, Collapse, Drawer, Input, Modal, Space, Typography } from 'antd'
@@ -141,6 +142,7 @@ export function PlatformAssistant({
       const prefill = outcome.navigation?.prefill ?? confirmation?.prefill
       if (outcome.ok && target) {
         opened = await ctx.router.navigate(target.path)
+        if (opened && prefill) stageDraft(ctx.auth?.user?.AccountId || '', target.path, confirmation?.action || intent.tool, prefill)
         navigationText = opened
           ? `已自动打开${target.label ? `「${target.label}」` : ` ${target.path}`}。`
           : `页面跳转未完成：${target.path}（可能有未保存的修改）。`
