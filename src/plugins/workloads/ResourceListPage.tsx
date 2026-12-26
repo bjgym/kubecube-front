@@ -313,7 +313,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
       void message.warning('默认镜像拉取 Secret 不能删除')
       return
     }
-    Modal.confirm({
+    modal.confirm({
       title: '删除资源',
       content: <>{impact(resource)}删除后无法恢复，确定继续吗？</>,
       okText: '确认删除',
@@ -324,7 +324,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
   }
 
   const confirmRestart = (resource: KubeResource) => {
-    Modal.confirm({
+    modal.confirm({
       title: '重建工作负载',
       content: identity(resource) + '。' + restartImpact(resource),
       okText: '确认重建',
@@ -334,7 +334,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
   }
 
   const confirmEvict = (resource: KubeResource) => {
-    Modal.confirm({
+    modal.confirm({
       title: '驱逐 Pod',
       content: identity(resource) + '。' + podImpact(resource, true),
       okText: '确认驱逐',
