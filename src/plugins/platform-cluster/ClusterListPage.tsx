@@ -20,12 +20,13 @@ import {
 } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { CircleHelp, Copy, Globe, Network, Pencil, Plus, RefreshCw, Search, Server, ShieldCheck, Upload as UploadIcon } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { clusterApi, clusterInstallApi } from '@/api/cluster'
 import { resourceApi } from '@/api/resource'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState, StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
 import { CodeBlock, FieldGrid, Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
+import { useCompactLayout } from '@/shell/use-media-query'
 import { useFeatureState } from '@/shell/feature-service'
 import type { ClusterInfo, OnboardCommand } from '@/types/api'
 import { CLUSTER_RESTRICTED_HINT, CLUSTER_RESTRICTED_LABEL, clusterIsRestricted } from '@/domain/cluster-grain'
@@ -109,6 +110,8 @@ function hasPendingOnboarding(clusters: { items?: ClusterInfo[] } | ClusterInfo[
 }
 
 export function ClusterListPage({ ctx }: { ctx: Context }) {
+  const compact = useCompactLayout(876)
+  const dense = useCompactLayout(1040)
   const queryClient = useQueryClient()
   const features = useFeatureState()
   const [keyword, setKeyword] = useState('')
@@ -245,155 +248,175 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
       .includes(keyword.trim().toLowerCase()),
   )
 
-  const columns: TableColumnsType<ClusterInfo> = useMemo(
-    () => [
-      {
-        title: '集群名称',
-        key: 'name',
-        minWidth: 200,
-        fixed: 'left',
-        render: (_value, cluster) => (
+  const name = (cluster: ClusterInfo) => {
+    const title = clusterTitle(cluster)
+    return (
+      <Button
+        type="link"
+        className="!h-auto max-w-full !justify-start !whitespace-normal !p-0"
+        onClick={() => void ctx.router.navigate(`/platform/cluster/${encodeURIComponent(cluster.clusterName)}/info${ctx.router.search}`)}
+      >
+        <span className="min-w-0 text-left [overflow-wrap:anywhere]">
+          <strong className="block">{title}</strong>
+          {title !== cluster.clusterName && <Typography.Text type="secondary">{cluster.clusterName}</Typography.Text>}
+        </span>
+      </Button>
+    )
+  }
+  const status = (cluster: ClusterInfo) => (
+    <Space size={4} wrap>
+      <Tooltip title={cluster.statusReason || undefined}>
+        <span>
+          <StatusBadge status={clusterStatusTone(cluster)}>{clusterStatusLabel(cluster)}</StatusBadge>
+        </span>
+      </Tooltip>
+      {clusterIsRestricted(cluster) ? (
+        <Tooltip title={CLUSTER_RESTRICTED_HINT}>
+          <Tag color="warning">{CLUSTER_RESTRICTED_LABEL}</Tag>
+        </Tooltip>
+      ) : null}
+    </Space>
+  )
+  const role = (cluster: ClusterInfo) => <Tag className="max-w-full !whitespace-normal">{roleLabel(cluster)}</Tag>
+  const onboard = (cluster: ClusterInfo) => {
+    const mode = clusterOnboardMode(cluster)
+    const label = onboardPathLabel(mode)
+    return mode ? (
+      <Tooltip title={`平台持有凭据：${credentialLabel(clusterCredentialKind(cluster))}`}>
+        <Tag color={toneTagColor(mode === 'register' ? 'success' : 'info')}>{label}</Tag>
+      </Tooltip>
+    ) : (
+      <Tooltip title="这条记录写入时平台还没有记录接入方式，无法判断平台持有什么凭据。">
+        <Tag>{label}</Tag>
+      </Tooltip>
+    )
+  }
+  const actions = (cluster: ClusterInfo) => {
+    const available = clusterActions(cluster)
+    const editReason = !available.canEdit
+      ? cluster.status === 'deleting'
+        ? '集群正在移除，暂时不能编辑'
+        : '集群接入处理中，暂时不能编辑'
+      : ''
+    const removeReason = !available.canRemove
+      ? !cluster.isMemberCluster
+        ? '管控集群不能移除'
+        : cluster.status === 'deleting'
+          ? '移除正在进行'
+          : '集群接入处理中，暂时不能移除'
+      : ''
+    return (
+      <Space size={0} wrap>
+        <Tooltip title={editReason || undefined}>
+          <span>
+            <Button
+              type="link"
+              size="small"
+              icon={<Pencil size={13} />}
+              disabled={!available.canEdit}
+              onClick={() => {
+                setEditing(cluster)
+                editForm.setFieldsValue({
+                  clusterDisplayName: clusterTitle(cluster),
+                  description: cluster.clusterDescription || '',
+                  networkType: String(record(cluster).networkType || 'cilium'),
+                })
+              }}
+            >
+              编辑
+            </Button>
+          </span>
+        </Tooltip>
+        {available.canRetry ? (
           <Button
             type="link"
-            className="!h-auto !p-0"
-            onClick={() =>
-              void ctx.router.navigate(`/platform/cluster/${encodeURIComponent(cluster.clusterName)}/info${ctx.router.search}`)
-            }
+            size="small"
+            loading={retryMutation.isPending && retryMutation.variables === cluster.clusterName}
+            disabled={retryMutation.isPending}
+            title={cluster.statusReason || '上次接入失败，请核对集群状态与凭据'}
+            onClick={() => retryMutation.mutate(cluster.clusterName)}
           >
-            <span className="text-left">
-              <strong className="block">{clusterTitle(cluster)}</strong>
-              <Typography.Text type="secondary">{cluster.clusterName}</Typography.Text>
-            </span>
+            重试接入
           </Button>
-        ),
-      },
-      {
-        title: '状态',
-        key: 'status',
-        width: 170,
-        render: (_value, cluster) => (
-          <Space size={4} wrap>
-            <Tooltip title={cluster.statusReason || undefined}>
-              <span>
-                <StatusBadge status={clusterStatusTone(cluster)}>{clusterStatusLabel(cluster)}</StatusBadge>
-              </span>
-            </Tooltip>
-            {clusterIsRestricted(cluster) ? (
-              <Tooltip title={CLUSTER_RESTRICTED_HINT}>
-                <Tag color="warning">{CLUSTER_RESTRICTED_LABEL}</Tag>
-              </Tooltip>
-            ) : null}
-          </Space>
-        ),
-      },
-      { title: '角色', key: 'role', width: 100, render: (_value, cluster) => <Tag>{roleLabel(cluster)}</Tag> },
-      {
-        title: '接入方式',
-        key: 'onboard',
-        width: 132,
-        render: (_value, cluster) => {
-          const mode = clusterOnboardMode(cluster)
-          const label = onboardPathLabel(mode)
-          return mode ? (
-            <Tooltip title={`平台持有凭据：${credentialLabel(clusterCredentialKind(cluster))}`}>
-              <Tag color={toneTagColor(mode === 'register' ? 'success' : 'info')}>{label}</Tag>
-            </Tooltip>
-          ) : (
-            <Tooltip title="这条记录写入时平台还没有记录接入方式，无法判断平台持有什么凭据。">
-              <Tag>{label}</Tag>
-            </Tooltip>
-          )
-        },
-      },
-      { title: '网络', key: 'network', minWidth: 110, render: (_value, cluster) => networkType(cluster) },
-      {
-        title: '节点（正常/总数）',
-        key: 'nodes',
-        width: 150,
-        render: (_value, cluster) => (
-          <Tooltip title={CLUSTER_NODE_COUNT_HINT}>
-            <span>{clusterNodeCountLabel(cluster)}</span>
-          </Tooltip>
-        ),
-      },
-      {
-        title: '空间（纳管/总数）',
-        key: 'spaces',
-        width: 150,
-        render: (_value, cluster) => (
-          <Tooltip title={CLUSTER_SPACE_COUNT_HINT}>
-            <span>{clusterSpaceCountLabel(cluster)}</span>
-          </Tooltip>
-        ),
-      },
-      {
-        title: '操作',
-        key: 'actions',
-        width: 190,
-        fixed: 'right',
-        render: (_value, cluster) => {
-          const actions = clusterActions(cluster)
-          const editReason = !actions.canEdit
-            ? cluster.status === 'deleting'
-              ? '集群正在移除，暂时不能编辑'
-              : '集群接入处理中，暂时不能编辑'
-            : ''
-          const removeReason = !actions.canRemove
-            ? !cluster.isMemberCluster
-              ? '管控集群不能移除'
-              : cluster.status === 'deleting'
-                ? '移除正在进行'
-                : '集群接入处理中，暂时不能移除'
-            : ''
-          return (
-            <Space size={0}>
-              <Tooltip title={editReason || undefined}>
-                <span>
-                  <Button
-                    type="link"
-                    size="small"
-                    icon={<Pencil size={13} />}
-                    disabled={!actions.canEdit}
-                    onClick={() => {
-                      setEditing(cluster)
-                      editForm.setFieldsValue({
-                        clusterDisplayName: clusterTitle(cluster),
-                        description: cluster.clusterDescription || '',
-                        networkType: String(record(cluster).networkType || 'cilium'),
-                      })
-                    }}
-                  >
-                    编辑
-                  </Button>
-                </span>
-              </Tooltip>
-              {actions.canRetry ? (
-                <Button
-                  type="link"
-                  size="small"
-                  loading={retryMutation.isPending && retryMutation.variables === cluster.clusterName}
-                  disabled={retryMutation.isPending}
-                  title={cluster.statusReason || '上次接入失败，请核对集群状态与凭据'}
-                  onClick={() => retryMutation.mutate(cluster.clusterName)}
-                >
-                  重试接入
-                </Button>
-              ) : null}
-              <Tooltip title={removeReason || undefined}>
-                <span>
-                  <Button type="link" size="small" danger disabled={!actions.canRemove} onClick={() => setRemoving(cluster)}>
-                    移除
-                  </Button>
-                </span>
-              </Tooltip>
-            </Space>
-          )
-        },
-      },
-    ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the renderers close over ctx and the two setters, which are stable
-    [ctx],
+        ) : null}
+        <Tooltip title={removeReason || undefined}>
+          <span>
+            <Button type="link" size="small" danger disabled={!available.canRemove} onClick={() => setRemoving(cluster)}>
+              移除
+            </Button>
+          </span>
+        </Tooltip>
+      </Space>
+    )
+  }
+  const nodes = (cluster: ClusterInfo) => (
+    <Tooltip title={CLUSTER_NODE_COUNT_HINT}>
+      <span>{clusterNodeCountLabel(cluster)}</span>
+    </Tooltip>
   )
+  const spaces = (cluster: ClusterInfo) => (
+    <Tooltip title={CLUSTER_SPACE_COUNT_HINT}>
+      <span>{clusterSpaceCountLabel(cluster)}</span>
+    </Tooltip>
+  )
+
+  const columns: TableColumnsType<ClusterInfo> = compact
+    ? [
+        {
+          title: '集群名称',
+          key: 'name',
+          render: (_, cluster) => (
+            <div className="grid grid-cols-1 gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {name(cluster)}
+                {status(cluster)}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {role(cluster)}
+                {onboard(cluster)}
+                <span className="text-xs text-ink-weak">网络 · {networkType(cluster)}</span>
+              </div>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-weak">
+                <span>节点（正常/总数）{nodes(cluster)}</span>
+                <span>空间（纳管/总数）{spaces(cluster)}</span>
+              </div>
+              {actions(cluster)}
+            </div>
+          ),
+        },
+      ]
+    : [
+        { title: '集群名称', key: 'name', render: (_, cluster) => name(cluster) },
+        { title: '状态', key: 'status', width: dense ? 114 : 132, render: (_, cluster) => status(cluster) },
+        { title: '角色', key: 'role', width: dense ? 166 : 184, render: (_, cluster) => role(cluster) },
+        { title: '接入方式', key: 'onboard', width: dense ? 100 : 116, render: (_, cluster) => onboard(cluster) },
+        { title: '网络', key: 'network', width: dense ? 72 : 86, render: (_, cluster) => networkType(cluster) },
+        {
+          title: dense ? (
+            <>
+              节点<span className="block text-xs text-ink-weak">正常/总数</span>
+            </>
+          ) : (
+            '节点（正常/总数）'
+          ),
+          key: 'nodes',
+          width: dense ? 88 : 140,
+          render: (_, cluster) => nodes(cluster),
+        },
+        {
+          title: dense ? (
+            <>
+              空间<span className="block text-xs text-ink-weak">纳管/总数</span>
+            </>
+          ) : (
+            '空间（纳管/总数）'
+          ),
+          key: 'spaces',
+          width: dense ? 88 : 140,
+          render: (_, cluster) => spaces(cluster),
+        },
+        { title: '操作', key: 'actions', width: 136, render: (_, cluster) => actions(cluster) },
+      ]
 
   return (
     <div>
@@ -433,7 +456,7 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
       <Panel>
         <PanelToolbar
           start={
-            <div className="w-[min(320px,48vw)]">
+            <div className="w-80 max-w-full">
               <Input
                 allowClear
                 prefix={<Search size={14} />}
@@ -450,8 +473,10 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
           loading={query.isLoading}
           columns={columns}
           dataSource={clusters}
-          scroll={{ x: 1240 }}
-          pagination={{ pageSize: 10, hideOnSinglePage: true }}
+          tableLayout="fixed"
+          size={dense && !compact ? 'small' : 'middle'}
+          className="[overflow-wrap:anywhere]"
+          pagination={{ simple: compact, pageSize: 10, hideOnSinglePage: true }}
           locale={{ emptyText: keyword ? '没有匹配的集群' : '暂无集群' }}
         />
       </Panel>
