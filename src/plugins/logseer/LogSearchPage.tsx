@@ -238,7 +238,7 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
     if (!result) return []
     // The service's own buckets when it answered an aggregation; otherwise the
     // returned hits counted locally, which the chart labels as such.
-    const fromService = bucketsFromResponse(result.raw)
+    const fromService = bucketsFromResponse(result.raw, result.range)
     if (fromService.length) return fromService
     return bucketHits(
       result.items.map((row) => row.timestamp),

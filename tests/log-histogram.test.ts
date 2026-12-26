@@ -117,6 +117,27 @@ describe('service-driven buckets', () => {
     expect(buckets[0]!.to).toBe(from + 60_000)
   })
 
+  it('keeps hits inside a single bucket and clips the selection to the submitted range', () => {
+    const range = { from: from - 3_500_000, to: from + 43_000 }
+    const response = { aggregations: { histogram: { buckets: [{ key: from, doc_count: 1 }] } } }
+    expect(bucketsFromResponse(response, range)).toEqual([{ from, to: range.to, count: 1 }])
+    expect(bucketsFromResponse(response, { from: from + 1_000, to: from + 90_000 })).toEqual([
+      { from: from + 1_000, to: from + 59_999, count: 1 },
+    ])
+  })
+
+  it('ends each selected bucket before its neighbour and gives the last bucket the full five-minute interval', () => {
+    const buckets = [
+      { key: from, doc_count: 1 },
+      { key: from + 300_000, doc_count: 2 },
+    ]
+    const response = { aggregations: { histogram: { buckets } } }
+    expect(bucketsFromResponse(response, { from, to: from + 7_200_000 })).toEqual([
+      { from, to: from + 299_999, count: 1 },
+      { from: from + 300_000, to: from + 599_999, count: 2 },
+    ])
+  })
+
   it('reads the nested envelope the service sometimes wraps it in', () => {
     expect(bucketsFromResponse({ data: { aggregations: { by_time: { buckets: [{ key: from, doc_count: 2 }] } } } })[0]!.count).toBe(2)
   })

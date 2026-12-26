@@ -102,11 +102,16 @@ export function brushLabel(bucket: HistogramBucket): string {
  * The service buckets for us; asking for `1m` over a day would return 1440
  * buckets, so the interval follows the range the way the Vue view chose it.
  */
+function intervalMinutes(durationMs: number): number {
+  if (durationMs <= 60 * 60_000) return 1
+  if (durationMs <= 6 * 60 * 60_000) return 5
+  if (durationMs <= 24 * 60 * 60_000) return 15
+  return 60
+}
+
 export function histogramInterval(durationMs: number): string {
-  if (durationMs <= 60 * 60_000) return '1m'
-  if (durationMs <= 6 * 60 * 60_000) return '5m'
-  if (durationMs <= 24 * 60 * 60_000) return '15m'
-  return '1h'
+  const minutes = intervalMinutes(durationMs)
+  return minutes === 60 ? '1h' : `${minutes}m`
 }
 
 /** The `aggs` the search request carries. */
@@ -121,7 +126,7 @@ export function searchAggregations(from: number, to: number): { interval: string
  * buckets it sent rather than redistributing them into 24 local ones -- the
  * redistribution would draw a shape the data does not have.
  */
-export function bucketsFromResponse(response: unknown): HistogramBucket[] {
+export function bucketsFromResponse(response: unknown, range?: { from: number; to: number }): HistogramBucket[] {
   const root = response as Record<string, any> | undefined
   const sources = [root?.aggregations, root?.data?.aggregations, root?.histogram, root?.data?.histogram]
   for (const source of sources) {
@@ -129,13 +134,13 @@ export function bucketsFromResponse(response: unknown): HistogramBucket[] {
     const values = Object.values(source as Record<string, unknown>)
     for (const value of values) {
       const buckets = (value as Record<string, unknown> | undefined)?.buckets
-      if (Array.isArray(buckets)) return bucketsOf(buckets)
+      if (Array.isArray(buckets)) return bucketsOf(buckets, range)
     }
   }
   return []
 }
 
-function bucketsOf(raw: unknown[]): HistogramBucket[] {
+function bucketsOf(raw: unknown[], range?: { from: number; to: number }): HistogramBucket[] {
   const sorted = raw
     .map((entry) => {
       const item = entry as Record<string, unknown>
@@ -146,10 +151,17 @@ function bucketsOf(raw: unknown[]): HistogramBucket[] {
     })
     .filter((bucket): bucket is HistogramBucket => bucket !== null)
     .sort((left, right) => left.from - right.from)
-  // A bucket's end is where the next one begins; the last one keeps its own
-  // start so the chart has a width to draw.
-  return sorted.map((bucket, index) => {
-    const next = sorted[index + 1]
-    return { ...bucket, to: next ? next.from : bucket.from }
-  })
+  // Elasticsearch omits the next boundary for the final (often only) bucket.
+  // Recover the requested interval and clip to the submitted inclusive range.
+  const width = intervalMinutes(range ? range.to - range.from : 0) * 60_000
+  return sorted
+    .map((bucket, index) => {
+      const next = sorted[index + 1]
+      const previous = sorted[index - 1]
+      if (!range) return { ...bucket, to: next?.from ?? bucket.from + (previous ? bucket.from - previous.from : width) }
+      const from = Math.max(range.from, bucket.from)
+      const to = Math.min(range.to, bucket.from + width - 1, (next?.from ?? Infinity) - 1)
+      return { ...bucket, from, to }
+    })
+    .filter((bucket) => bucket.to >= bucket.from)
 }
