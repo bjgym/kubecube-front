@@ -15,7 +15,7 @@ import { UserListPage } from './UserListPage'
 
 export const platformOrgPlugin: Plugin.Object<void> = {
   name: 'kubecube-platform-org',
-  inject: ['ui', 'auth', 'scope', 'router'],
+  inject: ['ui', 'auth', 'scope', 'router', 'i18n'],
   apply(ctx: Context) {
     ctx.ui.place('nav.menu', {
       id: 'plat-org',
