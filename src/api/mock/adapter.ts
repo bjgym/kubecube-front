@@ -1517,6 +1517,17 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   )
     fail(config, 401, '会话已过期', 'Unauthorized')
 
+  if (method === 'POST' && path === '/api/v1/cube/alerts/test') {
+    const { channel, number } = record(data.target)
+    return response(config, {
+      requestId: data.requestId,
+      phase: data.phase,
+      channel,
+      number,
+      status: 'simulated',
+      time: new Date().toISOString(),
+    })
+  }
   if (path === '/api/v1/cube/login')
     return response(config, { metadata: { name: text(data.name) || 'admin' }, spec: { displayName: '平台管理员' } })
   if (path === '/api/v1/cube/oauth/redirect') {

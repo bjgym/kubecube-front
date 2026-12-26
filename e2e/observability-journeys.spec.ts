@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 interface RequestRecord {
   url: string
+  confirmed?: string
   params?: Record<string, string | boolean | number>
   body?: {
     query?: string
@@ -54,7 +55,13 @@ async function open(page: Page, path: string, scenario = '', params = 'online-sh
         ],
       },
     })
-    http.defaults.adapter = async (req: { url: string; method: string; data?: string; params?: RequestRecord['params'] }) => {
+    http.defaults.adapter = async (req: {
+      url: string
+      method: string
+      data?: string
+      params?: RequestRecord['params']
+      headers: Record<string, string>
+    }) => {
       const { url, params } = req
       const ok = (data: unknown) => ({ config: req, status: 200, headers: {}, data })
       const fail = (key: string) => {
@@ -62,6 +69,36 @@ async function open(page: Page, path: string, scenario = '', params = 'online-sh
           first.add(key)
           throw { config: req, response: { status: 503, data: { message: '模拟超时' } } }
         }
+      }
+      if (scenario === 'delivery' && url.endsWith('/alertmanagerconfigs') && req.method.toLowerCase() === 'get') {
+        const response = await mock(req)
+        const config = response.data.items[0]
+        config.metadata.uid = 'config-uid'
+        config.metadata.resourceVersion = '17'
+        config.spec.receivers = [
+          {
+            name: 'feishu-oncall',
+            wechatConfigs: [{ corpID: 'sensitive', sendResolved: false }],
+            webhookConfigs: [{ url: 'https://first.invalid' }, { url: 'https://hidden.invalid', sendResolved: true }],
+          },
+          { name: 'backup', emailConfigs: [{ to: 'hidden@example.invalid', sendResolved: true }] },
+        ]
+        return response
+      }
+      if (url === '/api/v1/cube/alerts/test') {
+        const body = JSON.parse(req.data || '{}')
+        await browser.observeRequest({ url, body, confirmed: req.headers['X-KubeCube-Alert-Test'] })
+        await new Promise((resolve) => setTimeout(resolve, 250))
+        const data = {
+          requestId: body.requestId,
+          phase: body.phase,
+          channel: body.target.channel,
+          number: body.target.number,
+          time: new Date().toISOString(),
+          message: 'hidden.invalid',
+        }
+        if (data.channel === 'email') throw { config: req, response: { status: 403, data: { ...data, status: 'unapproved' } } }
+        return ok({ ...data, status: 'accepted' })
       }
       if (/\/(query|audit|_search|prometheusrules|alertmanagerconfigs)(\/|$)/.test(url))
         await browser.observeRequest({ url, params, body: req.data ? JSON.parse(req.data) : undefined })
@@ -443,4 +480,80 @@ test('stored SMTP and webhook selectors survive a form save and isolated preflig
     },
   })
   expect(JSON.stringify(calls)).not.toContain('mock-hidden')
+})
+
+test('one saved channel per explicit delivery with a redacted receipt and recovery guard', async ({ page }) => {
+  const calls = await open(page, '/control/AlertmanagerConfig/list', 'delivery')
+  const attempts = () => calls.filter((c) => c.url.endsWith('/alerts/test'))
+  const dialog = page.getByRole('dialog')
+  const launch = page.locator('main').getByRole('button', { name: '渠道试发' }).first()
+  const send = dialog.getByRole('button', { name: '确认试发' })
+  const confirm = dialog.getByRole('textbox', { name: '确认试发的配置名称' })
+  const choose = async (label: string) => {
+    await dialog.getByRole('combobox').click()
+    await page.locator('.ant-select-item-option').filter({ hasText: label }).click()
+  }
+  await launch.click()
+  await expect(dialog).toContainText('版本 17')
+  await expect(dialog).toContainText('空间 online-business')
+  await expect(send).toBeDisabled()
+  await choose('Webhook 2')
+  await confirm.fill('wrong')
+  await expect(send).toBeDisabled()
+  await confirm.fill('shop-notifications')
+  await dialog.getByRole('radio', { name: '恢复通知' }).check()
+  await expect(confirm).toHaveValue('')
+  await dialog
+    .getByRole('button', { name: /关\s*闭/ })
+    .last()
+    .click()
+  await expect(dialog).toHaveCount(0)
+  expect(attempts()).toEqual([])
+  await launch.click()
+  await choose('Webhook 2')
+  await dialog.getByRole('radio', { name: '恢复通知' }).check()
+  await confirm.fill('shop-notifications')
+  await send.dblclick()
+  await expect(dialog).toContainText('通知服务已接受试发')
+  await expect(dialog).toContainText('feishu-oncall · Webhook 2 · 恢复')
+  await expect(send).toBeDisabled()
+  expect(attempts()).toHaveLength(1)
+  expect(attempts()[0]).toEqual({
+    url: '/api/v1/cube/alerts/test',
+    confirmed: 'confirm',
+    body: {
+      target: {
+        cluster: 'production-shanghai',
+        namespace: 'online-business',
+        config: 'shop-notifications',
+        uid: 'config-uid',
+        resourceVersion: '17',
+        receiver: 'feishu-oncall',
+        channel: 'webhook',
+        number: 2,
+      },
+      phase: 'resolved',
+      confirm: 'shop-notifications',
+      requestId: expect.stringMatching(/^[a-f0-9]{32}$/),
+      requestedAt: expect.any(String),
+    },
+  })
+  await choose('邮件 1')
+  await confirm.fill('shop-notifications')
+  await send.click()
+  await expect(dialog).toContainText('未获试发批准')
+  await expect(dialog).not.toContainText('hidden')
+  await choose('企业微信 1')
+  await expect(dialog.getByRole('radio', { name: '恢复通知' })).toBeDisabled()
+  await confirm.fill('shop-notifications')
+  await send.click()
+  await expect(dialog).toContainText('企业微信 1 · 告警')
+  await choose('Webhook 2')
+  await dialog.getByRole('radio', { name: '恢复通知' }).check()
+  await expect(send).toBeDisabled()
+  expect(attempts()).toHaveLength(3)
+  expect(attempts()[1]?.body).toMatchObject({ target: { receiver: 'backup', channel: 'email', number: 1 }, phase: 'firing' })
+  expect(attempts()[2]?.body).toMatchObject({ target: { receiver: 'feishu-oncall', channel: 'wechat', number: 1 }, phase: 'firing' })
+  expect(JSON.stringify(attempts())).not.toMatch(/hidden|invalid|sensitive|urlSecret/)
+  await expect(dialog).not.toContainText('hidden')
 })

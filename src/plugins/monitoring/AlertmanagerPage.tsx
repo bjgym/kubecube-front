@@ -26,6 +26,7 @@ import {
 } from '@/domain/alertmanager'
 import { alertmanagerConfigDefinition } from './AlertRulePage'
 import { AlertScope, AlertDeleteDialog, CompactAlertRow, type AlertTarget } from './AlertScope'
+import { SavedChannelTest } from './SavedChannelTest'
 import { record, userFacingError } from '../shared'
 
 interface ConfigFormValues {
@@ -252,6 +253,14 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
         .filter(Boolean)
     : []
   const routeReceiverOptions = Array.from(new Set([receiverNameValue, ...existingReceivers].filter(Boolean)))
+  const testButton = (item: KubeResource) => (
+    <SavedChannelTest
+      key={item.metadata.resourceVersion}
+      scope={target}
+      item={item}
+      disabled={refreshing || configsQuery.isFetching || configsQuery.isError}
+    />
+  )
   const columns: TableColumnsType<KubeResource> = compact
     ? [
         {
@@ -260,6 +269,7 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
             <CompactAlertRow name={item.metadata.name} disabled={refreshing} onEdit={() => edit(item)} onDelete={() => setDeleting(item)}>
               <div>默认接收人 · {defaultReceiver(item)}</div>
               <ReceiverTags item={item} compact />
+              {testButton(item)}
             </CompactAlertRow>
           ),
         },
@@ -277,12 +287,13 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
         {
           title: '操作',
           key: 'actions',
-          width: 124,
+          width: 208,
           render: (_value, item) => (
             <Space size={0}>
               <Button type="link" size="small" disabled={refreshing} onClick={() => edit(item)}>
                 编辑
               </Button>
+              {testButton(item)}
               <Button type="link" danger size="small" disabled={refreshing} onClick={() => setDeleting(item)}>
                 删除
               </Button>
