@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, DatePicker, Descriptions, Input, Modal, Segmented, Select, Space, Switch, Table, Tag, Typography } from 'antd'
 import type { InputRef, TableColumnsType } from 'antd'
 import dayjs, { type Dayjs } from 'dayjs'
@@ -15,6 +15,9 @@ import { formatDate } from '@/utils/format'
 import { availableFields, normalizeHits, type LogHit } from '@/domain/log-hit'
 import { LOG_PAGE_SIZES, logPageRequest, reachableTotal } from '@/domain/log-page'
 import {
+  logFilters,
+  logLinkFilters,
+  logSearchHref,
   defaultRangeMs,
   exportFileName,
   LOG_LEVELS,
@@ -107,30 +110,58 @@ function suggestionsFrom(response: unknown): string[] {
   return values.map((item) => (typeof item === 'string' ? item : text(record(item).text || record(item).value))).filter(Boolean)
 }
 
-export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string }) {
+export function LogSearchPage({ ctx, type }: { ctx: Context; type: string }) {
+  const scope = useScopeState()
+  return <LogSearchSession key={JSON.stringify([ctx.router.search, type, scope.cluster, scope.namespace])} ctx={ctx} type={type} />
+}
+function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
   const scope = useScopeState()
   const compact = useCompactLayout(980)
   const compactMode = useCompactLayout(315)
-  const [mode, setMode] = useState<LogMode>(type === 'trace' ? 'trace' : 'normal')
-  const [keyword, setKeyword] = useState('')
-  const [pod, setPod] = useState('')
-  const [container, setContainer] = useState('')
-  const [path, setPath] = useState('')
-  const [level, setLevel] = useState('')
-  const [autoRefresh, setAutoRefresh] = useState(false)
-  const [refreshMs, setRefreshMs] = useState<number>(LOG_REFRESH_INTERVALS[0].value)
-  const [visible, setVisible] = useState(true)
+  const [initial] = useState(() => logLinkFilters(ctx.router.search, type))
+  const mode = initial.mode
+  const [keyword, setKeyword] = useState(initial.keyword)
+  const [pod, setPod] = useState(initial.pod)
+  const [container, setContainer] = useState(initial.container)
+  const [path, setPath] = useState(initial.path)
+  const [task, setTask] = useState(initial.task)
+  const [level, setLevel] = useState(initial.level)
+  const [autoRefresh, setAutoRefresh] = useState(initial.autoRefresh)
+  const [refreshMs, setRefreshMs] = useState<number>(initial.refreshMs)
+  const [visible, setVisible] = useState(() => document.visibilityState === 'visible')
+  const scopeKey = JSON.stringify([scope.tenant, scope.project, scope.cluster, scope.namespace])
+  const storageKey = SAVED_QUERY_KEY + ':' + scopeKey
   const [saved, setSaved] = useState<SavedLogQuery[]>(() =>
-    readSavedQueries(typeof window === 'undefined' ? null : window.localStorage.getItem(SAVED_QUERY_KEY), defaultRangeMs('normal')),
+    readSavedQueries(window.localStorage.getItem(storageKey) ?? window.localStorage.getItem(SAVED_QUERY_KEY), defaultRangeMs('normal')),
   )
-  const [range, setRange] = useState<RangeValue>(null)
-  const invalidRange = Boolean(range?.[0] && range[1] && range[0].isAfter(range[1]))
-  const [submitted, setSubmitted] = useState(0)
+  const [range, setRange] = useState<RangeValue>(initial.from && initial.to ? [dayjs(initial.from), dayjs(initial.to)] : null)
+  const invalidRange = !!range && (!range[0] || !range[1] || !range[0].isBefore(range[1]))
   const [suggestions, setSuggestions] = useState<string[]>([])
+  const suggestID = useRef(0)
+  const ready = Boolean(scope.cluster && scope.namespace && !scope.loading)
   const fieldsQuery = useQuery({
     queryKey: ['log-fields', scope.cluster, scope.namespace],
     queryFn: () => logseerApi.fields({ cluster: scope.cluster, namespace: scope.namespace }),
-    enabled: Boolean(scope.cluster && scope.namespace),
+    enabled: ready,
+    retry: false,
+  })
+  const [taskSearch, setTaskSearch] = useState('')
+  const taskQuery = useQuery({
+    queryKey: ['log-tasks', scope.cluster, scope.namespace, taskSearch],
+    queryFn: async () => {
+      const data = record(
+        await logseerApi.configs({
+          cluster: scope.cluster,
+          namespace: scope.namespace,
+          limit: 100,
+          filterby: 'name',
+          filtervalue: taskSearch,
+        }),
+      )
+      return (Array.isArray(data.items) ? data.items : []).map((row) => text(record(row).name)).filter(Boolean)
+    },
+    enabled: ready,
+    retry: false,
   })
   // Paged on the server: a fixed window of 200 left every older hit unreachable
   // from the console even though the header counted them.
@@ -138,23 +169,34 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
   // A brushed bucket narrows the next query; the operator can clear it without
   // touching the date picker.
   const [brush, setBrush] = useState<HistogramBucket | null>(null)
+  const draft = (activeBrush: HistogramBucket | null = brush): SavedLogQuery => ({
+    scope: scopeKey,
+    name: '',
+    keyword,
+    level,
+    pod,
+    container,
+    path,
+    task,
+    mode,
+    autoRefresh,
+    refreshMs,
+    rangeMs: defaultRangeMs(mode),
+    from: activeBrush?.from ?? range?.[0]?.valueOf(),
+    to: activeBrush?.to ?? range?.[1]?.valueOf(),
+  })
+  const [submitted, setSubmitted] = useState<{ query: SavedLogQuery; at: number } | null>(() =>
+    initial.run && !modePrompt(mode, keyword) ? { query: draft(), at: Date.now() } : null,
+  )
+  const polling = shouldPoll(mode, autoRefresh, visible) && logPage.page === 1
   const searchQuery = useQuery({
-    queryKey: ['log-search', scope.cluster, scope.namespace, submitted, logPage.page, logPage.size],
+    queryKey: ['log-search', scopeKey, submitted, logPage.page, logPage.size],
     queryFn: async () => {
-      const pickedEnd = range?.[1]?.valueOf() || Date.now()
-      const pickedStart = range?.[0]?.valueOf() || pickedEnd - 60 * 60_000
-      // A brushed bucket is the time filter: it is narrower than the picker and
-      // was chosen from the data, so it wins.
-      const start = brush ? brush.from : pickedStart
-      const end = brush ? brush.to : pickedEnd
-      const filters = [
-        { key: 'cluster_name', operator: 'is', value: scope.cluster },
-        { key: 'namespace', operator: 'is', value: scope.namespace },
-        ...(pod.trim() ? [{ key: 'pod', operator: 'is', value: pod.trim() }] : []),
-        ...(container.trim() ? [{ key: 'container', operator: 'is', value: container.trim() }] : []),
-        ...(path.trim() ? [{ key: 'log_path', operator: 'is', value: path.trim() }] : []),
-        ...(level ? [{ key: 'level', operator: 'is', value: level }] : []),
-      ]
+      if (!submitted) throw new Error('请先提交检索条件')
+      const query = submitted.query
+      const end = query.to || (mode === 'stream' && logPage.page === 1 ? Date.now() : submitted.at)
+      const start = query.from || end - query.rangeMs
+      const filters = logFilters(query, scope.cluster, scope.namespace)
       const request = logPageRequest(logPage.page, logPage.size)
       const response = await logseerApi.search({
         size: request.size,
@@ -165,20 +207,34 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
         aggs: searchAggregations(start, end),
         // A trace id matches exactly, so it is quoted rather than read as full
         // text; the mode also decides the order and the page size.
-        query: searchText(mode, keyword),
+        query: searchText(mode, query.keyword),
         filters,
-        sort: { timestamp: modeRequest(mode).sort },
+        sort: { timestamp: mode === 'stream' ? 'desc' : modeRequest(mode).sort },
       })
       // The chart needs the range the query used and the aggregation the same
       // response carried, so both travel with the normalized hits.
-      return { ...normalizeHits(response), range: { from: start, to: end } }
+      const normalized = normalizeHits(response)
+      return {
+        ...normalized,
+        items: mode === 'stream' ? [...normalized.items].reverse() : normalized.items,
+        range: { from: start, to: end },
+        filters,
+        expression: searchText(mode, query.keyword),
+      }
     },
-    enabled: Boolean(scope.cluster && scope.namespace && submitted && !invalidRange),
-    // A failed re-query used to blank the table: the operator lost the logs
-    // they were reading to a transient error. Keeping the previous result
-    // means the failure is reported beside the data, not instead of it.
-    placeholderData: keepPreviousData,
+    enabled: Boolean(ready && submitted),
+    retry: false,
+    refetchInterval: polling ? refreshMs : false,
   })
+  const result = searchQuery.data
+  const canExport = !!result?.items.length && !result.unrecognized && !searchQuery.isFetching && !searchQuery.isError
+  const fromService = !!bucketsFromResponse(result?.raw).length
+  const selectedText = result
+    ? [result.expression, ...result.filters.map((row) => row.key + '=' + row.value)].filter(Boolean).join(' · ')
+    : ''
+  const timestamp = (ms: number) => formatDate(new Date(ms).toISOString(), true)
+  const criteria = (q: SavedLogQuery) => JSON.stringify([q.mode, q.keyword, q.level, q.task, q.pod, q.container, q.path, q.from, q.to])
+  const dirty = !!submitted && criteria(submitted.query) !== criteria(draft())
 
   const histogram = useMemo<HistogramBucket[]>(() => {
     const result = searchQuery.data
@@ -194,14 +250,6 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
     )
   }, [searchQuery.data])
 
-  // A live stream polls while the tab is visible; a background tab was not
-  // polled, because that is a request per interval for nobody.
-  useEffect(() => {
-    if (!shouldPoll(mode, autoRefresh, visible)) return
-    const handle = setInterval(() => setSubmitted((value) => value + 1), refreshMs)
-    return () => clearInterval(handle)
-  }, [mode, autoRefresh, visible, refreshMs])
-
   useEffect(() => {
     const onVisibility = () => setVisible(document.visibilityState === 'visible')
     document.addEventListener('visibilitychange', onVisibility)
@@ -209,13 +257,13 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
   }, [])
 
   const changeMode = (next: LogMode) => {
-    setMode(next)
-    setAutoRefresh(next === 'stream')
+    if (next !== mode)
+      void ctx.router.navigate(logSearchHref(ctx.router.search, { ...draft(), mode: next, autoRefresh: next === 'stream' }))
   }
 
   const persistSaved = (next: SavedLogQuery[]) => {
     setSaved(next)
-    window.localStorage.setItem(SAVED_QUERY_KEY, JSON.stringify(next))
+    window.localStorage.setItem(storageKey, JSON.stringify(next))
   }
   const saveNameRef = useRef<InputRef>(null)
   const saveCurrent = () => {
@@ -231,22 +279,33 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
       cancelText: '取消',
       onOk: () => {
         const trimmed = (saveNameRef.current?.input?.value || '').trim()
-        if (!trimmed) return
-        persistSaved(upsertSavedQuery(saved, { name: trimmed, keyword, level, pod, task: 'all', rangeMs: defaultRangeMs(mode) }))
+        if (!trimmed) return Promise.reject(new Error('请输入收藏名称'))
+        persistSaved(upsertSavedQuery(saved, { ...draft(), name: trimmed }))
       },
     })
   }
   const applySaved = (query: SavedLogQuery) => {
+    const target = logSearchHref(ctx.router.search, query)
+    if (target !== window.location.pathname + window.location.search) {
+      void ctx.router.navigate(target)
+      return
+    }
     setKeyword(query.keyword)
     setLevel(query.level)
     setPod(query.pod)
-    setMode('normal')
-    setAutoRefresh(false)
-    setSubmitted((value) => value + 1)
+    setPath(query.path || '')
+    setContainer(query.container || '')
+    setTask(query.task || 'all')
+    setRange(query.from && query.to ? [dayjs(query.from), dayjs(query.to)] : null)
+    setBrush(null)
+    setAutoRefresh(query.autoRefresh ?? mode === 'stream')
+    setRefreshMs(query.refreshMs || LOG_REFRESH_INTERVALS[0].value)
+    setLogPage((page) => ({ ...page, page: 1 }))
+    setSubmitted(() => ({ query, at: Date.now() }))
   }
   const exportCsv = () => {
     const hits = searchQuery.data?.items || []
-    if (!hits.length) return
+    if (!canExport) return
     const csv = logsToCsv(hits, (value) => formatDate(value, true))
     const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' }))
     const anchor = document.createElement('a')
@@ -256,16 +315,19 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
     URL.revokeObjectURL(url)
   }
 
-  const handleSearch = () => {
-    // A new query's row 3 is a different row; start from the first page.
+  const handleSearch = (activeBrush: HistogramBucket | null = brush) => {
+    if (!ready || invalidRange || modePrompt(mode, keyword)) return
     setLogPage((current) => ({ ...current, page: 1 }))
-    setSubmitted((value) => value + 1)
-    if (keyword.trim()) {
+    setSubmitted({ query: draft(activeBrush), at: Date.now() })
+    const id = ++suggestID.current
+    setSuggestions([])
+    if (keyword.trim())
       void logseerApi
         .suggestions({ field: 'message', query: keyword.trim() })
-        .then((response) => setSuggestions(suggestionsFrom(response)))
-        .catch(() => setSuggestions([]))
-    }
+        .then((response) => {
+          if (id === suggestID.current) setSuggestions(suggestionsFrom(response))
+        })
+        .catch(() => {})
   }
   const fields = useMemo(() => availableFields(fieldsQuery.data), [fieldsQuery.data])
   const columns: TableColumnsType<LogHit> = [
@@ -309,25 +371,46 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
             type="primary"
             icon={<Search size={14} />}
             loading={searchQuery.isFetching}
-            disabled={!scope.cluster || !scope.namespace || invalidRange}
-            onClick={handleSearch}
+            disabled={!ready || invalidRange || !!modePrompt(mode, keyword)}
+            onClick={() => handleSearch()}
           >
             检索
           </Button>
         }
       />
       {modePrompt(mode, keyword) ? <Alert className="mb-3" type="info" showIcon message={modePrompt(mode, keyword)} /> : null}
-      {fieldsQuery.isError || searchQuery.isError ? (
+      {fieldsQuery.isError && (
         <Alert
-          className="mb-3"
-          type="error"
-          showIcon
-          message={userFacingError(fieldsQuery.error || searchQuery.error)}
-          // The table still shows the previous result, so say that explicitly
-          // instead of leaving the operator to wonder whether it is current.
-          description="下方仍是上一次成功检索的结果，未被本次失败清除。"
+          type="warning"
+          message="日志字段建议读取失败，不影响检索"
+          description={userFacingError(fieldsQuery.error)}
+          action={<Button onClick={() => void fieldsQuery.refetch()}>重试字段</Button>}
         />
-      ) : null}
+      )}
+      {searchQuery.isError && (
+        <Alert
+          type="error"
+          message={result ? '日志刷新失败，仍显示此查询上次成功的数据' : '日志检索失败'}
+          description={userFacingError(searchQuery.error)}
+          action={<Button onClick={() => void searchQuery.refetch()}>重试检索</Button>}
+        />
+      )}
+      {!scope.namespace && <Alert type="info" message="请选择一个空间检索日志" />}
+      {dirty && <Alert type="info" message="有尚未应用的条件，请点击检索更新结果。" />}
+      {mode === 'stream' && (
+        <p>
+          {!autoRefresh
+            ? '已暂停'
+            : !visible
+              ? '已暂停（页面不可见）'
+              : logPage.page !== 1
+                ? '已暂停（查看历史页）'
+                : !ready
+                  ? '等待选择集群及空间'
+                  : '实时流轮询中，每 ' + refreshMs / 1000 + ' 秒更新首页'}{' '}
+          · {searchQuery.dataUpdatedAt ? '上次成功刷新 ' + timestamp(searchQuery.dataUpdatedAt) : '尚无成功刷新'}
+        </p>
+      )}
       {brush ? (
         <Alert
           className="mb-3"
@@ -339,7 +422,7 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
               size="small"
               onClick={() => {
                 setBrush(null)
-                handleSearch()
+                handleSearch(null)
               }}
             >
               取消筛选
@@ -353,7 +436,8 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
             start={<Typography.Text strong>时间分布</Typography.Text>}
             end={
               <Typography.Text type="secondary">
-                共 {histogram.reduce((sum, bucket) => sum + bucket.count, 0)} 条，点击柱形按该时段筛选
+                {fromService ? '服务端聚合分布' : '当前页分布'} · 时间范围内 {histogram.reduce((sum, bucket) => sum + bucket.count, 0)}{' '}
+                条，点击柱形按该时段筛选
               </Typography.Text>
             }
           />
@@ -374,7 +458,7 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
                       style={{ height: peak ? `${Math.max(2, Math.round((bucket.count / peak) * 100))}%` : '2px' }}
                       onClick={() => {
                         setBrush(bucket)
-                        handleSearch()
+                        handleSearch(bucket)
                       }}
                     />
                   ))}
@@ -412,6 +496,7 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
                     onClick={() => applySaved(query)}
                     onClose={(event) => {
                       event.preventDefault()
+                      event.stopPropagation()
                       persistSaved(removeSavedQuery(saved, query.name))
                     }}
                   >
@@ -428,13 +513,47 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
                   prefix={<Search size={14} />}
                   value={keyword}
                   onChange={(event) => setKeyword(event.target.value)}
-                  onPressEnter={handleSearch}
+                  onPressEnter={() => handleSearch()}
                   placeholder={compactMode ? '例如 status:500' : '例如 status:500 AND timeout'}
                 />
               </Field>
-              <LogRangePicker value={range} onChange={setRange} />
+              <LogRangePicker
+                value={range}
+                onChange={(next) => {
+                  setRange(next)
+                  setBrush(null)
+                }}
+              />
             </div>
-            {invalidRange ? <Typography.Text type="danger">结束时间不能早于开始时间</Typography.Text> : null}
+            {invalidRange ? <Typography.Text type="danger">请完整选择时间，结束时间必须晚于开始时间</Typography.Text> : null}
+            <Field label="采集任务">
+              <Select
+                aria-label="采集任务"
+                allowClear
+                showSearch={{ filterOption: false, onSearch: setTaskSearch }}
+                placeholder="全部采集任务"
+                value={task === 'all' ? undefined : task}
+                onChange={(value) => {
+                  setTask(value || 'all')
+                  setTaskSearch('')
+                }}
+                loading={taskQuery.isFetching}
+                options={(taskQuery.data || []).map((value) => ({ label: value, value }))}
+              />
+            </Field>
+            {taskQuery.isError && (
+              <Alert
+                type="warning"
+                message="采集任务列表不可用"
+                action={<Button onClick={() => void taskQuery.refetch()}>重试任务</Button>}
+              />
+            )}
+            <Typography.Text type="secondary">
+              查询预览 · {searchText(mode, keyword) || '全部关键词'} ·{' '}
+              {logFilters(draft(), scope.cluster, scope.namespace)
+                .map((row) => row.key + '=' + row.value)
+                .join(' · ')}
+            </Typography.Text>
             <div className="grid grid-cols-1 gap-3 @min-[330px]:grid-cols-2 @min-[720px]:grid-cols-4">
               <Field label="日志级别">
                 <Select
@@ -475,12 +594,16 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
                   />
                 </div>
               ) : null}
-              <Button icon={compactMode ? undefined : <Star size={14} />} onClick={saveCurrent}>
+              <Button
+                icon={compactMode ? undefined : <Star size={14} />}
+                disabled={!ready || invalidRange || !!modePrompt(mode, keyword)}
+                onClick={saveCurrent}
+              >
                 收藏
               </Button>
               <Button
                 icon={compactMode ? undefined : <Download size={14} />}
-                disabled={!searchQuery.data?.items.length}
+                disabled={!canExport}
                 title="仅导出当前页结果"
                 onClick={exportCsv}
               >
@@ -489,12 +612,47 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
               <Button
                 icon={compactMode ? undefined : <RefreshCw size={14} />}
                 onClick={() => {
+                  const href = logSearchHref(ctx.router.search, { mode, refreshMs, autoRefresh })
+                  if (window.location.pathname + window.location.search !== href) {
+                    void ctx.router.replace(href)
+                    return
+                  }
                   setKeyword('')
                   setLevel('')
                   setPod('')
                   setContainer('')
                   setPath('')
                   setRange(null)
+                  setTask('all')
+                  setTaskSearch('')
+                  setBrush(null)
+                  setSuggestions([])
+                  suggestID.current++
+                  setLogPage({ page: 1, size: 20 })
+                  const clean = logLinkFilters('', mode)
+                  setSubmitted(
+                    mode === 'trace'
+                      ? null
+                      : {
+                          query: {
+                            name: '',
+                            keyword: '',
+                            level: '',
+                            pod: '',
+                            container: '',
+                            path: '',
+                            task: 'all',
+                            mode,
+                            autoRefresh,
+                            refreshMs,
+                            scope: scopeKey,
+                            rangeMs: clean.rangeMs,
+                            from: undefined,
+                            to: undefined,
+                          },
+                          at: Date.now(),
+                        },
+                  )
                 }}
               >
                 重置
@@ -531,7 +689,11 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
           }
           end={
             <>
-              <Typography.Text type="secondary">{searchQuery.data?.total ?? 0} 条命中</Typography.Text>
+              {result && !result.unrecognized && (
+                <Typography.Text type="secondary">
+                  全量命中 {result.total} 条 · 当前页 {result.items.length} 条 · 最多可浏览 {reachableTotal(result.total, logPage.size)} 条
+                </Typography.Text>
+              )}
               {compact && searchQuery.data?.total ? (
                 <Select
                   aria-label="每页日志条数"
@@ -544,6 +706,14 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
             </>
           }
         />
+        {result && !result.unrecognized && (
+          <PanelBody>
+            <p className="break-all">已应用 · {selectedText}</p>
+            <p>
+              时间范围 {timestamp(result.range.from)} 至 {timestamp(result.range.to)} · 检索成功于 {timestamp(searchQuery.dataUpdatedAt)}
+            </p>
+          </PanelBody>
+        )}
         <Table
           rowKey="id"
           loading={searchQuery.isLoading}
@@ -590,7 +760,15 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
               />
             ),
           }}
-          locale={{ emptyText: submitted ? '当前条件下没有日志' : '设置筛选条件后开始检索' }}
+          locale={{
+            emptyText: searchQuery.isError
+              ? '检索失败，请重试'
+              : result?.unrecognized
+                ? '响应格式未知'
+                : submitted
+                  ? '当前条件下没有日志'
+                  : '设置筛选条件后开始检索',
+          }}
         />
       </Panel>
     </div>

@@ -53,6 +53,14 @@ export interface SavedLogQuery {
   pod: string
   task: string
   rangeMs: number
+  container?: string
+  path?: string
+  mode?: LogMode
+  from?: number
+  to?: number
+  scope?: string
+  autoRefresh?: boolean
+  refreshMs?: number
 }
 
 export const SAVED_QUERY_KEY = 'kubecube-log-queries'
@@ -73,6 +81,13 @@ export function readSavedQueries(raw: string | null, fallbackRangeMs: number): S
         pod: typeof entry.pod === 'string' ? entry.pod : '',
         task: typeof entry.task === 'string' ? entry.task : 'all',
         rangeMs: Number.isFinite(Number(entry.rangeMs)) && Number(entry.rangeMs) > 0 ? Number(entry.rangeMs) : fallbackRangeMs,
+        ...(typeof entry.container === 'string' ? { container: entry.container } : {}),
+        ...(typeof entry.path === 'string' ? { path: entry.path } : {}),
+        ...(typeof entry.scope === 'string' ? { scope: entry.scope } : {}),
+        ...(typeof entry.autoRefresh === 'boolean' ? { autoRefresh: entry.autoRefresh } : {}),
+        ...(LOG_REFRESH_INTERVALS.some((x) => x.value === entry.refreshMs) ? { refreshMs: Number(entry.refreshMs) } : {}),
+        ...(LOG_MODES.some((x) => x.value === entry.mode) ? { mode: entry.mode as LogMode } : {}),
+        ...(validLogRange(Number(entry.from), Number(entry.to)) ? { from: Number(entry.from), to: Number(entry.to) } : {}),
       }))
   } catch {
     return []
@@ -130,4 +145,56 @@ export function shouldPoll(mode: LogMode, autoRefresh: boolean, visible: boolean
 /** The time range each mode opens with. */
 export function defaultRangeMs(mode: LogMode): number {
   return mode === 'stream' ? 15 * 60_000 : 60 * 60_000
+}
+
+function validLogRange(from: number, to: number) {
+  return from > 0 && to > from && to < 8.64e15
+}
+
+export function logSearchHref(search: string, filters: Partial<SavedLogQuery>) {
+  const scope = new URLSearchParams(search)
+  const params = new URLSearchParams()
+  for (const key of ['tenant', 'project', 'cluster', 'namespace']) {
+    const value = scope.get(key)
+    if (value) params.set(key, value)
+  }
+  for (const key of ['pod', 'container', 'path', 'level', 'keyword', 'task', 'from', 'to', 'refreshMs', 'autoRefresh'] as const) {
+    const value = filters[key]
+    if (value !== undefined && value !== '' && !(key === 'task' && value === 'all')) params.set(key, String(value))
+  }
+  params.set('run', '1')
+  return '/control/lens/' + (filters.mode || 'normal') + '?' + params.toString()
+}
+
+export function logLinkFilters(search: string, type: string) {
+  const params = new URLSearchParams(search)
+  const get = (key: string) => params.get(key) || ''
+  const mode: LogMode = type === 'stream' || type === 'trace' ? type : 'normal'
+  const from = Number(get('from')),
+    to = Number(get('to'))
+  return {
+    mode,
+    keyword: get('keyword'),
+    level: get('level'),
+    pod: get('pod'),
+    container: get('container'),
+    task: get('task') || 'all',
+    path: get('path'),
+    rangeMs: defaultRangeMs(mode),
+    ...(validLogRange(from, to) ? { from, to } : {}),
+    autoRefresh: mode === 'stream' && get('autoRefresh') !== 'false',
+    refreshMs: LOG_REFRESH_INTERVALS.find((x) => x.value === Number(get('refreshMs')))?.value || LOG_REFRESH_INTERVALS[0].value,
+    run: get('run') === '1' || mode === 'stream' || !!(get('task') || get('pod') || get('keyword')),
+  }
+}
+export function logFilters(query: Omit<SavedLogQuery, 'name'>, cluster: string, namespace: string) {
+  return Object.entries({
+    cluster_name: cluster,
+    namespace,
+    pod: query.pod,
+    container: query.container,
+    log_path: query.path,
+    level: query.level,
+    logconfig: query.task === 'all' ? '' : query.task,
+  }).flatMap(([key, value]) => (value?.trim() ? [{ key, operator: 'is', value: value.trim() }] : []))
 }

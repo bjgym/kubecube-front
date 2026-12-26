@@ -1,3 +1,4 @@
+import { logSearchHref } from '@/domain/log-query'
 import {
   appendLogPage,
   logRequest,
@@ -1035,6 +1036,9 @@ export function ResourceDetailPage({
                     )}
                     {config.key === 'logconfigs' && (
                       <Section title="全部采集输入与覆盖范围">
+                        <Button onClick={() => void ctx.router.navigate(logSearchHref(ctx.router.search, { task: name }))}>
+                          按任务查询日志
+                        </Button>
                         <CodeBlock>{toYAML(resource?.spec)}</CodeBlock>
                       </Section>
                     )}
@@ -1472,6 +1476,16 @@ export function ResourceDetailPage({
                       </div>
                       <div className="flex min-w-0 flex-wrap items-center gap-2.5">
                         <Space wrap>
+                          <Button
+                            disabled={!hasLogTarget}
+                            onClick={() =>
+                              void ctx.router.navigate(
+                                logSearchHref(ctx.router.search, { pod: activePod?.metadata.name, container: activeContainer }),
+                              )
+                            }
+                          >
+                            按 Pod 和容器查询日志
+                          </Button>
                           <Typography.Text type="secondary">上一实例</Typography.Text>
                           <Switch
                             disabled={!hasLogTarget || !canPrevious}

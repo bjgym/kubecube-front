@@ -1,3 +1,4 @@
+import { logSearchHref } from '@/domain/log-query'
 import type { Context } from '@deepseek-ai/cordis'
 import { useQuery } from '@tanstack/react-query'
 import { findContainer, containerImports, commandPreview } from '@/domain/resource-detail'
@@ -293,6 +294,12 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
               className="mt-4"
               extra={
                 <>
+                  <Button
+                    size="small"
+                    onClick={() => void ctx.router.navigate(logSearchHref(ctx.router.search, { pod: podName, container: containerName }))}
+                  >
+                    检索此容器日志
+                  </Button>
                   <Button size="small" icon={<ScrollText size={13} />} onClick={() => setLogsOpen((value) => !value)}>
                     {logsOpen ? '收起日志' : '查看日志'}
                   </Button>

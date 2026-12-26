@@ -148,3 +148,74 @@ test('audit tracks an exact event and keeps preview and CSV on the applied time 
       endTime: lastQuery.endTime,
     })
 })
+
+test('stream deep links, pause and browser history are consistent', async ({ page }) => {
+  const calls = await open(page, '/control/lens/stream')
+  const toggle = page.getByRole('switch', { name: '自动刷新' })
+  await expect(toggle).toBeChecked()
+  await expect.poll(() => calls.filter((c) => c.url.endsWith('/_search')).length, { timeout: 16000 }).toBeGreaterThanOrEqual(2)
+  await toggle.click()
+  await expect(page.getByText(/已暂停 · 上次成功刷新/)).toBeVisible()
+  await page.getByText('搜索模式', { exact: true }).click()
+  await expect(page).toHaveURL(/lens\/normal/)
+  await page.goBack()
+  await expect(page).toHaveURL(/lens\/stream/)
+  await expect(toggle).toBeChecked()
+  await page.reload()
+  await expect(toggle).toBeChecked()
+})
+test('task, Pod and container filters survive favorites, reset clears the selected time bucket and level', async ({ page }) => {
+  const calls = await open(
+    page,
+    '/control/lens/normal',
+    '',
+    'online-shop&task=shop-stdout&pod=one&container=app&level=ERROR&path=%2Ftmp%2Fone.log',
+  )
+  const submit = page.getByRole('button', { name: /^检\s*索$/ })
+  const last = () => calls.filter((c) => c.url.endsWith('/_search')).at(-1)?.body
+  await expect(page.getByText(/当前页分布/)).toBeVisible()
+  await expect(page.getByText(/全量命中 2458 条/)).toBeVisible()
+  expect(last()?.filters).toEqual(
+    expect.arrayContaining([
+      { key: 'logconfig', operator: 'is', value: 'shop-stdout' },
+      { key: 'pod', operator: 'is', value: 'one' },
+    ]),
+  )
+  await page.getByRole('group', { name: '日志时间分布' }).locator('button').last().click()
+  await expect(page.getByText(/已按直方图时段筛选/)).toBeVisible()
+  await expect.poll(() => Number(last()?.range?.timestamp.lte) - Number(last()?.range?.timestamp.gte)).toBeLessThan(3600000)
+  const brushed = last()?.range
+  await page.getByRole('button', { name: /^收\s*藏$/ }).click()
+  await page.getByPlaceholder(/例如：订单服务错误日志/).fill('container-A')
+  await page.getByRole('button', { name: /^保\s*存$/ }).click()
+  await page.getByRole('button', { name: /^重\s*置$/ }).click()
+  await expect(page.getByText(/已按直方图时段筛选/)).toHaveCount(0)
+  await expect.poll(() => last()?.filters?.map((f) => f.key)).toEqual(['cluster_name', 'namespace'])
+  await page.getByPlaceholder('容器名称').fill('other')
+  await submit.click()
+  await expect.poll(() => last()?.filters?.at(-1)?.value).toBe('other')
+  await page.getByText('container-A', { exact: true }).click()
+  await expect(page.getByPlaceholder('容器名称')).toHaveValue('app')
+  await expect.poll(() => last()?.range).toEqual(brushed)
+  expect(last()?.from).toBe(0)
+  expect(last()?.filters?.map((f) => f.value)).toEqual([
+    'production-shanghai',
+    'online-shop',
+    'one',
+    'app',
+    '/tmp/one.log',
+    'ERROR',
+    'shop-stdout',
+  ])
+})
+test('first log failure and field help failure are independent; export stays blocked until successful results', async ({ page }) => {
+  await open(page, '/control/lens/normal', 'log-error', 'online-shop&run=1')
+  await expect(page.getByText('日志检索失败')).toBeVisible()
+  await expect(page.getByText(/日志字段建议读取失败/)).toBeVisible()
+  const button = page.getByRole('button', { name: /导出当前页/ })
+  await expect(button).toBeDisabled()
+  await page.getByRole('button', { name: '重试检索' }).click()
+  await expect(button).toBeEnabled()
+  await expect(page.getByText(/检索成功于/)).toBeVisible()
+  await expect(page.getByText(/日志字段建议读取失败/)).toBeVisible()
+})
