@@ -1,3 +1,4 @@
+import { drainPlan, evictTargets } from '@/domain/cluster-safety'
 import type { Context } from '@deepseek-ai/cordis'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Descriptions, Modal, Space, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd'
@@ -109,27 +110,18 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
     }
   }
 
-  const toggleNode = async (node: KubeResource) => {
-    try {
-      const unschedulable = Boolean(record(node.spec).unschedulable)
-      await resourceApi.patch(
-        nodeDefinition,
-        { cluster: clusterName, name: node.metadata.name },
-        { spec: { unschedulable: !unschedulable } },
-        'merge',
-      )
-      void message.success(`${node.metadata.name} 已${unschedulable ? '允许' : '禁止'}调度`)
-      await queryClient.invalidateQueries({ queryKey: ['cluster-resources', clusterName, 'node'] })
-    } catch (error) {
-      void message.error(userFacingError(error))
-    }
-  }
-
-  const drainNode = (node: KubeResource) => {
+  const [drainResult, setDrainResult] = useState<{
+    cluster: string
+    node: KubeResource
+    success: number
+    failures: { pod: KubeResource; error: unknown }[]
+  }>()
+  const toggleNode = (node: KubeResource) => {
+    const blocked = Boolean(node.spec?.unschedulable)
     Modal.confirm({
-      title: '平滑迁移节点',
-      content: `将禁止节点“${node.metadata.name}”调度并逐個驱逐业务 Pod，确定继续吗？`,
-      okText: '开始迁移',
+      title: (blocked ? '恢复调度' : '禁止调度') + ' · ' + clusterName + ' / ' + node.metadata.name,
+      content: '当前' + (blocked ? '禁止' : '允许') + '调度。此操作影响新 Pod 的调度，不会驱逐已有 Pod。',
+      okText: '确认',
       cancelText: '取消',
       onOk: async () => {
         setDraining(node.metadata.name)
@@ -137,49 +129,79 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
           await resourceApi.patch(
             nodeDefinition,
             { cluster: clusterName, name: node.metadata.name },
-            { spec: { unschedulable: true } },
+            { metadata: { resourceVersion: node.metadata.resourceVersion }, spec: { unschedulable: !blocked } },
             'merge',
           )
-          const response = await resourceApi.list(
-            clusterPodDefinition,
-            { cluster: clusterName },
-            {
-              pageNum: 1,
-              pageSize: 10000,
-              fieldSelector: `spec.nodeName=${node.metadata.name}`,
-            },
-          )
-          const targets = response.items.filter((pod) => {
-            const owners = Array.isArray(record(pod.metadata).ownerReferences) ? record(pod.metadata).ownerReferences : []
-            return !['kube-system', 'kube-public'].includes(pod.metadata.namespace || '') && record(owners[0]).kind !== 'DaemonSet'
-          })
-          let success = 0
-          const failures: string[] = []
-          for (const pod of targets) {
-            const namespace = pod.metadata.namespace
-            if (!namespace) continue
-            try {
-              await resourceApi.evictPod(clusterName, namespace, pod.metadata.name, {
-                apiVersion: 'policy/v1',
-                kind: 'Eviction',
-                metadata: { name: pod.metadata.name, namespace },
-              })
-              success++
-            } catch (error) {
-              failures.push(`${namespace}/${pod.metadata.name}: ${userFacingError(error)}`)
-            }
-          }
           await queryClient.invalidateQueries({ queryKey: ['cluster-resources', clusterName, 'node'] })
-          void message.success(`迁移完成：${success} 个 Pod 已驱逐${failures.length ? `，${failures.length} 个失败` : ''}`)
-        } catch (error) {
-          void message.error(`平滑迁移失败：${userFacingError(error)}`)
+          void message.success(node.metadata.name + ' 已' + (blocked ? '恢复' : '禁止') + '调度，可在本行反向操作')
         } finally {
           setDraining('')
         }
       },
     })
   }
-
+  const podTitle = (pod: KubeResource) => [pod.metadata.namespace, pod.metadata.name].join('/')
+  const drainNode = async (node: KubeResource, retry?: KubeResource[]) => {
+    setDraining(node.metadata.name)
+    try {
+      const result = await resourceApi.list(
+        clusterPodDefinition,
+        { cluster: clusterName },
+        { pageNum: 1, pageSize: 10000, fieldSelector: 'spec.nodeName=' + node.metadata.name },
+      )
+      if ((result.total ?? (result.items.length === 10000 ? Infinity : 0)) > result.items.length)
+        throw new Error('Pod 列表不完整，已停止迁移')
+      const plan = drainPlan(result.items, node.metadata.name)
+      const targets = retry
+        ? plan.targets.filter((p) => retry.some((old) => podTitle(old) === podTitle(p) && old.metadata.uid === p.metadata.uid))
+        : plan.targets
+      Modal.confirm({
+        title: '平滑迁移节点 · ' + clusterName + ' / ' + node.metadata.name,
+        content: (
+          <div className="max-h-80 overflow-auto">
+            <p>确认后禁止调度。将申请驱逐 {targets.length} 个 Pod。</p>
+            {targets.map((p) => (
+              <div key={podTitle(p)}>{podTitle(p)}</div>
+            ))}
+            <p>跳过系统、静态、其他节点或 DaemonSet Pod（{plan.skipped.length}）</p>
+            {plan.skipped.map((p) => (
+              <div key={podTitle(p)}>{podTitle(p)}</div>
+            ))}
+          </div>
+        ),
+        okText: '开始迁移',
+        okButtonProps: { disabled: !targets.length },
+        cancelText: '取消',
+        onOk: async () => {
+          setDraining(node.metadata.name)
+          try {
+            await resourceApi.patch(
+              nodeDefinition,
+              { cluster: clusterName, name: node.metadata.name },
+              { spec: { unschedulable: true } },
+              'merge',
+            )
+            const outcome = await evictTargets(targets, (p) =>
+              resourceApi.evictPod(clusterName, p.metadata.namespace!, p.metadata.name, {
+                apiVersion: 'policy/v1',
+                kind: 'Eviction',
+                metadata: { name: p.metadata.name, namespace: p.metadata.namespace },
+                deleteOptions: { preconditions: { uid: p.metadata.uid } },
+              }),
+            )
+            setDrainResult({ ...outcome, cluster: clusterName, node })
+          } finally {
+            setDraining('')
+            await queryClient.invalidateQueries({ queryKey: ['cluster-resources', clusterName, 'node'] })
+          }
+        },
+      })
+    } catch (e) {
+      void message.error('迁移预检失败，本次未修改调度状态。' + userFacingError(e))
+    } finally {
+      setDraining('')
+    }
+  }
   function renderBuiltin(tab: string) {
     if (tab === 'info') {
       return cluster ? (
@@ -257,7 +279,7 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
         <Alert type="warning" showIcon message="集群摘要不可用" />
       )
     }
-    if (tab === 'monitor') return <ClusterMonitor cluster={clusterName} label={cluster?.clusterDisplayName || clusterName} />
+    if (tab === 'monitor') return <ClusterMonitor ctx={ctx} cluster={clusterName} label={cluster?.clusterDisplayName || clusterName} />
     return (
       <ClusterResourceTable
         ctx={ctx}
@@ -266,7 +288,7 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
         draining={draining}
         onOpenYaml={(resource, definition) => void openYaml(resource, definition)}
         onToggleNode={(node) => void toggleNode(node)}
-        onDrainNode={drainNode}
+        onDrainNode={(node) => void drainNode(node)}
       />
     )
   }
@@ -295,6 +317,42 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
           </>
         }
       />
+      {drainResult?.cluster === clusterName && (
+        <Alert
+          className="mb-3"
+          showIcon
+          closable
+          type={drainResult.failures.length ? 'warning' : 'success'}
+          message={
+            drainResult.node.metadata.name +
+            ' · 已禁止调度，驱逐请求已受理 ' +
+            drainResult.success +
+            ' 个，失败 ' +
+            drainResult.failures.length +
+            ' 个'
+          }
+          description={drainResult.failures.map(({ pod, error }) => (
+            <p key={podTitle(pod)}>
+              {podTitle(pod)} · {userFacingError(error)}
+            </p>
+          ))}
+          action={
+            drainResult.failures.length ? (
+              <Button
+                disabled={!!draining}
+                onClick={() =>
+                  void drainNode(
+                    drainResult.node,
+                    drainResult.failures.map((f) => f.pod),
+                  )
+                }
+              >
+                只重试失败项
+              </Button>
+            ) : undefined
+          }
+        />
+      )}
       {summaryQuery.isError ? (
         <div className="mb-3">
           <ErrorState description={userFacingError(summaryQuery.error)} onRetry={() => void summaryQuery.refetch()} />
@@ -314,7 +372,7 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
   )
 }
 
-function ClusterMonitor({ cluster, label }: { cluster: string; label: string }) {
+function ClusterMonitor({ ctx, cluster, label }: { ctx: Context; cluster: string; label: string }) {
   const queries = [
     { label: '节点数量', query: `count(kube_node_info{cluster="${label}"})`, unit: '个' },
     { label: 'CPU 空闲率', query: `avg(rate(node_cpu_seconds_total{cluster="${label}",mode="idle"}[5m]))`, unit: '%' },
@@ -360,6 +418,14 @@ function ClusterMonitor({ cluster, label }: { cluster: string; label: string }) 
                 </Tooltip>
               </div>
               <strong className="mt-2 block text-xl">{query.isLoading ? '…' : display}</strong>
+              <div className="text-xs">
+                {metric?.value == null
+                  ? '暂无采样'
+                  : formatDate(new Date(query.dataUpdatedAt).toISOString()) + ' · ' + (definition.unit || '个')}
+              </div>
+              <Button type="link" onClick={() => void ctx.router.navigate('/control/dashboard?cluster=' + encodeURIComponent(cluster))}>
+                同集群趋势
+              </Button>
             </PanelBody>
           </Panel>
         )
@@ -385,6 +451,8 @@ function ClusterResourceTable({
   onToggleNode: (node: KubeResource) => void
   onDrainNode: (node: KubeResource) => void
 }) {
+  const targetClass = tab === 'storageclass' ? new URLSearchParams(ctx.router.search).get('storageClass') : null
+  const netPath = '/platform/cluster/' + encodeURIComponent(cluster) + '/netmgmt'
   const definition =
     tab === 'node'
       ? nodeDefinition
@@ -443,10 +511,10 @@ function ClusterResourceTable({
             fixed: 'right',
             render: (_value, node) => (
               <Space size={0}>
-                <Button type="link" size="small" onClick={() => onToggleNode(node)}>
+                <Button type="link" size="small" disabled={!!draining} onClick={() => onToggleNode(node)}>
                   {record(node.spec).unschedulable ? '恢复调度' : '禁止调度'}
                 </Button>
-                <Button type="link" size="small" disabled={draining === node.metadata.name} onClick={() => onDrainNode(node)}>
+                <Button type="link" size="small" disabled={!!draining} onClick={() => onDrainNode(node)}>
                   平滑迁移
                 </Button>
                 <Button type="link" size="small" icon={<FileCode2 size={13} />} onClick={() => onOpenYaml(node, nodeDefinition)}>
@@ -497,17 +565,78 @@ function ClusterResourceTable({
                 width: 110,
                 render: (_value, resource) => String(record(record(resource.spec).capacity).storage || '—'),
               },
-              { title: '存储类别', key: 'class', render: (_value, resource) => String(record(resource.spec).storageClassName || '—') },
+              {
+                title: '存储类别',
+                key: 'class',
+                render: (_, resource) =>
+                  resource.spec?.storageClassName ? (
+                    <Button
+                      type="link"
+                      onClick={() =>
+                        void ctx.router.navigate(
+                          '/platform/cluster/' +
+                            encodeURIComponent(cluster) +
+                            '/storageclass?storageClass=' +
+                            encodeURIComponent(String(resource.spec?.storageClassName)),
+                        )
+                      }
+                    >
+                      {String(resource.spec.storageClassName)}
+                    </Button>
+                  ) : (
+                    '—'
+                  ),
+              },
               { title: '访问模式', key: 'access', render: (_value, resource) => repeatLabel(record(resource.spec).accessModes) },
               {
                 title: '绑定声明',
                 key: 'claim',
-                render: (_value, resource) =>
-                  `${String(record(record(resource.spec).claimRef).namespace || '—')} / ${String(record(record(resource.spec).claimRef).name || '—')}`,
+                render: (_, resource) => {
+                  const claim = record(resource.spec?.claimRef)
+                  return claim.name && claim.namespace ? (
+                    <Button
+                      type="link"
+                      onClick={() =>
+                        void ctx.router.navigate(
+                          '/control/persistentvolumeclaims/' +
+                            encodeURIComponent(claim.name) +
+                            '/info?' +
+                            new URLSearchParams({ cluster, namespace: claim.namespace }),
+                        )
+                      }
+                    >
+                      {claim.namespace} / {claim.name}
+                    </Button>
+                  ) : (
+                    '—'
+                  )
+                },
               },
             ]
           : [
-              { title: '网络策略', key: 'name', dataIndex: ['metadata', 'name'] },
+              {
+                title: '网络策略',
+                key: 'name',
+                render: (_, r) => (
+                  <div>
+                    {r.metadata.name}
+                    {ctx.policy.canAccessPath(netPath) ? (
+                      <Button
+                        type="link"
+                        onClick={() =>
+                          void ctx.router.navigate(
+                            netPath + '?' + new URLSearchParams({ policy: r.metadata.name, policyNamespace: r.metadata.namespace || '' }),
+                          )
+                        }
+                      >
+                        查看网络解释
+                      </Button>
+                    ) : (
+                      <div>网络管理未启用或当前账号无权限</div>
+                    )}
+                  </div>
+                ),
+              },
               { title: '空间', key: 'namespace', render: (_value, resource) => resource.metadata.namespace || '—' },
               { title: '策略类型', key: 'types', render: (_value, resource) => repeatLabel(record(resource.spec).policyTypes) },
               {
@@ -532,16 +661,22 @@ function ClusterResourceTable({
         </div>
       ) : null}
       <Space className="mb-3">
+        {targetClass && (
+          <Button onClick={() => void ctx.router.navigate('/platform/cluster/' + encodeURIComponent(cluster) + '/storageclass')}>
+            清除存储类别筛选 · {targetClass}
+          </Button>
+        )}
         <Server size={14} />
         <Typography.Text type="secondary">
-          {BUILTIN_TABS.find((item) => item.key === tab)?.label} · {query.data?.items.length || 0} 项
+          {BUILTIN_TABS.find((item) => item.key === tab)?.label} · 已加载 {query.data?.items.length || 0} /{' '}
+          {query.data?.total ?? '总数未知'} 项
         </Typography.Text>
       </Space>
       <Table
         rowKey={(resource) => resource.metadata.uid || resource.metadata.name}
         loading={query.isLoading}
         columns={columns}
-        dataSource={query.data?.items || []}
+        dataSource={query.data?.items?.filter((item) => !targetClass || item.metadata.name === targetClass) || []}
         scroll={{ x: 950 }}
         pagination={{ pageSize: 10, hideOnSinglePage: true }}
       />
