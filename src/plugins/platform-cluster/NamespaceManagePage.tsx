@@ -36,7 +36,8 @@ import { useScopeState } from '@/shell/scope-service'
 import type { ClusterInfo, KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { record, userFacingError } from '../shared'
-import { clusterPodDefinition, namespaceDefinition } from './definitions'
+import { getResourceConfig } from '@/config/resources'
+import { namespaceDefinition } from './definitions'
 import {
   PROTECTED_SPACE_LABELS,
   SPACE_QUOTA_FIELDS,
@@ -293,15 +294,27 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   // filtered to.
   const formCluster = Form.useWatch('cluster', spaceForm)
   const spaceName = Form.useWatch('namespace', spaceForm)
-  const existingPods = useQuery({
-    queryKey: ['adoption-pods', formCluster, spaceName],
+  const inventory = useQuery({
+    queryKey: ['adoption-inventory', formCluster, spaceName],
     enabled: Boolean(spaceOpen && formMode === 'onboard' && formCluster && spaceName),
-    queryFn: () =>
-      resourceApi.list(
-        { ...clusterPodDefinition, namespaced: true },
-        { cluster: formCluster, namespace: spaceName },
-        { pageNum: 1, pageSize: 1 },
-        { silent: true },
+    queryFn: async () =>
+      Promise.all(
+        ['pods', 'deployments', 'statefulsets', 'daemonsets', 'services', 'configmaps'].map(async (key) => {
+          const definition = getResourceConfig(key)
+          const label = definition?.shortTitle || key
+          if (!definition) return { label, count: undefined }
+          try {
+            const data = await resourceApi.list(
+              definition,
+              { cluster: formCluster, namespace: spaceName },
+              { pageNum: 1, pageSize: 1 },
+              { silent: true },
+            )
+            return { label, count: data.total ?? (data.items.length ? '至少 1' : 0) }
+          } catch {
+            return { label, count: undefined }
+          }
+        }),
       ),
   })
   // Adoption picks a namespace that already exists and nobody owns. The backend
@@ -455,7 +468,21 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
       return values.mode === 'onboard' ? clusterApi.onboardNamespace(payload) : namespaceApi.createQuota(payload)
     },
     onSuccess: async (_result, values) => {
-      void message.success(values.mode === 'onboard' ? '空间已纳管' : '空间已创建')
+      const destination = new URLSearchParams({
+        tenant: values.tenant,
+        project: values.project,
+        cluster: values.cluster,
+        namespace: values.namespace.trim(),
+      })
+      void message.success({
+        duration: 8,
+        content: (
+          <>
+            <span>{values.mode === 'onboard' ? '空间已纳管' : '空间已创建'}</span>{' '}
+            <a href={'/control/deployments/list?' + destination.toString()}>进入空间</a>
+          </>
+        ),
+      })
       setSpaceOpen(false)
       await invalidate()
     },
@@ -972,15 +999,15 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
           />
         ) : null}
         {formMode === 'onboard' && spaceName && (
-          <p>
-            当前空间 Pod 数 ·{' '}
-            {existingPods.isFetching
-              ? '读取中'
-              : existingPods.isError
-                ? '未知，需单独核对'
-                : (existingPods.data?.total ?? (existingPods.data?.items.length ? '至少 1' : '0'))}
-            。还需核对其他资源。
-          </p>
+          <div className="mb-3">
+            <p>
+              现有资源（部分类型） ·{' '}
+              {inventory.isFetching ? '读取中' : inventory.data?.map((row) => row.label + ' ' + (row.count ?? '未知')).join('、') || '未知'}
+            </p>
+            {!inventory.isFetching && (inventory.isError || inventory.data?.some((row) => row.count === undefined)) && (
+              <Button onClick={() => void inventory.refetch()}>重新读取资源数量</Button>
+            )}
+          </div>
         )}
         {formMode === 'onboard' && !spacePinned && adoptableQuery.isError && (
           <Alert type="error" message="读取待纳管空间失败" action={<Button onClick={() => void adoptableQuery.refetch()}>重试</Button>} />
