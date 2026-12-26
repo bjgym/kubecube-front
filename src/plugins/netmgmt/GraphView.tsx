@@ -125,9 +125,10 @@ function GraphExplorer({ graph, onDiagnose, onPolicies }: PathActions & { graph:
       aria-label={formatWorkload(ref)}
       title={formatWorkload(ref)}
     >
-      <span className="break-all">{ref.name}</span>
-      <span className="text-xs text-ink-weak">
-        {ref.kind} · {ref.namespace}
+      <span className="text-balance [overflow-wrap:anywhere]">{ref.name}</span>
+      <span className="flex min-w-0 flex-wrap gap-x-1 text-xs text-ink-weak [overflow-wrap:anywhere]">
+        <span>{ref.kind}</span>
+        <span>·&nbsp;{ref.namespace}</span>
       </span>
     </button>
   )
@@ -261,7 +262,7 @@ function GraphExplorer({ graph, onDiagnose, onPolicies }: PathActions & { graph:
                     key: 'path',
                     title: '来源 → 目标',
                     render: (_, path) => (
-                      <div className="grid grid-cols-1 gap-1 break-all">
+                      <div className="grid grid-cols-1 gap-1 [overflow-wrap:anywhere]">
                         <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-1">
                           <span className="text-xs text-ink-weak">来源</span>
                           {source(path)}
