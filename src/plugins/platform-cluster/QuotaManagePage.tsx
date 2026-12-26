@@ -1,7 +1,7 @@
 import { quotaSummaryText } from '@/domain/governance'
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Form, Input, InputNumber, Modal, Select, Space, Table, Typography, message } from 'antd'
+import { Button, Form, Input, InputNumber, Modal, Select, Table, Typography, message } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { Pencil, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
@@ -13,6 +13,7 @@ import { quotaTight, quotaUsageRows } from '@/domain/quota-usage'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { FieldGrid, Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
+import { useCompactLayout } from '@/shell/use-media-query'
 import type { ClusterInfo, KubeResource } from '@/types/api'
 import { record, userFacingError } from '../shared'
 
@@ -69,10 +70,44 @@ function hardValues(form: QuotaForm): Record<string, string> {
 
 function quotaSummary(quota?: KubeResource): string {
   const hard = record(record(quota?.spec).hard)
-  return quota ? quotaSummaryText(hard) : '未设置配额'
+  return quota ? quotaSummaryText(hard) : '—'
+}
+
+function QuotaName({ name, id }: { name: string; id: string }) {
+  return (
+    <div className="min-w-0 [overflow-wrap:anywhere]">
+      <strong className="block">{name}</strong>
+      {name !== id ? <Typography.Text type="secondary">{id}</Typography.Text> : null}
+    </div>
+  )
+}
+
+function QuotaUsage({ quota }: { quota?: KubeResource }) {
+  const usage = quotaUsageRows(quota)
+  if (!usage.length) return <Typography.Text type="secondary">{quota ? '控制器还没有写入用量' : '—'}</Typography.Text>
+  const tight = usage.filter((entry) => quotaTight(entry))
+  return (
+    <div className="grid gap-1">
+      {usage.map((entry) => (
+        <span key={entry.key}>
+          <Typography.Text type="secondary">{entry.label}：</Typography.Text>
+          <Typography.Text className="font-mono" type={quotaTight(entry) ? 'danger' : undefined}>
+            {entry.used === null ? `上限 ${record(record(quota?.spec).hard)[entry.key]} · 用量尚未上报` : entry.text}
+          </Typography.Text>
+        </span>
+      ))}
+      {tight.length ? (
+        <Typography.Text type="danger" className="text-xs">
+          {tight.map((entry) => entry.label).join('、')} 已接近上限，再扩容前先调整配额。
+        </Typography.Text>
+      ) : null}
+    </div>
+  )
 }
 
 export function QuotaManagePage({ ctx }: { ctx: Context }) {
+  const compact = useCompactLayout(900)
+  const stacked = useCompactLayout(280)
   const queryClient = useQueryClient()
   const [keyword, setKeyword] = useState('')
   const [tenantFilter, setTenantFilter] = useState('')
@@ -153,78 +188,43 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
     })
     setOpen(true)
   }
-  const columns: TableColumnsType<QuotaRow> = [
-    {
-      title: '租户',
-      key: 'tenant',
-      minWidth: 180,
-      render: (_value, row) => (
-        <span>
-          <strong className="block">{row.tenantName}</strong>
-          <Typography.Text type="secondary">{row.tenant}</Typography.Text>
-        </span>
-      ),
-    },
-    {
-      title: '集群',
-      key: 'cluster',
-      minWidth: 180,
-      render: (_value, row) => (
-        <span>
-          <strong className="block">{row.clusterName}</strong>
-          <Typography.Text type="secondary">{row.cluster}</Typography.Text>
-        </span>
-      ),
-    },
-    {
-      title: '状态',
-      key: 'state',
-      width: 100,
-      render: (_value, row) => <StatusBadge tone={row.quota ? 'success' : 'neutral'}>{row.quota ? '已配置' : '未配置'}</StatusBadge>,
-    },
-    { title: '配额摘要', key: 'summary', minWidth: 300, render: (_value, row) => quotaSummary(row.quota) },
-    {
-      title: '用量',
-      key: 'usage',
-      minWidth: 300,
-      // The hard limits alone cannot answer "is this tenant about to run out",
-      // which is the reason an operator opens this page.
-      render: (_value, row) => {
-        const usage = quotaUsageRows(row.quota)
-        if (!usage.length) {
-          return <Typography.Text type="secondary">{row.quota ? '控制器还没有写入用量' : '未配置配额'}</Typography.Text>
-        }
-        const tight = usage.filter((entry) => quotaTight(entry))
-        return (
-          <div className="grid gap-1">
-            {usage.map((entry) => (
-              <span key={entry.key}>
-                <Typography.Text type="secondary">{entry.label}：</Typography.Text>
-                <Typography.Text className="font-mono" type={quotaTight(entry) ? 'danger' : undefined}>
-                  {entry.text}
-                </Typography.Text>
-              </span>
-            ))}
-            {tight.length ? (
-              <Typography.Text type="danger" className="text-xs">
-                {tight.map((entry) => entry.label).join('、')} 已接近上限，再扩容前先调整配额。
-              </Typography.Text>
-            ) : null}
-          </div>
-        )
-      },
-    },
-    {
-      title: '操作',
-      key: 'actions',
-      width: 120,
-      render: (_value, row) => (
-        <Button type="link" icon={<Pencil size={13} />} onClick={() => edit(row)}>
-          {row.quota ? '调整配额' : '配置配额'}
-        </Button>
-      ),
-    },
-  ]
+  const state = (row: QuotaRow) => <StatusBadge tone={row.quota ? 'success' : 'neutral'}>{row.quota ? '已配置' : '未配置'}</StatusBadge>
+  const action = (row: QuotaRow) => (
+    <Button type="link" className="!px-0" icon={<Pencil size={13} />} onClick={() => edit(row)}>
+      {row.quota ? '调整配额' : '配置配额'}
+    </Button>
+  )
+  const columns: TableColumnsType<QuotaRow> = compact
+    ? [
+        {
+          key: 'quota',
+          render: (_, row) => (
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 [overflow-wrap:anywhere]">
+              <QuotaName name={row.tenantName} id={row.tenant} />
+              <div className="justify-self-end">{state(row)}</div>
+              <div className="text-ink-weak">
+                集群 {row.clusterName}
+                {row.clusterName !== row.cluster && <span className="block">{row.cluster}</span>}
+              </div>
+              {action(row)}
+              {row.quota ? (
+                <div className="col-span-full grid gap-1">
+                  <div className="text-xs text-ink-weak">{quotaSummary(row.quota)}</div>
+                  <QuotaUsage quota={row.quota} />
+                </div>
+              ) : null}
+            </div>
+          ),
+        },
+      ]
+    : [
+        { title: '租户', key: 'tenant', width: '16%', render: (_, row) => <QuotaName name={row.tenantName} id={row.tenant} /> },
+        { title: '集群', key: 'cluster', width: '16%', render: (_, row) => <QuotaName name={row.clusterName} id={row.cluster} /> },
+        { title: '状态', key: 'state', width: 100, render: (_, row) => state(row) },
+        { title: '配额摘要', key: 'summary', width: '23%', render: (_, row) => quotaSummary(row.quota) },
+        { title: '用量', key: 'usage', render: (_, row) => <QuotaUsage quota={row.quota} /> },
+        { title: '操作', key: 'actions', width: 112, render: (_, row) => action(row) },
+      ]
 
   return (
     <div>
@@ -252,9 +252,20 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
       ) : null}
       <Panel>
         <PanelToolbar
+          className={compact ? '!grid grid-cols-1' : undefined}
           start={
-            <Space wrap>
+            <div
+              className={
+                stacked
+                  ? 'grid w-full min-w-0 grid-cols-1 gap-2'
+                  : compact
+                    ? 'grid w-full min-w-0 grid-cols-2 gap-2'
+                    : 'grid grid-cols-[160px_160px_320px] gap-2'
+              }
+            >
               <Select
+                aria-label="按租户筛选"
+                className="min-w-0"
                 allowClear
                 value={tenantFilter || undefined}
                 placeholder="全部租户"
@@ -265,6 +276,8 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
                 onChange={(value) => setTenantFilter(value || '')}
               />
               <Select
+                aria-label="按集群筛选"
+                className="min-w-0"
                 allowClear
                 value={clusterFilter || undefined}
                 placeholder="全部集群"
@@ -272,7 +285,7 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
                 onChange={(value) => setClusterFilter(value || '')}
                 popupMatchSelectWidth={false}
               />
-              <div className="w-[min(320px,48vw)]">
+              <div className={compact ? 'col-span-full' : undefined}>
                 <Input
                   prefix={<Search size={14} />}
                   placeholder="搜索租户或集群"
@@ -280,7 +293,7 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
                   onChange={(event) => setKeyword(event.target.value)}
                 />
               </div>
-            </Space>
+            </div>
           }
           end={
             <Typography.Text type="secondary">
@@ -293,8 +306,10 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
           loading={quotasQuery.isLoading || tenantsQuery.isLoading}
           columns={columns}
           dataSource={filtered}
-          scroll={{ x: 900 }}
-          pagination={{ pageSize: 10, hideOnSinglePage: true }}
+          tableLayout="fixed"
+          className="[overflow-wrap:anywhere]"
+          showHeader={!compact}
+          pagination={{ pageSize: 10, hideOnSinglePage: true, simple: compact, showSizeChanger: false }}
         />
       </Panel>
       <Modal
