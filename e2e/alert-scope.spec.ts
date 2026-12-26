@@ -65,7 +65,12 @@ async function openConsole(page: Page, path: string, cluster: string) {
   })
   await page.goto(`/login?next=${encodeURIComponent(path + '?' + scope(cluster))}`)
   await page.evaluate(async () => {
-    const { http } = await import('/src/api/http.ts')
+    const revision = performance
+      .getEntriesByType('resource')
+      .map((entry) => entry.name)
+      .filter((name) => new URL(name).pathname === '/src/api/http.ts')
+      .at(-1)
+    const { http } = await import(revision || '/src/api/http.ts')
     const original = http.defaults.adapter
     if (typeof original !== 'function') throw new Error('Requires the in-browser mock adapter')
     const browser = window as unknown as { mockAlert: (call: AlertRequest) => Promise<unknown> }
