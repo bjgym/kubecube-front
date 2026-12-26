@@ -1,10 +1,22 @@
+import {
+  checkCrd,
+  checkInstance,
+  crdError,
+  instanceDefinition,
+  instancePath,
+  preferredVersion,
+  requiredFields,
+  versionsOf,
+  type CrdResource,
+} from '@/domain/crd-editor'
+import { DeleteCrd, useCrdRights } from './CrdControls'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Dropdown, Input, Modal, Segmented, Space, Table, Tag, Typography, message } from 'antd'
 import type { MenuProps, TableColumnsType } from 'antd'
 import { Boxes, FileCode2, MoreHorizontal, Plus, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
-import { resourceApi, type ResourceDefinition } from '@/api/resource'
+import { resourceApi } from '@/api/resource'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { toneTagColor } from '@/shell/components/feedback.tsx'
 import { Field, FieldGrid, Panel, PanelBody, PanelToolbar, Section, SectionTitle } from '@/shell/components/primitives.tsx'
@@ -15,38 +27,6 @@ import { instanceContext, instanceNamespace } from '@/domain/crd-instance'
 import { formatDate } from '@/utils/format'
 import { fromYAML, toYAML, validateYAML } from '@/utils/yaml'
 import { crdDefinition, NavItem, resourceContext, scopedPath, userFacingError, YamlEditorModal } from '../shared'
-
-interface CrdVersion {
-  name: string
-  served?: boolean
-  storage?: boolean
-}
-
-interface CrdSpec {
-  group?: string
-  scope?: string
-  version?: string
-  versions?: CrdVersion[]
-  names?: { kind?: string; plural?: string; singular?: string }
-  [key: string]: unknown
-}
-
-type CrdResource = KubeResource<CrdSpec>
-
-function versionsOf(crd: CrdResource): CrdVersion[] {
-  if (Array.isArray(crd.spec?.versions) && crd.spec.versions.length) return crd.spec.versions
-  return crd.spec?.version ? [{ name: crd.spec.version }] : []
-}
-
-function preferredVersion(crd: CrdResource): string {
-  const versions = versionsOf(crd)
-  return (
-    versions.find((version) => version.storage)?.name ||
-    versions.find((version) => version.served !== false)?.name ||
-    versions[0]?.name ||
-    'v1'
-  )
-}
 
 function defaultCrdYaml(scope: 'Cluster' | 'Namespaced'): string {
   return toYAML({
@@ -90,6 +70,12 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
   const [yamlTitle, setYamlTitle] = useState('')
   const [yamlContent, setYamlContent] = useState('')
   const [yamlSaving, setYamlSaving] = useState(false)
+  const rights = useCrdRights(crdDefinition)
+  const [modal, holder] = Modal.useModal()
+  const [initial, setInitial] = useState('')
+  const [problem, setProblem] = useState('')
+  const [editing, setEditing] = useState<CrdResource>()
+  const [deleting, setDeleting] = useState<CrdResource>()
 
   const listQuery = useQuery({
     queryKey: ['crd-list', scope.cluster, level, search, pagination.pageNum, pagination.pageSize, sort],
@@ -101,7 +87,7 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
           ...pagination,
           selector: [`spec.scope=${level}`, search ? `metadata.name~${search}` : ''].filter(Boolean).join(','),
           ...sort,
-          sortFunc: sort.sortName === 'metadata.creationTimestamp' ? 'time' : undefined,
+          sortFunc: sort.sortName === 'metadata.creationTimestamp' ? 'time' : 'string',
         },
         { silent: true },
       ),
@@ -110,43 +96,65 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
   const rows = (listQuery.data?.items || []) as CrdResource[]
   const total = listQuery.data?.total ?? rows.length
 
-  const createMutation = useMutation({
-    mutationFn: (content: string) => {
-      const resource = fromYAML<CrdResource>(content)
-      if (resource.apiVersion !== 'apiextensions.k8s.io/v1' || resource.kind !== 'CustomResourceDefinition') {
-        throw new Error('请输入 apiextensions.k8s.io/v1 的 CustomResourceDefinition')
-      }
-      return resourceApi.create(crdDefinition, { cluster: scope.cluster }, resource)
-    },
-    onSuccess: async () => {
-      void message.success('CRD 创建成功')
+  const saveDefinition = async () => {
+    setProblem('')
+    setYamlSaving(true)
+    try {
+      if (yamlReadOnly || !(editing ? rights.update : rights.create)) throw new Error('无相应操作权限')
+      const next = checkCrd(fromYAML<CrdResource>(yamlContent), editing)
+      const version = preferredVersion(next)
+      const confirmed = await modal.confirm({
+        title: editing ? '应用定义变更？' : '创建自定义资源定义？',
+        content:
+          scope.cluster +
+          ' · ' +
+          next.spec?.scope +
+          ' · ' +
+          next.metadata.name +
+          ' · ' +
+          version +
+          (editing ? '。变更会影响此类型的所有实例。' : ''),
+        okText: '确认',
+        cancelText: '返回编辑',
+      })
+      if (!confirmed) return
+      if (editing) await resourceApi.replace(crdDefinition, { cluster: scope.cluster, name: editing.metadata.name }, next)
+      else await resourceApi.create(crdDefinition, { cluster: scope.cluster }, next)
       setYamlOpen(false)
-      await queryClient.invalidateQueries({ queryKey: ['crd-list'] })
-    },
-  })
+      void message.success(editing ? 'CRD 修改已保存' : 'CRD 创建成功')
+      await Promise.all(['crd-list', 'crd-detail', 'crd-instances'].map((key) => queryClient.invalidateQueries({ queryKey: [key] })))
+      openInstances(next, version)
+    } catch (reason) {
+      setProblem(crdError(reason))
+    } finally {
+      setYamlSaving(false)
+    }
+  }
   const deleteMutation = useMutation({
     mutationFn: (crd: CrdResource) => resourceApi.delete(crdDefinition, { cluster: scope.cluster, name: crd.metadata.name }),
     onSuccess: async (_result, crd) => {
       void message.success(`${crd.metadata.name} 已删除`)
+      if (rows.length === 1 && pagination.pageNum > 1) setPagination((p) => ({ ...p, pageNum: p.pageNum - 1 }))
       await queryClient.invalidateQueries({ queryKey: ['crd-list'] })
     },
   })
 
   const openInstances = (crd: CrdResource, version: string) => {
-    void ctx.router.navigate(
-      scopedPath(
-        ctx,
-        `/control/crd/${crd.spec?.scope === 'Namespaced' ? 'Namespaced' : 'Cluster'}/${encodeURIComponent(crd.metadata.name)}/${encodeURIComponent(version)}`,
-      ),
-    )
+    if (version) void ctx.router.navigate(scopedPath(ctx, instancePath(crd, version)))
   }
-  const inspect = (crd: CrdResource) => {
-    setYamlTitle(`${crd.metadata.name} · CRD YAML`)
+  const inspect = (crd: CrdResource, edit = false) => {
+    setProblem('')
+    setEditing(edit ? crd : undefined)
+    setInitial(toYAML(crd))
+    setYamlTitle(crd.metadata.name + (edit ? ' · 编辑定义' : ' · CRD YAML'))
     setYamlContent(toYAML(crd))
-    setYamlReadOnly(true)
+    setYamlReadOnly(!edit)
     setYamlOpen(true)
   }
   const create = () => {
+    setEditing(undefined)
+    setProblem('')
+    setInitial(defaultCrdYaml(level))
     setYamlTitle('创建 CustomResourceDefinition')
     setYamlContent(defaultCrdYaml(level))
     setYamlReadOnly(false)
@@ -154,26 +162,17 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
   }
   const moreActions = (crd: CrdResource): MenuProps['items'] => [
     { key: 'yaml', label: '查看 YAML', onClick: () => inspect(crd) },
-    {
-      key: 'delete',
-      label: <span className="text-danger">删除 CRD</span>,
-      onClick: () =>
-        Modal.confirm({
-          title: '删除 CustomResourceDefinition',
-          content: `删除 CRD 将同时删除其全部自定义资源实例，且无法恢复。确定删除 “${crd.metadata.name}” 吗？`,
-          okText: '确认删除',
-          okButtonProps: { danger: true },
-          onOk: () => deleteMutation.mutateAsync(crd),
-        }),
-    },
+    { key: 'edit', label: '编辑定义', disabled: !rights.update, onClick: () => inspect(crd, true) },
+    { key: 'delete', label: <span className="text-danger">删除 CRD</span>, disabled: !rights.delete, onClick: () => setDeleting(crd) },
   ]
   const columns: TableColumnsType<CrdResource> = [
     {
       title: '名称',
+      key: 'metadata.name',
       minWidth: 260,
       sorter: true,
       render: (_value, crd) => (
-        <Button type="link" className="!px-0" onClick={() => openInstances(crd, preferredVersion(crd))}>
+        <Button type="link" disabled={!preferredVersion(crd)} className="!px-0" onClick={() => openInstances(crd, preferredVersion(crd))}>
           <Space>
             <Boxes size={14} />
             <span>
@@ -186,15 +185,23 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
         </Button>
       ),
     },
-    { title: 'API 组', sorter: true, render: (_value, crd) => <code>{crd.spec?.group || '—'}</code>, ellipsis: true },
+    { title: 'API 组', key: 'spec.group', sorter: true, render: (_, crd) => <code>{crd.spec?.group || '—'}</code>, ellipsis: true },
     {
       title: '版本',
       minWidth: 220,
       render: (_value, crd) => (
         <Space wrap>
           {versionsOf(crd).map((version) => (
-            <Button key={version.name} type="link" size="small" className="!px-0" onClick={() => openInstances(crd, version.name)}>
+            <Button
+              key={version.name}
+              disabled={version.served === false}
+              type="link"
+              size="small"
+              className="!px-0"
+              onClick={() => openInstances(crd, version.name)}
+            >
               {version.name}
+              {version.served === false ? '（已停用）' : ''}
               {version.storage ? <Tag className="ml-1">存储</Tag> : null}
             </Button>
           ))}
@@ -210,6 +217,7 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
     },
     {
       title: '创建时间',
+      key: 'metadata.creationTimestamp',
       width: 176,
       sorter: true,
       defaultSortOrder: 'descend' as const,
@@ -222,7 +230,7 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
       align: 'right',
       render: (_value, crd) => (
         <Space size={2}>
-          <Button type="link" size="small" onClick={() => openInstances(crd, preferredVersion(crd))}>
+          <Button type="link" size="small" disabled={!preferredVersion(crd)} onClick={() => openInstances(crd, preferredVersion(crd))}>
             实例
           </Button>
           <Dropdown trigger={['click']} menu={{ items: moreActions(crd) }}>
@@ -246,12 +254,22 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
             <Button icon={<RefreshCw size={14} />} loading={listQuery.isFetching} onClick={() => void listQuery.refetch()}>
               刷新
             </Button>
-            <Button type="primary" icon={<Plus size={14} />} disabled={!scope.cluster} onClick={create}>
+            <Button type="primary" icon={<Plus size={14} />} disabled={!scope.cluster || !rights.create} onClick={create}>
               创建 CRD
             </Button>
           </>
         }
       />
+      {holder}
+      {rights.notice}
+      {deleting && (
+        <DeleteCrd
+          crd={deleting}
+          cluster={scope.cluster}
+          cancel={() => setDeleting(undefined)}
+          remove={() => deleteMutation.mutateAsync(deleting)}
+        />
+      )}
       {!scope.cluster ? <Alert className="mb-4" type="warning" showIcon message="请先选择集群" /> : null}
       {listQuery.isError ? (
         <Alert className="mb-4" type="error" showIcon message="CRD 列表刷新失败" description={userFacingError(listQuery.error)} />
@@ -300,16 +318,14 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
           dataSource={rows}
           columns={columns}
           scroll={{ x: 980 }}
-          onChange={(_pagination, _filters, sorter) => {
+          onChange={(_pagination, _filters, sorter, extra) => {
+            if (extra.action !== 'sort') return
             const active = Array.isArray(sorter) ? sorter[0] : sorter
-            const field = active?.field
-            // A sorter without an onChange reorders the page it is looking at
-            // and the next page disagrees with it; the order goes to the API.
             setSort({
-              sortName: field ? String(field) : 'metadata.creationTimestamp',
+              sortName: active?.order && active.columnKey ? String(active.columnKey) : 'metadata.creationTimestamp',
               sortOrder: active?.order === 'ascend' ? 'asc' : 'desc',
             })
-            setPagination((current) => ({ ...current, pageNum: 1 }))
+            setPagination((previous) => ({ ...previous, pageNum: 1 }))
           }}
           pagination={{
             current: pagination.pageNum,
@@ -317,7 +333,7 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
             total,
             showSizeChanger: true,
             pageSizeOptions: [10, 20, 50, 100],
-            onChange: (pageNum, pageSize) => setPagination({ pageNum, pageSize }),
+            onChange: (pageNum, pageSize) => setPagination({ pageNum: pageSize === pagination.pageSize ? pageNum : 1, pageSize }),
           }}
           locale={{ emptyText: search ? '没有匹配的 CRD' : `暂无${level === 'Cluster' ? '集群级' : '空间级'} CRD` }}
         />
@@ -327,39 +343,16 @@ function CrdListPage({ ctx, level }: { ctx: Context; level: 'Cluster' | 'Namespa
         open={yamlOpen}
         title={yamlTitle}
         value={yamlContent}
+        initialValue={initial}
+        error={problem}
         readOnly={yamlReadOnly}
         submitting={yamlSaving}
         onChange={setYamlContent}
         onCancel={() => setYamlOpen(false)}
-        onSubmit={async () => {
-          const issue = validateYAML(yamlContent)
-          if (issue) {
-            void message.warning(issue)
-            return
-          }
-          setYamlSaving(true)
-          try {
-            await createMutation.mutateAsync(yamlContent)
-          } catch (error) {
-            void message.error(userFacingError(error))
-          } finally {
-            setYamlSaving(false)
-          }
-        }}
+        onSubmit={saveDefinition}
       />
     </div>
   )
-}
-
-function instanceDefinition(crd: CrdResource | undefined, version: string): ResourceDefinition | null {
-  if (!crd?.spec?.group || !crd.spec.names?.plural || !crd.spec.names.kind || !version) return null
-  return {
-    group: crd.spec.group,
-    version,
-    plural: crd.spec.names.plural,
-    kind: crd.spec.names.kind,
-    namespaced: crd.spec.scope === 'Namespaced',
-  }
 }
 
 function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; version: string }) {
@@ -375,6 +368,12 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
     sortName: 'metadata.creationTimestamp',
     sortOrder: 'desc',
   })
+  const [search, setSearch] = useState(() => new URLSearchParams(ctx.router.search).get('instance') || '')
+  const [modal, holder] = Modal.useModal()
+  const [original, setOriginal] = useState<KubeResource>()
+  const [initial, setInitial] = useState('')
+  const [problem, setProblem] = useState('')
+  const definitionRights = useCrdRights(crdDefinition)
 
   const crdQuery = useQuery({
     queryKey: ['crd-detail', scope.cluster, name],
@@ -383,9 +382,13 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
   })
   const crd = crdQuery.data
   const definition = instanceDefinition(crd, version)
+  const rights = useCrdRights(definition)
   const ready = Boolean(scope.cluster && definition && (!definition.namespaced || scope.namespace))
   const openCrdYaml = () => {
     if (!crd) return
+    setOriginal(crd)
+    setInitial(toYAML(crd))
+    setProblem('')
     setYamlMode('crd')
     setYamlTitle(`${crd.metadata.name} · CRD 定义 YAML`)
     setYamlContent(toYAML(crd))
@@ -393,7 +396,7 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
   }
   const editCrdDefinition = () => {
     if (!crd) return
-    Modal.confirm({
+    modal.confirm({
       title: '编辑 CRD 定义',
       content: 'CRD 是集群级定义；修改会影响该类型的所有实例，并可能导致现有实例失效。',
       okText: '继续编辑',
@@ -403,7 +406,7 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
     })
   }
   const instanceQuery = useQuery({
-    queryKey: ['crd-instances', scope.cluster, scope.namespace, name, version, pagination.pageNum, pagination.pageSize, sort],
+    queryKey: ['crd-instances', scope.cluster, scope.namespace, name, version, pagination.pageNum, pagination.pageSize, sort, search],
     queryFn: () =>
       resourceApi.list(
         definition!,
@@ -411,7 +414,8 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
         {
           ...pagination,
           ...sort,
-          sortFunc: sort.sortName === 'metadata.creationTimestamp' ? 'time' : undefined,
+          selector: search ? 'metadata.name~' + search : undefined,
+          sortFunc: sort.sortName === 'metadata.creationTimestamp' ? 'time' : 'string',
         },
         { silent: true },
       ),
@@ -420,68 +424,83 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
   const rows = instanceQuery.data?.items || []
   const total = instanceQuery.data?.total ?? rows.length
 
-  const crdMutation = useMutation({
-    mutationFn: (content: string) => resourceApi.replace(crdDefinition, { cluster: scope.cluster, name: name }, fromYAML(content)),
-    onSuccess: async () => {
-      void message.success('CRD 定义已保存并应用')
-      setYamlOpen(false)
-      await queryClient.invalidateQueries({ queryKey: ['crd-detail'] })
+  const saveInstance = async () => {
+    setProblem('')
+    setYamlSaving(true)
+    try {
+      const issue = validateYAML(yamlContent)
+      if (issue) throw new Error(issue)
+      const parsed = fromYAML<KubeResource>(yamlContent)
+      if (yamlMode === 'crd') {
+        if (!definitionRights.update || !original) throw new Error('无定义编辑权限')
+        const next = checkCrd(parsed, original)
+        await resourceApi.replace(crdDefinition, { cluster: scope.cluster, name: original.metadata.name }, next)
+        await Promise.all(['crd-list', 'crd-detail', 'crd-instances'].map((key) => queryClient.invalidateQueries({ queryKey: [key] })))
+        setYamlOpen(false)
+        void message.success('CRD 定义已保存并应用')
+        if (!instanceDefinition(next, version)) void ctx.router.navigate(scopedPath(ctx, instancePath(next, preferredVersion(next))))
+        return
+      }
+      if (!definition || !ready) throw new Error('请核对当前目标与可用版本')
+      const resource = checkInstance(parsed, definition, yamlMode === 'edit' ? original : undefined)
+      const namespace = instanceNamespace(resource, definition.namespaced, scope)
+      const context = instanceContext(scope.cluster, namespace, resource.metadata.name)
+      if (yamlMode === 'create' && rights.create) {
+        if (definition.namespaced) resource.metadata.namespace = namespace
+        const accepted = await modal.confirm({
+          title: namespace && namespace !== scope.namespace ? '创建到其他空间？' : '确认创建实例？',
+          content: scope.cluster + ' · ' + (namespace || '集群范围') + ' · ' + definition.kind + ' · ' + resource.metadata.name,
+          okText: '确认创建',
+          cancelText: '返回编辑',
+        })
+        if (!accepted) return
+        await resourceApi.create(definition, context, resource)
+      } else if (yamlMode === 'edit' && rights.update && original)
+        await resourceApi.replace(definition, { ...context, name: original.metadata.name }, resource)
+      else throw new Error('无相应操作权限')
       await queryClient.invalidateQueries({ queryKey: ['crd-instances'] })
-    },
-  })
-
-  const createMutation = useMutation({
-    mutationFn: (content: string) => {
-      // The document's own namespace is where the object goes; the scope is only
-      // the fallback when the YAML does not name one.
-      const resource = fromYAML<KubeResource>(content)
-      const namespace = instanceNamespace(resource, Boolean(definition!.namespaced), scope)
-      return resourceApi.create(definition!, instanceContext(scope.cluster, namespace, resource.metadata?.name), resource)
-    },
-    onSuccess: async (_result, content) => {
-      const created = fromYAML<KubeResource>(content)
-      const namespace = instanceNamespace(created, Boolean(definition!.namespaced), scope)
-      // The list is the selected space's; an instance the YAML put somewhere
-      // else would otherwise be created and then not appear.
-      void message.success(
-        namespace && namespace !== scope.namespace ? `自定义资源创建成功，已写入空间 ${namespace}` : '自定义资源创建成功',
-      )
       setYamlOpen(false)
-      await queryClient.invalidateQueries({ queryKey: ['crd-instances'] })
-    },
-  })
-  const replaceMutation = useMutation({
-    mutationFn: ({ content, resourceName }: { content: string; resourceName: string }) => {
-      const resource = fromYAML<KubeResource>(content)
-      const namespace = instanceNamespace(resource, Boolean(definition!.namespaced), scope) || scope.namespace
-      return resourceApi.replace(definition!, instanceContext(scope.cluster, namespace, resourceName), resource)
-    },
-    onSuccess: async () => {
-      void message.success('YAML 已保存并应用')
-      setYamlOpen(false)
-      await queryClient.invalidateQueries({ queryKey: ['crd-instances'] })
-    },
-  })
+      void message.success(yamlMode === 'create' ? '实例已创建' : '修改已保存')
+      if (yamlMode === 'create') {
+        const params = new URLSearchParams(ctx.router.search)
+        if (namespace) params.set('namespace', namespace)
+        params.set('instance', resource.metadata.name)
+        setSearch(resource.metadata.name)
+        setPagination((p) => ({ ...p, pageNum: 1 }))
+        await ctx.router.navigate(instancePath(crd!, version) + '?' + params.toString())
+      }
+    } catch (reason) {
+      setProblem(crdError(reason))
+    } finally {
+      setYamlSaving(false)
+    }
+  }
   const deleteMutation = useMutation({
     mutationFn: (resource: KubeResource) => resourceApi.delete(definition!, resourceContext(scope, resource.metadata.name)),
     onSuccess: async (_result, resource) => {
       void message.success(`${resource.metadata.name} 已删除`)
+      if (rows.length === 1 && pagination.pageNum > 1) setPagination((p) => ({ ...p, pageNum: p.pageNum - 1 }))
       await queryClient.invalidateQueries({ queryKey: ['crd-instances'] })
     },
   })
 
   const createInstance = () => {
     if (!definition) return
-    setYamlMode('create')
-    setYamlTitle(`创建 ${definition.kind}`)
-    setYamlContent(
+    setProblem('')
+    setOriginal(undefined)
+    const required = crd ? requiredFields(crd, version) : []
+    const content =
+      (required.length ? '# 定义声明的必填字段（子项仅在上层存在时适用） ' + required.join('、') + '\n' : '') +
       toYAML({
-        apiVersion: `${definition.group}/${definition.version}`,
+        apiVersion: definition.group + '/' + definition.version,
         kind: definition.kind,
         metadata: { name: 'example', namespace: definition.namespaced ? scope.namespace : undefined },
         spec: {},
-      }),
-    )
+      })
+    setYamlMode('create')
+    setYamlTitle('创建 ' + definition.kind)
+    setInitial(content)
+    setYamlContent(content)
     setYamlOpen(true)
   }
 
@@ -489,6 +508,9 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
     if (!definition) return
     try {
       const loaded = mode === 'edit' ? await resourceApi.get(definition, resourceContext(scope, resource.metadata.name)) : resource
+      setProblem('')
+      setInitial(toYAML(loaded))
+      setOriginal(loaded)
       setYamlMode(mode)
       setYamlTitle(`${resource.metadata.name} · ${mode === 'edit' ? '编辑 YAML' : 'YAML'}`)
       setYamlContent(toYAML(loaded))
@@ -498,24 +520,9 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
     }
   }
 
-  const submitYaml = async () => {
-    const issue = validateYAML(yamlContent)
-    if (issue) {
-      void message.warning(issue)
-      return
-    }
-    setYamlSaving(true)
-    try {
-      if (yamlMode === 'create') await createMutation.mutateAsync(yamlContent)
-    } catch (error) {
-      void message.error(userFacingError(error))
-    } finally {
-      setYamlSaving(false)
-    }
-  }
-
   return (
     <div>
+      {holder}
       <PageHeader
         breadcrumbs={['资源控制台', '自定义资源', name]}
         title={name || '自定义资源详情'}
@@ -534,24 +541,25 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
               loading={crdQuery.isFetching || instanceQuery.isFetching}
               onClick={() => {
                 void crdQuery.refetch()
-                void instanceQuery.refetch()
+                if (ready) void instanceQuery.refetch()
               }}
             >
               刷新
             </Button>
-            <Button type="primary" icon={<Plus size={14} />} disabled={!ready} onClick={createInstance}>
+            <Button type="primary" icon={<Plus size={14} />} disabled={!ready || !rights.create} onClick={createInstance}>
               创建 {definition?.kind || '实例'}
             </Button>
           </>
         }
       />
+      {rights.notice}
       {crdQuery.isError ? (
         <Alert className="mb-4" type="error" showIcon message="CRD 定义加载失败" description={userFacingError(crdQuery.error)} />
       ) : null}
       {definition?.namespaced && !scope.namespace ? (
         <Alert className="mb-4" type="warning" showIcon message="命名空间级自定义资源需要先选择空间" />
       ) : null}
-      {!definition && crd ? <Alert className="mb-4" type="error" showIcon message="CRD 定义不完整，无法构造实例 API" /> : null}
+      {!definition && crd ? <Alert className="mb-4" type="warning" showIcon message="此版本已停用或定义不完整，请选择可用版本。" /> : null}
       {instanceQuery.isError ? (
         <Alert className="mb-4" type="error" showIcon message="实例列表刷新失败" description={userFacingError(instanceQuery.error)} />
       ) : null}
@@ -561,7 +569,13 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
             <Section
               title="定义信息"
               extra={
-                <Button size="small" icon={<FileCode2 size={13} />} disabled={!crd} onClick={editCrdDefinition}>
+                <Button
+                  size="small"
+                  icon={<FileCode2 size={13} />}
+                  disabled={!crd || !definitionRights.update}
+                  title={!definitionRights.update ? '当前账号不可编辑 CRD 定义' : undefined}
+                  onClick={editCrdDefinition}
+                >
                   编辑 CRD 定义
                 </Button>
               }
@@ -584,14 +598,17 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
             <SectionTitle className="mt-4 mb-2">可用版本</SectionTitle>
             <Space wrap>
               {versionsOf(crd).map((entry) => (
-                <Tag
+                <Button
+                  size="small"
                   key={entry.name}
-                  color={entry.name === version ? toneTagColor('info') : entry.storage ? toneTagColor('warning') : undefined}
+                  disabled={entry.served === false}
+                  type={entry.name === version ? 'primary' : 'default'}
+                  onClick={() => void ctx.router.navigate(scopedPath(ctx, instancePath(crd, entry.name)))}
                 >
                   {entry.name}
                   {entry.storage ? ' · 存储版本' : ''}
-                  {entry.name === version ? ' · 当前' : ''}
-                </Tag>
+                  {entry.served === false ? ' · 已停用' : entry.name === version ? ' · 当前' : ''}
+                </Button>
               ))}
               {!versionsOf(crd).length ? <Typography.Text type="secondary">CRD 未声明版本列表</Typography.Text> : null}
             </Space>
@@ -606,7 +623,17 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
               <Typography.Text type="secondary">
                 {definition?.group}/{version}
               </Typography.Text>
-              <Typography.Text type="secondary">{scope.namespace || '集群范围'}</Typography.Text>
+              <Typography.Text type="secondary">{definition?.namespaced ? scope.namespace || '未选择空间' : '集群范围'}</Typography.Text>
+              <Input.Search
+                allowClear
+                placeholder="筛选实例名称"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value)
+                  setPagination((p) => ({ ...p, pageNum: 1 }))
+                }}
+              />
+              <span>共 {total} 项</span>
             </Space>
           }
           end={<Typography.Text type="secondary">共 {total} 个实例</Typography.Text>}
@@ -615,18 +642,19 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
           rowKey={(resource) => resource.metadata.uid || resource.metadata.name}
           loading={instanceQuery.isLoading}
           dataSource={rows}
-          onChange={(_pagination, _filters, sorter) => {
+          onChange={(_pagination, _filters, sorter, extra) => {
+            if (extra.action !== 'sort') return
             const active = Array.isArray(sorter) ? sorter[0] : sorter
-            const field = active?.field
             setSort({
-              sortName: field ? String(field) : 'metadata.creationTimestamp',
+              sortName: active?.order && active.columnKey ? String(active.columnKey) : 'metadata.creationTimestamp',
               sortOrder: active?.order === 'ascend' ? 'asc' : 'desc',
             })
-            setPagination((current) => ({ ...current, pageNum: 1 }))
+            setPagination((previous) => ({ ...previous, pageNum: 1 }))
           }}
           columns={[
             {
               title: '名称',
+              key: 'metadata.name',
               sorter: true,
               render: (_value, resource) => (
                 <Space>
@@ -637,9 +665,15 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
             },
             definition?.namespaced
               ? { title: '命名空间', render: (_value, resource) => resource.metadata.namespace || '—' }
-              : { title: '作用域', render: () => 'Cluster' },
+              : { title: '作用域', render: () => '集群范围' },
             { title: 'API 版本', render: (_value, resource) => resource.apiVersion || `${definition?.group}/${version}` },
-            { title: '创建时间', width: 176, render: (_value, resource) => formatDate(resource.metadata.creationTimestamp) },
+            {
+              title: '创建时间',
+              width: 176,
+              key: 'metadata.creationTimestamp',
+              sorter: true,
+              render: (_, resource) => formatDate(resource.metadata.creationTimestamp),
+            },
             {
               title: '操作',
               width: 210,
@@ -649,17 +683,26 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
                   <Button type="link" size="small" onClick={() => void openInstanceYaml(resource, 'view')}>
                     YAML
                   </Button>
-                  <Button type="link" size="small" onClick={() => void openInstanceYaml(resource, 'edit')}>
+                  <Button type="link" size="small" disabled={!rights.update} onClick={() => void openInstanceYaml(resource, 'edit')}>
                     编辑
                   </Button>
                   <Button
+                    disabled={!rights.delete}
                     type="link"
                     size="small"
                     danger
                     onClick={() =>
-                      Modal.confirm({
+                      modal.confirm({
                         title: '删除自定义资源实例',
-                        content: `删除后无法恢复，确定删除 ${definition?.kind || '资源'} “${resource.metadata.name}” 吗？`,
+                        content:
+                          scope.cluster +
+                          ' · ' +
+                          (definition?.namespaced ? resource.metadata.namespace || scope.namespace : '集群范围') +
+                          ' · ' +
+                          definition?.kind +
+                          ' · ' +
+                          resource.metadata.name +
+                          '，删除后无法恢复。',
                         okText: '确认删除',
                         okButtonProps: { danger: true },
                         onOk: () => deleteMutation.mutateAsync(resource),
@@ -678,7 +721,7 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
             total,
             showSizeChanger: true,
             pageSizeOptions: [10, 20, 50, 100],
-            onChange: (pageNum, pageSize) => setPagination({ pageNum, pageSize }),
+            onChange: (pageNum, pageSize) => setPagination({ pageNum: pageSize === pagination.pageSize ? pageNum : 1, pageSize }),
           }}
           locale={{ emptyText: ready ? `暂无 ${definition?.kind || '自定义资源'} 实例` : '等待集群与空间信息' }}
         />
@@ -688,47 +731,27 @@ function CrdInstancesPage({ ctx, name, version }: { ctx: Context; name: string; 
         open={yamlOpen}
         title={yamlTitle}
         value={yamlContent}
+        initialValue={initial}
+        error={problem}
         readOnly={yamlMode === 'view'}
         submitting={yamlSaving}
         onChange={setYamlContent}
         onCancel={() => setYamlOpen(false)}
-        onSubmit={async () => {
-          if (yamlMode === 'create') {
-            await submitYaml()
-            return
-          }
-          if (yamlMode === 'crd') {
-            setYamlSaving(true)
-            try {
-              await crdMutation.mutateAsync(yamlContent)
-            } catch (error) {
-              void message.error(userFacingError(error))
-            } finally {
-              setYamlSaving(false)
-            }
-            return
-          }
-          if (yamlMode === 'edit') {
-            const currentName = fromYAML<KubeResource>(yamlContent).metadata?.name
-            if (!currentName) {
-              void message.warning('资源必须包含 metadata.name')
-              return
-            }
-            setYamlSaving(true)
-            try {
-              await replaceMutation.mutateAsync({ content: yamlContent, resourceName: currentName })
-            } catch (error) {
-              void message.error(userFacingError(error))
-            } finally {
-              setYamlSaving(false)
-            }
-          }
-        }}
+        onSubmit={saveInstance}
       />
     </div>
   )
 }
 
+function CrdRoute({ ctx, params, instances = false }: { ctx: Context; params: PageProps['params']; instances?: boolean }) {
+  const scope = useScopeState()
+  const key = [scope.cluster, scope.namespace, params.level, params.name, params.version].join(':')
+  return instances ? (
+    <CrdInstancesPage key={key} ctx={ctx} name={params.name || ''} version={params.version || ''} />
+  ) : (
+    <CrdListPage key={key} ctx={ctx} level={params.level === 'Namespaced' ? 'Namespaced' : 'Cluster'} />
+  )
+}
 export const crdPlugin: Plugin.Object<void> = {
   name: 'kubecube-crd',
   inject: ['ui', 'scope', 'router', 'theme'],
@@ -750,7 +773,7 @@ export const crdPlugin: Plugin.Object<void> = {
       area: 'control',
       label: '自定义资源',
       showScope: true,
-      component: (props: PageProps) => <CrdListPage ctx={ctx} level={props.params.level === 'Namespaced' ? 'Namespaced' : 'Cluster'} />,
+      component: (props: PageProps) => <CrdRoute ctx={ctx} params={props.params} />,
     })
     ctx.ui.place('page', {
       id: 'crd-instances',
@@ -759,7 +782,7 @@ export const crdPlugin: Plugin.Object<void> = {
       area: 'control',
       label: '自定义资源详情',
       showScope: true,
-      component: (props: PageProps) => <CrdInstancesPage ctx={ctx} name={props.params.name || ''} version={props.params.version || ''} />,
+      component: (props: PageProps) => <CrdRoute ctx={ctx} params={props.params} instances />,
     })
   },
 }
