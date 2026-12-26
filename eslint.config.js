@@ -69,7 +69,17 @@ const nodeGlobals = {
 
 export default tseslint.config(
   {
-    ignores: ['node_modules', 'public', 'coverage', 'plugin-server/plugins', 'playwright-report', 'test-results', 'artifacts'],
+    ignores: [
+      'node_modules',
+      '.playwright-browsers',
+      'tmp',
+      'public',
+      'coverage',
+      'plugin-server/plugins',
+      'playwright-report',
+      'test-results',
+      'artifacts',
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

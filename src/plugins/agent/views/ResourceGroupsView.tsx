@@ -5,6 +5,7 @@ import { ChevronRight, Plus, RefreshCw, Search } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { AgentMemberView, ResourceGroup } from '@/types/agent'
 import type { AgentApi } from '@/api/agent'
+import { namespaceApi } from '@/api/cluster'
 import { agentGroupsQueryKey, agentListsAllNamespaces, listGroupsForScope, type AgentScope } from '../scope'
 import { userFacingError } from '../../shared'
 import { ErrorState, toneTagColor } from '@/shell/components/feedback.tsx'
@@ -681,7 +682,6 @@ export function ResourceGroupsView({
     queryKey: ['agent', 'namespace-check', selectedCluster, scope.namespace],
     enabled: createOpen && crossCluster,
     queryFn: async () => {
-      const { namespaceApi } = await import('@/api/cluster')
       const result = await namespaceApi.list(selectedCluster, { fieldSelector: 'metadata.name=' + scope.namespace })
       return result.items.some((item) => item.metadata.name === scope.namespace)
     },
