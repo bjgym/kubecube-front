@@ -40,7 +40,10 @@ export function PageShell({
   return (
     <div className="shell" data-testid="page-shell" data-page-layout={layout}>
       <header className="shell-header">{header}</header>
-      {rail}
+      <div className="shell-rail-stack">
+        {rail}
+        <div className="shell-floating">{floating}</div>
+      </div>
       {layout !== 'full-width' && sidebar}
       {showScope && (
         <div className="shell-scopebar">
@@ -48,7 +51,6 @@ export function PageShell({
         </div>
       )}
       <main className="shell-main">{children}</main>
-      <div className="shell-floating">{floating}</div>
     </div>
   )
 }

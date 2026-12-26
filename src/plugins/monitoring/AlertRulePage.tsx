@@ -1,20 +1,16 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Card, Collapse, Input, Modal, Segmented, Select, Space, Table, Tag, Typography, message } from 'antd'
+import { Alert, Button, Card, Collapse, Input, Segmented, Select, Space, Table, Tag, Typography, message } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { resourceApi, type ResourceDefinition } from '@/api/resource'
-import { clusterApi } from '@/api/cluster'
-import { clusterTargetOption } from '@/domain/cluster-target'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { EmptyState, ErrorState, toneTagColor } from '@/shell/components/feedback.tsx'
+import { EmptyState, ErrorState, LoadingState, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Field, FieldGrid, Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
-import { useScopeState } from '@/shell/scope-service'
 import type { KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { normalDimensions, normalOperators, normalRuleExpression } from '@/domain/alert-rule'
-import { alertNamespace, alertNamespaceHint, projectNamespaceOf } from '@/domain/alert-namespace'
 import { statusLabel } from '@/domain/status-label'
 import {
   blankGroup,
@@ -25,6 +21,7 @@ import {
   type EditableRule,
   type RuleKeyValue,
 } from '@/domain/prometheus-rule'
+import { AlertScope, AlertDeleteDialog, type AlertTarget } from './AlertScope'
 import { record, userFacingError } from '../shared'
 
 export const prometheusRuleDefinition: ResourceDefinition = {
@@ -102,19 +99,14 @@ function severities(resource: KubeResource): string[] {
 }
 
 export function AlertRuleListPage({ ctx, platform }: { ctx: Context; platform: boolean }) {
-  const scope = useScopeState()
+  return <AlertScope platform={platform}>{(target) => <AlertRuleList ctx={ctx} platform={platform} target={target} />}</AlertScope>
+}
+
+function AlertRuleList({ ctx, platform, target }: { ctx: Context; platform: boolean; target: AlertTarget }) {
+  const { cluster: targetCluster, namespace } = target
   const queryClient = useQueryClient()
-  const platformControlCluster = scope.clusters.find((item) => !item.isMemberCluster)?.clusterName || ''
-  const [cluster, setCluster] = useState(platform ? scope.cluster : scope.cluster)
+  const [deleting, setDeleting] = useState<KubeResource>()
   const [keyword, setKeyword] = useState('')
-  const clustersQuery = useQuery({ queryKey: ['alert-clusters'], queryFn: () => clusterApi.list({ prune: true }), enabled: platform })
-  const clusters = clustersQuery.data?.items || []
-  const targetCluster = cluster || (platform ? platformControlCluster : scope.cluster)
-  // A rule belongs to the project, not to the space being viewed: reading it
-  // from the selected space showed an empty list from one space and the rules
-  // from another, in the same project.
-  const project = scope.projects.find((item) => item.metadata.name === scope.project)
-  const namespace = alertNamespace({ platform, projectNamespace: projectNamespaceOf(project), namespace: scope.namespace })
   const rulesQuery = useQuery({
     queryKey: ['prometheus-rules', targetCluster, namespace],
     queryFn: () =>
@@ -127,8 +119,8 @@ export function AlertRuleListPage({ ctx, platform }: { ctx: Context; platform: b
   const deleteMutation = useMutation({
     mutationFn: (rule: KubeResource) =>
       resourceApi.delete(prometheusRuleDefinition, { cluster: targetCluster, namespace, name: rule.metadata.name }),
-    onSuccess: async () => {
-      void message.success('告警规则已删除')
+    onSuccess: async (_result, rule) => {
+      queryClient.removeQueries({ queryKey: ['prometheus-rule', targetCluster, namespace, rule.metadata.name] })
       await queryClient.invalidateQueries({ queryKey: ['prometheus-rules', targetCluster, namespace] })
     },
   })
@@ -178,21 +170,7 @@ export function AlertRuleListPage({ ctx, platform }: { ctx: Context; platform: b
           <Button type="link" size="small" onClick={() => void ctx.router.navigate(`${editPath(rule)}${ctx.router.search}`)}>
             编辑
           </Button>
-          <Button
-            type="link"
-            danger
-            size="small"
-            onClick={() =>
-              Modal.confirm({
-                title: '删除告警规则',
-                content: `确认删除“${rule.metadata.name}”吗？`,
-                okText: '确认删除',
-                okButtonProps: { danger: true },
-                cancelText: '取消',
-                onOk: () => deleteMutation.mutateAsync(rule),
-              })
-            }
-          >
+          <Button type="link" danger size="small" onClick={() => setDeleting(rule)}>
             删除
           </Button>
         </Space>
@@ -205,26 +183,22 @@ export function AlertRuleListPage({ ctx, platform }: { ctx: Context; platform: b
       <PageHeader
         breadcrumbs={platform ? ['平台治理', '告警管理'] : ['资源控制台', '告警管理']}
         title={platform ? '全局告警规则' : '告警规则'}
-        description={alertNamespaceHint(namespace || '当前空间', platform)}
+        description={target.description}
         actions={
           <>
-            {platform ? (
-              <Select
-                className="min-w-[190px]"
-                value={targetCluster || undefined}
-                placeholder="选择集群"
-                options={clusters.map((item) => clusterTargetOption(item, item.clusterDisplayName || item.clusterName))}
-                onChange={setCluster}
-                popupMatchSelectWidth={false}
-              />
-            ) : null}
-            <Button icon={<RefreshCw size={14} />} loading={rulesQuery.isFetching} onClick={() => void rulesQuery.refetch()}>
+            {target.clusterSelector}
+            <Button
+              icon={<RefreshCw size={14} />}
+              disabled={!targetCluster}
+              loading={rulesQuery.isFetching}
+              onClick={() => void rulesQuery.refetch()}
+            >
               刷新
             </Button>
             <Button
               type="primary"
               icon={<Plus size={14} />}
-              disabled={!targetCluster}
+              disabled={!targetCluster || rulesQuery.isLoading}
               onClick={() => void ctx.router.navigate(`${createPath}${ctx.router.search}`)}
             >
               创建告警规则
@@ -285,6 +259,22 @@ export function AlertRuleListPage({ ctx, platform }: { ctx: Context; platform: b
           }}
         />
       </Panel>
+      <AlertDeleteDialog
+        title="删除告警规则"
+        target={target}
+        name={deleting?.metadata.name}
+        pending={deleteMutation.isPending}
+        onCancel={() => setDeleting(undefined)}
+        onConfirm={() => {
+          if (deleting)
+            deleteMutation.mutate(deleting, {
+              onSuccess: () => {
+                void message.success('告警规则已删除')
+                setDeleting(undefined)
+              },
+            })
+        }}
+      />
     </div>
   )
 }
@@ -300,20 +290,30 @@ export function AlertRuleEditorPage({
   clusterName?: string
   instance?: string
 }) {
-  const scope = useScopeState()
+  return (
+    <AlertScope platform={platform} clusterName={clusterName}>
+      {(target) => <AlertRuleEditor key={instance} ctx={ctx} platform={platform} target={target} instance={instance} />}
+    </AlertScope>
+  )
+}
+
+function AlertRuleEditor({ ctx, platform, target, instance }: { ctx: Context; platform: boolean; target: AlertTarget; instance?: string }) {
+  const { cluster, namespace } = target
+  const queryClient = useQueryClient()
   const [name, setName] = useState(instance || '')
-  const [groupsValue, setGroupsValue] = useState<EditableGroup[]>([blankGroup()])
-  // A rule belongs to the project, not to the space being viewed: reading it
-  // from the selected space showed an empty list from one space and the rules
-  // from another, in the same project.
-  const project = scope.projects.find((item) => item.metadata.name === scope.project)
-  const namespace = alertNamespace({ platform, projectNamespace: projectNamespaceOf(project), namespace: scope.namespace })
-  const cluster = platform ? clusterName || '' : scope.cluster
+  const [draft, setDraft] = useState<EditableGroup[]>()
   const loaded = useQuery({
     queryKey: ['prometheus-rule', cluster, namespace, instance],
     queryFn: () => resourceApi.get(prometheusRuleDefinition, { cluster, namespace, name: instance || '' }),
     enabled: Boolean(instance && cluster && namespace),
   })
+  const initial = useMemo(() => (loaded.data ? ruleGroupsFromResource(loaded.data) : [blankGroup()]), [loaded.data])
+  const groupsValue = draft ?? initial
+  const setGroupsValue = (update: (current: EditableGroup[]) => EditableGroup[]) => setDraft((current) => update(current ?? initial))
+  const reload = async () => {
+    const result = await loaded.refetch()
+    if (result.isSuccess) setDraft(undefined)
+  }
   const saveMutation = useMutation({
     mutationFn: async () => {
       if (!/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(name)) throw new Error('请输入合法的规则资源名称')
@@ -334,19 +334,19 @@ export function AlertRuleEditorPage({
       )
     },
     onSuccess: async () => {
-      void message.success(instance ? '告警规则已更新' : '告警规则已创建')
-      const base = platform ? '/platform/PrometheusRule/list' : '/control/PrometheusRule/list'
-      await ctx.router.navigate(`${base}${ctx.router.search}`)
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['prometheus-rules', cluster, namespace] }),
+        queryClient.invalidateQueries({ queryKey: ['prometheus-rule', cluster, namespace, name], refetchType: 'none' }),
+      ])
     },
   })
-  useEffect(() => {
-    if (!loaded.data) return
-    const data = loaded.data
-    queueMicrotask(() => {
-      setName(data.metadata.name)
-      setGroupsValue(ruleGroupsFromResource(data))
-    })
-  }, [loaded.data])
+  if (instance && !loaded.data) {
+    return loaded.isError ? (
+      <ErrorState title="告警规则加载失败" description={userFacingError(loaded.error)} onRetry={() => void reload()} />
+    ) : (
+      <LoadingState text="正在加载告警规则" />
+    )
+  }
 
   const updateRule = (groupId: number, ruleId: number, patch: Partial<EditableRule>) => {
     setGroupsValue((current) =>
@@ -362,14 +362,32 @@ export function AlertRuleEditorPage({
       <PageHeader
         breadcrumbs={platform ? ['平台治理', '告警管理'] : ['资源控制台', '告警管理']}
         title={instance ? '编辑告警规则' : '创建告警规则'}
-        description={`集群：${cluster || '—'} · 空间：${namespace || '—'}`}
+        description={target.description}
         actions={
           <>
             <Button onClick={() => void ctx.router.navigate(`${basePath}${ctx.router.search}`)}>返回列表</Button>
-            <Button icon={<RefreshCw size={14} />} loading={loaded.isFetching} disabled={!instance} onClick={() => void loaded.refetch()}>
+            <Button
+              icon={<RefreshCw size={14} />}
+              loading={loaded.isFetching}
+              disabled={!instance || saveMutation.isPending}
+              onClick={() => void reload()}
+            >
               重新加载
             </Button>
-            <Button type="primary" loading={saveMutation.isPending} onClick={() => saveMutation.mutate()}>
+            <Button
+              type="primary"
+              loading={saveMutation.isPending}
+              disabled={loaded.isFetching || loaded.isError}
+              onClick={() =>
+                saveMutation.mutate(undefined, {
+                  // Only the mounted editor may leave the page when its request completes.
+                  onSuccess: () => {
+                    void message.success(instance ? '告警规则已更新' : '告警规则已创建')
+                    void ctx.router.navigate(`${basePath}${ctx.router.search}`)
+                  },
+                })
+              }
+            >
               保存
             </Button>
           </>

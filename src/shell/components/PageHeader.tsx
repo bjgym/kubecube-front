@@ -35,7 +35,7 @@ export function PageHeader({ title, description, subtitle, breadcrumbs, actions 
         ) : null}
       </div>
       {actions ? (
-        <Space wrap className="shrink-0">
+        <Space wrap className="max-w-full">
           {actions}
         </Space>
       ) : null}

@@ -41,6 +41,7 @@ import type {
   ProjectRepo,
   ProjectRepoPayload,
   ResetEnvironmentPayload,
+  ResetPreview,
   RuntimeDefaults,
   Setting,
   StartRunPayload,
@@ -222,6 +223,24 @@ export class AgentEnvApi {
 
   detachEnvironmentMiddleware(envId: string, alias: string): Promise<void> {
     return this.request('DELETE', `/v1/environments/${encodeURIComponent(envId)}/middlewares/${encodeURIComponent(alias)}`)
+  }
+
+  async previewReset(envId: string, options?: RequestOptions): Promise<ResetPreview> {
+    const preview = await this.request<ResetPreview>(
+      'GET',
+      `/v1/environments/${encodeURIComponent(envId)}/reset-preview`,
+      undefined,
+      options,
+    )
+    if (
+      !preview?.revision ||
+      !Array.isArray(preview.repositories) ||
+      !Array.isArray(preview.seed_aliases) ||
+      !Array.isArray(preview.hooks)
+    ) {
+      throw new Error('无法核对重置范围，请确认环境服务支持重置预览。')
+    }
+    return preview
   }
 
   resetEnvironment(envId: string, payload: ResetEnvironmentPayload): Promise<EnvironmentInstance> {

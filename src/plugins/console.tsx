@@ -6,6 +6,7 @@ import type { PluginStatus } from '@/shell/plugin-manager.ts'
 import { PluginCenterUnavailableError, type RemotePlugin } from '@/shell/plugin-center.ts'
 import type { InstalledPlugin } from '@/shell/runtime-plugins.ts'
 import { StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
+import { useMediaQuery } from '@/shell/use-media-query'
 import './console.css'
 
 const CONSOLE_POSITION_KEY = 'kubecube-cordis.console-position'
@@ -34,7 +35,7 @@ function readPosition(): { left: number; top: number } {
   } catch {
     // Use the default anchor.
   }
-  return { left: 24, top: 88 }
+  return { left: 8, top: 208 }
 }
 
 function errorMessage(error: unknown): string {
@@ -46,6 +47,7 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
   const runtimeItems = useRuntimePlugins(ctx)
   const [open, setOpen] = useState(false)
   const [position, setPosition] = useState(readPosition)
+  const docked = useMediaQuery('(max-width: 991px)')
   const [busy, setBusy] = useState('')
   const [actionError, setActionError] = useState('')
   const [urlInput, setUrlInput] = useState('/dev-plugins/hello-kubecube.js')
@@ -299,7 +301,7 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
   )
 
   return (
-    <div className="plugin-console-anchor" style={{ left: position.left, top: position.top }} data-testid="plugin-console">
+    <div className={docked ? undefined : 'plugin-console-anchor'} style={docked ? undefined : position} data-testid="plugin-console">
       <Popover
         content={panel}
         trigger="click"
@@ -318,7 +320,7 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
           type="button"
           aria-label="打开插件控制台"
           title="插件控制台"
-          onPointerDown={pointerDown}
+          onPointerDown={docked ? undefined : pointerDown}
           onPointerMove={pointerMove}
           onPointerUp={pointerUp}
           onClick={(event) => {

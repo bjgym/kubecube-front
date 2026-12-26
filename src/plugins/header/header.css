@@ -117,6 +117,15 @@
 }
 
 @media (max-width: 767px) {
+  .header-controls {
+    gap: 4px;
+  }
+
+  .header-account-button {
+    flex: none;
+    padding-inline: 4px;
+  }
+
   .header-account-copy {
     display: none;
   }

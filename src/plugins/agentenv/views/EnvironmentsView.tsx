@@ -27,11 +27,12 @@ import { environmentSelection, migrationWizardScope } from '../domain/session-mi
 import { environmentListRequest, errorMessage, gitRepos, llmProviderRouteLabel } from '../domain/helpers'
 import { bootstrapFailure, middlewareModeLabel, networkModeLabel } from '../domain/labels'
 import { environmentToolchainState, environmentToolchainUpdatedAt, toolchainStateLabel, toolchainTone } from '../domain/toolchain'
-import type { EnvironmentInstance, MiddlewarePreset, ResetEnvironmentPayload } from '../domain/types'
+import type { EnvironmentInstance, MiddlewarePreset } from '../domain/types'
 import { statusLabel } from '@/domain/status-label'
 import { formatDate } from '@/utils/format'
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { EnvironmentInspector } from '../components/EnvironmentInspector'
+import { EnvironmentResetDialog } from '../components/EnvironmentResetDialog'
 import { StateBlock } from '../components/StateBlock'
 import { toneTagColor, type Tone } from '@/shell/components/feedback.tsx'
 import { Card, Section } from '@/shell/components/primitives.tsx'
@@ -100,7 +101,6 @@ export function EnvironmentsView({
   const [connectTarget, setConnectTarget] = useState<EnvironmentInstance | null>(null)
   const [formError, setFormError] = useState('')
   const [createForm] = Form.useForm<CreateEnvironmentForm>()
-  const [resetForm] = Form.useForm<ResetEnvironmentPayload>()
   const runtimeImage = Form.useWatch('runtime_image', createForm)
   const selectedTemplateId = Form.useWatch('template_id', createForm)
   const selectedProviderId = Form.useWatch('llm_provider_id', createForm)
@@ -312,16 +312,6 @@ export function EnvironmentsView({
       onSelectEnvironment(created.id)
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'environments'] })
       void message.success('环境已创建并开始编排')
-    },
-    onError: (error) => setFormError(errorMessage(error)),
-  })
-  const reset = useMutation({
-    mutationFn: ({ id, payload }: { id: string; payload: ResetEnvironmentPayload }) => context.api.resetEnvironment(id, payload),
-    onSuccess: async () => {
-      setResetTarget(null)
-      await queryClient.invalidateQueries({ queryKey: ['agentenv', 'environments'] })
-      await queryClient.invalidateQueries({ queryKey: ['agentenv', 'environment-status'] })
-      void message.success('环境重置完成')
     },
     onError: (error) => setFormError(errorMessage(error)),
   })
@@ -952,38 +942,9 @@ export function EnvironmentsView({
         </Form>
       </Modal>
 
-      <Modal
-        open={Boolean(resetTarget)}
-        title={resetTarget ? `重置环境：${resetTarget.name}` : '重置环境'}
-        destroyOnHidden
-        okText="执行重置"
-        cancelText="取消"
-        confirmLoading={reset.isPending}
-        onCancel={() => setResetTarget(null)}
-        onOk={() => resetForm.submit()}
-      >
-        {formError ? <Alert className="mb-3" type="error" showIcon title={formError} /> : null}
-        <Form
-          form={resetForm}
-          layout="vertical"
-          initialValues={{ reset_git: true, reset_middlewares: true, reset_browser: true }}
-          onFinish={(values) => {
-            if (!resetTarget) return
-            setFormError('')
-            reset.mutate({ id: resetTarget.id, payload: values })
-          }}
-        >
-          <Form.Item name="reset_git" valuePropName="checked">
-            <Checkbox>重置 Git 工作区</Checkbox>
-          </Form.Item>
-          <Form.Item name="reset_middlewares" valuePropName="checked">
-            <Checkbox>重跑中间件初始化</Checkbox>
-          </Form.Item>
-          <Form.Item name="reset_browser" valuePropName="checked">
-            <Checkbox>清空浏览器状态</Checkbox>
-          </Form.Item>
-        </Form>
-      </Modal>
+      {resetTarget && (
+        <EnvironmentResetDialog key={resetTarget.id} env={resetTarget} context={context} onClose={() => setResetTarget(null)} />
+      )}
 
       <EnvironmentInspector open={Boolean(inspectTarget)} env={inspectTarget} context={context} onClose={() => setInspectTarget(null)} />
       {connectTarget ? (

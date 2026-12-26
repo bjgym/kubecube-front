@@ -32,7 +32,8 @@ const statusText = (row: KubeResource) => {
   const status = row.status as Record<string, unknown> | undefined
   if (!status) return '未知'
   if (status.phase) return String(status.phase)
-  const replicas = Number(status.replicas ?? (row.spec as Record<string, unknown>)?.replicas ?? 0)
+  // The controller's observed count can lag behind a scale request.
+  const replicas = Number((row.spec as Record<string, unknown>)?.replicas ?? status.replicas ?? 0)
   const ready = Number(status.readyReplicas ?? status.availableReplicas ?? 0)
   return replicas === ready ? `运行正常 · ${ready}/${replicas}` : `副本未就绪 · ${ready}/${replicas}`
 }

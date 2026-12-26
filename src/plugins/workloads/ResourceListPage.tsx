@@ -1,12 +1,12 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Dropdown, Input, InputNumber, Modal, Space, Table, Tag, Typography, message } from 'antd'
+import { Alert, Button, Dropdown, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography, message } from 'antd'
 import type { MenuProps, TableColumnsType } from 'antd'
 import { Box, FileCode2, MoreHorizontal, Plus, RefreshCw, Search, TerminalSquare } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { resourceApi } from '@/api/resource'
 import { useResourceDefinition } from '@/api/resource-catalog'
-import { getResourceConfig, valueForColumn, type ResourceConfig } from '@/config/resources'
+import { getResourceConfig, valueForColumn, type ResourceColumn, type ResourceConfig } from '@/config/resources'
 import {
   AUTO_REFRESH_MS,
   SEARCH_DEBOUNCE_MS,
@@ -24,6 +24,7 @@ import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { statusLabel } from '@/domain/status-label'
 import { useScopeState } from '@/shell/scope-service'
+import { useMediaQuery } from '@/shell/use-media-query'
 import type { PageProps } from '@/shell/ui-service'
 import type { KubeResource, PaginationQuery } from '@/types/api'
 import { formatDate } from '@/utils/format'
@@ -33,8 +34,20 @@ import { YamlEditorModal as YamlModal } from '../shared'
 
 const PAGE_SIZES = [10, 20, 50, 100]
 
+function columnValue(resource: KubeResource, column: ResourceColumn) {
+  const value = valueForColumn(resource, column)
+  if (column.kind === 'status') return <StatusBadge status={value}>{statusLabel(value)}</StatusBadge>
+  return column.kind === 'date' ? formatDate(value) : value
+}
+
 export function ResourceListPage({ ctx, config }: { ctx: Context; config: ResourceConfig }) {
   const scope = useScopeState()
+  // A selection, an open action or placeholder rows must never carry over to another target.
+  return <ScopedResourceList key={listStateKey(scope.cluster, scope.namespace, config.key)} ctx={ctx} config={config} scope={scope} />
+}
+
+function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: ResourceConfig; scope: ReturnType<typeof useScopeState> }) {
+  const compact = useMediaQuery('(max-width: 991px)')
   // The definition speaks the version the scope's own cluster serves, read
   // from the platform's resource catalogue rather than a literal baked at
   // build time — a beta-spelled resource lands right on an old cluster and
@@ -85,7 +98,7 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
 
   const ready = scopeReady(scope, config)
   const writeAllowed = ctx.scope.canWrite(config.key) || ctx.scope.canWrite(config.plural)
-  const queryKey = ['resource-list', config.key, scope.cluster, scope.namespace, search, pagination.pageNum, pagination.pageSize]
+  const queryKey = ['resource-list', config.key, scope.cluster, scope.namespace, search, pagination.pageNum, pagination.pageSize, sort]
   const listQuery = useQuery({
     queryKey,
     queryFn: () =>
@@ -96,7 +109,7 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
           ...pagination,
           selector: searchSelector(search),
           ...sort,
-          sortFunc: 'time',
+          sortFunc: sort.sortName === 'metadata.creationTimestamp' ? 'time' : 'string',
         },
         { silent: true },
       ),
@@ -188,6 +201,7 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
 
   const navigate = (path: string) => void ctx.router.navigate(scopedPath(ctx, path))
   const detailPath = (resource: KubeResource) => `/control/${config.key}/${encodeURIComponent(resource.metadata.name)}/info`
+  const editPath = (resource: KubeResource) => `/control/${config.key}/${encodeURIComponent(resource.metadata.name)}/edit`
 
   const openYaml = async (resource: KubeResource) => {
     try {
@@ -290,6 +304,12 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
   }
 
   const moreActions = (resource: KubeResource): MenuProps['items'] => [
+    compact ? { key: 'detail', label: '详情', onClick: () => navigate(detailPath(resource)) } : null,
+    compact && config.canEdit ? { key: 'edit', label: '设置', disabled: !writeAllowed, onClick: () => navigate(editPath(resource)) } : null,
+    compact && config.canScale ? { key: 'scale', label: '调整副本数', disabled: !writeAllowed, onClick: () => openScale(resource) } : null,
+    compact && config.key === 'pods' && ctx.actions.has('shell')
+      ? { key: 'shell', label: '终端', onClick: () => openTerminal(resource) }
+      : null,
     {
       key: 'yaml',
       label: '查看 YAML',
@@ -334,6 +354,79 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
     },
   ]
 
+  const actionMenu = (resource: KubeResource) => (
+    <Dropdown trigger={['click']} menu={{ items: moreActions(resource) }}>
+      <Button
+        type="text"
+        size={compact ? 'large' : 'small'}
+        aria-label={`${resource.metadata.name} 更多操作`}
+        icon={<MoreHorizontal size={compact ? 20 : 15} />}
+      />
+    </Dropdown>
+  )
+
+  const changeSort = (sortName: string, sortOrder: 'asc' | 'desc') => {
+    setSort({ sortName, sortOrder })
+    setPagination((current) => ({ ...current, pageNum: pageAfterSort() }))
+  }
+
+  // Keep identity and actions in one cell so a sticky column cannot cover the name.
+  const compactColumns: TableColumnsType<KubeResource> = [
+    {
+      title: (
+        <Select
+          aria-label="资源排序"
+          variant="borderless"
+          value={`${sort.sortName}:${sort.sortOrder}`}
+          options={config.columns
+            .filter((column) => column.sortable)
+            .flatMap((column) =>
+              (['asc', 'desc'] as const).map((order) => ({
+                value: `${column.prop}:${order}`,
+                label: `${column.label} · ${order === 'asc' ? '升序' : '降序'}`,
+                field: column.prop,
+                order,
+              })),
+            )}
+          onChange={(_, option) => {
+            if (option && !Array.isArray(option)) changeSort(option.field, option.order)
+          }}
+        />
+      ),
+      key: 'resource',
+      render: (_, resource) => (
+        <article className="min-w-0 [overflow-wrap:anywhere]" aria-label={resource.metadata.name}>
+          <div className="flex items-start justify-between gap-2">
+            <button
+              type="button"
+              className="min-w-0 cursor-pointer border-0 bg-transparent px-0 py-2 text-left font-semibold text-brand"
+              onClick={() => navigate(detailPath(resource))}
+            >
+              {resource.metadata.name}
+            </button>
+            {actionMenu(resource)}
+          </div>
+          <div className="mb-2 text-xs text-ink-sub">空间 · {resource.metadata.namespace || scope.namespace}</div>
+          {config.columns
+            .filter((column) => column.kind === 'status')
+            .map((column) => (
+              <div key={column.prop}>{columnValue(resource, column)}</div>
+            ))}
+          <dl className="m-0 mt-2 grid gap-1 text-xs">
+            {config.columns
+              .filter((column) => column.prop !== 'metadata.name' && column.kind !== 'status')
+              .map((column) => (
+                <div key={column.prop} className="flex gap-2">
+                  <dt className="shrink-0 text-ink-sub">{column.label}</dt>
+                  <dd className="m-0 min-w-0">{columnValue(resource, column)}</dd>
+                </div>
+              ))}
+          </dl>
+        </article>
+      ),
+    },
+  ]
+
   const columns: TableColumnsType<KubeResource> = [
     ...config.columns.map((column) => ({
       title: column.label,
@@ -349,12 +442,8 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
               <strong>{row.metadata.name}</strong>
             </Space>
           </Button>
-        ) : column.kind === 'status' ? (
-          <StatusBadge status={valueForColumn(row, column)}>{statusLabel(valueForColumn(row, column))}</StatusBadge>
-        ) : column.kind === 'date' ? (
-          formatDate(valueForColumn(row, column))
         ) : (
-          valueForColumn(row, column)
+          columnValue(row, column)
         ),
     })),
     {
@@ -369,12 +458,7 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
             详情
           </Button>
           {config.canEdit ? (
-            <Button
-              type="link"
-              size="small"
-              disabled={!writeAllowed}
-              onClick={() => navigate(`/control/${config.key}/${encodeURIComponent(resource.metadata.name)}/edit`)}
-            >
+            <Button type="link" size="small" disabled={!writeAllowed} onClick={() => navigate(editPath(resource))}>
               设置
             </Button>
           ) : null}
@@ -394,11 +478,7 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
               终端
             </Button>
           ) : null}
-          <Dropdown trigger={['click']} menu={{ items: moreActions(resource) }}>
-            <Button type="text" size="small" aria-label={`${resource.metadata.name} 更多操作`}>
-              <MoreHorizontal size={15} />
-            </Button>
-          </Dropdown>
+          {actionMenu(resource)}
         </Space>
       ),
     },
@@ -472,7 +552,7 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
           end={
             <>
               {!writeAllowed ? <Tag>只读权限</Tag> : null}
-              <Space>
+              <Space wrap className="max-w-full">
                 <Button
                   size="small"
                   type={autoRefresh ? 'primary' : 'default'}
@@ -500,6 +580,15 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
                   </Button>
                 ) : null}
                 <Typography.Text type="secondary">共 {total} 项</Typography.Text>
+                {compact && (
+                  <Select
+                    aria-label="每页条数"
+                    size="small"
+                    value={pagination.pageSize}
+                    options={PAGE_SIZES.map((value) => ({ value, label: `${value} 条/页` }))}
+                    onChange={(pageSize) => setPagination({ pageNum: 1, pageSize })}
+                  />
+                )}
               </Space>
             </>
           }
@@ -507,33 +596,34 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
         <Table<KubeResource>
           rowKey={(row) => row.metadata.uid || row.metadata.name}
           loading={listQuery.isLoading}
-          columns={columns}
+          columns={compact ? compactColumns : columns}
           dataSource={rows}
-          scroll={{ x: 900 }}
+          tableLayout={compact ? 'fixed' : undefined}
+          scroll={compact ? undefined : { x: 900 }}
           rowSelection={
             writeAllowed
               ? {
                   selectedRowKeys: visibleSelection,
-                  getCheckboxProps: (row) => ({ disabled: protectedSecret(row) }),
+                  getCheckboxProps: (row) => ({ disabled: protectedSecret(row), 'aria-label': `选择 ${row.metadata.name}` }),
                   onChange: (keys) => setSelectedKeys(keys.map(String)),
                 }
               : undefined
           }
-          onChange={(_pagination, _filters, sorter) => {
+          onChange={(_pagination, _filters, sorter, extra) => {
+            if (extra.action !== 'sort') return
             // The Vue list sorted on the server; a sorter without an onChange
             // only reorders the rows of the page it is looking at.
             const active = Array.isArray(sorter) ? sorter[0] : sorter
-            const sortName = active?.field ? String(active.field) : 'metadata.creationTimestamp'
-            const sortOrder = active?.order === 'ascend' ? 'asc' : 'desc'
-            setSort({ sortName, sortOrder })
-            setPagination((current) => ({ ...current, pageNum: pageAfterSort() }))
+            const sortName = active?.order && active.columnKey ? String(active.columnKey) : 'metadata.creationTimestamp'
+            changeSort(sortName, active?.order === 'ascend' ? 'asc' : 'desc')
           }}
           pagination={{
             current: pagination.pageNum,
             pageSize: pagination.pageSize,
             total,
             pageSizeOptions: PAGE_SIZES,
-            showSizeChanger: true,
+            simple: compact,
+            showSizeChanger: !compact,
             onChange: (pageNum, pageSize) => setPagination({ pageNum, pageSize }),
           }}
           locale={{
@@ -575,7 +665,11 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
         onOk={() => void saveScale()}
       >
         <Typography.Paragraph type="secondary">
-          为 <strong>{scaleTarget?.metadata.name}</strong> 设置期望副本数。
+          为{' '}
+          <strong className="[overflow-wrap:anywhere]">
+            {scaleTarget?.metadata.namespace || scope.namespace} / {scaleTarget?.metadata.name}
+          </strong>{' '}
+          设置期望副本数。
         </Typography.Paragraph>
         <InputNumber min={0} max={1000} value={replicas} onChange={(value) => setReplicas(Number(value ?? 0))} />
       </Modal>

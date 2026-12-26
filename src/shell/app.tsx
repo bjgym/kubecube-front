@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore, useState, type ReactNode } from 'react'
-import { Button, Result, Spin } from 'antd'
+import { Button, Drawer, Result, Spin } from 'antd'
 import type { Context } from '@deepseek-ai/cordis'
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { AntdProvider } from './antd.tsx'
@@ -7,6 +7,7 @@ import { AuthContext, type AuthState } from './auth-service.ts'
 import { FeatureContext, useFeatureState } from './feature-service.ts'
 import { I18nProvider, useT } from './i18n/react.tsx'
 import { PageShell } from './page-shell.tsx'
+import { useMediaQuery } from './use-media-query.ts'
 import { documentTitleFor } from '@/utils/document-title'
 import { brandName } from '@/utils/brand'
 import { QueryProvider } from './query.tsx'
@@ -88,6 +89,7 @@ function AppContent({ ctx, auth }: { ctx: Context; auth: AuthState }) {
   const activeId = resolved?.id ?? null
   const page = pages.find((entry) => contributionKey(entry.owner, entry.id) === activeId)
   const area = page?.area ?? areaForPath(router.path)
+  const compact = useMediaQuery('(max-width: 760px)')
   const navProps = useMemo<NavMenuProps>(
     () => ({
       activate: (path) => {
@@ -178,13 +180,18 @@ function AppContent({ ctx, auth }: { ctx: Context; auth: AuthState }) {
     )
   }
 
+  const sidebar = <Sidebar ctx={ctx} navProps={navProps} area={area} compact={compact} />
   return (
     <PageShell
       ctx={ctx}
       activeId={activeId}
       header={<Header ctx={ctx} />}
-      rail={<Rail ctx={ctx} navProps={navProps} />}
-      sidebar={<Sidebar ctx={ctx} navProps={navProps} area={area} />}
+      rail={
+        <Rail ctx={ctx} navProps={navProps}>
+          {compact && page?.layout !== 'full-width' && sidebar}
+        </Rail>
+      }
+      sidebar={compact ? null : sidebar}
       scopeBar={<Slot ctx={ctx} name="header.scopebar" />}
       showScope={Boolean(page?.showScope)}
       floating={<Slot ctx={ctx} name="floating" />}
@@ -214,22 +221,38 @@ function Header({ ctx }: { ctx: Context }) {
   )
 }
 
-function Rail({ ctx, navProps }: { ctx: Context; navProps: NavMenuProps }) {
+function Rail({ ctx, navProps, children }: { ctx: Context; navProps: NavMenuProps; children: ReactNode }) {
   const t = useT()
   const entries = useSlot(ctx, 'nav.rail')
   return (
     <nav className="shell-rail" aria-label={t('shell.nav_main_aria')}>
+      {children}
       <div className="shell-rail-top">{entries.filter((entry) => (entry.order ?? 0) < 900).map(renderContribution(navProps))}</div>
       <div className="shell-rail-bottom">{entries.filter((entry) => (entry.order ?? 0) >= 900).map(renderContribution(navProps))}</div>
     </nav>
   )
 }
 
-export function Sidebar({ ctx, navProps, area }: { ctx: Context; navProps: NavMenuProps; area?: string }) {
+export function Sidebar({
+  ctx,
+  navProps,
+  area,
+  compact = false,
+}: {
+  ctx: Context
+  navProps: NavMenuProps
+  area?: string
+  compact?: boolean
+}) {
   const t = useT()
   useFeatureState()
   usePolicyRevision(ctx)
   const [collapsed, setCollapsed] = useState(readSidebarCollapsed)
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    return ctx.router.subscribe(() => setOpen(false))
+  }, [ctx, open])
   const menuItems = useSlot(ctx, 'nav.menu')
   const settingsItems = useSlot(ctx, 'nav.settings')
   const isSettings = navProps.current === '/settings' || navProps.current.startsWith('/settings/')
@@ -237,6 +260,56 @@ export function Sidebar({ ctx, navProps, area }: { ctx: Context; navProps: NavMe
   const visibleItems = useMemo(() => filterMenuItems(items, ctx), [ctx, items])
   const visible = useMemo(() => renderMenuTree(visibleItems, navProps), [navProps, visibleItems])
   const title = areaLabel(area, t)
+  const menu = (
+    <nav
+      className="shell-sidebar-nav"
+      aria-label={t('shell.nav_side_aria')}
+      onClick={
+        compact
+          ? (event) => {
+              // Group toggles keep the drawer open. Links and actions (e.g. Cloud Shell) close it.
+              if (event.target instanceof Element && event.target.closest('.shell-nav-item')) setOpen(false)
+            }
+          : undefined
+      }
+    >
+      {visible}
+    </nav>
+  )
+
+  if (compact) {
+    return (
+      <>
+        <button
+          type="button"
+          className="rail-button"
+          aria-label={t('shell.nav_expand')}
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          onClick={() => setOpen(true)}
+        >
+          <PanelLeftOpen />
+        </button>
+        <Drawer
+          title={title}
+          placement="left"
+          zIndex={2100}
+          size="min(320px, 90vw)"
+          closable={false}
+          extra={
+            <button type="button" className="rail-button" aria-label={t('shell.nav_collapse')} onClick={() => setOpen(false)}>
+              <PanelLeftClose />
+            </button>
+          }
+          styles={{ body: { padding: 0 } }}
+          open={open}
+          onClose={() => setOpen(false)}
+        >
+          {menu}
+        </Drawer>
+      </>
+    )
+  }
 
   const toggle = () => {
     const next = !collapsed
@@ -249,20 +322,30 @@ export function Sidebar({ ctx, navProps, area }: { ctx: Context; navProps: NavMe
   }
 
   return (
-    <aside className={`shell-sidebar${collapsed ? ' collapsed' : ''}`} aria-hidden={collapsed}>
-      <div className="shell-sidebar-content">
+    <aside className={`shell-sidebar${collapsed ? ' collapsed' : ''}`}>
+      <div className="shell-sidebar-content" inert={collapsed} aria-hidden={collapsed}>
         <div className="shell-sidebar-head">
           <h2 className="shell-sidebar-title">{title}</h2>
-          <button className="rail-button" title={t('shell.nav_collapse')} aria-label={t('shell.nav_collapse')} onClick={toggle}>
+          <button
+            className="rail-button"
+            title={t('shell.nav_collapse')}
+            aria-label={t('shell.nav_collapse')}
+            aria-expanded={true}
+            onClick={toggle}
+          >
             <PanelLeftClose />
           </button>
         </div>
-        <nav className="shell-sidebar-nav" aria-label={t('shell.nav_side_aria')}>
-          {visible}
-        </nav>
+        {menu}
       </div>
       <div className="shell-sidebar-expand">
-        <button className="rail-button" title={t('shell.nav_expand')} aria-label={t('shell.nav_expand')} onClick={toggle}>
+        <button
+          className="rail-button"
+          title={t('shell.nav_expand')}
+          aria-label={t('shell.nav_expand')}
+          aria-expanded={false}
+          onClick={toggle}
+        >
           <PanelLeftOpen />
         </button>
       </div>

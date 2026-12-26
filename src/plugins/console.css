@@ -28,6 +28,14 @@
   cursor: grabbing;
 }
 
+@media (max-width: 991px) {
+  .plugin-console-fab,
+  .plugin-console-fab:active {
+    cursor: pointer;
+    touch-action: auto;
+  }
+}
+
 .plugin-console-panel {
   display: grid;
   width: min(520px, calc(100vw - 32px));

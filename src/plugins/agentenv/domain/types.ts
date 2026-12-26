@@ -942,10 +942,22 @@ export interface CreateEnvironmentPayload {
   env_key?: string
 }
 
+export interface ResetPreview {
+  revision: string
+  repositories: { directory: string; changes: string; unavailable?: boolean }[]
+  seed_aliases: string[]
+  browser_enabled: boolean
+  hooks: { alias: string; instance_id: number; shared: boolean; script: string }[]
+  reset_script: string
+}
+
 export interface ResetEnvironmentPayload {
-  reset_git?: boolean
-  reset_middlewares?: boolean
-  reset_browser?: boolean
+  reset_git: boolean
+  reset_middlewares: boolean
+  reset_browser: boolean
+  reset_hooks: string[]
+  reset_script: boolean
+  preview_revision: string
 }
 
 export interface ExposeEnvironmentPayload {

@@ -4,14 +4,10 @@ import { Alert, Button, Collapse, Form, Input, InputNumber, Modal, Select, Space
 import type { TableColumnsType } from 'antd'
 import { Bell, Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import { clusterApi } from '@/api/cluster'
 import { resourceApi } from '@/api/resource'
-import { alertNamespace, alertNamespaceHint, projectNamespaceOf } from '@/domain/alert-namespace'
-import { clusterTargetOption } from '@/domain/cluster-target'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { EmptyState, ErrorState } from '@/shell/components/feedback.tsx'
 import { FieldGrid, Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
-import { useScopeState } from '@/shell/scope-service'
 import type { KubeResource } from '@/types/api'
 import {
   alertReceiversToForm,
@@ -22,6 +18,7 @@ import {
   receiverProblem,
 } from '@/domain/alertmanager'
 import { alertmanagerConfigDefinition } from './AlertRulePage'
+import { AlertScope, AlertDeleteDialog, type AlertTarget } from './AlertScope'
 import { record, userFacingError } from '../shared'
 
 interface ConfigFormValues {
@@ -33,27 +30,18 @@ interface ConfigFormValues {
 }
 
 export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; platform: boolean }) {
-  const scope = useScopeState()
+  return <AlertScope platform={platform}>{(target) => <AlertmanagerList platform={platform} target={target} />}</AlertScope>
+}
+
+function AlertmanagerList({ platform, target }: { platform: boolean; target: AlertTarget }) {
+  const { cluster: targetCluster, namespace } = target
   const queryClient = useQueryClient()
-  const [cluster, setCluster] = useState(platform ? scope.cluster : scope.cluster)
+  const [deleting, setDeleting] = useState<KubeResource>()
   const [keyword, setKeyword] = useState('')
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<KubeResource>()
   const [form] = Form.useForm<ConfigFormValues>()
   const receiverNameValue = Form.useWatch('receiverName', form) || ''
-  const clustersQuery = useQuery({
-    queryKey: ['alertmanager-clusters'],
-    queryFn: () => clusterApi.list({ prune: true }),
-    enabled: platform,
-  })
-  const clusters = clustersQuery.data?.items || []
-  const platformControlCluster = scope.clusters.find((item) => !item.isMemberCluster)?.clusterName || ''
-  const targetCluster = cluster || (platform ? platformControlCluster : scope.cluster)
-  // A rule belongs to the project, not to the space being viewed: reading it
-  // from the selected space showed an empty list from one space and the rules
-  // from another, in the same project.
-  const project = scope.projects.find((item) => item.metadata.name === scope.project)
-  const namespace = alertNamespace({ platform, projectNamespace: projectNamespaceOf(project), namespace: scope.namespace })
   const configsQuery = useQuery({
     queryKey: ['alertmanager-configs', targetCluster, namespace],
     queryFn: () =>
@@ -98,20 +86,12 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
         },
       )
     },
-    onSuccess: async () => {
-      void message.success(editing ? '告警配置已更新' : '告警配置已创建')
-      setOpen(false)
-      form.resetFields()
-      await queryClient.invalidateQueries({ queryKey: ['alertmanager-configs', targetCluster, namespace] })
-    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['alertmanager-configs', targetCluster, namespace] }),
   })
   const deleteMutation = useMutation({
     mutationFn: (item: KubeResource) =>
       resourceApi.delete(alertmanagerConfigDefinition, { cluster: targetCluster, namespace, name: item.metadata.name }),
-    onSuccess: async () => {
-      void message.success('告警配置已删除')
-      await queryClient.invalidateQueries({ queryKey: ['alertmanager-configs', targetCluster, namespace] })
-    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['alertmanager-configs', targetCluster, namespace] }),
   })
   const edit = (item: KubeResource) => {
     setEditing(item)
@@ -177,21 +157,7 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
           <Button type="link" size="small" onClick={() => edit(item)}>
             编辑
           </Button>
-          <Button
-            type="link"
-            danger
-            size="small"
-            onClick={() =>
-              Modal.confirm({
-                title: '删除告警配置',
-                content: `确认删除“${item.metadata.name}”吗？`,
-                okText: '确认删除',
-                okButtonProps: { danger: true },
-                cancelText: '取消',
-                onOk: () => deleteMutation.mutateAsync(item),
-              })
-            }
-          >
+          <Button type="link" danger size="small" onClick={() => setDeleting(item)}>
             删除
           </Button>
         </Space>
@@ -204,23 +170,19 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
       <PageHeader
         breadcrumbs={platform ? ['平台治理', '告警管理'] : ['资源控制台', '告警管理']}
         title={platform ? '全局告警配置' : '告警策略组'}
-        description={`${alertNamespaceHint(namespace || '当前空间', platform)}。管理其中的告警路由与接收人。`}
+        description={target.description + '。管理其中的告警路由与接收人。'}
         actions={
           <>
-            {platform ? (
-              <Select
-                className="min-w-[190px]"
-                value={targetCluster || undefined}
-                placeholder="选择集群"
-                options={clusters.map((item) => clusterTargetOption(item, item.clusterDisplayName || item.clusterName))}
-                onChange={setCluster}
-                popupMatchSelectWidth={false}
-              />
-            ) : null}
-            <Button icon={<RefreshCw size={14} />} loading={configsQuery.isFetching} onClick={() => void configsQuery.refetch()}>
+            {target.clusterSelector}
+            <Button
+              icon={<RefreshCw size={14} />}
+              disabled={!targetCluster}
+              loading={configsQuery.isFetching}
+              onClick={() => void configsQuery.refetch()}
+            >
               刷新
             </Button>
-            <Button type="primary" icon={<Plus size={14} />} disabled={!targetCluster} onClick={create}>
+            <Button type="primary" icon={<Plus size={14} />} disabled={!targetCluster || configsQuery.isLoading} onClick={create}>
               新增告警配置
             </Button>
           </>
@@ -280,6 +242,22 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
           }}
         />
       </Panel>
+      <AlertDeleteDialog
+        title="删除告警配置"
+        target={target}
+        name={deleting?.metadata.name}
+        pending={deleteMutation.isPending}
+        onCancel={() => setDeleting(undefined)}
+        onConfirm={() => {
+          if (deleting)
+            deleteMutation.mutate(deleting, {
+              onSuccess: () => {
+                void message.success('告警配置已删除')
+                setDeleting(undefined)
+              },
+            })
+        }}
+      />
       <Modal
         open={open}
         title={editing ? '编辑告警配置' : '新增告警配置'}
@@ -301,10 +279,19 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
           form.submit()
         }}
       >
+        <p className="mb-3">{target.description}</p>
         <Form
           form={form}
           layout="vertical"
-          onFinish={(values) => saveMutation.mutate(values)}
+          onFinish={(values) =>
+            saveMutation.mutate(values, {
+              onSuccess: () => {
+                void message.success(editing ? '告警配置已更新' : '告警配置已创建')
+                setOpen(false)
+                form.resetFields()
+              },
+            })
+          }
           onValuesChange={(changed) => {
             if (changed.receiverName !== undefined) form.setFieldsValue({ routeReceiver: changed.receiverName })
           }}
