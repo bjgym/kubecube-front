@@ -1,6 +1,6 @@
 import { Button, Checkbox, Input, Select, Typography } from 'antd'
 import { Plus, X } from 'lucide-react'
-import { Panel, PanelBody, RowGrid, KeyValueEditor } from '@/shell/components/primitives.tsx'
+import { Panel, PanelBody, KeyValueEditor } from '@/shell/components/primitives.tsx'
 import { protocols } from '../domain/diagnosis'
 import { emptyPeer, emptyPort, type PeerType, type PortDraft, type RuleDirection, type RuleDraft } from '../domain/policy-form'
 
@@ -148,7 +148,7 @@ export function RuleEditor({
           </Typography.Text>
         ) : null}
         {rule.ports.map((port, index) => (
-          <RowGrid key={index}>
+          <div key={index} className="flex min-w-0 flex-wrap items-center gap-2">
             <Select
               size="small"
               value={port.protocol}
@@ -166,24 +166,30 @@ export function RuleEditor({
               该协议全部端口
             </Checkbox>
             {!port.allPorts ? (
-              <>
-                <Input
-                  size="small"
-                  value={port.port}
-                  aria-label={'起始端口或端口名 ' + (index + 1)}
-                  placeholder="端口号或端口名"
-                  disabled={disabled}
-                  onChange={(event) => updatePort(index, { port: event.target.value })}
-                />
-                <Input
-                  size="small"
-                  value={port.endPort}
-                  aria-label={'结束端口 ' + (index + 1)}
-                  placeholder="结束端口（可选）"
-                  disabled={disabled}
-                  onChange={(event) => updatePort(index, { endPort: event.target.value })}
-                />
-              </>
+              <div className="grid min-w-0 flex-auto basis-80 grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
+                <label className="grid min-w-0 gap-1 text-xs text-ink-sub">
+                  起始端口或端口名
+                  <Input
+                    size="small"
+                    value={port.port}
+                    aria-label={'起始端口或端口名 ' + (index + 1)}
+                    placeholder="端口号或端口名"
+                    disabled={disabled}
+                    onChange={(event) => updatePort(index, { port: event.target.value })}
+                  />
+                </label>
+                <label className="grid min-w-0 gap-1 text-xs text-ink-sub">
+                  结束端口（可选）
+                  <Input
+                    size="small"
+                    value={port.endPort}
+                    aria-label={'结束端口 ' + (index + 1)}
+                    placeholder="结束端口（可选）"
+                    disabled={disabled}
+                    onChange={(event) => updatePort(index, { endPort: event.target.value })}
+                  />
+                </label>
+              </div>
             ) : null}
             <Button
               size="small"
@@ -194,7 +200,7 @@ export function RuleEditor({
               aria-label="移除端口"
               onClick={() => onChange({ ...rule, ports: rule.ports.filter((_item, current) => current !== index) })}
             />
-          </RowGrid>
+          </div>
         ))}
         <Button
           size="small"

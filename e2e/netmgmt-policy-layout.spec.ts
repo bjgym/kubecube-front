@@ -37,11 +37,15 @@ test('policy editor keeps the CIDR and exclusions readable on a phone', async ({
   const editor = page.getByTestId('editor-view')
   const block = editor.getByLabel('来源网段 1', { exact: true })
   const exclusions = editor.getByLabel('来源排除网段 1', { exact: true })
+  const start = editor.getByLabel('起始端口或端口名 1', { exact: true })
+  const end = editor.getByLabel('结束端口 1', { exact: true })
   await expect(block).toHaveValue(cidr)
+  await expect(start).toHaveValue('3306')
+  await expect(end).toHaveValue('3307')
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 844 })
     await fits(editor)
-    for (const field of [block, exclusions, editor.getByLabel('策略名称', { exact: true })]) {
+    for (const field of [start, end, block, exclusions, editor.getByLabel('策略名称', { exact: true })]) {
       await fits(field)
       await expect.poll(() => field.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
     }
@@ -51,6 +55,7 @@ test('policy editor keeps the CIDR and exclusions readable on a phone', async ({
   await editor.getByRole('button', { name: 'JSON 模式' }).click()
   const json = JSON.parse(await editor.getByLabel('NetworkPolicy JSON').inputValue())
   expect(json.spec.ingress[0].from[0].ipBlock).toEqual({ cidr, except: ['192.0.2.10/32'] })
+  expect(json.spec.ingress[0].ports).toEqual(object.spec.ingress[0].ports)
 })
 
 test('policy details, YAML and the JSON editor fit long selector and owner fields', async ({ page }) => {
