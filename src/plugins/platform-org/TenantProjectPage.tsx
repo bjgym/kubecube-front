@@ -264,7 +264,7 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <strong className="block">{displayName(resource)}</strong>
-                <span className="text-xs text-ink-weak">{name(resource)}</span>
+                {displayName(resource) !== name(resource) && <span className="text-xs text-ink-weak">{name(resource)}</span>}
               </div>
               {compact && (
                 <Dropdown
@@ -299,8 +299,20 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
           </div>
         ),
       },
-      { title: ownerLabel, key: 'owner', hidden: compact, render: (_value, resource) => owner(resource) },
-      { title: '描述', key: 'description', hidden: compact || waiting, render: (_value, resource) => description(resource) || '—' },
+      {
+        title: ownerLabel,
+        key: 'owner',
+        hidden: compact,
+        className: '[overflow-wrap:anywhere]',
+        render: (_value, resource) => owner(resource),
+      },
+      {
+        title: '描述',
+        key: 'description',
+        hidden: compact || waiting,
+        className: '[overflow-wrap:anywhere]',
+        render: (_value, resource) => description(resource) || '—',
+      },
       { title: dateLabel, key: 'date', hidden: compact, width: 166, render: (_value, resource) => date(resource) },
       {
         title: waiting ? '处理' : '操作',
@@ -467,8 +479,8 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
             <Alert
               type="warning"
               showIcon
-              className="mb-3"
-              message="有命名空间被删除，等待处理"
+              className="!mb-3 max-sm:!p-3"
+              message={<span className="block text-balance">有命名空间被删除，等待处理</span>}
               description="这些租户或项目自身的命名空间曾被创建，现在已不存在。里面的内容随命名空间一起被删除且无法恢复；请选择重建一个空命名空间，或删除该租户/项目。"
             />
             <Table rowKey={name} columns={scopeColumns(true)} dataSource={waitingResources} pagination={false} tableLayout="fixed" />

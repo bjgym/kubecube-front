@@ -11,6 +11,7 @@ import { EmptyState, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody, PanelToolbar, SectionTitle } from '@/shell/components/primitives.tsx'
 import { resourceApi, type ResourceDefinition } from '@/api/resource'
 import { useScopeState } from '@/shell/scope-service.ts'
+import { useCompactLayout } from '@/shell/use-media-query'
 import { subjectSummary, subjectsOfRole } from '@/domain/role-bindings'
 import type { KubeResource } from '@/types/api'
 import { record, userFacingError } from '../shared'
@@ -82,6 +83,8 @@ function parseDetail(value: unknown): RoleDetail {
 }
 
 export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: string }) {
+  const compact = useCompactLayout(640)
+  const stacked = useCompactLayout(960)
   const currentIdentity = (identities.some((item) => item.value === identity) ? identity : 'platform') as RoleIdentity
   const queryClient = useQueryClient()
   const [selected, setSelected] = useState('')
@@ -209,50 +212,47 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
     const permission = draftItems[item.name] || { read: verb === 'read' || verb === 'all', write: verb === 'write' || verb === 'all' }
     return { ...item, ...permission }
   })
-  const columns: TableColumnsType<PermissionRow> = [
-    { title: '权限项', dataIndex: 'name', key: 'name' },
-    { title: '资源', dataIndex: 'resources', key: 'resources' },
-    {
-      title: '读取',
-      width: 90,
-      render: (_value, row) => (
-        <Checkbox
-          checked={row.read}
-          disabled={!row.levels.includes(currentIdentity)}
-          onChange={(event) => {
-            const existing = draftItems[row.name] || { read: row.read, write: row.write }
-            setDraft({
-              role: effectiveSelected,
-              items: {
-                ...draftItems,
-                [row.name]: { read: event.target.checked, write: event.target.checked ? existing.write : false },
-              },
-            })
-          }}
-        />
-      ),
-    },
-    {
-      title: '写入',
-      width: 90,
-      render: (_value, row) => (
-        <Checkbox
-          checked={row.write}
-          disabled={!row.levels.includes(currentIdentity)}
-          onChange={(event) => {
-            const existing = draftItems[row.name] || { read: row.read, write: row.write }
-            setDraft({
-              role: effectiveSelected,
-              items: {
-                ...draftItems,
-                [row.name]: { read: event.target.checked ? true : existing.read, write: event.target.checked },
-              },
-            })
-          }}
-        />
-      ),
-    },
-  ]
+  const permissionToggle = (row: PermissionRow, key: 'read' | 'write') => {
+    const label = key === 'read' ? '读取' : '写入'
+    return (
+      <Checkbox
+        aria-label={row.name + ' ' + label}
+        checked={row[key]}
+        disabled={!row.levels.includes(currentIdentity)}
+        onChange={(event) => {
+          const checked = event.target.checked
+          const next = key === 'read' ? { read: checked, write: checked && row.write } : { read: checked || row.read, write: checked }
+          setDraft({ role: effectiveSelected, items: { ...draftItems, [row.name]: next } })
+        }}
+      >
+        {compact ? label : null}
+      </Checkbox>
+    )
+  }
+  const resources = (row: PermissionRow) => row.resources.replaceAll(';', '; ')
+  const columns: TableColumnsType<PermissionRow> = compact
+    ? [
+        {
+          title: '权限项',
+          key: 'name',
+          render: (_, row) => (
+            <div className="grid grid-cols-1 gap-1">
+              <strong>{row.name}</strong>
+              <span className="text-xs text-ink-weak">{resources(row)}</span>
+              <div className="flex flex-wrap gap-4">
+                {permissionToggle(row, 'read')}
+                {permissionToggle(row, 'write')}
+              </div>
+            </div>
+          ),
+        },
+      ]
+    : [
+        { title: '权限项', dataIndex: 'name', key: 'name', width: 210 },
+        { title: '资源', key: 'resources', render: (_, row) => resources(row) },
+        { title: '读取', key: 'read', width: 72, align: 'center', render: (_, row) => permissionToggle(row, 'read') },
+        { title: '写入', key: 'write', width: 72, align: 'center', render: (_, row) => permissionToggle(row, 'write') },
+      ]
 
   return (
     <div>
@@ -302,7 +302,9 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
         />
       )}
       <Segmented
-        className="mb-4"
+        className="!mb-3"
+        classNames={{ label: compact ? '!px-1' : undefined }}
+        block={compact}
         value={currentIdentity}
         options={identities}
         onChange={(value) =>
@@ -313,9 +315,10 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
           })
         }
       />
-      <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
+      <div className={`grid items-start gap-4 [overflow-wrap:anywhere] ${stacked ? 'grid-cols-1' : 'grid-cols-[280px_minmax(0,1fr)]'}`}>
         <Panel>
           <PanelToolbar
+            className="flex-nowrap gap-2 [&>div:first-child]:flex-1"
             start={
               <Input.Search
                 allowClear
@@ -324,18 +327,27 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                 onChange={(event) => review(() => setKeyword(event.target.value))}
               />
             }
-            end={<Button icon={<RefreshCw size={14} />} loading={rolesQuery.isFetching} onClick={() => void rolesQuery.refetch()} />}
+            end={
+              <Button
+                aria-label="刷新角色"
+                icon={<RefreshCw size={14} />}
+                loading={rolesQuery.isFetching}
+                onClick={() => void rolesQuery.refetch()}
+              />
+            }
           />
-          <div className="max-h-[620px] overflow-auto p-2">
+          <div className={`overflow-auto p-2 ${stacked ? 'max-h-56' : 'max-h-[620px]'}`}>
             {visibleRoles.length ? (
               visibleRoles.map((role) => {
                 const active = roleName(role) === effectiveSelected
+                const display = String(record(role.spec).displayName || roleName(role))
                 return (
                   <button
                     key={roleName(role)}
                     type="button"
-                    className={`flex w-full items-start justify-between gap-3 rounded-md px-3 py-3 text-left ${
-                      active ? 'bg-brand-soft' : 'hover:bg-hover'
+                    aria-pressed={active}
+                    className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-md border-0 px-3 py-3 text-left text-ink ${
+                      active ? 'bg-brand-soft' : 'bg-transparent hover:bg-hover'
                     }`}
                     onClick={() =>
                       !active &&
@@ -345,9 +357,9 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                       })
                     }
                   >
-                    <span className="min-w-0">
-                      <strong className="block">{String(record(role.spec).displayName || roleName(role))}</strong>
-                      <Typography.Text type="secondary">{roleName(role)}</Typography.Text>
+                    <span className="min-w-0 [overflow-wrap:anywhere]">
+                      <strong className="block">{display}</strong>
+                      {display !== roleName(role) && <Typography.Text type="secondary">{roleName(role)}</Typography.Text>}
                     </span>
                     {roleBuiltIn(role, undefined) ? <Tag>内置</Tag> : <Tag color={toneTagColor('info')}>自定义</Tag>}
                   </button>
@@ -365,7 +377,7 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                 start={
                   <div>
                     <SectionTitle>{String(record(selectedRole.spec).displayName || roleName(selectedRole))}</SectionTitle>
-                    <Space size={6}>
+                    <Space size={6} wrap>
                       <Typography.Text type="secondary">
                         {roleBuiltIn(selectedRole, detail)
                           ? '内置角色只读'
@@ -378,7 +390,7 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                   </div>
                 }
                 end={
-                  <Space>
+                  <Space wrap>
                     {!roleBuiltIn(selectedRole, detail) ? (
                       <Button
                         danger
@@ -419,11 +431,12 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                 rowKey="name"
                 loading={detailQuery.isLoading || catalogueQuery.isLoading}
                 dataSource={rows}
+                tableLayout="fixed"
                 columns={columns}
                 pagination={false}
                 locale={{ emptyText: '权限目录为空' }}
               />
-              <div className="mt-5">
+              <PanelBody>
                 <Typography.Text strong>当前持有成员</Typography.Text>
                 <Typography.Paragraph type="secondary" className="!mb-2 text-xs">
                   删除角色前，需要先移除下列成员。
@@ -433,16 +446,35 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                   rowKey={(row) => `${row.binding}-${row.kind}-${row.name}`}
                   loading={bindingsQuery.isLoading}
                   dataSource={selectedSubjects}
+                  tableLayout="fixed"
                   pagination={false}
                   locale={{ emptyText: '还没有绑定主体' }}
-                  columns={[
-                    { title: '类型', dataIndex: 'kind', width: 150 },
-                    { title: '主体', dataIndex: 'name' },
-                    { title: '绑定对象', dataIndex: 'binding' },
-                    { title: '命名空间', dataIndex: 'namespace', render: (value: string) => value || '集群级' },
-                  ]}
+                  columns={
+                    compact
+                      ? [
+                          {
+                            title: '主体',
+                            key: 'name',
+                            render: (_, subject) => (
+                              <div className="grid grid-cols-1 gap-1">
+                                <strong>
+                                  {subject.kind} · {subject.name}
+                                </strong>
+                                <span>绑定对象 · {subject.binding}</span>
+                                <span>命名空间 · {subject.namespace || '集群级'}</span>
+                              </div>
+                            ),
+                          },
+                        ]
+                      : [
+                          { title: '类型', dataIndex: 'kind', width: 150 },
+                          { title: '主体', dataIndex: 'name' },
+                          { title: '绑定对象', dataIndex: 'binding' },
+                          { title: '命名空间', dataIndex: 'namespace', render: (value: string) => value || '集群级' },
+                        ]
+                  }
                 />
-              </div>
+              </PanelBody>
             </>
           ) : (
             <PanelBody className="p-8">

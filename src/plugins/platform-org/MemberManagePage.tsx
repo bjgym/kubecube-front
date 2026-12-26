@@ -12,6 +12,7 @@ import { scopeApi } from '@/api/scope'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { StatusBadge } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody } from '@/shell/components/primitives.tsx'
+import { useCompactLayout } from '@/shell/use-media-query'
 import type { ClusterInfo, KubeResource } from '@/types/api'
 import { userFacingError } from '../shared'
 import {
@@ -41,6 +42,7 @@ function controlCluster(clusters: ClusterInfo[]): string {
 }
 
 export function MemberManagePage({ ctx }: { ctx: Context }) {
+  const compact = useCompactLayout(860)
   const queryClient = useQueryClient()
   const [keyword, setKeyword] = useState('')
   const [roleFilter, setRoleFilter] = useState('')
@@ -291,25 +293,60 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
     })
   }
 
+  const status = (member: MemberRow) => (
+    <StatusBadge status={member.enabled ? 'enabled' : 'forbidden'}>{member.enabled ? '启用' : '禁用'}</StatusBadge>
+  )
+  const role = (member: MemberRow) => <Tag className="max-w-full !whitespace-normal [overflow-wrap:anywhere]">{member.role}</Tag>
+  const actions = (member: MemberRow) => (
+    <Space size={0} wrap>
+      <Button
+        type="link"
+        size="small"
+        onClick={() => {
+          setEditingMember(member)
+          editRoleForm.setFieldsValue({ role: member.role })
+        }}
+      >
+        修改角色
+      </Button>
+      <Button type="link" size="small" onClick={() => toggleAccount(member)}>
+        {member.enabled ? '禁用账号' : '启用账号'}
+      </Button>
+      <Button type="link" size="small" danger onClick={() => removeMember(member)}>
+        移除成员
+      </Button>
+    </Space>
+  )
   const columns: TableColumnsType<MemberRow> = [
     {
       title: '成员账号',
       key: 'user',
       render: (_value, member) => (
-        <span>
+        <div className="grid grid-cols-1 justify-items-start gap-1">
           <strong className="block">{member.displayName}</strong>
-          <Typography.Text type="secondary">{member.user}</Typography.Text>
-        </span>
+          {member.user !== member.displayName && <Typography.Text type="secondary">{member.user}</Typography.Text>}
+          {compact && (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                {status(member)}
+                {role(member)}
+              </div>
+              <span className="text-xs text-ink-weak">所属租户 · {member.tenant}</span>
+              <span className="text-xs text-ink-weak">
+                {member.scopeType === 'project' ? '所属项目 · ' + member.project : '命名空间 · ' + member.namespace}
+              </span>
+              {actions(member)}
+            </>
+          )}
+        </div>
       ),
     },
-    { title: '角色', dataIndex: 'role', key: 'role', render: (value: string) => <Tag>{value}</Tag> },
+    { title: '角色', key: 'role', render: (_, member) => role(member) },
     {
       title: '账号状态',
       key: 'enabled',
-      width: 110,
-      render: (_value, member) => (
-        <StatusBadge status={member.enabled ? 'enabled' : 'forbidden'}>{member.enabled ? '启用' : '禁用'}</StatusBadge>
-      ),
+      width: 92,
+      render: (_, member) => status(member),
     },
     {
       title: '授权范围',
@@ -323,27 +360,8 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
     {
       title: '操作',
       key: 'actions',
-      width: 260,
-      render: (_value, member) => (
-        <Space size={0} wrap>
-          <Button
-            type="link"
-            size="small"
-            onClick={() => {
-              setEditingMember(member)
-              editRoleForm.setFieldsValue({ role: member.role })
-            }}
-          >
-            修改角色
-          </Button>
-          <Button type="link" size="small" onClick={() => toggleAccount(member)}>
-            {member.enabled ? '禁用账号' : '启用账号'}
-          </Button>
-          <Button type="link" size="small" danger onClick={() => removeMember(member)}>
-            移除成员
-          </Button>
-        </Space>
-      ),
+      width: 250,
+      render: (_, member) => actions(member),
     },
   ]
 
@@ -401,7 +419,9 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
       ) : null}
       <Panel>
         <PanelBody>
-          <Space className="mb-3" wrap>
+          <div
+            className={`mb-3 grid gap-2 ${compact ? 'grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))]' : 'grid-cols-[8rem_minmax(0,12rem)_minmax(0,12rem)_minmax(0,18rem)]'}`}
+          >
             <Select
               aria-label="成员范围"
               value={memberScope}
@@ -447,27 +467,33 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
               onChange={(value) => setRoleFilter(value || '')}
             />
             <Input
+              className={compact ? 'col-span-full' : undefined}
               prefix={<Search size={14} />}
               placeholder="搜索成员账号或角色"
               value={keyword}
               onChange={(event) => setKeyword(event.target.value)}
             />
-          </Space>
+          </div>
           <Table
             rowKey="id"
             loading={usersQuery.isLoading || rolesQuery.isLoading}
-            columns={columns}
+            columns={compact ? columns.slice(0, 1) : columns}
+            tableLayout="fixed"
+            className="[overflow-wrap:anywhere]"
             dataSource={visibleRows}
             pagination={false}
-            scroll={{ x: 960 }}
             locale={{
-              emptyText: noSelectableScope
-                ? memberScope === 'project'
-                  ? '暂无项目，请先在“租户与项目”中创建项目'
-                  : '暂无租户，请先在“租户与项目”中创建租户'
-                : keyword || roleFilter
-                  ? '没有符合筛选条件的成员，请调整角色或关键字'
-                  : `当前${scopeLabel}暂无成员，可点击“添加成员”授权第一个账号`,
+              emptyText: (
+                <span className="block text-balance text-ink-weak">
+                  {noSelectableScope
+                    ? memberScope === 'project'
+                      ? '暂无项目，请先在“租户与项目”中创建项目'
+                      : '暂无租户，请先在“租户与项目”中创建租户'
+                    : keyword || roleFilter
+                      ? '没有符合筛选条件的成员，请调整角色或关键字'
+                      : `当前${scopeLabel}暂无成员，可点击“添加成员”授权第一个账号`}
+                </span>
+              ),
             }}
           />
         </PanelBody>

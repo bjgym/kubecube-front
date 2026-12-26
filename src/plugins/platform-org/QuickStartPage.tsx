@@ -295,14 +295,16 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
       <Panel className="mt-4">
         <PanelBody>
           <Alert
-            className="mb-3"
+            className="!mb-3 [overflow-wrap:anywhere]"
             type="info"
             showIcon
-            message={[
-              '租户 ' + (selectedTenantName || '未选择'),
-              '集群 ' + (currentCluster || '未选择'),
-              '项目 ' + (selectedProjectName || '未选择'),
-            ].join(' · ')}
+            message={
+              <div className="flex flex-wrap gap-x-4 max-sm:flex-col">
+                <span>租户 {selectedTenantName || '未选择'}</span>
+                <span>集群 {currentCluster || '未选择'}</span>
+                <span>项目 {selectedProjectName || '未选择'}</span>
+              </div>
+            }
           />
           <Section title={current.title} description={current.description}>
             {current.key === 'tenant' ? (
@@ -531,11 +533,13 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
           </Section>
         </PanelBody>
       </Panel>
-      <footer className="mt-4 flex items-center justify-between gap-3">
+      <footer className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <Button icon={<ChevronLeft size={14} />} disabled={active === 0} onClick={() => setActive((value) => Math.max(0, value - 1))}>
           上一步
         </Button>
-        <Typography.Text type="secondary">选定租户后可点击步骤切换。</Typography.Text>
+        <Typography.Text type="secondary" className="max-sm:order-last max-sm:w-full max-sm:text-center">
+          选定租户后可点击步骤切换。
+        </Typography.Text>
         {active < steps.length - 1 ? (
           <Button
             type="primary"

@@ -349,7 +349,8 @@ export function UserListPage({ ctx }: { ctx: Context }) {
       <Alert
         closable
         type="info"
-        className="mb-3"
+        className={compact ? '!mb-3 !grid grid-cols-[1fr_auto] items-start gap-y-2' : '!mb-3'}
+        classNames={compact ? { actions: 'row-start-2 !ms-0', close: 'col-start-2 row-start-1' } : undefined}
         title={en ? 'First deployment? Set up tenants, quotas and members.' : '首次部署可用快速向导开通租户、配额、项目与成员。'}
         action={
           <Button size="small" onClick={() => void ctx.router.navigate('/platform/bootstrap')}>
@@ -362,8 +363,10 @@ export function UserListPage({ ctx }: { ctx: Context }) {
           type="info"
           title={'助手草稿 · ' + (prepared.fields.username || '待填写账号')}
           description="请核对账号，补全显示名与本地密码，再手动提交。"
+          className={compact ? '!mb-3 !flex-col gap-2 [overflow-wrap:anywhere]' : '!mb-3'}
+          classNames={{ actions: compact ? '!ms-0' : undefined }}
           action={
-            <Space>
+            <Space wrap>
               <Button
                 onClick={() => {
                   openCreate()
