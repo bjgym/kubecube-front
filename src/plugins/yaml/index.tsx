@@ -1,24 +1,18 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
-import { Alert, Button, Drawer, Space, Typography, message } from 'antd'
+import { Alert, Button, Drawer, Space, Typography, Modal, Select, message } from 'antd'
+import { exampleYaml, runYamlBatch, yamlItems, yamlResultLink, type YamlOutcome } from '@/domain/yaml-create'
+import { resourceConfigs } from '@/config/resources'
+import { useQueryClient } from '@tanstack/react-query'
 import { FileCode2, Play, ShieldCheck } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { resourceApi } from '@/api/resource'
 import { MonacoYamlEditor } from '@/shell/components/MonacoYamlEditor'
 import { useScopeState } from '@/shell/scope-service'
-import { toYAML, parseYAMLAPIDocuments } from '@/utils/yaml'
-import { createOverlayController, NavActionItem, useOverlay, userFacingError } from '../shared'
+import { createOverlayController, NavActionItem, useOverlay } from '../shared'
 
 interface YamlOverlayPayload {
   content?: string
-}
-
-function defaultYaml(namespace: string): string {
-  return toYAML({
-    apiVersion: 'v1',
-    kind: 'ConfigMap',
-    metadata: { name: 'app-config', namespace: namespace || 'default' },
-    data: { 'app.properties': 'env=production\nlogLevel=info' },
-  })
+  resource?: string
 }
 
 function YamlComposerSession({
@@ -26,46 +20,68 @@ function YamlComposerSession({
   controller,
   scope,
   initialContent,
+  entry,
 }: {
   ctx: Context
   controller: ReturnType<typeof createOverlayController<YamlOverlayPayload>>
   scope: ReturnType<typeof useScopeState>
   initialContent: string
+  entry?: string
 }) {
   const [content, setContent] = useState(initialContent)
-  const [checking, setChecking] = useState(false)
-  const [deploying, setDeploying] = useState(false)
-  const [error, setError] = useState('')
-
-  const documents = () => {
-    const objects = parseYAMLAPIDocuments(content)
-    return { objects }
+  const [opened] = useState(() => ({ cluster: scope.cluster, namespace: scope.namespace, search: ctx.router.search }))
+  const [mode, setMode] = useState<'checking' | 'creating'>()
+  const locked = useRef(false)
+  const [reveal, setReveal] = useState<{ line: number }>()
+  const [modal, holder] = Modal.useModal()
+  const [results, setResults] = useState<YamlOutcome[]>([])
+  const [created, setCreated] = useState<YamlOutcome[]>([])
+  const [checked, setChecked] = useState(false)
+  const queryClient = useQueryClient()
+  const items = useMemo(() => yamlItems(content, opened.namespace), [content, opened.namespace])
+  const pending = items.filter((item) => !created.some((row) => row.item.id === item.id))
+  const valid = pending.length > 0 && items.every((item) => !item.problem)
+  const ready = !!scope.cluster && opened.cluster === scope.cluster && opened.namespace === scope.namespace && !scope.loading
+  const dirty = content !== initialContent && (!items.length || pending.length > 0)
+  const confirm = (action: () => void, title: string) => {
+    if (locked.current) return
+    if (!dirty) return action()
+    modal.confirm({ title, okText: '放弃修改', cancelText: '继续编辑', onOk: action })
   }
-
-  const dryRun = async () => {
-    setChecking(true)
-    setError('')
-    try {
-      await resourceApi.deployYaml(scope.cluster, documents(), true)
-      void message.success('Dry Run 校验通过')
-    } catch (reason) {
-      setError(userFacingError(reason))
-    } finally {
-      setChecking(false)
-    }
+  const close = () => confirm(() => controller.close(), '放弃未创建的 YAML 修改？')
+  const change = (value: string) => {
+    if (value === content || locked.current) return
+    setContent(value)
+    setResults([])
+    setChecked(false)
   }
-
-  const deploy = async () => {
-    setDeploying(true)
-    setError('')
+  const run = async (dryRun: boolean) => {
+    if (!ready || !valid || locked.current || (!dryRun && !checked)) return
+    locked.current = true
+    setMode(dryRun ? 'checking' : 'creating')
+    setResults([])
+    setChecked(false)
     try {
-      await resourceApi.deployYaml(scope.cluster, documents(), false)
-      void message.success('YAML 已成功编排')
-      controller.close()
-    } catch (reason) {
-      setError(userFacingError(reason))
+      const batch = await runYamlBatch(
+        pending,
+        created,
+        dryRun,
+        (object, check) => resourceApi.deployYaml(opened.cluster, { objects: [object] }, check),
+        (result) => {
+          setResults((previous) => [...previous, result])
+          if (result.created) {
+            setCreated((previous) => [...previous, result])
+            void queryClient.invalidateQueries({ queryKey: ['resource-list', result.item.key] })
+          }
+        },
+      )
+      if (batch.every((row) => !row.error)) {
+        if (dryRun) setChecked(true)
+        void message.success(dryRun ? 'Dry Run 校验通过' : '已创建 ' + batch.length + ' 个对象')
+      }
     } finally {
-      setDeploying(false)
+      locked.current = false
+      setMode(undefined)
     }
   }
 
@@ -76,24 +92,99 @@ function YamlComposerSession({
       width="min(980px, 96vw)"
       title="YAML 编排"
       destroyOnHidden
-      onClose={controller.close}
+      onClose={close}
+      closable={!mode}
+      keyboard={!mode}
       footer={
-        <Space className="w-full justify-end">
-          <Button onClick={controller.close}>取消</Button>
-          <Button icon={<ShieldCheck size={14} />} loading={checking} disabled={!scope.cluster} onClick={() => void dryRun()}>
+        <Space wrap className="w-full justify-end">
+          <Button disabled={!!mode} onClick={close}>
+            {created.length && !pending.length ? '完成' : '取消'}
+          </Button>
+          <Button
+            icon={<ShieldCheck size={14} />}
+            loading={mode === 'checking'}
+            disabled={!ready || !!mode || !valid}
+            onClick={() => void run(true)}
+          >
             Dry Run 校验
           </Button>
-          <Button type="primary" icon={<Play size={14} />} loading={deploying} disabled={!scope.cluster} onClick={() => void deploy()}>
-            立即编排
+          <Button
+            type="primary"
+            icon={<Play size={14} />}
+            loading={mode === 'creating'}
+            disabled={!ready || !!mode || !checked || !valid}
+            onClick={() => void run(false)}
+          >
+            {created.length ? '仅创建剩余对象' : '创建对象'}（{pending.length}）
           </Button>
         </Space>
       }
     >
       <Space orientation="vertical" size={12} className="w-full">
-        <Typography.Text type="secondary">支持多文档 YAML，目标集群：{scope.cluster || '未选择'}</Typography.Text>
-        {!scope.cluster ? <Alert type="warning" showIcon message="请先选择集群" /> : null}
-        {error ? <Alert type="error" showIcon message={error} /> : null}
-        <MonacoYamlEditor ctx={ctx} value={content} onChange={setContent} height="calc(100vh - 220px)" ariaLabel="YAML 编排编辑器" />
+        {holder}
+        <Typography.Text type="secondary">
+          目标集群：{opened.cluster || '未选择'} · {opened.namespace || '全部空间，需逐项指定目标空间'}
+          。仅创建，不覆盖已有对象。先校验再创建，修改后需重新校验。
+        </Typography.Text>
+        {!ready && <Alert type="warning" showIcon message="目标已变化或未选集群。请先核对集群和空间，再重新打开编排。" />}
+        <Space wrap>
+          <Select<string>
+            style={{ width: 230 }}
+            disabled={!!mode}
+            placeholder={'载入示例（当前入口 ' + (entry || 'YAML') + '）'}
+            value={undefined}
+            options={resourceConfigs.filter((c) => c.canCreate || c.key === 'pods').map((c) => ({ label: c.title, value: c.key }))}
+            onChange={(value) => confirm(() => change(exampleYaml(value, opened.namespace)), '载入示例会替换当前草稿，是否继续？')}
+          />
+          <Button disabled={!!mode} onClick={() => confirm(() => change(''), '确认清空草稿？')}>
+            清空编辑器
+          </Button>
+        </Space>
+        {created.length > 0 && (
+          <div>
+            已创建（不会重复提交）
+            {created.map(({ item }) => {
+              const link = yamlResultLink(item, opened.search)
+              return (
+                <div key={item.id}>
+                  {item.kind} · {item.namespace || '集群范围'} · {item.name}{' '}
+                  {link && (
+                    <a target="_blank" rel="noreferrer" href={link}>
+                      查看详情
+                    </a>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+        {!items.length && <Alert type="info" message="请输入 YAML 内容或载入示例" />}
+        <div className="max-h-44 overflow-auto" aria-live="polite">
+          {pending.map((item) => {
+            const result = results.find((row) => row.item.id === item.id)
+            const problem = item.problem || result?.error
+            return (
+              <div key={item.index}>
+                <Button type="link" onClick={() => setReveal({ line: item.line })}>
+                  文档 {item.index} · 第 {item.line} 行
+                </Button>
+                {item.kind} · {item.name} · {item.namespace || '未指定空间（核对集群级资源）'} ·{' '}
+                <Typography.Text type={problem ? 'danger' : result ? 'success' : 'secondary'}>
+                  {problem || (result ? '校验通过' : mode ? '处理中' : '待校验')}
+                </Typography.Text>
+              </div>
+            )
+          })}
+        </div>
+        <MonacoYamlEditor
+          ctx={ctx}
+          value={content}
+          reveal={reveal}
+          readOnly={!!mode}
+          onChange={change}
+          height="max(280px, calc(100vh - 385px))"
+          ariaLabel="YAML 编排编辑器"
+        />
       </Space>
     </Drawer>
   )
@@ -111,11 +202,11 @@ function YamlComposerDrawer({
   if (!overlay.open) return null
   return (
     <YamlComposerSession
-      key={`${scope.namespace}:${overlay.payload?.content || ''}`}
+      entry={overlay.payload?.resource}
       ctx={ctx}
       controller={controller}
       scope={scope}
-      initialContent={overlay.payload?.content || defaultYaml(scope.namespace)}
+      initialContent={overlay.payload?.content ?? exampleYaml(overlay.payload?.resource || 'configmaps', scope.namespace)}
     />
   )
 }
@@ -126,8 +217,8 @@ export const yamlPlugin: Plugin.Object<void> = {
   apply(ctx: Context) {
     const controller = createOverlayController<YamlOverlayPayload>()
     ctx.actions.register('yaml', (payload) => {
-      const content = typeof payload === 'string' ? payload : (payload as YamlOverlayPayload | undefined)?.content
-      controller.open({ content: content || defaultYaml(ctx.scope.namespace) })
+      const input = typeof payload === 'string' ? { content: payload } : (payload as YamlOverlayPayload | undefined)
+      controller.open(input ?? {})
     })
     ctx.ui.place('nav.menu', {
       id: 'ctrl-yaml-action',

@@ -14,6 +14,7 @@ export interface MonacoYamlEditorProps {
   height?: string | number
   path?: string
   ariaLabel?: string
+  reveal?: { line: number }
 }
 
 interface EditorProps extends Omit<MonacoYamlEditorProps, 'ctx'> {
@@ -38,7 +39,7 @@ const LazyMonaco = lazy(async () => {
   return { default: Editor as ComponentType<PublicEditorProps> }
 })
 
-function MonacoEditorCore({ monaco, value, onChange, readOnly = false, height = 420, path, ariaLabel, isDark }: EditorProps) {
+function MonacoEditorCore({ monaco, value, onChange, readOnly = false, height = 420, path, ariaLabel, isDark, reveal }: EditorProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null)
   const onChangeRef = useRef(onChange)
@@ -88,6 +89,14 @@ function MonacoEditorCore({ monaco, value, onChange, readOnly = false, height = 
   useEffect(() => {
     editorRef.current?.updateOptions({ readOnly })
   }, [readOnly])
+
+  useEffect(() => {
+    const editor = editorRef.current
+    if (!editor || !reveal) return
+    editor.setPosition({ lineNumber: reveal.line, column: 1 })
+    editor.revealLineInCenter(reveal.line)
+    editor.focus()
+  }, [reveal])
 
   useEffect(() => {
     monaco.editor.setTheme(isDark ? 'vs-dark' : 'vs')
