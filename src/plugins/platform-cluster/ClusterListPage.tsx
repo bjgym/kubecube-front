@@ -1,3 +1,4 @@
+import { kubeTarget } from '@/domain/cluster-safety'
 import type { Context } from '@deepseek-ai/cordis'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -358,7 +359,14 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
                 </span>
               </Tooltip>
               {actions.canRetry ? (
-                <Button type="link" size="small" onClick={() => retryMutation.mutate(cluster.clusterName)}>
+                <Button
+                  type="link"
+                  size="small"
+                  loading={retryMutation.isPending && retryMutation.variables === cluster.clusterName}
+                  disabled={retryMutation.isPending}
+                  title={cluster.statusReason || '上次接入失败，请核对集群状态与凭据'}
+                  onClick={() => retryMutation.mutate(cluster.clusterName)}
+                >
                   重试接入
                 </Button>
               ) : null}
@@ -457,8 +465,23 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
             namespaceForm.submit()
             return
           }
-          void query.refetch()
-          setOnboardOpen(false)
+          const name = registerName.trim()
+          if (!name) {
+            void message.warning('请填写注册时的集群标识')
+            return
+          }
+          void query.refetch().then((result) => {
+            if (result.isError) {
+              void message.error('读取失败，请重试')
+              return
+            }
+            if (!result.data?.items.some((c) => c.clusterName === name)) {
+              void message.warning(name + ' 尚未报到，请核对命令、令牌有效期及网络，必要时重新生成命令')
+              return
+            }
+            setKeyword(name)
+            setOnboardOpen(false)
+          })
         }}
       >
         <Radio.Group
@@ -542,7 +565,8 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
           </Form.Item>
         </Form>
         <Typography.Text type="secondary" className="block text-xs">
-          接入方式与 KubeConfig 属于平台持有的凭据，不在此处修改；需要更换凭据时按对应方式重新接入。
+          接入方式与 KubeConfig
+          属于平台持有的凭据，不在此处修改；更换凭据前请先核实目标和业务，保留工作负载，切勿删除集群资源。确认新凭据有效后再由管理员按原接入方式重新接入，并核查状态。
         </Typography.Text>
       </Modal>
 
@@ -555,6 +579,57 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
 // the platform does not manage. The credential only needs full rights inside
 // that namespace — the backend proves it with a dry-run before accepting, and
 // refuses with the missing verbs if the credential is short.
+function KubeFile({ load }: { load: (text: string) => void }) {
+  return (
+    <>
+      <AntdUpload
+        accept=".yaml,.yml,.conf,.config"
+        showUploadList={false}
+        beforeUpload={async (file) => {
+          if (file.size > 1024 * 1024) {
+            void message.warning('KubeConfig 文件不能超过 1 MiB')
+            return false
+          }
+          try {
+            const text = await file.text()
+            kubeTarget(text)
+            load(text)
+            void message.success('文件已解析，提交后验证目标权限')
+          } catch (e) {
+            void message.error(userFacingError(e))
+          }
+          return false
+        }}
+      >
+        <Button icon={<UploadIcon size={14} />}>选择配置文件</Button>
+      </AntdUpload>
+      <Form.Item shouldUpdate noStyle>
+        {({ getFieldValue }) => {
+          const text = getFieldValue('kubeConfig')
+          if (!text) return null
+          try {
+            const t = kubeTarget(text)
+            return (
+              <Alert
+                type="info"
+                message={[
+                  '上下文 ' + t.active,
+                  '集群 ' + t.cluster,
+                  t.endpoint,
+                  getFieldValue('managedNamespace') ? '目标空间 ' + getFieldValue('managedNamespace') : '完整集群接入',
+                ].join(' · ')}
+                description="文件解析完成。提交后由平台验证权限，请在集群列表核对接入进度与验证结果。"
+              />
+            )
+          } catch (e) {
+            return <Alert type="warning" message={userFacingError(e)} />
+          }
+        }}
+      </Form.Item>
+    </>
+  )
+}
+
 function NamespaceOnboardForm({
   form,
   onSubmit,
@@ -602,11 +677,22 @@ function NamespaceOnboardForm({
         <Form.Item
           name="kubeConfig"
           label="KubeConfig"
-          rules={[{ required: true, message: '请输入 KubeConfig' }]}
+          rules={[
+            { required: true, message: '请输入 KubeConfig' },
+            {
+              validator: async (_, text) => {
+                if (text) {
+                  if (new Blob([text]).size > 1024 * 1024) throw new Error('文件不能超过 1 MiB')
+                  kubeTarget(text)
+                }
+              },
+            },
+          ]}
           extra="平台会保存这份凭据用于访问该命名空间，请确认它属于你愿意交由平台持有的账号。"
         >
           <Input.TextArea rows={8} className="font-mono" placeholder="粘贴 KubeConfig 内容" />
         </Form.Item>
+        <KubeFile load={(text) => form.setFieldValue('kubeConfig', text)} />
       </Form>
     </>
   )
@@ -657,30 +743,22 @@ function PushOnboardForm({ form, onSubmit }: { form: ReturnType<typeof Form.useF
         <Form.Item
           name="kubeConfig"
           label="KubeConfig"
-          rules={[{ required: true, message: '请输入 KubeConfig' }]}
+          rules={[
+            { required: true, message: '请输入 KubeConfig' },
+            {
+              validator: async (_, text) => {
+                if (text) {
+                  if (new Blob([text]).size > 1024 * 1024) throw new Error('文件不能超过 1 MiB')
+                  kubeTarget(text)
+                }
+              },
+            },
+          ]}
           extra="平台会保存这份凭据用于持续访问该集群，请确认它属于你愿意交由平台持有的账号。"
         >
           <Input.TextArea rows={8} className="font-mono" placeholder="粘贴 KubeConfig 内容" />
         </Form.Item>
-        <AntdUpload
-          accept=".yaml,.yml,.conf,.config"
-          showUploadList={false}
-          beforeUpload={async (file) => {
-            if (file.size > 1024 * 1024) {
-              void message.warning('KubeConfig 文件不能超过 1 MiB')
-              return false
-            }
-            try {
-              form.setFieldValue('kubeConfig', await file.text())
-              void message.success('KubeConfig 已读取')
-            } catch {
-              void message.error('配置文件读取失败')
-            }
-            return false
-          }}
-        >
-          <Button icon={<UploadIcon size={14} />}>选择配置文件</Button>
-        </AntdUpload>
+        <KubeFile load={(text) => form.setFieldValue('kubeConfig', text)} />
       </Form>
     </>
   )

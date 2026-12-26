@@ -1,6 +1,7 @@
+import { labelPatch, nodeInputError } from '@/domain/cluster-safety'
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Descriptions, Form, Input, Modal, Table, Typography, message } from 'antd'
+import { Button, Descriptions, Form, Input, Modal, Space, Table, Typography, message } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { FileCode2, Pencil, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
@@ -69,15 +70,19 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
     queryKey: ['node-detail', clusterName, nodeName],
     queryFn: () => resourceApi.get(nodeDefinition, { cluster: clusterName, name: nodeName }),
   })
+  const [podLimit, setPodLimit] = useState(1000)
+  const labels = Form.useWatch('labels', form) || ''
+  const taints = Form.useWatch('taints', form) || ''
+  const error = nodeInputError(labels) || nodeInputError(taints, true)
   const podsQuery = useQuery({
-    queryKey: ['node-pods', clusterName, nodeName],
+    queryKey: ['node-pods', clusterName, nodeName, podLimit],
     queryFn: () =>
       resourceApi.list(
         clusterPodDefinition,
         { cluster: clusterName },
         {
           pageNum: 1,
-          pageSize: 1000,
+          pageSize: podLimit,
           fieldSelector: `spec.nodeName=${nodeName}`,
         },
       ),
@@ -89,7 +94,10 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
         nodeDefinition,
         { cluster: clusterName, name: nodeName },
         {
-          metadata: { labels: parseEntries(values.labels) },
+          metadata: {
+            resourceVersion: node?.metadata.resourceVersion,
+            labels: labelPatch(node?.metadata.labels || {}, parseEntries(values.labels)),
+          },
           spec: { taints: parseTaints(values.taints) },
         },
         'merge',
@@ -102,7 +110,25 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
   })
   const conditions = Array.isArray(record(node?.status).conditions) ? record(node?.status).conditions : []
   const podColumns: TableColumnsType<KubeResource> = [
-    { title: 'Pod', key: 'name', dataIndex: ['metadata', 'name'] },
+    {
+      title: 'Pod',
+      key: 'name',
+      render: (_, p) => (
+        <Button
+          type="link"
+          onClick={() =>
+            void ctx.router.navigate(
+              '/control/pods/' +
+                encodeURIComponent(p.metadata.name) +
+                '/info?' +
+                new URLSearchParams({ cluster: clusterName, namespace: p.metadata.namespace || '' }),
+            )
+          }
+        >
+          {p.metadata.name}
+        </Button>
+      ),
+    },
     { title: '空间', key: 'namespace', width: 180, render: (_value, pod) => pod.metadata.namespace || '—' },
     {
       title: '状态',
@@ -246,7 +272,16 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
           </Panel>
           <Panel className="mt-4">
             <PanelToolbar
-              start={<SectionTitle>节点上的 Pod</SectionTitle>}
+              start={
+                <Space>
+                  <SectionTitle>节点上的 Pod</SectionTitle>已载入 {podsQuery.data?.items.length ?? 0} /{' '}
+                  {podsQuery.data?.total ?? '总数未知'}{' '}
+                  {((podsQuery.data?.total ?? 0) > (podsQuery.data?.items.length ?? 0) ||
+                    (!podsQuery.data?.total && podsQuery.data?.items.length === podLimit)) && (
+                    <Button onClick={() => setPodLimit((v) => v + 1000)}>继续加载</Button>
+                  )}
+                </Space>
+              }
               end={
                 <Button icon={<RefreshCw size={14} />} loading={podsQuery.isFetching} onClick={() => void podsQuery.refetch()}>
                   刷新
@@ -274,15 +309,34 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
         confirmLoading={updateMutation.isPending}
         destroyOnHidden
         onCancel={() => setEditOpen(false)}
-        onOk={() => form.submit()}
+        okButtonProps={{ disabled: !!error }}
+        onOk={() => !error && form.submit()}
       >
-        <Form form={form} layout="vertical" onFinish={(values) => updateMutation.mutate(values)}>
+        <Form form={form} layout="vertical" onFinish={(values) => !error && updateMutation.mutate(values)}>
           <Form.Item name="labels" label="Labels（每行 key=value）">
             <Input.TextArea rows={6} className="font-mono" />
           </Form.Item>
           <Form.Item name="taints" label="Taints（每行 key=value:effect）">
             <Input.TextArea rows={5} className="font-mono" placeholder="dedicated=gpu:NoSchedule" />
           </Form.Item>
+          <Typography.Paragraph>省略 effect 取 NoSchedule，阻止新的不匹配 Pod 调度。NoExecute 也可能驱逐现有 Pod。</Typography.Paragraph>
+          {error ? (
+            <Typography.Text type="danger">{error}</Typography.Text>
+          ) : (
+            <div className="break-all">
+              {Object.entries(labelPatch(node?.metadata.labels || {}, parseEntries(labels)))
+                .filter(([k, v]) => node?.metadata.labels?.[k] !== v)
+                .map(([k, v]) => (
+                  <div key={k}>{v === null ? '删除标签 ' + k : '设置标签 ' + k + '=' + v}</div>
+                ))}
+              <strong>保存后的污点（{parseTaints(taints).length}）</strong>
+              {parseTaints(taints).map((t, i) => (
+                <div key={i}>
+                  {t.key}={t.value || ''} · {t.effect}
+                </div>
+              ))}
+            </div>
+          )}
         </Form>
       </Modal>
       <YamlEditorModal

@@ -1,5 +1,9 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
-import { Alert, Button, Space, Tag, Typography, message } from 'antd'
+import { kubeTarget } from '@/domain/cluster-safety'
+import { useQuery } from '@tanstack/react-query'
+import { resourceApi } from '@/api/resource'
+import { clusterPodDefinition } from '../platform-cluster/definitions'
+import { Alert, Button, Select, Input, Space, Tag, Typography, message } from 'antd'
 import { CloudDownload, FileCode2, Link, TerminalSquare } from 'lucide-react'
 import { useState } from 'react'
 import { userApi } from '@/api/auth'
@@ -25,6 +29,7 @@ function extractConfig(value: unknown): string {
   }
   if (value && typeof value === 'object') {
     const record = value as Record<string, unknown>
+    if (record.kind === 'Config') return JSON.stringify(record)
     for (const key of ['kubeconfig', 'config', 'content', 'data']) {
       if (typeof record[key] === 'string') return extractConfig(record[key])
     }
@@ -57,6 +62,22 @@ function downloadText(content: string, filename: string) {
 function ToolsPage({ ctx }: { ctx: Context }) {
   const scope = useScopeState()
   const [downloading, setDownloading] = useState(false)
+  const [context, setContext] = useState('')
+  const [pod, setPod] = useState('')
+  const space = scope.allNamespaces ? '' : scope.namespace
+  const podQuery = useQuery({
+    queryKey: ['tool-pods', scope.cluster, space],
+    enabled: Boolean(scope.cluster && space),
+    queryFn: () =>
+      resourceApi.list(
+        { ...clusterPodDefinition, namespaced: true },
+        { cluster: scope.cluster, namespace: space },
+        { pageNum: 1, pageSize: 1000 },
+        { silent: true },
+      ),
+  })
+  const pods = (podQuery.data?.items || []).map((item) => ({ value: item.metadata.name }))
+  const selectedPod = pods.some((p) => p.value === pod) ? pod : ''
   const [downloadError, setDownloadError] = useState('')
 
   const downloadKubeconfig = async () => {
@@ -65,8 +86,9 @@ function ToolsPage({ ctx }: { ctx: Context }) {
     try {
       const response = await userApi.downloadKubeconfigs(scope.cluster || undefined)
       const content = await readKubeconfig(response.data)
+      kubeTarget(content)
       downloadText(content, scope.cluster ? `kubeconfig-${scope.cluster}.yaml` : 'kubeconfig-all-clusters.yaml')
-      void message.success('kubeconfig 已下载，请按配置步骤完成安装')
+      void message.success('kubeconfig 下载已开始，请按配置步骤完成安装')
     } catch (reason) {
       setDownloadError(userFacingError(reason))
     } finally {
@@ -129,6 +151,13 @@ function ToolsPage({ ctx }: { ctx: Context }) {
             </div>
             <div>
               <SectionTitle className="mb-3">快捷入口</SectionTitle>
+              {!scope.cluster && <p>请先在顶部工作空间中选择集群。</p>}
+              {(!ctx.actions.has('yaml') || !ctx.actions.has('shell')) && (
+                <p>
+                  {!ctx.actions.has('yaml') ? 'YAML 编排 ' : ''}
+                  {!ctx.actions.has('shell') ? 'Cloud Shell ' : ''}入口不可用，请在插件控制台检查启用状态和使用权限。
+                </p>
+              )}
               <Space wrap>
                 <Button
                   icon={<FileCode2 size={14} />}
@@ -206,29 +235,61 @@ function ToolsPage({ ctx }: { ctx: Context }) {
 
       <Panel className="mt-4">
         <PanelBody>
-          <Section title="常用命令速查" description="点击复制；示例空间已按当前工作空间填充">
+          <Section title="常用命令速查" description="先核对 kubectl 当前上下文。写入前请检查文件内的集群级资源和空间。">
+            <Space wrap className="mb-3">
+              <span>
+                {scope.cluster || '未选集群'} / {space || '请先选择具体空间'}
+              </span>
+              <Select
+                showSearch
+                allowClear
+                className="min-w-48"
+                aria-label="选择诊断 Pod"
+                placeholder="选择诊断 Pod"
+                value={selectedPod || undefined}
+                options={pods}
+                onChange={setPod}
+                disabled={!space}
+                loading={podQuery.isLoading}
+              />
+              <Input
+                aria-label="本机目标上下文"
+                placeholder="填写本机目标上下文"
+                value={context}
+                onChange={(e) => setContext(e.target.value)}
+              />
+            </Space>
+            {podQuery.isError && <Button onClick={() => void podQuery.refetch()}>重新加载 Pod</Button>}
             <div className="grid gap-3 lg:grid-cols-2">
-              {quickCommands(scope.namespace).map((entry) => (
-                <Card key={entry.id}>
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <Typography.Text strong>{entry.title}</Typography.Text>
-                    <Button
-                      type="text"
-                      size="small"
-                      aria-label={`复制${entry.title}命令`}
-                      onClick={() => void copy(entry.command, `${entry.title}命令`)}
-                    >
-                      复制
-                    </Button>
-                  </div>
-                  <CodeBlock maxHeight="none" className="p-2">
-                    {entry.command}
-                  </CodeBlock>
-                  <Typography.Text type="secondary" className="mt-2 block text-xs">
-                    {entry.description}
-                  </Typography.Text>
-                </Card>
-              ))}
+              {quickCommands(space)
+                .map((entry) => ({
+                  ...entry,
+                  command: entry.command
+                    .replace('<pod-name>', selectedPod || '<pod-name>')
+                    .replace('<context>', /^[a-zA-Z0-9_][a-zA-Z0-9_./:@-]*$/.test(context) ? context : '<context>'),
+                }))
+                .map((entry) => (
+                  <Card key={entry.id}>
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <Typography.Text strong>{entry.title}</Typography.Text>
+                      <Button
+                        type="text"
+                        size="small"
+                        aria-label={`复制${entry.title}命令`}
+                        disabled={entry.command.includes('<') || (entry.id === 'apply' && !scope.cluster)}
+                        onClick={() => void copy(entry.command, `${entry.title}命令`)}
+                      >
+                        复制
+                      </Button>
+                    </div>
+                    <CodeBlock maxHeight="none" className="p-2">
+                      {entry.command}
+                    </CodeBlock>
+                    <Typography.Text type="secondary" className="mt-2 block text-xs">
+                      {entry.description}
+                    </Typography.Text>
+                  </Card>
+                ))}
             </div>
           </Section>
         </PanelBody>

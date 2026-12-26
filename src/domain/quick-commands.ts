@@ -15,7 +15,7 @@ export interface QuickCommand {
 }
 
 export function quickCommands(namespace: string): QuickCommand[] {
-  const space = namespace || 'default'
+  const space = namespace || '<namespace>'
   return [
     { id: 'nodes', title: '查看集群节点', command: 'kubectl get nodes -o wide', description: '查看节点状态、角色、内外网地址与版本信息。' },
     {
@@ -45,7 +45,7 @@ export function quickCommands(namespace: string): QuickCommand[] {
     {
       id: 'apply',
       title: '应用 YAML 配置',
-      command: 'kubectl apply -f resource.yaml',
+      command: 'kubectl --context <context> apply -n ' + space + ' -f resource.yaml',
       description: '以声明式方式创建或更新 YAML 中描述的 Kubernetes 资源。',
     },
     { id: 'crd', title: '查看自定义资源', command: 'kubectl get crd', description: '列出集群中已经注册的 CustomResourceDefinition。' },

@@ -56,7 +56,8 @@ describe('namespace-grain cluster onboarding', () => {
 
     fireEvent.click(within(dialog).getByRole('radio', { name: /命名空间接入/ }))
 
-    const kubeConfig = 'apiVersion: v1\nkind: Config'
+    const kubeConfig =
+      'apiVersion: v1\nkind: Config\ncurrent-context: chosen\ncontexts:\n- name: chosen\n  context: {cluster: two}\nclusters:\n- name: one\n  cluster: {server: https://one.local}\n- name: two\n  cluster: {server: https://two.local:6443}'
     fireEvent.change(within(dialog).getByLabelText('集群标识'), { target: { value: 'vendor-suzhou' } })
     fireEvent.change(within(dialog).getByLabelText('命名空间'), { target: { value: 'vendor-prod' } })
     fireEvent.change(within(dialog).getByLabelText('KubeConfig'), { target: { value: kubeConfig } })

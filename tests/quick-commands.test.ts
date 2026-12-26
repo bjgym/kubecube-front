@@ -8,8 +8,8 @@ describe('quick commands', () => {
     expect(commands.find((entry) => entry.id === 'logs')?.command).toBe('kubectl logs -f <pod-name> -n online-shop')
   })
 
-  it('falls back to default when no space is selected', () => {
-    expect(quickCommands('').find((entry) => entry.id === 'namespace-pods')?.command).toBe('kubectl get pods -n default')
+  it('requires a target when all namespaces are selected', () => {
+    expect(quickCommands('').find((entry) => entry.id === 'namespace-pods')?.command).toBe('kubectl get pods -n <namespace>')
   })
 
   it('offers the eight commands the console documented', () => {
