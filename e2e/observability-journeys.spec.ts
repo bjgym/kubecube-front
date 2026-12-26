@@ -65,6 +65,10 @@ async function open(page: Page, path: string, scenario = '', params = 'online-sh
       }
       if (/\/(query|audit|_search|prometheusrules|alertmanagerconfigs)(\/|$)/.test(url))
         await browser.observeRequest({ url, params, body: req.data ? JSON.parse(req.data) : undefined })
+      if (scenario === 'credentials' && url.endsWith('/secrets/channel-secret')) {
+        await browser.observeRequest({ url })
+        return ok({ data: { valid: 'redacted-placeholder' } })
+      }
       if (scenario === 'rule' && url.includes('/prometheusrules/') && req.method.toLowerCase() === 'get') fail('read-rule')
       if (scenario === 'receiver' && url.endsWith('/alertmanagerconfigs') && req.method.toLowerCase() === 'get') {
         const response = await mock(req)
@@ -310,3 +314,49 @@ test('receiver routing and channel checks do not modify the backup destination',
     },
   })
 })
+
+test('credential preflight rejects a missing key and never prints a credential value', async ({ page }) => {
+  const calls = await open(page, '/control/AlertmanagerConfig/list', 'credentials')
+  await page.getByRole('button', { name: '新增告警策略组' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('combobox').nth(1).click()
+  await page.locator('.ant-select-item-option').filter({ hasText: '邮件' }).click()
+  await dialog.getByPlaceholder('ops@example.com').fill('ops@example.com')
+  await dialog.getByLabel('SMTP 用户名').fill('operator')
+  await dialog.getByLabel(/凭据 Secret 名称/).fill('channel-secret')
+  const key = dialog.getByLabel('凭据 Secret 键')
+  await key.fill('absent')
+  const check = dialog.getByRole('button', { name: '预检此渠道' })
+  await check.click()
+  await expect(dialog).toContainText('Secret 中找不到指定的有效键')
+  await expect(dialog).not.toContainText('redacted-placeholder')
+  expect(calls.some((c) => c.url.includes('/alertmanagerconfigs') && c.body)).toBe(false)
+  await key.fill('valid')
+  await expect(dialog).not.toContainText('最近验证')
+  await dialog.getByRole('switch').first().click()
+  await check.click()
+  await expect(dialog).toContainText('服务端配置校验通过 · 仅发送告警')
+  await expect(dialog).not.toContainText('redacted-placeholder')
+  expect(calls.filter((c) => c.url.endsWith('/secrets/channel-secret')).map((c) => c.url)).toEqual(
+    Array(2).fill('/api/v1/cube/proxy/clusters/production-shanghai/api/v1/namespaces/online-business/secrets/channel-secret'),
+  )
+  expect(calls.filter((c) => c.body && c.url.includes('/alertmanagerconfigs')).map((c) => c.params?.dryRun)).toEqual(['All'])
+})
+for (const source of ['task', 'pod']) {
+  test(source + ' detail opens log search with exact scope and target filters', async ({ page }) => {
+    const calls = await open(page, source === 'task' ? '/control/logconfigs/shop-stdout/info' : '/control/pods/shop-web-00-x7d9f/log')
+    await page.getByRole('button', { name: source === 'task' ? '按任务查询日志' : '按 Pod 和容器查询日志' }).click()
+    await expect(page).toHaveURL(/lens\/normal/)
+    const filters = () => calls.find((c) => c.url.endsWith('/_search'))?.body?.filters?.map((f) => [f.key, f.value])
+    await expect.poll(filters).toEqual([
+      ['cluster_name', 'production-shanghai'],
+      ['namespace', 'online-shop'],
+      ...(source === 'task'
+        ? [['logconfig', 'shop-stdout']]
+        : [
+            ['pod', 'shop-web-00-x7d9f'],
+            ['container', 'app'],
+          ]),
+    ])
+  })
+}
