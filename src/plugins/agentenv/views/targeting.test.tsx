@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { vi, expect, it, afterEach } from 'vitest'
 import { RunsView } from '../views/RunsView'
+import { LLMConfigView } from './LLMConfigView'
 import { MaskedPrivateKey } from '../components/AccessGuide'
 import { AgentEnvApi } from '../domain/api'
 import { effectiveExpiry, providerAvailable, wireAllowed, runActive } from '../domain/targets'
@@ -32,6 +33,35 @@ function mount(selected: string, items: unknown[], ready = false) {
   )
   return { api, onSelectEnvironment }
 }
+it('loads cross-environment usage before deleting a provider and blocks referenced keys', async () => {
+  const api = {
+    listEnvironments: vi.fn().mockResolvedValue({ items: [] }),
+    listLLMProviders: vi
+      .fn()
+      .mockResolvedValue({
+        items: [
+          { id: 9, name: 'my-provider', scope: 'platform', enabled: true, protocol: 'openai', wire_api: 'openai-chat', allowed_models: [] },
+        ],
+      }),
+    getLLMProviderUsage: vi.fn().mockResolvedValue({ templates: 3, keys: 6, active_keys: 4 }),
+    deleteLLMProvider: vi.fn(),
+  }
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <LLMConfigView
+        context={{ api: api as unknown as AgentEnvApi, scope, platformAdmin: true }}
+        selectedEnvId=""
+        onSelectEnvironment={vi.fn()}
+      />
+    </QueryClientProvider>,
+  )
+  fireEvent.click(await screen.findByRole('button', { name: /删\s*除/ }))
+  await screen.findByText(/关联模板 3 个.*虚拟 Key 6 个.*有效 4 个/)
+  const confirm = screen.getByRole('button', { name: '确认删除' }) as HTMLButtonElement
+  expect(confirm.disabled).toBe(true)
+  expect(api.getLLMProviderUsage).toHaveBeenCalledWith(9, expect.anything())
+  expect(api.deleteLLMProvider).not.toHaveBeenCalled()
+})
 it('does not redirect a missing deep link to a same-name environment', async () => {
   const { api, onSelectEnvironment } = mount('old', [{ name: 'shop', id: 'new', status: 'running' }])
   await screen.findByText(/无法使用环境 old/)

@@ -105,11 +105,15 @@ export function LLMConfigView({
       context.scope.tenant &&
       (!provider || (provider.scope === 'tenant' && provider.tenant === context.scope.tenant)),
     )
-  const templates = useQuery({
-    queryKey: ['agentenv', 'env-templates', context.scope.cluster],
-    queryFn: ({ signal }) => context.api.listEnvTemplates({ signal }),
-    enabled: canManage(),
+  const [removeTarget, setRemoveTarget] = useState<LLMProvider | null>(null)
+  const usage = useQuery({
+    queryKey: ['agentenv', 'provider-usage', removeTarget?.id, context.scope.tenant],
+    queryFn: ({ signal }) => context.api.getLLMProviderUsage(removeTarget!.id, { signal }),
+    enabled: Boolean(removeTarget) && canManage(removeTarget ?? undefined),
+    retry: false,
   })
+  const deletionBlocked =
+    !removeTarget || !canManage(removeTarget) || !usage.data || usage.isFetching || usage.isError || usage.data.keys > 0
   const environments = useAgentEnvEnvironments(context, selectedEnvId, onSelectEnvironment)
   const providers = useQuery({
     queryKey: ['agentenv', 'llm-providers'],
@@ -195,6 +199,7 @@ export function LLMConfigView({
   const removeProvider = useMutation({
     mutationFn: (id: number) => context.api.deleteLLMProvider(id),
     onSuccess: async () => {
+      setRemoveTarget(null)
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'llm-providers'] })
       void message.success('LLM Provider 已删除')
     },
@@ -410,18 +415,16 @@ export function LLMConfigView({
                         >
                           编辑
                         </Button>
-                        <Popconfirm
-                          title={`删除 Provider ${row.name}？`}
+                        <Button
+                          type="link"
+                          danger
+                          size="small"
                           disabled={!canManage(row)}
-                          description={`删除会影响依赖该上游的实例。可见模板 ${templates.data?.items.filter((t) => t.llm_provider_id === row.id).length ?? '未知'} 个，当前环境虚拟 Key ${keys.data?.items.filter((k) => k.provider_id === row.id).length ?? '未知'} 个。其他环境请另行核对。`}
-                          okText="删除"
-                          cancelText="取消"
-                          onConfirm={() => removeProvider.mutate(row.id)}
+                          icon={<Trash2 size={13} />}
+                          onClick={() => setRemoveTarget(row)}
                         >
-                          <Button type="link" danger size="small" disabled={!canManage(row)} icon={<Trash2 size={13} />}>
-                            删除
-                          </Button>
-                        </Popconfirm>
+                          删除
+                        </Button>
                       </Space>
                     ),
                   },
@@ -525,6 +528,45 @@ export function LLMConfigView({
         </PanelBody>
       </Panel>
 
+      <Modal
+        open={Boolean(removeTarget)}
+        title={'删除 Provider ' + (removeTarget?.name ?? '') + '？'}
+        okText="确认删除"
+        cancelText="取消"
+        okButtonProps={{ danger: true, disabled: deletionBlocked }}
+        confirmLoading={removeProvider.isPending}
+        onCancel={() => setRemoveTarget(null)}
+        onOk={() => {
+          if (removeTarget && !deletionBlocked) removeProvider.mutate(removeTarget.id)
+        }}
+      >
+        {removeTarget && !canManage(removeTarget) ? (
+          <Alert type="error" title="工作空间已切换，请关闭后重新核对权限" />
+        ) : usage.error ? (
+          <Alert
+            type="error"
+            title="依赖读取失败"
+            description={errorMessage(usage.error)}
+            action={<Button onClick={() => void usage.refetch()}>重试</Button>}
+          />
+        ) : usage.isFetching ? (
+          '正在统计所有环境的引用…'
+        ) : (
+          usage.data && (
+            <Alert
+              type="warning"
+              title={`关联模板 ${usage.data.templates} 个 · 所有环境虚拟 Key ${usage.data.keys} 个（有效 ${usage.data.active_keys} 个）`}
+              description={
+                usage.data.keys
+                  ? '仍有虚拟 Key 记录，含已吊销或已过期的历史记录。系统保留引用时无法删除，可先停用上游。'
+                  : usage.data.templates
+                    ? '删除后引用此上游的模板无法再签发密钥。建议先改绑。'
+                    : '删除后无法通过此上游签发新密钥。'
+              }
+            />
+          )
+        )}
+      </Modal>
       <Modal
         open={providerOpen}
         title={editingProvider ? `编辑 Provider：${editingProvider.name}` : '新增上游 LLM Provider'}

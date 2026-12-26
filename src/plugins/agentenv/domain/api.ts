@@ -696,6 +696,10 @@ export class AgentEnvApi {
     return this.request('PUT', `/v1/llm/providers/${id}`, payload)
   }
 
+  getLLMProviderUsage(id: number, options?: RequestOptions): Promise<{ templates: number; keys: number; active_keys: number }> {
+    return this.request('GET', `/v1/llm/providers/${id}/usage`, undefined, options)
+  }
+
   deleteLLMProvider(id: number): Promise<void> {
     return this.request('DELETE', `/v1/llm/providers/${id}`)
   }
