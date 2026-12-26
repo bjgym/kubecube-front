@@ -1,24 +1,22 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Segmented, Select, Typography } from 'antd'
 import { RefreshCw } from 'lucide-react'
-import { useState } from 'react'
-import { monitorApi } from '@/api/observability'
-import { useScopeState } from '@/shell/scope-service'
+import { useState, useContext } from 'react'
+import { ScopeContext, useScopeState } from '@/shell/scope-service'
+import { TargetStatus, usePromTargets } from './MonitoringTarget'
 import { useCompactLayout } from '@/shell/use-media-query'
-import { ErrorState, EmptyState, LoadingState } from '@/shell/components/feedback.tsx'
+import { EmptyState } from '@/shell/components/feedback.tsx'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { Metric, MetricGroup, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import {
   buildChartDefinitions,
   buildMetricDefinitions,
   instantValue,
-  queryStep,
   resultSeries,
   type PrometheusContext,
 } from '@/domain/dashboard/prometheus'
 import { chartOption, formatMetric } from '@/domain/dashboard/charts'
-import type { ChartDefinition, ChartState, MetricDefinition } from '@/domain/dashboard/parser'
-import { userFacingError } from '../shared'
+
 import { EChart } from '@/shell/components/EChart.tsx'
 import { DashboardPanels } from './DashboardPanels'
 
@@ -37,84 +35,78 @@ const REFRESH = [
   { label: '5 分钟', value: 300_000 },
 ]
 
-interface DashboardData {
-  metrics: Array<MetricDefinition & { value: number | null }>
-  charts: Array<{ definition: ChartDefinition; state: ChartState }>
-}
-
-async function queryDashboard(context: PrometheusContext, rangeMinutes: number): Promise<DashboardData> {
+export function BuiltInDashboard({
+  context,
+  rangeMinutes,
+  refreshMs,
+}: {
+  context: PrometheusContext
+  rangeMinutes: number
+  refreshMs: number
+}) {
   const charts = buildChartDefinitions(context)
   const metrics = buildMetricDefinitions(context, charts)
-  const end = Date.now()
-  const start = end - rangeMinutes * 60_000
-  const [metricValues, chartValues] = await Promise.all([
-    Promise.all(metrics.map((metric) => monitorApi.query({ query: metric.query, time: end / 1000 }))),
-    Promise.all(
-      charts.map(async (definition) => {
-        const query = definition.queries[0]!
-        const response = await monitorApi.queryRange({
-          query: query.query,
-          start: start / 1000,
-          end: end / 1000,
-          step: queryStep(end - start),
-        })
-        return { definition, state: { series: resultSeries(response, query), loading: false, error: '' } }
-      }),
-    ),
-  ])
-  return {
-    metrics: metrics.map((metric, index) => ({ ...metric, value: instantValue(metricValues[index]) })),
-    charts: chartValues,
-  }
-}
+  const results = usePromTargets(
+    ['monitoring-dashboard', context.cluster, context.namespace, context.instance],
+    [
+      ...metrics.map((metric) => ({ panelId: metric.key, targetIndex: 0, instant: true, query: metric.query })),
+      ...charts.flatMap((chart) =>
+        chart.queries.map((target, targetIndex) => ({ panelId: chart.key, targetIndex, instant: false, query: target.query })),
+      ),
+    ],
+    rangeMinutes,
+    refreshMs,
+    !!context.cluster,
+  )
 
-function BuiltInDashboard({ context, rangeMinutes, refreshMs }: { context: PrometheusContext; rangeMinutes: number; refreshMs: number }) {
-  const query = useQuery({
-    queryKey: ['monitoring-dashboard', context.cluster, context.namespace, rangeMinutes],
-    queryFn: () => queryDashboard(context, rangeMinutes),
-    enabled: Boolean(context.cluster && context.namespace),
-    refetchInterval: refreshMs || false,
-  })
   return (
     <>
-      {query.isError ? (
-        <div className="mb-4">
-          <ErrorState title="内置指标加载失败。" description={userFacingError(query.error)} onRetry={() => void query.refetch()} />
-        </div>
-      ) : null}
-      {query.data?.metrics.length ? (
-        <MetricGroup aria-label="核心指标">
-          {query.data.metrics.map((metric) => {
-            const formatted = formatMetric(metric.value, metric.unit)
-            return (
+      <MetricGroup aria-label="核心指标">
+        {metrics.map((metric, i) => {
+          const target = results[i]!
+          const formatted = formatMetric(instantValue(target.data), metric.unit)
+          return (
+            <div key={metric.key} className="min-w-0">
               <Metric
-                key={metric.key}
                 label={metric.label}
                 value={formatted.value}
                 suffix={formatted.unit}
                 caption={metric.caption}
-                loading={query.isLoading}
+                loading={target.isLoading}
               />
-            )
-          })}
-        </MetricGroup>
-      ) : null}
+              <TargetStatus target={target} label={metric.label} />
+            </div>
+          )
+        })}
+      </MetricGroup>
+
       <div className="mt-4 grid gap-4 xl:grid-cols-2">
-        {(query.data?.charts || []).map(({ definition, state }) => (
-          <Panel key={definition.key}>
-            <PanelBody>
-              <Section title={definition.title} description={definition.description}>
-                {state.series.length ? (
-                  <EChart option={chartOption(definition, state)} ariaLabel={definition.title} />
-                ) : query.isLoading ? (
-                  <LoadingState text="正在加载监控数据" minHeight={280} />
-                ) : (
-                  <EmptyState text="暂无监控数据" minHeight={280} />
-                )}
-              </Section>
-            </PanelBody>
-          </Panel>
-        ))}
+        {charts.map((definition, index) => {
+          const chartIndex = metrics.length + charts.slice(0, index).reduce((n, c) => n + c.queries.length, 0)
+          const seriesTargets = results.slice(chartIndex, chartIndex + definition.queries.length)
+
+          const state = {
+            series: seriesTargets.flatMap((target, index) => (target.data ? resultSeries(target.data, definition.queries[index]!) : [])),
+            error: '',
+            loading: false,
+          }
+          return (
+            <Panel key={definition.key}>
+              <PanelBody>
+                <Section title={definition.title} description={definition.description}>
+                  {seriesTargets.map((target, index) => (
+                    <TargetStatus key={index} label={definition.queries[index]!.name} target={target} />
+                  ))}
+                  {state.series.length ? (
+                    <EChart option={chartOption(definition, state)} ariaLabel={definition.title} />
+                  ) : seriesTargets.every((t) => !t.dataUpdatedAt) ? null : (
+                    <EmptyState text="暂无监控数据" minHeight={280} />
+                  )}
+                </Section>
+              </PanelBody>
+            </Panel>
+          )
+        })}
       </div>
     </>
   )
@@ -122,6 +114,7 @@ function BuiltInDashboard({ context, rangeMinutes, refreshMs }: { context: Prome
 
 export function DashboardPage() {
   const scope = useScopeState()
+  const service = useContext(ScopeContext)
   const queryClient = useQueryClient()
   const [rangeMinutes, setRangeMinutes] = useState(60)
   const compact = useCompactLayout(600)
@@ -196,10 +189,30 @@ export function DashboardPage() {
       {!scope.cluster ? (
         <Alert className="mb-4" type="warning" showIcon message="请先选择集群与空间" />
       ) : !scope.namespace ? (
-        <Alert className="mb-4" type="warning" showIcon message="请选择一个空间查看资源监控" />
+        <Alert
+          className="mb-4"
+          type="warning"
+          showIcon
+          message="请选择一个空间查看资源监控"
+          description={
+            <div>
+              指标按空间隔离，不提供全部空间汇总。切换空间将保留时间范围。
+              <Select
+                aria-label="选择监控空间"
+                showSearch
+                className="w-full max-w-sm"
+                placeholder="选择监控空间"
+                loading={scope.loading}
+                options={scope.namespaces.map((ns) => ({ label: ns.metadata.name, value: ns.metadata.name }))}
+                onChange={(value) => void service?.setNamespace(value)}
+              />
+            </div>
+          }
+        />
       ) : null}
       {ready ? (
         <DashboardPanels
+          key={scope.cluster + '/' + scope.namespace}
           contextKind="namespace"
           cluster={scope.cluster}
           namespace={scope.namespace}

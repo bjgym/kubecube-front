@@ -2,7 +2,8 @@ import { Alert, Button, Segmented, Select, Space, Statistic, Table, Typography }
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
 import { monitorApi } from '@/api/observability'
-import { ErrorState, EmptyState, LoadingState } from '@/shell/components/feedback.tsx'
+import { EmptyState, LoadingState } from '@/shell/components/feedback.tsx'
+import { TargetStatus, usePromTargets, type TargetResult } from './MonitoringTarget'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { useCompactLayout } from '@/shell/use-media-query'
 import { chartOption, formatMetric, statLink, tableCell, tableColumnLabel, tableLink } from '@/domain/dashboard/charts'
@@ -19,7 +20,7 @@ import {
   type DynamicPanel,
   type DynamicRow,
 } from '@/domain/dashboard/parser'
-import { tableFromResponses, resultSeries, queryStep } from '@/domain/dashboard/prometheus'
+import { tableFromResponses, resultSeries, instantValue } from '@/domain/dashboard/prometheus'
 import {
   dashboardResourceName,
   dashboardSpec,
@@ -77,6 +78,7 @@ export function DashboardPanels({
   refreshMs,
   contextValues,
   fallback,
+  componentSource,
 }: {
   contextKind: DashboardContextKind
   cluster: string
@@ -88,20 +90,28 @@ export function DashboardPanels({
   contextValues: Record<string, string>
   /** Rendered only when the Dashboard definition is missing, empty or failed. */
   fallback?: ReactNode
+  componentSource?: { dashboard: unknown; retry: () => void }
 }) {
   const resource = dashboardResourceName({ contextKind, workload, component })
   const definition = useQuery({
     queryKey: ['dashboard-definition', cluster, resource],
     queryFn: () => monitorApi.dashboard(cluster, resource),
-    enabled: Boolean(cluster),
+    enabled: Boolean(cluster && !componentSource),
+    retry: false,
     staleTime: 5 * 60_000,
   })
-  const spec = dashboardSpec(definition.data)
+  const spec = dashboardSpec(componentSource?.dashboard ?? definition.data)
+  const retryDefinition = (
+    <Button loading={definition.isFetching} onClick={() => (componentSource ? componentSource.retry() : void definition.refetch())}>
+      重试加载定义
+    </Button>
+  )
   const variables = useMemo(() => (spec ? parseVariables(spec) : []), [spec])
 
   // Variable options come from the same `label_values` request the CR declares.
   const variableQuery = useQuery({
-    queryKey: ['dashboard-variables', cluster, variables.map((variable) => variable.name).join(','), rangeMinutes],
+    queryKey: ['dashboard-variables', cluster, namespace, resource, variables.map((v) => [v.name, v.request]), rangeMinutes],
+    retry: false,
     queryFn: () => loadVariableOptions(variables, rangeMinutes),
     enabled: Boolean(cluster && variables.length),
   })
@@ -110,12 +120,12 @@ export function DashboardPanels({
   // Derived, not mutated in place: a variable the operator has not chosen yet
   // takes the value its own options and the page context imply.
   const values = useMemo(() => {
-    const merged = { ...contextValues, ...selected }
+    const merged = { ...contextValues }
     for (const variable of variables) {
-      if (merged[variable.name]) continue
       const options = buildVariableOptions(variableQuery.data?.[variable.name] || variable.options || [], variable.includeAll)
-      if (!options.length) continue
-      merged[variable.name] = selectVariableValue(options, contextValues[variable.name] || '', variable.includeAll)
+      const chosen = selected[variable.name]
+      if (chosen && options.includes(chosen)) merged[variable.name] = chosen
+      else if (options.length) merged[variable.name] = selectVariableValue(options, contextValues[variable.name] || '', variable.includeAll)
     }
     return merged
   }, [contextValues, selected, variables, variableQuery.data])
@@ -129,60 +139,48 @@ export function DashboardPanels({
   // One request per target, in the order the panels declare them; the results
   // are grouped back onto the panel they came from.
   const queries = panelQueries(shown, values)
-  const rangeMinutesKey = rangeMinutes
-  const panelQuery = useQuery({
-    queryKey: ['dashboard-panels', cluster, namespace, resource, rangeMinutesKey, queries.map((entry) => entry.query).join('|')],
-    queryFn: async () => {
-      const { start, end, stepMs } = windowFor(rangeMinutes)
-      const step = queryStep(stepMs)
-      const responses = await Promise.all(
-        queries.map((entry) =>
-          entry.instant
-            ? monitorApi.query({ query: entry.query, time: end })
-            : monitorApi.queryRange({ query: entry.query, start, end, step }),
-        ),
-      )
-      // Fold each response back onto its panel: a graph collects series, a
-      // table merges rows through its styles, a single stat reads one value.
-      const byPanel = new Map<string, unknown[]>()
-      queries.forEach((entry, index) => {
-        const list = byPanel.get(entry.panelId) || []
-        list.push(responses[index])
-        byPanel.set(entry.panelId, list)
-      })
-      return shown.map((row) => ({
-        ...row,
-        panels: row.panels.map((panel) => {
-          const responses = byPanel.get(panel.id) || []
-          if (panel.type === 'table') {
-            const table = tableFromResponses(responses, panel.targets, panel.tableStyles)
-            return { ...panel, tableRows: table.rows, tableColumns: table.columns }
-          }
-          if (panel.type === 'singleStat') {
-            return {
-              ...panel,
-              stats: panel.targets.map((target, index) => ({
-                name: target.legend || target.name,
-                value: responses[index] ? instantLast(responses[index]) : null,
-              })),
-            }
-          }
-          return {
-            ...panel,
-            state: {
-              series: panel.targets.flatMap((target, index) =>
-                responses[index] ? resultSeries(responses[index], { ...target, name: target.name, color: '' }) : [],
-              ),
-              loading: false,
-              error: '',
-            },
-          }
-        }),
-      }))
-    },
-    enabled: Boolean(cluster && queries.length),
-    refetchInterval: refreshMs || false,
+  const results = usePromTargets(
+    ['dashboard-panels', cluster, namespace, resource],
+    queries,
+    rangeMinutes,
+    refreshMs,
+    Boolean(cluster && !variableQuery.isLoading && !definition.isError),
+  )
+  const byPanel = new Map<string, TargetResult[]>()
+  queries.forEach((entry, index) => {
+    const list = byPanel.get(entry.panelId) || []
+    list[entry.targetIndex] = results[index]!
+    byPanel.set(entry.panelId, list)
   })
+  const rendered = shown.map((row) => ({
+    ...row,
+    panels: row.panels.map((panel) => {
+      const responses = (byPanel.get(panel.id) || []).map((result) => result.data)
+      if (panel.type === 'table') {
+        const table = tableFromResponses(responses, panel.targets, panel.tableStyles)
+        return { ...panel, tableRows: table.rows, tableColumns: table.columns }
+      }
+      if (panel.type === 'singleStat') {
+        return {
+          ...panel,
+          stats: panel.targets.map((target, index) => ({
+            name: target.legend || target.name,
+            value: instantValue(responses[index]),
+          })),
+        }
+      }
+      return {
+        ...panel,
+        state: {
+          series: panel.targets.flatMap((target, index) =>
+            responses[index] ? resultSeries(responses[index], { ...target, name: target.name, color: '' }) : [],
+          ),
+          loading: false,
+          error: '',
+        },
+      }
+    }),
+  }))
 
   if (definition.isLoading) return <LoadingState text="正在加载 Dashboard 定义" minHeight={200} />
   if (definition.isError) {
@@ -193,6 +191,7 @@ export function DashboardPanels({
           type="warning"
           showIcon
           message={fallbackNotice('failed', String((definition.error as Error)?.message || ''))}
+          action={retryDefinition}
         />
         {fallback}
       </>
@@ -201,20 +200,28 @@ export function DashboardPanels({
   if (!spec)
     return (
       <>
-        <Alert className="mb-4" type="info" showIcon message={fallbackNotice('missing')} />
+        <Alert className="mb-4" type="info" showIcon message={fallbackNotice('missing')} action={retryDefinition} />
         {fallback}
       </>
     )
   if (!hasDashboardRows(rows))
     return (
       <>
-        <Alert className="mb-4" type="info" showIcon message={fallbackNotice('empty')} />
+        <Alert className="mb-4" type="info" showIcon message={fallbackNotice('empty')} action={retryDefinition} />
         {fallback}
       </>
     )
 
   return (
     <>
+      {variableQuery.isError && (
+        <Alert
+          type="warning"
+          message="看板变量加载失败，请检查筛选范围"
+          action={<Button onClick={() => void variableQuery.refetch()}>重试变量</Button>}
+        />
+      )}
+      {variableQuery.isLoading && <LoadingState text="正在读取看板变量" minHeight={60} />}
       {variables.length ? (
         <Panel className="mb-4">
           <PanelBody>
@@ -259,31 +266,24 @@ export function DashboardPanels({
             )
           })}
       </div>
-      {panelQuery.isError ? (
-        <div className="mt-3 mb-3">
-          <ErrorState
-            description={String((panelQuery.error as Error)?.message || panelQuery.error)}
-            onRetry={() => void panelQuery.refetch()}
-          />
-        </div>
-      ) : null}
-      {(panelQuery.data || shown).map((row, rowIndex) => (
-        <RowPanels key={`${row.name}-${rowIndex}`} name={row.name} panels={row.panels} values={values} />
+      {rendered.map((row, rowIndex) => (
+        <RowPanels key={row.name + '-' + rowIndex} name={row.name} panels={row.panels} values={values} byPanel={byPanel} />
       ))}
     </>
   )
 }
 
-function instantLast(response: unknown): number | null {
-  const data = (response as Record<string, any> | undefined)?.data
-  const result = Array.isArray(data?.result) ? data.result : []
-  const first = result[0] as Record<string, any> | undefined
-  const raw = Array.isArray(first?.value) ? first.value[1] : Array.isArray(first?.values) ? first.values.at(-1)?.[1] : undefined
-  const value = Number(raw)
-  return Number.isFinite(value) ? value : null
-}
-
-function RowPanels({ name, panels, values }: { name: string; panels: DynamicPanel[]; values: Record<string, string> }) {
+function RowPanels({
+  name,
+  panels,
+  values,
+  byPanel,
+}: {
+  name: string
+  panels: DynamicPanel[]
+  values: Record<string, string>
+  byPanel: Map<string, TargetResult[]>
+}) {
   const compact = useCompactLayout(760)
   return (
     <div className="mb-4">
@@ -298,7 +298,10 @@ function RowPanels({ name, panels, values }: { name: string; panels: DynamicPane
             <Panel>
               <PanelBody>
                 <Section title={panel.title}>
-                  {panel.type === 'graph' ? (
+                  {byPanel.get(panel.id)?.map((result, i) => (
+                    <TargetStatus key={i} target={result} label={panel.targets[i]?.legend || panel.targets[i]?.name || panel.title} />
+                  ))}
+                  {byPanel.get(panel.id)?.every((result) => !result.dataUpdatedAt) ? null : panel.type === 'graph' ? (
                     panel.state.series.length ? (
                       <EChart
                         option={chartOption(

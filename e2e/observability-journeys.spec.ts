@@ -1,0 +1,150 @@
+import { test, expect, type Page } from '@playwright/test'
+interface RequestRecord {
+  url: string
+  params?: Record<string, string | boolean | number>
+  body?: {
+    query?: string
+    filters?: Array<{ key: string; value: string }>
+    range?: { timestamp: { gte: number; lte: number } }
+    from?: number
+  }
+}
+const scope = 'tenant=digital-retail&project=online-business&cluster=production-shanghai&namespace='
+const errors = new WeakMap<Page, string[]>()
+test.afterEach(async ({ page }) => {
+  expect(errors.get(page)).toEqual([])
+})
+async function open(page: Page, path: string, scenario = '', params = 'online-shop') {
+  const calls: RequestRecord[] = []
+  const failures: string[] = []
+  errors.set(page, failures)
+  page.on('pageerror', (e) => failures.push(e.message))
+  await page.route('**/api/**', (route) => (/\/src\/api\//.test(route.request().url()) ? route.continue() : route.abort()))
+  await page.routeWebSocket(/\/\?token=/, () => {})
+  await page.exposeFunction('observeRequest', (request: RequestRecord) => {
+    calls.push(request)
+  })
+  await page.addInitScript(() => performance.setResourceTimingBufferSize(2000))
+  await page.goto('/login?next=' + encodeURIComponent(path + '?' + scope + params))
+  await page.getByPlaceholder('请输入账号').waitFor()
+  await page.evaluate(async (scenario) => {
+    const source = performance.getEntriesByType('resource').find((entry) => new URL(entry.name).pathname === '/src/api/http.ts')?.name
+    if (!source) throw new Error('No API module found')
+    const { http } = await import(source)
+    const mock = http.defaults.adapter
+    if (typeof mock !== 'function') throw new Error('Requires browser mock')
+    const browser = window as unknown as { observeRequest: (request: RequestRecord) => Promise<void> }
+    const first = new Set<string>()
+    const dashboard = (name: string) => ({
+      metadata: { name },
+      spec: {
+        title: '看板 ' + name,
+        rows: [
+          {
+            name: '资源',
+            panels: ['alpha', 'beta', 'gamma'].map((key) => ({
+              singleStat: {
+                title: name + ' ' + key,
+                span: 4,
+                unit: 'count',
+                targets: [{ prometheus: { legend: key, query: key, instant: true } }],
+              },
+            })),
+          },
+        ],
+      },
+    })
+    http.defaults.adapter = async (req: { url: string; method: string; data?: string; params?: RequestRecord['params'] }) => {
+      const { url, params } = req
+      const ok = (data: unknown) => ({ config: req, status: 200, headers: {}, data })
+      const fail = (key: string) => {
+        if (!first.has(key)) {
+          first.add(key)
+          throw { config: req, response: { status: 503, data: { message: '模拟超时' } } }
+        }
+      }
+      if (/\/(query|audit|_search|prometheusrules|alertmanagerconfigs)(\/|$)/.test(url))
+        await browser.observeRequest({ url, params, body: req.data ? JSON.parse(req.data) : undefined })
+      if (url.endsWith('/dashboards')) return ok({ items: [dashboard('first'), dashboard('second')] })
+      if (url.includes('/dashboards/')) {
+        if (scenario === 'fallback') fail('dashboard')
+        return ok(dashboard('main'))
+      }
+      if (url.endsWith('/query')) {
+        if (params?.query === 'beta') fail('beta')
+        return ok({ data: { result: [{ value: [10, params?.query === 'beta' ? '73' : '21'] }] } })
+      }
+      if (url.endsWith('/audit') && scenario === 'audit-error') fail('audit')
+      if (url.endsWith('/_search') && scenario === 'log-error') fail('search')
+      if (url.endsWith('/availableFields') && scenario === 'log-error') fail('fields')
+      return mock(req)
+    }
+  }, scenario)
+  await page.getByPlaceholder('请输入账号').fill('admin')
+  await page.getByPlaceholder('请输入密码').fill('Admin@12345')
+  await page.getByRole('button', { name: /登\s*录/ }).click()
+  await expect(page).not.toHaveURL(/\/login/, { timeout: 25000 })
+  return calls
+}
+test('namespace picker preserves the time range, fallback retries definitions and partial metrics independently', async ({ page }) => {
+  const calls = await open(page, '/control/dashboard', 'fallback', '__all__')
+  await page.getByText('6 小时', { exact: true }).click()
+  await page.getByRole('combobox', { name: '选择监控空间' }).click()
+  await page.locator('.ant-select-item-option').filter({ hasText: 'online-shop' }).first().click()
+  await page.getByRole('button', { name: '重试加载定义' }).click()
+  await expect(page.getByText('6 小时', { exact: true }).locator('..').locator('input')).toBeChecked()
+  await expect(page.getByText('beta 加载失败')).toBeVisible()
+  await expect(page.locator('main').getByText(/上次成功/)).toHaveCount(2)
+  await page.getByRole('button', { name: '仅重试此项' }).click()
+  await expect(page.locator('main').getByText(/上次成功/)).toHaveCount(3)
+  expect(
+    calls
+      .map((c) => c.params?.query)
+      .filter((q) => ['alpha', 'beta', 'gamma'].includes(String(q)))
+      .sort(),
+  ).toEqual(['alpha', 'beta', 'beta', 'gamma'])
+})
+test('a component keyword always replaces the dashboard, including no matches', async ({ page }) => {
+  await open(page, '/platform/monitor/list')
+  const box = page.getByPlaceholder('搜索组件')
+  await expect(page.getByRole('button', { name: 'first alpha' })).toBeVisible()
+  await box.fill('second')
+  await expect(page.getByRole('button', { name: 'second alpha' })).toBeVisible()
+  await expect(page.locator('main')).not.toContainText('first')
+  await box.fill('zzz')
+  await expect(page.locator('main')).toContainText('0 个 Dashboard')
+  await expect(page.getByRole('button', { name: 'second alpha' })).toHaveCount(0)
+})
+test('audit tracks an exact event and keeps preview and CSV on the applied time window', async ({ page }) => {
+  const calls = await open(page, '/platform/audit', 'audit-error', 'online-shop&eventRequestId=audit-7&responseClass=failed')
+  await expect(page.getByText('审计数据加载失败')).toBeVisible()
+  const download = page.getByRole('button', { name: '导出 CSV' })
+  await expect(download).toBeDisabled()
+  await page
+    .locator('main')
+    .getByRole('button', { name: /重\s*试/ })
+    .click()
+  await expect(page.locator('main tr[data-row-key]')).toHaveCount(1)
+  await page.getByPlaceholder('操作用户账号').fill('admin')
+  await expect(download).toBeDisabled()
+  await page
+    .locator('main')
+    .getByRole('button', { name: /^查\s*询$/ })
+    .click()
+  await download.click()
+  await expect(page.getByText(/命中 1 条，将从首页开始导出 1 条/)).toBeVisible()
+  const event = page.waitForEvent('download')
+  await page.getByRole('button', { name: '下载 CSV' }).click()
+  await event
+  const previews = calls.filter((c) => c.url.endsWith('/audit/export'))
+  expect(previews).toHaveLength(2)
+  const lastQuery = calls.filter((c) => c.url.endsWith('/audit')).at(-1)!.params!
+  for (const c of previews)
+    expect(c.params).toMatchObject({
+      eventRequestId: 'audit-7',
+      responseClass: 'failed',
+      userName: 'admin',
+      startTime: lastQuery.startTime,
+      endTime: lastQuery.endTime,
+    })
+})
