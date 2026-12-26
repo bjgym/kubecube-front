@@ -1,3 +1,4 @@
+import { replicaLabel, jobPhase } from '@/domain/resource-facts'
 import type { ResourceDefinition } from '@/api/resource'
 import type { KubeResource } from '@/types/api'
 import { asText, formatDate, getByPath } from '@/utils/format'
@@ -28,15 +29,7 @@ export interface ResourceConfig extends ResourceDefinition {
 
 const nameColumn: ResourceColumn = { prop: 'metadata.name', label: '名称', minWidth: 200, sortable: true }
 const dateColumn: ResourceColumn = { prop: 'metadata.creationTimestamp', label: '创建时间', width: 176, sortable: true, kind: 'date' }
-const statusText = (row: KubeResource) => {
-  const status = row.status as Record<string, unknown> | undefined
-  if (!status) return '未知'
-  if (status.phase) return String(status.phase)
-  // The controller's observed count can lag behind a scale request.
-  const replicas = Number((row.spec as Record<string, unknown>)?.replicas ?? status.replicas ?? 0)
-  const ready = Number(status.readyReplicas ?? status.availableReplicas ?? 0)
-  return replicas === ready ? `运行正常 · ${ready}/${replicas}` : `副本未就绪 · ${ready}/${replicas}`
-}
+const statusText = (row: KubeResource) => replicaLabel(row)
 const containersText = (row: KubeResource) => {
   const spec = row.spec as Record<string, any> | undefined
   const containers = spec?.template?.spec?.containers || spec?.jobTemplate?.spec?.template?.spec?.containers || spec?.containers || []
@@ -106,10 +99,11 @@ export const resourceConfigs: ResourceConfig[] = [
     title: 'DaemonSets',
     shortTitle: 'DaemonSet',
     description: '确保集群节点运行指定的守护进程副本',
+    canRestart: true,
     columns: [
       nameColumn,
       { prop: 'images', label: '镜像', minWidth: 260, format: containersText },
-      { prop: 'status.numberReady', label: '就绪副本', width: 130, format: (row) => asText(getByPath(row, 'status.numberReady')) },
+      { prop: 'status.numberReady', label: '就绪 / 期望节点', kind: 'status', minWidth: 200, format: (row) => replicaLabel(row, true) },
       dateColumn,
     ],
   },
@@ -161,7 +155,7 @@ export const resourceConfigs: ResourceConfig[] = [
         label: '状态',
         width: 120,
         kind: 'status',
-        format: (row) => (getByPath(row, 'status.succeeded') ? '已完成' : '执行中'),
+        format: (row) => jobPhase(row),
       },
       dateColumn,
     ],
@@ -186,14 +180,12 @@ export const resourceConfigs: ResourceConfig[] = [
       {
         prop: 'status.containerStatuses',
         label: '重启次数',
-        width: 110,
-        format: (row) =>
-          String(
-            (getByPath(row, 'status.containerStatuses') as Array<{ restartCount?: number }> | undefined)?.reduce(
-              (sum, item) => sum + (item.restartCount || 0),
-              0,
-            ) || 0,
-          ),
+        width: 160,
+        format: (row) => {
+          const count = (key: string) =>
+            (getByPath(row, key) as Array<{ restartCount?: number }> | undefined)?.reduce((sum, c) => sum + (c.restartCount || 0), 0) || 0
+          return `业务 ${count('status.containerStatuses')} · Init ${count('status.initContainerStatuses')}`
+        },
       },
       { prop: 'spec.nodeName', label: '节点', minWidth: 140 },
       dateColumn,

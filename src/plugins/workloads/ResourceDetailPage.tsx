@@ -21,6 +21,8 @@ import {
 import type { MenuProps, TableColumnsType } from 'antd'
 import { ExternalLink, FileCode2, MoreHorizontal, Pencil, RefreshCw, RotateCcw, ScrollText, TerminalSquare } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { objectIdentity, podImpact, restartImpact, validateObjectEdit } from '@/domain/resource-actions'
+import { DeleteImpact, ScaleDialog, TerminalDialog } from './ResourceActions'
 import { resourceApi, type ExternalAccessPort } from '@/api/resource'
 import { useResourceDefinition } from '@/api/resource-catalog'
 import { getResourceConfig, type ResourceConfig } from '@/config/resources'
@@ -47,6 +49,7 @@ import {
 import {
   configFacts,
   ingressFacts,
+  replicaLabel,
   jobPhase,
   podsForService,
   pvcFacts,
@@ -128,14 +131,10 @@ function containerRows(resource: KubeResource | undefined): Array<Record<string,
 }
 
 function podContainers(pod: KubeResource): string[] {
-  const spec = record(pod.spec)
-  const names = [
-    ...(Array.isArray(spec.initContainers) ? spec.initContainers : []),
-    ...(Array.isArray(spec.containers) ? spec.containers : []),
-  ]
-  return names.map((container, index) => String(record(container).name || `container-${index + 1}`))
+  return podContainerRows(pod)
+    .sort((a, b) => Number(b.kind === '业务') - Number(a.kind === '业务') || Number(b.state === 'Running') - Number(a.state === 'Running'))
+    .map((row) => row.name)
 }
-
 function associatedPods(resource: KubeResource, config: ResourceConfig, pods: KubeResource[], replicaSets: KubeResource[]) {
   if (config.key === 'pods') return [resource]
   // A Service has no controller, so the ownerReference branch below would
@@ -256,7 +255,10 @@ export function ResourceDetailPage({
   const [jobStateFilter, setJobStateFilter] = useState<JobState>('all')
   const [jobPods, setJobPods] = useState<KubeResource | null>(null)
   const [scaleOpen, setScaleOpen] = useState(false)
-  const [replicas, setReplicas] = useState(0)
+  const [modal, holder] = Modal.useModal()
+  const [terminal, setTerminal] = useState<{ pod: KubeResource; preferred?: string }>()
+  const [initialYaml, setInitialYaml] = useState('')
+  const [reveal, setReveal] = useState<string[]>([])
 
   const context = resourceContext(scope, name)
   const ready = scopeReady(scope, config)
@@ -264,7 +266,7 @@ export function ResourceDetailPage({
   // scope permission. The Vue console consulted both; the React page only the
   // former, so a read-only user could write back through the YAML dialog and a
   // Job's YAML could never be edited at all.
-  const writeAllowed = ctx.scope.canWrite(config.key) || ctx.scope.canWrite(config.plural)
+  const writeAllowed = ready && !scope.loading && (ctx.scope.canWrite(config.key) || ctx.scope.canWrite(config.plural))
   const detailQuery = useQuery({
     queryKey: ['resource-detail', config.key, scope.cluster, scope.namespace, name],
     queryFn: () => resourceApi.get(effectiveConfig, context),
@@ -465,7 +467,13 @@ export function ResourceDetailPage({
   })
 
   const saveYamlMutation = useMutation({
-    mutationFn: (content: string) => resourceApi.replace(effectiveConfig, context, fromYAML<KubeResource>(content)),
+    mutationFn: (content: string) =>
+      resourceApi.replace(
+        effectiveConfig,
+        context,
+        validateObjectEdit(fromYAML<KubeResource>(initialYaml), fromYAML<KubeResource>(content)),
+      ),
+    onError: (error) => void message.error(userFacingError(error)),
     onSuccess: async () => {
       void message.success('YAML 已保存并应用')
       setYamlOpen(false)
@@ -508,9 +516,9 @@ export function ResourceDetailPage({
   })
   const protectedResource = Boolean(resource && protectedSecret(resource))
   const confirmEvict = () => {
-    Modal.confirm({
+    modal.confirm({
       title: '驱逐 Pod',
-      content: `驱逐会终止 Pod ${name}，并由其控制器重建；确定继续吗？`,
+      content: resource && objectIdentity(scope.cluster, scope.namespace, config.kind, resource) + '。' + podImpact(resource, true),
       okText: '确认驱逐',
       okButtonProps: { danger: true },
       onOk: async () => {
@@ -529,10 +537,15 @@ export function ResourceDetailPage({
     })
   }
   const confirmDelete = () => {
-    if (protectedResource) return
-    Modal.confirm({
+    if (protectedResource || !resource) return
+    modal.confirm({
       title: '删除资源',
-      content: `删除后无法恢复，确定删除 ${name} 吗？`,
+      content: (
+        <>
+          <DeleteImpact item={resource} cluster={scope.cluster} namespace={scope.namespace} kind={config.kind} />
+          删除后无法恢复，确定继续吗？
+        </>
+      ),
       okText: '确认删除',
       okButtonProps: { danger: true },
       onOk: () => deleteMutation.mutateAsync(),
@@ -610,6 +623,7 @@ export function ResourceDetailPage({
 
   const openYaml = () => {
     if (!resource) return
+    setInitialYaml(toYAML(resource))
     setYamlContent(toYAML(resource))
     setYamlOpen(true)
   }
@@ -621,11 +635,15 @@ export function ResourceDetailPage({
       return
     }
     setYamlSaving(true)
-    void saveYamlMutation.mutateAsync(yamlContent).finally(() => setYamlSaving(false))
+    saveYamlMutation.mutate(yamlContent, { onSettled: () => setYamlSaving(false) })
   }
 
   const openTerminal = (pod: KubeResource, container = '') => {
     const containerName = container || podContainers(pod)[0]
+    if (podContainers(pod).length > 1) {
+      setTerminal({ pod, preferred: container })
+      return
+    }
     if (!ctx.actions.has('shell')) return
     void ctx.actions.invoke('shell', {
       cluster: scope.cluster,
@@ -639,10 +657,19 @@ export function ResourceDetailPage({
     void ctx.router.replace(scopedPath(ctx, `/control/${config.key}/${encodeURIComponent(name)}/${tab}`))
   }
 
-  const status = asText(
-    record(resource?.status).phase ||
-      record(resource?.status).conditions?.find?.((item: Record<string, unknown>) => item.type === 'Available')?.status,
-  )
+  const status = !resource
+    ? '—'
+    : config.key === 'jobs'
+      ? statusLabel(jobPhase(resource))
+      : ['deployments', 'statefulsets', 'daemonsets'].includes(config.key)
+        ? replicaLabel(resource, config.key === 'daemonsets')
+        : config.key === 'cronjobs'
+          ? resource.spec?.suspend
+            ? '已暂停'
+            : '正在调度'
+          : resource.status?.phase
+            ? statusLabel(String(resource.status.phase))
+            : '不适用'
   const podColumns: TableColumnsType<KubeResource> = [
     {
       title: 'Pod 名称',
@@ -676,6 +703,10 @@ export function ResourceDetailPage({
             size="small"
             icon={<ScrollText size={13} />}
             onClick={() => {
+              if (config.key === 'persistentvolumeclaims') {
+                void ctx.router.navigate(scopedPath(ctx, `/control/pods/${encodeURIComponent(pod.metadata.name)}/log`))
+                return
+              }
               setSelectedPod(pod.metadata.name)
               setSelectedContainer(podContainers(pod)[0] || '')
               goTab('log')
@@ -695,6 +726,7 @@ export function ResourceDetailPage({
 
   return (
     <div>
+      {holder}
       <PageHeader
         breadcrumbs={['资源控制台', config.title, name]}
         title={name}
@@ -702,7 +734,7 @@ export function ResourceDetailPage({
         actions={
           <>
             <Button onClick={() => void ctx.router.navigate(scopedPath(ctx, `/control/${config.key}/list`))}>返回列表</Button>
-            <Button icon={<FileCode2 size={14} />} onClick={openYaml}>
+            <Button icon={<FileCode2 size={14} />} title={yamlReadOnly ? '查看 YAML' : '查看 / 编辑 YAML'} onClick={openYaml}>
               YAML
             </Button>
             {config.canEdit && writeAllowed ? (
@@ -717,7 +749,6 @@ export function ResourceDetailPage({
               <Button
                 icon={<RefreshCw size={14} />}
                 onClick={() => {
-                  setReplicas(Number(record(record(resource).spec).replicas ?? 0))
                   setScaleOpen(true)
                 }}
               >
@@ -729,15 +760,16 @@ export function ResourceDetailPage({
                 icon={<RotateCcw size={14} />}
                 loading={restartMutation.isPending}
                 onClick={() =>
-                  Modal.confirm({
-                    title: '重建副本',
-                    content: '将为 Pod 模板写入新的重启注解，控制器随后滚动重建全部副本；运行中的请求会短暂中断。确定继续吗？',
+                  modal.confirm({
+                    title: '重启工作负载',
+                    content:
+                      resource && objectIdentity(scope.cluster, scope.namespace, config.kind, resource) + '。' + restartImpact(resource),
                     okText: '确认重建',
                     onOk: () => restartMutation.mutateAsync(),
                   })
                 }
               >
-                重建副本
+                重启工作负载
               </Button>
             ) : null}
             {config.key === 'pods' && ctx.actions.has('shell') && resource ? (
@@ -798,24 +830,18 @@ export function ResourceDetailPage({
                         </FieldGrid>
                       </Section>
                     ) : null}
-                    <Section title="标签与注解" className="mt-4">
-                      <Space wrap>
-                        {Object.entries(resource?.metadata.labels || {}).map(([key, value]) => (
-                          <Tag key={`label-${key}`}>
-                            {key}={value}
-                          </Tag>
-                        ))}
-                        {Object.entries(resource?.metadata.annotations || {}).map(([key, value]) => (
-                          <Tag color={toneTagColor('info')} key={`annotation-${key}`}>
-                            {key}={value}
-                          </Tag>
-                        ))}
-                        {!Object.keys(resource?.metadata.labels || {}).length &&
-                        !Object.keys(resource?.metadata.annotations || {}).length ? (
-                          <Typography.Text type="secondary">暂无标签与注解</Typography.Text>
-                        ) : null}
-                      </Space>
-                    </Section>
+                    {(['labels', 'annotations'] as const).map((group) => (
+                      <Section key={group} title={group === 'labels' ? '标签' : '注解'} className="mt-4">
+                        <Space wrap>
+                          {Object.entries(resource?.metadata[group] || {}).map(([key, value]) => (
+                            <Typography.Text key={key} copyable className="[overflow-wrap:anywhere]">
+                              {key}={value}
+                            </Typography.Text>
+                          ))}
+                          {Object.keys(resource?.metadata[group] || {}).length === 0 ? '暂无记录' : null}
+                        </Space>
+                      </Section>
+                    ))}
                     {resource?.data ? (
                       <Section title="数据" className="mt-4">
                         <Table
@@ -825,7 +851,28 @@ export function ResourceDetailPage({
                           dataSource={Object.entries(resource.data).map(([key, value]) => ({ key, value }))}
                           columns={[
                             { title: '键', dataIndex: 'key' },
-                            { title: '值', dataIndex: 'value', ellipsis: true },
+                            {
+                              title: '值',
+                              dataIndex: 'value',
+                              render: (value: string, row) =>
+                                config.key === 'secrets' ? (
+                                  <>
+                                    <Button
+                                      type="link"
+                                      onClick={() =>
+                                        setReveal((keys) =>
+                                          keys.includes(row.key) ? keys.filter((key) => key !== row.key) : [...keys, row.key],
+                                        )
+                                      }
+                                    >
+                                      {reveal.includes(row.key) ? '隐藏' : '显示编码值'}
+                                    </Button>
+                                    {reveal.includes(row.key) ? <CodeBlock>{value}</CodeBlock> : null}
+                                  </>
+                                ) : (
+                                  <CodeBlock>{value}</CodeBlock>
+                                ),
+                            },
                           ]}
                           locale={{ emptyText: '暂无数据项' }}
                         />
@@ -1013,7 +1060,7 @@ export function ResourceDetailPage({
                                   size="small"
                                   danger
                                   onClick={() =>
-                                    Modal.confirm({
+                                    modal.confirm({
                                       title: '删除任务',
                                       content: deleteJobMessage(job.metadata.name),
                                       okText: '确认删除',
@@ -1301,21 +1348,34 @@ export function ResourceDetailPage({
           }}
         />
       </Panel>
-      <Modal
-        open={scaleOpen}
-        title="调整副本数"
-        okText="确认调整"
-        cancelText="取消"
-        confirmLoading={scaleMutation.isPending}
-        onCancel={() => setScaleOpen(false)}
-        onOk={() => scaleMutation.mutateAsync(replicas)}
-      >
-        <Typography.Paragraph type="secondary">
-          为 <strong>{name}</strong> 设置期望副本数。
-        </Typography.Paragraph>
-        <InputNumber min={0} max={1000} value={replicas} onChange={(value) => setReplicas(Number(value ?? 0))} />
-      </Modal>
-
+      {scaleOpen && resource ? (
+        <ScaleDialog
+          item={resource}
+          kind={config.kind}
+          cluster={scope.cluster}
+          namespace={scope.namespace}
+          saving={scaleMutation.isPending}
+          onClose={() => setScaleOpen(false)}
+          onSubmit={(n) => scaleMutation.mutate(n)}
+        />
+      ) : null}
+      {terminal ? (
+        <TerminalDialog
+          item={terminal.pod}
+          preferred={terminal.preferred}
+          cluster={scope.cluster}
+          namespace={scope.namespace}
+          onClose={() => setTerminal(undefined)}
+          onConnect={(container) =>
+            void ctx.actions.invoke('shell', {
+              cluster: scope.cluster,
+              namespace: scope.namespace,
+              pod: terminal.pod.metadata.name,
+              container,
+            })
+          }
+        />
+      ) : null}
       <Modal
         open={Boolean(jobPods)}
         title={`任务 ${jobPods?.metadata.name || ''} 的 Pods`}
@@ -1362,6 +1422,7 @@ export function ResourceDetailPage({
         ctx={ctx}
         open={yamlOpen}
         title={`${name} · YAML`}
+        initialValue={initialYaml}
         value={yamlContent}
         readOnly={yamlReadOnly}
         readOnlyReason={yamlReadOnlyReason}
@@ -1375,8 +1436,17 @@ export function ResourceDetailPage({
 }
 
 export function WorkloadDetailContribution({ ctx, params }: { ctx: Context; params: PageProps['params'] }) {
+  const scope = useScopeState()
   const config = getResourceConfig(params.workload || '')
   if (!config) return <ErrorState title="未知资源类型" />
   const tab = config.tabs.find((item) => item === params.tab) || config.tabs[0]
-  return <ResourceDetailPage ctx={ctx} config={config} name={params.instance || ''} activeTab={tab} />
+  return (
+    <ResourceDetailPage
+      key={[scope.cluster, scope.namespace, config.key, params.instance].join('/')}
+      ctx={ctx}
+      config={config}
+      name={params.instance || ''}
+      activeTab={tab}
+    />
+  )
 }

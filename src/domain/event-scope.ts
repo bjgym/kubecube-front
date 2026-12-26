@@ -104,7 +104,7 @@ export const JOB_STATES: Array<{ value: JobState; label: string }> = [
 
 /** Which bucket a task falls into, from the phase `jobPhase` reads. */
 export function jobState(phase: string | undefined): Exclude<JobState, 'all'> {
-  if (phase === 'Complete') return 'completed'
+  if (phase === 'Complete' || phase === 'Completed') return 'completed'
   if (phase === 'Failed') return 'failed'
   return 'running'
 }

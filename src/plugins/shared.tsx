@@ -1,3 +1,4 @@
+import { changedLines } from '@/domain/resource-actions'
 import type { Context } from '@deepseek-ai/cordis'
 import { Alert, Modal, Space, Tag } from 'antd'
 import { Boxes, ChevronDown, TerminalSquare } from 'lucide-react'
@@ -114,11 +115,13 @@ export function NavGroup({
 export function NavItem({
   navProps,
   path,
+  hint,
   label,
   icon: Icon = Boxes,
 }: {
   navProps: NavMenuProps
   path: string
+  hint?: string
   label: string
   icon?: ComponentType<{ size?: number }>
 }) {
@@ -129,12 +132,17 @@ export function NavItem({
     <button
       className={`shell-nav-item${active ? ' active' : ''}${depth ? ' nested' : ''}`}
       type="button"
+      aria-label={hint ? label : undefined}
+      title={hint}
       aria-current={active ? 'page' : undefined}
       style={depth ? { paddingLeft: `${18 + depth * 14}px` } : undefined}
       onClick={() => navProps.activate(path)}
     >
       <Icon size={14} />
-      <span>{label}</span>
+      <span>
+        {label}
+        {hint ? <small className="block text-ink-sub">{hint}</small> : null}
+      </span>
     </button>
   )
 }
@@ -181,6 +189,7 @@ export function NavActionItem({
 }
 
 export function YamlEditorModal({
+  initialValue,
   ctx,
   open,
   title,
@@ -193,6 +202,7 @@ export function YamlEditorModal({
   onCancel,
   onSubmit,
 }: {
+  initialValue?: string
   ctx: Context
   open: boolean
   title: ReactNode
@@ -205,6 +215,12 @@ export function YamlEditorModal({
   onCancel: () => void
   onSubmit?: () => void | Promise<void>
 }) {
+  const [modal, holder] = Modal.useModal()
+  const dirty = !readOnly && initialValue !== undefined && initialValue !== value
+  const close = () => {
+    if (!dirty) onCancel()
+    else modal.confirm({ title: '放弃未保存的 YAML 修改？', cancelText: '继续编辑', okText: '放弃修改', onOk: onCancel })
+  }
   return (
     <Modal
       open={open}
@@ -215,7 +231,7 @@ export function YamlEditorModal({
       confirmLoading={submitting}
       okText="保存并应用"
       cancelText={readOnly ? '关闭' : '取消'}
-      onCancel={onCancel}
+      onCancel={close}
       onOk={() => {
         if (readOnly) onCancel()
         else void onSubmit?.()
@@ -223,6 +239,13 @@ export function YamlEditorModal({
       okButtonProps={{ style: readOnly ? { display: 'none' } : undefined }}
     >
       <Space orientation="vertical" size={12} className="w-full">
+        {holder}
+        {dirty ? (
+          <details>
+            <summary>查看修改差异</summary>
+            <pre className="max-h-48 overflow-auto">{changedLines(initialValue!, value)}</pre>
+          </details>
+        ) : null}
         {readOnly && readOnlyReason ? <Alert type="info" showIcon message={readOnlyReason} /> : null}
         {error ? <Alert type="error" showIcon message={error} /> : null}
         <MonacoYamlEditor

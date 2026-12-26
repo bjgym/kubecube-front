@@ -6,6 +6,18 @@ import { WorkloadDetailContribution } from './ResourceDetailPage'
 import { WorkloadEditorContribution } from './ResourceEditorPage'
 import { WorkloadListContribution } from './ResourceListPage'
 
+const resourceHints: Record<string, string> = {
+  deployments: '无状态应用',
+  statefulsets: '有状态应用',
+  daemonsets: '节点守护进程',
+  cronjobs: '定时任务',
+  jobs: '一次性任务',
+  pods: '容器组',
+  services: '服务',
+  ingresses: '入口路由',
+  configmaps: '配置项',
+  secrets: '凭据',
+}
 const WORKLOADS = [
   ['deployments', 'Deployments'],
   ['statefulsets', 'StatefulSets'],
@@ -50,7 +62,9 @@ export const workloadsPlugin: Plugin.Object<void> = {
         parentId: 'ctrl-workloads',
         label,
         path: `/control/${key}/list`,
-        component: (navProps) => <NavItem navProps={navProps} path={`/control/${key}/list`} label={label} icon={Package} />,
+        component: (navProps) => (
+          <NavItem navProps={navProps} path={`/control/${key}/list`} label={label} hint={resourceHints[key]} icon={Package} />
+        ),
       })
     }
     ctx.ui.place('nav.menu', {
@@ -68,7 +82,9 @@ export const workloadsPlugin: Plugin.Object<void> = {
         parentId: 'ctrl-network',
         label,
         path: `/control/${key}/list`,
-        component: (navProps) => <NavItem navProps={navProps} path={`/control/${key}/list`} label={label} icon={Cloud} />,
+        component: (navProps) => (
+          <NavItem navProps={navProps} path={`/control/${key}/list`} label={label} hint={resourceHints[key]} icon={Cloud} />
+        ),
       })
     }
     ctx.ui.place('nav.menu', {
@@ -97,7 +113,9 @@ export const workloadsPlugin: Plugin.Object<void> = {
         parentId: 'ctrl-config',
         label,
         path: `/control/${key}/list`,
-        component: (navProps) => <NavItem navProps={navProps} path={`/control/${key}/list`} label={label} icon={FileCode2} />,
+        component: (navProps) => (
+          <NavItem navProps={navProps} path={`/control/${key}/list`} label={label} hint={resourceHints[key]} icon={FileCode2} />
+        ),
       })
     }
 

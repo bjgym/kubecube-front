@@ -24,11 +24,24 @@ export function jobPhase(job: KubeResource): JobPhase {
   // the succeeded count already meets the target.
   const succeeded = Number(status.succeeded || 0)
   const target = Number(record(job.spec).completions || 0)
-  if (succeeded > 0 && !target) return 'Completed'
-  if (target && succeeded >= target) return 'Completed'
-  if (succeeded > 0 && !Number(status.active || 0)) return 'Completed'
-  if (Number(status.failed || 0) > 0) return 'Failed'
+  if (succeeded >= (target || 1) && (target || !status.active)) return 'Completed'
+  if (!status.active && Number(status.failed || 0) > 0 && !succeeded) return 'Failed'
   return 'Running'
+}
+
+export function replicaProgress(resource: KubeResource, daemon = false) {
+  const spec = record(resource.spec),
+    status = record(resource.status)
+  const desired = daemon ? status.desiredNumberScheduled : (spec.replicas ?? status.replicas)
+  const ready = daemon ? status.numberReady : (status.readyReplicas ?? status.availableReplicas)
+  const current = daemon ? status.currentNumberScheduled : status.replicas
+  const state =
+    desired == null || (daemon && ready == null) ? '待确认' : desired === 0 ? '已缩至零' : ready === desired ? '运行正常' : '副本未就绪'
+  return { ready: ready ?? (daemon ? '—' : 0), desired: desired ?? '—', current, state }
+}
+export function replicaLabel(resource: KubeResource, daemon = false) {
+  const progress = replicaProgress(resource, daemon)
+  return `${progress.state} · ${progress.ready}/${progress.desired}${progress.current != null ? ' · 当前 ' + progress.current : ''}`
 }
 
 export interface Fact {
@@ -76,10 +89,10 @@ export function workloadFacts(resource: KubeResource, key: string): Fact[] {
   const facts: Fact[] = []
 
   if (key === 'deployments' || key === 'statefulsets' || key === 'daemonsets') {
-    const ready = text(status.readyReplicas) || '0'
-    const desired = text(status.replicas ?? status.desiredNumberScheduled ?? spec.replicas) || '0'
+    const { ready, desired, current } = replicaProgress(resource, key === 'daemonsets')
     const available = text(status.availableReplicas ?? status.numberAvailable)
     facts.push({ key: 'replicas', label: '就绪 / 期望副本', value: `${ready} / ${desired}` })
+    if (current != null) facts.push({ key: 'current', label: key === 'daemonsets' ? '当前节点' : '当前副本', value: String(current) })
     if (available) facts.push({ key: 'available', label: '可用副本', value: available })
     const strategy = record(spec.strategy || spec.updateStrategy)
     if (strategy.type)
@@ -117,7 +130,7 @@ export function workloadFacts(resource: KubeResource, key: string): Fact[] {
   if (key === 'pods') {
     const qos = text(status.qosClass)
     if (qos) facts.push({ key: 'qos', label: 'QoS', value: qos })
-    if (status.nodeName) facts.push({ key: 'node', label: '节点', value: String(status.nodeName) })
+    if (spec.nodeName || status.nodeName) facts.push({ key: 'node', label: '节点', value: String(spec.nodeName || status.nodeName) })
     if (status.podIP) facts.push({ key: 'ip', label: 'Pod IP', value: String(status.podIP) })
     if (status.phase) facts.push({ key: 'phase', label: '阶段', value: String(status.phase) })
   }
@@ -145,9 +158,10 @@ export function pvcFacts(resource: KubeResource): Fact[] {
   const phases = Array.isArray(status.accessModes) ? status.accessModes.map(String).join(', ') : ''
   return [
     { key: 'volume', label: '绑定 PV', value: text(spec.volumeName) || '—' },
-    { key: 'capacity', label: '实际容量', value: text(status.capacity) || text(record(spec.resources).requests?.storage) || '—' },
+    { key: 'requested', label: '申请容量', value: text(record(spec.resources).requests?.storage) || '—' },
+    { key: 'capacity', label: '实际容量', value: text(record(status.capacity).storage) || '待确认' },
     { key: 'phase', label: '状态', value: text(status.phase) || '—' },
-    { key: 'accessMode', label: '访问模式', value: text(spec.accessModes?.[0]) || '—' },
+    { key: 'accessMode', label: '访问模式', value: spec.accessModes?.join('、') || '—' },
     ...(phases ? [{ key: 'resolvedModes', label: '卷模式', value: `${text(status.volumeMode) || 'Filesystem'} · ${phases}` }] : []),
   ]
 }
