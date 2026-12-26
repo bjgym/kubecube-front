@@ -137,7 +137,7 @@ test('netmgmt keeps a diagnosed path through policy inspection, preview, update 
   await page.getByRole('button', { name: /登\s*录/ }).click()
   const graph = page.getByTestId('graph-view')
   const row = graph.getByRole('row').filter({ hasText: '拒绝' })
-  await expect(row).toContainText('online-shop/db')
+  await expect(row.getByRole('button', { name: /online-shop\/db$/ })).toBeVisible()
   await row.getByRole('button', { name: '诊断路径' }).click()
   const diagnosis = page.getByTestId('explain-view')
   const port = diagnosis.getByLabel('目标端口', { exact: true })

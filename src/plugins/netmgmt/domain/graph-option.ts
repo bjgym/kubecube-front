@@ -1,20 +1,53 @@
-// Pure ECharts option builder for the derived connectivity graph. Kept out of the component
-// so node/edge/legend/tooltip mapping is unit-testable without a canvas; the component only
-// owns lifecycle (init, resize, dispose).
+// Keep graph geometry and node, edge and tooltip mapping testable without a canvas.
 import type { EChartsOption } from 'echarts'
-import { CHART_COLORS } from '@/domain/chart-tokens'
+import { chartColor } from '@/domain/chart-tokens'
 import { formatWorkload } from './format'
 import { nodeId, pathId, pathKind, pathSource, pathPorts, pathLabels, type NetworkPath } from './paths'
 import type { GraphResponse, WorkloadRef } from './types'
 
 export { nodeId } from './paths'
 
-/**
- * The graph categories cycle the console's chart roles, so a palette change
- * reaches this graph as well as the monitoring charts. The shell's EChart wrapper
- * resolves the references at the canvas boundary.
- */
-const PALETTE = [...CHART_COLORS]
+// Separate the two greens in the shared palette, especially on graphs with only two namespaces.
+export function namespaceColors(graph: GraphResponse) {
+  const names = [...new Set(graph.nodes.map((node) => node.namespace))].sort()
+  return new Map(names.map((name, i) => [name, chartColor([2, 4, 1, 3, 0, 5][i % 6])]))
+}
+
+// ECharts scales the extrema of the supplied coordinates into the inset rectangle.
+// Reserve the half-label at each edge, even when the graph is inside a narrow cluster panel.
+export function graphLayout(count: number, width: number) {
+  const compact = width < 460
+  const ring = count >= 3 && count <= Math.min(10, Math.floor(width / 82))
+  const columns = ring ? Math.ceil(count / 2) : Math.min(count, Math.max(2, Math.floor(width / 152)))
+  const rows = Math.ceil(count / Math.max(1, columns))
+  const cell = width / Math.max(1, columns)
+  const inset = count === 1 ? width / 2 - 1 : Math.max(Math.min(cell / 2, 116), count === 2 ? width / 4 : width * 0.13)
+  const gap = columns > 1 ? (width - 2 * inset) / (columns - 1) : width
+  const labelWidth = Math.max(32, Math.floor(Math.min(232, gap, 2 * inset)) - 16)
+  const height = ring ? (count <= 6 ? 316 : 386) : Math.max(140, rows * (rows > 5 ? 86 : 108))
+  const positions = Array.from({ length: count }, (_, i) => {
+    if (ring) {
+      const angle = ((i + 0.5) * 2 * Math.PI) / count
+      return { x: Math.sin(angle), y: -Math.cos(angle) }
+    }
+    const row = Math.floor(i / columns)
+    const offset = row === rows - 1 ? (columns * rows - count) / 2 : 0
+    const x = (i % columns) + offset
+    return { x: row % 2 ? columns - 1 - x : x, y: row }
+  })
+  // Project both axes in pixels. A non-uniform view transform would squash circles and arrows.
+  function project(axis: 'x' | 'y', extent: number) {
+    const values = positions.map((point) => point[axis])
+    const min = Math.min(...values)
+    const range = Math.max(...values) - min
+    return values.map((value) => (range ? ((value - min) * extent) / range : extent / 2))
+  }
+  const verticalInset = 50
+  const xs = project('x', width - inset * 2)
+  const ys = project('y', height - verticalInset * 2)
+  const points = positions.map((_, i) => ({ x: xs[i], y: ys[i], label: { position: ys[i] < 1 ? ('top' as const) : ('bottom' as const) } }))
+  return { height, inset, verticalInset, points, labelWidth, compact }
+}
 
 function escapeHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
@@ -40,26 +73,47 @@ function tooltipHtml(params: GraphTooltipData): string {
 
 /** Build the complete graph option: namespaces are categories, owner workloads are nodes. */
 export function buildGraphOption(graph: GraphResponse): EChartsOption {
-  const namespaces = [...new Set(graph.nodes.map((n) => n.namespace))].sort()
-  const categories = namespaces.map((name) => ({ name }))
-  const ambiguous = new Set<string>()
-  const names = new Set<string>()
-  for (const { workload } of graph.nodes) {
-    if (names.has(workload.name)) ambiguous.add(workload.name)
-    names.add(workload.name)
+  return buildTopology(graph, 900, namespaceColors(graph), '').option
+}
+
+// Use the shortest label that distinguishes peers, even across kinds in the same namespace.
+export function workloadLabels(nodes: GraphResponse['nodes']) {
+  const counts = new Map<string, number>()
+  for (const { workload } of nodes) {
+    for (const key of [workload.name, workload.namespace + '/' + workload.name]) {
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+    }
   }
+  return (workload: WorkloadRef) => {
+    if (counts.get(workload.name) === 1) return workload.name
+    const qualified = workload.namespace + '/' + workload.name
+    return counts.get(qualified) === 1 ? qualified : formatWorkload(workload)
+  }
+}
+
+export function buildTopology(graph: GraphResponse, width: number, colors: Map<string, string>, focus: string, showAll = false) {
+  const namespaces = [...new Set(graph.nodes.map((n) => n.namespace))].sort()
+  const categories = namespaces.map((name) => ({ name, itemStyle: { color: colors.get(name) } }))
+  const label = workloadLabels(graph.nodes)
   const nodes = graph.nodes.map((node) => {
     const category = namespaces.indexOf(node.namespace)
     return {
       id: nodeId(node.workload),
-      name: ambiguous.has(node.workload.name) ? formatWorkload(node.workload) : node.workload.name,
+      name: label(node.workload),
       category,
-      symbolSize: Math.min(64, 14 + Math.sqrt(Math.max(node.replicas, 1)) * 7),
+      symbolSize: Math.min(38, 16 + Math.sqrt(Math.max(node.replicas, 1)) * 6),
       value: node.replicas,
       workload: node.workload,
       replicas: node.replicas,
       hostNetwork: node.hostNetwork === true,
-      itemStyle: node.hostNetwork === true ? { borderColor: 'var(--color-danger)', borderWidth: 2 } : undefined,
+      itemStyle: {
+        borderColor: node.hostNetwork
+          ? 'var(--color-danger)'
+          : nodeId(node.workload) === focus
+            ? 'var(--color-text)'
+            : 'var(--color-surface)',
+        borderWidth: nodeId(node.workload) === focus ? 3 : 2,
+      },
     }
   })
 
@@ -81,7 +135,12 @@ export function buildGraphOption(graph: GraphResponse): EChartsOption {
     })
   }
 
-  const edges = [...graph.edges, ...(graph.denied ?? [])].map((path) => {
+  const data = [...nodes, ...virtual]
+  const layout = graphLayout(data.length, width)
+  const paths = [...graph.edges, ...(graph.denied ?? [])]
+  const dense = !focus && paths.length > Math.max(40, data.length * 4)
+  const roam = !layout.compact && layout.height <= 620
+  const edges = paths.map((path) => {
     const kind = pathKind(path)
     return {
       id: pathId(path),
@@ -92,60 +151,62 @@ export function buildGraphOption(graph: GraphResponse): EChartsOption {
         color: kind === 'denied' ? 'var(--color-danger)' : kind === 'published' ? 'var(--color-info)' : 'var(--color-online)',
         type: kind === 'denied' ? ('dashed' as const) : ('solid' as const),
         width: 1.4,
-        curveness: 0.12,
-        opacity: 0.72,
+        curveness: Math.min(layout.compact ? 0.08 : 0.12, 74 / Math.max(width, layout.height)),
+        opacity: paths.length > data.length * 3 ? 0.4 : 0.75,
       },
     }
   })
 
-  return {
+  const option: EChartsOption = {
     animation: false,
-    color: PALETTE,
+    backgroundColor: 'var(--color-surface)',
     tooltip: {
       confine: true,
       appendToBody: false,
       enterable: false,
+      extraCssText: 'max-width:calc(100% - 12px);box-sizing:border-box;white-space:normal;overflow-wrap:anywhere',
       backgroundColor: 'var(--color-surface-raised)',
       borderColor: 'var(--color-line-soft)',
       textStyle: { color: 'var(--color-text)', fontSize: 12 },
       formatter: (params: unknown) => tooltipHtml(params as GraphTooltipData),
     },
-    legend: {
-      type: 'scroll',
-      orient: 'horizontal',
-      bottom: 0,
-      textStyle: { color: 'var(--color-text-weak)', fontSize: 12 },
-      data: categories.map((category) => category.name),
-    },
     series: [
       {
         type: 'graph',
-        layout: 'force',
-        roam: true,
-        draggable: true,
-        data: [...nodes, ...virtual],
-        bottom: 46,
+        layout: 'none',
+        preserveAspect: 'contain',
+        roam,
+        scaleLimit: { min: 0.65, max: 4 },
+        draggable: roam,
+        data: data.map((node, i) => ({ ...node, ...layout.points[i] })),
+        left: layout.inset,
+        right: layout.inset,
+        top: layout.verticalInset,
+        bottom: layout.verticalInset,
         labelLayout: { hideOverlap: true },
-        links: edges,
+        links: dense && !showAll ? [] : edges,
         categories,
         edgeSymbol: ['none', 'arrow'],
         edgeSymbolSize: [0, 6],
-        force: { repulsion: 320, edgeLength: 160, gravity: 0.08, friction: 0.6 },
         label: {
           show: true,
           position: 'bottom',
           distance: 4,
-          fontSize: 11,
+          fontSize: 12,
+          textBorderColor: 'var(--color-surface)',
+          textBorderWidth: 4,
           color: 'var(--color-text)',
           formatter: '{b}',
-          width: 165,
+          width: layout.labelWidth,
           overflow: 'truncate',
         },
         lineStyle: { color: 'var(--color-text-sub)', width: 1.2, curveness: 0.08, opacity: 0.8 },
-        emphasis: { focus: 'adjacency', lineStyle: { width: 2.4, opacity: 1 } },
+        emphasis: { focus: 'adjacency', lineStyle: { width: 2.6, opacity: 1 } },
+        blur: { lineStyle: { opacity: 0.07 } },
       },
     ],
   }
+  return { option, height: layout.height, dense, roam }
 }
 
 export interface GraphStats {

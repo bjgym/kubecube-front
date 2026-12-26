@@ -110,7 +110,7 @@ export function ExposureView(
     </div>
   )
   const identity = (row: ExposureRow) => (
-    <div className="grid min-w-0 gap-1">
+    <div className="grid min-w-0 grid-cols-1 justify-items-start gap-1">
       <strong>{row.workload.name}</strong>
       <span className="text-xs text-ink-sub">
         {row.workload.namespace} · {row.workload.kind}
@@ -122,7 +122,7 @@ export function ExposureView(
     <section className="grid min-w-0 grid-cols-1 gap-3" data-testid="exposure-view">
       <div className="flex flex-wrap items-center gap-2">
         {compact ? (
-          <Select aria-label="暴露面筛选" className="w-full" value={filter} options={options} onChange={onFilter} />
+          <Select aria-label="暴露面筛选" className="min-w-0 flex-1" value={filter} options={options} onChange={onFilter} />
         ) : (
           <Segmented value={filter} options={options} onChange={onFilter} />
         )}
@@ -140,14 +140,15 @@ export function ExposureView(
         <span className="text-sm text-ink-weak">
           {namespace || '全部命名空间'} · {current.description}
         </span>
-        <Input
-          allowClear
-          prefix={<Search size={14} />}
-          className="w-60 max-w-full"
-          placeholder="搜索工作负载或命名空间"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
+        <div className={compact ? 'w-full' : 'w-60 max-w-full'}>
+          <Input
+            allowClear
+            prefix={<Search size={14} />}
+            placeholder="搜索工作负载或命名空间"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
       </div>
       {response.data ? <CoverageBanner coverage={response.data.coverage} /> : null}
       {response.error && response.data ? <Alert type="warning" showIcon title="刷新失败，当前显示上次分析结果" /> : null}

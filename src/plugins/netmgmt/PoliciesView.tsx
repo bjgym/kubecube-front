@@ -268,7 +268,7 @@ export function PolicyInventory({
         {toolbarStart}
         <Input
           allowClear
-          className="min-w-44 flex-1"
+          className={compact ? 'w-full' : 'min-w-44 flex-1'}
           aria-label="搜索策略"
           prefix={<Search size={14} />}
           value={search}

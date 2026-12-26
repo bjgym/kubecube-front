@@ -45,6 +45,37 @@ test('netmgmt disabled leaves the cluster NetworkPolicy inventory and readable r
   expect(optionalRequests).toEqual([])
 })
 
+test('the topology fits a narrow cluster panel and keeps dense paths and host-network workloads accessible', async ({ page }) => {
+  const peers = Array.from({ length: 8 }, (_, index) => ({ kind: 'Deployment', name: 'worker-' + index, namespace }))
+  const host = { kind: 'DaemonSet', name: 'node-agent-with-a-long-workload-name', namespace: 'system' }
+  const nodes = [...peers, host].map((workload) => ({ workload, replicas: 1, hostNetwork: workload === host }))
+  const edges = peers.flatMap((src) => peers.filter((dst) => dst !== src).map((dst) => ({ src, dst, ports: [] })))
+  await page.route('**/api/v1/netmgmt/**', (route) => {
+    const { pathname } = new URL(route.request().url())
+    return route.fulfill({ json: pathname.endsWith('/graph') ? { nodes, edges } : { items: [] } })
+  })
+  await login(page, '/platform/cluster/' + cluster + '/netmgmt')
+  const graph = page.getByTestId('graph-view')
+  const canvas = graph.getByRole('img', { name: '派生连通图' }).locator('canvas')
+  await expect(canvas).toBeVisible()
+  await expect(graph.getByLabel('命名空间图例')).toContainText('system')
+  await graph.getByRole('button', { name: '显示全部连线' }).click()
+  await expect(graph.getByRole('button', { name: '收起连线' })).toBeVisible()
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 })
+    await expect.poll(() => canvas.evaluate((el) => el.clientWidth)).toBeLessThan(width - 64)
+    await fitsPhone(page)
+    await expect(graph).toContainText('连通路径 · 56')
+  }
+  await graph.getByRole('button', { name: /system\/node-agent/ }).click()
+  await expect(graph).toContainText('宿主机网络 · 无法推导连通性')
+  await expect(graph).toContainText('连通路径 · 0')
+  await fitsPhone(page)
+  await graph.getByRole('button', { name: '清除筛选' }).click()
+  await expect(canvas).toBeVisible()
+  await expect(graph).toContainText('连通路径 · 56')
+})
+
 test('netmgmt namespace overview opens uncertain exposures by direction and keeps the phone view read-only', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const workload = (name: string) => ({ kind: 'Deployment', name, namespace })
@@ -139,6 +170,7 @@ test('netmgmt namespace overview opens uncertain exposures by direction and keep
   await fitsPhone(page)
   await row(inbound.name).getByRole('button', { name: '空间策略' }).click()
   const policies = panel.getByTestId('policies-view')
+  await expect.poll(() => policies.getByLabel('搜索策略').evaluate((input) => input.clientWidth)).toBeGreaterThan(120)
   await expect(policies.getByRole('button', { name: 'shop-policy' })).toBeVisible()
   await expect(policies.getByRole('button', { name: '查看规则' })).toBeVisible()
   await expect(panel.getByRole('button', { name: /新建策略|编辑并预览|删除并预览|确认写入/ })).toHaveCount(0)

@@ -3,12 +3,12 @@ import { RefreshCw, Search } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { StatusBadge } from '@/shell/components/feedback.tsx'
-import { Panel, Section } from '@/shell/components/primitives.tsx'
-import { EChart } from '@/shell/components/EChart.tsx'
+import { Section } from '@/shell/components/primitives.tsx'
 import { useCompactLayout } from '@/shell/use-media-query'
 import type { ApiClient, AnalysisQuery } from './domain/api'
 import { formatWorkload } from './domain/format'
-import { buildGraphOption, graphStats } from './domain/graph-option'
+import { graphStats, namespaceColors } from './domain/graph-option'
+import { Topology } from './components/Topology'
 import {
   filterGraph,
   nodeId,
@@ -49,6 +49,7 @@ export function GraphView({
   onNamespaceChange: (namespace: string) => void
 }) {
   const effectiveNamespace = namespace?.trim() || selectedNamespace
+  const compact = useCompactLayout(780)
   const queryClient = useQueryClient()
 
   const namespaces = useQuery({
@@ -80,7 +81,7 @@ export function GraphView({
             showSearch
             size="small"
             aria-label="拓扑命名空间"
-            className="w-52 max-w-full"
+            className={compact ? 'min-w-0 flex-1' : 'w-52 max-w-full'}
             placeholder="全部命名空间"
             value={effectiveNamespace || ALL_NAMESPACES}
             loading={namespaces.isLoading}
@@ -88,7 +89,7 @@ export function GraphView({
             onChange={(value) => onNamespaceChange(value === ALL_NAMESPACES ? '' : (value ?? ''))}
           />
         ) : null}
-        <Typography.Text type="secondary">
+        <Typography.Text type="secondary" className={compact && !namespace ? 'order-last w-full' : undefined}>
           <span className="block">
             管理对象 · {cluster} / {namespace || '全部命名空间'}
           </span>
@@ -153,9 +154,9 @@ function GraphExplorer({ graph, onDiagnose, onPolicies }: PathActions & { graph:
   const visible = useMemo(() => filterGraph(graph, kind, keyword, activeFocus), [graph, kind, keyword, activeFocus])
   const paths = useMemo(() => [...visible.edges, ...(visible.denied ?? [])], [visible])
   const current = selection ? paths.find((path) => pathId(path) === selection) : undefined
-  // The force layout becomes unreadable before the table does. Never sample or drop rows.
+  const colors = useMemo(() => namespaceColors(graph), [graph])
+  // Never sample or drop rows when the graph exceeds the rendering limit.
   const dense = visible.nodes.length > 120 || paths.length > 500
-  const option = useMemo(() => (dense || !visible.nodes.length ? null : buildGraphOption(visible)), [visible, dense])
   const filters = [
     { key: 'all', label: '全部路径', count: stats.edgeCount + stats.deniedCount },
     { key: 'allowed', label: '允许', count: stats.edgeCount - stats.publishedCount },
@@ -170,11 +171,15 @@ function GraphExplorer({ graph, onDiagnose, onPolicies }: PathActions & { graph:
   const endpoint = (ref: WorkloadRef) => (
     <button
       type="button"
-      className="cursor-pointer border-0 bg-transparent p-0 break-all text-left text-info hover:underline"
+      className="grid min-w-0 max-w-full cursor-pointer grid-cols-1 border-0 bg-transparent p-0 text-left text-info hover:underline"
       onClick={() => focusNode(nodeId(ref))}
-      title="聚焦工作负载"
+      aria-label={formatWorkload(ref)}
+      title={formatWorkload(ref)}
     >
-      {formatWorkload(ref)}
+      <span className="break-all">{ref.name}</span>
+      <span className="text-xs text-ink-weak">
+        {ref.kind} · {ref.namespace}
+      </span>
     </button>
   )
   const source = (path: NetworkPath) => (pathKind(path) === 'published' ? pathSource(path) : endpoint(path.src))
@@ -193,35 +198,40 @@ function GraphExplorer({ graph, onDiagnose, onPolicies }: PathActions & { graph:
   return (
     <div className="grid grid-cols-1 gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Tag>工作负载 {stats.nodeCount}</Tag>
-        <Tag>命名空间 {stats.namespaceCount}</Tag>
-        {filters.map((filter) => (
-          <Button
-            key={filter.key}
+        <div className="flex flex-wrap gap-2">
+          <Tag>工作负载 {stats.nodeCount}</Tag>
+          <Tag>命名空间 {stats.namespaceCount}</Tag>
+        </div>
+        <div className={compact ? 'grid w-full grid-cols-2 gap-2' : 'flex flex-wrap gap-2'}>
+          {filters.map((filter) => (
+            <Button
+              key={filter.key}
+              size="small"
+              aria-pressed={kind === filter.key}
+              type={kind === filter.key ? 'primary' : 'default'}
+              onClick={() => {
+                setKind(filter.key)
+                setSelection('')
+              }}
+            >
+              {filter.label} {filter.count}
+            </Button>
+          ))}
+        </div>
+        <div className={compact ? 'w-full' : 'ml-auto w-64 max-w-full'}>
+          <Input
             size="small"
-            aria-pressed={kind === filter.key}
-            type={kind === filter.key ? 'primary' : 'default'}
-            onClick={() => {
-              setKind(filter.key)
+            allowClear
+            aria-label="筛选连通路径"
+            prefix={<Search size={14} />}
+            placeholder={compact ? '来源、目标或端口' : '来源、目标或端口，空格分隔'}
+            value={keyword}
+            onChange={(event) => {
+              setKeyword(event.target.value)
               setSelection('')
             }}
-          >
-            {filter.label} {filter.count}
-          </Button>
-        ))}
-        <Input
-          className="ml-auto w-64 max-w-full"
-          size="small"
-          allowClear
-          aria-label="筛选连通路径"
-          prefix={<Search size={14} />}
-          placeholder="来源、目标或端口，空格分隔"
-          value={keyword}
-          onChange={(event) => {
-            setKeyword(event.target.value)
-            setSelection('')
-          }}
-        />
+          />
+        </div>
       </div>
       {node ? (
         <div className="flex flex-wrap items-center gap-2">
@@ -244,28 +254,18 @@ function GraphExplorer({ graph, onDiagnose, onPolicies }: PathActions & { graph:
         </div>
       ) : null}
       {dense ? <Alert showIcon type="info" title="路径较多，已完整保留在下方列表。选择命名空间或搜索工作负载以显示拓扑。" /> : null}
-      {option ? (
-        <Panel>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 pt-2 text-xs text-ink-weak">
-            <span>实线表示允许，虚线表示拒绝</span>
-            {stats.publishedCount ? <span>菱形表示推导的发布入口</span> : null}
-            <span>点节点聚焦，点连线查看路径</span>
-          </div>
-          <EChart
-            option={option}
-            ariaLabel="派生连通图"
-            height={visible.nodes.length > 12 ? 420 : 300}
-            onClick={(raw) => {
-              const { dataType, data } = raw as { dataType?: string; data?: { id?: string; virtual?: boolean } }
-              if (!data?.id) return
-              if (dataType === 'edge') setSelection(data.id)
-              else if (data.virtual) {
-                setKind('published')
-                focusNode('')
-              } else focusNode(data.id === activeFocus ? '' : data.id)
-            }}
-          />
-        </Panel>
+      {!dense && visible.nodes.length ? (
+        <Topology
+          graph={visible}
+          colors={colors}
+          focus={activeFocus}
+          onFocus={focusNode}
+          onSelect={setSelection}
+          onPublished={() => {
+            setKind('published')
+            focusNode('')
+          }}
+        />
       ) : null}
       {current ? (
         <div className="flex flex-wrap items-center gap-2 rounded-md bg-lane p-2">
@@ -310,8 +310,11 @@ function GraphExplorer({ graph, onDiagnose, onPolicies }: PathActions & { graph:
                     title: '来源 → 目标',
                     render: (_, path) => (
                       <div className="grid grid-cols-1 gap-1 break-all">
-                        <div>
-                          {source(path)} → {endpoint(path.dst)}
+                        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-1">
+                          <span className="text-xs text-ink-weak">来源</span>
+                          {source(path)}
+                          <span className="text-xs text-ink-weak">目标</span>
+                          {endpoint(path.dst)}
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
                           <PathBadge path={path} />

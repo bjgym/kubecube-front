@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest'
+import { buildTopology, graphLayout, namespaceColors, workloadLabels } from '@/plugins/netmgmt/domain/graph-option'
+import { normalizeGraph } from '@/plugins/netmgmt/domain/normalize'
+import { filterGraph, nodeId } from '@/plugins/netmgmt/domain/paths'
+
+describe('connectivity topology', () => {
+  it('disambiguates names by namespace and then by workload kind', () => {
+    const api = { kind: 'Deployment', namespace: 'shop', name: 'api' }
+    const workloads = [api, { ...api, kind: 'Pod' }, { ...api, namespace: 'billing' }, { ...api, name: 'web' }]
+    const graph = normalizeGraph({ nodes: workloads.map((workload) => ({ workload, replicas: 1 })) })
+    expect(workloads.map(workloadLabels(graph.nodes))).toEqual(['Deployment shop/api', 'Pod shop/api', 'billing/api', 'web'])
+  })
+
+  it.each([196, 266, 480, 850, 1060])('keeps initial nodes and labels inside a %i px panel', (width) => {
+    for (const count of [1, 2, 3, 5, 6, 10, 11, 18, 62]) {
+      const layout = graphLayout(count, width)
+      expect(graphLayout(count, width)).toEqual(layout)
+      expect(layout.inset * 2).toBeLessThan(width)
+      expect(layout.labelWidth).toBeLessThan(layout.inset * 2)
+      for (const point of layout.points) {
+        expect(point.x + layout.inset).toBeGreaterThanOrEqual(layout.labelWidth / 2)
+        expect(point.x + layout.inset).toBeLessThanOrEqual(width - layout.labelWidth / 2)
+        expect(point.y + layout.verticalInset).toBeGreaterThanOrEqual(48)
+        expect(point.y + layout.verticalInset).toBeLessThanOrEqual(layout.height - 48)
+      }
+    }
+  })
+
+  it('keeps namespace colours after filtering, and separates dense chart visibility from path data', () => {
+    const workloads = Array.from({ length: 8 }, (_, i) => ({ namespace: 'space-' + i, kind: 'Deployment', name: 'worker' }))
+    const edges = workloads.flatMap((src) => workloads.filter((dst) => src !== dst).map((dst) => ({ src, dst, ports: [] })))
+    const graph = normalizeGraph({ nodes: workloads.map((workload) => ({ workload, replicas: 1 })), edges })
+    const colors = namespaceColors(graph)
+    const overview = buildTopology(graph, 266, colors, '')
+    expect(overview.option.series).toMatchObject([{ layout: 'none', roam: false, links: [] }])
+    expect(graph.edges).toHaveLength(56)
+    const full = buildTopology(graph, 266, colors, '', true)
+    expect(full.option.series).toMatchObject([{ links: edges.map(() => expect.anything()) }])
+    const focus = nodeId(workloads[5])
+    const filtered = filterGraph(graph, 'all', 'space-6', focus)
+    const detail = buildTopology(filtered, 1060, colors, focus)
+    expect(detail.option.series).toMatchObject([
+      {
+        categories: ['space-5', 'space-6'].map((name) => ({ name, itemStyle: { color: colors.get(name) } })),
+        links: [expect.anything(), expect.anything()],
+      },
+    ])
+  })
+})
