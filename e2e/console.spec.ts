@@ -1584,3 +1584,33 @@ test('authorization tasks cover operations, direct execution, preview and the gr
   await expect(networkPanel).toContainText('资源组命名空间')
   await expect(networkPanel).toContainText('集群 DNS')
 })
+
+test('a temporary login failure keeps the account and the original destination for retry', async ({ page }) => {
+  await page.goto('/login?next=%2Fplatform%2Fuser%2Flist')
+  const account = page.getByPlaceholder('请输入账号')
+  const password = page.getByPlaceholder('请输入密码')
+  await account.fill('admin')
+  await password.fill('test-only')
+  await page.evaluate(async () => {
+    const revision = performance
+      .getEntriesByType('resource')
+      .map((e) => e.name)
+      .filter((name) => new URL(name).pathname === '/src/api/auth.ts')
+      .at(-1)
+    const { authApi } = await import(revision || '/src/api/auth.ts')
+    const login = authApi.login
+    authApi.login = async () => {
+      authApi.login = login
+      throw new Error('模拟登录服务暂不可用')
+    }
+  })
+  const button = page.getByRole('button', { name: /登\s*录/ })
+  await button.click()
+  await expect(page.getByText('模拟登录服务暂不可用')).toBeVisible()
+  await expect(account).toHaveValue('admin')
+  await expect(password).toHaveValue('')
+  await password.fill('Admin@12345')
+  await button.click()
+  await expect(page).toHaveURL(/\/platform\/user\/list/)
+  await expect(page.getByRole('heading', { name: '用户管理', exact: true })).toBeVisible()
+})

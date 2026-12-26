@@ -2,9 +2,10 @@
   position: relative;
   display: grid;
   min-height: 100dvh;
-  place-items: center;
+  /* Loading the SSO providers must not move the local submit button. */
+  place-items: start center;
   overflow: auto;
-  padding: 48px 20px;
+  padding: max(48px, calc(50dvh - 276px)) 20px 48px;
   background:
     linear-gradient(var(--color-line-soft) 1px, transparent 1px), linear-gradient(90deg, var(--color-line-soft) 1px, transparent 1px),
     var(--color-bg);
@@ -49,7 +50,7 @@
 
 @media (max-width: 520px) {
   .login-page {
-    padding: 24px 14px;
+    padding: max(24px, calc(50dvh - 264px)) 14px 24px;
   }
 
   .login-card {

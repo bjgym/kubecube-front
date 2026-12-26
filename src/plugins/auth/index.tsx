@@ -173,7 +173,14 @@ export function LoginPage({ ctx }: { ctx: Context }) {
     try {
       await ctx.auth.login({ loginType: 'normal', name: name.trim(), password })
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '登录失败，请检查账号和密码后重试')
+      loginForm.setFieldValue('password', '')
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : en
+            ? 'Sign-in failed. Check your account and password.'
+            : '登录失败，请检查账号和密码后重试',
+      )
     } finally {
       setBusy(false)
     }
@@ -220,7 +227,7 @@ export function LoginPage({ ctx }: { ctx: Context }) {
   const ssoToken = search.get('code') || search.get('ticket') || ''
   useEffect(() => {
     const key = sessionSsoKey()
-    if (!ssoToken || !key) return
+    if (!ssoToken || !key || ctx.auth.sessionStatus === 'authenticated') return
     void authApi
       .oauth({ token: ssoToken, key, type: key })
       .then((response) => ctx.auth.loginWithResponse(response))

@@ -144,7 +144,9 @@ function AppContent({ ctx, auth }: { ctx: Context; auth: AuthState }) {
     document.title = documentTitleFor(page?.label, router.path)
   }, [page?.label, router.path])
 
-  if (auth.sessionStatus === 'unknown' && (auth.loading || auth.user)) {
+  // Keep the local form mounted while it waits for a login response. Once
+  // credentials are accepted, identity discovery still runs behind the gate.
+  if (auth.sessionStatus === 'unknown' && (auth.user || (auth.loading && router.path !== '/login'))) {
     // A failed identity read left the session `unknown` forever, so the gate
     // showed a spinner with no way forward. `shell.retry` already existed and
     // had no caller; this is the one place it belongs.

@@ -690,26 +690,26 @@ export const users: KubeResource[] = [
   {
     name: 'admin',
     metadata: metadata('admin', '', 24 * 200),
+    // The backend writes the login facts to status (see KubeCube/pkg/apis/user/v1);
+    // the fixtures keep the same shape so a page reading spec alone shows nothing.
+    status: { lastLoginTime: created(2), lastLoginIP: '10.0.0.12' },
     spec: {
       displayName: '平台管理员',
       email: 'admin@kubecube.io',
       state: 'active',
       loginType: 'normal',
-      // The backend writes the login facts to status (see KubeCube/pkg/apis/user/v1);
-      // the fixtures keep the same shape so a page reading spec alone shows nothing.
-      status: { lastLoginTime: created(2), lastLoginIP: '10.0.0.12' },
       scopeBindings: [{ scopeType: 'platform', scopeName: 'platform', role: 'platform-admin' }],
     },
   },
   {
     name: 'zhang.wei',
     metadata: metadata('zhang.wei', '', 24 * 100),
+    status: { lastLoginTime: created(8), lastLoginIP: '10.0.0.34' },
     spec: {
       displayName: '张 伟',
       email: 'zhang.wei@example.com',
       state: 'active',
       loginType: 'normal',
-      status: { lastLoginTime: created(8), lastLoginIP: '10.0.0.34' },
       scopeBindings: [
         { scopeType: 'tenant', scopeName: 'digital-retail', role: 'tenant-admin' },
         { scopeType: 'project', scopeName: 'online-business', role: 'project-admin' },
@@ -719,12 +719,12 @@ export const users: KubeResource[] = [
   {
     name: 'li.na',
     metadata: metadata('li.na', '', 24 * 80),
+    status: { lastLoginTime: created(30), lastLoginIP: '10.0.0.56' },
     spec: {
       displayName: '李 娜',
       email: 'li.na@example.com',
       state: 'active',
       loginType: 'normal',
-      status: { lastLoginTime: created(30), lastLoginIP: '10.0.0.56' },
       scopeBindings: [{ scopeType: 'project', scopeName: 'online-business', role: 'project-viewer' }],
     },
   },
