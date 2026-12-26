@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Alert, Button, Checkbox, Input, Modal, Select, Segmented, Space, Steps, Table, Tag, Typography, message } from 'antd'
 import { Plus, Trash2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import type { AgentMemberView, AgentTargetObject, ResourceGroup } from '@/types/agent'
 import type { AgentSessionApprovalAction, AgentSessionApprovalOperation, AgentSessionUnified } from '@/types/agent-session-unified'
@@ -252,14 +252,21 @@ export function SessionWizard({
         })),
     [members, draft.groupNamespace, groupNamespace],
   )
+  const [updatedGroup, setUpdatedGroup] = useState<ResourceGroup>()
   const selectedGroup = useMemo(
     () =>
+      (updatedGroup &&
+      updatedGroup.metadata.name === draft.groupName &&
+      updatedGroup.metadata.namespace === groupNamespace &&
+      updatedGroup.spec.cluster === groupCluster
+        ? updatedGroup
+        : undefined) ||
       group ||
       groupChoices.find(
         (choice) =>
           choice.group.metadata.name === draft.groupName && (choice.group.metadata.namespace || '') === (draft.groupNamespace || ''),
       )?.group,
-    [group, groupChoices, draft.groupName, draft.groupNamespace],
+    [group, groupChoices, draft.groupName, draft.groupNamespace, updatedGroup, groupCluster, groupNamespace],
   )
   const helmChoices = useMemo(() => {
     const memberTargetsByName = new Map(
@@ -301,6 +308,48 @@ export function SessionWizard({
   if (ttlLimit && durationSeconds(ttlLimit) <= 86400 && !ttlOptions.some((o) => o.value === ttlLimit))
     ttlOptions.push({ value: ttlLimit, label: ttlLimit + '（组上限）' })
   const selectedQuickConfig = quickConfigsForLevel(draft.level).find((config) => config.id === draft.quickConfig)
+  const [waitingHelm, setWaitingHelm] = useState(false)
+  const refreshMembers = membersQuery.refetch
+  useEffect(() => {
+    if (!waitingHelm || selectedQuickConfig?.target !== 'helm') return
+    let current = true
+    const refresh = async () => {
+      try {
+        const fresh = await api.getResourceGroup(groupNamespace, draft.groupName, groupCluster)
+        if (!current) return
+        if (fresh.metadata.uid && draft.groupUID && fresh.metadata.uid !== draft.groupUID) {
+          void message.error('资源组已重建，请重新选择')
+          return
+        }
+        setUpdatedGroup(fresh)
+        await refreshMembers()
+        const bindings = fresh.spec.helmBindings || []
+        if (current && bindings.length === 1) {
+          const binding = bindings[0]!
+          setDraft((prev) => ({
+            ...prev,
+            helmTargets: [
+              {
+                kind: 'HelmRelease',
+                apiVersion: 'helm.sh/v3',
+                name: binding.name,
+                namespace: binding.namespace || groupNamespace,
+                uid: binding.uid,
+              },
+            ],
+          }))
+        }
+        if (current && bindings.length) setWaitingHelm(false)
+      } catch {
+        if (current) void message.warning('未能更新 Helm 绑定，请重试')
+      }
+    }
+    window.addEventListener('focus', refresh)
+    return () => {
+      current = false
+      window.removeEventListener('focus', refresh)
+    }
+  }, [waitingHelm, selectedQuickConfig?.target, api, draft.groupName, draft.groupUID, groupCluster, groupNamespace, refreshMembers])
   const selectedEnvironmentNames = draft.environmentTargets.map((resource) => resource.name)
   const selectedHelmNames = draft.helmTargets.map((resource) => resource.name)
   const effectiveDraft = useMemo(() => {
@@ -405,7 +454,16 @@ export function SessionWizard({
     })
   }
 
+  const identified = [...(permissionOptionsQuery.data?.objects || []), ...memberResources].filter(
+    (row) => row.kind === manualKind && row.name === manualName.trim() && row.uid && (!row.namespace || row.namespace === groupNamespace),
+  )
+  const knownUID = identified[0]?.uid
+  const mismatchedUID = Boolean(knownUID && manualUid.trim() && knownUID !== manualUid.trim())
   const addManualResource = () => {
+    if (mismatchedUID) {
+      void message.warning('对象 UID 不一致，请先核对')
+      return
+    }
     const name = manualName.trim()
     if (!name) return
     updateDraft((current) => ({
@@ -417,7 +475,7 @@ export function SessionWizard({
           kind: manualKind,
           name,
           namespace: current.groupNamespace || groupNamespace || undefined,
-          ...(manualUid.trim() ? { uid: manualUid.trim() } : {}),
+          ...(manualUid.trim() || knownUID ? { uid: manualUid.trim() || knownUID } : {}),
         },
       ],
     }))
@@ -839,6 +897,24 @@ export function SessionWizard({
             {selectedQuickConfig?.target === 'helm' ? (
               <div className="rounded-md border border-line-soft p-3" data-test="wizard-helm-targets">
                 <Typography.Text strong>选择 Helm Release</Typography.Text>
+                {draft.groupName && helmChoices.length === 0 ? (
+                  <Button
+                    type="link"
+                    target="_blank"
+                    rel="noopener"
+                    href={
+                      '/control/agent/resource-groups/' +
+                      encodeURIComponent(groupNamespace) +
+                      '/' +
+                      encodeURIComponent(draft.groupName) +
+                      '?' +
+                      new URLSearchParams({ cluster: groupCluster, namespace: groupNamespace })
+                    }
+                    onClick={() => setWaitingHelm(true)}
+                  >
+                    另开页面关联，返回后刷新并保留草稿
+                  </Button>
+                ) : null}
                 <div className="mt-1 text-xs text-ink-weak">
                   查询、状态、版本、脱敏 Values 与渲染默认允许；升级、回滚与卸载按变更单审批；安装默认不可用。
                 </div>
@@ -994,10 +1070,25 @@ export function SessionWizard({
                             data-test="wizard-manual-uid"
                           />
                         </label>
-                        <Button icon={<Plus size={14} />} onClick={addManualResource} data-test="wizard-add-resource">
+                        <Button disabled={!knownUID} onClick={() => setManualUid(knownUID || '')}>
+                          按名称填入 UID
+                        </Button>
+                        <Button
+                          disabled={mismatchedUID}
+                          icon={<Plus size={14} />}
+                          onClick={addManualResource}
+                          data-test="wizard-add-resource"
+                        >
                           添加资源
                         </Button>
                       </div>
+                      {mismatchedUID ? (
+                        <Alert
+                          type="warning"
+                          title={'填写 UID ' + manualUid + '，当前 UID ' + knownUID + '。同名对象可能已重建，请核对。'}
+                        />
+                      ) : null}
+                      <p>当前组含 {membersQuery.data?.derived?.length ?? 0} 项自动纳入的下级对象。请在组成员清单核对上级及关联范围。</p>
                       {draft.selectionResources.length > 0 ? (
                         <div className="flex flex-wrap gap-1" data-test="wizard-selected-resources">
                           {draft.selectionResources.map((resource) => (
@@ -1053,6 +1144,25 @@ export function SessionWizard({
                     key: 'action',
                     render: (_, row) => (
                       <span data-test={`wizard-approval-${row.kind}-${row.operation}`}>
+                        <small className="block">
+                          {draft.kindRules.some(
+                            (rule) => rule.kind === row.kind && (!rule.operations?.length || rule.operations.includes(row.operation)),
+                          )
+                            ? '类型规则'
+                            : '默认规则'}{' '}
+                          · 禁止和管理员强制审批优先
+                        </small>
+                        {draft.resourceRules.some((rule) => rule.kind === row.kind && rule.operations?.includes(row.operation)) ? (
+                          <Button
+                            size="small"
+                            onClick={() => {
+                              setAdvancedOpen(true)
+                              requestAnimationFrame(() => document.querySelector('[data-test="wizard-resource-rules"]')?.scrollIntoView?.())
+                            }}
+                          >
+                            核对 UID 例外
+                          </Button>
+                        ) : null}
                         <Select
                           size="small"
                           className="!min-w-40"

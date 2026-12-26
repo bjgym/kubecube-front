@@ -1,4 +1,5 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { AgentEnvApi } from '../../agentenv/domain/api'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Descriptions, Form, Modal, Select, Tag, Typography, message } from 'antd'
 import { Pencil } from 'lucide-react'
 import { useState } from 'react'
@@ -21,14 +22,57 @@ interface GroupTemplatePolicyForm {
  * or changes an environment anchor.
  */
 export function TemplatePolicyFields() {
+  const api = new AgentEnvApi('/api/v1/agentenv')
+  const env = useQuery({ queryKey: ['group-templates', 'environments'], queryFn: () => api.listEnvTemplates(), retry: false })
+  const middle = useQuery({ queryKey: ['group-templates', 'middleware'], queryFn: () => api.listMiddlewareTemplates(), retry: false })
+  const value = Form.useWatch('templatePolicy') as AgentTemplatePolicy | undefined
+  const clean = cleanTemplatePolicy(value)
+  const envOptions = env.data?.items.map((v) => ({ label: v.name, value: v.name })) ?? []
+  const middlewareOptions = middle.data?.items.map((v) => ({ label: v.name, value: v.name })) ?? []
+  const unknown = [
+    ...(env.data
+      ? [...clean.allowedEnvironmentTemplates, ...clean.deniedEnvironmentTemplates].filter((n) => !envOptions.some((v) => v.value === n))
+      : []),
+    ...(middle.data
+      ? [...clean.allowedMiddlewareTemplates, ...clean.deniedMiddlewareTemplates].filter(
+          (n) => !middlewareOptions.some((v) => v.value === n),
+        )
+      : []),
+  ]
+
   return (
     <div className="grid gap-x-4 md:grid-cols-2">
+      {env.isError || middle.isError ? (
+        <Alert
+          className="col-span-full"
+          type="warning"
+          title="部分模板目录无法读取，保留手动输入。请核对名称后保存。"
+          action={
+            <Button
+              onClick={() => {
+                void env.refetch()
+                void middle.refetch()
+              }}
+            >
+              重试
+            </Button>
+          }
+        />
+      ) : null}
+      {unknown.length ? (
+        <Alert
+          className="col-span-full"
+          type="warning"
+          title={'当前可见目录未找到 ' + unknown.join('、') + '。请检查是否已删除或拼写有误，保存不会自动移除。'}
+        />
+      ) : null}
       <Form.Item name={['templatePolicy', 'allowedEnvironmentTemplates']} label="允许的环境模板" extra="留空表示不按环境模板名限制。">
         <Select
           mode="tags"
           tokenSeparators={[',', '，', '\n']}
           placeholder="输入模板名后回车，如 builtin-agent-runtime"
-          notFoundContent={null}
+          options={envOptions}
+          showSearch
           data-test="template-policy-allowed-environment"
         />
       </Form.Item>
@@ -41,7 +85,8 @@ export function TemplatePolicyFields() {
           mode="tags"
           tokenSeparators={[',', '，', '\n']}
           placeholder="输入模板名后回车"
-          notFoundContent={null}
+          options={envOptions}
+          showSearch
           data-test="template-policy-denied-environment"
         />
       </Form.Item>
@@ -54,7 +99,8 @@ export function TemplatePolicyFields() {
           mode="tags"
           tokenSeparators={[',', '，', '\n']}
           placeholder="输入模板名后回车，如 mysql"
-          notFoundContent={null}
+          options={middlewareOptions}
+          showSearch
           data-test="template-policy-allowed-middleware"
         />
       </Form.Item>
@@ -67,7 +113,8 @@ export function TemplatePolicyFields() {
           mode="tags"
           tokenSeparators={[',', '，', '\n']}
           placeholder="输入模板名后回车"
-          notFoundContent={null}
+          options={middlewareOptions}
+          showSearch
           data-test="template-policy-denied-middleware"
         />
       </Form.Item>

@@ -65,7 +65,7 @@ export function SessionsManagementView({
   const manager = isAgentManager(auth.identities)
   const restricted = Boolean((scope as AgentScope & { restricted?: boolean }).restricted)
   const [tab, setTab] = useState<SessionTab>('mine')
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useState(() => new URLSearchParams(window.location.search).get('session') || '')
   const [wizard, setWizard] = useState<{ mode: SessionWizardMode; source?: AgentSessionUnified } | null>(null)
   const [previewSession, setPreviewSession] = useState<AgentSessionUnified | null>(null)
   const [policySession, setPolicySession] = useState<AgentSessionUnified | null>(null)
@@ -376,6 +376,9 @@ export function SessionsManagementView({
             <div className="min-w-0">
               <Typography.Text strong>会话管理</Typography.Text>
               <div className="text-xs text-ink-weak">
+                向导设置分级规则。组内会话的默认审批策略单独保存，管理员保护规则优先，克隆或重建后请核对新会话。
+              </div>
+              <div className="text-xs text-ink-weak">
                 {tab === 'trash'
                   ? '保留审计记录，可重建新会话，原凭证无法恢复。'
                   : tab === 'managed'
@@ -484,6 +487,30 @@ export function SessionsManagementView({
                     <div>
                       {SESSION_SCOPE_LEVEL_LABELS[session.spec.scope?.kind || 'ResourceGroup']} ·{' '}
                       {session.spec.scope?.ref.name || session.spec.groupRef?.name || '—'}
+                      {onNavigate && (session.spec.scope?.kind === 'ResourceGroup' || (!session.spec.scope && session.spec.groupRef)) ? (
+                        <Button
+                          size="small"
+                          type="link"
+                          onClick={() => {
+                            const ref = session.spec.scope?.ref || session.spec.groupRef
+                            if (ref?.name)
+                              onNavigate(
+                                '/control/agent/resource-groups/' +
+                                  encodeURIComponent(ref.namespace || session.metadata.namespace || '') +
+                                  '/' +
+                                  encodeURIComponent(ref.name) +
+                                  '?' +
+                                  new URLSearchParams({
+                                    cluster: sessionClusterOf(session, scope.cluster) || '',
+                                    namespace: ref.namespace || session.metadata.namespace || '',
+                                    focus: 'sessions',
+                                  }),
+                              )
+                          }}
+                        >
+                          组内审批策略
+                        </Button>
+                      ) : null}
                       <div>
                         {sessionClusterOf(session, '') || '跨集群'} /{' '}
                         {session.spec.scope?.ref.namespace || session.metadata.namespace || '—'}
