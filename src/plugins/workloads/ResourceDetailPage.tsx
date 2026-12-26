@@ -537,7 +537,7 @@ export function ResourceDetailPage({
         'merge',
       ),
     onSuccess: async () => {
-      void message.success('已触发重建')
+      void message.success('重启请求已受理，请按更新策略核对关联 Pod')
       await queryClient.invalidateQueries({ queryKey: ['resource-detail', config.key] })
     },
   })
@@ -839,7 +839,7 @@ export function ResourceDetailPage({
                     title: '重启工作负载',
                     content:
                       resource && objectIdentity(scope.cluster, scope.namespace, config.kind, resource) + '。' + restartImpact(resource),
-                    okText: '确认重建',
+                    okText: '确认重启',
                     onOk: () => restartMutation.mutateAsync(),
                   })
                 }

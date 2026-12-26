@@ -197,7 +197,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
         'merge',
       ),
     onSuccess: async (_result, resource) => {
-      void message.success(`${resource.metadata.name} 已触发重建`)
+      void message.success(`${resource.metadata.name} 重启请求已受理，请按更新策略核对关联 Pod`)
       await queryClient.invalidateQueries({ queryKey: ['resource-list', config.key] })
     },
   })
@@ -325,9 +325,9 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
 
   const confirmRestart = (resource: KubeResource) => {
     modal.confirm({
-      title: '重建工作负载',
+      title: '重启工作负载',
       content: identity(resource) + '。' + restartImpact(resource),
-      okText: '确认重建',
+      okText: '确认重启',
       cancelText: '取消',
       onOk: () => restartMutation.mutateAsync(resource),
     })
