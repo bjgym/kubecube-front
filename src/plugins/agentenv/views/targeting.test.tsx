@@ -116,17 +116,13 @@ it('scopes credentials and tool catalogue requests', async () => {
 
 it('routes visible app bindings to the matching environment and blocks uninstall while in use', async () => {
   const api = {
-    listMiddlewareInstances: vi
-      .fn()
-      .mockResolvedValue({
-        items: [{ id: 12, name: 'cache', cluster: 'a', namespace: 'n', spec: {}, status: 'running', shareable: true, resource_refs: [] }],
-      }),
-    getMiddlewareUsage: vi
-      .fn()
-      .mockResolvedValue({
-        total: 2,
-        items: [{ id: 'app1', name: 'consumer', alias: 'cache', cluster: 'a', namespace: 'n', mode: 'app_baseline' }],
-      }),
+    listMiddlewareInstances: vi.fn().mockResolvedValue({
+      items: [{ id: 12, name: 'cache', cluster: 'a', namespace: 'n', spec: {}, status: 'running', shareable: true, resource_refs: [] }],
+    }),
+    getMiddlewareUsage: vi.fn().mockResolvedValue({
+      total: 2,
+      items: [{ id: 'app1', name: 'consumer', alias: 'cache', cluster: 'a', namespace: 'n', mode: 'app_baseline' }],
+    }),
     deleteMiddlewareInstance: vi.fn(),
   }
   render(

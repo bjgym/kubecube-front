@@ -5,5 +5,5 @@ export function registryState(status?: BuiltinRegistryStatus, queryFailed = fals
   if (!status) return '状态未知'
   if (!status.builtin_enabled) return '未启用'
   if (status.failure) return '启用失败'
-  return status.ready ? '已就绪' : '启用中'
+  return status.ready ? '就绪' : '启用中'
 }

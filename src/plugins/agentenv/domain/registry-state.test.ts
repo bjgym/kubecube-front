@@ -7,7 +7,7 @@ it('never claims readiness when the deployment cannot be verified', () => {
   expect(registryState()).toBe('状态未知')
   expect(registryState({ ...pending, builtin_enabled: false })).toBe('未启用')
   expect(registryState(pending)).toBe('启用中')
-  expect(registryState({ ...pending, ready: true })).toBe('已就绪')
+  expect(registryState({ ...pending, ready: true })).toBe('就绪')
   expect(registryState({ ...pending, failure: 'ProgressDeadlineExceeded' })).toBe('启用失败')
   expect(registryState({ ...pending, ready: true }, true)).toBe('查询失败')
 })

@@ -3,6 +3,7 @@ import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Spa
 import { Box, GitBranch, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { agentApi } from '@/api/agent'
+import { userApi } from '@/api/auth'
 import { SessionWizard } from '@/plugins/agent/views/SessionWizard'
 import type { AgentEnvContext } from '../domain/context'
 import { environmentSelection, migrationWizardScope } from '../domain/session-migration'
@@ -206,6 +207,19 @@ export function CredentialsView({
   const tenant = Form.useWatch('tenant', gatewayTokenForm)
   const project = Form.useWatch('project', gatewayTokenForm)
   const ttl = Form.useWatch('ttl_minutes', gatewayTokenForm)
+  const otherTenant = Boolean(tenant && tenant !== context.scope.tenant)
+  const remoteProjects = useQuery({
+    queryKey: ['agentenv', 'token-projects', context.currentUser, tenant],
+    queryFn: async () => {
+      const list = await userApi.projects(context.currentUser!, tenant!)
+      return (list.items ?? []).map((p) => p.metadata.name)
+    },
+    enabled: gatewayTokenOpen && otherTenant && Boolean(context.currentUser),
+    retry: false,
+  })
+  const gatewayProjects = otherTenant
+    ? (remoteProjects.data ?? [])
+    : (context.scope.projects?.map((p) => p.name) ?? [context.scope.project].filter(Boolean))
   const scopeSummary = `${gatewayTokenScope === 'ci' ? 'CI' : '个人'} 跨环境令牌 · ${tenant || '所有获授权租户'} / ${project || '所有获授权项目'} · ${ttl || 1440} 分钟，与上方当前环境无关`
   const catalogue = useQuery({
     queryKey: ['agentenv', 'gateway-tools', gatewayTokenScope],
@@ -358,6 +372,8 @@ export function CredentialsView({
   })
   const issueGatewayToken = useMutation({
     mutationFn: (values: GatewayTokenForm) => {
+      if (values.project && (!values.tenant || !gatewayProjects.includes(values.project)))
+        throw new Error('所选项目已不在当前租户授权范围，请重新选择')
       const payload: CreateMCPGatewayTokenPayload = {
         name: values.name.trim(),
         scope_type: values.scope_type,
@@ -1088,13 +1104,28 @@ export function CredentialsView({
                 placeholder="CI 令牌必填"
               />
             </Form.Item>
-            <Form.Item name="project" label="项目">
+            <Form.Item
+              name="project"
+              label="项目"
+              extra={
+                otherTenant && remoteProjects.error ? (
+                  <>
+                    <span>读取所选租户的授权项目失败</span>
+                    <Button type="link" size="small" onClick={() => void remoteProjects.refetch()}>
+                      重试
+                    </Button>
+                  </>
+                ) : undefined
+              }
+            >
               <Select
                 showSearch
                 allowClear
-                disabled={!tenant || tenant !== context.scope.tenant}
-                options={context.scope.projects?.map((p) => ({ value: p.name }))}
-                placeholder={tenant === context.scope.tenant ? '可选项目范围' : '切换至对应工作空间后可限制项目'}
+                disabled={!tenant || remoteProjects.isFetching || (otherTenant && !context.currentUser)}
+                loading={remoteProjects.isFetching}
+                options={gatewayProjects.map((value) => ({ value }))}
+                notFoundContent={remoteProjects.error ? '授权项目加载失败' : '当前租户无获授权项目'}
+                placeholder={tenant ? '可选，留空覆盖租户内全部获授权项目' : '请先选择租户'}
               />
             </Form.Item>
           </div>
