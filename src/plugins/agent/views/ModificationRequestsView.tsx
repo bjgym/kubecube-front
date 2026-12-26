@@ -1,3 +1,4 @@
+import { modificationReviewLinks } from '@/domain/agent-permission-impact'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Collapse, Descriptions, Input, Modal, Select, Space, Spin, Table, Tag, Tooltip, Typography, message } from 'antd'
 import { CheckCircle2, Eye, FileCode2, RefreshCw, ShieldCheck, XCircle } from 'lucide-react'
@@ -288,6 +289,7 @@ function PhaseBadge({ view }: { view: AgentModificationRequestView }) {
 
 function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRequestView }) {
   const target = view.request.spec.target
+  const links = modificationReviewLinks(target, view.request.metadata.name)
   const status = view.request.status || {}
   const execution = status.execution
   const approvals = status.approvals || []
@@ -452,6 +454,14 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
               <div>
                 <Typography.Text copyable>{[target.cluster, target.namespace, target.kind, target.name].join('/')}</Typography.Text>
               </div>
+              {links.workload && (
+                <Typography.Link target="_blank" rel="noopener noreferrer" href={links.workload}>
+                  查看目标工作负载
+                </Typography.Link>
+              )}{' '}
+              <Typography.Link target="_blank" rel="noopener noreferrer" href={links.audit}>
+                按请求核查审计（平台管理员）
+              </Typography.Link>
             </>
           }
         />

@@ -4,6 +4,7 @@ import { Alert, Button, Collapse, Form, Input, Modal, Radio, Select, Switch, Typ
 import { useState } from 'react'
 import type { AgentApi, AgentPermissionInput } from '@/api/agent'
 import { permissionBody } from '@/api/agent'
+import { directRequirements, permissionSample } from '@/domain/agent-permission-impact'
 import { permissionCreateDenied } from '@/domain/agent-access'
 import {
   EXECUTION_LABELS,
@@ -220,6 +221,11 @@ export function PermissionCreateDialog({
     objectProblem: objectsParse.problem,
     excludeObjectProblem: excludeObjectsParse.problem,
   }
+  const samples =
+    optionsQuery.data && !optionsQuery.isPlaceholderData && !optionsQuery.isError
+      ? permissionSample(draft, optionsQuery.data.objects ?? [])
+      : undefined
+  const requirements = directRequirements(draft, scope === 'session' ? session?.spec.tools : undefined)
   const problem =
     permissionDraftProblem(draft) ||
     labelParse.problem ||
@@ -453,12 +459,31 @@ export function PermissionCreateDialog({
               '命名空间 ' + (parsedNamespaces.join('、') || '范围未收窄'),
               '操作 ' + (operations.join('、') || '待选'),
               parsedKinds.length ? '类型 ' + parsedKinds.join('、') : '所有匹配类型',
+              samples && !objectsParse.problem && !excludeObjectsParse.problem
+                ? '候选样例（最多 3 个）' + (samples.join('、') || '暂无，不能据此认定范围为空')
+                : '',
+              labels.length || annotations.length ? '样例仅按类型和对象初筛，标签与注解匹配须另行核对。' : '',
               execution && execution !== 'direct' ? '仅记录执行意图，另需会话工具与对应权限。' : '',
               optionsQuery.data?.truncated ? '候选已截断，请核对选择器。' : '',
             ]
               .filter(Boolean)
               .join(' · ')}
           />
+          {requirements.length > 0 && (
+            <Alert
+              className="mb-3"
+              type="warning"
+              title="直接执行还需要会话工具和目标权限"
+              description={
+                <>
+                  {requirements.map((item) => (
+                    <div key={item}>{item}</div>
+                  ))}
+                  授权生效后仍须符合目标范围、执行限制和集群权限。需要审批时请改走变更申请。
+                </>
+              }
+            />
+          )}
           <Form.Item label="能力" required extra="创建、删除和执行命令都需要在下面明确选择执行环境。">
             <Select
               mode="multiple"
