@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { controlCluster, password, scope, userName } from './env'
+import { controlCluster, password, scope, userName, workspace } from './env'
 
 test.skip(!password, 'Set KUBECUBE_LIVE_PASSWORD to run the live KubeCube suite')
 
@@ -30,18 +30,13 @@ test('live structured create forms render against the real backend', async ({ pa
   // from the cluster's 网络管理 tab: the standalone shell page inherits the
   // selected space and is read-only there, while the cluster tab is cluster
   // scope and can open the editor.
-  await page.goto(`/platform/cluster/${controlCluster}/netmgmt`)
-  await expect(page.getByTestId('netmgmt-console')).toBeVisible({ timeout: 90_000 })
-  await page.locator('.ant-segmented-item', { hasText: '网络策略列表' }).click()
-  await page.getByTestId('policies-view').getByRole('combobox', { name: '命名空间' }).click()
-  await page
-    .locator('.ant-select-dropdown:visible .ant-select-item-option-content')
-    .filter({ hasNotText: '全部命名空间' })
-    .first()
-    .click({ timeout: 90_000 })
-  await expect(page.getByRole('button', { name: '新建策略', exact: true })).toBeEnabled({ timeout: 90_000 })
-  await page.getByRole('button', { name: '新建策略', exact: true }).click()
-  await expect(page.getByTestId('editor-view')).toBeVisible({ timeout: 90_000 })
-  await expect(page.getByText('创建网络策略', { exact: true }).first()).toBeVisible({ timeout: 90_000 })
-  await expect(page.getByTestId('policy-form')).toBeVisible({ timeout: 90_000 })
+  await page.goto(`/platform/cluster/${encodeURIComponent(controlCluster)}/netmgmt?policyNamespace=${encodeURIComponent(workspace)}`)
+  const panel = page.getByTestId('netmgmt-console')
+  await expect(panel.getByRole('tab', { name: '策略清单' })).toHaveAttribute('aria-selected', 'true', { timeout: 90_000 })
+  await expect(panel.getByRole('combobox', { name: '命名空间' })).toBeVisible()
+  await expect(panel.locator('header .ant-select-content')).toHaveText(workspace)
+  await panel.getByRole('button', { name: '新建策略', exact: true }).click()
+  const editor = panel.getByTestId('editor-view')
+  await expect(editor.getByText('创建网络策略', { exact: true })).toBeVisible({ timeout: 90_000 })
+  await expect(editor.getByTestId('policy-form')).toBeVisible()
 })
