@@ -11,7 +11,6 @@ import type {
   ApplicationBlueprint,
   ApplicationBlueprintPayload,
   EnvironmentSQLScript,
-  MiddlewareInstance,
   MiddlewarePreset,
   MiddlewareTemplate,
   ProjectRepo,
@@ -19,7 +18,8 @@ import type {
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { StateBlock } from '../components/StateBlock'
 import { Panel, PanelBody, Section, ViewHeader } from '@/shell/components/primitives.tsx'
-
+import { mergeKeys, sharedOptions, sharedReason, validateSQL } from '../domain/sharing'
+import { providerAvailable } from '../domain/targets'
 interface AppProjectForm extends Omit<AppProjectItem, 'env_mappings'> {
   env_mappings_json: string
 }
@@ -95,8 +95,8 @@ function toApplicationPayload(values: ApplicationForm, context: AgentEnvContext)
       const { env_mappings_json, ...project } = item
       return {
         ...project,
-        replicas: Number(project.replicas || 1),
-        deploy_order: Number(project.deploy_order || 10),
+        replicas: project.replicas,
+        deploy_order: project.deploy_order,
         port_override: project.port_override || 0,
         default_branch: project.default_branch?.trim() || undefined,
         env_mappings: parseStringMapJSON(env_mappings_json, `服务 ${project.service_name} 环境变量映射`),
@@ -110,7 +110,8 @@ function toApplicationPayload(values: ApplicationForm, context: AgentEnvContext)
         template_name: middleware.mode === 'dedicated' ? middleware.template_name?.trim() || undefined : undefined,
         shared_instance_id: middleware.mode === 'shared_attached' ? middleware.shared_instance_id || undefined : undefined,
         reset_hook: middleware.reset_hook?.trim() || undefined,
-        spec_override: parseObjectJSON(spec_override_json, `中间件 ${middleware.alias} 规格覆盖`),
+        spec_override:
+          middleware.mode === 'dedicated' ? parseObjectJSON(spec_override_json, `中间件 ${middleware.alias} 规格覆盖`) : undefined,
       }
     }),
     ingress_routes: values.ingress_routes.map((route) => ({
@@ -127,7 +128,10 @@ function toApplicationPayload(values: ApplicationForm, context: AgentEnvContext)
       llm_model: values.companion_runtime.llm_model?.trim() || undefined,
     },
     bootstrap_hooks: {
-      sql_scripts: values.sql_scripts.filter((item) => item.alias?.trim() && item.script?.trim()),
+      sql_scripts: validateSQL(
+        values.sql_scripts,
+        values.middleware_presets.map((item) => item.alias.trim()),
+      ),
       bootstrap_script: values.bootstrap_script?.trim() || undefined,
     },
   }
@@ -151,7 +155,28 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
   const [editingApp, setEditingApp] = useState<ApplicationBlueprint | null>(null)
   const [dialogError, setDialogError] = useState('')
   const [form] = Form.useForm<ApplicationForm>()
-
+  const draft = Form.useWatch((values) => values, form)
+  const envs = useQuery({
+    queryKey: ['agentenv', 'baseline', 'deletion', context.scope.cluster, context.scope.tenant, context.scope.project],
+    queryFn: ({ signal }) =>
+      context.api.listAppEnvironments(
+        { cluster: context.scope.cluster, tenant: context.scope.tenant, project: context.scope.project },
+        { signal },
+      ),
+    enabled: Boolean(context.scope.cluster),
+  })
+  const runtimes = useQuery({
+    queryKey: ['agentenv', 'env-templates', context.scope.cluster],
+    queryFn: ({ signal }) => context.api.listEnvTemplates({ signal }),
+    enabled: editorOpen,
+  })
+  const providers = useQuery({
+    queryKey: ['agentenv', 'llm-providers'],
+    queryFn: ({ signal }) => context.api.listLLMProviders({ signal }),
+    enabled: editorOpen,
+  })
+  const aliases = (draft?.middleware_presets ?? []).map((item: MiddlewarePresetForm) => item?.alias?.trim()).filter(Boolean)
+  const services = (draft?.projects ?? []).map((item: AppProjectForm) => item?.service_name).filter(Boolean)
   const applications = useQuery({
     queryKey: ['agentenv', 'baseline', 'applications', context.scope.tenant, context.scope.project],
     queryFn: ({ signal }) =>
@@ -185,7 +210,7 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
     const templates = middlewareTemplates.data?.items ?? []
     const templateTypes = new Map(templates.map((item) => [item.name, item.type]))
     const instances = (middlewareInstances.data?.items ?? []).filter(
-      (item) => item.shareable && item.status === 'running' && templateTypes.get(item.template_name ?? '') !== undefined,
+      (item) => !sharedReason(item, context.scope) && templateTypes.has(item.template_name ?? ''),
     )
     const build = (type: string) => [
       {
@@ -202,7 +227,37 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
       },
     ]
     return { artifact: build('artifact_repository'), image: build('image_registry') }
-  }, [middlewareTemplates.data?.items, middlewareInstances.data?.items])
+  }, [middlewareTemplates.data?.items, middlewareInstances.data?.items, context.scope])
+  const repositoryHint = (kind: 'artifact' | 'image') => {
+    const [templates, instances] = repositoryOptions[kind]
+    return (
+      <span>
+        {middlewareTemplates.error || middlewareInstances.error ? (
+          <Button
+            type="link"
+            onClick={() => {
+              void middlewareTemplates.refetch()
+              void middlewareInstances.refetch()
+            }}
+          >
+            依赖读取失败，重试
+          </Button>
+        ) : middlewareTemplates.isLoading || middlewareInstances.isLoading ? (
+          '加载中'
+        ) : !templates?.options.length ? (
+          '缺少对应模板'
+        ) : !instances?.options.length ? (
+          '暂无可用的运行中共享实例'
+        ) : (
+          '可选择共享实例或独立部署'
+        )}{' '}
+        ·{' '}
+        <a target="_blank" rel="noreferrer" href={`/control/agentenv/middleware-templates${window.location.search}`}>
+          导入或部署
+        </a>
+      </span>
+    )
+  }
 
   useEffect(() => {
     if (!editorOpen || editingApp) return
@@ -212,6 +267,15 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
 
   const save = useMutation({
     mutationFn: (values: ApplicationForm) => {
+      for (const preset of values.middleware_presets) {
+        if (preset.mode === 'shared_attached') {
+          const reason = sharedReason(
+            middlewareInstances.data?.items.find((i) => i.id === preset.shared_instance_id),
+            context.scope,
+          )
+          if (reason) throw new Error(preset.alias + ' · ' + reason)
+        }
+      }
       const payload = toApplicationPayload(values, context)
       return editingApp ? context.api.updateApplication(editingApp.id, payload) : context.api.createApplication(payload)
     },
@@ -279,7 +343,10 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
           </>
         }
       />
-
+      <div>
+        请先从<a href={`/control/baseline/projects${window.location.search}`}>项目库</a>准备 Git 工程，保存编排后前往
+        <a href={`/control/baseline/environments${window.location.search}`}>应用环境</a>创建预发实例。
+      </div>
       {applications.error ? <Alert type="error" showIcon title="应用编排加载失败" description={errorMessage(applications.error)} /> : null}
       <StateBlock
         loading={applications.isLoading}
@@ -300,7 +367,7 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
               fixed: 'left',
               ellipsis: true,
               render: (_value, row) => (
-                <button type="button" className="agentenv-link-button" onClick={() => openEdit(row)}>
+                <button id={`app-${row.id}`} type="button" className="agentenv-link-button" onClick={() => openEdit(row)}>
                   <strong>{row.display_name || row.name}</strong>
                   <span className="font-mono">{row.name}</span>
                 </button>
@@ -343,7 +410,15 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
                   </Button>
                   <Popconfirm
                     title={`删除应用编排 ${row.name}？`}
-                    description="已存在的应用环境不会被自动回收。"
+                    description={
+                      <>
+                        {(() => {
+                          const related = envs.data?.items.filter((item) => item.app_id === row.id && item.status !== 'deleted')
+                          return `已存在的应用环境不会自动回收。当前范围 ${related?.length ?? '未知'} 个，最近到期 ${related?.map((item) => item.expires_at).sort()[0] || '暂无'}。`
+                        })()}
+                        <a href={`/control/baseline/environments${window.location.search}`}>查看环境</a>
+                      </>
+                    }
                     okText="删除"
                     cancelText="取消"
                     okButtonProps={{ danger: true }}
@@ -376,7 +451,7 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
         onOk={() => form.submit()}
       >
         {dialogError ? <Alert className="mb-3" type="error" showIcon title={dialogError} /> : null}
-        <Form form={form} layout="vertical" onFinish={(values) => save.mutate(values)}>
+        <Form form={form} layout="vertical" scrollToFirstError onFinish={(values) => save.mutate(values)}>
           <div className="grid gap-3 md:grid-cols-2">
             <Form.Item name="name" label="应用标识" rules={[{ required: true, message: '请输入应用标识' }]}>
               <Input placeholder="mall-app" />
@@ -405,22 +480,15 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
               <Section title="多服务蓝图">
                 <Form.List name="projects">
                   {(fields, { add, remove }) => (
-                    <div className="grid gap-2.5 overflow-x-auto">
-                      {fields.length ? (
-                        <div className="grid items-start gap-2 text-xs text-ink-sub [grid-template-columns:minmax(200px,1.4fr)_minmax(140px,1fr)_minmax(130px,0.9fr)_90px_100px_100px_32px] min-w-[980px]">
-                          <span>项目</span>
-                          <span>Service 名</span>
-                          <span>默认分支</span>
-                          <span>副本</span>
-                          <span>启动批次</span>
-                          <span>端口覆盖</span>
-                          <span />
-                        </div>
-                      ) : null}
+                    <div className="grid gap-2.5">
                       {fields.map((field) => (
-                        <div key={field.key} className="grid gap-2">
-                          <div className="grid items-start gap-2 [grid-template-columns:minmax(200px,1.4fr)_minmax(140px,1fr)_minmax(130px,0.9fr)_90px_100px_100px_32px] min-w-[980px]">
-                            <Form.Item name={[field.name, 'project_id']} rules={[{ required: true, message: '请选择项目' }]}>
+                        <details key={field.key} open className="rounded-md border border-line-soft p-2">
+                          <summary className="cursor-pointer">
+                            {draft?.projects?.[field.name]?.service_name || `服务 ${field.name + 1}`} ·{' '}
+                            {draft?.projects?.[field.name]?.replicas} 副本 · 端口 {draft?.projects?.[field.name]?.port_override || '继承'}
+                          </summary>
+                          <div className="grid grid-cols-1 gap-2 md:grid-cols-3 lg:grid-cols-4">
+                            <Form.Item label="项目" name={[field.name, 'project_id']} rules={[{ required: true, message: '请选择项目' }]}>
                               <Select
                                 showSearch
                                 optionFilterProp="label"
@@ -435,19 +503,31 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
                                 }}
                               />
                             </Form.Item>
-                            <Form.Item name={[field.name, 'service_name']} rules={[{ required: true, message: '请输入 Service 名' }]}>
+                            <Form.Item
+                              label="服务名"
+                              name={[field.name, 'service_name']}
+                              rules={[{ required: true, message: '请输入服务名' }]}
+                            >
                               <Input className="font-mono" />
                             </Form.Item>
-                            <Form.Item name={[field.name, 'default_branch']}>
+                            <Form.Item label="默认分支" name={[field.name, 'default_branch']}>
                               <Input placeholder="继承项目默认分支" />
                             </Form.Item>
-                            <Form.Item name={[field.name, 'replicas']}>
-                              <InputNumber min={0} className="w-full" />
+                            <Form.Item
+                              label="副本数（至少 1）"
+                              name={[field.name, 'replicas']}
+                              rules={[{ required: true, type: 'integer', min: 1, message: '副本数必须为正整数' }]}
+                            >
+                              <InputNumber min={1} className="w-full" />
                             </Form.Item>
-                            <Form.Item name={[field.name, 'deploy_order']}>
-                              <InputNumber min={0} step={10} className="w-full" />
+                            <Form.Item
+                              label="启动批次（从 1 开始）"
+                              name={[field.name, 'deploy_order']}
+                              rules={[{ required: true, type: 'integer', min: 1, message: '启动批次必须为正整数' }]}
+                            >
+                              <InputNumber min={1} className="w-full" />
                             </Form.Item>
-                            <Form.Item name={[field.name, 'port_override']}>
+                            <Form.Item label="端口覆盖" name={[field.name, 'port_override']}>
                               <InputNumber min={0} max={65535} className="w-full" />
                             </Form.Item>
                             <Button
@@ -461,7 +541,8 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
                           <Form.Item name={[field.name, 'env_mappings_json']} label="环境变量映射 JSON">
                             <Input.TextArea className="font-mono" rows={3} placeholder='{"DATABASE_URL":"${AGENTENV_DB_URL}"}' />
                           </Form.Item>
-                        </div>
+                          <div>最终变量名 · {mergeKeys(draft?.global_env_json, draft?.projects?.[field.name]?.env_mappings_json)}</div>
+                        </details>
                       ))}
                       <Button
                         type="dashed"
@@ -481,7 +562,7 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
             <PanelBody>
               <Section title="流水线仓库">
                 <div className="grid gap-3 md:grid-cols-2">
-                  <Form.Item name="artifact_repository" label="制品库">
+                  <Form.Item name="artifact_repository" label="制品库" extra={repositoryHint('artifact')}>
                     <Select
                       allowClear
                       showSearch
@@ -491,7 +572,7 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
                       options={repositoryOptions.artifact}
                     />
                   </Form.Item>
-                  <Form.Item name="image_registry" label="镜像库">
+                  <Form.Item name="image_registry" label="镜像库" extra={repositoryHint('image')}>
                     <Select
                       allowClear
                       showSearch
@@ -513,10 +594,7 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
                   {(fields, { add, remove }) => (
                     <div className="grid gap-2.5 overflow-x-auto">
                       {fields.map((field) => (
-                        <div
-                          key={field.key}
-                          className="agentenv-editor-row grid items-start gap-2 [grid-template-columns:110px_130px_145px_180px_170px_minmax(180px,1fr)_32px] min-w-[980px]"
-                        >
+                        <div key={field.key} className="grid gap-2 md:grid-cols-3">
                           <Form.Item name={[field.name, 'alias']} label="别名" rules={[{ required: true, message: '请输入别名' }]}>
                             <Input placeholder="mysql" />
                           </Form.Item>
@@ -528,36 +606,46 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
                               ]}
                             />
                           </Form.Item>
-                          <Form.Item name={[field.name, 'template_name']} label="模板">
-                            <Select
-                              allowClear
-                              showSearch
-                              optionFilterProp="label"
-                              loading={middlewareTemplates.isLoading}
-                              options={(middlewareTemplates.data?.items ?? []).map((item: MiddlewareTemplate) => ({
-                                value: item.name,
-                                label: item.name,
-                              }))}
-                            />
-                          </Form.Item>
-                          <Form.Item name={[field.name, 'shared_instance_id']} label="共享实例">
-                            <Select
-                              allowClear
-                              showSearch
-                              optionFilterProp="label"
-                              loading={middlewareInstances.isLoading}
-                              options={(middlewareInstances.data?.items ?? []).map((item: MiddlewareInstance) => ({
-                                value: item.id,
-                                label: `${item.name} (${item.template_name || item.template_id})`,
-                              }))}
-                            />
-                          </Form.Item>
+                          {draft?.middleware_presets?.[field.name]?.mode !== 'shared_attached' ? (
+                            <Form.Item
+                              name={[field.name, 'template_name']}
+                              label="模板"
+                              rules={[{ required: true, message: '请选择独占模板' }]}
+                            >
+                              <Select
+                                allowClear
+                                showSearch
+                                optionFilterProp="label"
+                                loading={middlewareTemplates.isLoading}
+                                options={(middlewareTemplates.data?.items ?? []).map((item: MiddlewareTemplate) => ({
+                                  value: item.name,
+                                  label: item.name,
+                                }))}
+                              />
+                            </Form.Item>
+                          ) : (
+                            <Form.Item
+                              name={[field.name, 'shared_instance_id']}
+                              label="共享实例"
+                              rules={[{ required: true, message: '请选择可用共享实例' }]}
+                            >
+                              <Select
+                                allowClear
+                                showSearch
+                                optionFilterProp="label"
+                                loading={middlewareInstances.isLoading}
+                                options={sharedOptions(middlewareInstances.data?.items ?? [], context.scope)}
+                              />
+                            </Form.Item>
+                          )}
                           <Form.Item name={[field.name, 'reset_hook']} label="重置钩子">
                             <Input className="font-mono" />
                           </Form.Item>
-                          <Form.Item name={[field.name, 'spec_override_json']} label="规格覆盖 JSON" className="min-w-[180px]">
-                            <Input.TextArea className="font-mono" rows={2} />
-                          </Form.Item>
+                          {draft?.middleware_presets?.[field.name]?.mode !== 'shared_attached' && (
+                            <Form.Item name={[field.name, 'spec_override_json']} label="规格覆盖 JSON">
+                              <Input.TextArea className="font-mono" rows={2} />
+                            </Form.Item>
+                          )}
                           <Button
                             type="text"
                             danger
@@ -586,10 +674,35 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
                           key={field.key}
                           className="agentenv-editor-row grid items-start gap-2 [grid-template-columns:160px_minmax(320px,1fr)_32px]"
                         >
-                          <Form.Item name={[field.name, 'alias']} label="目标中间件别名">
-                            <Input placeholder="mysql" />
+                          <Form.Item
+                            name={[field.name, 'alias']}
+                            label="目标中间件别名"
+                            rules={[
+                              {
+                                validator: async (_, value) => {
+                                  if (
+                                    (value || form.getFieldValue(['sql_scripts', field.name, 'script'])?.trim()) &&
+                                    !aliases.includes(value)
+                                  )
+                                    throw new Error(`第 ${field.name + 1} 行请选择已配置别名`)
+                                },
+                              },
+                            ]}
+                          >
+                            <Select allowClear options={aliases.map((value: string) => ({ value }))} />
                           </Form.Item>
-                          <Form.Item name={[field.name, 'script']} label="初始化 SQL">
+                          <Form.Item
+                            name={[field.name, 'script']}
+                            label="初始化 SQL"
+                            rules={[
+                              {
+                                validator: async (_, value) => {
+                                  if (form.getFieldValue(['sql_scripts', field.name, 'alias']) && !value?.trim())
+                                    throw new Error(`第 ${field.name + 1} 行缺少 SQL`)
+                                },
+                              },
+                            ]}
+                          >
                             <Input.TextArea className="font-mono" rows={3} />
                           </Form.Item>
                           <Button type="text" danger aria-label="删除 SQL" icon={<Trash2 size={14} />} onClick={() => remove(field.name)} />
@@ -625,8 +738,19 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
                           <Form.Item name={[field.name, 'path']} label="路径">
                             <Input placeholder="/" />
                           </Form.Item>
-                          <Form.Item name={[field.name, 'service_name']} label="服务">
-                            <Input className="font-mono" placeholder="web" />
+                          <Form.Item
+                            name={[field.name, 'service_name']}
+                            label="服务"
+                            rules={[
+                              { required: true, message: '请选择目标服务' },
+                              {
+                                validator: async (_, v) => {
+                                  if (!services.includes(v)) throw new Error('路由服务已失效')
+                                },
+                              },
+                            ]}
+                          >
+                            <Select options={services.map((value: string) => ({ value }))} />
                           </Form.Item>
                           <Form.Item name={[field.name, 'port']} label="端口">
                             <InputNumber min={1} max={65535} className="w-full" />
@@ -661,10 +785,20 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
                     <Switch />
                   </Form.Item>
                   <Form.Item name={['companion_runtime', 'template_id']} label="运行时模板 ID（可选）">
-                    <InputNumber min={0} className="w-full" />
+                    <Select showSearch allowClear options={runtimes.data?.items?.map((t) => ({ value: t.id, label: t.name }))} />
                   </Form.Item>
                   <Form.Item name={['companion_runtime', 'llm_model']} label="默认模型（可选）">
-                    <Input placeholder="例如 claude-sonnet" />
+                    <Select
+                      showSearch
+                      allowClear
+                      options={Array.from(
+                        new Set(
+                          providers.data?.items
+                            .filter((p) => providerAvailable(p, context.scope.tenant))
+                            .flatMap((p) => p.allowed_models ?? []),
+                        ),
+                      ).map((value) => ({ value }))}
+                    />
                   </Form.Item>
                 </div>
                 <Form.Item name="global_env_json" label="全局环境变量 JSON">

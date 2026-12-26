@@ -25,7 +25,15 @@ export function stringMapJSON(value: Record<string, string> | undefined): string
 
 export function parseObjectJSON(value: string | undefined, label: string): Record<string, unknown> {
   if (!value?.trim()) return {}
-  const parsed = JSON.parse(value) as unknown
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(value)
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : '格式错误'
+    const position = detail.match(/position (\d+)/)?.[1]
+    const line = position ? value.slice(0, Number(position)).split('\n').length : value.split('\n').length
+    throw new Error(`${label} 第 ${line} 行不是有效 JSON，请检查引号和逗号`, { cause: error })
+  }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(`${label} 必须是 JSON 对象`)
   return parsed as Record<string, unknown>
 }
@@ -33,7 +41,7 @@ export function parseObjectJSON(value: string | undefined, label: string): Recor
 export function parseStringMapJSON(value: string | undefined, label: string): Record<string, string> {
   return Object.fromEntries(
     Object.entries(parseObjectJSON(value, label)).map(([key, item]) => {
-      if (item === null || item === undefined || Array.isArray(item) || typeof item === 'object') {
+      if (typeof item !== 'string') {
         throw new Error(`${label} 的 ${key} 必须是字符串值`)
       }
       return [key, String(item)]

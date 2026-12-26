@@ -191,8 +191,16 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
   const [editingProject, setEditingProject] = useState<ProjectRepo | null>(null)
   const [dialogError, setDialogError] = useState('')
   const [deleteError, setDeleteError] = useState('')
-  const [previewText, setPreviewText] = useState('')
+  const [preview, setPreview] = useState<{ draft: string; text: string; source: string; at: string }>()
   const [previewLoading, setPreviewLoading] = useState(false)
+  const [changed, setChanged] = useState(false)
+  const [presetType, setPresetType] = useState<ProjectType>()
+  const [projectInUse, setProjectInUse] = useState<number>()
+  const references = useQuery({
+    queryKey: ['agentenv', 'baseline', 'project-references', context.scope.tenant, projectInUse],
+    queryFn: ({ signal }) => context.api.listApplications(context.scope.tenant, undefined, { signal }),
+    enabled: Boolean(projectInUse),
+  })
   const [form] = Form.useForm<ProjectForm>()
   const projectType = Form.useWatch('project_type', form)
   const draft = Form.useWatch((values) => values, form)
@@ -206,9 +214,9 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
     queryFn: ({ signal }) => context.api.listProjectPresets({ signal }),
   })
   const credentials = useQuery({
-    queryKey: ['agentenv', 'integration-credentials'],
-    queryFn: ({ signal }) => context.api.listIntegrationCredentials({ signal }),
-    enabled: editorOpen,
+    queryKey: ['agentenv', 'integration-credentials', context.scope.tenant],
+    queryFn: ({ signal }) => context.api.listIntegrationCredentials({ signal }, context.scope.tenant),
+    enabled: editorOpen && Boolean(context.scope.tenant),
   })
 
   const gitCredentials = useMemo(
@@ -225,16 +233,19 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
       stages: preset.stages.map(stageFormValue),
       deploy_spec: cloneValue(preset.deploy_spec),
     })
-    setPreviewText(localDockerfilePreview({ ...form.getFieldsValue(true), project_type: preset.type, deploy_spec: preset.deploy_spec }))
+    form.setFieldValue('deploy_spec', cloneValue(preset.deploy_spec))
+    setPresetType(preset.type)
+    setChanged(false)
+    setPreview(undefined)
   }
   const applyPreset = (preset: ProjectPreset) => {
-    if (!editingProject) {
+    if (!editingProject && !changed) {
       applyPresetValues(preset)
       return
     }
     Modal.confirm({
       title: `应用预设「${preset.display_name}」？`,
-      content: '当前项目的流水线阶段与部署配置会被预设内容替换。',
+      content: `将替换全部阶段和部署规格，包括自定义脚本。阶段 ${form.getFieldValue('stages')?.length ?? 0} → ${preset.stages.length}，容器端口 ${form.getFieldValue(['deploy_spec', 'container_port']) || '-'} → ${preset.deploy_spec.container_port}，Dockerfile 模式 ${preset.deploy_spec.dockerfile_mode}。`,
       okText: '替换',
       okButtonProps: { danger: true },
       cancelText: '取消',
@@ -264,10 +275,11 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'baseline', 'projects'] })
       void message.success('项目已删除')
     },
-    onError: (error) => {
+    onError: (error, id) => {
       const text = errorMessage(error)
       const feedback = error instanceof ApiError && error.status === 409 ? '该项目仍被应用编排引用，请先移除引用后再删除。' : text
       setDeleteError(feedback)
+      setProjectInUse(error instanceof ApiError && error.status === 409 ? id : undefined)
       void message.error(feedback)
     },
   })
@@ -275,7 +287,9 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
   const openCreate = () => {
     setEditingProject(null)
     setDialogError('')
-    setPreviewText('')
+    setPreview(undefined)
+    setChanged(false)
+    setPresetType(undefined)
     const firstPreset = presets.data?.items[0]
     form.setFieldsValue({
       name: '',
@@ -297,37 +311,56 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
         spa_api_proxy_rules: [],
       },
     })
-    if (firstPreset) applyPreset(firstPreset)
+    if (firstPreset) applyPresetValues(firstPreset)
     setEditorOpen(true)
   }
 
   const openEdit = (project: ProjectRepo) => {
     setEditingProject(project)
     setDialogError('')
-    setPreviewText('')
+    setPreview(undefined)
+    setPresetType(undefined)
+    setChanged(false)
     form.setFieldsValue(projectFormValue(project))
     setEditorOpen(true)
   }
 
   const refreshPreview = async () => {
-    const values = await form.validateFields()
+    const values = form.getFieldsValue(true)
+    const at = new Date().toLocaleTimeString()
+    const snapshot = JSON.stringify(draft)
     setPreviewLoading(true)
     try {
       if (editingProject) {
-        const rendered = await context.api.renderProjectDockerfile(editingProject.id)
+        const rendered = await context.api.renderProjectDockerfile(editingProject.id, toProjectPayload(values, context, editingProject))
+        if (!rendered.dockerfile) throw new Error('服务端未返回内容')
         const extra = Object.entries(rendered.extra_files ?? {})
           .map(([name, content]) => `# ${name}\n${content}`)
           .join('\n\n')
-        setPreviewText([rendered.dockerfile, extra].filter(Boolean).join('\n\n'))
-      } else {
-        setPreviewText(localDockerfilePreview(values))
-      }
+        setPreview({ draft: snapshot, at, text: [rendered.dockerfile, extra].filter(Boolean).join('\n\n'), source: '服务端草稿预览' })
+      } else setPreview({ draft: snapshot, at, text: localDockerfilePreview(values), source: '本地草稿估算' })
     } catch {
-      setPreviewText(localDockerfilePreview(values))
+      setPreview({ draft: snapshot, at, text: localDockerfilePreview(values), source: '服务端预览失败，本地草稿估算' })
     } finally {
       setPreviewLoading(false)
     }
   }
+  const current = preview?.draft === JSON.stringify(draft) ? preview : undefined
+  const credentialHint = (count: number) =>
+    credentials.isLoading ? (
+      '正在读取凭据'
+    ) : credentials.error ? (
+      <span>
+        {credentials.error instanceof ApiError && credentials.error.status === 403 ? '无权读取凭据' : errorMessage(credentials.error)}
+        <Button type="link" onClick={() => void credentials.refetch()}>
+          重试
+        </Button>
+      </span>
+    ) : !count ? (
+      <a target="_blank" rel="noreferrer" href={`/control/agentenv/credentials${window.location.search}`}>
+        尚无此类型凭据，前往集成凭据添加
+      </a>
+    ) : undefined
 
   return (
     <section className="grid min-w-0 gap-3" data-testid="baseline-projects-view">
@@ -339,15 +372,46 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
             <Button icon={<RefreshCw size={14} />} loading={projects.isFetching} onClick={() => void projects.refetch()}>
               刷新
             </Button>
-            <Button type="primary" icon={<Plus size={14} />} onClick={openCreate}>
+            <Button disabled={!context.scope.tenant} type="primary" icon={<Plus size={14} />} onClick={openCreate}>
               新建项目
             </Button>
           </>
         }
       />
-
+      <Alert
+        type={context.scope.tenant ? 'info' : 'warning'}
+        title={context.scope.tenant ? `租户 ${context.scope.tenant} · 项目 ${context.scope.project || '全部'}` : '请先选择租户和项目'}
+        description={
+          <>
+            从 Git 仓库创建工程后，前往<a href={`/control/baseline/applications${window.location.search}`}>应用编排</a>
+            添加服务，再创建应用环境。
+          </>
+        }
+      />
       {deleteError ? (
-        <Alert type="error" showIcon closable title="项目删除失败" description={deleteError} onClose={() => setDeleteError('')} />
+        <Alert
+          type="error"
+          showIcon
+          closable
+          title="项目删除失败"
+          description={
+            <>
+              {deleteError}
+              {references.data?.items
+                .filter((app) => app.projects.some((p) => p.project_id === projectInUse))
+                .map((app) => (
+                  <a key={app.id} href={`/control/baseline/applications${window.location.search}#app-${app.id}`}>
+                    {' '}
+                    {app.name} (#{app.id})
+                  </a>
+                ))}
+            </>
+          }
+          onClose={() => {
+            setDeleteError('')
+            setProjectInUse(undefined)
+          }}
+        />
       ) : null}
       {projects.error ? <Alert type="error" showIcon title="项目库加载失败" description={errorMessage(projects.error)} /> : null}
       <StateBlock
@@ -441,15 +505,26 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
         onOk={() => form.submit()}
       >
         {dialogError ? <Alert className="mb-3" type="error" showIcon title={dialogError} /> : null}
-        <Form form={form} layout="vertical" onFinish={(values) => save.mutate(values)}>
+        <Form
+          form={form}
+          layout="vertical"
+          scrollToFirstError
+          onValuesChange={(change) => {
+            if (change.stages || change.deploy_spec || change.project_type) {
+              setChanged(true)
+              setPresetType(undefined)
+            }
+          }}
+          onFinish={(values) => save.mutate(values)}
+        >
           <Form.Item label="工程类型预制" required>
             <div className="agentenv-preset-grid">
               {(presets.data?.items ?? []).map((preset) => (
                 <button
                   type="button"
                   key={preset.type}
-                  className={`agentenv-preset-card ${projectType === preset.type ? 'is-selected' : ''}`}
-                  aria-pressed={projectType === preset.type}
+                  className={`agentenv-preset-card ${presetType === preset.type ? 'is-selected' : ''}`}
+                  aria-pressed={presetType === preset.type}
                   onClick={() => applyPreset(preset)}
                 >
                   <span>{preset.display_name}</span>
@@ -461,13 +536,28 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
           {presets.error ? <Alert type="error" showIcon title="工程预制加载失败" description={errorMessage(presets.error)} /> : null}
 
           <div className="grid gap-3 md:grid-cols-2">
-            <Form.Item name="name" label="项目标识" rules={[{ required: true, message: '请输入项目标识' }]}>
+            <Form.Item
+              name="name"
+              label="项目标识"
+              rules={[
+                {
+                  required: true,
+                  pattern: /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/,
+                  message: '请输入 1–63 位小写字母、数字和连字符，首尾不能为连字符',
+                },
+              ]}
+            >
               <Input placeholder="order-service" />
             </Form.Item>
             <Form.Item name="display_name" label="显示名称">
               <Input placeholder="订单服务" />
             </Form.Item>
-            <Form.Item name="project_type" label="工程类型" rules={[{ required: true }]}>
+            <Form.Item
+              name="project_type"
+              label="工程类型"
+              extra="仅修改类型，保留阶段与部署规格。若需替换，请选择上方预制。"
+              rules={[{ required: true }]}
+            >
               <Select options={projectTypeOptions} />
             </Form.Item>
             <Form.Item name="default_branch" label="默认分支" rules={[{ required: true, message: '请输入默认分支' }]}>
@@ -475,7 +565,17 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
             </Form.Item>
           </div>
 
-          <Form.Item name="repo_url" label="Git 仓库地址" rules={[{ required: true, message: '请输入 Git 仓库地址' }]}>
+          <Form.Item
+            name="repo_url"
+            label="Git 仓库地址"
+            rules={[
+              {
+                required: true,
+                pattern: /^(?:(?:https?|ssh|git):\/\/[^/\s]+\/[^\s]+|[^@\s]+@[^:\s]+:[^\s]+)$/,
+                message: '请输入完整 HTTPS 或 SSH 地址，如 git@host:team/repo.git',
+              },
+            ]}
+          >
             <Input className="font-mono" placeholder="https://git.example.com/group/repo.git" />
           </Form.Item>
           <div className="grid gap-3 md:grid-cols-2">
@@ -485,7 +585,7 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
             <Form.Item name="description" label="说明">
               <Input />
             </Form.Item>
-            <Form.Item name="git_credential_id" label="Git 凭据">
+            <Form.Item name="git_credential_id" label="Git 凭据" extra={credentialHint(gitCredentials.length)}>
               <Select
                 allowClear
                 loading={credentials.isLoading}
@@ -496,7 +596,7 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
                 }))}
               />
             </Form.Item>
-            <Form.Item name="registry_cred_id" label="镜像仓库凭据">
+            <Form.Item name="registry_cred_id" label="镜像仓库凭据" extra={credentialHint(registryCredentials.length)}>
               <Select
                 allowClear
                 loading={credentials.isLoading}
@@ -564,10 +664,32 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
                                 />
                               </div>
                               <div className="grid gap-3 md:grid-cols-2">
-                                <Form.Item name={[field.name, 'params_json']} label="结构化参数 JSON">
+                                <Form.Item
+                                  name={[field.name, 'params_json']}
+                                  label="结构化参数 JSON"
+                                  extra={'示例 {"port":8080}'}
+                                  rules={[
+                                    {
+                                      validator: async (_, v) => {
+                                        parseObjectJSON(v, `第 ${index + 1} 阶段参数`)
+                                      },
+                                    },
+                                  ]}
+                                >
                                   <Input.TextArea className="font-mono" rows={4} />
                                 </Form.Item>
-                                <Form.Item name={[field.name, 'env_json']} label="环境变量 JSON">
+                                <Form.Item
+                                  name={[field.name, 'env_json']}
+                                  label="环境变量 JSON"
+                                  extra={'示例 {"PORT":"8080"}'}
+                                  rules={[
+                                    {
+                                      validator: async (_, v) => {
+                                        parseStringMapJSON(v, `第 ${index + 1} 阶段环境变量`)
+                                      },
+                                    },
+                                  ]}
+                                >
                                   <Input.TextArea className="font-mono" rows={4} />
                                 </Form.Item>
                               </div>
@@ -680,7 +802,8 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
               </Button>
             }
           >
-            <CodeBlock data-testid="baseline-project-dockerfile-preview">{previewText || localDockerfilePreview(draft)}</CodeBlock>
+            <div>{current ? `${current.source} · ${current.at}` : '本地草稿估算 · 随输入更新'}</div>
+            <CodeBlock data-testid="baseline-project-dockerfile-preview">{current?.text || localDockerfilePreview(draft)}</CodeBlock>
             {projectType === 'web_spa' ? (
               <CodeBlock className="mt-2" data-testid="baseline-project-nginx-preview">
                 {nginxProxyPreview(draft)}

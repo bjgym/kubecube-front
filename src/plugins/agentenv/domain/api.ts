@@ -591,8 +591,8 @@ export class AgentEnvApi {
     return this.request('DELETE', `/v1/projects/${id}`)
   }
 
-  renderProjectDockerfile(id: number): Promise<ProjectDockerfilePreview> {
-    return this.request('POST', `/v1/projects/${id}/render-dockerfile`, {})
+  renderProjectDockerfile(id: number, draft?: ProjectRepoPayload): Promise<ProjectDockerfilePreview> {
+    return this.request('POST', `/v1/projects/${id}/render-dockerfile`, { draft })
   }
 
   listApplications(tenant?: string, project?: string, options?: RequestOptions): Promise<ListEnvelope<ApplicationBlueprint>> {
