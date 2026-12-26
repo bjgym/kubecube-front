@@ -1,7 +1,7 @@
 import { agentRequestFromSearch } from '@/domain/agent-navigation'
 import { matchRequest, queueDelay } from '@/domain/approval-search'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Descriptions, Input, Modal, Segmented, Space, Spin, Table, Tag, Typography, message } from 'antd'
+import { Alert, Button, Descriptions, Input, Modal, Segmented, Select, Space, Spin, Table, Tag, Typography, message } from 'antd'
 import { CheckCircle2, Eye, RefreshCw, ShieldCheck, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
@@ -10,6 +10,7 @@ import { ApiError } from '@/api/http'
 import type { Tone } from '@/shell/components/feedback.tsx'
 import { StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar, Section } from '@/shell/components/primitives.tsx'
+import { useCompactLayout } from '@/shell/use-media-query'
 import { userFacingError } from '../../shared'
 import { formatDate } from '@/utils/format'
 import { ResolvedPreview } from './PermissionPreview'
@@ -31,6 +32,15 @@ const phaseLabel: Record<string, string> = {
 }
 
 type PhaseFilter = '' | 'Pending' | 'Approved' | 'Rejected' | 'Expired' | 'Cancelled'
+
+const phaseOptions: { value: PhaseFilter; label: string }[] = [
+  { value: '', label: '全部阶段' },
+  { value: 'Pending', label: '待审批' },
+  { value: 'Approved', label: '已通过' },
+  { value: 'Rejected', label: '已驳回' },
+  { value: 'Expired', label: '已过期' },
+  { value: 'Cancelled', label: '已取消' },
+]
 type Decision = 'approve' | 'reject'
 
 interface RequestIdentity {
@@ -148,6 +158,7 @@ function AccessTag({ view }: { view: AgentPermissionRequestView }) {
 
 /** 权限申请队列：审批 AI 的额外读取范围；变更单在「审批」菜单内切换。 */
 export function RequestsView({ api, search = '' }: { api: AgentApi; search?: string }) {
+  const compact = useCompactLayout(560)
   const queryClient = useQueryClient()
   const [phase, setPhase] = useState<PhaseFilter>('')
   const [detailKey, setDetailKey] = useState<RequestIdentity | null>(() => agentRequestFromSearch(search))
@@ -305,18 +316,11 @@ export function RequestsView({ api, search = '' }: { api: AgentApi; search?: str
       <Panel>
         <PanelToolbar
           start={
-            <Segmented
-              value={phase}
-              onChange={(value) => setPhase(value as PhaseFilter)}
-              options={[
-                { value: '', label: '全部阶段' },
-                { value: 'Pending', label: '待审批' },
-                { value: 'Approved', label: '已通过' },
-                { value: 'Rejected', label: '已驳回' },
-                { value: 'Expired', label: '已过期' },
-                { value: 'Cancelled', label: '已取消' },
-              ]}
-            />
+            compact ? (
+              <Select<PhaseFilter> aria-label="权限申请阶段" value={phase} options={phaseOptions} onChange={setPhase} />
+            ) : (
+              <Segmented<PhaseFilter> value={phase} options={phaseOptions} onChange={setPhase} />
+            )
           }
           end={
             <Button icon={<RefreshCw size={14} />} onClick={() => void requests.refetch()} loading={requests.isFetching}>
@@ -339,6 +343,7 @@ export function RequestsView({ api, search = '' }: { api: AgentApi; search?: str
           pagination={false}
           size="small"
           locale={{ emptyText: '暂无与当前身份相关的申请' }}
+          scroll={{ x: 920 }}
           columns={[
             {
               title: '申请与会话',

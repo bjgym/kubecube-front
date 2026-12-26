@@ -32,6 +32,23 @@ async function login(page: Page, next = '/namespace') {
   await expect(page).not.toHaveURL(/\/login/, { timeout: 20_000 })
 }
 
+test('narrow agent policies and permission filters stay readable and actionable', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await login(page, `/control/agent/policies?${scope}`)
+  const card = page.locator('[data-test="change-approval-table"]')
+  const input = card.locator('[data-test="change-approval-count-prod"] input')
+  await expect(input).toHaveValue('2')
+  const hint = card.getByText(/需要 2 位不同审批人/)
+  await hint.scrollIntoViewIfNeeded()
+  await expect(hint).toBeInViewport({ ratio: 1 })
+  expect((await hint.boundingBox())!.width).toBeGreaterThan(180)
+  await page.goto(`/control/agent/approvals?${scope}`)
+  const filter = page.getByRole('combobox', { name: '权限申请阶段' })
+  await filter.click()
+  await page.locator('.ant-select-dropdown:visible').getByText('已取消', { exact: true }).click()
+  await expect(page.locator('[data-test="agent-approvals"] .ant-select').first()).toContainText('已取消')
+})
+
 function rowOf(page: Page, name: string) {
   return page.locator('tr').filter({ hasText: name })
 }

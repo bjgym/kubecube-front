@@ -407,7 +407,7 @@ export function SessionsManagementView({
               <Input
                 allowClear
                 size="small"
-                className="!w-48"
+                className="!w-56 max-w-full"
                 placeholder="搜索会话名称、所有者或范围"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
@@ -435,13 +435,15 @@ export function SessionsManagementView({
           }
         />
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft px-3 py-2">
-          <Segmented
-            size="small"
-            value={tab}
-            options={tabOptions}
-            onChange={(value) => setTab(value as SessionTab)}
-            data-test="session-tabs"
-          />
+          <div className="max-w-full overflow-x-auto">
+            <Segmented
+              size="small"
+              value={tab}
+              options={tabOptions}
+              onChange={(value) => setTab(value as SessionTab)}
+              data-test="session-tabs"
+            />
+          </div>
           <Typography.Text type="secondary" className="text-xs">
             {manager ? '管理员可查看并处理可见会话；编辑、克隆与重建仍仅限会话所有者。' : '这里只显示你的会话与回收站；他人会话不可见。'}
           </Typography.Text>

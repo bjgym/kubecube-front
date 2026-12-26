@@ -138,25 +138,32 @@ export function AgentConsole({
 
   if (legacySessions) return <LoadingState text="正在打开资源组" />
 
+  const descriptions: Record<AgentTab, string> = {
+    groups: '用资源组限定 AI 可读取的对象范围。',
+    policies: '按部署环境配置变更单的审批人数。',
+    sessions: manager
+      ? '创建租户级、项目级或资源组级会话，配置权限并签发接入配置。'
+      : '创建并接入自己的会话，配置默认审批、资源类型规则与具体资源例外。',
+    approvals: reviewerOnly
+      ? '查看并处理 AI 提交的权限申请。审批人账号不参与修改申请的审批。'
+      : manager
+        ? '按类型查看申请。要调整默认审批方式，请前往资源组详情，在会话行选择「审批策略」。'
+        : '查看并处理自己的 AI 会话提交的修改申请。',
+  }
+
   return (
-    <section data-testid="agent-console">
+    <section className="min-w-0 [overflow-wrap:anywhere]" data-testid="agent-console">
       <PageHeader
         title="智能体申请中心"
         description={
           <>
-            {restricted
-              ? '把要交给 AI 读取的资源圈进资源组，为只读会话签发接入配置；受限工作空间不提供权限申请与审批。'
-              : activeTab === 'groups'
-                ? '用资源组限定 AI 可读取的对象范围。'
-                : manager
-                  ? '在「会话管理」创建租户级、项目级或资源组级会话并签发接入配置；「资源组」维护成员与权限范围；「审批」处理三类申请；「策略」只配置平台变更单审批人数。会话的类型规则与具体资源例外保存在各会话上。'
-                  : reviewerOnly
-                    ? '查看并处理 AI 提交的权限申请；审批人账号不参与修改申请的审批。'
-                    : '在「会话管理」创建并接入自己的会话；会话的默认审批、资源类型规则与具体资源例外保存在会话上，修改申请在「审批」中处理。'}
+            {restricted ? '在资源组内创建只读会话，签发 AI 接入配置。' : descriptions[activeTab]}
             {clusterReady ? (
-              <>
-                {' '}
-                当前范围 <Typography.Text code>{scope.cluster}</Typography.Text>
+              <span className="mt-1 block">
+                当前范围{' '}
+                <Typography.Text className="inline-block max-w-full" code>
+                  {scope.cluster}
+                </Typography.Text>
                 <span className="text-ink-weak"> / </span>
                 {allNamespaces ? (
                   <>
@@ -164,13 +171,13 @@ export function AgentConsole({
                     。资源组会列出当前范围的全部空间；新建前请先选择空间。
                   </>
                 ) : scope.namespace ? (
-                  <>
-                    <Typography.Text code>{scope.namespace}</Typography.Text>。
-                  </>
+                  <Typography.Text className="inline-block max-w-full" code>
+                    {scope.namespace}
+                  </Typography.Text>
                 ) : (
                   '未选择空间。'
                 )}
-              </>
+              </span>
             ) : restricted ? (
               ' 资源组与只读会话需要先在页面顶部选择集群。'
             ) : manager ? (
@@ -183,7 +190,7 @@ export function AgentConsole({
           </>
         }
       />
-      {restricted ? <AgentGrainNotice cluster={scope.cluster} namespace={scope.namespace} /> : null}
+      {restricted && !grainUnsupportedTab ? <AgentGrainNotice /> : null}
       {grainUnsupportedTab ? (
         <AgentGrainUnsupportedTabNotice
           tab={grainUnsupportedTab === 'sessions' ? 'sessions' : grainUnsupportedTab === 'policies' ? 'policies' : 'approvals'}

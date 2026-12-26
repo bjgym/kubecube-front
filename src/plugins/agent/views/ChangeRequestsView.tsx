@@ -257,6 +257,7 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
           pagination={false}
           size="small"
           locale={{ emptyText: mine ? '未找到服务器确认可由我审批的变更单' : '暂无变更单' }}
+          scroll={{ x: 960 }}
           columns={[
             {
               title: '变更单与摘要',

@@ -281,6 +281,15 @@ test('a grain approval bookmark shows an unsupported notice while the old author
   await expect(page.locator('tr').filter({ hasText: 'vendor-portal' }).first()).toBeVisible()
 })
 
+test('narrow restricted session bookmark presents one notice with an unobstructed way back', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await login(page, '/control/agent/sessions?cluster=vendor-suzhou&namespace=vendor-prod')
+  const unsupported = page.locator('[data-test="agent-grain-unsupported-tab"]')
+  await expect(unsupported).toBeVisible()
+  await expect(grainNotice(page)).toHaveCount(0)
+  await expect(unsupported.getByRole('button', { name: '返回资源组' })).toBeInViewport({ ratio: 1 })
+})
+
 test('a grain policy bookmark shows the administrator-policy unsupported notice', async ({ page }) => {
   await login(page, `/control/agent?tab=policies&cluster=vendor-suzhou&namespace=vendor-prod`)
 

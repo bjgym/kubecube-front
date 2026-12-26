@@ -229,13 +229,13 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
   if (!context.scope.cluster) return <Alert type="info" showIcon title="选择集群后加载中间件。" />
 
   return (
-    <section className="grid min-w-0 gap-3" data-testid={`agentenv-middleware-${tab}-view`}>
+    <section className="grid min-w-0 grid-cols-1 gap-3" data-testid={`agentenv-middleware-${tab}-view`}>
       <div className="flex flex-wrap items-center gap-2">
         {tab === 'templates' && (
           <>
             <Input
               allowClear
-              className="!w-64"
+              className="!w-64 max-w-full"
               placeholder="按套件名、用途或协议搜索"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}

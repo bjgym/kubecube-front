@@ -13,7 +13,7 @@ import { ArrowLeft } from 'lucide-react'
 export function AgentGrainNotice({ cluster, namespace }: { cluster?: string; namespace?: string }) {
   return (
     <Alert
-      className="mb-4"
+      className="!mb-4 [overflow-wrap:anywhere]"
       type="warning"
       showIcon
       data-test="agent-grain-reading-only-notice"
@@ -33,12 +33,9 @@ export function AgentGrainNotice({ cluster, namespace }: { cluster?: string; nam
                 属于命名空间粒度成员（受限）。
               </>
             ) : null}
-            不支持 sandbox
-            写会话、变更请求、手动追加授权、权限申请和审批；也不支持修改申请、会话审批策略与管理员保护策略。只读会话的读取范围仍由资源组与组默认授权决定。
+            不支持 sandbox 写会话、变更请求、手动追加授权、权限申请和审批，也不能创建环境或绑定、解绑环境锚点。
           </div>
-          <div className="mt-1">
-            受限工作空间不运行环境锚点，也不能创建环境或绑定、解绑环境锚点；资源组与只读会话仍可使用。侧边栏中的「审批」与「策略」在受限工作空间不可用。这些限制来自受限工作空间本身，不是账号缺少授权。
-          </div>
+          <div className="mt-1">这些限制来自工作空间，不是账号缺少授权。只读会话的读取范围仍由资源组与组默认授权决定。</div>
         </div>
       }
     />
@@ -62,7 +59,6 @@ export function AgentGrainUnsupportedTabNotice({
   const policies = tab === 'policies'
   return (
     <Alert
-      className="mb-4"
       type="info"
       showIcon
       data-test="agent-grain-unsupported-tab"
@@ -74,16 +70,18 @@ export function AgentGrainUnsupportedTabNotice({
             : '受限工作空间不支持权限申请与审批'
       }
       description={
-        tab === 'sessions'
-          ? '请返回资源组，打开目标组后选择「新建只读会话」。此处不提供完整集群的会话管理。'
-          : policies
-            ? '受限工作空间仅支持资源组与只读智能体会话，不提供管理员保护策略，也不提供修改申请、会话审批策略与审批；侧边栏「策略」仅在完整集群工作空间可用。只读会话的读取范围仍由资源组与组默认授权决定。'
-            : '受限工作空间仅支持资源组与只读智能体会话，不提供手动追加授权、权限申请、变更请求与审批；也不提供修改申请、会话审批策略与管理员保护策略；侧边栏「审批」与「策略」仅在完整集群工作空间可用。'
-      }
-      action={
-        <Button size="small" icon={<ArrowLeft size={13} />} data-test="agent-grain-back-to-groups" onClick={onBackToGroups}>
-          返回资源组
-        </Button>
+        <>
+          {tab === 'sessions'
+            ? '请打开目标资源组，选择「新建只读会话」。如需管理其他类型的会话，请切换到完整集群工作空间。'
+            : policies
+              ? '当前工作空间不提供管理员保护策略或会话审批策略。只读会话的读取范围由资源组与组默认授权决定。'
+              : '当前工作空间不提供手动追加授权、权限申请、变更请求与审批。请切换到完整集群工作空间处理申请。'}
+          <div className="mt-3">
+            <Button icon={<ArrowLeft size={14} />} data-test="agent-grain-back-to-groups" onClick={onBackToGroups}>
+              返回资源组
+            </Button>
+          </div>
+        </>
       }
     />
   )

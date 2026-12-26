@@ -41,7 +41,7 @@ export function EnvironmentSelect({
     <>
       <Typography.Text strong>当前环境</Typography.Text>
       <Select
-        className="w-80"
+        className="w-80 min-w-0 max-w-full"
         value={selectedEnvId || undefined}
         placeholder="选择环境实例"
         loading={environments.isLoading}

@@ -54,6 +54,31 @@ function expectScope(page: Page) {
   expect(url.searchParams.get('namespace')).toBe('online-shop')
 }
 
+test('narrow agent environment pages keep table actions and selectors reachable', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.route('**/api/v1/agentenv/v1/env-templates', (route) =>
+    route.fulfill({ json: { items: [{ id: 1, name: 'builtin-agent-runtime', runtime_image: 'runtime:test' }], total: 1 } }),
+  )
+  await login(page, `/control/agentenv/templates?${scope}`)
+  const row = page.getByRole('row').filter({ hasText: 'builtin-agent-runtime' })
+  const name = row.getByRole('cell').first()
+  const actions = row.getByRole('cell').last()
+  await expect(name).toBeInViewport({ ratio: 1 })
+  await expect(actions).not.toBeInViewport()
+  await actions.scrollIntoViewIfNeeded()
+  await expect(actions).toBeInViewport({ ratio: 1 })
+  await expect(name).not.toBeInViewport()
+
+  for (const slug of ['tool-source', 'middleware-templates', 'llm', 'runs']) {
+    await page.goto(`/control/agentenv/${slug}?${scope}`)
+    const view = page.getByTestId(`agentenv-${slug}-view`)
+    await expect(view).toBeVisible()
+    await expect
+      .poll(() => view.evaluate((el) => Math.max(el.scrollWidth - el.clientWidth, el.getBoundingClientRect().right - window.innerWidth)))
+      .toBeLessThanOrEqual(1)
+  }
+})
+
 test('runtime templates stay open and reload when switching tenants', async ({ page }) => {
   const path = '/control/agentenv/templates'
   let name = 'initial-template'

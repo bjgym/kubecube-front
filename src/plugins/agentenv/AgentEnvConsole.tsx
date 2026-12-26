@@ -56,7 +56,7 @@ export function AgentEnvConsole({
 
   return (
     <AgentEnvContextStore.Provider value={context}>
-      <section className="grid gap-4" data-testid="agentenv-console">
+      <section className="grid min-w-0 grid-cols-1 gap-4" data-testid="agentenv-console">
         {!scope.cluster && activeView !== 'tool-source' ? (
           <Alert
             type="warning"

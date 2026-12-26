@@ -11,6 +11,7 @@ import {
   type ChangeApproverCounts,
 } from '@/domain/agent-session-unified'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
+import { useCompactLayout } from '@/shell/use-media-query'
 import type { RoleIdentities } from '@/types/api'
 import { MAX_CHANGE_APPROVERS } from '@/types/agent-session-unified'
 import type { AgentDeploymentEnvironment } from '@/types/agent-session-unified'
@@ -26,6 +27,7 @@ import { userFacingError } from '../../shared'
  * fixed thresholds and are not moved by this page.
  */
 export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; identities?: RoleIdentities }) {
+  const compact = useCompactLayout(680)
   const queryClient = useQueryClient()
   const [editedCounts, setEditedCounts] = useState<ChangeApproverCounts | null>(null)
   const [saveError, setSaveError] = useState('')
@@ -55,19 +57,28 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
     value: environment.value,
     label: environment.label,
   }))
+  const environment = (row: (typeof rows)[number]) => (
+    <span className="flex flex-wrap items-center gap-2">
+      <span>{row.label}</span>
+      <Tag>{row.value}</Tag>
+    </span>
+  )
+  const hint = (value: number) => (
+    <Typography.Text type="secondary" className="text-xs">
+      {value === 0 ? '无需人工审批，仍需满足验证与执行权限' : `需要 ${value} 位不同审批人通过；申请人不能计入自己的审批人数`}
+    </Typography.Text>
+  )
 
   return (
-    <div data-test="change-approval-policy">
+    <div className="grid grid-cols-1 gap-3" data-test="change-approval-policy">
       <Alert
-        className="mb-3"
         type="info"
         showIcon
         title="平台策略只保留变更单审批人数"
-        description="这里配置各部署环境变更单所需的人工审批人数（0–5，开发默认 0、预发布默认 1、生产默认 2）。只有平台管理员可以修改；申请人不能计入自己的审批人数，同一审批人不能重复计数。修改只影响之后的变更单，权限申请与修改申请的人数基准保持不变；人数为 0 仍须通过必要验证与执行权限检查。"
+        description="仅平台管理员可设置审批人数（0–5 人）。开发、预发布、生产环境默认分别为 0、1、2 人。修改仅对新变更单生效，不影响权限申请和修改申请。"
       />
       {policies.isError ? (
         <Alert
-          className="mb-3"
           type="error"
           showIcon
           title="变更单审批策略加载失败"
@@ -81,7 +92,6 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
       ) : null}
       {!canEdit ? (
         <Alert
-          className="mb-3"
           type="info"
           showIcon
           title="仅平台管理员可以修改变更单审批人数"
@@ -150,19 +160,16 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
               title: '部署环境',
               dataIndex: 'label',
               width: 180,
-              render: (_, row) => (
-                <span className="flex items-center gap-2">
-                  <span>{row.label}</span>
-                  <Tag>{row.value}</Tag>
-                </span>
-              ),
+              hidden: compact,
+              render: (_, row) => environment(row),
             },
             {
-              title: '所需审批人数',
+              title: compact ? '部署环境与所需审批人数' : '所需审批人数',
               key: 'count',
-              width: 220,
+              width: compact ? undefined : 220,
               render: (_, row) => (
-                <span data-test={`change-approval-count-${row.value}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2" data-test={`change-approval-count-${row.value}`}>
+                  {compact && environment(row)}
                   <InputNumber
                     min={0}
                     max={MAX_CHANGE_APPROVERS}
@@ -175,20 +182,15 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
                       setEditedCounts((current) => ({ ...(current ?? counts), [row.value]: next }))
                     }}
                   />
-                </span>
+                  {compact && <div className="w-full">{hint(counts[row.value])}</div>}
+                </div>
               ),
             },
             {
               title: '说明',
               key: 'hint',
-              render: (_, row) => {
-                const value = counts[row.value as AgentDeploymentEnvironment]
-                return (
-                  <Typography.Text type="secondary" className="text-xs">
-                    {value === 0 ? '无需人工审批，仍需满足验证与执行权限' : `需要 ${value} 位不同审批人通过；申请人不能计入自己的审批人数`}
-                  </Typography.Text>
-                )
-              },
+              hidden: compact,
+              render: (_, row) => hint(counts[row.value]),
             },
           ]}
         />

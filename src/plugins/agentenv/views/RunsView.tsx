@@ -136,7 +136,7 @@ export function RunsView({
   if (!context.scope.cluster) return <Alert type="info" showIcon title="选择集群后查看 E2E 执行记录。" />
 
   return (
-    <section className="grid min-w-0 gap-3" data-testid="agentenv-runs-view">
+    <section className="grid min-w-0 grid-cols-1 gap-3" data-testid="agentenv-runs-view">
       <div className="flex flex-wrap items-center gap-2">
         <EnvironmentSelect environments={environments} selectedEnvId={selectedEnvId} onChange={onSelectEnvironment} />
         <Button

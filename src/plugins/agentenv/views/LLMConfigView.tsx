@@ -287,7 +287,7 @@ export function LLMConfigView({
   if (!context.scope.cluster) return <Alert type="info" showIcon title="选择集群后管理 LLM 配置。" />
 
   return (
-    <section className="grid min-w-0 gap-3" data-testid="agentenv-llm-view">
+    <section className="grid min-w-0 grid-cols-1 gap-3 [overflow-wrap:anywhere]" data-testid="agentenv-llm-view">
       <div className="flex flex-wrap items-center gap-2">
         <EnvironmentSelect
           environments={environments}

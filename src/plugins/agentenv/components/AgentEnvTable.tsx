@@ -1,5 +1,6 @@
 import { Table, Modal, Typography, type TableProps } from 'antd'
 import { useState } from 'react'
+import { useCompactLayout } from '@/shell/use-media-query'
 
 function ellipsisColumns<RecordType>(
   columns: TableProps<RecordType>['columns'],
@@ -46,12 +47,18 @@ function ellipsisColumns<RecordType>(
 
 export function AgentEnvTable<RecordType>({ className, columns, tableLayout = 'fixed', ...props }: TableProps<RecordType>) {
   const [detail, setDetail] = useState('')
+  const compact = useCompactLayout(720)
+  // On narrow panels sticky columns at opposite ends can cover the entire scroll area.
+  const visibleColumns = compact ? columns?.map((column) => ({ ...column, fixed: undefined })) : columns
   return (
     <>
       <Table<RecordType>
         {...props}
         className={['agentenv-table', className].filter(Boolean).join(' ')}
-        columns={ellipsisColumns(columns, setDetail)}
+        columns={ellipsisColumns(visibleColumns, setDetail)}
+        pagination={
+          compact && props.pagination !== false ? { ...props.pagination, simple: true, showSizeChanger: false } : props.pagination
+        }
         tableLayout={tableLayout}
       />
       <Modal open={Boolean(detail)} title="单元格完整内容" footer={null} onCancel={() => setDetail('')}>

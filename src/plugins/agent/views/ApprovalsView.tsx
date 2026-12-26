@@ -47,14 +47,14 @@ export function ApprovalsView({
   const description = singlePermission
     ? 'AI 想读取资源组默认范围之外的对象时会提交权限申请；核对范围后同意或驳回。'
     : ownerOnly
-      ? '你的 AI 会话提交修改申请后先由你同意，再由目标范围管理员完成最终审批；最后一位审批人立即执行一次绑定写入。会话默认审批保存在会话上，可在资源组的会话行中点击「审批策略」配置，并在新建、克隆或重建时继承；管理员保护策略仍会收紧默认处理、时限与工具。'
-      : '权限申请决定会话能额外读取哪些对象；变更单是 AI 在沙箱里验证过的改动，由人审批后经外部通道落地；修改申请须先由所有者同意，再由目标范围管理员达到人数后由最后一位审批人立即执行一次绑定修改。会话默认审批保存在会话行的「审批策略」中，克隆或重建时可继承；在资源组详情的会话行点击「审批策略」设置拒绝、时限与工具。侧栏「策略」只配置变更单审批人数。'
+      ? '你同意后，由目标范围管理员审批。最后一位审批人通过时，系统立即执行一次绑定修改。可在会话行的「审批策略」中设置默认处理方式。'
+      : '权限申请决定额外读取范围。变更单获批后经外部通道执行。修改申请需先由会话所有者同意，再由目标范围管理员审批，最后一位审批人通过时立即执行一次绑定修改。'
   return (
-    <div data-test="agent-approvals">
-      <Alert className="mb-3" type="info" showIcon title={title} description={description} />
+    <div className="grid grid-cols-1 gap-3" data-test="agent-approvals">
+      <Alert type="info" showIcon title={title} description={description} />
       {kinds.length > 1 ? (
         <Segmented
-          className="mb-3"
+          className="justify-self-start"
           value={activeKind}
           onChange={(value) => onKindChange(value as AgentApprovalKind)}
           options={kinds.map((value) => ({ value, label: KIND_LABELS[value] }))}

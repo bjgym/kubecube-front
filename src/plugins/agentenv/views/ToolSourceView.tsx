@@ -270,7 +270,7 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
   }
 
   return (
-    <section className="grid min-w-0 gap-3" data-testid="agentenv-tool-source-view">
+    <section className="grid min-w-0 grid-cols-1 gap-3" data-testid="agentenv-tool-source-view">
       <ViewHeader
         title="开发工具源"
         description="系统级，共享给所有环境。切换集群不会切换制品库；所有环境共享同一份已发布清单。"
@@ -373,12 +373,12 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
             key: 'catalog',
             label: admin ? '工具目录' : '已就绪工具目录',
             children: (
-              <div className="grid min-w-0 gap-3">
+              <div className="grid min-w-0 grid-cols-1 gap-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <Input
                     allowClear
                     aria-label="工具筛选"
-                    className="w-56"
+                    className="w-56 max-w-full"
                     placeholder="按工具过滤"
                     value={toolFilter}
                     onChange={(event) => {
@@ -477,7 +477,7 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
             key: 'settings',
             label: '上游与策略',
             children: (
-              <div className="grid min-w-0 gap-3">
+              <div className="grid min-w-0 grid-cols-1 gap-3">
                 {offline ? (
                   <Alert
                     type="warning"
@@ -612,7 +612,7 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
             key: 'jobs',
             label: '任务记录',
             children: (
-              <div className="grid min-w-0 gap-3">
+              <div className="grid min-w-0 grid-cols-1 gap-3">
                 <Panel>
                   <PanelToolbar
                     start={
