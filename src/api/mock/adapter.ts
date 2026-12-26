@@ -3881,12 +3881,9 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   if (path === '/api/v1/cube/extend/configmap/kubecube-auth-config') return response(config, {})
   if (path === '/api/v1/cube/clusters/capabilities')
     return response(config, { pushAvailable: true, defaultMode: 'push', namespaceGrainAvailable: true })
-  if (path === '/api/v1/cube/clusters/capabilities' && method === 'GET')
-    return response(config, { pushAvailable: true, defaultMode: 'push', namespaceGrainAvailable: true })
   if (path === '/api/v1/cube/clusters/add' && method === 'POST') {
-    // The real backend dry-runs the install set with the submitted credential
-    // before it accepts; the mock mirrors the accept so the dialog's success
-    // path is exercisable offline.
+    if (clusters.some((item) => item.clusterName === text(data.clusterName))) fail(config, 409, '集群标识已存在，请更换标识。')
+    if (data.accessScope === 'namespace' && !text(data.managedNamespace).trim()) fail(config, 400, '请输入目标命名空间。')
     return response(config, { message: 'success' })
   }
   const clusterRetry = path.match(/^\/api\/v1\/cube\/clusters\/([^/]+)\/retry$/)

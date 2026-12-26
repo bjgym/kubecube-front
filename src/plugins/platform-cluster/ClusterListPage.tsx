@@ -154,6 +154,8 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
     setPath(defaultPath)
     setRegisterName('')
     pushForm.resetFields()
+    namespaceForm.resetFields()
+    namespaceMutation.reset()
     setOnboardOpen(true)
   }
 
@@ -197,8 +199,15 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
         managedNamespace: values.managedNamespace.trim(),
         kubeConfig: encodeBase64(values.kubeConfig),
       }),
-    onSuccess: async () => {
-      void message.success('命名空间接入请求已提交；平台会先用该凭据验证并部署命名空间内的 agent，列表里会显示验证层级。')
+    onSuccess: async (_, values) => {
+      void message.success(
+        '集群 ' +
+          values.clusterName.trim() +
+          ' 的目标空间 ' +
+          values.managedNamespace.trim() +
+          ' 已通过凭据预检。请在集群列表核对部署进度与验证层级。',
+        8,
+      )
       setOnboardOpen(false)
       namespaceForm.resetFields()
       await queryClient.invalidateQueries({ queryKey: ['platform-clusters'] })
@@ -527,7 +536,23 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
         />
 
         {path === 'namespace' ? (
-          <NamespaceOnboardForm form={namespaceForm} onSubmit={(values) => namespaceMutation.mutate(values)} />
+          <>
+            {namespaceMutation.isError && (
+              <Alert
+                type="error"
+                showIcon
+                className="mb-3"
+                message={
+                  '接入未完成 · ' +
+                  namespaceMutation.variables.clusterName.trim() +
+                  ' / ' +
+                  namespaceMutation.variables.managedNamespace.trim()
+                }
+                description={userFacingError(namespaceMutation.error) + '。请核对上次提交的目标空间和凭据权限后重试。'}
+              />
+            )}
+            <NamespaceOnboardForm form={namespaceForm} onSubmit={(values) => namespaceMutation.mutate(values)} />
+          </>
         ) : path === 'push' ? (
           <PushOnboardForm form={pushForm} onSubmit={(values) => addMutation.mutate(values)} />
         ) : (
@@ -647,7 +672,7 @@ function NamespaceOnboardForm({
         description={
           <ul className="ml-4 list-disc text-xs">
             <li>平台只管理这一个命名空间，不管理集群的其余部分</li>
-            <li>凭据只需该命名空间内的权限（Role 级即可），提交时平台会用它试创建校验</li>
+            <li>凭据须能读取目标命名空间对象，并在其中创建接入组件。提交时平台会先试创建并验证权限。</li>
             <li>集群级功能（节点、CR 同步、Webhook 治理）不适用于这种接入</li>
           </ul>
         }

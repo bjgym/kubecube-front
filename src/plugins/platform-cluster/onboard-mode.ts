@@ -15,7 +15,7 @@ const MODE_LABEL: Record<OnboardPath, string> = {
 const MODE_HINT: Record<OnboardPath, string> = {
   push: '平台把 warden 等组件安装进目标集群，需要该集群的管理员 KubeConfig',
   register: '在目标集群执行安装命令，由该集群的 warden 主动注册，平台不收管理员凭据',
-  namespace: '只接入你的一个命名空间：凭据只需该命名空间内的权限，平台不管理其余部分',
+  namespace: '只接入你的一个命名空间：凭据需要读取该空间对象和在空间内创建组件的权限，平台不管理其余部分',
 }
 
 const CREDENTIAL_LABEL: Record<Exclude<CredentialKind, ''>, string> = {
