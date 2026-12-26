@@ -44,5 +44,6 @@ describe('CRD definition and instance routing', () => {
     expect(() => checkInstance(row, { ...def, namespaced: false })).toThrow(/集群范围/)
     expect(checkInstance(row, def)).toEqual(row)
     expect(crdError({ response: { status: 409 } })).toContain('草稿已保留')
+    expect(crdError({ status: 409 })).toContain('版本冲突')
   })
 })

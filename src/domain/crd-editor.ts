@@ -84,7 +84,8 @@ export function checkInstance(resource: KubeResource, definition: ResourceDefini
 }
 export function crdError(error: unknown) {
   const text = error instanceof Error ? error.message : String(error)
-  const status = (error as { response?: { status?: number } } | undefined)?.response?.status
+  const status =
+    (error as { status?: number } | undefined)?.status ?? (error as { response?: { status?: number } } | undefined)?.response?.status
   return status === 409 || /409|conflict|版本冲突|object has been modified/i.test(text)
     ? '版本冲突，草稿已保留。请复制修改并重新获取最新版本后合并。' + text
     : text

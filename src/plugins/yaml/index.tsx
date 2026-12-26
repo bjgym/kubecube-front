@@ -213,7 +213,7 @@ function YamlComposerDrawer({
 
 export const yamlPlugin: Plugin.Object<void> = {
   name: 'kubecube-yaml',
-  inject: ['ui', 'scope', 'actions', 'theme'],
+  inject: ['ui', 'scope', 'actions', 'theme', 'router'],
   apply(ctx: Context) {
     const controller = createOverlayController<YamlOverlayPayload>()
     ctx.actions.register('yaml', (payload) => {

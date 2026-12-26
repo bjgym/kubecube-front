@@ -1,3 +1,15 @@
+import {
+  appendLogPage,
+  logRequest,
+  conditionHelp,
+  externalPortError,
+  externalPortKey,
+  planExternalPorts,
+  type PortEdit,
+  type LogWindow,
+} from '@/domain/resource-detail'
+import { readResourcePages } from '@/domain/resource-pages'
+import { ingressMappings } from '@/domain/ingress'
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -20,10 +32,10 @@ import {
 } from 'antd'
 import type { MenuProps, TableColumnsType } from 'antd'
 import { ExternalLink, FileCode2, MoreHorizontal, Pencil, RefreshCw, RotateCcw, ScrollText, TerminalSquare } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { objectIdentity, podImpact, restartImpact, validateObjectEdit } from '@/domain/resource-actions'
 import { DeleteImpact, ScaleDialog, TerminalDialog } from './ResourceActions'
-import { resourceApi, type ExternalAccessPort } from '@/api/resource'
+import { resourceApi } from '@/api/resource'
 import { useResourceDefinition } from '@/api/resource-catalog'
 import { getResourceConfig, type ResourceConfig } from '@/config/resources'
 import { PageHeader } from '@/shell/components/PageHeader'
@@ -62,7 +74,7 @@ import { useScopeState } from '@/shell/scope-service'
 import type { PageProps } from '@/shell/ui-service'
 import type { KubeResource } from '@/types/api'
 import { asText, formatDate } from '@/utils/format'
-import { formatPodLogs, mergeNewerLogs, mergeOlderLogs, newerPodLogQuery, olderPodLogQuery, podLogQuery } from '@/utils/pod-log'
+import { formatPodLogs, podLogQuery } from '@/utils/pod-log'
 import { fromYAML, toYAML, validateYAML } from '@/utils/yaml'
 import {
   eventDefinition,
@@ -84,7 +96,7 @@ const TAB_LABELS: Record<ResourceConfig['tabs'][number], string> = {
   monitor: '监控',
   jobs: '任务',
   event: '事件',
-  condition: 'Condition',
+  condition: '状态条件',
   log: '容器日志',
   extrnal: '外部访问',
 }
@@ -103,12 +115,7 @@ interface ServiceAddress {
   ip: string
   target: string
   ports: string
-}
-
-type ExternalPortEdit = Partial<Pick<ExternalAccessPort, 'externalPort'>> & { enabled?: boolean }
-
-function externalPortKey(port: Pick<ExternalAccessPort, 'protocol' | 'servicePort'>): string {
-  return `${port.protocol}:${port.servicePort}`
+  ready: boolean
 }
 
 function ownerReferences(resource: KubeResource): Array<Record<string, any>> {
@@ -147,7 +154,7 @@ function associatedPods(resource: KubeResource, config: ResourceConfig, pods: Ku
     if (setUids.size) return pods.filter((item) => ownedBy(item, setUids))
   }
   if (ownerUid) return pods.filter((item) => ownedBy(item, new Set([ownerUid])))
-  return pods
+  return []
 }
 
 /** The facts panel a detail page shows, per kind. */
@@ -235,14 +242,15 @@ export function ResourceDetailPage({
   const [yamlSaving, setYamlSaving] = useState(false)
   const [selectedPod, setSelectedPod] = useState('')
   const [selectedContainer, setSelectedContainer] = useState('')
-  const [logState, setLogState] = useState<{ key: string; lines: Array<{ timestamp: string; content: string }> }>({
-    key: '',
-    lines: [],
-  })
+  const [rangeMinutes, setRangeMinutes] = useState(60)
+  const [monitorRefresh, setMonitorRefresh] = useState(0)
+  const [eventNear, setEventNear] = useState('')
+  const logBox = useRef<HTMLDivElement>(null)
   const [logBusy, setLogBusy] = useState(false)
   const [logFollow, setLogFollow] = useState(false)
   const [previousLogs, setPreviousLogs] = useState(false)
-  const [externalEdits, setExternalEdits] = useState<Record<string, ExternalPortEdit>>({})
+  const [externalEdits, setExternalEdits] = useState<Record<string, PortEdit>>({})
+  const [externalError, setExternalError] = useState('')
   const [externalSaving, setExternalSaving] = useState(false)
   // The event tab could show the resource's own events or its Pods', narrow to
   // one Pod, and filter to Warning; the rewrite sent one fixed selector.
@@ -275,28 +283,61 @@ export function ResourceDetailPage({
   const resource = detailQuery.data
 
   const relatedPodsQuery = useQuery({
-    queryKey: ['resource-related-pods', config.key, scope.cluster, scope.namespace, name],
-    queryFn: async () => {
+    queryKey: [
+      'resource-related-pods',
+      config.key,
+      scope.cluster,
+      scope.namespace,
+      name,
+      resource?.metadata.uid,
+      resource?.metadata.resourceVersion,
+    ],
+    queryFn: async ({ signal }) => {
       if (!resource) return { pods: [], replicaSets: [] as KubeResource[] }
       if (config.key === 'persistentvolumeclaims') {
         return { pods: (await resourceApi.pvcPods(scope.cluster, scope.namespace, name)).pods || [], replicaSets: [] as KubeResource[] }
       }
       if (config.key === 'pods') return { pods: [resource], replicaSets: [] as KubeResource[] }
-      const pods =
-        (await resourceApi.list(podDefinition, resourceContext(scope), { pageNum: 1, pageSize: 500 }, { silent: true })).items || []
+      const pods = await readResourcePages(podDefinition, resourceContext(scope), signal)
       if (config.key === 'deployments') {
-        const sets =
-          (await resourceApi.list(replicaSetDefinition, resourceContext(scope), { pageNum: 1, pageSize: 500 }, { silent: true })).items ||
-          []
+        const sets = await readResourcePages(replicaSetDefinition, resourceContext(scope), signal)
         // The ReplicaSets come back with the Pods: a Deployment's revision
         // history is its ReplicaSets, and the Pods are attached to it.
         return { pods: associatedPods(resource, config, pods, sets), replicaSets: sets }
       }
       return { pods: associatedPods(resource, config, pods, []), replicaSets: [] as KubeResource[] }
     },
-    enabled: ready && Boolean(resource),
+    enabled:
+      ready &&
+      Boolean(resource) &&
+      (config.tabs.includes('pod') || config.tabs.includes('log') || config.key === 'services' || eventScope === 'pods'),
   })
   const relatedPods = relatedPodsQuery.data?.pods || []
+  const relatedProblem = relatedPodsQuery.isError ? (
+    <ErrorState
+      title="关联 Pod 读取失败，无法确认匹配范围"
+      description={userFacingError(relatedPodsQuery.error)}
+      onRetry={() => void relatedPodsQuery.refetch()}
+    />
+  ) : null
+  const relatedStatus = (
+    <>
+      {relatedProblem}
+      <Space wrap>
+        <span>
+          {scope.namespace} ·{' '}
+          {relatedPodsQuery.isLoading
+            ? '正在读取全部分页…'
+            : relatedPodsQuery.isError
+              ? '关联范围未知'
+              : '共 ' + relatedPods.length + ' 个关联 Pod'}
+        </span>
+        <Button size="small" loading={relatedPodsQuery.isFetching} onClick={() => void relatedPodsQuery.refetch()}>
+          刷新关联 Pod
+        </Button>
+      </Space>
+    </>
+  )
   const revisionCandidates =
     config.key === 'deployments' && resource ? revisionRows(resource, relatedPodsQuery.data?.replicaSets || [], relatedPods) : []
   const currentVersion = revisionCandidates.find((row) => row.state === 'current')?.revision ?? 'all'
@@ -305,18 +346,10 @@ export function ResourceDetailPage({
 
   const jobsQuery = useQuery({
     queryKey: ['resource-related-jobs', scope.cluster, scope.namespace, name, resource?.metadata.uid],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const ownerUid = String(resource?.metadata.uid || '')
       if (!ownerUid) return []
-      const jobs =
-        (
-          await resourceApi.list(
-            jobDefinition,
-            resourceContext(scope),
-            { pageNum: 1, pageSize: 300, selector: `metadata.ownerReferences.uid=${ownerUid}` },
-            { silent: true },
-          )
-        ).items || []
+      const jobs = await readResourcePages(jobDefinition, resourceContext(scope), signal)
       return jobs.filter((job) => ownedBy(job, new Set([ownerUid])))
     },
     enabled: ready && Boolean(resource) && config.key === 'cronjobs',
@@ -326,61 +359,53 @@ export function ResourceDetailPage({
   const activeContainers = activePod ? podContainers(activePod) : []
   const activeContainer = activeContainers.includes(selectedContainer) ? selectedContainer : activeContainers[0] || ''
 
+  const selectedStatus = activePod && podContainerRows(activePod).find((row) => row.name === activeContainer)
+  const canPrevious = Boolean(selectedStatus?.restarts)
+  const previous = canPrevious && previousLogs
+  const hasLogTarget = ready && !!activePod?.metadata.name && !!activeContainer && !relatedPodsQuery.isError
+  const logKey = [
+    'resource-pod-logs',
+    scope.cluster,
+    scope.namespace,
+    activePod?.metadata.name,
+    activePod?.metadata.uid,
+    activeContainer,
+    previous,
+  ]
   const logsQuery = useQuery({
-    queryKey: ['resource-pod-logs', scope.cluster, scope.namespace, activePod?.metadata.name, activeContainer, previousLogs],
-    queryFn: () =>
-      resourceApi.podLogs(scope.cluster, scope.namespace, activePod!.metadata.name, podLogQuery(activeContainer, 500, previousLogs)),
-    enabled: ready && Boolean(activePod?.metadata.name && activeContainer),
+    queryKey: logKey,
+    queryFn: async () => {
+      const page = await resourceApi.podLogs(
+        scope.cluster,
+        scope.namespace,
+        activePod!.metadata.name,
+        podLogQuery(activeContainer, 500, previous),
+      )
+      return appendLogPage(queryClient.getQueryData<LogWindow>(logKey), page, 'newer')
+    },
+    enabled: hasLogTarget && activeTab === 'log',
+    refetchInterval: logFollow && !logBusy && !previous ? 3000 : false,
+    refetchOnWindowFocus: false,
   })
-
-  // Logs follow in near-real time when the operator asks for it; the Vue panel
-  // polled every three seconds and this one only refreshed on a click.
+  const lines = logsQuery.data?.logs || []
   useEffect(() => {
-    if (!logFollow || !activePod?.metadata.name || !activeContainer) return
-    const handle = setInterval(() => void logsQuery.refetch(), 3000)
-    return () => clearInterval(handle)
-  }, [logFollow, activePod?.metadata.name, activeContainer, logsQuery])
-
-  // The loaded lines are the first page, plus whatever "加载更早/加载更新"
-  // appended. The key names the query they belong to, so switching container
-  // starts from that container's own tail without a resetting effect.
-  const linesKey = `${activePod?.metadata.name || ''}:${activeContainer}:${previousLogs}`
-  const seeded = logsQuery.data?.logs || []
-  const lines = logState.lines.length && logState.key === linesKey ? logState.lines : seeded
-
-  const loadOlder = async () => {
-    const selection = logsQuery.data?.selection
-    if (!selection || !activePod || !activeContainer) return
+    if (logFollow && logBox.current) logBox.current.scrollTop = logBox.current.scrollHeight
+  }, [logFollow, lines.length])
+  const canPage = hasLogTarget && !!logsQuery.data?.selection && !logsQuery.isFetching && !logsQuery.isError && !logBusy
+  const loadLogPage = async (direction: 'older' | 'newer') => {
+    if (!canPage || !activePod || !logsQuery.data) return
     setLogBusy(true)
     try {
-      const older = await resourceApi.podLogs(
+      const page = await resourceApi.podLogs(
         scope.cluster,
         scope.namespace,
         activePod.metadata.name,
-        olderPodLogQuery(activeContainer, selection, 500, previousLogs),
+        logRequest(direction, activeContainer, logsQuery.data, previous),
       )
-      setLogState(() => ({ key: linesKey, lines: mergeOlderLogs(lines, older.logs || []) }))
-    } catch (error) {
-      void message.error(userFacingError(error))
-    } finally {
-      setLogBusy(false)
-    }
-  }
-
-  const loadNewer = async () => {
-    const selection = logsQuery.data?.selection
-    if (!selection || !activePod || !activeContainer) return
-    setLogBusy(true)
-    try {
-      const newer = await resourceApi.podLogs(
-        scope.cluster,
-        scope.namespace,
-        activePod.metadata.name,
-        newerPodLogQuery(activeContainer, selection, 500, previousLogs),
-      )
-      setLogState(() => ({ key: linesKey, lines: mergeNewerLogs(lines, newer.logs || []) }))
-    } catch (error) {
-      void message.error(userFacingError(error))
+      queryClient.setQueryData<LogWindow>(logKey, (old) => appendLogPage(old, page, direction))
+      if (!page.logs?.length) void message.info(direction === 'older' ? '没有更早日志' : '没有更新日志')
+    } catch (reason) {
+      void message.error(userFacingError(reason))
     } finally {
       setLogBusy(false)
     }
@@ -388,14 +413,14 @@ export function ResourceDetailPage({
 
   const jobPodsQuery = useQuery({
     queryKey: ['resource-job-pods', scope.cluster, scope.namespace, jobPods?.metadata.name, jobPods?.metadata.uid],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       // Kubernetes rejects `involvedObject.name` as a Pod field selector, so
       // the old query failed with 400 and the dialog always opened empty. A
       // Job's Pods are found by the owner reference, which the client can
       // check exactly, so list the namespace's Pods and filter here.
-      const response = await resourceApi.list(podDefinition, resourceContext(scope), { pageNum: 1, pageSize: 500 }, { silent: true })
+      const rows = await readResourcePages(podDefinition, resourceContext(scope), signal)
       const ownerUid = String(jobPods?.metadata.uid || '')
-      return (response.items || []).filter((pod) => ownedBy(pod, new Set([ownerUid])))
+      return rows.filter((pod) => ownedBy(pod, new Set([ownerUid])))
     },
     enabled: Boolean(jobPods),
   })
@@ -403,7 +428,10 @@ export function ResourceDetailPage({
     mutationFn: (job: KubeResource) => resourceApi.delete(jobDefinition, resourceContext(scope, job.metadata.name)),
     onSuccess: async (_result, job) => {
       void message.success(`任务 ${job.metadata.name} 已删除`)
-      await queryClient.invalidateQueries({ queryKey: ['resource-related-jobs', config.key] })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['resource-related-jobs', scope.cluster, scope.namespace, name] }),
+        queryClient.invalidateQueries({ queryKey: ['resource-list', 'jobs'] }),
+      ])
     },
   })
 
@@ -414,7 +442,16 @@ export function ResourceDetailPage({
     pod: eventPod,
   })
   const eventsQuery = useQuery({
-    queryKey: ['resource-events', scope.cluster, scope.namespace, name, resource?.kind, eventScope, eventPod],
+    queryKey: [
+      'resource-events',
+      scope.cluster,
+      scope.namespace,
+      name,
+      resource?.kind,
+      eventScope,
+      eventPod,
+      eventScope === 'pods' ? relatedPodsQuery.dataUpdatedAt : 0,
+    ],
     refetchInterval: eventRefreshMs || false,
     queryFn: async () => {
       const response = await resourceApi.list(
@@ -433,7 +470,7 @@ export function ResourceDetailPage({
       // The proxy may ignore the field selector, so the rows are filtered again
       // against the same scope the request asked for.
       const podNames = relatedPods.map((pod) => pod.metadata.name)
-      return (response.items || [])
+      const events = (response.items || [])
         .map((item) => item as EventResource)
         .filter((event) => eventInScope(event, { scope: eventScope, name, kind: resource?.kind || config.kind, pod: eventPod }, podNames))
         .sort(
@@ -441,8 +478,9 @@ export function ResourceDetailPage({
             Date.parse(String(right.lastTimestamp || right.metadata.creationTimestamp || '')) -
             Date.parse(String(left.lastTimestamp || left.metadata.creationTimestamp || '')),
         )
+      return { events, total: response.total, count: response.items?.length ?? 0, more: !!response.metadata?.continue }
     },
-    enabled: ready && Boolean(resource),
+    enabled: ready && !!resource && activeTab === 'event' && (eventScope === 'resource' || relatedPodsQuery.isSuccess),
   })
 
   const endpointsQuery = useQuery({
@@ -454,17 +492,14 @@ export function ResourceDetailPage({
   const externalQuery = useQuery({
     queryKey: ['service-external-access', scope.cluster, scope.namespace, name],
     queryFn: () => resourceApi.getExternalAccess(scope.cluster, scope.namespace, name),
-    enabled: ready && config.key === 'services',
+    enabled: ready && config.key === 'services' && activeTab === 'extrnal',
+    retry: false,
+    refetchOnWindowFocus: false,
   })
 
-  const externalPorts = (externalQuery.data || []).map((port) => {
-    const edit = externalEdits[externalPortKey(port)]
-    return {
-      ...port,
-      enabled: edit?.enabled ?? Boolean(port.externalPort),
-      externalPort: edit?.externalPort ?? port.externalPort,
-    }
-  })
+  const externalWritable = writeAllowed && externalQuery.isSuccess && !externalQuery.isFetching && !externalSaving
+  const plan = planExternalPorts(externalQuery.data || [], externalEdits, externalWritable)
+  const externalPorts = plan.ports
 
   const saveYamlMutation = useMutation({
     mutationFn: (content: string) =>
@@ -574,13 +609,25 @@ export function ResourceDetailPage({
         ? '当前账号没有修改该资源的权限，仅可查看。'
         : undefined
 
-  const eventRows = eventsQuery.data || []
+  const eventRows = (eventsQuery.data?.events || []).filter(
+    (row) =>
+      !eventNear ||
+      Math.abs(Date.parse(row.lastTimestamp || row.metadata.creationTimestamp || '') - Date.parse(eventNear)) <= 15 * 60 * 1000,
+  )
+  const eventPage = eventsQuery.data
+  const eventLimited =
+    eventPage && (eventPage.more || (eventPage.total !== undefined ? eventPage.total > eventPage.count : eventPage.count >= 300))
+  const hasSelector = Object.keys(record(resource?.spec?.selector)).length > 0
   const conditions: Array<Record<string, any>> = Array.isArray(record(resource?.status).conditions)
     ? record(resource?.status).conditions.map((item: unknown) => record(item))
     : []
   const addresses: ServiceAddress[] = (endpointsQuery.data?.subsets || []).flatMap((subset) => {
     const ports = (subset.ports || []).map((port) => `${port.port || ''}${port.protocol ? `/${port.protocol}` : ''}`).join(', ')
-    return (subset.addresses || []).map((address) => ({
+    return [
+      ...(subset.addresses || []).map((a) => ({ ...a, ready: true })),
+      ...(subset.notReadyAddresses || []).map((a) => ({ ...a, ready: false })),
+    ].map((address) => ({
+      ready: address.ready,
       ip: address.ip || address.hostname || '—',
       target: address.targetRef?.name || address.nodeName || '—',
       ports: ports || '—',
@@ -588,17 +635,29 @@ export function ResourceDetailPage({
   })
 
   const saveExternalPorts = async () => {
-    // The input caps at 65535, but a value typed into the field and never
-    // blurred still reaches this path; the bound has to be checked here too.
-    if (
-      externalPorts.some(
-        (port) =>
-          port.enabled && (!Number.isInteger(port.externalPort) || Number(port.externalPort) < 1 || Number(port.externalPort) > 65535),
-      )
-    ) {
-      void message.warning('已启用外部访问的端口必须填写 1-65535 的整数')
-      return
+    if (!plan.canSave) return
+    if (plan.removed.length) {
+      const confirmed = await modal.confirm({
+        title: '确认移除原有外部映射？',
+        content: (
+          <>
+            <p>
+              {scope.cluster} · {scope.namespace} · {name}
+            </p>
+            {plan.removed.map((port) => (
+              <p key={externalPortKey(port)}>
+                {port.protocol} 外部 {port.externalPort} → 服务 {port.servicePort}
+              </p>
+            ))}
+          </>
+        ),
+        okText: '确认保存',
+        cancelText: '取消',
+        okButtonProps: { danger: true },
+      })
+      if (!confirmed) return
     }
+    setExternalError('')
     setExternalSaving(true)
     try {
       await resourceApi.setExternalAccess(
@@ -615,7 +674,7 @@ export function ResourceDetailPage({
       setExternalEdits({})
       await externalQuery.refetch()
     } catch (error) {
-      void message.error(userFacingError(error))
+      setExternalError(externalPortError(error))
     } finally {
       setExternalSaving(false)
     }
@@ -640,7 +699,7 @@ export function ResourceDetailPage({
 
   const openTerminal = (pod: KubeResource, container = '') => {
     const containerName = container || podContainers(pod)[0]
-    if (podContainers(pod).length > 1) {
+    if (podContainers(pod).length !== 1) {
       setTerminal({ pod, preferred: container })
       return
     }
@@ -657,6 +716,7 @@ export function ResourceDetailPage({
     void ctx.router.replace(scopedPath(ctx, `/control/${config.key}/${encodeURIComponent(name)}/${tab}`))
   }
 
+  const originPvc = config.key === 'pods' ? new URLSearchParams(ctx.router.search).get('fromPvc') : null
   const status = !resource
     ? '—'
     : config.key === 'jobs'
@@ -703,10 +763,13 @@ export function ResourceDetailPage({
             size="small"
             icon={<ScrollText size={13} />}
             onClick={() => {
-              if (config.key === 'persistentvolumeclaims') {
-                void ctx.router.navigate(scopedPath(ctx, `/control/pods/${encodeURIComponent(pod.metadata.name)}/log`))
+              if (config.key === 'persistentvolumeclaims' || config.key === 'services') {
+                const params = new URLSearchParams(ctx.router.search)
+                if (config.key === 'persistentvolumeclaims') params.set('fromPvc', name)
+                void ctx.router.navigate('/control/pods/' + encodeURIComponent(pod.metadata.name) + '/log?' + params.toString())
                 return
               }
+              setPreviousLogs(false)
               setSelectedPod(pod.metadata.name)
               setSelectedContainer(podContainers(pod)[0] || '')
               goTab('log')
@@ -733,6 +796,17 @@ export function ResourceDetailPage({
         description={`${config.shortTitle} · ${scope.cluster} / ${scope.namespace}`}
         actions={
           <>
+            {originPvc && (
+              <Button
+                onClick={() => {
+                  const params = new URLSearchParams(ctx.router.search)
+                  params.delete('fromPvc')
+                  void ctx.router.navigate('/control/persistentvolumeclaims/' + encodeURIComponent(originPvc) + '/pod?' + params.toString())
+                }}
+              >
+                返回 PVC {originPvc}
+              </Button>
+            )}
             <Button onClick={() => void ctx.router.navigate(scopedPath(ctx, `/control/${config.key}/list`))}>返回列表</Button>
             <Button icon={<FileCode2 size={14} />} title={yamlReadOnly ? '查看 YAML' : '查看 / 编辑 YAML'} onClick={openYaml}>
               YAML
@@ -909,7 +983,14 @@ export function ResourceDetailPage({
                                   type="link"
                                   styles={{ root: { paddingInline: 0 } }}
                                   onClick={() =>
-                                    void ctx.router.navigate(scopedPath(ctx, containerDetailPath(resource.metadata.name, row.name)))
+                                    void ctx.router.navigate(
+                                      containerDetailPath(resource.metadata.name, row.name) +
+                                        '?' +
+                                        new URLSearchParams([
+                                          ...new URLSearchParams(ctx.router.search).entries(),
+                                          ['containerKind', row.kind],
+                                        ]).toString(),
+                                    )
                                   }
                                 >
                                   {row.name}
@@ -945,39 +1026,82 @@ export function ResourceDetailPage({
                     ) : resource ? (
                       <ContainerLinks ctx={ctx} config={config} resource={resource} containers={containerRows(resource)} />
                     ) : null}
+                    {config.key === 'ingresses' && (
+                      <Section title="域名 · 路径 · 服务 · 端口 · 证书">
+                        {ingressMappings(record(resource?.spec)).map((row, i) => (
+                          <p key={i}>{row}</p>
+                        ))}
+                      </Section>
+                    )}
+                    {config.key === 'logconfigs' && (
+                      <Section title="全部采集输入与覆盖范围">
+                        <CodeBlock>{toYAML(resource?.spec)}</CodeBlock>
+                      </Section>
+                    )}
                     {config.key === 'services' ? (
                       <Section title="Endpoints 与关联 Pods" className="mt-4">
+                        {endpointsQuery.isError ? (
+                          <ErrorState
+                            title="Endpoints 读取失败"
+                            description={userFacingError(endpointsQuery.error)}
+                            onRetry={() => void endpointsQuery.refetch()}
+                          />
+                        ) : null}
                         <Table
+                          loading={endpointsQuery.isLoading}
                           size="small"
                           pagination={false}
                           rowKey={(row) => `${row.ip}-${row.target}`}
                           dataSource={addresses}
-                          locale={{ emptyText: '暂无就绪 Endpoint' }}
+                          locale={{
+                            emptyText: endpointsQuery.isError
+                              ? '无法确认地址'
+                              : endpointsQuery.isLoading
+                                ? '正在加载 Endpoint…'
+                                : '暂无就绪 Endpoint',
+                          }}
                           columns={[
+                            { title: '状态', render: (_, row) => (row.ready ? '就绪' : '尚未就绪') },
                             { title: '地址', dataIndex: 'ip' },
                             { title: '目标', dataIndex: 'target' },
                             { title: '端口', dataIndex: 'ports' },
                           ]}
                         />
-                        <Table
-                          className="mt-3"
-                          size="small"
-                          pagination={false}
-                          rowKey={(pod) => pod.metadata.uid || pod.metadata.name}
-                          dataSource={relatedPods}
-                          columns={podColumns.slice(0, 4)}
-                          locale={{ emptyText: '当前选择器没有匹配到 Pod' }}
-                        />
+                        {!hasSelector ? (
+                          <p>Service 未配置选择器，不会自动关联 Pod。</p>
+                        ) : (
+                          <>
+                            {relatedStatus}
+                            <Table
+                              loading={relatedPodsQuery.isLoading}
+                              className="mt-3"
+                              size="small"
+                              pagination={false}
+                              rowKey={(pod) => pod.metadata.uid || pod.metadata.name}
+                              dataSource={relatedPods}
+                              columns={podColumns.slice(0, 4)}
+                              locale={{
+                                emptyText: relatedPodsQuery.isError
+                                  ? '无法核实 Pod 数量'
+                                  : relatedPodsQuery.isLoading
+                                    ? '正在加载…'
+                                    : '当前选择器没有匹配到 Pod',
+                              }}
+                            />
+                          </>
+                        )}
                       </Section>
                     ) : null}
                     {config.key === 'persistentvolumeclaims' ? (
                       <Section title="使用此 PVC 的 Pods" className="mt-4">
+                        {relatedStatus}
                         <Table
+                          loading={relatedPodsQuery.isLoading}
                           size="small"
                           pagination={false}
                           rowKey={(pod) => pod.metadata.name}
                           dataSource={relatedPods}
-                          columns={podColumns.slice(0, 4)}
+                          columns={podColumns}
                         />
                       </Section>
                     ) : null}
@@ -985,6 +1109,7 @@ export function ResourceDetailPage({
                 ) : null}
                 {tab === 'pod' ? (
                   <>
+                    {relatedStatus}
                     {revisionCandidates.length ? (
                       <div className="mb-3 flex flex-wrap items-center gap-2">
                         <Typography.Text type="secondary">版本</Typography.Text>
@@ -1013,7 +1138,13 @@ export function ResourceDetailPage({
                       dataSource={shownPods}
                       columns={podColumns}
                       pagination={{ pageSize: 20, hideOnSinglePage: true }}
-                      locale={{ emptyText: revisionFilter === 'all' ? '暂无关联 Pods' : '该版本没有存活的 Pod' }}
+                      locale={{
+                        emptyText: relatedPodsQuery.isError
+                          ? '无法核实 Pod 数量'
+                          : revisionFilter === 'all'
+                            ? '暂无关联 Pods'
+                            : '该版本没有存活的 Pod',
+                      }}
                     />
                   </>
                 ) : null}
@@ -1030,6 +1161,13 @@ export function ResourceDetailPage({
                         共 {filterJobs(jobsQuery.data || [], jobStateFilter, (job) => jobPhase(job)).length} 个任务
                       </Typography.Text>
                     </div>
+                    {jobsQuery.isError && (
+                      <ErrorState
+                        title="关联任务读取失败"
+                        description={userFacingError(jobsQuery.error)}
+                        onRetry={() => void jobsQuery.refetch()}
+                      />
+                    )}
                     <Table
                       loading={jobsQuery.isLoading}
                       rowKey={(job) => job.metadata.uid || job.metadata.name}
@@ -1038,7 +1176,7 @@ export function ResourceDetailPage({
                         { title: '任务名称', render: (_value, job) => job.metadata.name },
                         {
                           title: '完成 / 目标',
-                          render: (_value, job) => `${asText(record(job.status).succeeded)} / ${asText(record(job.spec).completions)}`,
+                          render: (_, job) => String(job.status?.succeeded ?? 0) + ' / ' + String(job.spec?.completions ?? 1),
                         },
                         {
                           title: '状态',
@@ -1054,7 +1192,7 @@ export function ResourceDetailPage({
                               <Button type="link" size="small" onClick={() => setJobPods(job)}>
                                 Pods
                               </Button>
-                              {writeAllowed ? (
+                              {writeAllowed && ctx.scope.canWrite('jobs') ? (
                                 <Button
                                   type="link"
                                   size="small"
@@ -1062,7 +1200,7 @@ export function ResourceDetailPage({
                                   onClick={() =>
                                     modal.confirm({
                                       title: '删除任务',
-                                      content: deleteJobMessage(job.metadata.name),
+                                      content: scope.cluster + ' · ' + scope.namespace + ' · Job · ' + deleteJobMessage(job.metadata.name),
                                       okText: '确认删除',
                                       okButtonProps: { danger: true },
                                       onOk: () => deleteJobMutation.mutateAsync(job),
@@ -1077,12 +1215,34 @@ export function ResourceDetailPage({
                         },
                       ]}
                       pagination={false}
-                      locale={{ emptyText: '暂无关联任务' }}
+                      locale={{ emptyText: jobsQuery.isError ? '无法确认任务数量' : '暂无关联任务' }}
                     />
                   </>
                 ) : null}
                 {tab === 'event' ? (
                   <>
+                    {eventScope === 'pods' && relatedProblem}
+                    {eventsQuery.isError && (
+                      <ErrorState
+                        title="事件读取失败"
+                        description={userFacingError(eventsQuery.error)}
+                        onRetry={() => void eventsQuery.refetch()}
+                      />
+                    )}
+                    <p>
+                      {eventPage
+                        ? '已读取最新 ' +
+                          eventPage.count +
+                          ' 条' +
+                          (eventPage.total !== undefined ? ' / 共 ' + eventPage.total + ' 条' : '') +
+                          ' · 上次成功 ' +
+                          formatDate(new Date(eventsQuery.dataUpdatedAt).toISOString(), true)
+                        : '每次最多读取最近 300 条事件。'}
+                    </p>
+                    {eventLimited && <Alert type="warning" message="仅筛选最新 300 条，较早事件未显示。" />}
+                    {eventNear && (
+                      <Button onClick={() => setEventNear('')}>查看 {formatDate(eventNear, true)} 前后 15 分钟 · 清除时间筛选</Button>
+                    )}
                     <div className="mb-3 flex flex-wrap items-center gap-2">
                       <Segmented
                         value={eventScope}
@@ -1117,6 +1277,9 @@ export function ResourceDetailPage({
                         options={EVENT_REFRESH_INTERVALS.map((entry) => ({ value: entry.value, label: entry.label }))}
                         onChange={setEventRefreshMs}
                       />
+                      <Button loading={eventsQuery.isFetching} onClick={() => void eventsQuery.refetch()}>
+                        刷新事件
+                      </Button>
                     </div>
                     <Table<EventResource>
                       loading={eventsQuery.isLoading}
@@ -1135,10 +1298,26 @@ export function ResourceDetailPage({
                           ),
                         },
                         { title: '原因', dataIndex: 'reason' },
-                        { title: '消息', dataIndex: 'message', ellipsis: true },
+                        {
+                          title: '消息',
+                          dataIndex: 'message',
+                          render: (v) => (
+                            <Typography.Paragraph copyable ellipsis={{ rows: 2, expandable: true }}>
+                              {v}
+                            </Typography.Paragraph>
+                          ),
+                        },
                         { title: '次数', dataIndex: 'count', width: 80 },
                       ]}
-                      locale={{ emptyText: '暂无事件' }}
+                      locale={{
+                        emptyText: eventsQuery.isError
+                          ? '事件范围未知'
+                          : eventPage?.count
+                            ? '当前筛选无匹配事件'
+                            : eventsQuery.isLoading
+                              ? '正在加载事件…'
+                              : '暂无事件',
+                      }}
                       dataSource={filterEventType(eventRows, eventType)}
                     />
                   </>
@@ -1149,51 +1328,127 @@ export function ResourceDetailPage({
                     dataSource={conditions}
                     pagination={false}
                     columns={[
-                      { title: '类型', dataIndex: 'type' },
+                      {
+                        title: '类型',
+                        dataIndex: 'type',
+                        render: (v) => (
+                          <>
+                            {v}
+                            <p>{conditionHelp(v)}</p>
+                          </>
+                        ),
+                      },
                       {
                         title: '状态',
                         dataIndex: 'status',
                         render: (value) => <StatusBadge status={String(value)}>{statusLabel(value)}</StatusBadge>,
                       },
                       { title: '原因', dataIndex: 'reason' },
-                      { title: '消息', dataIndex: 'message', ellipsis: true },
+                      {
+                        title: '消息',
+                        dataIndex: 'message',
+                        render: (v) =>
+                          v ? (
+                            <Typography.Paragraph copyable ellipsis={{ rows: 2, expandable: true }}>
+                              {v}
+                            </Typography.Paragraph>
+                          ) : (
+                            '—'
+                          ),
+                      },
+                      {
+                        title: '关联事件',
+                        render: (_, row) => (
+                          <Button
+                            disabled={!row.lastTransitionTime}
+                            onClick={() => {
+                              setEventScope('resource')
+                              setEventPod('')
+                              setEventType('')
+                              setEventNear(row.lastTransitionTime)
+                              goTab('event')
+                            }}
+                          >
+                            相近事件
+                          </Button>
+                        ),
+                      },
                       { title: '更新时间', dataIndex: 'lastTransitionTime', render: (value) => formatDate(String(value), true) },
                     ]}
-                    locale={{ emptyText: '暂无 Condition' }}
+                    locale={{ emptyText: '暂无状态条件' }}
                   />
                 ) : null}
                 {tab === 'monitor' ? (
-                  // The Vue detail page opened a monitoring tab for every kind
-                  // that declares one. The rewrite kept the tab and rendered
-                  // nothing, which reads as "monitoring is broken".
-                  <DashboardPanels
-                    contextKind={config.key === 'pods' ? 'pod' : 'workload'}
-                    cluster={scope.cluster}
-                    namespace={scope.namespace}
-                    workload={config.key}
-                    rangeMinutes={60}
-                    refreshMs={0}
-                    contextValues={{
-                      tenant: scope.tenant,
-                      project: scope.project,
-                      cluster: scope.cluster,
-                      namespace: scope.namespace,
-                      instance: resource?.metadata.name || name,
-                      workload: config.key,
-                      node: '',
-                    }}
-                  />
+                  <>
+                    <Space wrap className="mb-3">
+                      <Segmented
+                        value={rangeMinutes}
+                        options={[
+                          { label: '最近 1 小时', value: 60 },
+                          { label: '最近 6 小时', value: 360 },
+                        ]}
+                        onChange={(v) => setRangeMinutes(Number(v))}
+                      />
+                      <Select
+                        aria-label="监控自动刷新"
+                        value={monitorRefresh}
+                        onChange={setMonitorRefresh}
+                        options={[
+                          { label: '自动刷新关闭', value: 0 },
+                          { label: '每 30 秒刷新', value: 30000 },
+                          { label: '每分钟刷新', value: 60000 },
+                        ]}
+                      />
+                      <Button
+                        onClick={() =>
+                          void queryClient.invalidateQueries({ queryKey: ['dashboard-panels', scope.cluster, scope.namespace] })
+                        }
+                      >
+                        刷新指标
+                      </Button>
+                    </Space>
+                    <DashboardPanels
+                      contextKind={config.key === 'pods' ? 'pod' : 'workload'}
+                      cluster={scope.cluster}
+                      namespace={scope.namespace}
+                      workload={config.key}
+                      rangeMinutes={rangeMinutes}
+                      refreshMs={activeTab === 'monitor' ? monitorRefresh : 0}
+                      contextValues={{
+                        tenant: scope.tenant,
+                        project: scope.project,
+                        cluster: scope.cluster,
+                        namespace: scope.namespace,
+                        instance: resource?.metadata.name || name,
+                        workload: config.key,
+                        node: '',
+                      }}
+                    />
+                  </>
                 ) : null}
                 {tab === 'log' ? (
                   <>
+                    {relatedProblem}
+                    {!hasLogTarget ? (
+                      <Alert
+                        type="info"
+                        message={relatedPodsQuery.isLoading ? '正在查找日志目标…' : '暂无可读取日志的 Pod 或容器，请先检查关联 Pod。'}
+                      />
+                    ) : (
+                      <p>
+                        日志目标 {activePod?.metadata.name} · {activeContainer} · {previous ? '上次运行实例' : '当前运行实例'}
+                      </p>
+                    )}
                     <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
                       <div className="flex min-w-0 flex-wrap items-center gap-2.5">
                         <Typography.Text strong>Pod</Typography.Text>
                         <div className="w-[min(320px,48vw)]">
                           <Select
+                            disabled={!relatedPods.length}
                             value={activePod?.metadata.name || ''}
                             options={relatedPods.map((pod) => ({ label: pod.metadata.name, value: pod.metadata.name }))}
                             onChange={(value) => {
+                              setPreviousLogs(false)
                               setSelectedPod(value)
                               const pod = relatedPods.find((item) => item.metadata.name === value)
                               setSelectedContainer(pod ? podContainers(pod)[0] || '' : '')
@@ -1204,9 +1459,13 @@ export function ResourceDetailPage({
                         <Typography.Text strong>容器</Typography.Text>
                         <div className="w-[min(320px,48vw)]">
                           <Select
+                            disabled={!activeContainers.length}
                             value={activeContainer}
                             options={activeContainers.map((container) => ({ label: container, value: container }))}
-                            onChange={(value) => setSelectedContainer(value)}
+                            onChange={(value) => {
+                              setSelectedContainer(value)
+                              setPreviousLogs(false)
+                            }}
                             placeholder="输入容器名称"
                           />
                         </div>
@@ -1214,31 +1473,43 @@ export function ResourceDetailPage({
                       <div className="flex min-w-0 flex-wrap items-center gap-2.5">
                         <Space wrap>
                           <Typography.Text type="secondary">上一实例</Typography.Text>
-                          <Switch checked={previousLogs} onChange={setPreviousLogs} />
+                          <Switch
+                            disabled={!hasLogTarget || !canPrevious}
+                            checked={previous}
+                            onChange={(value) => {
+                              setPreviousLogs(value)
+                              setLogFollow(false)
+                            }}
+                          />
+                          {!canPrevious && <span>无重启记录</span>}
                           <Typography.Text type="secondary">自动跟随</Typography.Text>
-                          <Switch checked={logFollow} onChange={setLogFollow} />
-                          <Button loading={logBusy} onClick={() => void loadOlder()}>
+                          <Switch disabled={!hasLogTarget || previous} checked={logFollow && !previous} onChange={setLogFollow} />
+                          <Button disabled={!canPage} loading={logBusy} onClick={() => void loadLogPage('older')}>
                             加载更早
                           </Button>
-                          <Button loading={logBusy} onClick={() => void loadNewer()}>
+                          <Button disabled={!canPage} loading={logBusy} onClick={() => void loadLogPage('newer')}>
                             加载更新
                           </Button>
                           <Button
                             icon={<TerminalSquare size={14} />}
-                            disabled={!ctx.actions.has('shell') || !activePod || !activeContainer}
+                            disabled={
+                              !ctx.actions.has('shell') ||
+                              !hasLogTarget ||
+                              previous ||
+                              !['Running', 'Unknown'].includes(selectedStatus?.state || '')
+                            }
                             onClick={() => {
-                              if (!activePod) return
-                              void ctx.actions.invoke('shell', {
-                                cluster: scope.cluster,
-                                namespace: scope.namespace,
-                                pod: activePod.metadata.name,
-                                container: activeContainer,
-                              })
+                              if (activePod) openTerminal(activePod, activeContainer)
                             }}
                           >
                             容器终端
                           </Button>
-                          <Button icon={<RefreshCw size={14} />} loading={logsQuery.isFetching} onClick={() => void logsQuery.refetch()}>
+                          <Button
+                            disabled={!hasLogTarget || logBusy}
+                            icon={<RefreshCw size={14} />}
+                            loading={logsQuery.isFetching}
+                            onClick={() => void logsQuery.refetch()}
+                          >
                             刷新
                           </Button>
                         </Space>
@@ -1252,13 +1523,11 @@ export function ResourceDetailPage({
                     <Typography.Text type="secondary" className="mb-2 block">
                       已加载 {lines.length} 行{logsQuery.data?.info?.truncated ? '（后端日志已被截断）' : ''}
                     </Typography.Text>
-                    <CodeBlock>
-                      {lines.length
-                        ? lines.map((line) => (line.timestamp ? `${line.timestamp} ${line.content}` : line.content)).join('\n')
-                        : logsQuery.data
-                          ? formatPodLogs(logsQuery.data, true)
-                          : '暂无日志'}
-                    </CodeBlock>
+                    <div ref={logBox} className="max-h-[28rem] overflow-auto">
+                      <CodeBlock maxHeight="none">
+                        {logsQuery.isLoading ? '正在加载日志…' : formatPodLogs(logsQuery.data, true) || '暂无日志'}
+                      </CodeBlock>
+                    </div>
                   </>
                 ) : null}
                 {tab === 'extrnal' ? (
@@ -1266,9 +1535,21 @@ export function ResourceDetailPage({
                     <Typography.Paragraph type="secondary">
                       为 Service 端口映射外部访问端口。未启用外部访问的端口会移除已有映射。
                     </Typography.Paragraph>
+                    {!writeAllowed && <Alert type="info" message="当前无服务写权限，只能查看映射。" />}
+                    {externalError && <Alert type="error" message={externalError} />}
+                    {plan.removed.length > 0 && (
+                      <Alert
+                        type="warning"
+                        message={'保存时将移除 ' + plan.removed.map((p) => p.protocol + '/' + p.externalPort).join('、')}
+                      />
+                    )}
                     {externalQuery.isError ? (
                       <div className="mb-3">
-                        <ErrorState title="外部访问读取失败" description={userFacingError(externalQuery.error)} />
+                        <ErrorState
+                          title="外部访问读取失败"
+                          description={externalPortError(externalQuery.error)}
+                          onRetry={() => void externalQuery.refetch()}
+                        />
                       </div>
                     ) : null}
                     <Space className="mb-3">
@@ -1276,6 +1557,7 @@ export function ResourceDetailPage({
                         icon={<RefreshCw size={14} />}
                         loading={externalQuery.isFetching}
                         onClick={() => {
+                          setExternalError('')
                           void externalQuery.refetch()
                         }}
                       >
@@ -1284,6 +1566,7 @@ export function ResourceDetailPage({
                       <Button
                         type="primary"
                         icon={<ExternalLink size={14} />}
+                        disabled={!plan.canSave}
                         loading={externalSaving}
                         onClick={() => void saveExternalPorts()}
                       >
@@ -1301,6 +1584,7 @@ export function ResourceDetailPage({
                           title: '启用外部访问',
                           render: (_value, port) => (
                             <Switch
+                              disabled={!externalWritable}
                               checked={port.enabled}
                               onChange={(enabled) =>
                                 setExternalEdits((current) => ({
@@ -1313,26 +1597,36 @@ export function ResourceDetailPage({
                         },
                         {
                           title: '外部端口',
-                          render: (_value, port) => (
-                            <InputNumber
-                              min={1}
-                              max={65535}
-                              value={port.externalPort}
-                              disabled={!port.enabled}
-                              onChange={(value) =>
-                                setExternalEdits((current) => ({
-                                  ...current,
-                                  [externalPortKey(port)]: {
-                                    ...current[externalPortKey(port)],
-                                    externalPort: value === null ? undefined : Number(value),
-                                  },
-                                }))
-                              }
-                            />
+                          render: (_, port, index) => (
+                            <>
+                              <InputNumber
+                                status={plan.issues[index] ? 'error' : undefined}
+                                min={1}
+                                max={65535}
+                                value={port.externalPort}
+                                disabled={!port.enabled || !externalWritable}
+                                onChange={(value) =>
+                                  setExternalEdits((current) => ({
+                                    ...current,
+                                    [externalPortKey(port)]: {
+                                      ...current[externalPortKey(port)],
+                                      externalPort: value === null ? undefined : Number(value),
+                                    },
+                                  }))
+                                }
+                              />
+                              {plan.issues[index] && <Typography.Text type="danger">{plan.issues[index]}</Typography.Text>}
+                            </>
                           ),
                         },
                       ]}
-                      locale={{ emptyText: externalQuery.isLoading ? '正在加载…' : '暂无外部访问端口' }}
+                      locale={{
+                        emptyText: externalQuery.isLoading
+                          ? '正在加载…'
+                          : externalQuery.isError
+                            ? '原配置未知，禁止保存'
+                            : '暂无外部访问端口',
+                      }}
                     />
                   </>
                 ) : null}
@@ -1383,6 +1677,13 @@ export function ResourceDetailPage({
         width="min(820px, 96vw)"
         onCancel={() => setJobPods(null)}
       >
+        {jobPodsQuery.isError && (
+          <ErrorState
+            title="任务 Pod 读取失败"
+            description={userFacingError(jobPodsQuery.error)}
+            onRetry={() => void jobPodsQuery.refetch()}
+          />
+        )}
         <Table<KubeResource>
           size="small"
           rowKey={(pod) => pod.metadata.uid || pod.metadata.name}
@@ -1414,7 +1715,7 @@ export function ResourceDetailPage({
             { title: '节点', render: (_value, pod) => asText(record(pod.spec).nodeName) },
             { title: '创建时间', render: (_value, pod) => formatDate(pod.metadata.creationTimestamp) },
           ]}
-          locale={{ emptyText: '该任务还没有 Pod' }}
+          locale={{ emptyText: jobPodsQuery.isError ? '无法确认 Pod 数量' : '该任务还没有 Pod' }}
         />
       </Modal>
 
