@@ -452,6 +452,7 @@ export interface CreateAppEnvironmentResult {
 export interface BuiltinRegistryStatus {
   default_mode: 'credential' | 'builtin' | string
   builtin_enabled: boolean
+  failure?: string
   ready: boolean
   push_endpoint: string
   pull_endpoint: string

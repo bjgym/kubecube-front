@@ -21,7 +21,7 @@ import { AgentEnvTable } from '../components/AgentEnvTable'
 import { McpOnboardingDialog } from '../../shared/McpOnboardingDialog'
 import { absoluteMcpEndpoint, mcpClientConfigs } from '@/domain/mcp-client-configs'
 import { formatDate } from '@/utils/format'
-import { statusLabel } from '@/domain/status-label'
+import { registryState } from '../domain/registry-state'
 import { EnvironmentAlerts, EnvironmentSelect, useAgentEnvEnvironments } from './EnvironmentSelector'
 import { AccessGuide, MaskedPrivateKey } from '../components/AccessGuide'
 import { readOnlyTool, toolLabel } from '../domain/access'
@@ -229,10 +229,10 @@ export function CredentialsView({
     enabled: Boolean(context.platformAdmin || context.scope.tenant),
   })
   const registryStatus = useQuery({
-    queryKey: ['agentenv', 'registry-status'],
+    queryKey: ['agentenv', 'registry-status', context.scope.cluster],
     queryFn: ({ signal }) => context.api.getRegistryStatus({ signal }),
-    enabled: Boolean(context.scope.cluster),
-    refetchInterval: (query) => (query.state.data?.builtin_enabled && !query.state.data.ready ? 4000 : false),
+    enabled: Boolean(context.scope.cluster) && section === 'registry',
+    refetchInterval: (query) => (!query.state.error && registryState(query.state.data) === '启用中' ? 4000 : false),
   })
   const sessions = useQuery({
     queryKey: ['agentenv', 'mcp-sessions', selectedEnvId],
@@ -322,9 +322,10 @@ export function CredentialsView({
   const enableBuiltinRegistry = useMutation({
     mutationFn: () => context.api.enableBuiltinRegistry(),
     onSuccess: async (status) => {
-      queryClient.setQueryData(['agentenv', 'registry-status'], status)
+      queryClient.setQueryData(['agentenv', 'registry-status', context.scope.cluster], status)
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'registry-status'] })
-      void message.success(status.ready ? '平台内置镜像仓已就绪' : '启用请求已提交，请等待镜像仓就绪')
+      if (status.failure) void message.error('镜像仓启用失败，' + status.failure)
+      else void message.success(status.ready ? '平台内置镜像仓已就绪' : '启用请求已提交，请等待镜像仓就绪')
     },
     onError: (error) => void message.error(errorMessage(error)),
   })
@@ -582,16 +583,18 @@ export function CredentialsView({
               title="内置镜像仓库"
               extra={
                 <>
-                  <Tag color={registryStatus.data?.ready ? 'success' : registryStatus.data?.builtin_enabled ? 'warning' : 'default'}>
-                    {registryStatus.error
-                      ? '查询失败'
-                      : !registryStatus.data
-                        ? '状态未知'
-                        : registryStatus.data.ready
-                          ? statusLabel('Ready')
-                          : registryStatus.data.builtin_enabled
-                            ? '启用中'
-                            : '未启用'}
+                  <Tag
+                    color={
+                      registryStatus.error || registryStatus.data?.failure
+                        ? 'error'
+                        : registryStatus.data?.ready
+                          ? 'success'
+                          : registryStatus.data?.builtin_enabled
+                            ? 'warning'
+                            : 'default'
+                    }
+                  >
+                    {registryState(registryStatus.data, registryStatus.isError)}
                   </Tag>
                   {context.platformAdmin ? (
                     <Button
@@ -612,8 +615,25 @@ export function CredentialsView({
               }
             >
               {registryStatus.error ? (
-                <Alert type="error" showIcon title="镜像仓状态加载失败" description={errorMessage(registryStatus.error)} />
+                <Alert
+                  type="error"
+                  showIcon
+                  title="镜像仓状态加载失败"
+                  description={errorMessage(registryStatus.error)}
+                  action={<Button onClick={() => void registryStatus.refetch()}>重试</Button>}
+                />
               ) : null}
+              {!registryStatus.error && registryStatus.data?.failure && (
+                <Alert
+                  type="error"
+                  title="内置镜像仓未就绪"
+                  description={registryStatus.data.failure + '。请管理员核对 registry 部署、Service 和存储卷后刷新。'}
+                  action={<Button onClick={() => void registryStatus.refetch()}>刷新</Button>}
+                />
+              )}
+              {!registryStatus.error && registryState(registryStatus.data) === '启用中' && (
+                <Alert type="info" title="正在等待 registry 副本就绪，每 4 秒刷新。若长时间未完成，请检查部署事件和存储卷。" />
+              )}
               {registryStatus.data ? (
                 <div className="agentenv-registry-status">
                   <div>
