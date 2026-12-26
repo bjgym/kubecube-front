@@ -184,6 +184,8 @@ export interface ToolchainConfig {
 }
 
 export interface RuntimeDefaults {
+  builtin_image?: boolean
+  auto_seed_env_templates?: boolean
   runtime_image: string
   toolchain: ToolchainConfig
 }
@@ -756,6 +758,7 @@ export interface UpdateInstanceSharingPayload {
 }
 
 export interface EnvironmentStatus {
+  git?: EnvironmentGitConfig
   environment: EnvironmentInstance
   runtime: {
     pod_name: string

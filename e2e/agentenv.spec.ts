@@ -862,7 +862,7 @@ test('agentenv manages a templateless environment, dynamic middleware, sharing, 
   const attachDialog = page.getByRole('dialog').filter({ hasText: '添加动态中间件' })
   await attachDialog.getByLabel('别名（可选）').fill('mysql-e2e')
   await attachDialog.getByRole('button', { name: '创建并挂载', exact: true }).click()
-  await expect(attachDialog.getByText('中间件已就绪并完成热加载', { exact: true })).toBeVisible()
+  await expect(attachDialog.getByText('中间件已就绪，已有终端需执行下方命令', { exact: true })).toBeVisible()
   await expect(attachDialog.getByText('AGENTENV_MYSQL_E2E_', { exact: true })).toBeVisible()
   await attachDialog.getByRole('button', { name: /完\s*成/ }).click()
   await expect(page.getByText('实例数 1/6', { exact: true })).toBeVisible()

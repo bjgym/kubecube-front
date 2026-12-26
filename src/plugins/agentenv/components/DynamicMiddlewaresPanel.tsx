@@ -85,7 +85,8 @@ export function DynamicMiddlewaresPanel({
       setResult(created)
       setActionError('')
       await invalidateMiddlewareQueries()
-      void message.success('中间件已挂载，环境变量已热加载')
+      if (created.ready) void message.success('已挂载且服务就绪，已有终端需手动执行热加载命令')
+      else void message.info('已挂载，服务尚未就绪。就绪后请在已有终端执行热加载命令。')
     },
     onError: (error) => setActionError(errorMessage(error)),
   })
@@ -94,7 +95,7 @@ export function DynamicMiddlewaresPanel({
     onSuccess: async () => {
       setActionError('')
       await invalidateMiddlewareQueries()
-      void message.success('中间件已卸载，环境变量已同步移除')
+      void message.success('已解除挂载，请重开终端以移除旧变量')
     },
     onError: (error) => setActionError(errorMessage(error)),
   })
@@ -270,7 +271,7 @@ export function DynamicMiddlewaresPanel({
               render: (_value, row) => (
                 <Popconfirm
                   title={`卸载中间件 ${row.binding.alias}？`}
-                  description="绑定将被移除，动态独占实例及其资源会被清理。"
+                  description={`${row.binding.mode === 'shared_attached' ? '仅解除共享绑定，实例保留' : '将清理独占实例及其资源'} · ${row.middleware?.instance_name || row.binding.instance_id} · ${envPrefix(row.binding.alias)} 将失效。`}
                   okText="确认卸载"
                   cancelText="取消"
                   okButtonProps={{ danger: true }}
@@ -305,7 +306,7 @@ export function DynamicMiddlewaresPanel({
           <Alert
             type={result.ready ? 'success' : 'warning'}
             showIcon
-            title={result.ready ? '中间件已就绪并完成热加载' : '中间件已挂载，资源尚未就绪'}
+            title={result.ready ? '中间件已就绪，已有终端需执行下方命令' : '中间件已挂载，资源尚未就绪'}
             description={
               <Space orientation="vertical" size={6}>
                 <span>

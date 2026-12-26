@@ -1,20 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  Alert,
-  AutoComplete,
-  Button,
-  Checkbox,
-  Collapse,
-  Dropdown,
-  Form,
-  Input,
-  InputNumber,
-  Modal,
-  Popconfirm,
-  Select,
-  Tag,
-  message,
-} from 'antd'
+import { Alert, AutoComplete, Button, Checkbox, Collapse, Dropdown, Form, Input, InputNumber, Modal, Select, Tag, message } from 'antd'
 import { Eye, KeyRound, MoreHorizontal, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { namespaceApi } from '@/api/cluster'
@@ -27,7 +12,10 @@ import { environmentSelection, migrationWizardScope } from '../domain/session-mi
 import { environmentListRequest, errorMessage, gitRepos, llmProviderRouteLabel } from '../domain/helpers'
 import { bootstrapFailure, middlewareModeLabel, networkModeLabel } from '../domain/labels'
 import { environmentToolchainState, environmentToolchainUpdatedAt, toolchainStateLabel, toolchainTone } from '../domain/toolchain'
-import type { EnvironmentInstance, MiddlewarePreset } from '../domain/types'
+import type { EnvironmentInstance, EnvironmentVariable, MiddlewarePreset } from '../domain/types'
+import { providerAvailable, effectiveExpiry } from '../domain/targets'
+import { sharedOptions, sharedReason } from '../domain/sharing'
+import { environmentInputs, presetChanges } from '../domain/creation'
 import { statusLabel } from '@/domain/status-label'
 import { formatDate } from '@/utils/format'
 import { AgentEnvTable } from '../components/AgentEnvTable'
@@ -84,12 +72,14 @@ export function EnvironmentsView({
   selectedEnvId,
   onSelectEnvironment,
   onOpenCredentials,
+  onOpenModels,
   onOpenRuns,
 }: {
   context: AgentEnvContext
   selectedEnvId: string
   onSelectEnvironment: (envId: string) => void
   onOpenCredentials: (envId: string) => void
+  onOpenModels?: (envId: string) => void
   onOpenRuns: (envId: string) => void
 }) {
   const compact = useCompactLayout(760)
@@ -97,7 +87,8 @@ export function EnvironmentsView({
   const [modal, modalHolder] = Modal.useModal()
   const queryClient = useQueryClient()
   const [keyword, setKeyword] = useState('')
-  const [allNamespaces, setAllNamespaces] = useState(true)
+  const [allNamespaces, setAllNamespaces] = useState(false)
+  const [recent, setRecent] = useState<{ row: EnvironmentInstance; restored: boolean } | null>(null)
   const [includeDeleted, setIncludeDeleted] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
   const [resetTarget, setResetTarget] = useState<EnvironmentInstance | null>(null)
@@ -105,6 +96,19 @@ export function EnvironmentsView({
   const [connectTarget, setConnectTarget] = useState<EnvironmentInstance | null>(null)
   const [formError, setFormError] = useState('')
   const [createForm] = Form.useForm<CreateEnvironmentForm>()
+  const draft = Form.useWatch(
+    (values: CreateEnvironmentForm) => ({
+      ttl: values.ttl_minutes,
+      branch: values.git_branch,
+      commit: values.git_commit,
+      own: values.use_own_llm_key,
+      model: values.llm_model,
+      max: values.llm_max_tokens,
+      presets: values.middlewares,
+      replace: values.replace_template_presets,
+    }),
+    createForm,
+  )
   const runtimeImage = Form.useWatch('runtime_image', createForm)
   const selectedTemplateId = Form.useWatch('template_id', createForm)
   const selectedProviderId = Form.useWatch('llm_provider_id', createForm)
@@ -159,23 +163,13 @@ export function EnvironmentsView({
     omitTenancyWhenAllNamespaces: true,
     includeDeleted,
   })
-  const namespaceRequired = !context.platformAdmin && !context.scope.namespace
+  const namespaceRequired = !(context.platformAdmin && allNamespaces) && !context.scope.namespace
   const environments = useQuery({
-    queryKey: [
-      'agentenv',
-      'environments',
-      context.scope.cluster,
-      context.scope.namespace,
-      context.scope.tenant,
-      context.scope.project,
-      context.platformAdmin,
-      allNamespaces,
-      includeDeleted,
-    ],
+    queryKey: ['agentenv', 'environments', environmentsRequest.filter],
     queryFn: ({ signal }) => context.api.listEnvironments(environmentsRequest.filter, { signal }),
     refetchInterval: ({ state }) =>
       state.data?.items.some((env) => ['pending', 'provisioning', 'seeding', 'resetting'].includes(env.status)) ? 5000 : false,
-    enabled: environmentsRequest.enabled,
+    enabled: environmentsRequest.enabled && !namespaceRequired,
   })
   const templates = useQuery({
     queryKey: ['agentenv', 'env-templates', context.scope.cluster],
@@ -188,9 +182,9 @@ export function EnvironmentsView({
     enabled: createOpen,
   })
   const integrationCredentials = useQuery({
-    queryKey: ['agentenv', 'integration-credentials'],
-    queryFn: ({ signal }) => context.api.listIntegrationCredentials({ signal }),
-    enabled: createOpen,
+    queryKey: ['agentenv', 'integration-credentials', context.scope.tenant],
+    queryFn: ({ signal }) => context.api.listIntegrationCredentials({ signal }, context.scope.tenant),
+    enabled: createOpen && Boolean(context.platformAdmin || context.scope.tenant),
   })
   const middlewareTemplates = useQuery({
     queryKey: ['agentenv', 'middleware-templates', context.scope.cluster],
@@ -217,11 +211,11 @@ export function EnvironmentsView({
 
   const variableGroups = [...new Set((selectedTemplate?.env_schema ?? []).map((item) => item.group).filter(Boolean))] as string[]
   const activeGroups = variableGroups.filter((group) => enabledGroups.includes(group))
-  useEffect(() => {
-    const items = environments.data?.items
-    if (!items) return
-    if (!items.some((item) => item.id === selectedEnvId)) onSelectEnvironment(items[0]?.id ?? '')
-  }, [environments.data?.items, onSelectEnvironment, selectedEnvId])
+  const changes = presetChanges(
+    selectedTemplate?.middleware_presets ?? [],
+    draft?.presets ?? [],
+    Boolean(draft?.replace && selectedTemplate),
+  )
 
   const filtered = useMemo(() => {
     const value = keyword.trim().toLowerCase()
@@ -244,31 +238,21 @@ export function EnvironmentsView({
           if (!(error instanceof ApiError && error.status === 403)) throw error
         }
       }
-      const overrides: Record<string, string> = Object.fromEntries(
-        (values.env_overrides ?? '')
-          .split('\n')
-          .map((line) => line.trim())
-          .filter((line) => line && !line.startsWith('#') && line.includes('='))
-          .map((line) => {
-            const index = line.indexOf('=')
-            return [line.slice(0, index).trim(), line.slice(index + 1).trim()]
-          }),
-      )
       const template = templates.data?.items.find((item) => item.id === values.template_id)
-      const credentialRefs: Record<string, number> = {}
-      for (const variable of template?.env_schema ?? []) {
-        if (variable.group && !values.env_groups?.includes(variable.group)) {
-          delete overrides[variable.key]
-          continue
+      if (values.template_id && !template) throw new Error('模板已不可用，请重新选择')
+      if (values.llm_provider_id && (!selectedProvider || !providerAvailable(selectedProvider, context.scope.tenant)))
+        throw new Error('提供方已停用或不属于当前租户，请重新选择')
+      const { overrides, credentialRefs } = environmentInputs(values, template?.env_schema ?? [])
+      const { duplicates } = presetChanges([], values.middlewares ?? [], false)
+      if (duplicates.length) throw new Error('中间件别名重复 ' + duplicates.join('、'))
+      for (const preset of values.middlewares ?? []) {
+        if (preset.mode === 'shared_attached') {
+          const reason = sharedReason(
+            middlewareInstances.data?.items.find((i) => i.id === preset.shared_instance_id),
+            context.scope,
+          )
+          if (reason) throw new Error(preset.alias + ' 无法挂载，' + reason)
         }
-        if (variable.type === 'secret' && variable.credential_type && values.env_secret_sources?.[variable.key] !== 'manual') {
-          const credentialID = values.env_credential_refs?.[variable.key]
-          if (credentialID) credentialRefs[variable.key] = credentialID
-          delete overrides[variable.key]
-          continue
-        }
-        const value = values.env_values?.[variable.key]?.trim()
-        if (value) overrides[variable.key] = value
       }
       const groupPayload = group
         ? {
@@ -288,8 +272,8 @@ export function EnvironmentsView({
         tenant: context.scope.tenant || undefined,
         project: context.scope.project || undefined,
         ttl_minutes: values.ttl_minutes,
-        git_branch: values.git_branch?.trim() || undefined,
-        git_commit: values.git_commit?.trim() || undefined,
+        git_branch: selectedGitRepos.length ? values.git_branch?.trim() || undefined : undefined,
+        git_commit: selectedGitRepos.length ? values.git_commit?.trim() || undefined : undefined,
         use_own_llm_key: allowOwnKey && values.use_own_llm_key,
         llm_provider_id: values.llm_provider_id,
         llm_model: values.llm_model?.trim() || undefined,
@@ -314,6 +298,7 @@ export function EnvironmentsView({
       setFormError('')
       createForm.resetFields()
       onSelectEnvironment(created.id)
+      setRecent({ row: created, restored: false })
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'environments'] })
       void message.success('环境已创建并开始编排')
     },
@@ -321,7 +306,8 @@ export function EnvironmentsView({
   })
   const remove = useMutation({
     mutationFn: (id: string) => context.api.deleteEnvironment(id),
-    onSuccess: async () => {
+    onSuccess: async (_, id) => {
+      setRecent((prev) => (prev?.row.id === id ? null : prev))
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'environments'] })
       void message.success('环境已销毁')
     },
@@ -331,6 +317,7 @@ export function EnvironmentsView({
     mutationFn: (id: string) => context.api.restoreEnvironment(id),
     onSuccess: async (restored) => {
       onSelectEnvironment(restored.id)
+      setRecent({ row: restored, restored: true })
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'environments'] })
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'environment-status'] })
       void message.success('环境已恢复并开始重新编排')
@@ -338,6 +325,54 @@ export function EnvironmentsView({
     onError: (error) => void message.error(errorMessage(error)),
   })
 
+  const renderVariable = (variable: EnvironmentVariable) => {
+    if (variable.type !== 'secret' || !variable.credential_type) {
+      return (
+        <Form.Item
+          key={variable.key}
+          name={['env_values', variable.key]}
+          label={variable.label}
+          initialValue={variable.default}
+          rules={[{ required: variable.required, message: `请填写${variable.label}` }]}
+        >
+          {variable.type === 'secret' ? <Input.Password autoComplete="off" /> : <Input />}
+        </Form.Item>
+      )
+    }
+    const source = selectedSecretSources[variable.key] ?? 'credential'
+    const options = (integrationCredentials.data?.items ?? [])
+      .filter((item) => item.type === variable.credential_type && (item.scope === 'platform' || item.tenant === context.scope.tenant))
+      .map((item) => ({ value: item.id, label: `${item.name} (${item.scope})` }))
+    return (
+      <div key={variable.key}>
+        <Form.Item name={['env_secret_sources', variable.key]} label={`${variable.label}来源`} initialValue="credential">
+          <Select
+            options={[
+              { value: 'credential', label: '从凭据中心选择' },
+              { value: 'manual', label: '手工输入' },
+            ]}
+          />
+        </Form.Item>
+        {source === 'credential' ? (
+          <Form.Item
+            name={['env_credential_refs', variable.key]}
+            label={variable.label}
+            rules={[{ required: variable.required, message: `请选择${variable.label}` }]}
+          >
+            <Select options={options} placeholder={options.length ? '选择集成凭据' : `请先在凭据中心创建${variable.label}`} />
+          </Form.Item>
+        ) : (
+          <Form.Item
+            name={['env_values', variable.key]}
+            label={variable.label}
+            rules={[{ required: variable.required, message: `请输入${variable.label}` }]}
+          >
+            <Input.Password autoComplete="off" />
+          </Form.Item>
+        )}
+      </div>
+    )
+  }
   if (!context.scope.cluster) {
     return <Alert type="info" showIcon title="选择集群后加载环境实例。" />
   }
@@ -347,29 +382,45 @@ export function EnvironmentsView({
       <Button type="link" size="small" autoInsertSpace={false} icon={!compact && <Eye size={13} />} onClick={() => setInspectTarget(row)}>
         详情
       </Button>
-      <Button
-        type="link"
-        size="small"
-        icon={!compact && <KeyRound size={13} />}
-        onClick={() => setConnectTarget(row)}
-        data-test={`environment-connect-ai-${row.id}`}
-      >
-        接入 AI
-      </Button>
       {row.status === 'deleted' ? (
-        <Popconfirm
-          title={`恢复环境 ${row.name}？`}
-          description="将按当前模板重新创建运行资源；未持久化的数据无法恢复。"
-          okText="恢复"
-          cancelText="取消"
-          onConfirm={() => restore.mutate(row.id)}
-        >
-          <Button type="link" size="small" autoInsertSpace={false} icon={!compact && <RotateCcw size={13} />}>
+        <>
+          <Button
+            type="link"
+            size="small"
+            autoInsertSpace={false}
+            icon={!compact && <RotateCcw size={13} />}
+            onClick={() =>
+              modal.confirm({
+                title: '恢复环境 ' + row.name + '？',
+                content: (
+                  <div className="[overflow-wrap:anywhere]">
+                    {row.namespace} · {row.id}
+                    <div>
+                      保留环境记录，按当前模板重建资源，重置到期日。未持久化数据无法恢复。新锚点未绑定资源组，旧网关令牌将撤销，请重新绑定资源组并授权。
+                    </div>
+                  </div>
+                ),
+                okText: '恢复',
+                cancelText: '取消',
+                onOk: () => restore.mutateAsync(row.id),
+              })
+            }
+          >
             恢复
           </Button>
-        </Popconfirm>
+          <span className="text-xs text-ink-weak">接入 AI 需先恢复，再重新绑定及授权</span>
+        </>
       ) : (
         <>
+          <Button
+            type="link"
+            size="small"
+            icon={!compact && <KeyRound size={13} />}
+            onClick={() => setConnectTarget(row)}
+            data-test={`environment-connect-ai-${row.id}`}
+          >
+            接入 AI
+          </Button>
           <Button
             type="link"
             size="small"
@@ -385,6 +436,7 @@ export function EnvironmentsView({
             menu={{
               items: [
                 { key: 'credentials', label: '凭据', onClick: () => onOpenCredentials(row.id) },
+                ...(onOpenModels ? [{ key: 'llm', label: '模型', onClick: () => onOpenModels(row.id) }] : []),
                 { key: 'runs', label: 'E2E', onClick: () => onOpenRuns(row.id) },
                 { type: 'divider' },
                 {
@@ -435,6 +487,35 @@ export function EnvironmentsView({
           description="命名空间粒度成员不运行环境锚点（AgentEnvironment），环境及其资源只能在集群粒度工作空间创建；只读 AI 工作环境不受此限制。"
         />
       ) : null}
+      {recent && recent.row.cluster === context.scope.cluster && (
+        <Alert
+          showIcon
+          type="success"
+          title={recent.row.name + ' · ' + recent.row.id}
+          description={
+            <div className="flex flex-wrap items-center gap-2">
+              <span>
+                {recent.restored ? '已重新编排，资源组未绑定，请重新绑定和授权。' : '已开始编排。'}到期时间{' '}
+                {formatDate(recent.row.expires_at)}
+              </span>
+              <Button size="small" onClick={() => setInspectTarget(recent.row)}>
+                查看进度
+              </Button>
+              {recent.restored && (
+                <Button size="small" onClick={() => setConnectTarget(recent.row)}>
+                  重新接入 AI
+                </Button>
+              )}
+            </div>
+          }
+          closable
+          onClose={() => setRecent(null)}
+        />
+      )}
+      {selectedEnvId &&
+        environments.data &&
+        !environments.data.items.some((item) => item.id === selectedEnvId) &&
+        recent?.row.id !== selectedEnvId && <Alert type="warning" title="指定环境不在当前列表，请核对工作空间或显示已删除实例" />}
       <div className="flex flex-wrap items-center gap-2">
         <Input
           allowClear
@@ -443,18 +524,29 @@ export function EnvironmentsView({
           placeholder="按名称或 ID 过滤环境"
           onChange={(event) => setKeyword(event.target.value)}
         />
-        <Checkbox
-          checked={Boolean(context.platformAdmin) && allNamespaces}
-          disabled={!context.platformAdmin}
-          onChange={(event) => setAllNamespaces(event.target.checked)}
-        >
-          包含独占命名空间
-        </Checkbox>
+        {keyword.trim() && !namespaceRequired && (
+          <>
+            <span>匹配 {filtered.length} 个环境</span>
+            <Button size="small" onClick={() => setKeyword('')}>
+              清除筛选
+            </Button>
+          </>
+        )}
+        {context.platformAdmin && (
+          <Checkbox checked={allNamespaces} onChange={(event) => setAllNamespaces(event.target.checked)}>
+            当前集群全部空间、租户及项目
+          </Checkbox>
+        )}
         <Checkbox checked={includeDeleted} onChange={(event) => setIncludeDeleted(event.target.checked)}>
           显示已删除
         </Checkbox>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <Button icon={<RefreshCw size={14} />} loading={environments.isFetching} onClick={() => void environments.refetch()}>
+          <Button
+            disabled={namespaceRequired}
+            icon={<RefreshCw size={14} />}
+            loading={environments.isFetching}
+            onClick={() => void environments.refetch()}
+          >
             刷新
           </Button>
           <Button type="primary" icon={<Plus size={14} />} disabled={grainRestricted} onClick={() => setCreateOpen(true)}>
@@ -470,7 +562,7 @@ export function EnvironmentsView({
       <StateBlock
         loading={environments.isLoading}
         empty={!environments.isLoading && !environments.error && filtered.length === 0}
-        emptyText={namespaceRequired ? '请选择命名空间后查看环境实例' : '当前作用域暂无环境实例'}
+        emptyText={namespaceRequired ? '请选择命名空间后查看环境实例' : keyword.trim() ? '没有匹配的环境' : '当前作用域暂无环境实例'}
       >
         <AgentEnvTable<EnvironmentInstance>
           rowKey="id"
@@ -495,6 +587,9 @@ export function EnvironmentsView({
                     <strong className={compact ? '!whitespace-normal' : undefined}>{row.name}</strong>
                     <span className={compact ? 'font-mono !whitespace-normal' : 'font-mono'}>{row.id}</span>
                   </button>
+                  <span className="text-xs text-ink-weak">
+                    租户 {row.tenant || '—'} · 项目 {row.project || '—'}
+                  </span>
                   {narrow && row.expires_at && <span className="text-xs text-ink-weak">过期时间 · {formatDate(row.expires_at)}</span>}
                   {compact && (
                     <>
@@ -572,6 +667,17 @@ export function EnvironmentsView({
         {resourceGroups.isError ? (
           <Alert className="mb-3" type="error" showIcon title="资源组读取失败" description={errorMessage(resourceGroups.error)} />
         ) : null}
+        {[templates, providers, integrationCredentials].map((query, i) =>
+          query.error ? (
+            <Alert
+              type="error"
+              key={i}
+              title={['模板', '模型提供方', '集成凭据'][i] + '加载失败'}
+              description={errorMessage(query.error)}
+              action={<Button onClick={() => void query.refetch()}>重试</Button>}
+            />
+          ) : null,
+        )}
         <Form
           form={createForm}
           layout="vertical"
@@ -663,19 +769,45 @@ export function EnvironmentsView({
                 loading={templates.isLoading}
                 optionFilterProp="label"
                 onChange={(templateId) => {
-                  const template = templates.data?.items.find((item) => item.id === templateId)
-                  createForm.resetFields(['env_values', 'env_secret_sources', 'env_credential_refs'])
-                  createForm.setFieldsValue({
-                    use_own_llm_key: false,
-                    ttl_minutes: template?.default_ttl_minutes || 10080,
-                    env_groups: [
-                      ...new Set(
-                        (template?.env_schema ?? []).flatMap(({ group }) =>
-                          group && group !== 'mesh' && group !== 'multica' ? [group] : [],
+                  const apply = () => {
+                    const template = templates.data?.items.find((item) => item.id === templateId)
+                    createForm.resetFields(['env_values', 'env_secret_sources', 'env_credential_refs'])
+                    createForm.setFieldsValue({
+                      template_id: templateId,
+                      git_branch: undefined,
+                      git_commit: undefined,
+                      use_own_llm_key: false,
+                      ttl_minutes: template?.default_ttl_minutes || 10080,
+                      env_groups: [
+                        ...new Set(
+                          (template?.env_schema ?? []).flatMap(({ group }) =>
+                            group && group !== 'mesh' && group !== 'multica' ? [group] : [],
+                          ),
                         ),
-                      ),
-                    ],
-                  })
+                      ],
+                    })
+                  }
+                  if (
+                    createForm.isFieldsTouched([
+                      'ttl_minutes',
+                      'use_own_llm_key',
+                      'git_branch',
+                      'git_commit',
+                      'env_groups',
+                      'env_values',
+                      'env_secret_sources',
+                      'env_credential_refs',
+                    ])
+                  ) {
+                    createForm.setFieldValue('template_id', selectedTemplateId ?? 0)
+                    modal.confirm({
+                      title: '切换环境模板？',
+                      content: '会清除实例参数、凭据、Git 覆盖和自带密钥选择，按新模板重填 TTL 和参数组。',
+                      okText: '切换模板',
+                      cancelText: '保留草稿',
+                      onOk: apply,
+                    })
+                  } else apply()
                 }}
                 options={[
                   { value: 0, label: '不预设模板（空白动态环境）' },
@@ -698,13 +830,31 @@ export function EnvironmentsView({
               <Checkbox disabled={!allowOwnKey}>{allowOwnKey ? '使用模板绑定的用户自带密钥' : '当前模板不允许使用自带模型密钥'}</Checkbox>
             </Form.Item>
           </div>
+          <div className="mb-3 text-xs text-ink-weak">
+            预计到期 {formatDate(effectiveExpiry(draft?.ttl || 10080).toISOString())} ·{' '}
+            {draft?.own ? '模板绑定的自带密钥' : selectedProvider ? '启动时签发虚拟 Key' : '默认密钥策略'}
+            {selectedProvider && (
+              <>
+                {' '}
+                · {draft?.model || selectedProvider.default_model} · 配额 {draft?.max || '0（不限）'}
+              </>
+            )}
+          </div>
+          {selectedGitRepos.map((repo, index) => (
+            <div className="mb-2 [overflow-wrap:anywhere]" key={index}>
+              {index === 0 ? 'Git 覆盖目标' : '继承模板'} · {repo.repo_url} · 目录 {repo.subdir || '工作区根目录'} · 分支{' '}
+              {(!index && draft?.branch?.trim()) || repo.branch || '默认'} · Commit{' '}
+              {(!index && draft?.commit?.trim()) || repo.commit || '分支最新'}
+            </div>
+          ))}
           <Collapse
             size="small"
             className="mb-3"
             items={[
               {
                 key: 'git',
-                label: 'Git 覆盖（可选）',
+                label: selectedGitRepos.length ? 'Git 覆盖（仅首个仓库）' : 'Git 覆盖（模板未配置仓库）',
+                collapsible: selectedGitRepos.length ? undefined : 'disabled',
                 children: (
                   <div className="grid gap-3 md:grid-cols-2">
                     <Form.Item name="git_branch" label="Git 分支">
@@ -728,7 +878,17 @@ export function EnvironmentsView({
                         placeholder="启动前签发虚拟 Key 并配置 CLI"
                         options={(providers.data?.items ?? []).map((item) => ({
                           value: item.id,
-                          label: `${item.name} (${llmProviderRouteLabel(item)})`,
+                          disabled: !providerAvailable(item, context.scope.tenant),
+                          label:
+                            item.name +
+                            ' (' +
+                            llmProviderRouteLabel(item) +
+                            ')' +
+                            (!item.enabled
+                              ? ' · 已停用'
+                              : item.scope === 'tenant' && item.tenant && item.tenant !== context.scope.tenant
+                                ? ' · 其他租户'
+                                : ''),
                         }))}
                         onChange={() => createForm.setFieldValue('llm_model', undefined)}
                       />
@@ -747,7 +907,7 @@ export function EnvironmentsView({
                     <Form.Item noStyle shouldUpdate={(prev, next) => prev.llm_provider_id !== next.llm_provider_id}>
                       {({ getFieldValue }) =>
                         getFieldValue('llm_provider_id') ? (
-                          <Form.Item name="llm_max_tokens" label="虚拟 Key Token 配额">
+                          <Form.Item name="llm_max_tokens" label="虚拟 Key Token 配额" extra="0 表示不限">
                             <InputNumber min={0} step={100000} className="w-full" />
                           </Form.Item>
                         ) : null
@@ -788,19 +948,7 @@ export function EnvironmentsView({
             <Section title="环境变量">
               {(selectedTemplate?.env_schema ?? []).some((item) => !item.group) ? (
                 <Section className="mb-3" title="实例参数">
-                  {(selectedTemplate?.env_schema ?? [])
-                    .filter((item) => !item.group)
-                    .map((variable) => (
-                      <Form.Item
-                        key={variable.key}
-                        name={['env_values', variable.key]}
-                        label={variable.label}
-                        initialValue={variable.default}
-                        rules={[{ required: variable.required, message: `请填写${variable.label}` }]}
-                      >
-                        {variable.type === 'secret' ? <Input.Password autoComplete="off" /> : <Input />}
-                      </Form.Item>
-                    ))}
+                  {(selectedTemplate?.env_schema ?? []).filter((item) => !item.group).map(renderVariable)}
                 </Section>
               ) : null}
               {variableGroups.length > 0 && (
@@ -817,64 +965,25 @@ export function EnvironmentsView({
                 const variables = (selectedTemplate?.env_schema ?? []).filter((item) => item.group === group)
                 return (
                   <div className="mb-3" key={group} data-testid={`agentenv-env-group-${group}`}>
-                    {variables.map((variable) => {
-                      if (variable.type !== 'secret' || !variable.credential_type) {
-                        return (
-                          <Form.Item
-                            key={variable.key}
-                            name={['env_values', variable.key]}
-                            label={variable.label}
-                            initialValue={variable.default}
-                            rules={[{ required: variable.required, message: `请填写${variable.label}` }]}
-                          >
-                            {variable.type === 'secret' ? <Input.Password autoComplete="off" /> : <Input />}
-                          </Form.Item>
-                        )
-                      }
-                      const source = selectedSecretSources[variable.key] ?? 'credential'
-                      const options = (integrationCredentials.data?.items ?? [])
-                        .filter(
-                          (item) =>
-                            item.type === variable.credential_type && (item.scope === 'platform' || item.tenant === context.scope.tenant),
-                        )
-                        .map((item) => ({ value: item.id, label: `${item.name} (${item.scope})` }))
-                      return (
-                        <div key={variable.key}>
-                          <Form.Item name={['env_secret_sources', variable.key]} label={`${variable.label}来源`} initialValue="credential">
-                            <Select
-                              options={[
-                                { value: 'credential', label: '从凭据中心选择' },
-                                { value: 'manual', label: '手工输入' },
-                              ]}
-                            />
-                          </Form.Item>
-                          {source === 'credential' ? (
-                            <Form.Item
-                              name={['env_credential_refs', variable.key]}
-                              label={variable.label}
-                              rules={[{ required: true, message: `请选择${variable.label}` }]}
-                            >
-                              <Select
-                                options={options}
-                                placeholder={options.length ? '选择集成凭据' : `请先在凭据中心创建${variable.label}`}
-                              />
-                            </Form.Item>
-                          ) : (
-                            <Form.Item
-                              name={['env_values', variable.key]}
-                              label={variable.label}
-                              rules={[{ required: variable.required, message: `请输入${variable.label}` }]}
-                            >
-                              <Input.Password autoComplete="off" />
-                            </Form.Item>
-                          )}
-                        </div>
-                      )
-                    })}
+                    {variables.map(renderVariable)}
                   </div>
                 )
               })}
-              <Form.Item name="env_overrides" label="附加环境变量">
+              <Form.Item
+                name="env_overrides"
+                label="附加环境变量"
+                extra="每行 KEY=VALUE，允许空值和包含等号的值。键不能重复或覆盖模板字段。"
+                rules={[
+                  {
+                    validator: async (_, value) => {
+                      environmentInputs(
+                        { env_overrides: value },
+                        (selectedTemplate?.env_schema ?? []).map((v) => ({ ...v, required: false })),
+                      )
+                    },
+                  },
+                ]}
+              >
                 <Input.TextArea rows={3} placeholder={'每行一条 KEY=VALUE，例如\nAPI_BASE_URL=http://example.local'} />
               </Form.Item>
             </Section>
@@ -893,6 +1002,19 @@ export function EnvironmentsView({
                         <Checkbox>替换模板预设中间件（关闭时追加或按 Alias 覆盖）</Checkbox>
                       </Form.Item>
                     ) : null}
+                    <Alert
+                      className="mb-2"
+                      type={changes.duplicates.length ? 'error' : 'info'}
+                      title={'最终别名 ' + (changes.final.join('、') || '无')}
+                      description={[
+                        '新增 ' + (changes.added.join('、') || '无'),
+                        '覆盖 ' + (changes.overridden.join('、') || '无'),
+                        '移除 ' + (changes.removed.join('、') || '无'),
+                        changes.duplicates.length ? '重复 ' + changes.duplicates.join('、') : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    />
                     <Form.List name="middlewares">
                       {(fields, { add, remove }) => (
                         <>
@@ -922,14 +1044,7 @@ export function EnvironmentsView({
                                         label="共享实例"
                                         rules={[{ required: true, message: '请选择共享实例' }]}
                                       >
-                                        <Select
-                                          options={(middlewareInstances.data?.items ?? [])
-                                            .filter((item) => item.shareable)
-                                            .map((item) => ({
-                                              value: item.id,
-                                              label: `#${item.id} ${item.name} (${item.share_scope || 'tenant'})`,
-                                            }))}
-                                        />
+                                        <Select options={sharedOptions(middlewareInstances.data?.items ?? [], context.scope)} />
                                       </Form.Item>
                                     ) : (
                                       <Form.Item

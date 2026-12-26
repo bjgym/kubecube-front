@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Space, Table, Tag, Typography, message } from 'antd'
 import { RefreshCw, RotateCcw } from 'lucide-react'
@@ -35,13 +36,16 @@ function failureSummary(toolchain: EnvironmentToolchain): string {
  */
 export function ToolchainStatusPanel({ context, envId, enabled = true }: { context: AgentEnvContext; envId?: string; enabled?: boolean }) {
   const queryClient = useQueryClient()
+  const [pollBase, setPollBase] = useState(
+    () => queryClient.getQueryState(['agentenv', 'environment-toolchain', envId])?.dataUpdateCount ?? 0,
+  )
   const queryEnabled = enabled && Boolean(envId) && typeof context.api.getEnvironmentToolchain === 'function'
   const toolchain = useQuery({
     queryKey: ['agentenv', 'environment-toolchain', envId],
     queryFn: ({ signal }) => context.api.getEnvironmentToolchain(envId!, { signal }),
     enabled: queryEnabled,
     refetchInterval: (query) =>
-      isToolchainBusy(query.state.data?.state) && (query.state.dataUpdateCount ?? 0) < MAX_POLLS ? POLL_INTERVAL : false,
+      isToolchainBusy(query.state.data?.state) && query.state.dataUpdateCount - pollBase < MAX_POLLS ? POLL_INTERVAL : false,
   })
   const retry = useMutation({
     mutationFn: () => {
@@ -51,6 +55,7 @@ export function ToolchainStatusPanel({ context, envId, enabled = true }: { conte
       return context.api.retryEnvironmentToolchain(envId!)
     },
     onSuccess: async (next) => {
+      setPollBase(queryClient.getQueryState(['agentenv', 'environment-toolchain', envId])?.dataUpdateCount ?? 0)
       if (next) queryClient.setQueryData(['agentenv', 'environment-toolchain', envId], next)
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'environment-toolchain', envId] })
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'environments'] })
@@ -60,6 +65,7 @@ export function ToolchainStatusPanel({ context, envId, enabled = true }: { conte
   })
   if (!enabled || !envId) return null
   const data = toolchain.data
+  const paused = (queryClient.getQueryState(['agentenv', 'environment-toolchain', envId])?.dataUpdateCount ?? 0) - pollBase >= MAX_POLLS
   const abnormal = data ? ['degraded', 'failed'].includes(data.state) || data.tools.some((tool) => tool.state === 'failed') : false
   const canRetry = toolchainRetryable(data)
 
@@ -107,7 +113,11 @@ export function ToolchainStatusPanel({ context, envId, enabled = true }: { conte
               {data.updated_at ? <Typography.Text type="secondary">最近状态：{formatDate(data.updated_at, true)}</Typography.Text> : null}
               {data.message || data.code ? <Typography.Text type="secondary">{data.message || data.code}</Typography.Text> : null}
               {isToolchainBusy(data.state) ? (
-                <Typography.Text type="secondary">平台正在安装工具，状态将有限轮询直至任务结束。</Typography.Text>
+                <Typography.Text type="secondary">
+                  {paused
+                    ? `自动轮询已于 ${new Date(toolchain.dataUpdatedAt).toLocaleTimeString()} 暂停，请手动刷新。`
+                    : '平台正在安装工具，最多自动查询 20 次。'}
+                </Typography.Text>
               ) : null}
             </Space>
             {abnormal ? <Alert type="error" showIcon title="工具链初始化异常" description={failureSummary(data)} /> : null}

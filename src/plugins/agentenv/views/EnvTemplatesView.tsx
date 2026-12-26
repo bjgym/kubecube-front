@@ -46,7 +46,6 @@ import type {
   EnvironmentSQLScript,
   EnvironmentTemplate,
   EnvironmentVariable,
-  MiddlewareInstance,
   MiddlewarePreset,
   RuntimeDefaults,
 } from '../domain/types'
@@ -54,7 +53,8 @@ import { StateBlock } from '../components/StateBlock'
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { toneTagColor } from '@/shell/components/feedback.tsx'
 import { Card, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
-
+import { sharedReason, sharedOptions, validateSQL } from '../domain/sharing'
+import { providerAvailable } from '../domain/targets'
 interface PresetForm extends MiddlewarePreset {
   spec_json?: string
 }
@@ -250,10 +250,17 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
     queryKey: ['agentenv', 'runtime-defaults'],
     queryFn: async ({ signal }) => {
       if (typeof context.api.getRuntimeDefaults !== 'function') {
-        return { runtime_image: FALLBACK_RUNTIME_IMAGE, toolchain: { enabled: true, tools: {} } }
+        return {
+          runtime_image: FALLBACK_RUNTIME_IMAGE,
+          builtin_image: true,
+          auto_seed_env_templates: undefined,
+          toolchain: { enabled: true, tools: {} },
+        }
       }
       const defaults = await context.api.getRuntimeDefaults({ signal })
       return {
+        builtin_image: defaults?.builtin_image,
+        auto_seed_env_templates: defaults?.auto_seed_env_templates,
         runtime_image: defaults?.runtime_image || FALLBACK_RUNTIME_IMAGE,
         toolchain: normalizeToolchain(defaults?.toolchain ?? { enabled: true, tools: {} }),
       }
@@ -276,6 +283,12 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
     enabled: Boolean(editorTitle),
     staleTime: 30_000,
   })
+  const browser = Form.useWatch('browser_enabled', form)
+  const schema = Form.useWatch('env_schema', form)
+  const policy = Form.useWatch('dynamic_middleware_policy', form)
+  const network = Form.useWatch('network_policy_spec', form)
+  const presetDraft = Form.useWatch('middleware_presets', form)
+  const autoSeed = runtimeDefaults.data?.auto_seed_env_templates
   const watchedRuntimeImage = Form.useWatch('runtime_image', form)
   const watchedToolchainTools = Form.useWatch('toolchain_tools', form) ?? []
 
@@ -304,7 +317,20 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
     mutationFn: async (values: TemplateFormValues) => {
       const base = cloneEnvironmentTemplate(editingBase ?? emptyTemplate())
       const runtimeResources = parseObject(values.runtime_resources_json, 'Runtime Resources')
-      const sqlScripts = parseArray(values.sql_scripts_json, 'SQL scripts')
+      const sqlScripts = validateSQL(
+        parseArray(values.sql_scripts_json, 'SQL scripts'),
+        values.middleware_presets.map((item) => item.alias.trim()),
+      )
+      for (const preset of values.middleware_presets) {
+        if (preset.mode === 'shared_attached') {
+          const reason = sharedReason(
+            instances.data?.items.find((i) => i.id === preset.shared_instance_id),
+            context.scope,
+          )
+          if (reason) throw new Error(preset.alias + ' · ' + reason)
+        } else if (!middlewareKits.data?.items.some((t) => t.name === preset.template_name))
+          throw new Error(preset.alias + ' 的独占模板不可用，请重新选择')
+      }
       const toolRows = (values.toolchain_tools ?? [])
         .map((item) => ({ tool: item.tool?.trim() || '', version: item.version?.trim() || '' }))
         .filter((item) => item.tool || item.version)
@@ -321,7 +347,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
         mode: preset.mode,
         template_name: preset.mode === 'dedicated' ? preset.template_name?.trim() : undefined,
         shared_instance_id: preset.mode === 'shared_attached' ? preset.shared_instance_id : undefined,
-        spec_override: parseObject(preset.spec_json, `中间件 ${preset.alias} 的 spec_override`),
+        spec_override: preset.mode === 'dedicated' ? parseObject(preset.spec_json, `中间件 ${preset.alias} 的 spec_override`) : undefined,
         reset_hook: preset.reset_hook?.trim() || undefined,
       })) as MiddlewarePreset[]
       const next: EnvironmentTemplate = {
@@ -334,7 +360,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
         ...(hasToolchain ? { toolchain: toolchainFromEntries(toolchainEnabled, toolRows) } : {}),
         runtime_class_name: values.runtime_class_name?.trim() || undefined,
         workspace_pvc_name: values.workspace_pvc_name?.trim() || undefined,
-        runtime_resources: { ...base.runtime_resources, ...runtimeResources },
+        runtime_resources: runtimeResources,
         env_schema: (values.env_schema ?? []).map((item) => ({
           ...item,
           key: item.key.trim(),
@@ -347,7 +373,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
         browser_enabled: values.browser_enabled,
         browser_spec: {
           ...(base.browser_spec ?? {}),
-          enable_novnc: values.enable_novnc,
+          enable_novnc: Boolean(values.browser_enabled && values.enable_novnc),
           shm_size: values.shm_size?.trim() || '1Gi',
         },
         middleware_presets: presets,
@@ -418,7 +444,13 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
     setEditorTitle(copy ? '复制环境模板' : template ? '编辑环境模板' : '新建环境模板')
   }
   const runtimePreset = templates.data?.items.find((item) => item.name === 'builtin-agent-runtime' && item.agent_cli_config?.mesh_cli)
-  const sharedInstances: MiddlewareInstance[] = (instances.data?.items ?? []).filter((item) => !item.owner_env_id)
+  const secretOptions = Array.from(
+    new Set(
+      templates.data?.items.flatMap((t) =>
+        gitRepos(t.git_config).flatMap((repo) => (repo.auth_secret_name ? [repo.auth_secret_name] : [])),
+      ),
+    ),
+  ).map((value) => ({ value }))
   const toolSourceItems = toolSourceToolsQuery.data?.items ?? []
   const availableToolNames = toolSourceTools(toolSourceItems)
   const defaultRuntimeImage = runtimeDefaults.data?.runtime_image || FALLBACK_RUNTIME_IMAGE
@@ -531,6 +563,15 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                   </Button>
                   <Popconfirm
                     title={`删除模板 ${row.name}？`}
+                    description={
+                      row.agent_cli_config?.builtin
+                        ? autoSeed === undefined
+                          ? '未读取到启动补齐策略，重启后可能重新创建。'
+                          : autoSeed
+                            ? '已启用自动补齐，服务重启将重新创建缺失的预制模板。'
+                            : '自动补齐已关闭，服务重启不会补齐此模板。'
+                        : undefined
+                    }
                     okText="删除"
                     cancelText="取消"
                     okButtonProps={{ danger: true }}
@@ -564,6 +605,13 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
         onOk={() => form.submit()}
       >
         {formError ? <Alert className="mb-3" type="error" showIcon title={formError} /> : null}
+        {runtimeDefaults.error && (
+          <Alert
+            type="warning"
+            title="部署默认镜像读取失败。新模板暂用内置镜像，已有模板保留原引用。"
+            action={<Button onClick={() => void runtimeDefaults.refetch()}>重试</Button>}
+          />
+        )}
         <Form form={form} layout="vertical" onFinish={(values) => save.mutate(values)}>
           <div className="grid gap-3 md:grid-cols-2">
             <Form.Item name="name" label="模板名称" rules={[{ required: true, message: '请输入模板名称' }]}>
@@ -572,7 +620,15 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
             <Form.Item
               name="runtime_image"
               label="Runtime 基础镜像"
-              extra="默认使用 Chart 配置的统一 Runtime 镜像；也可以直接输入自定义镜像引用。"
+              extra={
+                watchedRuntimeImage === editingBase?.runtime_image && !newTemplate
+                  ? '来源 · 已有模板或复制引用'
+                  : watchedRuntimeImage === defaultRuntimeImage
+                    ? runtimeDefaults.error || runtimeDefaults.data?.builtin_image || !runtimeDefaults.data
+                      ? '来源 · 内置兜底镜像'
+                      : '来源 · 部署默认镜像'
+                    : '来源 · 手动设置或运行时预设'
+              }
               rules={[{ required: true, message: '请输入 Runtime 镜像' }]}
             >
               <AutoComplete options={runtimeImageOptions} placeholder="选择统一镜像或输入自定义镜像引用" />
@@ -727,11 +783,16 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                     <Form.Item name="browser_enabled" label="启用 Browser" valuePropName="checked">
                       <Switch />
                     </Form.Item>
-                    <Form.Item name="enable_novnc" label="启用 noVNC">
-                      <Switch />
+                    <Form.Item
+                      name="enable_novnc"
+                      label="启用 noVNC"
+                      valuePropName="checked"
+                      extra={!browser ? '启用浏览器后才能使用桌面' : undefined}
+                    >
+                      <Switch disabled={!browser} />
                     </Form.Item>
-                    <Form.Item name="shm_size" label="Browser 共享内存">
-                      <Input placeholder="1Gi" />
+                    <Form.Item name="shm_size" label="浏览器共享内存（如 512Mi 或 1Gi）">
+                      <Input disabled={!browser} placeholder="1Gi" />
                     </Form.Item>
                   </div>
                 ),
@@ -791,8 +852,12 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                               >
                                 <Input placeholder="多仓库必填，例如 frontend" />
                               </Form.Item>
-                              <Form.Item name={[field.name, 'auth_secret_name']} label="Git 凭据 Secret">
-                                <Input placeholder="可选 Secret 名称" />
+                              <Form.Item
+                                name={[field.name, 'auth_secret_name']}
+                                label="Git 凭据 Secret"
+                                extra="填写运行时 Pod 所在命名空间的 Kubernetes Secret 名称。下方仅提示可见模板使用过的名称，需确认目标空间存在并有权限使用。项目库集成凭据 ID 不适用。"
+                              >
+                                <AutoComplete options={secretOptions} placeholder="可选 Secret 名称" />
                               </Form.Item>
                             </div>
                             <Button danger size="small" onClick={() => remove(field.name)}>
@@ -821,6 +886,12 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                 label: '内置 shell 脚本（可选）',
                 children: (
                   <>
+                    <Alert
+                      className="mb-3"
+                      type="info"
+                      title="初始化顺序为等待 TCP、执行 SQL、运行启动脚本。单次执行上限 300 秒。"
+                      description={`SQL 仅适用于已绑定的 MySQL 或 PostgreSQL，别名 ${presetDraft?.map((p) => p.alias).join('、') || '暂无'}。重置时需单独确认模板 Reset 脚本和每个绑定钩子。共享钩子可能影响其他环境。`}
+                    />
                     <Form.Item name="wait_tcp_targets" label="等待 TCP 目标">
                       <Input.TextArea rows={2} placeholder={'每行一个 host:port'} />
                     </Form.Item>
@@ -852,24 +923,34 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                 children: (
                   <>
                     {runtimePreset && !editingBase?.id && (
-                      <Button
-                        className="mb-3"
-                        onClick={() => {
-                          const current = form.getFieldValue('env_schema') ?? []
-                          const keys = new Set(current.map((item: EnvironmentVariable) => item.key))
-                          const additions = (runtimePreset.env_schema ?? []).filter(
-                            (item) => (item.group === 'mesh' || item.group === 'multica') && !keys.has(item.key),
-                          )
-                          form.setFieldsValue({
-                            runtime_image: runtimePreset.runtime_image,
-                            env_schema: [...current, ...additions],
-                            bootstrap_script: form.getFieldValue('bootstrap_script') || runtimePreset.bootstrap_hooks?.bootstrap_script,
-                            reset_script: form.getFieldValue('reset_script') || runtimePreset.bootstrap_hooks?.reset_script,
-                          })
-                        }}
-                      >
-                        使用 Ubuntu 运行时并填入 Multica 和 Mesh 配置
-                      </Button>
+                      <>
+                        <div>
+                          套用后镜像将改为 {runtimePreset.runtime_image}，新增变量{' '}
+                          {(runtimePreset.env_schema ?? [])
+                            .filter((i) => (i.group === 'multica' || i.group === 'mesh') && !schema?.some((v) => v.key === i.key))
+                            .map((i) => i.key)
+                            .join('、') || '无'}
+                          。已有脚本保留。
+                        </div>
+                        <Button
+                          className="mb-3"
+                          onClick={() => {
+                            const current = form.getFieldValue('env_schema') ?? []
+                            const keys = new Set(current.map((item: EnvironmentVariable) => item.key))
+                            const additions = (runtimePreset.env_schema ?? []).filter(
+                              (item) => (item.group === 'mesh' || item.group === 'multica') && !keys.has(item.key),
+                            )
+                            form.setFieldsValue({
+                              runtime_image: runtimePreset.runtime_image,
+                              env_schema: [...current, ...additions],
+                              bootstrap_script: form.getFieldValue('bootstrap_script') || runtimePreset.bootstrap_hooks?.bootstrap_script,
+                              reset_script: form.getFieldValue('reset_script') || runtimePreset.bootstrap_hooks?.reset_script,
+                            })
+                          }}
+                        >
+                          使用 Ubuntu 运行时并填入 Multica 和 Mesh 配置
+                        </Button>
+                      </>
                     )}
                     <p className="mb-3 text-ink-sub">
                       可在模板中设置服务地址、工作区和 Profile 默认值。创建实例时按需启用参数组，并选择凭据或输入 Token。
@@ -892,6 +973,12 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                                 </Form.Item>
                                 <Form.Item name={[field.name, 'type']} label="类型" rules={[{ required: true }]}>
                                   <Select
+                                    onChange={(value) => {
+                                      if (value === 'secret') {
+                                        form.setFieldValue(['env_schema', field.name, 'default'], undefined)
+                                        void message.info('密钥不能保存为模板默认值，已清除该字段')
+                                      }
+                                    }}
                                     options={[
                                       { value: 'string', label: '字符串' },
                                       { value: 'url', label: 'HTTP(S) URL' },
@@ -903,7 +990,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                                   <Input placeholder="multica 或 mesh，留空表示始终启用" />
                                 </Form.Item>
                                 <Form.Item name={[field.name, 'default']} label="非密默认值">
-                                  <Input placeholder="密钥类型不能设置默认值" />
+                                  <Input disabled={schema?.[field.name]?.type === 'secret'} placeholder="密钥类型不能设置默认值" />
                                 </Form.Item>
                                 <Form.Item name={[field.name, 'credential_type']} label="凭据类型">
                                   <Select
@@ -958,17 +1045,24 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                             <Form.Item noStyle shouldUpdate>
                               {({ getFieldValue }) =>
                                 getFieldValue(['middleware_presets', field.name, 'mode']) === 'shared_attached' ? (
-                                  <Form.Item name={[field.name, 'shared_instance_id']} label="共享实例">
-                                    <Select
-                                      options={sharedInstances.map((item) => ({
-                                        value: item.id,
-                                        label: `#${item.id} ${item.name} (${item.namespace})`,
-                                      }))}
-                                    />
+                                  <Form.Item
+                                    name={[field.name, 'shared_instance_id']}
+                                    label="共享实例"
+                                    rules={[{ required: true, message: '请选择可用共享实例' }]}
+                                  >
+                                    <Select options={sharedOptions(instances.data?.items ?? [], context.scope)} />
                                   </Form.Item>
                                 ) : (
-                                  <Form.Item name={[field.name, 'template_name']} label="模板名称">
-                                    <Input placeholder="mysql / redis" />
+                                  <Form.Item
+                                    name={[field.name, 'template_name']}
+                                    label="模板名称"
+                                    rules={[{ required: true, message: '请选择模板' }]}
+                                  >
+                                    <Select
+                                      showSearch
+                                      loading={middlewareKits.isLoading}
+                                      options={middlewareKits.data?.items.map((item) => ({ value: item.name }))}
+                                    />
                                   </Form.Item>
                                 )
                               }
@@ -977,9 +1071,11 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                               <Input placeholder="可选" />
                             </Form.Item>
                           </div>
-                          <Form.Item name={[field.name, 'spec_json']} label="Spec Override（JSON 对象）">
-                            <Input.TextArea rows={2} placeholder='{"node_port": 0}' />
-                          </Form.Item>
+                          {presetDraft?.[field.name]?.mode !== 'shared_attached' && (
+                            <Form.Item name={[field.name, 'spec_json']} label="Spec Override（JSON 对象）">
+                              <Input.TextArea rows={2} placeholder='{"node_port":0}' />
+                            </Form.Item>
+                          )}
                           <Button danger size="small" onClick={() => remove(field.name)}>
                             移除预设
                           </Button>
@@ -1051,6 +1147,27 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                     <Form.Item name={['dynamic_middleware_policy', 'max_memory_mb']} label="内存配额（MiB）">
                       <InputNumber min={1} step={1024} className="w-full" />
                     </Form.Item>
+                    {policy && (
+                      <Alert
+                        className="md:col-span-2"
+                        type={policy.enabled && !policy.allowed_templates?.length ? 'warning' : 'info'}
+                        title={
+                          policy.enabled
+                            ? `允许授权用户${policy.allow_pod_self_mutate ? '和 Pod 内 Agent' : ''}创建 · ${policy.allow_shared_attach ? '允许共享挂载' : '禁止共享挂载'}`
+                            : '禁止动态变更'
+                        }
+                        description={`可用模板 ${policy.allowed_templates?.join('、') || '全部'} · ${policy.max_instances} 实例 / ${policy.max_cpu_millicores}m CPU / ${policy.max_memory_mb} MiB`}
+                        action={
+                          <Button
+                            onClick={() =>
+                              form.setFieldValue('dynamic_middleware_policy', dynamicPolicyValues(editingBase?.dynamic_middleware_policy))
+                            }
+                          >
+                            恢复原策略
+                          </Button>
+                        }
+                      />
+                    )}
                   </div>
                 ),
               },
@@ -1081,7 +1198,8 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                           allowClear
                           options={(providers.data?.items ?? []).map((item) => ({
                             value: item.id,
-                            label: `${item.name} (${llmProviderRouteLabel(item)})`,
+                            disabled: !providerAvailable(item, context.scope.tenant),
+                            label: `${item.name} (${llmProviderRouteLabel(item)})${providerAvailable(item, context.scope.tenant) ? '' : ' · 已停用或跨租户'}`,
                           }))}
                         />
                       </Form.Item>
@@ -1098,7 +1216,19 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                         <Switch />
                       </Form.Item>
                     </div>
-                    <Form.Item name="runtime_resources_json" label="Runtime Resources（JSON 对象）">
+                    {network && (
+                      <Alert
+                        type="info"
+                        className="mb-3"
+                        title={network.mode === 'strict_no_egress' ? '禁止出站' : '标准网络策略'}
+                        description={`允许出站 ${network.allowed_egress_cidrs_text || '未追加'} · 禁止 ${network.denied_cidrs_text || '未追加'} · 允许空间 ${network.allowed_namespaces_text || '未追加'}`}
+                      />
+                    )}
+                    <Form.Item
+                      name="runtime_resources_json"
+                      label="Runtime Resources（JSON 对象）"
+                      extra="完整替换旧资源配置，删除的键不会保留。"
+                    >
                       <Input.TextArea rows={2} placeholder='{"requests":{"cpu":"500m","memory":"1Gi"}}' />
                     </Form.Item>
                   </>

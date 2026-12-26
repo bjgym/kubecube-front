@@ -73,6 +73,7 @@ export function AgentEnvConsole({
             selectedEnvId={selectedEnvId}
             onSelectEnvironment={setSelectedEnvId}
             onOpenCredentials={(envId) => onNavigate('credentials', envId)}
+            onOpenModels={(envId) => onNavigate('llm', envId)}
             onOpenRuns={(envId) => onNavigate('runs', envId)}
           />
         ) : null}

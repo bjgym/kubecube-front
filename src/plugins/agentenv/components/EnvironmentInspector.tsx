@@ -7,6 +7,8 @@ import {
   type FormInstance,
   Input,
   InputNumber,
+  Modal,
+  Popconfirm,
   Segmented,
   Select,
   Space,
@@ -123,6 +125,9 @@ export function EnvironmentInspector({
                 context={context}
                 status={statusData}
                 git={template.data?.git_config}
+                templateLoading={template.isLoading}
+                templateError={template.error}
+                retryTemplate={() => void template.refetch()}
                 exposeError={exposeError}
                 exposeLoading={expose.isPending}
                 unexposeLoading={unexpose.isPending}
@@ -143,7 +148,27 @@ export function EnvironmentInspector({
             ) : null}
             {panel === 'terminal' ? <TerminalPanel api={context.api} envId={statusData.environment.id} active /> : null}
             {panel === 'novnc' ? (
-              <NoVncPanel active src={context.api.novncUrl(statusData.environment.id)} ready={statusData.runtime.cdp_ready} />
+              template.isLoading ? (
+                '正在读取浏览器配置…'
+              ) : template.error ? (
+                <Alert
+                  type="error"
+                  title={errorMessage(template.error)}
+                  action={<Button onClick={() => void template.refetch()}>重试</Button>}
+                />
+              ) : template.data && !template.data.browser_enabled ? (
+                <Alert type="info" title="模板未启用浏览器" />
+              ) : template.data && !template.data.browser_spec?.enable_novnc ? (
+                <Alert type="info" title="浏览器已开启，模板未启用 noVNC" />
+              ) : !statusData.runtime.cdp_ready ? (
+                <Alert
+                  type="warning"
+                  title="浏览器尚未就绪，请检查 CDP 状态"
+                  action={<Button onClick={() => void status.refetch()}>刷新</Button>}
+                />
+              ) : (
+                <NoVncPanel active src={context.api.novncUrl(statusData.environment.id)} ready />
+              )
             ) : null}
           </div>
         ) : null}
@@ -156,6 +181,9 @@ function OverviewPanel({
   context,
   status,
   git,
+  templateLoading,
+  templateError,
+  retryTemplate,
   exposeError,
   exposeLoading,
   unexposeLoading,
@@ -167,6 +195,9 @@ function OverviewPanel({
   context: AgentEnvContext
   status: EnvironmentStatus
   git?: EnvironmentGitConfig
+  templateLoading: boolean
+  templateError: unknown
+  retryTemplate: () => void
   exposeError: string
   exposeLoading: boolean
   unexposeLoading: boolean
@@ -178,6 +209,9 @@ function OverviewPanel({
   const runtime = status.runtime
   const failure = bootstrapFailure(status.environment)
   const repos = gitRepos(git)
+  const effective = gitRepos(status.git)
+  const target = Form.useWatch('target_type', form)
+  const dedicated = status.middlewares?.filter((item) => item.mode === 'dedicated') ?? []
   return (
     <>
       {failure ? <Alert type="error" showIcon title="初始化失败" description={failure} /> : null}
@@ -210,13 +244,17 @@ function OverviewPanel({
         <Panel>
           <PanelBody>
             <Section title="Git 工作区">
-              {repos.length ? (
+              {templateLoading ? (
+                '正在加载模板 Git 配置…'
+              ) : templateError ? (
+                <Alert type="error" title={errorMessage(templateError)} action={<Button onClick={retryTemplate}>重试</Button>} />
+              ) : repos.length ? (
                 <div className="grid gap-3 text-sm">
                   {repos.map((repo, index) => (
                     <div className="grid gap-1.5" key={`${repo.repo_url}-${index}`}>
                       <span className="font-mono break-all">{repo.repo_url}</span>
                       <Space size={[6, 6]} wrap>
-                        <Tag>{repo.branch || '默认分支'}</Tag>
+                        <Tag>模板 · {repo.branch || '默认分支'}</Tag>
                         {repo.commit ? <Tag>{repo.commit}</Tag> : null}
                         {repo.subdir ? <Tag>{repo.subdir}</Tag> : null}
                       </Space>
@@ -226,6 +264,14 @@ function OverviewPanel({
               ) : (
                 <Typography.Text type="secondary">模板未配置 Git 仓库</Typography.Text>
               )}
+              <div>实例启动版本（不含终端内后续切换）</div>
+              {status.git
+                ? effective.map((repo) => (
+                    <div key={repo.subdir || repo.repo_url}>
+                      {repo.subdir || '.'} · {repo.repo_url} · {repo.branch || '默认分支'} · {repo.commit || '分支最新提交'}
+                    </div>
+                  ))
+                : '未读取到实例启动元数据，请在终端用 git status 核对。'}
             </Section>
           </PanelBody>
         </Panel>
@@ -271,7 +317,18 @@ function OverviewPanel({
               form={form}
               layout="inline"
               className="mb-3"
-              onFinish={onExpose}
+              onValuesChange={(change) => {
+                if (change.target_type) form.setFieldValue('target', undefined)
+              }}
+              onFinish={(values) =>
+                Modal.confirm({
+                  title: `开通 ${status.environment.name} 的外部访问？`,
+                  content: `${status.environment.cluster} / ${status.environment.namespace} · ${values.target_type === 'middleware' ? '独占中间件' : 'Runtime 端口'} ${values.target} · ${values.gateway_type === 'nodeport' ? '集群节点端口 ' + (values.node_port || '自动分配') : 'Ingress ' + values.ingress_host}`,
+                  okText: '确认开通',
+                  cancelText: '取消',
+                  onOk: () => onExpose(values),
+                })
+              }
               initialValues={{ target_type: 'runtime_port', target: '5173', gateway_type: 'nodeport' }}
             >
               <Form.Item name="target_type" label="目标类型">
@@ -283,8 +340,31 @@ function OverviewPanel({
                   ]}
                 />
               </Form.Item>
-              <Form.Item name="target" label="端口或 Alias" rules={[{ required: true, message: '请输入端口或 Alias' }]}>
-                <Input className="w-44" placeholder="5173 或 mysql" />
+              <Form.Item
+                name="target"
+                label={target === 'middleware' ? '中间件别名' : '端口'}
+                rules={
+                  target === 'middleware'
+                    ? [{ required: true, message: '请选择独占中间件' }]
+                    : [
+                        {
+                          required: true,
+                          validator: async (_, value) => {
+                            if (!/^\d+$/.test(value || '') || Number(value) < 1 || Number(value) > 65535)
+                              throw new Error('端口须为 1–65535 的整数')
+                          },
+                        },
+                      ]
+                }
+              >
+                {target === 'middleware' ? (
+                  <Select
+                    className="w-44"
+                    options={dedicated.map((item) => ({ value: item.alias, label: item.alias + ' · ' + item.instance_name }))}
+                  />
+                ) : (
+                  <Input className="w-44" placeholder="5173" />
+                )}
               </Form.Item>
               <Form.Item name="gateway_type" label="网关">
                 <Select
@@ -292,7 +372,6 @@ function OverviewPanel({
                   options={[
                     { label: 'NodePort', value: 'nodeport' },
                     { label: 'Ingress', value: 'ingress' },
-                    { label: 'Proxy', value: 'proxy' },
                   ]}
                 />
               </Form.Item>
@@ -346,19 +425,19 @@ function OverviewPanel({
                   key: 'actions',
                   width: 100,
                   render: (_value, row) => (
-                    <Button
-                      type="link"
-                      danger
-                      size="small"
-                      loading={unexposeLoading}
-                      disabled={!row.id}
-                      icon={<Unplug size={13} />}
-                      onClick={() => {
+                    <Popconfirm
+                      title={`撤销 ${status.environment.name} · ${row.target}？`}
+                      description={`将中断 ${row.gateway_type} 访问 ${row.addresses?.join('、') || row.internal_host || row.id}`}
+                      okText="确认撤销"
+                      cancelText="取消"
+                      onConfirm={() => {
                         if (row.id) onUnexpose(row.id)
                       }}
                     >
-                      撤销
-                    </Button>
+                      <Button type="link" danger size="small" loading={unexposeLoading} disabled={!row.id} icon={<Unplug size={13} />}>
+                        撤销
+                      </Button>
+                    </Popconfirm>
                   ),
                 },
               ]}
@@ -377,6 +456,7 @@ export function TerminalPanel({ api, envId, active }: { api: AgentEnvContext['ap
   const socketRef = useRef<WebSocket | null>(null)
   const [ready, setReady] = useState(false)
   const [connected, setConnected] = useState(false)
+  const [connecting, setConnecting] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -440,18 +520,27 @@ export function TerminalPanel({ api, envId, active }: { api: AgentEnvContext['ap
       terminalRef.current = null
       setReady(false)
       setConnected(false)
+      setConnecting(false)
     }
   }, [active])
 
   const connect = useCallback(() => {
-    if (!ready) return
-    socketRef.current?.close()
+    if (!ready || socketRef.current) return
     setError('')
     terminalRef.current?.write('\r\n[connecting to envd /v1/pty]\r\n')
     const decoder = new TextDecoder('utf-8')
-    const socket = new WebSocket(api.ptyWsUrl(envId))
+    let socket: WebSocket
+    try {
+      socket = new WebSocket(api.ptyWsUrl(envId))
+    } catch (reason) {
+      setError(errorMessage(reason))
+      return
+    }
+    setConnecting(true)
     socket.binaryType = 'arraybuffer'
     socket.onopen = () => {
+      if (socketRef.current !== socket) return
+      setConnecting(false)
       try {
         fitRef.current?.fit()
       } catch {
@@ -463,16 +552,24 @@ export function TerminalPanel({ api, envId, active }: { api: AgentEnvContext['ap
       terminalRef.current?.write('[connected]\r\n')
     }
     socket.onmessage = (event) => {
+      if (socketRef.current !== socket) return
       if (typeof event.data === 'string') terminalRef.current?.write(event.data)
       else if (event.data instanceof ArrayBuffer) terminalRef.current?.write(decoder.decode(new Uint8Array(event.data), { stream: true }))
     }
-    socket.onclose = () => {
+    socket.onclose = (event) => {
+      if (socketRef.current !== socket) return
+      setConnecting(false)
+      const reason = `终端已断开（${event.code}）${event.reason || ''}，可重新连接。`
+      setError(reason)
+      terminalRef.current?.writeln('\r\n' + reason)
       const tail = decoder.decode()
       if (tail) terminalRef.current?.write(tail)
       setConnected(false)
       if (socketRef.current === socket) socketRef.current = null
     }
-    socket.onerror = () => setError('PTY WebSocket 连接失败')
+    socket.onerror = () => {
+      if (socketRef.current === socket) setError('PTY WebSocket 连接失败')
+    }
     socketRef.current = socket
   }, [api, envId, ready])
 
@@ -480,6 +577,7 @@ export function TerminalPanel({ api, envId, active }: { api: AgentEnvContext['ap
     socketRef.current?.close()
     socketRef.current = null
     setConnected(false)
+    setConnecting(false)
   }
 
   return (
@@ -487,10 +585,17 @@ export function TerminalPanel({ api, envId, active }: { api: AgentEnvContext['ap
       <div className="flex flex-wrap items-center gap-2">
         <Typography.Text type="secondary">终端直接连接 envd /v1/pty，关闭抽屉或切换标签时会断开连接。</Typography.Text>
         <Space className="ml-auto">
-          <Button size="small" type="primary" icon={<PlugZap size={14} />} disabled={!ready || connected} onClick={connect}>
-            连接终端
+          <Button
+            size="small"
+            type="primary"
+            icon={<PlugZap size={14} />}
+            disabled={!ready || connected || connecting}
+            loading={connecting}
+            onClick={connect}
+          >
+            {connecting ? '连接中' : error ? '重新连接' : '连接终端'}
           </Button>
-          <Button size="small" danger disabled={!connected} onClick={disconnect}>
+          <Button size="small" danger disabled={!connected && !connecting} onClick={disconnect}>
             断开
           </Button>
         </Space>
@@ -508,7 +613,8 @@ function sendTerminalResize(socket: WebSocket | null, cols: number, rows: number
 
 export function NoVncPanel({ src, ready, active }: { src: string; ready: boolean; active: boolean }) {
   const frameRef = useRef<HTMLIFrameElement>(null)
-
+  const [attempt, setAttempt] = useState(0)
+  const [failed, setFailed] = useState(false)
   useEffect(() => {
     const frame = frameRef.current
     return () => {
@@ -520,7 +626,24 @@ export function NoVncPanel({ src, ready, active }: { src: string; ready: boolean
   return (
     <section className="grid min-w-0 gap-3" data-testid="agentenv-novnc-panel">
       {!ready ? <Alert type="warning" showIcon title="Browser Sidecar 尚未就绪，noVNC 可能暂时无法连接。" /> : null}
-      <iframe ref={frameRef} className="agentenv-novnc" title="Browser noVNC" src={src} allow="clipboard-read; clipboard-write" />
+      <Button
+        onClick={() => {
+          setFailed(false)
+          setAttempt((n) => n + 1)
+        }}
+      >
+        重新连接 noVNC
+      </Button>
+      {failed && <Alert type="error" title="noVNC 页面加载失败，请刷新重试" />}
+      <iframe
+        key={attempt}
+        ref={frameRef}
+        onError={() => setFailed(true)}
+        className="agentenv-novnc"
+        title="Browser noVNC"
+        src={src}
+        allow="clipboard-read; clipboard-write"
+      />
     </section>
   )
 }
