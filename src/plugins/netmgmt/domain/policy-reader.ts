@@ -136,6 +136,30 @@ export function readPolicy(object: Record<string, unknown>) {
   }
 }
 
+/** A missing direction, zero rules and one unrestricted rule have different effects. */
+export function widePolicySummary(object: Record<string, unknown>) {
+  const policy = readPolicy(object)
+  const reasons: string[] = []
+  if (policy.target === '本命名空间中的全部 Pod') reasons.push('当前空间全部 Pod')
+  for (const [label, direction] of [
+    ['入站', policy.ingress],
+    ['出站', policy.egress],
+  ] as const) {
+    if (!direction.active) continue
+    if (!direction.rules.length) {
+      reasons.push(label + '无允许规则')
+      continue
+    }
+    for (const rule of direction.rules) {
+      const unrestricted = rule.peers.includes('所有来源') || rule.peers.includes('所有目标')
+      const ports = rule.ports.includes('所有协议和端口')
+      if (unrestricted || ports)
+        reasons.push(label + ' · ' + [unrestricted ? rule.peers[0] : null, ports ? '全部端口' : null].filter(Boolean).join('，'))
+    }
+  }
+  return [...new Set(reasons)]
+}
+
 export function summarizePolicy(object: Record<string, unknown>): RuleSummary {
   const spec = asRecord(object.spec)
   return {

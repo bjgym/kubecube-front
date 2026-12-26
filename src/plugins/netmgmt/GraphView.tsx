@@ -89,7 +89,13 @@ export function GraphView({
           />
         ) : null}
         <Typography.Text type="secondary">
-          {effectiveNamespace ? '仅展示当前命名空间内的路径。' : '当前展示集群级派生连通关系。'}
+          <span className="block">
+            管理对象 · {cluster} / {namespace || '全部命名空间'}
+          </span>
+          <span className="block">
+            当前图范围 · {effectiveNamespace || '整个集群'} ·{' '}
+            {effectiveNamespace ? '仅展示当前命名空间内的路径。' : '当前展示集群级派生连通关系。'}
+          </span>
         </Typography.Text>
         <Button
           className="ml-auto"

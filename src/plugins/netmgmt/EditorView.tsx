@@ -19,7 +19,7 @@ import type {
   WriteResponse,
 } from './domain/types'
 import { ImpactPreview } from './components/ImpactPreview'
-import { PolicySummary, TargetList } from './components/PolicyReader'
+import { PolicyReach, PolicySummary, TargetList } from './components/PolicyReader'
 import { PolicyForm } from './components/PolicyForm'
 import { StateBlock } from './components/StateBlock'
 import { WriteResultPanel } from './components/WriteResultPanel'
@@ -95,6 +95,7 @@ function downloadReview(cluster: string, review: Review) {
   const { request, response } = review
   const { namespace, name } = request.target
   const record = {
+    exportedAt: new Date().toISOString(),
     cluster,
     operation: request.operation,
     target: request.target,
@@ -399,6 +400,7 @@ function EditorSession({
           )}
           {edited ? (
             <Section title={mode === 'delete' ? '将删除的规则' : '当前规则摘要'}>
+              <PolicyReach object={edited} cluster={cluster} namespace={namespace} />
               <PolicySummary object={edited} />
               <Collapse
                 size="small"
@@ -473,6 +475,9 @@ function EditorSession({
             <div ref={previewPanel} className="min-w-0 scroll-mt-4">
               <Section title="影响预览" extra={download} className="grid min-w-0 grid-cols-1 gap-3">
                 <ImpactPreview preview={review.response} stale={review.stale} blocks={blocks} />
+                {review.request.candidate && !review.stale ? (
+                  <PolicyReach object={review.request.candidate} cluster={cluster} namespace={namespace} />
+                ) : null}
                 {mode === 'delete' ? (
                   <Checkbox
                     checked={confirmDelete && !review.stale}

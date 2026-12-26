@@ -41,6 +41,12 @@ shows Shells, workloads and audit without any of the three.
 
 ### Network policies
 
+Platform, tenant and project administrators can open the read-only network workspace at
+`/control/netmgmt` when the component is enabled. Ordinary users can ask their tenant or
+project administrator to diagnose a path. Include the source, destination, namespace,
+protocol and port. Ask a platform administrator to review proposed changes in Cluster
+Detail and verify that the deployment profile matches the detected policy APIs.
+
 Cluster Detail provides a read-only policy inventory at `/platform/cluster/:cluster/network`.
 It reads standard NetworkPolicy objects through the resource API and can display rules
 and matching Pods even when the optional network management service is unavailable.

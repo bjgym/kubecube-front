@@ -37,6 +37,25 @@ export function CoverageBanner({
       {title ? <strong>{title}</strong> : null}
       <StatusBadge tone={coverageTone(coverage.status)}>{coverageLabel(coverage.status)}</StatusBadge>
       <span>{coverageSummary(coverage)}</span>
+      <span>
+        配置档 · {coverage.policyProfile.name || '未知'}（{profileStateLabel(coverage.policyProfile.state)}）
+      </span>
+      <span>
+        已检测策略类型 ·{' '}
+        {coverage.apiStates
+          .filter((item) => item.state === 'present')
+          .map((item) => item.resource)
+          .join('、') || '未确认'}
+      </span>
+      {coverage.policyProfile.state !== 'verified' ? (
+        <span className="text-warning">
+          请管理员核对 Helm netmgmt.policyProfile 或 NETMGMT_POLICY_PROFILE。依据 · {coverage.policyProfile.evidence.join('、') || '未提供'}
+        </span>
+      ) : null}
+      {coverage.apiStates.some((item) => item.state === 'unreadable') ? (
+        <span>部分策略读取失败，请核对读取权限与服务状态后刷新。</span>
+      ) : null}
+      {coverage.unsupportedPolicyKinds.length ? <span>未建模 · {coverage.unsupportedPolicyKinds.join('、')}，请核查原策略。</span> : null}
       {coverage.missingInputs.length ? <span className="text-warning">缺失 {coverage.missingInputs.length} 项输入</span> : null}
       {coverage.unsupportedPolicyKinds.length ? (
         <span className="text-warning">{coverage.unsupportedPolicyKinds.length} 类策略未参与分析</span>

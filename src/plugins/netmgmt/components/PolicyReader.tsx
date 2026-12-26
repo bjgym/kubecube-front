@@ -10,7 +10,7 @@ import { StatusBadge } from '@/shell/components/feedback'
 import { CodeBlock, Section } from '@/shell/components/primitives'
 import type { KubeResource } from '@/types/api'
 import { asRecord, asString } from '../domain/normalize'
-import { policyTargets, readPolicy } from '../domain/policy-reader'
+import { policyTargets, readPolicy, widePolicySummary } from '../domain/policy-reader'
 import type { DiagnosisSeed, PolicyRef } from '../domain/types'
 
 const policyDefinition = { ...clusterNetworkPolicyDefinition, namespaced: true }
@@ -117,6 +117,21 @@ function useResources(definition: ResourceDefinition, cluster: string, namespace
   })
 }
 
+export function PolicyReach({ object, cluster, namespace }: Pick<ReaderProps, 'object' | 'cluster' | 'namespace'>) {
+  const pods = useResources(podDefinition, cluster, namespace, true)
+  const matched = policyTargets(object, namespace, pods.data ?? [], [])
+  const scope = widePolicySummary(object)
+  return (
+    <Alert
+      showIcon
+      type={scope.length ? 'warning' : 'info'}
+      title={
+        namespace + ' · ' + (pods.error ? '匹配数量未知' : pods.isLoading ? '正在核对匹配数量' : '当前匹配 ' + matched.length + ' 个 Pod')
+      }
+      description={scope.join(' / ') || '仅匹配所列选择器，后续新增且匹配的 Pod 也会受到影响。'}
+    />
+  )
+}
 export function TargetList({ object, cluster, namespace, onDiagnose, onInspect }: ReaderProps) {
   const pods = useResources(podDefinition, cluster, namespace, true)
   const matched = useMemo(() => policyTargets(object, namespace, pods.data ?? [], []), [object, namespace, pods.data])
