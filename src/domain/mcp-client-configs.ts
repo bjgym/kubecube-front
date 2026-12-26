@@ -53,7 +53,24 @@ export function mcpClientConfigs({
   const setup = [...exportsByVar].map(([name, value]) => `export ${name}='${value}'`).join('\n')
   const curl = (target: string, value: string) =>
     `curl --fail-with-body -sS -X POST "${target}" \\\n  -H "Authorization: Bearer ${value}" \\\n  -H "Content-Type: application/json" \\\n  --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"kubecube-console","version":"1"}}}'`
-  const curlDescription = '在信任该 endpoint 证书的终端执行，用于验证网络和令牌。'
+  const psQuote = (value: string) => "'" + value.replaceAll("'", "''") + "'"
+  const powerShellSetup = [...exportsByVar].map(([key, value]) => '$env:' + key + ' = ' + psQuote(value)).join('\n')
+  const powerShellTest = (url: string, value: string) =>
+    'Invoke-RestMethod -Method Post -Uri ' +
+    psQuote(url) +
+    ' -Headers @{Authorization = ' +
+    psQuote('Bearer ' + value) +
+    '} -ContentType application/json -Body ' +
+    psQuote(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'kubecube-console', version: '1' } },
+      }),
+    )
+  const curlDescription =
+    '成功将返回 JSON-RPC result、protocolVersion 和 serverInfo。遇到 401，请检查令牌是否已过期或撤销，重新签发后同步更新客户端配置与启动终端的环境变量。'
 
   return [
     {
@@ -73,18 +90,21 @@ export function mcpClientConfigs({
       label: 'Codex',
       value: codexSections,
       setup,
+      powerShellSetup,
       description: '先在启动 Codex 的终端执行上面的环境变量命令，再合并配置到 ~/.codex/config.toml。',
     },
     {
       key: 'curl',
       label: '连接测试',
       value: curl(endpoint, token),
+      powerShellValue: powerShellTest(endpoint, token),
       description: curlDescription,
     },
     ...additionalServers.map((server) => ({
       key: `curl-${server.serverName}`,
       label: `连接测试（${server.serverName}）`,
       value: curl(server.endpoint, server.token ?? token),
+      powerShellValue: powerShellTest(server.endpoint, server.token ?? token),
       description: curlDescription,
     })),
   ]

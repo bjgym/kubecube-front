@@ -1,6 +1,6 @@
-import { Alert, Button, Input, Modal, Tabs, Typography, message } from 'antd'
+import { Segmented, Alert, Button, Input, Modal, Tabs, Typography, message } from 'antd'
 import { Copy } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 
 export interface McpClientConfig {
   key: string
@@ -8,6 +8,8 @@ export interface McpClientConfig {
   value: string
   description?: string
   setup?: string
+  powerShellSetup?: string
+  powerShellValue?: string
 }
 
 async function copyText(value: string) {
@@ -37,6 +39,7 @@ export function McpOnboardingDialog({
   configs: McpClientConfig[]
   onClose: () => void
 }) {
+  const [shell, setShell] = useState('POSIX')
   const requestClose = () => {
     Modal.confirm({
       title: '关闭后将无法再次查看令牌',
@@ -85,35 +88,42 @@ export function McpOnboardingDialog({
             复制令牌
           </Button>
         </div>
+        <Segmented options={['POSIX', 'PowerShell']} value={shell} onChange={setShell} />
         <Tabs
-          items={configs.map((config) => ({
-            key: config.key,
-            label: config.label,
-            children: (
-              <div className="grid min-w-0 gap-2">
-                {config.description ? <Typography.Text type="secondary">{config.description}</Typography.Text> : null}
-                {config.setup ? (
-                  <div className="break-all">
-                    <Typography.Text code copyable>
-                      {config.setup}
-                    </Typography.Text>
+          items={configs
+            .map((item) =>
+              shell === 'PowerShell'
+                ? { ...item, setup: item.powerShellSetup ?? item.setup, value: item.powerShellValue ?? item.value }
+                : item,
+            )
+            .map((config) => ({
+              key: config.key,
+              label: config.label,
+              children: (
+                <div className="grid min-w-0 gap-2">
+                  {config.description ? <Typography.Text type="secondary">{config.description}</Typography.Text> : null}
+                  {config.setup ? (
+                    <div className="break-all">
+                      <Typography.Text code copyable>
+                        {config.setup}
+                      </Typography.Text>
+                    </div>
+                  ) : null}
+                  <Input.TextArea
+                    aria-label={`${config.label} 配置`}
+                    className="font-mono"
+                    value={config.value}
+                    autoSize={{ minRows: 7, maxRows: 16 }}
+                    readOnly
+                  />
+                  <div>
+                    <Button size="small" icon={<Copy size={13} />} onClick={() => void copyText(config.value)}>
+                      复制配置
+                    </Button>
                   </div>
-                ) : null}
-                <Input.TextArea
-                  aria-label={`${config.label} 配置`}
-                  className="font-mono"
-                  value={config.value}
-                  autoSize={{ minRows: 7, maxRows: 16 }}
-                  readOnly
-                />
-                <div>
-                  <Button size="small" icon={<Copy size={13} />} onClick={() => void copyText(config.value)}>
-                    复制配置
-                  </Button>
                 </div>
-              </div>
-            ),
-          }))}
+              ),
+            }))}
         />
       </div>
     </Modal>

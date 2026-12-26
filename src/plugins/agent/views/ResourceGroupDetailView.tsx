@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Descriptions, Table, Tooltip, Typography } from 'antd'
 import { ArrowLeft, RefreshCw, Sparkles } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
 import { ErrorState, LoadingState, StatusBadge } from '@/shell/components/feedback.tsx'
@@ -80,7 +80,13 @@ export function ResourceGroupDetailView({
   const queryClient = useQueryClient()
   const auth = useAuthState()
   const [watchUntil, setWatchUntil] = useState(0)
-  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [focus, setFocus] = useState(() => new URLSearchParams(ctx?.router?.search || window.location.search).get('focus') || '')
+  const [advancedOpen, setAdvancedOpen] = useState(Boolean(focus))
+  const reveal = (target: string) => {
+    setAdvancedOpen(true)
+    setFocus(target)
+    window.requestAnimationFrame(() => document.getElementById('agent-group-' + target)?.scrollIntoView?.({ block: 'start' }))
+  }
   const [accessTarget, setAccessTarget] = useState<{
     quickConfig: AgentQuickConfigId
     selection: AgentTargetObject[]
@@ -94,6 +100,28 @@ export function ResourceGroupDetailView({
   })
   const record = group.data as ResourceGroup | undefined
   const groupCluster = record?.spec.cluster || routeCluster
+  useEffect(() => {
+    if (!advancedOpen || !record || !focus) return
+    const member = focus.startsWith('member:') ? focus.slice(7) : ''
+    const section = document.getElementById('agent-group-' + (member ? 'members' : focus))
+    section?.scrollIntoView?.({ block: 'start' })
+    if (!member || !section) return
+    const select = () => {
+      const button = Array.from(section.querySelectorAll<HTMLButtonElement>('[data-member-access]')).find(
+        (item) => item.dataset.memberAccess === member,
+      )
+      if (!button) return false
+      button.focus()
+      button.scrollIntoView?.({ block: 'center' })
+      return true
+    }
+    if (select()) return
+    const observer = new MutationObserver(() => {
+      if (select()) observer.disconnect()
+    })
+    observer.observe(section, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [advancedOpen, record, focus])
   const features = useFeatureState()
   // The AI working environment console is an optional component, and it is only
   // offered where the console can actually be opened: the agentenv feature must
@@ -181,6 +209,12 @@ export function ResourceGroupDetailView({
               type="warning"
               showIcon
               title="资源组还没有就绪"
+              action={
+                <div className="flex flex-wrap">
+                  <Button onClick={() => reveal('members')}>检查成员</Button>
+                  {groupConditions(record).length ? <Button onClick={() => reveal('conditions')}>查看原因</Button> : null}
+                </div>
+              }
               description={groupConditions(record)
                 .filter((condition) => condition.status === 'False' && /ready|active/i.test(condition.type))
                 .map(groupConditionMessage)
@@ -235,41 +269,43 @@ export function ResourceGroupDetailView({
               {!restricted ? <PermissionSimulator api={api} group={record} cluster={groupCluster} /> : null}
               {!restricted ? <GroupTemplatePolicy api={api} group={record} cluster={groupCluster} /> : null}
               {!restricted ? <GroupSandboxNetwork api={api} group={record} cluster={groupCluster} /> : null}
-              <Panel className="mb-4" data-test="group-members">
-                <PanelBody>
-                  <Section
-                    title="组成员"
+              <div id="agent-group-members">
+                <Panel className="mb-4" data-test="group-members">
+                  <PanelBody>
+                    <Section
+                      title="组成员"
 
-                    description={`AI 只能读取这里列出的对象及其下级对象。点击「添加成员」把已有的环境锚点、Kubernetes 资源或自定义资源加入本组；任何成员的下级对象都会随上级自动纳入。${MEMBER_LIST_DISPLAY_HINT}`}
-                  >
-                    {!restricted ? <GroupDefaultScope api={api} group={record} /> : null}
-                    <MemberList
-                      api={api}
-                      group={record}
-                      cluster={groupCluster}
-                      restricted={restricted}
-                      showHint={false}
-                      onAccessResource={(member) =>
-                        setAccessTarget({
-                          quickConfig:
-                            member.kind === 'AgentEnvironment' ? 'environment' : member.kind === 'HelmRelease' ? 'helm' : 'custom',
-                          selection: [
-                            {
-                              apiVersion: member.apiVersion,
-                              kind: member.kind,
-                              name: member.name,
-                              namespace: member.namespace || record.metadata.namespace || namespace,
-                              ...(member.uid ? { uid: member.uid } : {}),
-                            },
-                          ],
-                        })
-                      }
-                      onChanged={() => setWatchUntil(Date.now() + 35_000)}
-                    />
-                  </Section>
-                </PanelBody>
-              </Panel>
-              <div className="mb-4">
+                      description={`AI 只能读取这里列出的对象及其下级对象。点击「添加成员」把已有的环境锚点、Kubernetes 资源或自定义资源加入本组；任何成员的下级对象都会随上级自动纳入。${MEMBER_LIST_DISPLAY_HINT}`}
+                    >
+                      {!restricted ? <GroupDefaultScope api={api} group={record} /> : null}
+                      <MemberList
+                        api={api}
+                        group={record}
+                        cluster={groupCluster}
+                        restricted={restricted}
+                        showHint={false}
+                        onAccessResource={(member) =>
+                          setAccessTarget({
+                            quickConfig:
+                              member.kind === 'AgentEnvironment' ? 'environment' : member.kind === 'HelmRelease' ? 'helm' : 'custom',
+                            selection: [
+                              {
+                                apiVersion: member.apiVersion,
+                                kind: member.kind,
+                                name: member.name,
+                                namespace: member.namespace || record.metadata.namespace || namespace,
+                                ...(member.uid ? { uid: member.uid } : {}),
+                              },
+                            ],
+                          })
+                        }
+                        onChanged={() => setWatchUntil(Date.now() + 35_000)}
+                      />
+                    </Section>
+                  </PanelBody>
+                </Panel>
+              </div>
+              <div id="agent-group-sessions" className="mb-4">
                 <SessionsView
                   key={record.metadata.uid || `${groupCluster}/${record.metadata.name}`}
                   api={api}
@@ -281,51 +317,59 @@ export function ResourceGroupDetailView({
                 />
               </div>
               {groupConditions(record).length ? (
-                <Panel>
-                  <PanelBody>
-                    <Section title="状态条件" description="资源组控制器写入的排障信息；组未就绪时先看这里。">
-                      <Table
-                        size="small"
-                        pagination={false}
-                        rowKey={(row) => row.type}
-                        dataSource={groupConditions(record)}
-                        columns={[
-                          { title: '类型', dataIndex: 'type', render: (value: string) => groupConditionTypeLabel(value) },
-                          {
-                            title: '状态',
-                            dataIndex: 'status',
-                            render: (_value, row) => {
-                              const healthy = groupConditionHealthy(row)
-                              return (
-                                <StatusBadge
-                                  tone={
-                                    healthy === undefined ? (row.status === 'True' ? 'success' : 'danger') : healthy ? 'success' : 'danger'
-                                  }
-                                >
-                                  {groupConditionStatusLabel(row)}
-                                </StatusBadge>
-                              )
+                <div id="agent-group-conditions">
+                  <Panel>
+                    <PanelBody>
+                      <Section title="状态条件" description="资源组控制器写入的排障信息；组未就绪时先看这里。">
+                        <Table
+                          size="small"
+                          pagination={false}
+                          rowKey={(row) => row.type}
+                          dataSource={groupConditions(record)}
+                          columns={[
+                            { title: '类型', dataIndex: 'type', render: (value: string) => groupConditionTypeLabel(value) },
+                            {
+                              title: '状态',
+                              dataIndex: 'status',
+                              render: (_value, row) => {
+                                const healthy = groupConditionHealthy(row)
+                                return (
+                                  <StatusBadge
+                                    tone={
+                                      healthy === undefined
+                                        ? row.status === 'True'
+                                          ? 'success'
+                                          : 'danger'
+                                        : healthy
+                                          ? 'success'
+                                          : 'danger'
+                                    }
+                                  >
+                                    {groupConditionStatusLabel(row)}
+                                  </StatusBadge>
+                                )
+                              },
                             },
-                          },
-                          { title: '原因', dataIndex: 'reason', render: (value: string) => groupConditionReasonLabel(value) },
-                          {
-                            title: '消息',
-                            dataIndex: 'message',
-                            render: (_, row) => {
-                              const detail = groupConditionDetail(row)
-                              return (
-                                <div>
-                                  <div>{groupConditionMessage(row)}</div>
-                                  {detail ? <div className="mt-1 text-xs text-ink-weak">控制器原文：{detail}</div> : null}
-                                </div>
-                              )
+                            { title: '原因', dataIndex: 'reason', render: (value: string) => groupConditionReasonLabel(value) },
+                            {
+                              title: '消息',
+                              dataIndex: 'message',
+                              render: (_, row) => {
+                                const detail = groupConditionDetail(row)
+                                return (
+                                  <div>
+                                    <div>{groupConditionMessage(row)}</div>
+                                    {detail ? <div className="mt-1 text-xs text-ink-weak">控制器原文：{detail}</div> : null}
+                                  </div>
+                                )
+                              },
                             },
-                          },
-                        ]}
-                      />
-                    </Section>
-                  </PanelBody>
-                </Panel>
+                          ]}
+                        />
+                      </Section>
+                    </PanelBody>
+                  </Panel>
+                </div>
               ) : null}
             </>
           ) : null}
@@ -335,6 +379,8 @@ export function ResourceGroupDetailView({
                 title="高级配置"
                 description="会话、组成员、授权、沙箱网络与状态条件，供技术人员使用；AI 工作环境在“智能体环境”中准备。"
               >
+                <Button onClick={() => reveal('members')}>定位组成员</Button>
+                <Button onClick={() => reveal('sessions')}>定位会话</Button>
                 <Button onClick={() => setAdvancedOpen((value) => !value)}>{advancedOpen ? '收起高级配置' : '展开高级配置'}</Button>
               </Section>
             </PanelBody>

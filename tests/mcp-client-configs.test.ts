@@ -15,6 +15,9 @@ describe('shared MCP client configuration', () => {
       serverName: 'agentenv-env-1',
       envVar: 'AGENTENV_MCP_TOKEN',
     })
+    expect(configs.find((row) => row.key === 'codex')?.powerShellSetup).toBe("$env:AGENTENV_MCP_TOKEN = 'secret'")
+    expect(configs.find((row) => row.key === 'curl')?.powerShellValue).toContain('Invoke-RestMethod')
+    expect(configs.find((row) => row.key === 'curl')?.powerShellValue).toContain('"method":"initialize"')
     expect(configs[0]?.value).toContain('agentenv-env-1')
     expect(configs.find((entry) => entry.key === 'codex')?.setup).toBe("export AGENTENV_MCP_TOKEN='secret'")
   })

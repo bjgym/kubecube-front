@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Form, Input, Modal, Select, Table, Tag, Tooltip, Typography, message } from 'antd'
 import { ChevronRight, Plus, RefreshCw, Search } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { AgentMemberView, ResourceGroup } from '@/types/agent'
 import type { AgentApi } from '@/api/agent'
 import { agentGroupsQueryKey, agentListsAllNamespaces, listGroupsForScope, type AgentScope } from '../scope'
@@ -447,10 +447,15 @@ export function MemberList({
                     <Button
                       type="link"
                       size="small"
-                      onClick={() => onAccessResource(row)}
+                      aria-label={'接入 AI · ' + row.kind + '/' + row.name}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        onAccessResource(row)
+                      }}
+                      data-member-access={row.uid || row.kind + '/' + row.name}
                       data-test={`member-access-${row.kind}-${row.name}`}
                     >
-                      接入 AI
+                      {showHint ? '进入详情并接入' : '接入 AI'}
                     </Button>
                   ) : null}
                   {canRelease(row.class, row.kind) ? (
@@ -463,7 +468,12 @@ export function MemberList({
                         onClick={() =>
                           Modal.confirm({
                             title: '移除成员',
-                            content: releaseMessage(row.kind, row.name),
+                            content:
+                              releaseMessage(row.kind, row.name) +
+                              ' 关联下级 ' +
+                              (buildMemberTree(declared, derived).find((item) => item.kind === row.kind && item.name === row.name)?.children
+                                ?.length ?? 0) +
+                              ' 项，请核对自动纳入范围。',
                             okText: '确认移除',
                             okButtonProps: { danger: true },
                             onOk: () => release(row.kind, row.name, row.apiVersion),
@@ -612,7 +622,7 @@ export function ResourceGroupsView({
   scope: AgentScope
   /** A namespace-grain workspace fixes the cluster and the readonly default mode. */
   restricted?: boolean
-  onOpenDetail: (group: ResourceGroup) => void
+  onOpenDetail: (group: ResourceGroup, focus?: string) => void
   createOpen: boolean
   onCreateOpenChange: (open: boolean) => void
 }) {
@@ -640,6 +650,41 @@ export function ResourceGroupsView({
     enabled: createOpen,
   })
   const createDenied = createPermission.data === false
+  const crossCluster = !restricted && selectedCluster !== scope.cluster
+  const lookup = useQuery({
+    queryKey: ['agent', 'namespace-check', selectedCluster, scope.namespace],
+    enabled: createOpen && crossCluster,
+    queryFn: async () => {
+      const { namespaceApi } = await import('@/api/cluster')
+      const result = await namespaceApi.list(selectedCluster, { fieldSelector: 'metadata.name=' + scope.namespace })
+      return result.items.some((item) => item.metadata.name === scope.namespace)
+    },
+  })
+  const blocked =
+    createDenied ||
+    createPermission.isFetching ||
+    createPermission.isError ||
+    (crossCluster && (lookup.data !== true || lookup.isFetching || lookup.isError || createPermission.data !== true))
+  const savedKey = JSON.stringify(agentGroupsQueryKey(scope))
+  const [filters, setFilters] = useState(
+    () =>
+      queryClient.getQueryData<{ keyword: string; pending: boolean; rows: string[]; page: number }>(['agent-view', savedKey]) ?? {
+        keyword: '',
+        pending: false,
+        rows: [],
+        page: 1,
+      },
+  )
+  useEffect(() => {
+    queryClient.setQueryData(['agent-view', savedKey], filters)
+  }, [queryClient, savedKey, filters])
+  const shown = groups.data?.items.filter(
+    (row) =>
+      (!filters.pending || groupStatus(row).phase !== 'Ready') &&
+      [row.metadata.name, row.metadata.namespace, row.spec.displayName].some((text) =>
+        text?.toLowerCase().includes(filters.keyword.trim().toLowerCase()),
+      ),
+  )
 
   const refresh = () => {
     void groups.refetch()
@@ -653,7 +698,7 @@ export function ResourceGroupsView({
       void message.error('请先选择一个空间，资源组创建在空间内')
       return
     }
-    if (createDenied) {
+    if (blocked) {
       void message.error(groupCreateDenied(scope.namespace))
       return
     }
@@ -714,13 +759,36 @@ export function ResourceGroupsView({
             </>
           }
         />
+        <div className="mb-2 flex flex-wrap gap-2">
+          <Input
+            allowClear
+            className="!max-w-xs"
+            aria-label="筛选资源组或空间"
+            placeholder="组名、显示名或命名空间"
+            value={filters.keyword}
+            onChange={(event) => setFilters({ ...filters, keyword: event.target.value, page: 1 })}
+          />
+          <Button
+            aria-pressed={filters.pending}
+            type={filters.pending ? 'primary' : 'default'}
+            onClick={() => setFilters({ ...filters, pending: !filters.pending, page: 1 })}
+          >
+            仅未就绪
+          </Button>
+        </div>
         <Table<ResourceGroup>
           className={cn('resource-groups-table', compact && 'resource-groups-compact')}
           tableLayout={compact ? 'fixed' : undefined}
           rowKey={(group) => group.metadata.uid || `${group.metadata.namespace || ''}/${group.metadata.name}`}
           loading={groups.isLoading}
-          dataSource={groups.data?.items}
-          pagination={false}
+          dataSource={shown}
+          pagination={{
+            current: filters.page,
+            pageSize: 20,
+            hideOnSinglePage: true,
+            showSizeChanger: false,
+            onChange: (page) => setFilters({ ...filters, page }),
+          }}
           size="small"
           locale={{ emptyText: '暂无资源组' }}
           onRow={(record) => ({
@@ -733,6 +801,8 @@ export function ResourceGroupsView({
             // group's page, where members, sessions and AI onboarding sit
             // together.
             expandedRowClassName: () => 'resource-group-members-row',
+            expandedRowKeys: filters.rows,
+            onExpandedRowsChange: (keys) => setFilters({ ...filters, rows: keys.map(String) }),
             expandIcon: ({ expanded, record, onExpand }) => (
               <Button
                 type="text"
@@ -755,6 +825,7 @@ export function ResourceGroupsView({
                 cluster={record.spec.cluster || scope.cluster}
                 restricted={restricted}
                 className="member-list-expanded"
+                onAccessResource={(row) => onOpenDetail(record, 'member:' + (row.uid || row.kind + '/' + row.name))}
                 onChanged={() => setWatchUntil(Date.now() + 35_000)}
               />
             ),
@@ -851,7 +922,7 @@ export function ResourceGroupsView({
         onCancel={() => onCreateOpenChange(false)}
         okText="创建"
         cancelText="取消"
-        okButtonProps={{ disabled: createDenied }}
+        okButtonProps={{ disabled: blocked }}
         destroyOnHidden
         data-test="create-resource-group-modal"
       >
@@ -863,9 +934,25 @@ export function ResourceGroupsView({
           description={
             restricted
               ? `受限工作空间不运行环境锚点，不能绑定环境；创建组后可以添加普通 Kubernetes 或自定义资源，并创建只读会话。资源组将创建于受限工作空间 ${scope.cluster} / ${scope.namespace}。`
-              : `把要交给 AI 使用的环境锚点、Kubernetes 资源或自定义资源加入组；例如绑定在线商城的环境锚点，环境及其资源会随锚点纳入。资源组将创建于 ${scope.cluster} / ${scope.namespace}。`
+              : `把要交给 AI 使用的环境锚点、Kubernetes 资源或自定义资源加入组；例如绑定在线商城的环境锚点，环境及其资源会随锚点纳入。资源组将创建于 ${selectedCluster} / ${scope.namespace}。`
           }
         />
+        {createPermission.isError || (crossCluster && blocked) ? (
+          <Alert
+            type="warning"
+            title={'尚未确认目标空间或创建权限 · ' + selectedCluster + ' / ' + scope.namespace}
+            action={
+              <Button
+                onClick={() => {
+                  void createPermission.refetch()
+                  if (crossCluster) void lookup.refetch()
+                }}
+              >
+                重新检查
+              </Button>
+            }
+          />
+        ) : null}
         {createDenied ? (
           <Alert
             className="mb-3"

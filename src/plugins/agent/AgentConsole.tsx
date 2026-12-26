@@ -105,7 +105,7 @@ export function AgentConsole({
   const legacyGroup = agentGroupFromSearch(search)
   const workspaceRequested = Boolean(rawParams.get('cluster') || rawParams.get('namespace'))
   const legacySessions =
-    !grainUnsupportedTab && Boolean(legacyGroup) && (!requestedTab || requestedTab === 'groups' || requestedTab === 'sessions')
+    !surface && !grainUnsupportedTab && Boolean(legacyGroup) && (!requestedTab || requestedTab === 'groups' || requestedTab === 'sessions')
   const legacyNamespace = rawParams.get('namespace') || scope.namespace
   useEffect(() => {
     if (!legacySessions) return
@@ -121,8 +121,14 @@ export function AgentConsole({
     queryFn: () => listGroupsForScope(api, scope),
     enabled: clusterReady && activeTab === 'groups' && !legacySessions && !grainUnsupportedTab,
   })
-  const openDetail = (group: ResourceGroup) =>
-    navigate(agentGroupDetailPath(group.metadata.namespace || scope.namespace, group.metadata.name, search))
+  const openDetail = (group: ResourceGroup, focus?: string) =>
+    navigate(
+      agentGroupDetailPath(
+        group.metadata.namespace || scope.namespace,
+        group.metadata.name,
+        agentSearchWith(search, { focus: focus || null }),
+      ),
+    )
   // A legacy /control/agent bookmark keeps its root path while its query
   // changes, so opening a record never remounts the surface that owns its
   // local action state. A sidebar surface keeps its own path.
@@ -180,7 +186,7 @@ export function AgentConsole({
       {restricted ? <AgentGrainNotice cluster={scope.cluster} namespace={scope.namespace} /> : null}
       {grainUnsupportedTab ? (
         <AgentGrainUnsupportedTabNotice
-          tab={grainUnsupportedTab === 'policies' ? 'policies' : 'approvals'}
+          tab={grainUnsupportedTab === 'sessions' ? 'sessions' : grainUnsupportedTab === 'policies' ? 'policies' : 'approvals'}
           onBackToGroups={() => navigate(agentTabPath('groups', search, { approval: null, request: null }))}
         />
       ) : (
@@ -219,7 +225,7 @@ export function AgentConsole({
                   restricted={restricted}
                   createDisabled={!scope.namespace}
                   onCreateGroup={() => setCreateGroupOpen(true)}
-                  onOpenGroup={openDetail}
+                  onOpenGroup={(group) => openDetail(group, group.status?.phase === 'Ready' ? 'sessions' : 'members')}
                 />
               ) : null}
               <ResourceGroupsView

@@ -117,6 +117,7 @@ export function agentGrainUnsupportedTab(search: string): AgentTab | null {
   const params = new URLSearchParams(search.replace(/^\?/, ''))
   const requested = params.get('tab')
   const approval = params.get('approval')
+  if (requested === 'sessions' && !params.get('group')) return 'sessions'
   if (requested === 'policies' || requested === 'policy' || ((!requested || requested === 'approvals') && approval === 'policy')) {
     return 'policies'
   }

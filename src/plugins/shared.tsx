@@ -74,7 +74,12 @@ export function NavGroup({
   icon?: ComponentType<{ size?: number }>
 }) {
   const [choice, setChoice] = useState<{ route: string; open: boolean }>()
-  const open = choice?.route === navProps.current ? choice.open : Boolean(navProps.containsActive)
+  const open =
+    navProps.area === 'platform' && navProps.containsActive
+      ? choice?.route === navProps.current
+        ? choice.open
+        : true
+      : (choice?.open ?? false)
   const contentId = useId()
   const hasChildren = Boolean(navProps.children)
   const depth = navProps.depth ?? 0
