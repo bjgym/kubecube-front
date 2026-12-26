@@ -1,3 +1,4 @@
+import { applyFormChanges } from './resource-draft'
 export type ContainerKind = 'normal' | 'init'
 export type EnvSource = 'value' | 'secretKeyRef' | 'configMapKeyRef' | 'fieldRef' | 'resourceFieldRef'
 export type ProbeMethod = 'httpGet' | 'tcpSocket' | 'exec'
@@ -9,6 +10,7 @@ export interface KeyValue {
 }
 
 export interface ContainerPortForm {
+  raw?: Record<string, unknown>
   name: string
   port: number
   protocol: 'TCP' | 'UDP' | 'SCTP'
@@ -89,6 +91,8 @@ export interface AffinityExpressionForm {
 }
 
 export interface AffinityTermForm {
+  weight?: number
+  raw?: Record<string, any>
   expressions: AffinityExpressionForm[]
   topologyKey: string
   namespace: string
@@ -144,10 +148,7 @@ export function newContainer(index = 1, kind: ContainerKind = 'normal'): Contain
 }
 
 export function lines(value: string): string[] {
-  return value
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
+  return value === '' ? [] : value.split(/\r?\n/)
 }
 
 export function buildEnv(rows: EnvVarForm[]): Array<Record<string, unknown>> {
@@ -156,7 +157,11 @@ export function buildEnv(rows: EnvVarForm[]): Array<Record<string, unknown>> {
     .map((row) => {
       if (row.source === 'value') return { name: row.name, value: row.value }
       if (row.source === 'fieldRef') return { name: row.name, valueFrom: { fieldRef: { fieldPath: row.refKey } } }
-      if (row.source === 'resourceFieldRef') return { name: row.name, valueFrom: { resourceFieldRef: { resource: row.refKey } } }
+      if (row.source === 'resourceFieldRef')
+        return {
+          name: row.name,
+          valueFrom: { resourceFieldRef: { resource: row.refKey, ...(row.refName ? { containerName: row.refName } : {}) } },
+        }
       const ref = { name: row.refName, key: row.refKey, optional: row.optional }
       return { name: row.name, valueFrom: row.source === 'secretKeyRef' ? { secretKeyRef: ref } : { configMapKeyRef: ref } }
     })
@@ -190,7 +195,7 @@ export function buildContainer(container: ContainerForm, existing?: Record<strin
       ? {
           ports: container.ports
             .filter((port) => port.port)
-            .map((port) => ({ name: port.name || undefined, containerPort: port.port, protocol: port.protocol })),
+            .map((port) => ({ ...port.raw, name: port.name || undefined, containerPort: port.port, protocol: port.protocol })),
         }
       : {}),
     resources: {
@@ -207,6 +212,14 @@ export function buildContainer(container: ContainerForm, existing?: Record<strin
       },
     },
   }
+  if (!container.ports.some((port) => port.port)) delete next.ports
+  for (const [group, key, value] of [
+    ['requests', 'cpu', container.cpuRequest],
+    ['requests', 'memory', container.memoryRequest],
+    ['limits', 'cpu', container.cpuLimit],
+    ['limits', 'memory', container.memoryLimit],
+  ] as const)
+    if (!value) delete next.resources[group][key]
   if (container.env.length) next.env = buildEnv(container.env)
   else if (existing?.env) next.env = []
   if (container.mounts.length)
@@ -232,6 +245,14 @@ export function buildContainer(container: ContainerForm, existing?: Record<strin
   if (liveness) next.livenessProbe = liveness
   if (readiness) next.readinessProbe = readiness
   if (startup) next.startupProbe = startup
+  if (existing) {
+    const initial = buildContainer(containerToForm(existing, container.kind))
+    const merged = applyFormChanges(existing, initial, next)
+    // An explicit removal also clears the last row for list-valued fields.
+    if (existing.env && !container.env.length) merged.env = []
+    if (existing.volumeMounts && !container.mounts.length) merged.volumeMounts = []
+    return merged
+  }
   return next
 }
 
@@ -330,30 +351,38 @@ function expressionsToKube(term: AffinityTermForm) {
     }))
 }
 
-function podTermsToKube(terms: AffinityTermForm[]) {
-  return terms
-    .filter((term) => term.expressions.some((expression) => expression.key))
-    .map((term) => ({
-      labelSelector: { matchExpressions: expressionsToKube(term) },
-      topologyKey: term.topologyKey || 'kubernetes.io/hostname',
-      ...(term.namespace ? { namespaces: [term.namespace] } : {}),
-    }))
-}
-
 export function buildAffinity(form: WorkloadPodForm): Record<string, unknown> | undefined {
-  const nodeTerms = form.nodeAffinity
-    .filter((term) => term.expressions.some((expression) => expression.key))
-    .map((term) => ({ matchExpressions: expressionsToKube(term) }))
-  const podAffinity = podTermsToKube(form.podAffinity)
-  const podAntiAffinity = podTermsToKube(form.podAntiAffinity)
-  if (!nodeTerms.length && !podAffinity.length && !podAntiAffinity.length) return undefined
-  return {
-    ...(nodeTerms.length ? { nodeAffinity: { requiredDuringSchedulingIgnoredDuringExecution: { nodeSelectorTerms: nodeTerms } } } : {}),
-    ...(podAffinity.length ? { podAffinity: { requiredDuringSchedulingIgnoredDuringExecution: podAffinity } } : {}),
-    ...(podAntiAffinity.length ? { podAntiAffinity: { requiredDuringSchedulingIgnoredDuringExecution: podAntiAffinity } } : {}),
+  const result: Record<string, unknown> = {}
+  for (const field of ['nodeAffinity', 'podAffinity', 'podAntiAffinity'] as const) {
+    const node = field === 'nodeAffinity'
+    const required: unknown[] = [],
+      preferred: unknown[] = []
+    for (const term of form[field]) {
+      const raw = term.raw || {}
+      const expressions = expressionsToKube(term)
+      if (!expressions.length && !term.raw) continue
+      const selector = { ...(node ? raw : raw.labelSelector), ...(expressions.length ? { matchExpressions: expressions } : {}) }
+      if (!expressions.length) delete selector.matchExpressions
+      const rule = node
+        ? selector
+        : {
+            ...raw,
+            labelSelector: selector,
+            topologyKey: term.topologyKey || 'kubernetes.io/hostname',
+            ...(term.namespace ? { namespaces: term.namespace.split(/[\s,]+/).filter(Boolean) } : {}),
+          }
+      if (!node && !term.namespace) delete rule.namespaces
+      if (term.weight) preferred.push({ weight: term.weight, [node ? 'preference' : 'podAffinityTerm']: rule })
+      else required.push(rule)
+    }
+    if (required.length || preferred.length)
+      result[field] = {
+        ...(required.length ? { requiredDuringSchedulingIgnoredDuringExecution: node ? { nodeSelectorTerms: required } : required } : {}),
+        ...(preferred.length ? { preferredDuringSchedulingIgnoredDuringExecution: preferred } : {}),
+      }
   }
+  return Object.keys(result).length ? result : undefined
 }
-
 function probeToForm(probe: Record<string, any> | undefined): ProbeForm {
   const base = newProbe()
   if (!probe) return base
@@ -386,6 +415,7 @@ export function containerToForm(item: Record<string, any>, kind: ContainerKind):
     ports:
       Array.isArray(item.ports) && item.ports.length
         ? item.ports.map((port: Record<string, any>) => ({
+            raw: port,
             name: String(port.name || ''),
             port: Number(port.containerPort || 0),
             protocol: port.protocol || 'TCP',
@@ -411,7 +441,7 @@ export function containerToForm(item: Record<string, any>, kind: ContainerKind):
         name: String(entry.name || ''),
         source,
         value: String(entry.value || ''),
-        refName: String(ref.name || ''),
+        refName: String(ref.name || valueFrom.resourceFieldRef?.containerName || ''),
         refKey: String(ref.key || valueFrom.fieldRef?.fieldPath || valueFrom.resourceFieldRef?.resource || ''),
         optional: Boolean(ref.optional),
       }
@@ -452,6 +482,13 @@ export function podFormFromSpec(
   model.nodeAffinity = affinityFromSpec(affinity.nodeAffinity?.requiredDuringSchedulingIgnoredDuringExecution?.nodeSelectorTerms)
   model.podAffinity = affinityFromSpec(affinity.podAffinity?.requiredDuringSchedulingIgnoredDuringExecution)
   model.podAntiAffinity = affinityFromSpec(affinity.podAntiAffinity?.requiredDuringSchedulingIgnoredDuringExecution)
+  for (const key of ['nodeAffinity', 'podAffinity', 'podAntiAffinity'] as const) {
+    const prefs = affinity[key]?.preferredDuringSchedulingIgnoredDuringExecution || []
+    for (const pref of prefs) {
+      const [term] = affinityFromSpec([pref.preference ?? pref.podAffinityTerm ?? {}])
+      if (term) model[key].push({ ...term, weight: Number(pref.weight) || 1 })
+    }
+  }
   model.volumes = (Array.isArray(spec.volumes) ? spec.volumes : []).map((volume: Record<string, any>) => {
     if (volume.persistentVolumeClaim)
       return {
@@ -502,8 +539,8 @@ export function podFormFromSpec(
   if (configKey === 'deployments') {
     const strategy = workloadSpec?.strategy || {}
     model.strategyType = strategy.type === 'Recreate' ? 'Recreate' : 'RollingUpdate'
-    model.maxUnavailable = String(strategy.rollingUpdate?.maxUnavailable || '25%')
-    model.maxSurge = String(strategy.rollingUpdate?.maxSurge || '25%')
+    model.maxUnavailable = String(strategy.rollingUpdate?.maxUnavailable ?? '25%')
+    model.maxSurge = String(strategy.rollingUpdate?.maxSurge ?? '25%')
   }
   if (configKey === 'statefulsets' || configKey === 'daemonsets') {
     const strategy = workloadSpec?.updateStrategy || {}
@@ -554,8 +591,9 @@ function expressionsFromKube(expressions: Array<Record<string, any>> | undefined
 
 function affinityFromSpec(terms: Array<Record<string, any>> | undefined): AffinityTermForm[] {
   return (Array.isArray(terms) ? terms : []).map((term) => ({
+    raw: term,
     expressions: expressionsFromKube(term.labelSelector?.matchExpressions || term.matchExpressions),
     topologyKey: String(term.topologyKey || 'kubernetes.io/hostname'),
-    namespace: String(term.namespaces?.[0] || ''),
+    namespace: String(term.namespaces?.join(', ') || ''),
   }))
 }

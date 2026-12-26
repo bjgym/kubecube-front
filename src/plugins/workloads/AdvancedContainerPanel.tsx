@@ -1,3 +1,5 @@
+import { lines } from '@/domain/workload'
+import { probeIssue } from '@/domain/workload-checks'
 import { Button, Input, InputNumber, Select, Switch, Typography } from 'antd'
 import { Minus, Plus } from 'lucide-react'
 import { Card, Field, FieldGrid, GroupTitle, RowGrid } from '@/shell/components/primitives.tsx'
@@ -33,7 +35,17 @@ const PROTOCOLS: Array<{ value: 'TCP' | 'UDP' | 'SCTP' }> = [{ value: 'TCP' }, {
  * The model already had all of it (`domain/workload.ts`); this is only the
  * surface that edits it.
  */
-export function AdvancedContainerPanel({ container, onChange }: { container: ContainerForm; onChange: (next: ContainerForm) => void }) {
+export function AdvancedContainerPanel({
+  container,
+  containerIndex,
+  volumes,
+  onChange,
+}: {
+  container: ContainerForm
+  containerIndex: number
+  volumes: string[]
+  onChange: (next: ContainerForm) => void
+}) {
   const patch = (next: Partial<ContainerForm>) => onChange({ ...container, ...next })
 
   return (
@@ -52,6 +64,7 @@ export function AdvancedContainerPanel({ container, onChange }: { container: Con
             min={1}
             max={65535}
             className="w-full"
+            id={'port-' + index + '-' + containerIndex}
             placeholder="容器端口"
             value={port.port || undefined}
             onChange={(value) =>
@@ -79,6 +92,7 @@ export function AdvancedContainerPanel({ container, onChange }: { container: Con
       {container.env.map((env, index) => (
         <RowGrid className="mb-2" key={index}>
           <Input
+            id={'env-' + index + '-' + containerIndex}
             value={env.name}
             placeholder="变量名"
             onChange={(event) =>
@@ -100,32 +114,40 @@ export function AdvancedContainerPanel({ container, onChange }: { container: Con
             />
           ) : (
             <>
-              <Input
-                value={env.refName}
-                placeholder={env.source === 'fieldRef' || env.source === 'resourceFieldRef' ? '字段路径' : '来源对象名称'}
-                onChange={(event) =>
-                  patch({ env: container.env.map((item, i) => (i === index ? { ...item, refName: event.target.value } : item)) })
-                }
-              />
-              {env.source !== 'fieldRef' ? (
+              {env.source !== 'fieldRef' && (
                 <Input
-                  value={env.refKey}
-                  placeholder={env.source === 'resourceFieldRef' ? '资源名' : '键'}
+                  value={env.refName}
+                  placeholder={env.source === 'resourceFieldRef' ? '容器名称（可选）' : '来源对象名称'}
                   onChange={(event) =>
-                    patch({ env: container.env.map((item, i) => (i === index ? { ...item, refKey: event.target.value } : item)) })
+                    patch({ env: container.env.map((item, i) => (i === index ? { ...item, refName: event.target.value } : item)) })
                   }
                 />
-              ) : null}
+              )}
+              <Input
+                value={env.refKey}
+                placeholder={
+                  env.source === 'resourceFieldRef'
+                    ? '资源，例如 limits.cpu'
+                    : env.source === 'fieldRef'
+                      ? '字段路径，例如 metadata.name'
+                      : '键'
+                }
+                onChange={(event) =>
+                  patch({ env: container.env.map((item, i) => (i === index ? { ...item, refKey: event.target.value } : item)) })
+                }
+              />
             </>
           )}
-          <label className="flex items-center gap-1 text-xs text-ink-weak">
-            <Switch
-              size="small"
-              checked={env.optional}
-              onChange={(optional) => patch({ env: container.env.map((item, i) => (i === index ? { ...item, optional } : item)) })}
-            />
-            可选
-          </label>
+          {(env.source === 'secretKeyRef' || env.source === 'configMapKeyRef') && (
+            <label className="flex items-center gap-1 text-xs text-ink-weak">
+              <Switch
+                size="small"
+                checked={env.optional}
+                onChange={(optional) => patch({ env: container.env.map((item, i) => (i === index ? { ...item, optional } : item)) })}
+              />
+              可选
+            </label>
+          )}
           <Button
             type="text"
             danger
@@ -144,16 +166,19 @@ export function AdvancedContainerPanel({ container, onChange }: { container: Con
         添加环境变量
       </Button>
       <GroupTitle span={false}>挂载卷</GroupTitle>
+      <p>先在 Pod 设置定义卷。挂载路径请填绝对路径，子路径为卷内相对路径，启用只读后容器不能写入。</p>
       {container.mounts.map((mount, index) => (
         <RowGrid className="mb-2" key={index}>
-          <Input
-            value={mount.volumeName}
-            placeholder="卷名称（在 Pod 设置里定义）"
-            onChange={(event) =>
-              patch({ mounts: container.mounts.map((item, i) => (i === index ? { ...item, volumeName: event.target.value } : item)) })
-            }
+          <Select
+            showSearch
+            options={volumes.filter(Boolean).map((value) => ({ value }))}
+            value={mount.volumeName || undefined}
+            placeholder="选择已定义卷"
+            onChange={(volumeName) => patch({ mounts: container.mounts.map((item, i) => (i === index ? { ...item, volumeName } : item)) })}
           />
           <Input
+            id={'mount-' + index + '-' + containerIndex}
+            status={mount.mountPath.startsWith('/') && volumes.includes(mount.volumeName) ? undefined : 'error'}
             value={mount.mountPath}
             placeholder="/data"
             onChange={(event) =>
@@ -212,6 +237,10 @@ export function AdvancedContainerPanel({ container, onChange }: { container: Con
             onChange={(event) => patch({ args: event.target.value })}
           />
         </Field>
+        <pre className="col-span-full overflow-auto">
+          command = {JSON.stringify(lines(container.command))}
+          {'\n'}args = {JSON.stringify(lines(container.args))}
+        </pre>
       </FieldGrid>
 
       {(['liveness', 'readiness', 'startup'] as const).map((kind) => {
@@ -219,7 +248,10 @@ export function AdvancedContainerPanel({ container, onChange }: { container: Con
         const label = kind === 'liveness' ? '存活探针' : kind === 'readiness' ? '就绪探针' : '启动探针'
         const update = (next: Partial<ProbeForm>) => patch({ [kind]: { ...probe, ...next } })
         return (
-          <div key={kind}>
+          <div key={kind} tabIndex={-1} id={kind + '-' + containerIndex}>
+            {probeIssue(probe, kind === 'readiness') && (
+              <Typography.Text type="danger">{probeIssue(probe, kind === 'readiness')}</Typography.Text>
+            )}
             <GroupTitle span={false}>{label}</GroupTitle>
             <div className="mb-2 flex items-center gap-2">
               <Switch checked={probe.enabled} onChange={(enabled) => update({ enabled })} />
@@ -234,7 +266,13 @@ export function AdvancedContainerPanel({ container, onChange }: { container: Con
                 </Field>
                 {probe.method === 'exec' ? (
                   <Field label="执行命令">
-                    <Input value={probe.command} placeholder="每行一个参数" onChange={(event) => update({ command: event.target.value })} />
+                    <Input.TextArea
+                      rows={3}
+                      value={probe.command}
+                      placeholder="每行一个参数"
+                      onChange={(event) => update({ command: event.target.value })}
+                    />
+                    <pre>{JSON.stringify(lines(probe.command))}</pre>
                   </Field>
                 ) : (
                   <>
@@ -297,6 +335,7 @@ export function AdvancedContainerPanel({ container, onChange }: { container: Con
                   <InputNumber
                     min={1}
                     className="w-full"
+                    max={kind === 'readiness' ? undefined : 1}
                     value={probe.successThreshold}
                     onChange={(value) => update({ successThreshold: Number(value ?? 1) })}
                   />

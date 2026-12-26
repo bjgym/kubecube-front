@@ -6,16 +6,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { resourceApi } from '@/api/resource'
 import { useResourceDefinition } from '@/api/resource-catalog'
 import { defaultResourceYaml, getResourceConfig, type ResourceConfig } from '@/config/resources'
-import { buildBaseResource, newResourceFormBase, resourceFormBase } from '@/domain/resource-editor/shared'
-import type { ResourceFormBase } from '@/domain/resource-editor/types'
-import { secretFormAdapter, type SecretForm } from '@/domain/resource-editor/adapters/secret'
-import { serviceFormAdapter, type ServiceForm } from '@/domain/resource-editor/adapters/service'
-import { mergeIngressSpec, type IngressRuleForm, type IngressTlsForm } from '@/domain/ingress'
-import { containerToForm, newContainer, podFormFromSpec, type ContainerForm, type WorkloadPodForm } from '@/domain/workload'
+import { newContainer } from '@/domain/workload'
+import { GUIDED_KEYS, guideState, readEditorSource, guideIssue, renameResource, formObject, type GuideState } from '@/domain/guided-editor'
+import { cpuSummary, type GuideIssue } from '@/domain/workload-checks'
+import { changedLines } from '@/domain/resource-actions'
+import { cronPreview } from '@/domain/cron-preview'
 import { formFingerprint, isDirty } from '@/domain/leave-guard'
-import { buildWorkloadSpec, isWorkloadKey } from '@/domain/workload-spec'
-import { logConfigFormFromResource, logConfigSpec } from '@/domain/logconfig-form'
-import type { LogConfigForm } from '@/domain/logconfig-form'
+
 import { LogConfigGuide } from './LogConfigGuide'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { MonacoYamlEditor } from '@/shell/components/MonacoYamlEditor'
@@ -27,181 +24,8 @@ import { PodSettingsPanel } from './PodSettingsPanel'
 import { useScopeState } from '@/shell/scope-service'
 import type { PageProps } from '@/shell/ui-service'
 import type { KubeResource } from '@/types/api'
-import { fromYAML, toYAML, validateYAML } from '@/utils/yaml'
+import { toYAML, validateYAML } from '@/utils/yaml'
 import { record, resourceContext, scopeReady, scopedPath, userFacingError } from '../shared'
-
-const GUIDED_KEYS = new Set([
-  'deployments',
-  'statefulsets',
-  'daemonsets',
-  'cronjobs',
-  'jobs',
-  'services',
-  'ingresses',
-  'configmaps',
-  'secrets',
-  'persistentvolumeclaims',
-  'logconfigs',
-])
-
-interface GuideState {
-  base: ResourceFormBase
-  replicas: number
-  schedule: string
-  containers: ContainerForm[]
-  pod: WorkloadPodForm
-  service?: ServiceForm
-  secret?: SecretForm
-  data: Array<{ key: string; value: string }>
-  ingress: {
-    className: string
-    rules: IngressRuleForm[]
-    tls: IngressTlsForm[]
-  }
-  logConfig: LogConfigForm
-  pvc: {
-    storage: string
-    storageClass: string
-    accessMode: 'ReadWriteOnce' | 'ReadOnlyMany' | 'ReadWriteMany'
-  }
-}
-
-function defaultContainer(): ContainerForm {
-  const container = newContainer(1)
-  container.image = 'nginx:1.27'
-  return container
-}
-
-function guideState(config: ResourceConfig, existing: KubeResource | undefined, namespace: string): GuideState {
-  const base = existing ? resourceFormBase(existing) : { ...newResourceFormBase(), namespace }
-  if (!base.name) {
-    base.name = config.key === 'ingresses' ? 'example-ingress' : 'example-app'
-    base.labels[0]!.value = base.name
-  }
-  const spec = record(existing?.spec)
-  const podSpec = record(record(spec.template).spec)
-  const cronPodSpec = record(record(record(record(spec.jobTemplate).spec).template).spec)
-  const normalContainers = Array.isArray(podSpec.containers)
-    ? podSpec.containers
-    : Array.isArray(cronPodSpec.containers)
-      ? cronPodSpec.containers
-      : Array.isArray(spec.containers)
-        ? spec.containers
-        : []
-  const initContainers = Array.isArray(podSpec.initContainers) ? podSpec.initContainers : []
-  const containers =
-    normalContainers.length || initContainers.length
-      ? [
-          ...normalContainers.map((container: unknown) => containerToForm(record(container), 'normal')),
-          ...initContainers.map((container: unknown) => containerToForm(record(container), 'init')),
-        ]
-      : [defaultContainer()]
-  const serviceForm = existing ? serviceFormAdapter.fillForm(existing) : { ...serviceFormAdapter.createEmptyForm(), namespace }
-  const secretForm = existing ? secretFormAdapter.fillForm(existing) : { ...secretFormAdapter.createEmptyForm(), namespace }
-  const ingressRules: IngressRuleForm[] = Array.isArray(spec.rules)
-    ? spec.rules.map((ruleValue: unknown) => {
-        const rule = record(ruleValue)
-        return {
-          host: String(rule.host || ''),
-          paths: (Array.isArray(record(rule.http).paths) ? record(rule.http).paths : []).map((pathValue: unknown) => {
-            const path = record(pathValue)
-            return {
-              path: String(path.path || '/'),
-              pathType: path.pathType || 'Prefix',
-              serviceName: String(record(record(path.backend).service).name || ''),
-              servicePort: Number(record(record(record(path.backend).service).port).number || 80),
-            }
-          }),
-        }
-      })
-    : [{ host: '', paths: [{ path: '/', pathType: 'Prefix', serviceName: '', servicePort: 80 }] }]
-  return {
-    base,
-    replicas: Number(spec.replicas ?? 1),
-    schedule: String(spec.schedule || '0 2 * * *'),
-    containers,
-    // The Pod-level form starts from what the object already holds: it is
-    // shown only once the wizard grows the controls, and until then the
-    // builder simply carries the stored values through untouched.
-    logConfig: logConfigFormFromResource(existing),
-    pod: podFormFromSpec(
-      record(record(record(record(spec.jobTemplate).spec).template).spec).containers
-        ? record(record(spec.jobTemplate).spec).template?.spec
-        : podSpec,
-      spec,
-      config.key,
-    ),
-    service: serviceForm,
-    secret: secretForm,
-    data: existing?.data
-      ? Object.entries(existing.data).map(([key, value]) => ({ key, value }))
-      : [{ key: 'app.properties', value: 'key=value' }],
-    ingress: {
-      className: String(spec.ingressClassName || 'nginx'),
-      rules: ingressRules,
-      tls: Array.isArray(spec.tls)
-        ? spec.tls.map((tlsValue: unknown) => {
-            const tls = record(tlsValue)
-            return { hosts: Array.isArray(tls.hosts) ? tls.hosts.join(', ') : '', secretName: String(tls.secretName || '') }
-          })
-        : [],
-    },
-    pvc: {
-      storage: String(record(record(spec.resources).requests).storage || '10Gi'),
-      storageClass: String(spec.storageClassName || ''),
-      accessMode: Array.isArray(spec.accessModes) ? spec.accessModes[0] || 'ReadWriteOnce' : 'ReadWriteOnce',
-    },
-  }
-}
-
-function syncBase<T extends ResourceFormBase>(form: T, base: ResourceFormBase): T {
-  return { ...form, name: base.name, namespace: base.namespace, labels: base.labels }
-}
-
-function buildGuidedResource(config: ResourceConfig, state: GuideState, existing?: KubeResource): KubeResource {
-  if (config.key === 'services' && state.service) {
-    return serviceFormAdapter.buildResource(syncBase(state.service, state.base), existing)
-  }
-  if (config.key === 'secrets' && state.secret) {
-    return secretFormAdapter.buildResource(syncBase(state.secret, state.base), existing)
-  }
-  const base = buildBaseResource(config, state.base, existing)
-  if (isWorkloadKey(config.key)) {
-    // The workload kinds share one builder with the domain layer, where the
-    // rules the editor has to keep are testable: a stored selector is never
-    // rewritten, the Pod template's annotations and Pod-level fields survive,
-    // and a Job gets the restart policy its Pod template requires.
-    base.spec = buildWorkloadSpec({
-      key: config.key,
-      name: state.base.name,
-      replicas: state.replicas,
-      schedule: state.schedule,
-      containers: state.containers,
-      pod: state.pod,
-      existingSpec: record(existing?.spec),
-      existing,
-    })
-  } else if (config.key === 'configmaps') {
-    base.data = Object.fromEntries(state.data.filter((item) => item.key).map((item) => [item.key, item.value]))
-  } else if (config.key === 'ingresses') {
-    base.spec = mergeIngressSpec(record(base.spec), {
-      className: state.ingress.className,
-      rules: state.ingress.rules,
-      tls: state.ingress.tls,
-      editing: Boolean(existing),
-    })
-  } else if (config.key === 'logconfigs') {
-    base.spec = logConfigSpec(state.logConfig)
-  } else if (config.key === 'persistentvolumeclaims') {
-    base.spec = {
-      ...record(base.spec),
-      accessModes: [state.pvc.accessMode],
-      ...(state.pvc.storageClass ? { storageClassName: state.pvc.storageClass } : {}),
-      resources: { requests: { storage: state.pvc.storage } },
-    }
-  }
-  return base
-}
 
 function imageRows(resource: KubeResource | undefined): Array<{ name: string; image: string }> {
   const containers = record(record(record(record(resource?.spec).template).spec)).containers
@@ -214,30 +38,31 @@ function imageRows(resource: KubeResource | undefined): Array<{ name: string; im
 function GuidedResourceEditor({
   config,
   existing,
-  namespace,
-  onChange,
+  editing,
+  state,
+  issue,
+  patch,
 }: {
   config: ResourceConfig
   existing?: KubeResource
-  namespace: string
-  onChange: (resource: KubeResource) => void
+  editing: boolean
+  state: GuideState
+  issue?: GuideIssue
+  patch: (change: Partial<GuideState>) => void
 }) {
-  const [state, setState] = useState<GuideState>(() => guideState(config, existing, namespace))
-  const resource = useMemo(() => buildGuidedResource(config, state, existing), [config, existing, state])
-  useEffect(() => {
-    onChange(resource)
-  }, [onChange, resource])
-
-  const patch = (next: Partial<GuideState>) => setState((current) => ({ ...current, ...next }))
+  const namespace = state.base.namespace
+  const lastNormal = state.containers.filter((c) => c.kind === 'normal').length === 1
+  const selector = state.selector ?? (!['cronjobs', 'jobs'].includes(config.key) ? { matchLabels: { app: state.base.name } } : undefined)
 
   return (
     <FieldGrid>
       <Field label="资源名称">
         <Input
           value={state.base.name}
-          disabled={Boolean(existing)}
+          id="resource-name"
+          disabled={editing}
           placeholder="例如 order-service"
-          onChange={(event) => patch({ base: { ...state.base, name: event.target.value } })}
+          onChange={(e) => patch(renameResource(state, e.target.value))}
         />
       </Field>
       <Field label="命名空间">
@@ -250,25 +75,46 @@ function GuidedResourceEditor({
       ) : null}
       {config.key === 'cronjobs' ? (
         <Field label="Cron 调度规则">
-          <Input value={state.schedule} onChange={(event) => patch({ schedule: event.target.value })} />
+          <Input id="schedule" value={state.schedule} onChange={(e) => patch({ schedule: e.target.value })} />
+          <p>下次触发 {cronPreview(state.schedule, record(existing?.spec).timeZone) || '无法预览，请核对五段 Cron 表达式及时区'}</p>
         </Field>
       ) : null}
-      <Field label="标签" full>
-        <KeyValueEditor
-          entries={state.base.labels}
-          onChange={(labels) => patch({ base: { ...state.base, labels } })}
-          keyPlaceholder="标签键"
-          valuePlaceholder="标签值"
-        />
+      <Field label="资源标签" full>
+        <div id="resource-labels">
+          <KeyValueEditor
+            entries={state.base.labels}
+            onChange={(labels) => patch({ base: { ...state.base, labels }, labelsTouched: true })}
+            keyPlaceholder="标签键"
+            valuePlaceholder="标签值"
+          />
+        </div>
       </Field>
 
       {['deployments', 'statefulsets', 'daemonsets', 'cronjobs', 'jobs'].includes(config.key) ? (
         <>
+          <Field label="Pod 标签" full>
+            <div id="pod-labels">
+              <KeyValueEditor
+                entries={state.podLabels}
+                onChange={(podLabels) => patch({ podLabels, podLabelsTouched: true })}
+                keyPlaceholder="Pod 标签键"
+                valuePlaceholder="Pod 标签值"
+              />
+            </div>
+          </Field>
+          <Field label="Pod 选择器" full>
+            <code>{selector ? JSON.stringify(selector) : '由 Job 控制器生成'}</code>
+          </Field>
           <Divider className="col-span-full" size="small" />
+          <p className="col-span-full">
+            CPU 单位为核或毫核（500m 为 0.5 核），内存示例为 512Mi。未修改即沿用原值，清空会移除对应配置。
+            {cpuSummary(state.containers, state.replicas)}
+          </p>
           <div className="col-span-full">
             <Space className="mb-3">
               <Typography.Text strong>容器</Typography.Text>
               <Button
+                id="add-container"
                 size="small"
                 icon={<Plus size={13} />}
                 onClick={() => patch({ containers: [...state.containers, newContainer(state.containers.length + 1)] })}
@@ -286,6 +132,8 @@ function GuidedResourceEditor({
             {state.containers.map((container, index) => (
               <RowGrid className="mb-2" key={index}>
                 <Input
+                  id={'container-' + index}
+                  aria-label={'容器名称 ' + (index + 1)}
                   value={container.name}
                   placeholder="容器名称"
                   onChange={(event) =>
@@ -297,6 +145,8 @@ function GuidedResourceEditor({
                   }
                 />
                 <Input
+                  id={'image-' + index}
+                  aria-label={container.name + ' 镜像'}
                   value={container.image}
                   placeholder="registry/image:tag"
                   onChange={(event) =>
@@ -308,6 +158,7 @@ function GuidedResourceEditor({
                   }
                 />
                 <Select
+                  disabled={lastNormal && container.kind === 'normal'}
                   value={container.kind}
                   options={[
                     { label: '业务', value: 'normal' },
@@ -317,44 +168,49 @@ function GuidedResourceEditor({
                     patch({ containers: state.containers.map((item, itemIndex) => (itemIndex === index ? { ...item, kind } : item)) })
                   }
                 />
-                <Input
-                  value={container.cpuRequest}
-                  placeholder="CPU 请求"
-                  onChange={(event) =>
-                    patch({
-                      containers: state.containers.map((item, itemIndex) =>
-                        itemIndex === index ? { ...item, cpuRequest: event.target.value } : item,
-                      ),
-                    })
-                  }
-                />
-                <Input
-                  value={container.memoryRequest}
-                  placeholder="内存请求"
-                  onChange={(event) =>
-                    patch({
-                      containers: state.containers.map((item, itemIndex) =>
-                        itemIndex === index ? { ...item, memoryRequest: event.target.value } : item,
-                      ),
-                    })
-                  }
-                />
+                {(
+                  [
+                    ['cpuRequest', 'CPU 请求'],
+                    ['memoryRequest', '内存请求'],
+                    ['cpuLimit', 'CPU 限制'],
+                    ['memoryLimit', '内存限制'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label className="text-xs" key={key}>
+                    {label}
+                    <Input
+                      aria-label={label}
+                      value={container[key]}
+                      placeholder={label}
+                      onChange={(event) =>
+                        patch({
+                          containers: state.containers.map((item, i) => (i === index ? { ...item, [key]: event.target.value } : item)),
+                        })
+                      }
+                    />
+                  </label>
+                ))}
                 <Button
                   danger
                   type="text"
                   icon={<Minus size={14} />}
-                  disabled={state.containers.length === 1}
+                  disabled={lastNormal && container.kind === 'normal'}
+                  aria-label={'删除容器 ' + (container.name || index + 1)}
                   onClick={() => patch({ containers: state.containers.filter((_item, itemIndex) => itemIndex !== index) })}
                 />
               </RowGrid>
             ))}
             <Collapse
+              key={'advanced' + issue?.target}
+              defaultActiveKey={issue?.panel && issue.panel !== 'pod' ? [issue.panel] : []}
               className="w-full"
               items={state.containers.map((container, index) => ({
                 key: String(index),
                 label: `容器高级设置：端口、环境变量、挂载、启动命令与探针（${container.name || `第 ${index + 1} 个`}）`,
                 children: (
                   <AdvancedContainerPanel
+                    containerIndex={index}
+                    volumes={[...state.pod.volumes, ...state.pod.volumeClaimTemplates].map((v) => v.name)}
                     container={container}
                     onChange={(next) =>
                       patch({ containers: state.containers.map((item, itemIndex) => (itemIndex === index ? next : item)) })
@@ -365,12 +221,22 @@ function GuidedResourceEditor({
             />
 
             <Collapse
+              key={'pod' + issue?.target}
+              defaultActiveKey={issue?.panel === 'pod' ? ['pod'] : []}
               className="w-full"
               items={[
                 {
                   key: 'pod',
                   label: 'Pod 设置：存储卷、拉取凭据、调度、亲和性与更新策略',
-                  children: <PodSettingsPanel pod={state.pod} configKey={config.key} onChange={(pod) => patch({ pod })} />,
+                  children: (
+                    <PodSettingsPanel
+                      containers={state.containers}
+                      editing={editing}
+                      pod={state.pod}
+                      configKey={config.key}
+                      onChange={(pod) => patch({ pod })}
+                    />
+                  ),
                 },
               ]}
             />
@@ -861,16 +727,13 @@ function ResourceEditorBody({
   const queryClient = useQueryClient()
   const guided = GUIDED_KEYS.has(config.key)
   const [mode, setMode] = useState<'guided' | 'yaml'>(guided ? 'guided' : 'yaml')
-  // The object the form opened from. Guided editors build their form from the
-  // same helper, so this is the untouched baseline for both views.
-  const initialResource = useMemo(
-    () =>
-      guided
-        ? buildGuidedResource(config, guideState(config, existing, scope.namespace), existing)
-        : existing || defaultResourceYaml(config, scope.namespace),
-    // The fingerprint is captured once: it describes the form as it opened.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
+  const [source, setSource] = useState(existing)
+  const [state, setState] = useState(() => guideState(config, existing, scope.namespace))
+  const [issue, setIssue] = useState<GuideIssue>()
+  const [initialResource] = useState(() => existing ?? (guided ? formObject(config, state) : defaultResourceYaml(config, scope.namespace)))
+  const guidedResource = useMemo(
+    () => (guided ? formObject(config, state, source, Boolean(name)) : initialResource),
+    [config, guided, initialResource, name, source, state],
   )
   const initialImages = useMemo(
     () => imageRows(existing),
@@ -883,7 +746,7 @@ function ResourceEditorBody({
     [initialImages, initialResource],
   )
   const [yamlContent, setYamlContent] = useState(() => toYAML(initialResource))
-  const [guidedResource, setGuidedResource] = useState<KubeResource | undefined>()
+
   const [images, setImages] = useState(() => initialImages)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
@@ -894,6 +757,47 @@ function ResourceEditorBody({
   const saved = useRef(false)
   const ready = scopeReady(scope, config)
   const editing = Boolean(name)
+  const imageChanged =
+    images.some((item, index) => item.image !== initialImages[index]?.image) &&
+    images.every((item) => item.image.trim() && !/\s/.test(item.image))
+  const patch = (next: Partial<GuideState>) => {
+    setState((prev) => ({ ...prev, ...next }))
+    setError('')
+  }
+  const switchMode = (next: 'guided' | 'yaml') => {
+    try {
+      if (next === 'guided') {
+        const proposed = readEditorSource(config, yamlContent, scope.namespace, existing)
+        const parsed = guideState(config, proposed, scope.namespace)
+        formObject(config, parsed, proposed, editing)
+        setSource(proposed)
+        setState(parsed)
+      } else {
+        const invalid = guideIssue(config, state, source)
+        if (invalid) {
+          highlight(invalid)
+          return
+        }
+        setYamlContent(toYAML(guidedResource))
+      }
+      setError('')
+      setIssue(undefined)
+      setMode(next)
+    } catch (reason) {
+      setError('无法切换表单，YAML 已保留。' + userFacingError(reason))
+    }
+  }
+  function highlight(problem: GuideIssue) {
+    setIssue(problem)
+    setError(problem.message)
+    requestAnimationFrame(() => {
+      const target = document.getElementById(problem.target)
+      if (!target) return
+      const first = target.querySelector<HTMLElement>('input:not([disabled]),textarea:not([disabled]),button:not([disabled])') ?? target
+      first.focus()
+      first.scrollIntoView({ block: 'center' })
+    })
+  }
   const context = resourceContext(scope, name)
   // Leaving with a changed form asks first. The comparison follows whichever
   // view is active — the guided builder's resource or the YAML text — plus the
@@ -911,6 +815,7 @@ function ResourceEditorBody({
   const submitMutation = useMutation({
     mutationFn: async () => {
       if (updateImage) {
+        if (!imageChanged) throw new Error('请填写有效且有变化的镜像地址')
         const containers = record(record(record(record(existing?.spec).template).spec)).containers
         const current = Array.isArray(containers) ? containers : []
         const result = await resourceApi.patch(
@@ -932,11 +837,7 @@ function ResourceEditorBody({
         )
         return { result, targetName: name || '' }
       }
-      const resource =
-        mode === 'yaml'
-          ? fromYAML<KubeResource>(yamlContent)
-          : guidedResource || buildGuidedResource(config, guideState(config, existing, scope.namespace), existing)
-      if (!resource.metadata?.name) throw new Error('资源必须包含 metadata.name')
+      const resource = mode === 'yaml' ? readEditorSource(config, yamlContent, scope.namespace, existing) : guidedResource
       const target = resourceContext(scope, editing ? name || resource.metadata.name : resource.metadata.name)
       const result = editing
         ? await resourceApi.replace(effectiveConfig, target, resource)
@@ -946,8 +847,22 @@ function ResourceEditorBody({
     onSuccess: async ({ targetName }) => {
       saved.current = true
       void message.success(updateImage ? '滚动更新已触发' : editing ? '资源配置已保存并应用' : '资源创建成功')
-      await queryClient.invalidateQueries({ queryKey: ['resource-list', config.key] })
-      await ctx.router.navigate(scopedPath(ctx, `/control/${config.key}/${encodeURIComponent(targetName)}/info`))
+      await Promise.all(
+        ['resource-list', 'resource-detail', 'resource-editor', 'resource-related-pods'].map((key) =>
+          queryClient.invalidateQueries({ queryKey: [key, config.key] }),
+        ),
+      )
+      await ctx.router.navigate(
+        scopedPath(
+          ctx,
+          '/control/' +
+            config.key +
+            '/' +
+            encodeURIComponent(targetName) +
+            '/' +
+            (updateImage && config.tabs.includes('pod') ? 'pod' : 'info'),
+        ),
+      )
     },
   })
 
@@ -956,6 +871,13 @@ function ResourceEditorBody({
     if (!ready) {
       setError('请先选择集群和空间')
       return
+    }
+    if (!updateImage && mode === 'guided') {
+      const invalid = guideIssue(config, state, source)
+      if (invalid) {
+        highlight(invalid)
+        return
+      }
     }
     if (!updateImage && mode === 'yaml') {
       const issue = validateYAML(yamlContent)
@@ -993,7 +915,13 @@ function ResourceEditorBody({
             >
               取消
             </Button>
-            <Button type="primary" icon={<Save size={14} />} loading={submitting} onClick={() => void submit()}>
+            <Button
+              type="primary"
+              icon={<Save size={14} />}
+              disabled={!ready || (updateImage && !imageChanged)}
+              loading={submitting}
+              onClick={() => void submit()}
+            >
               {editing ? '保存并应用' : '确认创建'}
             </Button>
           </>
@@ -1006,10 +934,15 @@ function ResourceEditorBody({
         <Panel>
           <PanelBody>
             <Section title="容器镜像">
+              <p>请填写新的业务容器镜像。Init 镜像可在设置中修改。提交后到关联 Pod 查看正在运行的镜像和就绪状态。</p>
               {images.map((image, index) => (
                 <RowGrid className="mb-2" key={image.name || index}>
-                  <Input value={image.name} disabled />
+                  <label>
+                    {image.name} 当前镜像
+                    <Input value={initialImages[index]?.image} readOnly />
+                  </label>
                   <Input
+                    aria-label={image.name + ' 新镜像'}
                     value={image.image}
                     placeholder="registry/project/image:tag"
                     onChange={(event) =>
@@ -1043,24 +976,30 @@ function ResourceEditorBody({
                     { label: '表单配置', value: 'guided', disabled: !GUIDED_KEYS.has(config.key) },
                     { label: 'YAML 编辑', value: 'yaml' },
                   ]}
-                  onChange={(value) => {
-                    const next = value as 'guided' | 'yaml'
-                    if (next === 'yaml' && mode === 'guided' && guidedResource) setYamlContent(toYAML(guidedResource))
-                    setMode(next)
-                  }}
+                  onChange={(value) => switchMode(value as 'guided' | 'yaml')}
                 />
               }
             />
           </Panel>
+          {editing && config.key !== 'secrets' && (
+            <details>
+              <summary>查看提交差异</summary>
+              <pre className="overflow-auto max-h-64">
+                {changedLines(toYAML(initialResource), mode === 'guided' ? toYAML(guidedResource) : yamlContent) || '尚无差异'}
+              </pre>
+            </details>
+          )}
           {mode === 'guided' ? (
             <Panel>
               <PanelBody>
                 <GuidedResourceEditor
                   key={`${config.key}-${existing?.metadata.uid || 'new'}`}
                   config={config}
-                  existing={existing}
-                  namespace={scope.namespace}
-                  onChange={setGuidedResource}
+                  existing={source}
+                  editing={editing}
+                  state={state}
+                  patch={patch}
+                  issue={issue}
                 />
               </PanelBody>
             </Panel>

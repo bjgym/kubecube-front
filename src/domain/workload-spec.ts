@@ -56,7 +56,7 @@ export interface WorkloadTemplateInput {
  * fields the wizard does not show survive.
  */
 export function buildPodTemplate({ key, name, containers, pod, existingSpec }: WorkloadTemplateInput): Record<string, any> {
-  const template = record(record(existingSpec).template)
+  const template = record(key === 'cronjobs' ? existingSpec?.jobTemplate?.spec?.template : existingSpec?.template)
   const podSpec = record(template.spec)
   const existingContainers = Array.isArray(podSpec.containers) ? (podSpec.containers as Record<string, any>[]) : []
   const existingInitContainers = Array.isArray(podSpec.initContainers) ? (podSpec.initContainers as Record<string, any>[]) : []
@@ -112,11 +112,9 @@ export function buildPodTemplate({ key, name, containers, pod, existingSpec }: W
 
   return {
     ...template,
-    // Pod annotations and the template's own labels survive; the app label is
-    // the one the wizard owns.
     metadata: {
       ...record(template.metadata),
-      labels: { ...record(record(template.metadata).labels), app: name },
+      labels: record(template.metadata).labels ?? { app: name },
     },
     spec,
   }
@@ -142,9 +140,18 @@ export function buildWorkloadSpec(input: WorkloadSpecInput): Record<string, any>
   if (key === 'cronjobs') {
     const jobTemplate = record(existingSpec.jobTemplate)
     const jobSpec: Record<string, any> = { ...record(jobTemplate.spec), template }
+    if (input.pod) applyJobNumbers(jobSpec, input.pod)
     return {
       ...existingSpec,
       schedule,
+      ...(input.pod
+        ? {
+            concurrencyPolicy: input.pod.cronConcurrencyPolicy,
+            suspend: input.pod.cronSuspend,
+            successfulJobsHistoryLimit: input.pod.cronSuccessfulHistoryLimit,
+            failedJobsHistoryLimit: input.pod.cronFailedHistoryLimit,
+          }
+        : {}),
       jobTemplate: { ...jobTemplate, spec: jobSpec },
     }
   }
@@ -171,14 +178,14 @@ export function buildWorkloadSpec(input: WorkloadSpecInput): Record<string, any>
   if (key === 'deployments' && input.pod) {
     spec.strategy =
       input.pod.strategyType === 'Recreate'
-        ? { ...record(existingSpec.strategy), type: 'Recreate' }
+        ? { type: 'Recreate' }
         : {
             ...record(existingSpec.strategy),
             type: 'RollingUpdate',
             rollingUpdate: {
               ...record(record(existingSpec.strategy).rollingUpdate),
-              maxUnavailable: input.pod.maxUnavailable,
-              maxSurge: input.pod.maxSurge,
+              maxUnavailable: rollingValue(input.pod.maxUnavailable),
+              maxSurge: rollingValue(input.pod.maxSurge),
             },
           }
   }
@@ -188,10 +195,17 @@ export function buildWorkloadSpec(input: WorkloadSpecInput): Record<string, any>
         ? { type: 'OnDelete' }
         : {
             type: 'RollingUpdate',
-            rollingUpdate: { ...record(record(existingSpec.updateStrategy).rollingUpdate), partition: input.pod.partition },
+            rollingUpdate: {
+              ...record(record(existingSpec.updateStrategy).rollingUpdate),
+              ...(key === 'statefulsets' ? { partition: input.pod.partition } : {}),
+            },
           }
   }
-  if (key === 'statefulsets' && input.pod?.volumeClaimTemplates.length) {
+  if (key === 'statefulsets' && input.pod && !input.existing) {
+    if (!input.pod.volumeClaimTemplates.length) {
+      delete spec.volumeClaimTemplates
+      return spec
+    }
     spec.volumeClaimTemplates = input.pod.volumeClaimTemplates
       .filter((item) => item.name)
       .map((item) => ({
@@ -204,6 +218,10 @@ export function buildWorkloadSpec(input: WorkloadSpecInput): Record<string, any>
       }))
   }
   return spec
+}
+
+function rollingValue(value: string) {
+  return /^\d+$/.test(value) ? Number(value) : value
 }
 
 function applyJobNumbers(spec: Record<string, any>, pod: WorkloadPodForm): void {
