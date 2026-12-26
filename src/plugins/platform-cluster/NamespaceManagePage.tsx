@@ -33,6 +33,7 @@ import { EmptyState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { FieldGrid, Panel, PanelBody, PanelToolbar, RowGrid, Section, SectionTitle } from '@/shell/components/primitives.tsx'
 import { useAuthState } from '@/shell/auth-service'
 import { useScopeState } from '@/shell/scope-service'
+import { useCompactLayout } from '@/shell/use-media-query'
 import type { ClusterInfo, KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { record, userFacingError } from '../shared'
@@ -166,6 +167,7 @@ async function loadSpaceQuota(row: SpaceRow): Promise<KubeResource | undefined> 
 export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   const queryClient = useQueryClient()
   const scope = useScopeState()
+  const compact = useCompactLayout(760)
   // Adoption and release are platform-administrator operations on the backend;
   // the page states that up front rather than letting a manager fill in a dialog
   // and read the refusal afterwards.
@@ -631,68 +633,110 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   // the list, disabled, so the operator can see it exists without selecting it.
   const clusterFilterOptions = [{ value: ALL_CLUSTERS, label: '全部集群' }, ...clusterOptions]
 
+  const clusterLink = (row: SpaceRow) => {
+    const cluster = clusters.find((item) => item.clusterName === row.cluster)
+    return (
+      <Button
+        type="link"
+        className="!h-auto max-w-full !whitespace-normal !p-0 text-left [overflow-wrap:anywhere]"
+        onClick={() => void ctx.router.navigate(`/platform/cluster/${encodeURIComponent(row.cluster)}/info${ctx.router.search}`)}
+      >
+        {cluster ? clusterTitle(cluster) : row.clusterDisplayName || row.cluster}
+      </Button>
+    )
+  }
+  const levelTag = (row: SpaceRow) =>
+    spaceOwnership(row, rowIsNamespaceGrain(row)) === 'restricted' ? (
+      <Tooltip title={NAMESPACE_GRAIN_SPACE_HINT}>
+        <Tag color="warning">{CLUSTER_RESTRICTED_LABEL}</Tag>
+      </Tooltip>
+    ) : (
+      <Tag>{row.unmanaged ? '未纳管' : spaceLevelLabel(row.level)}</Tag>
+    )
+  const management = (row: SpaceRow) =>
+    spaceOwnership(row, rowIsNamespaceGrain(row)) === 'restricted' ? (
+      <Tooltip title="由命名空间粒度成员凭据直接管理，不归属租户或项目">
+        <span>
+          <StatusBadge tone="success">已纳管</StatusBadge>
+        </span>
+      </Tooltip>
+    ) : (
+      <StatusBadge tone={row.unmanaged ? 'warning' : 'success'}>{row.unmanaged ? '待纳管' : '已纳管'}</StatusBadge>
+    )
+  const quota = (row: SpaceRow) => {
+    if (spaceOwnership(row, rowIsNamespaceGrain(row)) === 'restricted') {
+      return <Typography.Text type="secondary">受限成员不参与配额</Typography.Text>
+    }
+    if (row.unmanaged) return <Typography.Text type="secondary">未纳管</Typography.Text>
+    // Structural namespaces intentionally have no quota.
+    if (structural(row)) return <Typography.Text type="secondary">结构命名空间，不计配额</Typography.Text>
+    const summary = spaceQuotaSummary(spaceQuotaOf(row, quotas))
+    if (!summary.length) {
+      return <Typography.Text type="secondary">{quotaListError ? '配额读取失败' : '未配置'}</Typography.Text>
+    }
+    return (
+      <div className="grid gap-1 text-xs">
+        {summary.map((entry) => (
+          <span key={entry.key}>
+            <strong className="font-medium text-ink-weak">{entry.label}</strong> {entry.value}
+          </span>
+        ))}
+      </div>
+    )
+  }
   const columns: TableColumnsType<SpaceRow> = [
     {
       title: '空间',
       key: 'namespace',
-      minWidth: 180,
-      fixed: 'left',
-      render: (_value, row) => (
-        <span>
-          <strong className="block">{row.namespace}</strong>
-          <Typography.Text type="secondary">{formatDate(row.creationTimestamp)}</Typography.Text>
-        </span>
-      ),
+      minWidth: compact ? undefined : 180,
+      fixed: compact ? undefined : 'left',
+      render: (_value, row) =>
+        compact ? (
+          <div className="grid min-w-0 gap-1 [overflow-wrap:anywhere]">
+            <strong>{row.namespace}</strong>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(structural(row) || row.level === 'sandbox' || rowIsNamespaceGrain(row)) && levelTag(row)}
+              {!structural(row) && management(row)}
+              <StatusBadge status={row.status}>{statusLabel(row.status)}</StatusBadge>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-ink-weak">
+              {clusterLink(row)}
+              {[row.tenant, row.project].filter(Boolean).join(' / ')}
+            </div>
+            {!row.unmanaged && !structural(row) && <div className="text-xs text-ink-weak">配额（已用 / 上限） {quota(row)}</div>}
+            <span className="text-xs text-ink-weak">{formatDate(row.creationTimestamp)}</span>
+          </div>
+        ) : (
+          <span>
+            <strong className="block">{row.namespace}</strong>
+            <Typography.Text type="secondary">{formatDate(row.creationTimestamp)}</Typography.Text>
+          </span>
+        ),
     },
     {
       title: '集群',
       key: 'cluster',
       minWidth: 170,
-      render: (_value, row) => {
-        const cluster = clusters.find((item) => item.clusterName === row.cluster)
-        return (
-          <span>
-            <Button
-              type="link"
-              className="!h-auto !p-0"
-              onClick={() => void ctx.router.navigate(`/platform/cluster/${encodeURIComponent(row.cluster)}/info${ctx.router.search}`)}
-            >
-              {cluster ? clusterTitle(cluster) : row.clusterDisplayName || row.cluster}
-            </Button>
-            <Typography.Text type="secondary" className="block">
-              {row.cluster}
-            </Typography.Text>
-          </span>
-        )
-      },
+      render: (_value, row) => (
+        <span>
+          {clusterLink(row)}
+          <Typography.Text type="secondary" className="block">
+            {row.cluster}
+          </Typography.Text>
+        </span>
+      ),
     },
     {
       title: '层级',
       key: 'level',
       width: 110,
-      render: (_value, row) =>
-        spaceOwnership(row, rowIsNamespaceGrain(row)) === 'restricted' ? (
-          <Tooltip title={NAMESPACE_GRAIN_SPACE_HINT}>
-            <Tag color="warning">{CLUSTER_RESTRICTED_LABEL}</Tag>
-          </Tooltip>
-        ) : (
-          <Tag>{row.unmanaged ? '未纳管' : spaceLevelLabel(row.level)}</Tag>
-        ),
+      render: (_value, row) => levelTag(row),
     },
     {
       title: '纳管状态',
       key: 'unmanaged',
       width: 110,
-      render: (_value, row) =>
-        spaceOwnership(row, rowIsNamespaceGrain(row)) === 'restricted' ? (
-          <Tooltip title="由命名空间粒度成员凭据直接管理，不归属租户或项目">
-            <span>
-              <StatusBadge tone="success">已纳管</StatusBadge>
-            </span>
-          </Tooltip>
-        ) : (
-          <StatusBadge tone={row.unmanaged ? 'warning' : 'success'}>{row.unmanaged ? '待纳管' : '已纳管'}</StatusBadge>
-        ),
+      render: (_value, row) => management(row),
     },
     { title: '租户', key: 'tenant', width: 140, dataIndex: 'tenant', render: (_value, row) => row.tenant || '—' },
     { title: '项目', key: 'project', width: 140, dataIndex: 'project', render: (_value, row) => row.project || '—' },
@@ -706,34 +750,13 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
       title: '配额（已用 / 上限）',
       key: 'quota',
       minWidth: 230,
-      render: (_value, row) => {
-        if (spaceOwnership(row, rowIsNamespaceGrain(row)) === 'restricted') {
-          return <Typography.Text type="secondary">受限成员不参与配额</Typography.Text>
-        }
-        if (row.unmanaged) return <Typography.Text type="secondary">未纳管</Typography.Text>
-        // A structural namespace holds no quota of its own by design; reporting it
-        // as "未配置" would read as a space somebody forgot to bound.
-        if (structural(row)) return <Typography.Text type="secondary">结构命名空间，不计配额</Typography.Text>
-        const summary = spaceQuotaSummary(spaceQuotaOf(row, quotas))
-        if (!summary.length) {
-          return <Typography.Text type="secondary">{quotaListError ? '配额读取失败' : '未配置'}</Typography.Text>
-        }
-        return (
-          <div className="grid gap-1 text-xs">
-            {summary.map((entry) => (
-              <span key={entry.key}>
-                <strong className="font-medium text-ink-weak">{entry.label}</strong> {entry.value}
-              </span>
-            ))}
-          </div>
-        )
-      },
+      render: (_value, row) => quota(row),
     },
     {
       title: '操作',
       key: 'actions',
-      width: 150,
-      fixed: 'right',
+      width: compact ? 64 : 150,
+      fixed: compact ? undefined : 'right',
       render: (_value, row) => {
         const states = spaceActionStates(row, { platformAdmin, namespaceGrain: rowIsNamespaceGrain(row) })
         const metadataState = states.find((state) => state.action === 'metadata')
@@ -762,15 +785,17 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
         })
         return (
           <Space size={0}>
-            <Tooltip title={metadataState?.reason || undefined}>
-              <span>
-                <Button type="link" size="small" disabled={Boolean(metadataState?.reason)} onClick={() => void openMetadata(row)}>
-                  元信息
-                </Button>
-              </span>
-            </Tooltip>
+            {!compact && (
+              <Tooltip title={metadataState?.reason || undefined}>
+                <span>
+                  <Button type="link" size="small" disabled={Boolean(metadataState?.reason)} onClick={() => void openMetadata(row)}>
+                    元信息
+                  </Button>
+                </span>
+              </Tooltip>
+            )}
             <Dropdown menu={{ items }} trigger={['click']} placement="bottomRight">
-              <Button type="text" size="small" aria-label={`${row.namespace} 更多操作`}>
+              <Button type="text" size={compact ? 'middle' : 'small'} aria-label={`${row.namespace} 更多操作`}>
                 <MoreHorizontal size={15} />
               </Button>
             </Dropdown>
@@ -780,6 +805,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
     },
   ]
 
+  const visibleColumns = compact ? columns.filter((column) => column.key === 'namespace' || column.key === 'actions') : columns
   const adoptionReason = activeRestricted ? NAMESPACE_GRAIN_SPACE_HINT : platformAdmin ? '' : adoptionIsAdministratorOnly
 
   return (
@@ -873,6 +899,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
       <Panel>
         <PanelToolbar
           data-testid="space-list-toolbar"
+          className={compact ? '[&>div:first-child]:w-full [&>div:first-child>*]:flex-[1_1_14rem]' : undefined}
           start={
             <>
               <Select
@@ -929,10 +956,10 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
         <Table
           rowKey="key"
           loading={spacesQuery.isLoading || quotasQuery.isLoading}
-          columns={columns}
+          columns={visibleColumns}
           dataSource={spaces}
-          scroll={{ x: 1330 }}
-          pagination={{ pageSize: PAGE_SIZE, hideOnSinglePage: true }}
+          scroll={compact ? undefined : { x: 1330 }}
+          pagination={{ simple: compact, pageSize: PAGE_SIZE, hideOnSinglePage: true }}
           locale={{
             emptyText: spacesQuery.isError ? (
               '空间加载失败，请检查连接后重试'
@@ -959,9 +986,9 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
             <Section title="结构命名空间" description="平台自动创建，仅用于承载租户与项目层级；不要在这里部署工作负载，也不计入空间配额。">
               <Table
                 rowKey="key"
-                columns={columns.filter((column) => column.key !== 'actions')}
+                columns={visibleColumns.filter((column) => column.key !== 'actions')}
                 dataSource={structuralRows}
-                scroll={{ x: 1080 }}
+                scroll={compact ? undefined : { x: 1080 }}
                 size="small"
                 pagination={false}
               />

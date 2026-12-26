@@ -212,15 +212,17 @@ function AppContent({ ctx, auth }: { ctx: Context; auth: AuthState }) {
       {page?.showScope && (scopeState.error || scopeState.replacement) ? (
         <Alert
           type="warning"
+          className={compact ? '!flex-col gap-3 [overflow-wrap:anywhere]' : undefined}
+          classNames={{ actions: compact ? '!ms-0' : undefined }}
           title={scopeState.error || scopeState.replacement}
           description="核对目标后再继续。可通过顶栏选择其他范围。"
           action={
-            <>
+            <div className="flex flex-wrap gap-2">
               <Button loading={scopeState.loading} onClick={() => void ctx.scope.refresh()}>
                 重新读取
               </Button>
               {scopeState.replacement ? <Button onClick={() => ctx.scope.acceptReplacement()}>确认当前范围</Button> : null}
-            </>
+            </div>
           }
         />
       ) : page?.showScope && scopeState.loading && !scopeState.initialized ? (

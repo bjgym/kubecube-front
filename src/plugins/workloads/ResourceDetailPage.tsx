@@ -72,6 +72,7 @@ import {
 } from '@/domain/resource-facts'
 import { DashboardPanels } from '../monitoring/DashboardPanels'
 import { useScopeState } from '@/shell/scope-service'
+import { useCompactLayout } from '@/shell/use-media-query'
 import type { PageProps } from '@/shell/ui-service'
 import type { KubeResource } from '@/types/api'
 import { asText, formatDate } from '@/utils/format'
@@ -167,18 +168,13 @@ function factsFor(resource: KubeResource, key: string): Fact[] {
   return workloadFacts(resource, key)
 }
 
-function ContainerLinks({
-  ctx,
-  config,
-  resource,
-  containers,
-}: {
-  ctx: Context
-  config: ResourceConfig
-  resource: KubeResource
-  containers: Array<Record<string, any>>
-}) {
+function TemplateContainers({ containers }: { containers: ReturnType<typeof containerRows> }) {
+  const compact = useCompactLayout(600)
   if (!containers.length) return null
+  const cpu = (row: Record<string, unknown>) =>
+    `${asText(record(record(row.resources).requests).cpu)} / ${asText(record(record(row.resources).limits).cpu)}`
+  const ports = (row: Record<string, unknown>) =>
+    (Array.isArray(row.ports) ? row.ports : []).map((port) => `${port.containerPort}/${port.protocol || 'TCP'}`).join(', ') || '—'
   return (
     <Section title="容器" className="mt-4">
       <Table
@@ -191,30 +187,27 @@ function ContainerLinks({
             title: '名称',
             dataIndex: 'name',
             render: (name, row) =>
-              config.key === 'pods' ? (
-                <Button
-                  type="link"
-                  styles={{ root: { paddingInline: 0 } }}
-                  onClick={() => void ctx.router.navigate(scopedPath(ctx, containerDetailPath(resource.metadata.name, String(row.name))))}
-                >
-                  {String(name)}
-                </Button>
+              compact ? (
+                <div className="grid gap-1 [overflow-wrap:anywhere]">
+                  <strong>{String(name)}</strong>
+                  <span>{asText(row.image)}</span>
+                  <span className="text-xs text-ink-weak">CPU 请求 / 限制 {cpu(row)}</span>
+                  <span className="text-xs text-ink-weak">端口 {ports(row)}</span>
+                </div>
               ) : (
                 String(name)
               ),
           },
-          { title: '镜像', dataIndex: 'image', ellipsis: true },
+          { title: '镜像', dataIndex: 'image', ellipsis: true, hidden: compact },
           {
             title: '资源',
-            render: (_value, row) =>
-              `${asText(record(record(row.resources).requests).cpu)} / ${asText(record(record(row.resources).limits).cpu)} CPU`,
+            hidden: compact,
+            render: (_value, row) => `${cpu(row)} CPU`,
           },
           {
             title: '端口',
-            render: (_value, row) =>
-              (Array.isArray(row.ports) ? row.ports : [])
-                .map((port: Record<string, unknown>) => `${port.containerPort}/${port.protocol || 'TCP'}`)
-                .join(', ') || '—',
+            hidden: compact,
+            render: (_value, row) => ports(row),
           },
         ]}
       />
@@ -234,6 +227,7 @@ export function ResourceDetailPage({
   activeTab: ResourceConfig['tabs'][number]
 }) {
   const scope = useScopeState()
+  const compactContainers = useCompactLayout(940)
   // Reads and writes here speak the version the scope's own cluster serves.
   const clusterInfo = scope.clusters.find((c) => c.clusterName === scope.cluster)
   const effectiveConfig = useResourceDefinition(config, clusterInfo)
@@ -980,36 +974,62 @@ export function ResourceDetailPage({
                             {
                               title: '名称',
                               render: (_value, row) => (
-                                <Button
-                                  type="link"
-                                  styles={{ root: { paddingInline: 0 } }}
-                                  onClick={() =>
-                                    void ctx.router.navigate(
-                                      containerDetailPath(resource.metadata.name, row.name) +
-                                        '?' +
-                                        new URLSearchParams([
-                                          ...new URLSearchParams(ctx.router.search).entries(),
-                                          ['containerKind', row.kind],
-                                        ]).toString(),
-                                    )
-                                  }
-                                >
-                                  {row.name}
-                                </Button>
+                                <div className="grid min-w-0 gap-1.5 [overflow-wrap:anywhere]">
+                                  <Button
+                                    type="link"
+                                    className="!h-auto max-w-full justify-self-start !whitespace-normal !px-0 !text-left [overflow-wrap:anywhere]"
+                                    onClick={() =>
+                                      void ctx.router.navigate(
+                                        containerDetailPath(resource.metadata.name, row.name) +
+                                          '?' +
+                                          new URLSearchParams([
+                                            ...new URLSearchParams(ctx.router.search).entries(),
+                                            ['containerKind', row.kind],
+                                          ]).toString(),
+                                      )
+                                    }
+                                  >
+                                    {row.name}
+                                  </Button>
+                                  {compactContainers && (
+                                    <>
+                                      <div className="flex flex-wrap items-center gap-1">
+                                        <Tag color={toneTagColor(row.kind === 'Init' ? 'warning' : 'info')}>{row.kind}</Tag>
+                                        <StatusBadge status={row.state}>{statusLabel(row.state)}</StatusBadge>
+                                        <span>{row.ready ? '已就绪' : '未就绪'}</span>
+                                        <Typography.Text type={row.restarts > 0 ? 'danger' : undefined}>
+                                          重启 {row.restarts} 次
+                                        </Typography.Text>
+                                      </div>
+                                      <span>{row.image}</span>
+                                      <div className="grid gap-1 text-xs text-ink-weak">
+                                        <span>
+                                          CPU 请求 / 限制 {row.cpuRequest} / {row.cpuLimit}
+                                        </span>
+                                        <span>
+                                          内存请求 / 限制 {row.memoryRequest} / {row.memoryLimit}
+                                        </span>
+                                      </div>
+                                    </>
+                                  )}
+                                </div>
                               ),
                             },
                             {
                               title: '类型',
+                              hidden: compactContainers,
                               width: 80,
                               render: (_value, row) => <Tag color={toneTagColor(row.kind === 'Init' ? 'warning' : 'info')}>{row.kind}</Tag>,
                             },
                             {
                               title: '状态',
+                              hidden: compactContainers,
                               render: (_value, row) => <StatusBadge status={row.state}>{statusLabel(row.state)}</StatusBadge>,
                             },
-                            { title: '就绪', width: 70, render: (_value, row) => (row.ready ? '是' : '否') },
+                            { title: '就绪', hidden: compactContainers, width: 70, render: (_value, row) => (row.ready ? '是' : '否') },
                             {
                               title: '重启次数',
+                              hidden: compactContainers,
                               width: 96,
                               // A restart count is the first thing to read in a
                               // CrashLoopBackOff; zero restarts means it has not
@@ -1018,14 +1038,22 @@ export function ResourceDetailPage({
                                 <Typography.Text type={row.restarts > 0 ? 'danger' : undefined}>{row.restarts}</Typography.Text>
                               ),
                             },
-                            { title: 'CPU 请求 / 限制', render: (_value, row) => `${row.cpuRequest} / ${row.cpuLimit}` },
-                            { title: '内存请求 / 限制', render: (_value, row) => `${row.memoryRequest} / ${row.memoryLimit}` },
-                            { title: '镜像', render: (_value, row) => row.image, ellipsis: true },
+                            {
+                              title: 'CPU 请求 / 限制',
+                              hidden: compactContainers,
+                              render: (_value, row) => `${row.cpuRequest} / ${row.cpuLimit}`,
+                            },
+                            {
+                              title: '内存请求 / 限制',
+                              hidden: compactContainers,
+                              render: (_value, row) => `${row.memoryRequest} / ${row.memoryLimit}`,
+                            },
+                            { title: '镜像', hidden: compactContainers, render: (_value, row) => row.image, ellipsis: true },
                           ]}
                         />
                       </Section>
                     ) : resource ? (
-                      <ContainerLinks ctx={ctx} config={config} resource={resource} containers={containerRows(resource)} />
+                      <TemplateContainers containers={containerRows(resource)} />
                     ) : null}
                     {config.key === 'ingresses' && (
                       <Section title="域名 · 路径 · 服务 · 端口 · 证书">
