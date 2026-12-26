@@ -15,6 +15,7 @@ import { ErrorState, LoadingState } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody } from '@/shell/components/primitives.tsx'
 import { StatusBadge } from '@/shell/components/feedback.tsx'
 import { Contribution, useSlot } from '@/shell/slot'
+import { useCompactLayout } from '@/shell/use-media-query'
 import type { KubeResource } from '@/types/api'
 import { CLUSTER_RESTRICTED_HINT, CLUSTER_RESTRICTED_LABEL, clusterIsRestricted } from '@/domain/cluster-grain'
 import { statusLabel } from '@/domain/status-label'
@@ -470,23 +471,25 @@ function ClusterResourceTable({
   onToggleNode: (node: KubeResource) => void
   onDrainNode: (node: KubeResource) => void
 }) {
+  const compact = useCompactLayout(860)
   const targetClass = tab === 'storageclass' ? new URLSearchParams(ctx.router.search).get('storageClass') : null
   const definition = tab === 'node' ? nodeDefinition : tab === 'storageclass' ? storageClassDefinition : persistentVolumeDefinition
   const query = useQuery({
     queryKey: ['cluster-resources', cluster, tab],
     queryFn: () => resourceApi.list(definition, { cluster }, { pageNum: 1, pageSize: 1000 }),
   })
-  const columns: TableColumnsType<KubeResource> =
+  const linkClass = 'max-w-full !h-auto !whitespace-normal !p-0 [overflow-wrap:anywhere] [&>span]:text-left'
+  const columns = (
     tab === 'node'
       ? [
           {
             title: '节点名称',
             key: 'name',
-            minWidth: 220,
+            width: 236,
             render: (_value, node) => (
               <Button
                 type="link"
-                className="!h-auto !p-0"
+                className={linkClass}
                 onClick={() =>
                   void ctx.router.navigate(
                     `/platform/cluster/${encodeURIComponent(cluster)}/node/${encodeURIComponent(node.metadata.name)}${ctx.router.search}`,
@@ -501,27 +504,27 @@ function ClusterResourceTable({
           {
             title: '状态',
             key: 'status',
-            width: 100,
+            width: 88,
             render: (_value, node) => (
               <StatusBadge status={nodeReady(node) ? 'Ready' : 'NotReady'}>{nodeReady(node) ? '就绪' : '未就绪'}</StatusBadge>
             ),
           },
           { title: 'Internal IP', key: 'address', width: 140, render: (_value, node) => nodeAddress(node) },
-          { title: 'CPU', key: 'cpu', width: 100, render: (_value, node) => String(record(node.status).capacity?.cpu || '—') },
-          { title: '内存', key: 'memory', width: 110, render: (_value, node) => String(record(node.status).capacity?.memory || '—') },
+          { title: 'CPU', key: 'cpu', width: 76, render: (_value, node) => String(record(node.status).capacity?.cpu || '—') },
+          { title: '内存', key: 'memory', width: 122, render: (_value, node) => String(record(node.status).capacity?.memory || '—') },
           {
             title: '可调度',
             key: 'schedulable',
-            width: 100,
+            width: 88,
             render: (_value, node) => (record(node.spec).unschedulable ? '禁止' : '允许'),
           },
           {
             title: '操作',
             key: 'actions',
-            width: 260,
+            width: 252,
             fixed: 'right',
             render: (_value, node) => (
-              <Space size={0}>
+              <Space size={compact ? 10 : 0} className={compact ? '[&_.ant-btn]:!px-0' : undefined} wrap>
                 <Button type="link" size="small" disabled={!!draining} onClick={() => onToggleNode(node)}>
                   {record(node.spec).unschedulable ? '恢复调度' : '禁止调度'}
                 </Button>
@@ -541,7 +544,7 @@ function ClusterResourceTable({
               title: '存储类别',
               key: 'name',
               render: (_value, resource) => (
-                <Space>
+                <Space wrap>
                   <strong>{resource.metadata.name}</strong>
                   {isDefaultStorageClass(resource) ? <Tag>默认</Tag> : null}
                 </Space>
@@ -558,7 +561,7 @@ function ClusterResourceTable({
             },
           ]
         : [
-            { title: '持久卷', key: 'name', dataIndex: ['metadata', 'name'] },
+            { title: '持久卷', key: 'name', render: (_, resource) => resource.metadata.name },
             {
               title: '状态',
               key: 'phase',
@@ -579,6 +582,7 @@ function ClusterResourceTable({
               render: (_, resource) =>
                 resource.spec?.storageClassName ? (
                   <Button
+                    className={linkClass}
                     type="link"
                     onClick={() =>
                       void ctx.router.navigate(
@@ -603,6 +607,7 @@ function ClusterResourceTable({
                 const claim = record(resource.spec?.claimRef)
                 return claim.name && claim.namespace ? (
                   <Button
+                    className={linkClass}
                     type="link"
                     onClick={() =>
                       void ctx.router.navigate(
@@ -621,6 +626,33 @@ function ClusterResourceTable({
               },
             },
           ]
+  ) satisfies TableColumnsType<KubeResource>
+
+  // Reuse each desktop cell so the compact layout keeps all links and row actions.
+  const [name, ...fields] = columns
+  const compactColumns: TableColumnsType<KubeResource> = [
+    {
+      title: name.title,
+      key: 'summary',
+      render: (_, resource) => (
+        <div className="grid min-w-0 grid-cols-1 justify-items-start gap-1.5 [overflow-wrap:anywhere]">
+          {name.render(undefined, resource)}
+          {fields.map((field) =>
+            field.key === 'actions' ? (
+              <div key={field.key} className="max-w-full pt-1">
+                {field.render(undefined, resource)}
+              </div>
+            ) : (
+              <div key={field.key} className="grid w-full grid-cols-[5rem_minmax(0,1fr)] items-start gap-2">
+                <span className="text-ink-weak">{field.title}</span>
+                <div>{field.render(undefined, resource)}</div>
+              </div>
+            ),
+          )}
+        </div>
+      ),
+    },
+  ]
   return (
     <>
       {query.isError ? (
@@ -628,9 +660,12 @@ function ClusterResourceTable({
           <ErrorState description={userFacingError(query.error)} onRetry={() => void query.refetch()} />
         </div>
       ) : null}
-      <Space className="mb-3">
+      <Space className="mb-3 max-w-full px-4 [overflow-wrap:anywhere]" wrap>
         {targetClass && (
-          <Button onClick={() => void ctx.router.navigate('/platform/cluster/' + encodeURIComponent(cluster) + '/storageclass')}>
+          <Button
+            className="max-w-full !h-auto !whitespace-normal"
+            onClick={() => void ctx.router.navigate('/platform/cluster/' + encodeURIComponent(cluster) + '/storageclass')}
+          >
             清除存储类别筛选 · {targetClass}
           </Button>
         )}
@@ -643,10 +678,10 @@ function ClusterResourceTable({
       <Table
         rowKey={(resource) => resource.metadata.uid || resource.metadata.name}
         loading={query.isLoading}
-        columns={columns}
+        columns={compact ? compactColumns : columns}
         dataSource={query.data?.items?.filter((item) => !targetClass || item.metadata.name === targetClass) || []}
-        scroll={{ x: 950 }}
-        pagination={{ pageSize: 10, hideOnSinglePage: true }}
+        scroll={compact ? undefined : { x: tab === 'node' ? 1070 : 950 }}
+        pagination={{ pageSize: 10, simple: compact, hideOnSinglePage: true }}
       />
     </>
   )
