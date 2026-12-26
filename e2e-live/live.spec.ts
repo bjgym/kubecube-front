@@ -3,6 +3,7 @@ import { test, expect, type Page } from '@playwright/test'
 import {
   alternateWorkspace,
   controlCluster,
+  expectedArchitecture,
   memberCluster,
   memberNamespace,
   namespaceApi,
@@ -112,13 +113,13 @@ async function findMemberWorkspace(page: Page): Promise<MemberTarget | null> {
   }
 }
 
-test('live console serves its static bundle from the arm64 node', async ({ page }) => {
+test(`live console serves its static bundle from the ${expectedArchitecture} node`, async ({ page }) => {
   test.setTimeout(120_000)
   await login(page)
   const nodes = await page.request.get(`${proxyBase(controlCluster)}/api/v1/nodes`)
   expect(nodes.ok(), `nodes: ${nodes.status()}`).toBeTruthy()
   const nodeItems = ((await nodes.json()) as { items?: Array<{ status?: { nodeInfo?: { architecture?: string } } }> }).items || []
-  expect(nodeItems.some((node) => node.status?.nodeInfo?.architecture === 'arm64')).toBe(true)
+  expect(nodeItems.map((node) => node.status?.nodeInfo?.architecture)).toContain(expectedArchitecture)
 
   const index = await page.request.get('/public/index.html')
   expect(index.ok()).toBeTruthy()

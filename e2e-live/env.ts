@@ -9,6 +9,8 @@
 export const userName = process.env.KUBECUBE_LIVE_USER || 'admin'
 export const password = process.env.KUBECUBE_LIVE_PASSWORD || ''
 
+// Match Kubernetes nodeInfo.architecture. Keep the original ARM64 install as the default.
+export const expectedArchitecture = process.env.KUBECUBE_LIVE_ARCH || 'arm64'
 export const controlCluster = process.env.KUBECUBE_LIVE_CLUSTER || 'pivot-cluster'
 export const tenantName = process.env.KUBECUBE_LIVE_TENANT || 'digital-retail'
 export const projectName = process.env.KUBECUBE_LIVE_PROJECT || 'test001'
