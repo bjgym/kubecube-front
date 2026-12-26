@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Dropdown, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography, message } from 'antd'
+import { Alert, Button, Dropdown, Input, Modal, Select, Space, Table, Tag, Typography, message } from 'antd'
 import type { MenuProps, TableColumnsType } from 'antd'
 import { Box, FileCode2, MoreHorizontal, Plus, RefreshCw, Search, TerminalSquare } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -29,7 +29,9 @@ import type { PageProps } from '@/shell/ui-service'
 import type { KubeResource, PaginationQuery } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { fromYAML, toYAML, validateYAML } from '@/utils/yaml'
-import { containerNames, protectedSecret, record, resourceContext, scopeReady, scopedPath, userFacingError } from '../shared'
+import { deleteSelected, objectIdentity, podImpact, restartImpact, validateObjectEdit } from '@/domain/resource-actions'
+import { DeleteImpact, ScaleDialog, TerminalDialog } from './ResourceActions'
+import { protectedSecret, record, resourceContext, scopeReady, scopedPath, userFacingError } from '../shared'
 import { YamlEditorModal as YamlModal } from '../shared'
 
 const PAGE_SIZES = [10, 20, 50, 100]
@@ -81,7 +83,13 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
   const [yamlSaving, setYamlSaving] = useState(false)
   const [scaleOpen, setScaleOpen] = useState(false)
   const [scaleTarget, setScaleTarget] = useState<KubeResource>()
-  const [replicas, setReplicas] = useState(1)
+  const [modal, holder] = Modal.useModal()
+  const [terminal, setTerminal] = useState<KubeResource>()
+  const [failures, setFailures] = useState<Awaited<ReturnType<typeof deleteSelected>>>([])
+  const identity = (item: KubeResource) => objectIdentity(scope.cluster, scope.namespace, config.kind, item)
+  const impact = (item: KubeResource) => (
+    <DeleteImpact key={item.metadata.name} item={item} kind={config.kind} cluster={scope.cluster} namespace={scope.namespace} />
+  )
   const [scaleSaving, setScaleSaving] = useState(false)
 
   // The Vue list filtered as the operator typed; the rewrite required Enter.
@@ -96,8 +104,8 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
     return () => clearTimeout(handle)
   }, [searchInput])
 
-  const ready = scopeReady(scope, config)
-  const writeAllowed = ctx.scope.canWrite(config.key) || ctx.scope.canWrite(config.plural)
+  const ready = scopeReady(scope, config) && !scope.loading
+  const writeAllowed = ready && (ctx.scope.canWrite(config.key) || ctx.scope.canWrite(config.plural))
   const queryKey = ['resource-list', config.key, scope.cluster, scope.namespace, search, pagination.pageNum, pagination.pageSize, sort]
   const listQuery = useQuery({
     queryKey,
@@ -127,23 +135,32 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
   })
 
   const batchDeleteMutation = useMutation({
-    mutationFn: async (keys: string[]) => {
-      const targets = rows.filter((row) => keys.includes(row.metadata.uid || row.metadata.name))
-      const results = await Promise.allSettled(
-        targets.map((row) => resourceApi.delete(effectiveConfig, resourceContext(scope, row.metadata.name))),
-      )
-      const failed = results.filter((result) => result.status === 'rejected').length
-      return { total: targets.length, failed }
-    },
-    onSuccess: async ({ total, failed }) => {
-      // Deleting in parallel means a partial failure must be reported, not
-      // hidden behind a single success message.
-      if (failed) void message.warning(`${total - failed} 项已删除，${failed} 项失败`)
-      else void message.success(`已删除 ${total} 项资源`)
-      setSelectedKeys([])
+    mutationFn: async (targets: KubeResource[]) =>
+      deleteSelected(targets, (row) => resourceApi.delete(effectiveConfig, resourceContext(scope, row.metadata.name))),
+    onSuccess: async (failed, targets) => {
+      const attempted = new Set(targets.map((row) => row.metadata.name))
+      const remaining = failures.filter((f) => !attempted.has(f.item.metadata.name)).concat(failed)
+      setFailures(remaining)
+      setSelectedKeys(remaining.map((f) => f.item.metadata.uid || f.item.metadata.name))
+      if (failed.length) void message.warning(`${targets.length - failed.length} 项已删除，${failed.length} 项失败`)
+      else void message.success(`已删除 ${targets.length} 项资源`)
       await queryClient.invalidateQueries({ queryKey: ['resource-list', config.key] })
     },
   })
+  const requestDelete = (targets: KubeResource[]) =>
+    modal.confirm({
+      title: '批量删除资源',
+      content: (
+        <>
+          {batchDeleteMessage(targets.map((r) => r.metadata.name))}
+          <div className="max-h-64 overflow-auto">{targets.map(impact)}</div>
+        </>
+      ),
+      okText: '确认删除',
+      cancelText: '取消',
+      okButtonProps: { danger: true },
+      onOk: () => batchDeleteMutation.mutateAsync(targets),
+    })
 
   const restartMutation = useMutation({
     mutationFn: (resource: KubeResource) =>
@@ -199,7 +216,21 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
   )
   const total = listQuery.data?.total ?? rows.length
 
-  const navigate = (path: string) => void ctx.router.navigate(scopedPath(ctx, path))
+  const navigate = (path: string) => {
+    const row = document.activeElement?.closest('tr')
+    if (row?.dataset.rowKey) sessionStorage.setItem(persistedKey + ':return', row.dataset.rowKey)
+    void ctx.router.navigate(scopedPath(ctx, path))
+  }
+  useEffect(() => {
+    if (!listQuery.data || listQuery.isPlaceholderData) return
+    const key = sessionStorage.getItem(persistedKey + ':return')
+    if (!key) return
+    const frame = requestAnimationFrame(() => {
+      document.querySelector(`tr[data-row-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' })
+      sessionStorage.removeItem(persistedKey + ':return')
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [listQuery.data, listQuery.isPlaceholderData, persistedKey])
   const detailPath = (resource: KubeResource) => `/control/${config.key}/${encodeURIComponent(resource.metadata.name)}/info`
   const editPath = (resource: KubeResource) => `/control/${config.key}/${encodeURIComponent(resource.metadata.name)}/edit`
 
@@ -223,7 +254,11 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
     if (!yamlTarget) return
     setYamlSaving(true)
     try {
-      await resourceApi.replace(effectiveConfig, resourceContext(scope, yamlTarget.metadata.name), fromYAML(yamlContent))
+      await resourceApi.replace(
+        effectiveConfig,
+        resourceContext(scope, yamlTarget.metadata.name),
+        validateObjectEdit(yamlTarget, fromYAML<KubeResource>(yamlContent)),
+      )
       void message.success('YAML 已保存并应用')
       setYamlOpen(false)
       await queryClient.invalidateQueries({ queryKey: ['resource-list', config.key] })
@@ -236,15 +271,12 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
 
   const openScale = (resource: KubeResource) => {
     setScaleTarget(resource)
-    setReplicas(Number(record(resource.spec).replicas ?? 1))
+
     setScaleOpen(true)
   }
 
-  const saveScale = async () => {
-    if (!scaleTarget || !Number.isInteger(replicas) || replicas < 0 || replicas > 1000) {
-      void message.warning('副本数必须是 0-1000 的整数')
-      return
-    }
+  const saveScale = async (replicas: number) => {
+    if (!scaleTarget) return
     setScaleSaving(true)
     try {
       await resourceApi.patch(config, resourceContext(scope, scaleTarget.metadata.name), { spec: { replicas } }, 'merge')
@@ -265,7 +297,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
     }
     Modal.confirm({
       title: '删除资源',
-      content: `删除后无法恢复，确定删除 ${config.shortTitle} “${resource.metadata.name}” 吗？`,
+      content: <>{impact(resource)}删除后无法恢复，确定继续吗？</>,
       okText: '确认删除',
       okButtonProps: { danger: true },
       cancelText: '取消',
@@ -276,7 +308,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
   const confirmRestart = (resource: KubeResource) => {
     Modal.confirm({
       title: '重建工作负载',
-      content: `将按滚动策略重建 ${resource.metadata.name} 的副本，是否继续？`,
+      content: identity(resource) + '。' + restartImpact(resource),
       okText: '确认重建',
       cancelText: '取消',
       onOk: () => restartMutation.mutateAsync(resource),
@@ -286,7 +318,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
   const confirmEvict = (resource: KubeResource) => {
     Modal.confirm({
       title: '驱逐 Pod',
-      content: `驱逐会终止 Pod ${resource.metadata.name}，并由其控制器重建；确定继续吗？`,
+      content: identity(resource) + '。' + podImpact(resource, true),
       okText: '确认驱逐',
       okButtonProps: { danger: true },
       cancelText: '取消',
@@ -294,15 +326,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
     })
   }
 
-  const openTerminal = (resource: KubeResource) => {
-    void ctx.actions.invoke('shell', {
-      cluster: scope.cluster,
-      namespace: scope.namespace,
-      pod: resource.metadata.name,
-      container: containerNames(resource)[0],
-    })
-  }
-
+  const openTerminal = (resource: KubeResource) => setTerminal(resource)
   const moreActions = (resource: KubeResource): MenuProps['items'] => [
     compact ? { key: 'detail', label: '详情', onClick: () => navigate(detailPath(resource)) } : null,
     compact && config.canEdit ? { key: 'edit', label: '设置', disabled: !writeAllowed, onClick: () => navigate(editPath(resource)) } : null,
@@ -312,13 +336,13 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
       : null,
     {
       key: 'yaml',
-      label: '查看 YAML',
+      label: writeAllowed && config.key !== 'pods' ? '查看 / 编辑 YAML' : '查看 YAML',
       onClick: () => void openYaml(resource),
     },
     config.canRestart
       ? {
           key: 'restart',
-          label: '滚动重启',
+          label: '重启工作负载',
           disabled: !writeAllowed,
           onClick: () => confirmRestart(resource),
         }
@@ -350,6 +374,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
       key: 'delete',
       label: <span className="text-danger">删除</span>,
       disabled: !writeAllowed || protectedSecret(resource),
+      title: protectedSecret(resource) ? '默认镜像拉取 Secret 不能删除' : undefined,
       onClick: () => confirmDelete(resource),
     },
   ]
@@ -434,6 +459,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
       width: column.width,
       ellipsis: true,
       sorter: column.sortable,
+      sortOrder: sort.sortName === column.prop ? (sort.sortOrder === 'asc' ? ('ascend' as const) : ('descend' as const)) : null,
       render: (_value: unknown, row: KubeResource) =>
         column.prop === 'metadata.name' ? (
           <Button type="link" styles={{ root: { paddingInline: 0 } }} onClick={() => navigate(detailPath(row))}>
@@ -486,6 +512,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
 
   return (
     <div>
+      {holder}
       <PageHeader
         breadcrumbs={['资源控制台', scope.namespace || '未选择空间']}
         title={config.title}
@@ -495,11 +522,16 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
             <Button
               icon={<FileCode2 size={14} />}
               disabled={!ctx.actions.has('yaml') || !scope.cluster}
-              onClick={() => void ctx.actions.invoke('yaml')}
+              onClick={() => void ctx.actions.invoke('yaml', { resource: config.key })}
             >
               YAML 编排
             </Button>
-            <Button icon={<RefreshCw size={14} />} loading={listQuery.isFetching} onClick={() => void listQuery.refetch()}>
+            <Button
+              icon={<RefreshCw size={14} />}
+              disabled={!ready}
+              loading={listQuery.isFetching}
+              onClick={() => void listQuery.refetch()}
+            >
               刷新
             </Button>
             {config.canCreate ? (
@@ -519,7 +551,14 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
         <Alert className="mb-4" type="warning" showIcon message={scope.cluster ? '请选择一个空间后再加载资源' : '请先选择集群和空间'} />
       ) : null}
       {listQuery.isError ? (
-        <ErrorState title="资源刷新失败，当前仍显示上次成功加载的数据。" description={userFacingError(listQuery.error)} className="mb-4" />
+        <ErrorState
+          title={
+            listQuery.data ? `刷新失败，当前显示 ${formatDate(new Date(listQuery.dataUpdatedAt).toISOString())} 加载的数据` : '资源加载失败'
+          }
+          onRetry={() => void listQuery.refetch()}
+          description={userFacingError(listQuery.error)}
+          className="mb-4"
+        />
       ) : null}
       <Panel>
         <PanelToolbar
@@ -566,15 +605,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
                     size="small"
                     danger
                     loading={batchDeleteMutation.isPending}
-                    onClick={() =>
-                      Modal.confirm({
-                        title: '批量删除资源',
-                        content: batchDeleteMessage(visibleSelection),
-                        okText: '确认删除',
-                        okButtonProps: { danger: true },
-                        onOk: () => batchDeleteMutation.mutateAsync(visibleSelection),
-                      })
-                    }
+                    onClick={() => requestDelete(rows.filter((row) => visibleSelection.includes(row.metadata.uid || row.metadata.name)))}
                   >
                     删除已选 {visibleSelection.length} 项
                   </Button>
@@ -593,9 +624,29 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
             </>
           }
         />
+        {failures.map(({ item, error }) => (
+          <Alert
+            key={item.metadata.name}
+            showIcon
+            type="error"
+            message={identity(item) + ' · ' + error}
+            action={
+              <Button
+                disabled={
+                  !writeAllowed ||
+                  batchDeleteMutation.isPending ||
+                  !rows.some((row) => row.metadata.name === item.metadata.name && row.metadata.uid === item.metadata.uid)
+                }
+                onClick={() => requestDelete([item])}
+              >
+                仅重试此项
+              </Button>
+            }
+          />
+        ))}
         <Table<KubeResource>
           rowKey={(row) => row.metadata.uid || row.metadata.name}
-          loading={listQuery.isLoading}
+          loading={listQuery.isLoading || listQuery.isPlaceholderData}
           columns={compact ? compactColumns : columns}
           dataSource={rows}
           tableLayout={compact ? 'fixed' : undefined}
@@ -624,14 +675,20 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
             pageSizeOptions: PAGE_SIZES,
             simple: compact,
             showSizeChanger: !compact,
-            onChange: (pageNum, pageSize) => setPagination({ pageNum, pageSize }),
+            onChange: (pageNum, pageSize) => setPagination({ pageNum: pageSize !== pagination.pageSize ? 1 : pageNum, pageSize }),
           }}
           locale={{
             emptyText: listQuery.isError
               ? '资源加载失败，请检查连接后重试'
               : search
                 ? '没有匹配的资源，请调整搜索关键词'
-                : `${config.shortTitle} 还没有资源。可以从右上角创建，或切换 YAML 编排导入已有配置。`,
+                : !ready
+                  ? '请选择集群和空间'
+                  : !writeAllowed
+                    ? '当前范围暂无资源，可切换空间或联系管理员。'
+                    : config.key === 'pods'
+                      ? '当前没有 Pod，可在工作负载中部署应用。'
+                      : `${config.shortTitle} 还没有资源，可创建或使用 YAML 编排。`,
           }}
         />
       </Panel>
@@ -640,6 +697,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
         ctx={ctx}
         open={yamlOpen}
         title={`${yamlTarget?.metadata.name || ''} · YAML`}
+        initialValue={yamlTarget ? toYAML(yamlTarget) : undefined}
         value={yamlContent}
         readOnly={config.key === 'pods' || !writeAllowed}
         readOnlyReason={
@@ -655,24 +713,28 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
         onSubmit={saveYaml}
       />
 
-      <Modal
-        open={scaleOpen}
-        title="调整副本数"
-        okText="确认调整"
-        cancelText="取消"
-        confirmLoading={scaleSaving}
-        onCancel={() => setScaleOpen(false)}
-        onOk={() => void saveScale()}
-      >
-        <Typography.Paragraph type="secondary">
-          为{' '}
-          <strong className="[overflow-wrap:anywhere]">
-            {scaleTarget?.metadata.namespace || scope.namespace} / {scaleTarget?.metadata.name}
-          </strong>{' '}
-          设置期望副本数。
-        </Typography.Paragraph>
-        <InputNumber min={0} max={1000} value={replicas} onChange={(value) => setReplicas(Number(value ?? 0))} />
-      </Modal>
+      {scaleOpen && scaleTarget ? (
+        <ScaleDialog
+          item={scaleTarget}
+          kind={config.kind}
+          cluster={scope.cluster}
+          namespace={scope.namespace}
+          saving={scaleSaving}
+          onClose={() => setScaleOpen(false)}
+          onSubmit={saveScale}
+        />
+      ) : null}
+      {terminal ? (
+        <TerminalDialog
+          item={terminal}
+          cluster={scope.cluster}
+          namespace={scope.namespace}
+          onClose={() => setTerminal(undefined)}
+          onConnect={(container) =>
+            void ctx.actions.invoke('shell', { cluster: scope.cluster, namespace: scope.namespace, pod: terminal.metadata.name, container })
+          }
+        />
+      ) : null}
     </div>
   )
 }
