@@ -1,4 +1,4 @@
-import { Alert, Button, Descriptions, Table, Tag, Typography } from 'antd'
+import { Alert, Button, Descriptions, Grid, Table, Tag, Typography } from 'antd'
 import { RefreshCw } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
@@ -12,6 +12,8 @@ import type { CalicoList, Coverage } from './domain/types'
 import { StateBlock } from './components/StateBlock'
 
 export function CalicoView({ api, cluster, onCoverage }: { api: ApiClient; cluster: string; onCoverage?: (coverage: Coverage) => void }) {
+  const screens = Grid.useBreakpoint()
+  const compact = !screens.md
   const graph = useQuery({
     queryKey: ['netmgmt', 'graph', cluster, 'cluster', undefined],
     queryFn: ({ signal }) => api.graph(cluster, { scope: 'cluster' }, signal),
@@ -53,7 +55,7 @@ export function CalicoView({ api, cluster, onCoverage }: { api: ApiClient; clust
   )
 
   return (
-    <section className="grid min-w-0 grid-cols-1 gap-4" data-testid="calico-view">
+    <section className="grid min-w-0 grid-cols-1 gap-4 [overflow-wrap:anywhere]" data-testid="calico-view">
       <div className="flex flex-wrap items-center gap-2">
         <Typography.Text strong>非标准 CNI / 策略检测</Typography.Text>
         <StatusBadge tone={detected.length || anyCalico || incomplete ? 'warning' : 'success'}>
@@ -90,6 +92,7 @@ export function CalicoView({ api, cluster, onCoverage }: { api: ApiClient; clust
       <Descriptions
         bordered
         size="small"
+        layout={screens.sm ? 'horizontal' : 'vertical'}
         column={{ xs: 1, md: 2 }}
         items={[
           {
@@ -122,17 +125,34 @@ export function CalicoView({ api, cluster, onCoverage }: { api: ApiClient; clust
             rowKey="resource"
             size="small"
             pagination={false}
+            tableLayout={compact ? 'fixed' : undefined}
             dataSource={capabilities.data.apiStates}
-            columns={[
-              { title: '资源', dataIndex: 'resource' },
-              {
-                title: '状态',
-                dataIndex: 'state',
-                width: 130,
-                render: (state: Coverage['apiStates'][number]['state']) => <Tag>{apiStateLabel(state)}</Tag>,
-              },
-              { title: '说明', dataIndex: 'detail' },
-            ]}
+            columns={
+              compact
+                ? [
+                    {
+                      key: 'resource',
+                      title: '资源与状态',
+                      render: (_, item) => (
+                        <div className="grid grid-cols-1 justify-items-start gap-1 [overflow-wrap:anywhere]">
+                          <strong>{item.resource}</strong>
+                          <Tag>{apiStateLabel(item.state)}</Tag>
+                          {item.detail && <span className="text-xs text-ink-weak">{item.detail}</span>}
+                        </div>
+                      ),
+                    },
+                  ]
+                : [
+                    { title: '资源', dataIndex: 'resource' },
+                    {
+                      title: '状态',
+                      dataIndex: 'state',
+                      width: 130,
+                      render: (state: Coverage['apiStates'][number]['state']) => <Tag>{apiStateLabel(state)}</Tag>,
+                    },
+                    { title: '说明', dataIndex: 'detail' },
+                  ]
+            }
           />
         </Section>
       ) : capabilities.error ? (
@@ -175,7 +195,7 @@ function PolicyList({
     <Section
       title={title}
       extra={<StatusBadge tone={list?.resourceState === 'unknown' ? 'warning' : 'info'}>{stateLabel}</StatusBadge>}
-      className="grid gap-2"
+      className="grid grid-cols-1 gap-2"
     >
       <StateBlock
         loading={loading}
@@ -193,12 +213,13 @@ function PolicyList({
             size="small"
             pagination={false}
             dataSource={list?.items ?? []}
+            tableLayout="fixed"
             columns={[
-              { title: '名称', dataIndex: 'name', minWidth: 260 },
+              { title: '名称', dataIndex: 'name' },
               {
                 title: '规则数',
                 dataIndex: 'ruleCount',
-                width: 110,
+                width: 80,
                 render: (value: number | undefined) => (typeof value === 'number' ? <Tag>{value}</Tag> : '—'),
               },
             ]}
