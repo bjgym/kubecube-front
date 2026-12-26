@@ -73,7 +73,8 @@ export function NavGroup({
   label: string
   icon?: ComponentType<{ size?: number }>
 }) {
-  const [open, setOpen] = useState(false)
+  const [choice, setChoice] = useState<{ route: string; open: boolean }>()
+  const open = choice?.route === navProps.current ? choice.open : Boolean(navProps.containsActive)
   const contentId = useId()
   const hasChildren = Boolean(navProps.children)
   const depth = navProps.depth ?? 0
@@ -89,7 +90,7 @@ export function NavGroup({
           aria-expanded={open}
           aria-controls={contentId}
           style={{ paddingLeft: `${paddingLeft}px` }}
-          onClick={() => setOpen((value) => !value)}
+          onClick={() => setChoice({ route: navProps.current, open: !open })}
         >
           <Icon size={14} />
           <span>{label}</span>

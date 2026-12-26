@@ -1,5 +1,5 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
-import { Avatar, Drawer, Dropdown, Segmented, Select, Tag, Tooltip } from 'antd'
+import { message, Avatar, Drawer, Dropdown, Segmented, Select, Tag, Tooltip } from 'antd'
 import { Monitor, Moon, RefreshCw, Sun, UserRound, X } from 'lucide-react'
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { compactNavigation, useMediaQuery } from '@/shell/use-media-query'
@@ -68,7 +68,7 @@ function AccountControl({ ctx }: { ctx: Context }) {
           {
             key: 'logout',
             danger: true,
-            label: '安全退出',
+            label: ctx.i18n.locale === 'en' ? 'Sign out' : '安全退出',
           },
         ],
         onClick: ({ key }) => {
@@ -102,13 +102,20 @@ function HeaderContent({ ctx }: { ctx: Context }) {
       <Segmented
         size="small"
         value={themeMode}
-        onChange={(value) => ctx.theme.setMode(value as ThemeMode)}
+        onChange={(value) => {
+          ctx.theme.setMode(value as ThemeMode)
+          void message.info(
+            value === 'system' ? t('header.theme_system') : value === 'dark' ? t('header.theme_dark') : t('header.theme_light'),
+          )
+        }}
         options={[
           {
             value: 'light',
             label: (
               <Tooltip title={t('header.theme_light')}>
-                <Sun size={14} />
+                <span aria-label={t('header.theme_light')}>
+                  <Sun size={14} />
+                </span>
               </Tooltip>
             ),
           },
@@ -116,7 +123,9 @@ function HeaderContent({ ctx }: { ctx: Context }) {
             value: 'dark',
             label: (
               <Tooltip title={t('header.theme_dark')}>
-                <Moon size={14} />
+                <span aria-label={t('header.theme_dark')}>
+                  <Moon size={14} />
+                </span>
               </Tooltip>
             ),
           },
@@ -124,7 +133,9 @@ function HeaderContent({ ctx }: { ctx: Context }) {
             value: 'system',
             label: (
               <Tooltip title={t('header.theme_system')}>
-                <Monitor size={14} />
+                <span aria-label={t('header.theme_system')}>
+                  <Monitor size={14} />
+                </span>
               </Tooltip>
             ),
           },
@@ -136,7 +147,14 @@ function HeaderContent({ ctx }: { ctx: Context }) {
         onChange={(value) => ctx.i18n.setLocale(value as Locale)}
         options={[
           { value: 'zh-Hans', label: '中文' },
-          { value: 'en', label: 'EN' },
+          {
+            value: 'en',
+            label: (
+              <Tooltip title="English is available for navigation, local sign-in and user creation. Some features are in Chinese.">
+                <span>EN</span>
+              </Tooltip>
+            ),
+          },
         ]}
         aria-label={t('header.language')}
       />
@@ -297,7 +315,9 @@ function ScopeBar({ ctx }: { ctx: Context }) {
       </div>
       <button className="scope-mobile-trigger" type="button" aria-label={t('header.scope')} onClick={() => setDrawerOpen(true)}>
         <span>{summary}</span>
-        <Monitor size={14} />
+        <span aria-label={t('header.theme_system')}>
+          <Monitor size={14} />
+        </span>
       </button>
       <Drawer
         title={t('header.scope')}

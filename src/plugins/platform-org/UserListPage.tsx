@@ -4,6 +4,8 @@ import { Alert, Button, Dropdown, Form, Input, Modal, Space, Table, Typography, 
 import type { MenuProps, TableColumnsType, UploadFile } from 'antd'
 import { Download, MoreHorizontal, Plus, RefreshCw, Search, Upload as UploadIcon, UserRound } from 'lucide-react'
 import { useState } from 'react'
+import { validImportHeader, importReport } from '@/domain/user-import'
+import { passwordRule } from '@/domain/login-password'
 import { userApi } from '@/api/auth'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { EmptyState, ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
@@ -39,7 +41,8 @@ function download(blob: Blob, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 
-export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
+export function UserListPage({ ctx }: { ctx: Context }) {
+  const en = ctx.i18n.locale === 'en'
   const compact = useCompactLayout(560)
   const hideLoginTime = useCompactLayout(660)
   const hideContact = useCompactLayout(880)
@@ -82,7 +85,7 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
       })
     },
     onSuccess: async () => {
-      void message.success(editing ? '用户信息已更新' : '用户创建成功')
+      void message.success(editing ? (en ? 'Account updated' : '用户信息已更新') : en ? 'Account created' : '用户创建成功')
       setFormOpen(false)
       setEditing(undefined)
       form.resetFields()
@@ -110,9 +113,14 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
   const importMutation = useMutation({
     mutationFn: async () => {
       if (!importFile?.originFileObj) throw new Error('请选择 CSV 文件')
+      const header = (await importFile.originFileObj.slice(0, 1024).text()).split(/[\r\n]/)[0] || ''
+      if (!validImportHeader(header)) throw new Error('CSV 表头或列顺序不符，请按模板调整后重试')
       const body = new globalThis.FormData()
       body.append('userInfoFile', importFile.originFileObj)
       return userApi.importUsers(body)
+    },
+    onError: (err) => {
+      void message.error(userFacingError(err))
     },
     onSuccess: async (response) => {
       const data = record(response)
@@ -147,7 +155,11 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
   const rowMenu = (user: KubeResource): MenuProps['items'] => [
     {
       key: 'password',
-      label: '重置密码',
+      label:
+        loginTypeLabel(userField(user, 'loginType')) === '本地'
+          ? '重置密码'
+          : '在 ' + loginTypeLabel(userField(user, 'loginType')) + ' 身份提供方管理密码',
+      disabled: loginTypeLabel(userField(user, 'loginType')) !== '本地',
       onClick: () => {
         resetForm.resetFields()
         setResetTarget(user)
@@ -157,18 +169,17 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
       key: 'status',
       label: userEnabled(user) ? '禁用账号' : '启用账号',
       onClick: () => {
-        if (!userEnabled(user)) {
-          statusMutation.mutate(user)
-          return
-        }
-        // Disabling is one click on a menu that sits beside "reset password";
-        // the account cannot log back in until someone re-enables it.
+        const disabling = userEnabled(user)
         Modal.confirm({
-          title: '禁用用户',
-          content: `禁用后，账号 ${userName(user)} 将无法登录。确认继续吗？`,
-          okText: '确认禁用',
-          okButtonProps: { danger: true },
-          cancelText: '取消',
+          title: disabling ? '禁用用户' : '启用用户',
+          content:
+            '账号 ' +
+            userName(user) +
+            (disabling ? ' 将无法登录，并失去全部租户、项目与平台权限。' : ' 将恢复登录，重新获得当前绑定的全部租户、项目和平台权限。') +
+            '确认继续吗？',
+          okText: disabling ? '确认禁用' : '确认启用',
+          okButtonProps: { danger: disabling },
+          cancelText: en ? 'Cancel' : '取消',
           onOk: () => statusMutation.mutateAsync(user),
         })
       },
@@ -184,12 +195,14 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
     setPagination((current) => ({ ...current, pageNum: 1 }))
   }
   const status = (user: KubeResource) => (
-    <StatusBadge status={userEnabled(user) ? 'enabled' : 'forbidden'}>{userEnabled(user) ? '启用' : '禁用'}</StatusBadge>
+    <StatusBadge status={userEnabled(user) ? 'enabled' : 'forbidden'}>
+      {userEnabled(user) ? (en ? 'Enabled' : '启用') : en ? 'Disabled' : '禁用'}
+    </StatusBadge>
   )
   const actions = (user: KubeResource) => (
     <Space size={0}>
       <Button type="link" size={compact ? 'middle' : 'small'} onClick={() => openEdit(user)}>
-        编辑
+        {en ? 'Edit' : '编辑'}
       </Button>
       <Dropdown menu={{ items: rowMenu(user) }} trigger={['click']}>
         <Button
@@ -203,7 +216,7 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
   )
   const columns: TableColumnsType<KubeResource> = [
     {
-      title: '登录账号',
+      title: en ? 'Account' : '登录账号',
       key: 'name',
       width: compact ? undefined : 260,
       render: (_value, user) => {
@@ -242,30 +255,37 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
         )
       },
     },
-    { title: '联系电话', key: 'phone', width: 136, hidden: hideContact, render: (_value, user) => userField(user, 'phone') || '—' },
-    { title: '状态', key: 'state', width: 88, hidden: compact, render: (_value, user) => status(user) },
     {
-      title: '登录类型',
+      title: en ? 'Phone' : '联系电话',
+      key: 'phone',
+      width: 136,
+      hidden: hideContact,
+      render: (_value, user) => userField(user, 'phone') || '—',
+    },
+    { title: en ? 'Status' : '状态', key: 'state', width: 88, hidden: compact, render: (_value, user) => status(user) },
+    {
+      title: en ? 'Sign-in method' : '登录类型',
       key: 'loginType',
       width: 100,
       hidden: hideContact,
-      render: (_value, user) => loginTypeLabel(userField(user, 'loginType')),
+      render: (_value, user) =>
+        en && loginTypeLabel(userField(user, 'loginType')) === '本地' ? 'Local' : loginTypeLabel(userField(user, 'loginType')),
     },
     {
-      title: '上次登录 IP',
+      title: en ? 'Last IP' : '上次登录 IP',
       key: 'lastLoginIP',
       width: 146,
-      hidden: hideLoginDetails,
+      hidden: hideLoginDetails || !usersQuery.data?.items.some((user) => userField(user, 'lastLoginIP')),
       render: (_value, user) => userField(user, 'lastLoginIP') || '—',
     },
     {
-      title: '上次登录',
+      title: en ? 'Last sign-in' : '上次登录',
       key: 'lastLoginTime',
       width: 164,
       hidden: hideLoginTime,
       render: (_value, user) => formatDate(userField(user, 'lastLoginTime')),
     },
-    { title: '操作', key: 'actions', width: 124, hidden: compact, render: (_value, user) => actions(user) },
+    { title: en ? 'Actions' : '操作', key: 'actions', width: 124, hidden: compact, render: (_value, user) => actions(user) },
   ]
 
   const downloadFile = async (loader: () => Promise<{ data: Blob }>, filename: string) => {
@@ -281,9 +301,9 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
   return (
     <div>
       <PageHeader
-        breadcrumbs={['平台治理', '组织管理']}
-        title="用户管理"
-        description="维护平台登录账号、联系方式与账号状态。"
+        breadcrumbs={[en ? 'Platform' : '平台治理', en ? 'Organization' : '组织管理']}
+        title={en ? 'Users' : '用户管理'}
+        description={en ? 'Manage platform accounts, contact details and status.' : '维护平台登录账号、联系方式与账号状态。'}
         actions={
           <>
             {compact ? (
@@ -291,10 +311,15 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
                 trigger={['click']}
                 menu={{
                   items: [
-                    { key: 'import', label: '批量导入', icon: <UploadIcon size={14} />, onClick: () => setImportOpen(true) },
+                    {
+                      key: 'import',
+                      label: en ? 'Import users' : '批量导入',
+                      icon: <UploadIcon size={14} />,
+                      onClick: () => setImportOpen(true),
+                    },
                     {
                       key: 'download',
-                      label: '下载 KubeConfig',
+                      label: en ? 'Download KubeConfig' : '下载 KubeConfig',
                       icon: <Download size={14} />,
                       onClick: () => void downloadFile(userApi.downloadKubeconfigs, 'kubeconfigs.zip'),
                     },
@@ -306,17 +331,28 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
             ) : (
               <>
                 <Button icon={<UploadIcon size={14} />} onClick={() => setImportOpen(true)}>
-                  批量导入
+                  {en ? 'Import users' : '批量导入'}
                 </Button>
                 <Button icon={<Download size={14} />} onClick={() => void downloadFile(userApi.downloadKubeconfigs, 'kubeconfigs.zip')}>
-                  下载 KubeConfig
+                  {en ? 'Download KubeConfig' : '下载 KubeConfig'}
                 </Button>
               </>
             )}
             <Button type="primary" icon={<Plus size={14} />} onClick={openCreate}>
-              新增用户
+              {en ? 'Add user' : '新增用户'}
             </Button>
           </>
+        }
+      />
+      <Alert
+        closable
+        type="info"
+        className="mb-3"
+        title={en ? 'First deployment? Set up tenants, quotas and members.' : '首次部署可用快速向导开通租户、配额、项目与成员。'}
+        action={
+          <Button size="small" onClick={() => void ctx.router.navigate('/platform/bootstrap')}>
+            {en ? 'Setup wizard' : '打开快速向导'}
+          </Button>
         }
       />
       {usersQuery.isError && usersQuery.data ? (
@@ -336,8 +372,8 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
                 <Input
                   allowClear
                   prefix={compact ? undefined : <Search size={14} />}
-                  aria-label="搜索登录账号"
-                  placeholder="搜索登录账号"
+                  aria-label={en ? 'Search accounts' : '搜索登录账号'}
+                  placeholder={en ? 'Search accounts' : '搜索登录账号'}
                   value={searchInput}
                   onChange={(event) => setSearchInput(event.target.value)}
                   onClear={clearSearch}
@@ -353,15 +389,15 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
                   setPagination((current) => ({ ...current, pageNum: 1 }))
                 }}
               >
-                搜索
+                {en ? 'Search' : '搜索'}
               </Button>
             </>
           }
           end={
             <>
-              <Typography.Text type="secondary">共 {total} 个账号</Typography.Text>
+              <Typography.Text type="secondary">{en ? total + ' accounts' : '共 ' + total + ' 个账号'}</Typography.Text>
               <Button icon={<RefreshCw size={14} />} loading={usersQuery.isFetching} onClick={() => void usersQuery.refetch()}>
-                刷新
+                {en ? 'Refresh' : '刷新'}
               </Button>
             </>
           }
@@ -395,7 +431,10 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
                 action={<Button onClick={clearSearch}>清空筛选</Button>}
               />
             ) : (
-              <EmptyState text="暂无用户" hint="新增用户后，可在此维护账号信息与状态。" />
+              <EmptyState
+                text={en ? 'No accounts' : '暂无用户'}
+                hint={en ? 'Add an account to manage it here.' : '新增用户后，可在此维护账号信息与状态。'}
+              />
             ),
           }}
         />
@@ -403,10 +442,10 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
 
       <Modal
         open={formOpen}
-        title={editing ? '编辑用户信息' : '新增用户'}
+        title={editing ? (en ? 'Edit account' : '编辑用户信息') : en ? 'Add user' : '新增用户'}
         confirmLoading={saveMutation.isPending}
-        okText={editing ? '保存修改' : '创建用户'}
-        cancelText="取消"
+        okText={editing ? (en ? 'Save changes' : '保存修改') : en ? 'Create user' : '创建用户'}
+        cancelText={en ? 'Cancel' : '取消'}
         destroyOnHidden
         onCancel={() => setFormOpen(false)}
         onOk={() => form.submit()}
@@ -414,32 +453,45 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
         <Form form={form} layout="vertical" requiredMark={false} onFinish={(values) => saveMutation.mutate(values)}>
           <Form.Item
             name="name"
-            label="登录账号"
+            label={en ? 'Account' : '登录账号'}
             rules={[
-              { required: true, message: '请输入登录账号' },
+              { required: true, message: en ? 'Enter an account' : '请输入登录账号' },
               {
                 validator: async (_rule, value: string) => {
                   const issue = accountIssue(value || '')
-                  if (issue) throw new Error(issue)
+                  if (issue)
+                    throw new Error(
+                      en ? 'Use 2–64 letters, numbers, dots, hyphens or underscores. Start and end with a letter or number.' : issue,
+                    )
                 },
               },
             ]}
           >
-            <Input disabled={Boolean(editing)} maxLength={64} placeholder="用于登录的唯一账号" />
+            <Input disabled={Boolean(editing)} maxLength={64} placeholder={en ? 'Unique login name' : '用于登录的唯一账号'} />
           </Form.Item>
-          <Form.Item name="displayName" label="用户名称" rules={[{ required: true, message: '请输入用户名称' }]}>
-            <Input maxLength={63} placeholder="用于页面展示的名称" />
+          <Form.Item
+            name="displayName"
+            label={en ? 'Display name' : '用户名称'}
+            rules={[{ required: true, message: en ? 'Enter a display name' : '请输入用户名称' }]}
+          >
+            <Input maxLength={63} placeholder={en ? 'Public display name' : '用于页面展示的名称'} />
           </Form.Item>
           {!editing ? (
             <Form.Item
               name="password"
-              label="初始密码"
+              label={en ? 'Initial password' : '初始密码'}
+              extra={
+                en
+                  ? 'Local accounts only. Use 8–20 characters, no spaces or Chinese characters, and two of lowercase, uppercase, numbers or symbols.'
+                  : '此处创建本地账号。外部账号由身份提供方管理。' + passwordRule
+              }
               rules={[
-                { required: true, message: '请输入初始密码' },
+                { required: true, message: en ? 'Enter an initial password' : '请输入初始密码' },
                 {
                   validator: async (_rule, value: string) => {
                     const issue = passwordIssue(value || '')
-                    if (issue) throw new Error(issue)
+                    if (issue)
+                      throw new Error(en ? 'Use 8–20 characters from at least two groups, with no spaces or Chinese characters.' : issue)
                   },
                 },
               ]}
@@ -448,11 +500,15 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
             </Form.Item>
           ) : null}
           <div className="grid gap-3 sm:grid-cols-2">
-            <Form.Item name="email" label="邮箱" rules={[{ type: 'email', message: '请输入有效的邮箱地址' }]}>
+            <Form.Item
+              name="email"
+              label={en ? 'Email' : '邮箱'}
+              rules={[{ type: 'email', message: en ? 'Enter a valid email' : '请输入有效的邮箱地址' }]}
+            >
               <Input placeholder="name@example.com" />
             </Form.Item>
-            <Form.Item name="phone" label="联系电话">
-              <Input maxLength={20} placeholder="选填" />
+            <Form.Item name="phone" label={en ? 'Phone' : '联系电话'}>
+              <Input maxLength={20} placeholder={en ? 'Optional' : '选填'} />
             </Form.Item>
           </div>
         </Form>
@@ -463,7 +519,7 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
         title={`重置账号 ${resetTarget ? userName(resetTarget) : ''} 的密码`}
         confirmLoading={resetMutation.isPending}
         okText="确认重置"
-        cancelText="取消"
+        cancelText={en ? 'Cancel' : '取消'}
         destroyOnHidden
         onCancel={() => {
           setResetTarget(undefined)
@@ -482,12 +538,14 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
           <Form.Item
             name="password"
             label="新密码"
+            extra={'保存后旧的本地密码失效。' + passwordRule}
             rules={[
               { required: true, message: '请输入新密码' },
               {
                 validator: async (_rule, value: string) => {
                   const issue = passwordIssue(value || '')
-                  if (issue) throw new Error(issue)
+                  if (issue)
+                    throw new Error(en ? 'Use 8–20 characters from at least two groups, with no spaces or Chinese characters.' : issue)
                 },
               },
             ]}
@@ -518,7 +576,7 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
         confirmLoading={importMutation.isPending}
         okText="开始导入"
         cancelText="关闭"
-        okButtonProps={{ disabled: !importFile }}
+        okButtonProps={{ disabled: !importFile || Boolean(importResult) }}
         destroyOnHidden
         onCancel={() => {
           setImportOpen(false)
@@ -576,11 +634,24 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
             message={`导入完成：成功 ${importResult.successCount} 条，失败 ${importResult.failedCount} 条`}
             description={
               importResult.failedMessageList.length ? (
-                <ul className="m-0 list-disc pl-5 text-xs leading-relaxed text-ink-weak">
-                  {importResult.failedMessageList.map((item) => (
-                    <li key={item}>{item}</li>
-                  ))}
-                </ul>
+                <>
+                  <Button
+                    size="small"
+                    onClick={() =>
+                      download(
+                        new Blob([importReport(importResult.failedMessageList)], { type: 'text/plain;charset=utf-8' }),
+                        'import-errors.txt',
+                      )
+                    }
+                  >
+                    仅下载失败行号与原因
+                  </Button>
+                  <ul className="m-0 list-disc pl-5 text-xs leading-relaxed text-ink-weak">
+                    {importResult.failedMessageList.map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                </>
               ) : undefined
             }
           />

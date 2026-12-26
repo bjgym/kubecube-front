@@ -21,7 +21,9 @@ export const platformOrgPlugin: Plugin.Object<void> = {
       id: 'plat-org',
       order: 10,
       area: 'platform',
-      component: (navProps) => <NavGroup navProps={navProps} label="组织管理" icon={UsersRound} />,
+      component: (navProps) => (
+        <NavGroup navProps={navProps} label={ctx.i18n.locale === 'en' ? 'Organization' : '组织管理'} icon={UsersRound} />
+      ),
     })
     const items = [
       { id: 'plat-user', label: '用户管理', path: '/platform/user/list', icon: UserRound },
@@ -38,7 +40,26 @@ export const platformOrgPlugin: Plugin.Object<void> = {
         parentId: 'plat-org',
         label: item.label,
         path: item.path,
-        component: (navProps) => <NavItem navProps={navProps} path={item.path} label={item.label} icon={item.icon} />,
+        component: (navProps) => (
+          <NavItem
+            navProps={navProps}
+            path={item.path}
+            label={
+              ctx.i18n.locale === 'en'
+                ? (
+                    {
+                      'plat-user': 'Users',
+                      'plat-role': 'Roles',
+                      'plat-tenant': 'Tenants and projects',
+                      'plat-member': 'Members',
+                      'plat-bootstrap': 'Setup wizard',
+                    } as Record<string, string>
+                  )[item.id] || item.label
+                : item.label
+            }
+            icon={item.icon}
+          />
+        ),
       })
     }
 

@@ -14,6 +14,8 @@ import type { ClusterInfo, KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { record, userFacingError } from '../shared'
 import { deletionNoticedAt, namespaceHealthOf, rebuildPatch } from './namespace-health'
+import { userApi } from '@/api/auth'
+import { memberRows, projectNamespace } from './member-row'
 import { projectTenant } from './member-row'
 import { projectCreateResource, projectsForTenant } from './tenant-project'
 
@@ -112,8 +114,17 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
         )
       }
     },
-    onSuccess: async () => {
-      void message.success(editing ? '名称已更新' : `${scopeKind === 'tenants' ? '租户' : '项目'}创建成功`)
+    onSuccess: async (_, values) => {
+      void message.success(
+        [
+          editing ? '名称已更新' : scopeKind === 'tenants' ? '租户创建成功' : '项目创建成功',
+          scopeKind === 'projects' ? values.tenant || (editing && projectTenant(editing)) : '',
+          values.displayName.trim(),
+          editing ? name(editing) : values.name.trim(),
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      )
       setScopeOpen(false)
       setEditing(undefined)
       await Promise.all([
@@ -178,16 +189,45 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
 
   const ownerLabel = tab === 'project' ? '所属租户' : '命名空间'
   const owner = tab === 'project' ? projectTenant : tenantNamespace
-  const confirmDelete = (resource: KubeResource) => {
-    Modal.confirm({
-      title: `删除${tab === 'project' ? '项目' : '租户'}`,
-      content: `删除“${name(resource)}”会同时移除关联的数据，确定继续吗？`,
-      okText: '确认删除',
-      okButtonProps: { danger: true },
-      cancelText: '取消',
-      onOk: () => deleteScopeMutation.mutateAsync(resource),
-    })
+  const [target, setTarget] = useState<{ item: KubeResource; scope: ManagementTab; cluster: string }>()
+  const [typed, setTyped] = useState('')
+  const confirmDelete = (item: KubeResource) => {
+    setTyped('')
+    setTarget({ item, scope: tab, cluster: control })
   }
+  const reviewing = !!target && target.scope === tab && target.cluster === control
+  const accounts = useQuery({
+    queryKey: ['deletion-members', control, target?.scope, target?.item.metadata.name],
+    enabled: reviewing,
+    queryFn: () => userApi.list({ pageNum: 1, pageSize: 1000 }),
+  })
+  const id = name(target?.item)
+  const linked = tab === 'project' ? (target ? [target.item] : []) : projects.filter((row) => projectTenant(row) === id)
+  const projectIds = new Set(linked.map(name))
+  const spaces = new Set(
+    (namespacesQuery.data?.items || [])
+      .filter(
+        (ns) =>
+          (tab === 'tenant' && ns.metadata.labels?.['kubecube.io/tenant'] === id) ||
+          projectIds.has(ns.metadata.labels?.['kubecube.io/project'] || ''),
+      )
+      .map(name),
+  )
+  if (target && tab === 'tenant') spaces.add(tenantNamespace(target.item))
+  for (const item of linked) spaces.add(projectNamespace(item))
+  const relevant = [
+    ...(tab === 'tenant' ? [memberRows({ users: accounts.data?.items || [], tenants, projects, scopeType: 'tenant', scopeName: id })] : []),
+    ...linked.map((item) =>
+      memberRows({ users: accounts.data?.items || [], tenants, projects, scopeType: 'project', scopeName: name(item) }),
+    ),
+  ].flat()
+  const visibleMembers = [...new Set(relevant.map((m) => m.user))]
+  const limited =
+    accounts.isError ||
+    namespacesQuery.isError ||
+    projectsQuery.isError ||
+    (accounts.data?.total ?? 0) > (accounts.data?.items.length ?? 0) ||
+    (projectsQuery.data?.total ?? 0) > projects.length
   const confirmRebuild = (resource: KubeResource) => {
     Modal.confirm({
       title: `重建 ${name(resource)} 的命名空间`,
@@ -311,6 +351,42 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
           </>
         }
       />
+      <Modal
+        open={reviewing}
+        title={'删除' + (tab === 'project' ? '项目' : '租户') + ' · ' + id}
+        confirmLoading={deleteScopeMutation.isPending}
+        cancelText="取消"
+        okText="确认删除"
+        okButtonProps={{
+          danger: true,
+          disabled: !id || typed !== id || accounts.isFetching || projectsQuery.isFetching || namespacesQuery.isFetching,
+        }}
+        onCancel={() => setTarget(undefined)}
+        onOk={() => {
+          if (reviewing && target && id && typed === id) deleteScopeMutation.mutate(target.item, { onSuccess: () => setTarget(undefined) })
+        }}
+      >
+        <Alert
+          showIcon
+          type="warning"
+          title="删除可能同时移除关联数据，无法撤销"
+          description={
+            (limited ? '部分查询失败或列表不完整。' : '') + '仅列管控集群中可见的关联项，其他集群、纳管空间及内部资源影响未知，请先核查。'
+          }
+        />
+        <div className="max-h-60 overflow-auto [overflow-wrap:anywhere]">
+          <p>
+            管控集群 · {control} / 租户 · {tab === 'project' && target ? projectTenant(target.item) : id}
+          </p>
+          <p>项目 · {[...projectIds].join('、') || '未发现'}</p>
+          <p>关联命名空间 · {[...spaces].join('、') || '未发现'}</p>
+          <p>成员 · {accounts.isFetching ? '查询中' : visibleMembers.join('、') || '未发现'}</p>
+        </div>
+        <label>
+          输入资源标识 {id} 以确认
+          <Input value={typed} onChange={(evt) => setTyped(evt.target.value)} />
+        </label>
+      </Modal>
       {tenantsQuery.isError || projectsQuery.isError ? (
         <div className="mb-3">
           <ErrorState
@@ -338,7 +414,7 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
                 allowClear
                 value={selectedTenantName || undefined}
                 placeholder="全部租户"
-                options={tenants.map((tenant) => ({ label: displayName(tenant), value: name(tenant) }))}
+                options={tenants.map((tenant) => ({ label: displayName(tenant) + ' · ' + name(tenant), value: name(tenant) }))}
                 onChange={setSelectedTenant}
               />
               <Input
@@ -399,13 +475,14 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
             <Form.Item name="tenant" label="所属租户" rules={[{ required: true, message: '请选择所属租户' }]}>
               <Select
                 disabled={Boolean(editing)}
-                options={tenants.map((tenant) => ({ label: displayName(tenant), value: name(tenant) }))}
+                options={tenants.map((tenant) => ({ label: displayName(tenant) + ' · ' + name(tenant), value: name(tenant) }))}
               />
             </Form.Item>
           ) : null}
           <Form.Item name="displayName" label="展示名称" rules={[{ required: true, message: '请输入展示名称' }]}>
             <Input maxLength={63} />
           </Form.Item>
+          {editing ? <p>不可变标识 · {name(editing)}</p> : null}
           {!editing ? (
             <Form.Item
               name="name"
