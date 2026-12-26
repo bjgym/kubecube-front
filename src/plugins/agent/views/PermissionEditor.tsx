@@ -40,18 +40,19 @@ import { userFacingError, YamlEditorModal } from '../../shared'
 import { useAgentAccess } from '../use-access'
 import { agentPermissionsQueryKey } from '../use-permissions'
 
-function confirmHighRisk(reasons: string[]): Promise<boolean> {
+function confirmHighRisk(reasons: string[], spec: unknown): Promise<boolean> {
   return new Promise((resolve) => {
     Modal.confirm({
       title: '确认高风险授权',
       content: (
         <div>
-          <Typography.Paragraph>这条授权会允许以下高风险能力，创建后立即生效：</Typography.Paragraph>
+          <Typography.Paragraph>请核对授权对象、操作、范围和执行环境。创建后立即生效。</Typography.Paragraph>
           <ul className="mb-0 list-disc pl-5">
             {reasons.map((reason) => (
               <li key={reason}>{reason}</li>
             ))}
           </ul>
+          <pre className="max-h-60 overflow-auto whitespace-pre-wrap">{toYAML(spec)}</pre>
         </div>
       ),
       okText: '确认创建',
@@ -282,7 +283,7 @@ export function PermissionCreateDialog({
       return
     }
     const reasons = permissionRiskReasons(draft)
-    if (reasons.length && !(await confirmHighRisk(reasons))) return
+    if (reasons.length && !(await confirmHighRisk(reasons, permissionBody(inputOfDraft()).spec))) return
     setSubmitting(true)
     try {
       await api.createAgentPermission(inputOfDraft())
@@ -321,7 +322,7 @@ export function PermissionCreateDialog({
       return
     }
     const spec = (object.spec || {}) as Record<string, unknown>
-    if (!Array.isArray(spec.operations) && !Array.isArray(spec.tools)) {
+    if (!(Array.isArray(spec.operations) && spec.operations.length) && !(Array.isArray(spec.tools) && spec.tools.length)) {
       setYamlError('spec.operations 或 spec.tools 至少要有一项')
       return
     }
@@ -335,6 +336,22 @@ export function PermissionCreateDialog({
       apiVersion: object.apiVersion || 'app.kubecube.io/v1',
       metadata: { ...metadata, name: yamlName, namespace, uid: metadata.uid || undefined },
     }
+    if (createDenied) {
+      setYamlError(permissionCreateDenied(namespace))
+      return
+    }
+    if (
+      !(await confirmHighRisk(
+        [
+          '已按最终 YAML 核对。',
+          spec.groupRef ? '作用于整个资源组，包含未来会话。' : '仅针对列出的会话。',
+          '操作 · ' + JSON.stringify(spec.operations || spec.tools),
+          '执行 · ' + String(spec.execution || '按会话规则'),
+        ],
+        spec,
+      ))
+    )
+      return
     setSubmitting(true)
     try {
       await api.createAgentPermissionObject(normalized as AgentPermission)
@@ -428,6 +445,20 @@ export function PermissionCreateDialog({
               data-test="permission-task"
             />
           </Form.Item>
+          <Alert
+            type="info"
+            className="mb-3"
+            message={scope === 'group' ? '整个资源组 ' + group.metadata.name + '，包括现有及未来会话' : '仅会话 ' + session?.metadata.name}
+            description={[
+              '命名空间 ' + (parsedNamespaces.join('、') || '范围未收窄'),
+              '操作 ' + (operations.join('、') || '待选'),
+              parsedKinds.length ? '类型 ' + parsedKinds.join('、') : '所有匹配类型',
+              execution && execution !== 'direct' ? '仅记录执行意图，另需会话工具与对应权限。' : '',
+              optionsQuery.data?.truncated ? '候选已截断，请核对选择器。' : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          />
           <Form.Item label="能力" required extra="创建、删除和执行命令都需要在下面明确选择执行环境。">
             <Select
               mode="multiple"

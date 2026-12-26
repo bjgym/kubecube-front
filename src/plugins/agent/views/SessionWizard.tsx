@@ -14,6 +14,8 @@ import {
   SESSION_SCOPE_LEVELS,
   SESSION_SELECTION_MODE_LABELS,
   addResourceRule,
+  AGENT_TOOL_CAPABILITY,
+  durationSeconds,
   applyQuickConfig,
   approvalRows,
   buildClonedUnifiedSpec,
@@ -34,7 +36,7 @@ import {
   type ApprovalRow,
   type SessionWizardDraft,
 } from '@/domain/agent-session-unified'
-import { TTL_OPTIONS, suggestCloneSessionName } from '@/domain/agent-session'
+import { SESSION_TTL_OPTIONS, suggestCloneSessionName } from '@/domain/agent-session'
 import type { AgentScope } from '../scope'
 import { userFacingError } from '../../shared'
 import { SessionEffectivePreview } from './SessionEffectivePreview'
@@ -288,6 +290,16 @@ export function SessionWizard({
       }
     })
   }, [members, selectedGroup, draft.groupNamespace, groupNamespace])
+  const ttlLimit = selectedGroup?.spec.agent?.maxSessionTTL
+  const maxSeconds = Math.min(86400, ttlLimit ? durationSeconds(ttlLimit) : 86400)
+  const ttlOptions = [
+    ...SESSION_TTL_OPTIONS.filter((i) => !i.value || durationSeconds(i.value) <= maxSeconds).map((i) => ({
+      value: String(i.value),
+      label: i.value ? i.label : '采用平台默认值',
+    })),
+  ]
+  if (ttlLimit && durationSeconds(ttlLimit) <= 86400 && !ttlOptions.some((o) => o.value === ttlLimit))
+    ttlOptions.push({ value: ttlLimit, label: ttlLimit + '（组上限）' })
   const selectedQuickConfig = quickConfigsForLevel(draft.level).find((config) => config.id === draft.quickConfig)
   const selectedEnvironmentNames = draft.environmentTargets.map((resource) => resource.name)
   const selectedHelmNames = draft.helmTargets.map((resource) => resource.name)
@@ -306,11 +318,17 @@ export function SessionWizard({
     }
   }, [draft, memberResources, environmentChoices, helmChoices, selectedGroup])
   const explicitResources = resourcesForDraft(effectiveDraft)
-  const previewSpec = useMemo(() => buildUnifiedSpec(effectiveDraft, currentUser), [effectiveDraft, currentUser])
+  const previewSpec = useMemo(
+    () =>
+      mode === 'clone' && sourceSession
+        ? buildClonedUnifiedSpec(effectiveDraft, currentUser, sourceSession)
+        : buildUnifiedSpec(effectiveDraft, currentUser),
+    [mode, sourceSession, effectiveDraft, currentUser],
+  )
   const previewNamespace = draft.level === 'ResourceGroup' ? draft.groupNamespace || groupNamespace : undefined
   const previewCluster = groupCluster || scopeCluster || undefined
   const previewQuery = useQuery({
-    queryKey: ['agent', 'session-preview', currentUser, JSON.stringify(previewSpec)],
+    queryKey: ['agent', 'session-preview', previewCluster, previewNamespace, currentUser, JSON.stringify(previewSpec)],
     queryFn: () => api.previewAgentSession(previewSpec, { namespace: previewNamespace, cluster: previewCluster }),
     enabled: step === 3,
     retry: false,
@@ -451,7 +469,7 @@ export function SessionWizard({
   const updateMutation = useMutation({
     mutationFn: (input: Parameters<AgentApi['patchAgentSession']>[0]) => api.patchAgentSession(input),
     onSuccess: (session) => {
-      void message.success(`会话 ${session.metadata.name} 已更新`)
+      void message.success(`会话 ${session.metadata.name} 已更新。新增能力需重新签发令牌并更新客户端配置。`)
       onUpdated?.(session)
     },
     onError: (error) => setSubmitError(userFacingError(error)),
@@ -463,8 +481,16 @@ export function SessionWizard({
     onClose()
   }
 
+  const checkStep = (i: number) => {
+    if (
+      (i === 0 && draft.ttl && durationSeconds(draft.ttl) > maxSeconds) ||
+      (i === 2 && draft.sandboxEnabled && draft.sandboxTtl && durationSeconds(draft.sandboxTtl) > maxSeconds)
+    )
+      return '有效期超过上限，请重新选择'
+    return wizardStepProblem(effectiveDraft, i)
+  }
   const goNext = () => {
-    const problem = wizardStepProblem(effectiveDraft, step)
+    const problem = checkStep(step)
     if (problem) {
       setSubmitError(problem)
       return
@@ -481,7 +507,7 @@ export function SessionWizard({
   const submit = () => {
     if (busy) return
     for (let index = 0; index < 3; index += 1) {
-      const problem = wizardStepProblem(effectiveDraft, index)
+      const problem = checkStep(index)
       if (problem) {
         setStep(index)
         setSubmitError(problem)
@@ -530,10 +556,10 @@ export function SessionWizard({
           ? `克隆会话 · ${sourceSession?.metadata.name || draft.name}`
           : '新建会话'
   const submitText = mode === 'edit' ? '保存修改' : mode === 'rebuild' ? '重建会话' : mode === 'clone' ? '克隆会话' : '创建会话'
-  const stepProblem = wizardStepProblem(effectiveDraft, step)
+  const stepProblem = checkStep(step)
   const previewReady = Boolean(previewQuery.data) && !previewQuery.isFetching && !previewQuery.isError
   const nameLocked = mode === 'rebuild' || mode === 'edit'
-  const groupSelectDisabled = Boolean(group) || restricted
+  const groupSelectDisabled = mode === 'edit' || Boolean(group) || restricted
   const targetQuickConfig = selectedQuickConfig?.target
   const selectionLocked = targetQuickConfig === 'environment' || targetQuickConfig === 'helm'
 
@@ -607,7 +633,7 @@ export function SessionWizard({
                 <Segmented
                   block
                   value={draft.level}
-                  disabled={restricted}
+                  disabled={mode === 'edit' || restricted}
                   options={levelOptions.map((level) => ({ value: level.value, label: level.label }))}
                   onChange={(value) => chooseLevel(String(value))}
                   data-test="wizard-level"
@@ -622,7 +648,7 @@ export function SessionWizard({
                   className="mt-1 w-full"
                   aria-label="所属租户"
                   value={draft.tenant || undefined}
-                  disabled={draft.level === 'Project' || draft.level === 'ResourceGroup'}
+                  disabled={mode === 'edit' || draft.level === 'Project' || draft.level === 'ResourceGroup'}
                   placeholder="选择租户"
                   options={(scope.tenants || []).map((tenant) => ({
                     value: tenant.name,
@@ -638,7 +664,7 @@ export function SessionWizard({
                   className="mt-1 w-full"
                   aria-label="所属项目"
                   value={draft.project || undefined}
-                  disabled={draft.level === 'Tenant' || draft.level === 'ResourceGroup'}
+                  disabled={mode === 'edit' || draft.level === 'Tenant' || draft.level === 'ResourceGroup'}
                   placeholder="选择项目"
                   options={(scope.projects || []).map((project) => ({
                     value: project.name,
@@ -651,6 +677,28 @@ export function SessionWizard({
             </div>
             {draft.level === 'ResourceGroup' ? (
               <div>
+                {!group && !restricted && (
+                  <Select
+                    className="mb-2 w-full"
+                    aria-label="会话目标空间"
+                    placeholder="选择资源组所在空间"
+                    disabled={mode === 'edit'}
+                    value={groupNamespace || undefined}
+                    options={scope.namespaces.map((n) => ({ value: n }))}
+                    onChange={(ns) =>
+                      updateDraft((c) => ({
+                        ...c,
+                        groupNamespace: ns,
+                        groupName: '',
+                        groupUID: '',
+                        selectionResources: [],
+                        resourceRules: [],
+                        environmentTargets: [],
+                        helmTargets: [],
+                      }))
+                    }
+                  />
+                )}
                 <Typography.Text strong>资源组</Typography.Text>
                 <Select
                   className="mt-1 w-full"
@@ -681,10 +729,11 @@ export function SessionWizard({
                   className="mt-1 w-full"
                   aria-label="有效期"
                   value={draft.ttl}
-                  options={TTL_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
+                  options={ttlOptions}
                   onChange={(value) => updateDraft((current) => ({ ...current, ttl: String(value || '') }))}
                   data-test="wizard-ttl"
                 />
+                <div>最长 24 小时{ttlLimit ? '，组上限 ' + ttlLimit : ''}。不指定时采用平台默认值。</div>
               </div>
               <div>
                 <Typography.Text strong>AI 客户端（可选）</Typography.Text>
@@ -716,13 +765,35 @@ export function SessionWizard({
                     }`}
                     data-test={`wizard-quick-${config.id}`}
                     aria-pressed={selected}
-                    onClick={() => updateDraft((current) => applyQuickConfig(current, config.id))}
+                    onClick={() => {
+                      if (selected) return
+                      const change = () => updateDraft((c) => applyQuickConfig(c, config.id))
+                      if (
+                        draft.selectionMode !== 'All' ||
+                        draft.resourceRules.length ||
+                        draft.environmentTargets.length ||
+                        draft.helmTargets.length ||
+                        draft.quickConfig === 'custom'
+                      ) {
+                        Modal.confirm({
+                          title: '切换快捷配置？',
+                          content: '将替换工具清单、审批规则和目标选择，包括 ' + draft.resourceRules.length + ' 项对象例外。',
+                          okText: '切换',
+                          cancelText: '保留',
+                          onOk: change,
+                        })
+                      } else change()
+                    }}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <Typography.Text strong>{config.label}</Typography.Text>
                       {selected ? <Tag color="processing">已选择</Tag> : null}
                     </div>
                     <div className="mt-1 text-xs text-ink-weak">{config.description}</div>
+                    <details onClick={(event) => event.stopPropagation()}>
+                      <summary>工具清单（{config.tools.length}）</summary>
+                      <span className="break-all">{config.tools.join('、')}</span>
+                    </details>
                   </button>
                 )
               })}
@@ -816,13 +887,29 @@ export function SessionWizard({
         {step === 2 ? (
           <div className="grid gap-4" data-test="wizard-step-config">
             <div>
+              {draft.selectionMode === 'Dynamic' && (
+                <Alert type="info" message="沿用动态匹配条件" description={JSON.stringify(draft.dynamicSelection)} />
+              )}
+              {draft.quickConfig === 'custom' && (
+                <Select
+                  mode="multiple"
+                  aria-label="会话工具清单"
+                  className="mb-3 w-full"
+                  value={draft.tools}
+                  options={Object.entries(AGENT_TOOL_CAPABILITY)
+                    .filter(([, cap]) => !cap || draft.capabilities.some((c) => c === cap))
+                    .map(([value]) => ({ value }))}
+                  onChange={(tools) => updateDraft((c) => ({ ...c, tools }))}
+                />
+              )}
               <Typography.Text strong>资源访问范围</Typography.Text>
               <div className="mt-1">
                 <Segmented
                   block
-                  value={draft.selectionMode === 'Explicit' ? 'Explicit' : 'All'}
-                  disabled={selectionLocked}
+                  value={draft.selectionMode}
+                  disabled={selectionLocked || draft.selectionMode === 'Dynamic'}
                   options={[
+                    ...(draft.selectionMode === 'Dynamic' ? [{ value: 'Dynamic', label: '动态匹配（保留）' }] : []),
                     { value: 'All', label: SESSION_SELECTION_MODE_LABELS.All },
                     { value: 'Explicit', label: SESSION_SELECTION_MODE_LABELS.Explicit },
                   ]}
@@ -1015,10 +1102,11 @@ export function SessionWizard({
                 <div className="mt-3 rounded-md border border-line-soft p-3">
                   <span data-test="wizard-sandbox-enabled">
                     <Checkbox
+                      disabled={draft.capabilities.includes('sandbox')}
                       checked={draft.sandboxEnabled}
                       onChange={(event) => updateDraft((current) => ({ ...current, sandboxEnabled: event.target.checked }))}
                     >
-                      启用独立沙箱（sandbox.enabled）
+                      启用独立沙箱（此配置必需，切换配置可关闭）
                     </Checkbox>
                   </span>
                   <div className="mt-1 text-xs text-ink-weak">
@@ -1029,7 +1117,7 @@ export function SessionWizard({
                     aria-label="沙箱有效期"
                     value={draft.sandboxTtl}
                     disabled={!draft.sandboxEnabled || restricted}
-                    options={TTL_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
+                    options={ttlOptions}
                     onChange={(value) => updateDraft((current) => ({ ...current, sandboxTtl: String(value || '') }))}
                     data-test="wizard-sandbox-ttl"
                   />
@@ -1161,7 +1249,7 @@ export function SessionWizard({
                 </div>
                 <div>
                   <Typography.Text type="secondary">有效期：</Typography.Text>
-                  <Typography.Text>{draft.ttl || '不限制'}</Typography.Text>
+                  <Typography.Text>{draft.ttl || '平台默认'}</Typography.Text>
                 </div>
                 <div>
                   <Typography.Text type="secondary">资源范围：</Typography.Text>
@@ -1170,7 +1258,9 @@ export function SessionWizard({
                       ? explicitResources.length
                         ? explicitResources.map(resourceLabel).join('、')
                         : '仅指定资源（空）'
-                      : SESSION_SELECTION_MODE_LABELS.All}
+                      : draft.selectionMode === 'Dynamic'
+                        ? '动态匹配 ' + JSON.stringify(draft.dynamicSelection)
+                        : SESSION_SELECTION_MODE_LABELS.All}
                   </Typography.Text>
                 </div>
                 <div>
@@ -1199,6 +1289,18 @@ export function SessionWizard({
             />
           </div>
         ) : null}
+        {mode === 'edit' && <Alert type="info" message="编辑时范围固定。要更换作用域，请从原会话选择克隆。" />}
+        {step === 3 && sourceSession && (
+          <Alert
+            type="info"
+            message={sourceSession.metadata.name + ' → ' + draft.name}
+            description={
+              (mode === 'rebuild' ? '将替换原终态会话。' : mode === 'clone' ? '保留原会话。' : '更新当前会话。') +
+              '修改审批策略 · ' +
+              JSON.stringify(previewSpec.modificationApproval || '按新审批规则')
+            }
+          />
+        )}
         {stepProblem ? (
           <Alert type="warning" showIcon title="当前步骤尚不能继续" description={stepProblem} data-test="wizard-step-problem" />
         ) : null}

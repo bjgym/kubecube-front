@@ -256,6 +256,7 @@ const READ_TOOLS: AgentTool[] = [
   'render_member',
   'validate_change',
 ]
+const RECEIPT_TOOLS: AgentTool[] = ['get_request', 'list_requests', 'await_request', 'cancel_request']
 const REQUEST_TOOLS: AgentTool[] = [
   'request_scale_workload',
   'request_set_container_image',
@@ -384,34 +385,34 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
   {
     id: 'troubleshoot',
     label: '故障排查',
-    description: '读取资源与日志，并可提交临时权限申请；不直接修改。',
+    description: '增加 request_permission 临时申请。可在申请与审批中跟踪回执。',
     levels: ['Tenant', 'Project', 'ResourceGroup'],
     selectionMode: 'All',
     capabilities: ['kubernetes'],
     environmentCapabilities: [],
-    tools: [...READ_TOOLS, 'request_permission'],
+    tools: [...READ_TOOLS, ...RECEIPT_TOOLS, 'request_permission'],
     approval: { defaultAction: 'Deny' },
   },
   {
     id: 'change',
     label: '变更申请',
-    description: '读取资源并提交一次具体修改申请，由人工确认后执行。',
+    description: '提交工作负载修改申请，最终审批通过后可立即执行。变更单另有流程。',
     levels: ['Tenant', 'Project', 'ResourceGroup'],
     selectionMode: 'All',
     capabilities: ['kubernetes'],
     environmentCapabilities: [],
-    tools: [...READ_TOOLS, 'request_permission', ...REQUEST_TOOLS],
+    tools: [...READ_TOOLS, ...RECEIPT_TOOLS, 'request_permission', ...REQUEST_TOOLS],
     approval: { defaultAction: 'Manual' },
   },
   {
     id: 'operate',
     label: '日常运维',
-    description: '常用扩缩容免审批；删除与高风险操作保持禁止或人工审批。',
+    description: '仅预设 Deployment 扩缩容免审批。StatefulSet 按审批规则处理。',
     levels: ['ResourceGroup'],
     selectionMode: 'All',
     capabilities: ['kubernetes', 'environment'],
     environmentCapabilities: defaultEnvironmentCapabilities(),
-    tools: [...READ_TOOLS, 'request_permission', ...REQUEST_TOOLS, 'agent_environment'],
+    tools: [...READ_TOOLS, ...RECEIPT_TOOLS, 'request_permission', ...REQUEST_TOOLS, 'agent_environment'],
     approval: {
       defaultAction: 'Manual',
       kindRules: [
@@ -429,7 +430,7 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
     selectionMode: 'All',
     capabilities: ['kubernetes', 'sandbox'],
     environmentCapabilities: [],
-    tools: [...READ_TOOLS, 'sandbox_apply', 'sandbox_rollback', 'run_smoke_test', 'destroy_sandbox', 'propose_change'],
+    tools: [...READ_TOOLS, ...RECEIPT_TOOLS, 'sandbox_apply', 'sandbox_rollback', 'run_smoke_test', 'destroy_sandbox', 'propose_change'],
     approval: {
       defaultAction: 'Manual',
       kindRules: [...denyDeleteRules(['Deployment', 'StatefulSet', 'DaemonSet']), { kind: 'Pod', operations: ['exec'], action: 'Deny' }],
@@ -474,7 +475,7 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
   {
     id: 'custom',
     label: '自定义配置',
-    description: '从空白配置开始，自行选择资源范围、能力与审批规则。',
+    description: '从 Kubernetes 读取工具开始，可调整工具、资源范围与审批规则。',
     levels: ['Tenant', 'Project', 'ResourceGroup'],
     selectionMode: 'All',
     capabilities: ['kubernetes'],
@@ -511,6 +512,7 @@ export interface SessionWizardDraft {
   client: string
   quickConfig: AgentQuickConfigId
   selectionMode: AgentSessionSelectionMode
+  dynamicSelection?: { kinds?: string[]; matchLabels?: Record<string, string> }
   selectionResources: AgentTargetObject[]
   capabilities: AgentSessionCapability[]
   environmentCapabilities: AgentEnvironmentCapability[]
@@ -660,10 +662,14 @@ export function draftFromSession(session: AgentSessionUnified): SessionWizardDra
     groupNamespace: level === 'ResourceGroup' ? ref.namespace || '' : '',
     groupUID: level === 'ResourceGroup' ? ref.uid || '' : '',
     groupCluster: level === 'ResourceGroup' ? ref.cluster || '' : ref.cluster || session.spec.scope?.ref.cluster || '',
-    ttl: session.spec.ttl || '2h',
+    ttl: session.spec.ttl || '',
     client: session.spec.owner?.client || '',
     quickConfig,
     selectionMode: session.spec.selection?.mode || 'All',
+    dynamicSelection:
+      session.spec.selection?.mode === 'Dynamic'
+        ? { kinds: session.spec.selection.kinds, matchLabels: session.spec.selection.matchLabels }
+        : undefined,
     selectionResources: [...otherResources],
     capabilities: [...(session.spec.capabilities || ['kubernetes'])],
     environmentCapabilities: [...(session.spec.environmentCapabilities || [])],
@@ -888,19 +894,19 @@ export function buildUnifiedSpec(draft: SessionWizardDraft, user: string): Agent
     selectionMode === 'Explicit'
       ? { mode: 'Explicit' as const, resources: resourcesForDraft(draft) }
       : selectionMode === 'Dynamic'
-        ? { mode: 'Dynamic' as const, kinds: [], matchLabels: {} }
+        ? { mode: 'Dynamic' as const, ...draft.dynamicSelection }
         : { mode: 'All' as const }
   const ttl = draft.ttl.trim()
-  const sandboxEnabled = draft.sandboxEnabled || draft.capabilities.includes('sandbox')
+  const sandboxEnabled = draft.sandboxEnabled
   return {
     owner: { user, ...(draft.client.trim() ? { client: draft.client.trim() } : {}) },
     scope: scopeForDraft(draft),
     selection,
-    capabilities: [...draft.capabilities],
+    capabilities: draft.capabilities.filter((c) => sandboxEnabled || c !== 'sandbox'),
     ...(draft.environmentCapabilities.length ? { environmentCapabilities: [...draft.environmentCapabilities] } : {}),
-    tools: [...draft.tools],
+    tools: draft.tools.filter((t) => sandboxEnabled || AGENT_TOOL_CAPABILITY[t] !== 'sandbox'),
     approval,
-    sandbox: { enabled: sandboxEnabled, ...(draft.sandboxTtl.trim() ? { ttl: draft.sandboxTtl.trim() } : {}) },
+    sandbox: { enabled: sandboxEnabled, ...(sandboxEnabled && draft.sandboxTtl.trim() ? { ttl: draft.sandboxTtl.trim() } : {}) },
     ...(ttl ? { ttl } : {}),
     mode: sandboxEnabled ? 'sandbox' : 'readonly',
   }
@@ -921,12 +927,19 @@ export function sessionNameProblem(name: string): string | null {
   return null
 }
 
+export function durationSeconds(text: string) {
+  const normalized = text.trim()
+  if (/^\d+$/.test(normalized)) return Number(normalized)
+  const parts = normalized.match(/\d+(?:\.\d+)?[hms]/g)
+  if (!parts || parts.join('') !== normalized) return Infinity
+  return parts.reduce((sum, v) => sum + Number(v.slice(0, -1)) * (v.endsWith('h') ? 3600 : v.endsWith('m') ? 60 : 1), 0)
+}
 export function wizardStepProblem(draft: SessionWizardDraft, step: number): string | null {
   if (step === 0) {
     const nameProblem = sessionNameProblem(draft.name)
     if (nameProblem) return nameProblem
     const ttl = draft.ttl.trim()
-    if (ttl && !validTtl(ttl)) return '有效期请写成 30m、2h、8h 这样的时长，或留空表示不限制'
+    if (ttl && (!validTtl(ttl) || durationSeconds(ttl) > 86400)) return '有效期上限为 24 小时，留空采用平台默认值'
     if (draft.level === 'Tenant') {
       if (!draft.tenant.trim()) return '请选择所属租户'
       if (!draft.tenantUID.trim()) return '未能解析所属租户的 UID；请重新选择租户后再创建会话'
@@ -976,7 +989,11 @@ export function wizardStepProblem(draft: SessionWizardDraft, step: number): stri
         return '具体资源审批规则的审批动作不合法'
       }
     }
-    if (draft.sandboxTtl.trim() && !validTtl(draft.sandboxTtl.trim())) {
+    if (
+      draft.sandboxEnabled &&
+      draft.sandboxTtl.trim() &&
+      (!validTtl(draft.sandboxTtl.trim()) || durationSeconds(draft.sandboxTtl) > 86400)
+    ) {
       return '沙箱有效期请写成 30m、2h、8h 这样的时长，或留空与会话共用期限规则'
     }
     return null

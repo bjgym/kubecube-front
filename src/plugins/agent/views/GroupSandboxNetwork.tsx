@@ -105,7 +105,11 @@ export function GroupSandboxNetwork({ api, group, cluster }: { api: AgentApi; gr
     onError: (error) => void message.error(userFacingError(error)),
   })
 
+  const ready = policy.isSuccess && !policy.isFetching
+  const [undo, setUndo] = useState<() => void>()
   const edit = () => {
+    if (!ready) return
+    setUndo(undefined)
     const current = policy.data || null
     setDnsAllowed(Boolean(current?.spec?.dnsAllowed))
     setAllowAllEgress(Boolean(current?.spec?.allowAllEgress))
@@ -121,6 +125,12 @@ export function GroupSandboxNetwork({ api, group, cluster }: { api: AgentApi; gr
   const patchRow = (id: number, patch: Partial<EgressRow>) =>
     setRows((current) => current.map((row) => (row.id === id ? { ...row, ...patch } : row)))
   const preset = (name: 'closed' | 'group' | 'all') => {
+    setUndo(() => () => {
+      setRows(rows)
+      setAllowAllEgress(allowAllEgress)
+      setDnsAllowed(dnsAllowed)
+      setUndo(undefined)
+    })
     if (name === 'closed') {
       setDnsAllowed(false)
       setAllowAllEgress(false)
@@ -149,7 +159,7 @@ export function GroupSandboxNetwork({ api, group, cluster }: { api: AgentApi; gr
                 <Button size="small" icon={<RefreshCw size={14} />} loading={policy.isFetching} onClick={() => void policy.refetch()}>
                   刷新
                 </Button>
-                <Button size="small" type="primary" onClick={edit} data-test="configure-sandbox-network">
+                <Button size="small" type="primary" disabled={!ready} onClick={edit} data-test="configure-sandbox-network">
                   配置网络
                 </Button>
               </div>
@@ -163,7 +173,7 @@ export function GroupSandboxNetwork({ api, group, cluster }: { api: AgentApi; gr
                 当前配置
               </Typography.Text>
               <Typography.Text strong type={policy.data?.spec?.allowAllEgress ? 'danger' : undefined}>
-                {policy.isLoading ? '读取中…' : networkSummary(policy.data || null)}
+                {policy.isLoading ? '读取中…' : ready ? networkSummary(policy.data || null) : '未取得当前策略'}
               </Typography.Text>
             </Card>
           </Section>
@@ -184,7 +194,8 @@ export function GroupSandboxNetwork({ api, group, cluster }: { api: AgentApi; gr
                     okText="恢复默认"
                     okButtonProps={{ danger: true }}
                     cancelText="取消"
-                    onConfirm={() => remove.mutate()}
+                    disabled={!ready}
+                    onConfirm={() => ready && remove.mutate()}
                   >
                     <Button danger loading={remove.isPending} data-test="reset-sandbox-network">
                       恢复默认
@@ -194,7 +205,13 @@ export function GroupSandboxNetwork({ api, group, cluster }: { api: AgentApi; gr
               </div>
               <div className="flex items-center gap-2">
                 <Button onClick={() => setOpen(false)}>取消</Button>
-                <Button type="primary" loading={save.isPending} onClick={() => save.mutate()} data-test="save-sandbox-network">
+                <Button
+                  type="primary"
+                  loading={save.isPending}
+                  disabled={!ready}
+                  onClick={() => ready && save.mutate()}
+                  data-test="save-sandbox-network"
+                >
                   保存
                 </Button>
               </div>
@@ -207,6 +224,8 @@ export function GroupSandboxNetwork({ api, group, cluster }: { api: AgentApi; gr
             修改只影响新创建或重新调谐的沙箱；正在运行的沙箱会在控制器下一次巡检时更新策略。
           </Typography.Paragraph>
           <div className="mb-3 flex flex-wrap gap-2">
+            <span>预设将替换 {rows.length} 条规则。完全隔离也会关闭 DNS。</span>
+            {undo && <Button onClick={undo}>撤销预设</Button>}
             <Button size="small" onClick={() => preset('closed')} data-test="sandbox-preset-closed">
               完全隔离
             </Button>

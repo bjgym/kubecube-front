@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Dropdown, Input, Modal, Popconfirm, Segmented, Table, Tag, Tooltip, Typography, message } from 'antd'
 import type { MenuProps } from 'antd'
 import { Copy, Eye, KeyRound, MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw, ScrollText, ShieldCheck, Trash2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import { useAuthState } from '@/shell/auth-service'
 import { EmptyState, LoadingState, StatusBadge, type Tone } from '@/shell/components/feedback.tsx'
@@ -72,9 +72,11 @@ export function SessionsManagementView({
   const [recordSession, setRecordSession] = useState<AgentSessionUnified | null>(null)
   const [revealed, setRevealed] = useState<{ name: string; token: string } | null>(null)
 
+  const [waiting, setWaiting] = useState<{ name: string; namespace?: string; uid?: string; deadline: number }>()
   const sessionsQuery = useQuery({
     queryKey: ['agent', 'unified-sessions'],
     queryFn: () => api.listAgentSessions(),
+    refetchInterval: waiting ? 2500 : false,
     retry: false,
   })
   const filterGroupQuery = useQuery({
@@ -86,6 +88,27 @@ export function SessionsManagementView({
   })
   const sessions = useMemo(() => sessionsQuery.data?.items ?? [], [sessionsQuery.data])
 
+  useEffect(() => {
+    if (!waiting) return
+    const target = sessions.find((s) =>
+      waiting.uid ? s.metadata.uid === waiting.uid : s.metadata.name === waiting.name && s.metadata.namespace === waiting.namespace,
+    )
+    if (target?.status?.phase === 'Ready') {
+      const readyTimer = window.setTimeout(() => {
+        void message.success(waiting.name + ' 已就绪，可以接入 AI')
+        setWaiting(undefined)
+      }, 0)
+      return () => window.clearTimeout(readyTimer)
+    }
+    const timer = window.setTimeout(
+      () => {
+        setWaiting(undefined)
+        void message.info(waiting.name + ' 仍未确认就绪，请刷新列表核对状态')
+      },
+      Math.max(0, waiting.deadline - Date.now()),
+    )
+    return () => window.clearTimeout(timer)
+  }, [waiting, sessions])
   const groupFiltered = useMemo(() => {
     if (!filterGroup?.name) return sessions
     const groupNamespace = filterGroup.namespace || scope.namespace || ''
@@ -102,7 +125,16 @@ export function SessionsManagementView({
     const keyword = search.trim().toLowerCase()
     if (!keyword) return groupFiltered
     return groupFiltered.filter((session) => {
-      const haystack = [session.metadata.name, sessionOwnerOf(session), session.spec.scope?.ref.name || '', sessionScenarioText(session)]
+      const haystack = [
+        session.metadata.name,
+        sessionOwnerOf(session),
+        sessionClusterOf(session, ''),
+        session.metadata.namespace,
+        session.spec.scope?.ref.namespace,
+        session.spec.groupRef?.name,
+        session.spec.scope?.ref.name || '',
+        sessionScenarioText(session),
+      ]
         .join(' ')
         .toLowerCase()
       return haystack.includes(keyword)
@@ -179,9 +211,24 @@ export function SessionsManagementView({
         icon={<KeyRound size={13} />}
         data-test={`session-connect-${session.metadata.name}`}
         disabled={Boolean(blocked) || issueToken.isPending}
-        onClick={() => issueToken.mutate(session)}
+        onClick={() => {
+          if (!session.status?.tokenJTI) {
+            issueToken.mutate(session)
+            return
+          }
+          Modal.confirm({
+            title: '重新签发令牌？',
+            content:
+              [sessionClusterOf(session, scope.cluster), session.metadata.namespace, session.metadata.name].join(' / ') +
+              ' 的旧令牌将立即失效。原客户端需要更新配置。',
+            cancelText: '取消',
+            okText: '重新签发',
+            okButtonProps: { danger: true },
+            onOk: () => issueToken.mutateAsync(session),
+          })
+        }}
       >
-        接入 AI
+        {session.status?.tokenJTI ? '重新签发' : '接入 AI'}
       </Button>
     )
     const extraActions: MenuProps['items'] = [
@@ -328,6 +375,13 @@ export function SessionsManagementView({
           start={
             <div className="min-w-0">
               <Typography.Text strong>会话管理</Typography.Text>
+              <div className="text-xs text-ink-weak">
+                {tab === 'trash'
+                  ? '保留审计记录，可重建新会话，原凭证无法恢复。'
+                  : tab === 'managed'
+                    ? '仅所有者可以吊销会话。'
+                    : '已有令牌重新签发后，原客户端需更新配置。'}
+              </div>
               <div className="mt-1 text-xs text-ink-weak">
                 一个会话对应一份 AI 接入配置。租户级、项目级、资源组级分别创建会话，权限互不继承；点击「接入
                 AI」签发一次性令牌并只生成一个资源 MCP 入口。
@@ -386,11 +440,13 @@ export function SessionsManagementView({
           <div className="p-6">
             <EmptyState
               text={
-                tab === 'trash'
-                  ? '回收站为空'
-                  : tab === 'managed'
-                    ? '没有可管理的其他会话'
-                    : '还没有会话；点击「新建会话」通过四步向导创建第一个会话'
+                search.trim()
+                  ? '没有匹配的会话，请清除搜索条件'
+                  : tab === 'trash'
+                    ? '回收站为空'
+                    : tab === 'managed'
+                      ? '没有可管理的其他会话'
+                      : '还没有会话；点击「新建会话」通过四步向导创建第一个会话'
               }
             />
           </div>
@@ -428,6 +484,10 @@ export function SessionsManagementView({
                     <div>
                       {SESSION_SCOPE_LEVEL_LABELS[session.spec.scope?.kind || 'ResourceGroup']} ·{' '}
                       {session.spec.scope?.ref.name || session.spec.groupRef?.name || '—'}
+                      <div>
+                        {sessionClusterOf(session, '') || '跨集群'} /{' '}
+                        {session.spec.scope?.ref.namespace || session.metadata.namespace || '—'}
+                      </div>
                     </div>
                     <div className="mt-1 text-xs text-ink-weak">{sessionSelectionText(session)}</div>
                   </div>
@@ -454,7 +514,7 @@ export function SessionsManagementView({
                 width: 130,
                 render: (_, session) => (
                   <div>
-                    <div>{session.spec.ttl || '不限制'}</div>
+                    <div>{session.spec.ttl || '平台默认'}</div>
                     {session.status?.expiresAt ? (
                       <div className="mt-1 text-xs text-ink-weak">到期 {fromNow(session.status.expiresAt)}</div>
                     ) : null}
@@ -495,7 +555,8 @@ export function SessionsManagementView({
           existingNames={sessions.map((session) => session.metadata.name)}
           currentUser={currentUser}
           onClose={() => setWizard(null)}
-          onCreated={() => {
+          onCreated={(created) => {
+            setWaiting({ ...created.metadata, deadline: Date.now() + 35000 })
             setWizard(null)
             invalidate()
           }}
@@ -702,6 +763,9 @@ function SessionRecordDialog({ session, onClose }: { session: AgentSessionUnifie
           {status?.expiresAt ? formatDate(status.expiresAt) : '—'}
         </div>
         <div>
+          <p>
+            审计条件 sessionUID · <Typography.Text copyable={!!session.metadata.uid}>{session.metadata.uid || '未提供'}</Typography.Text>
+          </p>
           <Typography.Text type="secondary">令牌签发：</Typography.Text>
           {status?.tokenJTI ? '已签发（平台仅保存 jti）' : '尚未签发'}
         </div>

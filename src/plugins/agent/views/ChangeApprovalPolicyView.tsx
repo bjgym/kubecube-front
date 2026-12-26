@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, InputNumber, Table, Tag, Typography, message } from 'antd'
+import { Modal, Alert, Button, InputNumber, Table, Tag, Typography, message } from 'antd'
 import { RefreshCw, Save } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
@@ -96,7 +96,7 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
               <Typography.Text strong>变更单审批</Typography.Text>
               <div className="mt-1 text-xs text-ink-weak">
                 单例策略 <Typography.Text code>platform</Typography.Text>
-                {policy ? ' · 已配置' : ' · 尚未创建，显示默认值（首次保存时创建）'}
+                {!policies.isSuccess ? ' · 尚未取得当前规则' : policy ? ' · 已配置' : ' · 尚未创建，显示默认值（首次保存时创建）'}
               </div>
             </div>
           }
@@ -109,14 +109,28 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
                 type="primary"
                 icon={<Save size={14} />}
                 loading={save.isPending}
-                disabled={!canEdit || Boolean(countsError) || policies.isLoading}
+                disabled={!canEdit || Boolean(countsError) || !policies.isSuccess || policies.isFetching}
                 onClick={() => {
                   if (countsError) {
                     setSaveError(countsError)
                     return
                   }
                   setSaveError('')
-                  save.mutate()
+                  const previous = changeApprovalCountsOf(policy?.spec)
+                  const reduced = rows.filter((row) => counts[row.value] < previous[row.value])
+                  if (reduced.length)
+                    Modal.confirm({
+                      title: '确认降低审批门槛',
+                      content: reduced.map((row) => (
+                        <p key={row.value}>
+                          {row.label} · {previous[row.value]} → {counts[row.value]} 人
+                        </p>
+                      )),
+                      okText: '确认降低',
+                      cancelText: '取消',
+                      onOk: () => save.mutateAsync(),
+                    })
+                  else save.mutate()
                 }}
                 data-test="save-change-approval-policy"
               >
@@ -154,7 +168,7 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
                     max={MAX_CHANGE_APPROVERS}
                     precision={0}
                     value={counts[row.value as AgentDeploymentEnvironment]}
-                    disabled={!canEdit}
+                    disabled={!canEdit || !policies.isSuccess || policies.isFetching}
                     aria-label={`${row.label}所需审批人数`}
                     onChange={(value) => {
                       const next = typeof value === 'number' && Number.isFinite(value) ? value : 0

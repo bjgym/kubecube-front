@@ -144,7 +144,9 @@ export function SessionsView({
     }
     Modal.confirm({
       title: `重新接入会话 ${session.metadata.name}？`,
-      content: '将为这个会话签发新令牌；旧令牌会立即失效，正在使用旧令牌的 AI 客户端需要更新配置。',
+      content:
+        [session.spec.groupRef?.cluster, session.metadata.namespace, session.metadata.name].join(' / ') +
+        ' 的旧令牌会立即失效，正在使用旧令牌的 AI 客户端需要更新配置。',
       okText: '重新接入',
       okButtonProps: { danger: true },
       cancelText: '取消',
@@ -171,7 +173,7 @@ export function SessionsView({
         disabled={Boolean(blockedReason) || issueToken.isPending}
         onClick={() => requestIssueToken(record)}
       >
-        接入 AI
+        {record.status?.tokenJTI ? '重新签发' : '接入 AI'}
       </Button>
     )
     return (

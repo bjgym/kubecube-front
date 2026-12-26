@@ -39,10 +39,36 @@ export function PermissionSimulator({ api, group, cluster }: { api: AgentApi; gr
   const [uid, setUid] = useState('')
   const [labels, setLabels] = useState('')
   const [annotations, setAnnotations] = useState('')
-  const [result, setResult] = useState<SimulationResult | null>(null)
+  const inputKey = JSON.stringify([
+    sessionName,
+    operation,
+    targetNamespace,
+    apiVersion,
+    kind,
+    name,
+    uid,
+    labels,
+    annotations,
+    permissions.dataUpdatedAt,
+    members.dataUpdatedAt,
+    sessions.dataUpdatedAt,
+    group.metadata.uid,
+  ])
+  const [snapshot, setSnapshot] = useState<{ key: string; outcome: SimulationResult }>()
+  const ready =
+    permissions.isSuccess &&
+    members.isSuccess &&
+    sessions.isSuccess &&
+    !permissions.isFetching &&
+    !members.isFetching &&
+    !sessions.isFetching &&
+    (!sessionName || sessions.data.items.some((s) => s.metadata.name === sessionName))
+  const result = ready && snapshot?.key === inputKey ? snapshot.outcome : undefined
   const [problem, setProblem] = useState('')
 
   const run = () => {
+    if (!ready) return
+    setSnapshot(undefined)
     const labelParse = parseMatchLabels(labels)
     const annotationParse = parseMatchLabels(annotations)
     if (labelParse.problem || annotationParse.problem) {
@@ -55,8 +81,9 @@ export function PermissionSimulator({ api, group, cluster }: { api: AgentApi; gr
     }
     setProblem('')
     const session = sessions.data?.items.find((item) => item.metadata.name === sessionName)
-    setResult(
-      simulatePermissions({
+    setSnapshot({
+      key: inputKey,
+      outcome: simulatePermissions({
         permissions: permissions.data?.items ?? [],
         group,
         session,
@@ -72,7 +99,7 @@ export function PermissionSimulator({ api, group, cluster }: { api: AgentApi; gr
           annotations: annotationParse.labels,
         },
       }),
-    )
+    })
   }
 
   return (
@@ -149,6 +176,7 @@ export function PermissionSimulator({ api, group, cluster }: { api: AgentApi; gr
               icon={<Play size={14} />}
               onClick={run}
               loading={permissions.isLoading || members.isLoading}
+              disabled={!ready}
               data-test="run-simulator"
             >
               模拟

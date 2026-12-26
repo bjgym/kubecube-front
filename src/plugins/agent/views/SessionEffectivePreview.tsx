@@ -44,13 +44,18 @@ export function SessionEffectivePreview({
   if (!groups.length) {
     return (
       <Typography.Text type="secondary" data-test="session-preview-empty">
-        尚无生效权限预览结果；请确认会话配置完整后重试。
+        {preview?.truncated && <Tag color="warning">结果已截断，请缩小范围</Tag>}尚无生效权限预览结果，请确认配置。
+        {onRetry && (
+          <Button size="small" onClick={onRetry}>
+            重新计算
+          </Button>
+        )}
       </Typography.Text>
     )
   }
   return (
     <div className="grid gap-3" data-test="session-preview">
-      {preview?.scope || preview?.ttl ? (
+      {preview?.scope || preview?.ttl || preview?.truncated ? (
         <div className="flex flex-wrap items-center gap-2 text-xs text-ink-weak">
           {preview.scope ? <Tag>作用域 {preview.scope}</Tag> : null}
           {preview.ttl ? <Tag>有效期 {preview.ttl}</Tag> : null}
