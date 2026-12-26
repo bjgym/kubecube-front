@@ -1,7 +1,25 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { ReactNode } from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
+import { ContentWidthContext } from './use-media-query.ts'
 import { contributionKey } from './ui-service.ts'
 import { useSlot } from './slot.tsx'
+
+function PageContent({ children }: { children: ReactNode }) {
+  const [width, setWidth] = useState(Number.POSITIVE_INFINITY)
+  const observe = useCallback((main: HTMLElement | null) => {
+    if (!main || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry && entry.contentRect.width > 0) setWidth(entry.contentRect.width)
+    })
+    observer.observe(main)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <main className="shell-main" ref={observe}>
+      <ContentWidthContext value={width}>{children}</ContentWidthContext>
+    </main>
+  )
+}
 
 export function PageShell({
   ctx,
@@ -32,7 +50,6 @@ export function PageShell({
     return (
       <div className="shell" data-testid="page-shell" data-page-layout={layout}>
         <main className="shell-main">{children}</main>
-        <div className="shell-floating">{floating}</div>
       </div>
     )
   }
@@ -50,7 +67,7 @@ export function PageShell({
           <div className="shell-scopebar-inner">{scopeBar}</div>
         </div>
       )}
-      <main className="shell-main">{children}</main>
+      <PageContent>{children}</PageContent>
     </div>
   )
 }

@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Alert, Button, DatePicker, Descriptions, Input, Modal, Segmented, Select, Space, Switch, Table, Tag, Typography } from 'antd'
 import type { InputRef, TableColumnsType } from 'antd'
-import type { Dayjs } from 'dayjs'
+import dayjs, { type Dayjs } from 'dayjs'
 import { Clock3, Download, RefreshCw, Search, Star, Tag as TagIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { logseerApi } from '@/api/logseer'
@@ -10,6 +10,7 @@ import { PageHeader } from '@/shell/components/PageHeader'
 import { StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
 import { CodeBlock, Field, Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
+import { useCompactLayout } from '@/shell/use-media-query'
 import { formatDate } from '@/utils/format'
 import { availableFields, normalizeHits, type LogHit } from '@/domain/log-hit'
 import { LOG_PAGE_SIZES, logPageRequest, reachableTotal } from '@/domain/log-page'
@@ -43,6 +44,59 @@ import { record, userFacingError } from '../shared'
 
 type RangeValue = [Dayjs | null, Dayjs | null] | null
 
+function LogRangePicker({ value, onChange }: { value: RangeValue; onChange: (value: RangeValue) => void }) {
+  // The two-calendar popup needs more space than the range input itself.
+  const compact = useCompactLayout(620)
+  if (!compact) {
+    return (
+      <Field label="时间范围">
+        <DatePicker.RangePicker showTime value={value} onChange={onChange} />
+      </Field>
+    )
+  }
+
+  const format = 'YYYY-MM-DDTHH:mm:ss'
+  return (
+    <div className="grid grid-cols-1 gap-3 @min-[500px]:grid-cols-2">
+      {['开始时间', '结束时间'].map((label, index) => (
+        <Field key={label} label={label} className="grid-cols-1">
+          <Input
+            type="datetime-local"
+            step={1}
+            min={index === 1 ? value?.[0]?.format(format) : undefined}
+            max={index === 0 ? value?.[1]?.format(format) : undefined}
+            value={value?.[index]?.format(format) ?? ''}
+            onChange={(event) => {
+              const next: NonNullable<RangeValue> = [value?.[0] ?? null, value?.[1] ?? null]
+              next[index] = event.target.value ? dayjs(event.target.value) : null
+              onChange(next)
+            }}
+          />
+        </Field>
+      ))}
+    </div>
+  )
+}
+
+function LogLevel({ level }: { level: string }) {
+  return <StatusBadge tone={level === 'ERROR' ? 'danger' : level === 'WARN' ? 'warning' : 'info'}>{level}</StatusBadge>
+}
+
+const compactColumns: TableColumnsType<LogHit> = [
+  {
+    key: 'hit',
+    render: (_, row) => (
+      <div className="grid grid-cols-1 gap-1 [overflow-wrap:anywhere]">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-mono text-xs">{formatDate(row.timestamp, true)}</span>
+          <LogLevel level={row.level} />
+        </div>
+        <span className="line-clamp-3">{row.message}</span>
+      </div>
+    ),
+  },
+]
+
 function text(value: unknown): string {
   return value === undefined || value === null ? '' : String(value)
 }
@@ -55,6 +109,8 @@ function suggestionsFrom(response: unknown): string[] {
 
 export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string }) {
   const scope = useScopeState()
+  const compact = useCompactLayout(980)
+  const compactMode = useCompactLayout(315)
   const [mode, setMode] = useState<LogMode>(type === 'trace' ? 'trace' : 'normal')
   const [keyword, setKeyword] = useState('')
   const [pod, setPod] = useState('')
@@ -68,6 +124,7 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
     readSavedQueries(typeof window === 'undefined' ? null : window.localStorage.getItem(SAVED_QUERY_KEY), defaultRangeMs('normal')),
   )
   const [range, setRange] = useState<RangeValue>(null)
+  const invalidRange = Boolean(range?.[0] && range[1] && range[0].isAfter(range[1]))
   const [submitted, setSubmitted] = useState(0)
   const [suggestions, setSuggestions] = useState<string[]>([])
   const fieldsQuery = useQuery({
@@ -116,7 +173,7 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
       // response carried, so both travel with the normalized hits.
       return { ...normalizeHits(response), range: { from: start, to: end } }
     },
-    enabled: Boolean(scope.cluster && scope.namespace && submitted),
+    enabled: Boolean(scope.cluster && scope.namespace && submitted && !invalidRange),
     // A failed re-query used to blank the table: the operator lost the logs
     // they were reading to a transient error. Keeping the previous result
     // means the failure is reported beside the data, not instead of it.
@@ -224,9 +281,7 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
       dataIndex: 'level',
       key: 'level',
       width: 90,
-      render: (value: string) => (
-        <StatusBadge tone={value === 'ERROR' ? 'danger' : value === 'WARN' ? 'warning' : 'info'}>{value}</StatusBadge>
-      ),
+      render: (value: string) => <LogLevel level={value} />,
     },
     {
       title: 'Pod / 容器',
@@ -254,7 +309,7 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
             type="primary"
             icon={<Search size={14} />}
             loading={searchQuery.isFetching}
-            disabled={!scope.cluster || !scope.namespace}
+            disabled={!scope.cluster || !scope.namespace || invalidRange}
             onClick={handleSearch}
           >
             检索
@@ -315,7 +370,7 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
                       type="button"
                       aria-label={`${brushLabel(bucket)}，${bucket.count} 条`}
                       title={`${brushLabel(bucket)} · ${bucket.count} 条`}
-                      className="flex-1 cursor-pointer rounded-t-sm bg-brand transition-opacity hover:opacity-80"
+                      className="min-w-0 flex-1 cursor-pointer rounded-t-sm border-0 bg-brand p-0 transition-opacity hover:opacity-80"
                       style={{ height: peak ? `${Math.max(2, Math.round((bucket.count / peak) * 100))}%` : '2px' }}
                       onClick={() => {
                         setBrush(bucket)
@@ -339,9 +394,13 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
         />
       ) : null}
       <Panel className="mb-4">
-        <PanelBody>
+        <PanelBody className="[&_.ant-tag]:max-w-full [&_.ant-tag]:!whitespace-normal [&_.ant-tag]:[overflow-wrap:anywhere]">
           <div className="mb-3 flex flex-wrap items-center gap-2">
-            <Segmented value={mode} options={LOG_MODES} onChange={(value) => changeMode(value as LogMode)} />
+            {compactMode ? (
+              <Select aria-label="查询模式" className="w-full" value={mode} options={LOG_MODES} onChange={changeMode} />
+            ) : (
+              <Segmented value={mode} options={LOG_MODES} onChange={(value) => changeMode(value as LogMode)} />
+            )}
             {saved.length ? (
               <>
                 <Typography.Text type="secondary">已保存查询</Typography.Text>
@@ -362,67 +421,76 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
               </>
             ) : null}
           </div>
-          <div className="grid gap-3 xl:grid-cols-[minmax(220px,2fr)_minmax(150px,1fr)_minmax(150px,1fr)_minmax(150px,1fr)_minmax(240px,1.3fr)_auto]">
-            <Field label="关键词 / 查询语句">
-              <Input
-                prefix={<Search size={14} />}
-                value={keyword}
-                onChange={(event) => setKeyword(event.target.value)}
-                onPressEnter={handleSearch}
-                placeholder="例如 status:500 AND timeout"
-              />
-            </Field>
-            <Field label="日志级别">
-              <Select
-                allowClear
-                value={level || undefined}
-                placeholder="全部级别"
-                options={LOG_LEVELS.map((value) => ({ value, label: value }))}
-                onChange={(value) => setLevel(value || '')}
-              />
-            </Field>
-            <Field label="Pod">
-              <Input value={pod} onChange={(event) => setPod(event.target.value)} placeholder="完整 Pod 名称" />
-            </Field>
-            <Field label="容器">
-              <Input value={container} onChange={(event) => setContainer(event.target.value)} placeholder="容器名称" />
-            </Field>
-            <Field label="日志路径">
-              <Input value={path} onChange={(event) => setPath(event.target.value)} placeholder="/var/log/app.log" />
-            </Field>
-            <Field label="时间范围">
-              <DatePicker.RangePicker showTime value={range} onChange={(value) => setRange(value as RangeValue)} />
-            </Field>
-            <Space align="end" wrap>
-              <Switch
-                checked={mode === 'stream' && autoRefresh}
-                onChange={setAutoRefresh}
-                disabled={mode !== 'stream'}
-                checkedChildren="自动"
-                unCheckedChildren="暂停"
-              />
-              {mode !== 'stream' ? (
-                <Typography.Text type="secondary" className="text-xs">
-                  仅实时流模式可用
-                </Typography.Text>
+          <div className="@container grid grid-cols-1 gap-3">
+            <div className="grid grid-cols-1 gap-3 @min-[720px]:grid-cols-[minmax(0,1fr)_minmax(400px,1fr)]">
+              <Field label="关键词 / 查询语句">
+                <Input
+                  prefix={<Search size={14} />}
+                  value={keyword}
+                  onChange={(event) => setKeyword(event.target.value)}
+                  onPressEnter={handleSearch}
+                  placeholder={compactMode ? '例如 status:500' : '例如 status:500 AND timeout'}
+                />
+              </Field>
+              <LogRangePicker value={range} onChange={setRange} />
+            </div>
+            {invalidRange ? <Typography.Text type="danger">结束时间不能早于开始时间</Typography.Text> : null}
+            <div className="grid grid-cols-1 gap-3 @min-[330px]:grid-cols-2 @min-[720px]:grid-cols-4">
+              <Field label="日志级别">
+                <Select
+                  allowClear
+                  value={level || undefined}
+                  placeholder="全部级别"
+                  options={LOG_LEVELS.map((value) => ({ value, label: value }))}
+                  onChange={(value) => setLevel(value || '')}
+                />
+              </Field>
+              <Field label="Pod">
+                <Input value={pod} onChange={(event) => setPod(event.target.value)} placeholder="完整 Pod 名称" />
+              </Field>
+              <Field label="容器">
+                <Input value={container} onChange={(event) => setContainer(event.target.value)} placeholder="容器名称" />
+              </Field>
+              <Field label="日志路径">
+                <Input value={path} onChange={(event) => setPath(event.target.value)} placeholder="/var/log/app.log" />
+              </Field>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 @max-[250px]:[&>.ant-btn]:!px-1.5">
+              {mode === 'stream' ? (
+                <div className="mr-auto flex flex-wrap items-center gap-2">
+                  <Switch
+                    aria-label="自动刷新"
+                    checked={autoRefresh}
+                    onChange={setAutoRefresh}
+                    checkedChildren="自动"
+                    unCheckedChildren="暂停"
+                  />
+                  <Select
+                    aria-label="刷新间隔"
+                    className="w-[130px]"
+                    value={refreshMs}
+                    disabled={!autoRefresh}
+                    options={LOG_REFRESH_INTERVALS.map((option) => ({ value: option.value, label: option.label }))}
+                    onChange={setRefreshMs}
+                  />
+                </div>
               ) : null}
-              <Select
-                className="w-[130px]"
-                value={refreshMs}
-                disabled={!autoRefresh}
-                options={LOG_REFRESH_INTERVALS.map((option) => ({ value: option.value, label: option.label }))}
-                onChange={setRefreshMs}
-              />
-              <Button icon={<Star size={14} />} onClick={saveCurrent}>
+              <Button icon={compactMode ? undefined : <Star size={14} />} onClick={saveCurrent}>
                 收藏
               </Button>
-              <Button icon={<Download size={14} />} disabled={!searchQuery.data?.items.length} title="仅导出当前页结果" onClick={exportCsv}>
-                导出当前页{searchQuery.data?.items.length ? `（${searchQuery.data.items.length} 条）` : ''}
+              <Button
+                icon={compactMode ? undefined : <Download size={14} />}
+                disabled={!searchQuery.data?.items.length}
+                title="仅导出当前页结果"
+                onClick={exportCsv}
+              >
+                导出当前页{!compactMode && searchQuery.data?.items.length ? `（${searchQuery.data.items.length} 条）` : ''}
               </Button>
               <Button
-                icon={<RefreshCw size={14} />}
+                icon={compactMode ? undefined : <RefreshCw size={14} />}
                 onClick={() => {
                   setKeyword('')
+                  setLevel('')
                   setPod('')
                   setContainer('')
                   setPath('')
@@ -431,7 +499,7 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
               >
                 重置
               </Button>
-            </Space>
+            </div>
           </div>
           {fields.length ? (
             <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -461,30 +529,48 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
               <Typography.Text type="secondary">最近一次查询</Typography.Text>
             </Space>
           }
-          end={<Typography.Text type="secondary">{searchQuery.data?.total ?? 0} 条命中</Typography.Text>}
+          end={
+            <>
+              <Typography.Text type="secondary">{searchQuery.data?.total ?? 0} 条命中</Typography.Text>
+              {compact && searchQuery.data?.total ? (
+                <Select
+                  aria-label="每页日志条数"
+                  size="small"
+                  value={logPage.size}
+                  options={LOG_PAGE_SIZES.map((size) => ({ value: size, label: `${size} 条/页` }))}
+                  onChange={(size) => setLogPage({ page: 1, size })}
+                />
+              ) : null}
+            </>
+          }
         />
         <Table
           rowKey="id"
           loading={searchQuery.isLoading}
-          columns={columns}
+          columns={compact ? compactColumns : columns}
+          showHeader={!compact}
+          tableLayout={compact ? 'fixed' : undefined}
           dataSource={searchQuery.data?.items || []}
-          scroll={{ x: 980 }}
+          scroll={compact ? undefined : { x: 980 }}
           pagination={{
             current: logPage.page,
             pageSize: logPage.size,
             pageSizeOptions: [...LOG_PAGE_SIZES],
-            showSizeChanger: true,
+            simple: compact,
+            showSizeChanger: !compact,
             // The total is the service's own count, capped at the window the
             // service will still answer; anything deeper cannot be asked for.
             total: reachableTotal(searchQuery.data?.total ?? 0, logPage.size),
-            showTotal: (value, range) => `${range[0]}-${range[1]} / ${value} 条`,
+            showTotal: compact ? undefined : (value, range) => `${range[0]}-${range[1]} / ${value} 条`,
             onChange: (page, size) => setLogPage({ page, size }),
           }}
           expandable={{
             expandedRowRender: (row) => (
               <Descriptions
                 size="small"
-                column={{ xs: 1, md: 2 }}
+                layout={compact ? 'vertical' : 'horizontal'}
+                column={compact ? 1 : 2}
+                className="[overflow-wrap:anywhere]"
                 items={[
                   { key: 'time', label: '时间', children: formatDate(row.timestamp, true) },
                   { key: 'cluster', label: '集群 / 空间', children: `${row.cluster || '—'} / ${row.namespace || '—'}` },
@@ -493,7 +579,7 @@ export function LogSearchPage({ ctx: _ctx, type }: { ctx: Context; type: string 
                   {
                     key: 'raw',
                     label: '上下文',
-                    span: 2,
+                    span: compact ? 1 : 2,
                     children: (
                       <CodeBlock maxHeight="18rem" wrap="anywhere">
                         {JSON.stringify(row.raw, null, 2)}

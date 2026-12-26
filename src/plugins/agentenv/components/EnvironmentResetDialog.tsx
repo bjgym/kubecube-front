@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Checkbox, Modal, Spin, message } from 'antd'
 import { useEffect, useState } from 'react'
+import { CodeBlock } from '@/shell/components/primitives.tsx'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage } from '../domain/helpers'
 import type { EnvironmentInstance, ResetEnvironmentPayload } from '../domain/types'
@@ -62,7 +63,7 @@ export function EnvironmentResetDialog({ context, env, onClose }: Props) {
   return (
     <Modal
       open
-      title={`重置环境：${env.name}`}
+      title={<span className="[overflow-wrap:anywhere]">重置环境：{env.name}</span>}
       width={620}
       okText="执行重置"
       cancelText="取消"
@@ -76,7 +77,7 @@ export function EnvironmentResetDialog({ context, env, onClose }: Props) {
       }}
       onOk={submit}
     >
-      <div className="grid min-w-0 gap-3 [overflow-wrap:anywhere]">
+      <div className="grid min-w-0 grid-cols-1 gap-3 [overflow-wrap:anywhere]">
         <strong>
           {env.cluster} / {env.namespace} · {env.id}
         </strong>
@@ -96,21 +97,23 @@ export function EnvironmentResetDialog({ context, env, onClose }: Props) {
         ) : data && !preview.isFetching ? (
           <>
             <Alert type="warning" showIcon title="仅执行勾选的操作。数据可能无法恢复，请先备份。" />
-            <Checkbox.Group className="!grid min-w-0 gap-3" value={choices} onChange={setChoices} disabled={busy}>
+            <Checkbox.Group className="!grid min-w-0 grid-cols-1 gap-3" value={choices} onChange={setChoices} disabled={busy}>
               {data.repositories.length > 0 && (
-                <section>
+                <section className="min-w-0">
                   <Checkbox value="git" disabled={busy || data.repositories.some((repo) => repo.unavailable)}>
                     重置 Git 工作区
                   </Checkbox>
-                  <p className="my-1">以下仓库将丢失未提交的修改，并清除未跟踪且未被忽略的文件和目录。</p>
-                  {data.repositories.map((repo) => (
-                    <div key={repo.directory} className="mt-2">
-                      <strong>{repo.directory === '.' ? '/workspace' : '/workspace/' + repo.directory}</strong>
-                      <pre className="my-1 whitespace-pre-wrap text-xs">
-                        {repo.unavailable ? '无法核对改动，已禁用 Git 重置。' : repo.changes || '没有本地改动'}
-                      </pre>
-                    </div>
-                  ))}
+                  <div className="mt-1 ml-6 grid grid-cols-1 gap-2">
+                    <p className="m-0 text-ink-weak">以下仓库将丢失未提交的修改，并清除未跟踪且未被忽略的文件和目录。</p>
+                    {data.repositories.map((repo) => (
+                      <div key={repo.directory} className="grid grid-cols-1 gap-1">
+                        <strong>{repo.directory === '.' ? '/workspace' : '/workspace/' + repo.directory}</strong>
+                        <CodeBlock wrap="anywhere">
+                          {repo.unavailable ? '无法核对改动，已禁用 Git 重置。' : repo.changes || '没有本地改动'}
+                        </CodeBlock>
+                      </div>
+                    ))}
+                  </div>
                 </section>
               )}
               {data.seed_aliases.length > 0 && (
@@ -118,18 +121,22 @@ export function EnvironmentResetDialog({ context, env, onClose }: Props) {
               )}
               {data.browser_enabled && <Checkbox value="browser">清空浏览器状态，移除登录信息和本地数据</Checkbox>}
               {data.hooks.map((hook) => (
-                <section key={hook.alias}>
+                <section key={hook.alias} className="min-w-0">
                   <Checkbox value={'hook:' + hook.alias}>
                     执行{hook.shared ? '共享' : '独占'}中间件钩子 · {hook.alias}（实例 {hook.instance_id}）
                   </Checkbox>
-                  {hook.shared && <div className="text-danger">可能影响使用同一实例的其他环境。</div>}
-                  <pre className="my-1 whitespace-pre-wrap text-xs">{hook.script}</pre>
+                  <div className="mt-1 ml-6 grid grid-cols-1 gap-1">
+                    {hook.shared && <div className="text-danger">可能影响使用同一实例的其他环境。</div>}
+                    <CodeBlock wrap="anywhere">{hook.script}</CodeBlock>
+                  </div>
                 </section>
               ))}
               {data.reset_script && (
-                <section>
+                <section className="min-w-0">
                   <Checkbox value="script">执行模板重置脚本</Checkbox>
-                  <pre className="my-1 whitespace-pre-wrap text-xs">{data.reset_script}</pre>
+                  <CodeBlock className="mt-1 ml-6" wrap="anywhere">
+                    {data.reset_script}
+                  </CodeBlock>
                 </section>
               )}
             </Checkbox.Group>

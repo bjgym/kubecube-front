@@ -1,13 +1,14 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Card, Collapse, Input, Segmented, Select, Space, Table, Tag, Typography, message } from 'antd'
+import { Alert, Button, Collapse, Input, Segmented, Select, Space, Table, Tag, Typography, message } from 'antd'
 import type { TableColumnsType } from 'antd'
-import { Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
+import { Plus, RefreshCw, Search, Trash2, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { resourceApi, type ResourceDefinition } from '@/api/resource'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { EmptyState, ErrorState, LoadingState, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Field, FieldGrid, Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
+import { useCompactLayout } from '@/shell/use-media-query'
 import type { KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { normalDimensions, normalOperators, normalRuleExpression } from '@/domain/alert-rule'
@@ -21,7 +22,7 @@ import {
   type EditableRule,
   type RuleKeyValue,
 } from '@/domain/prometheus-rule'
-import { AlertScope, AlertDeleteDialog, type AlertTarget } from './AlertScope'
+import { AlertScope, AlertDeleteDialog, CompactAlertRow, type AlertTarget } from './AlertScope'
 import { record, userFacingError } from '../shared'
 
 export const prometheusRuleDefinition: ResourceDefinition = {
@@ -98,12 +99,29 @@ function severities(resource: KubeResource): string[] {
   ]
 }
 
+function SeverityTags({ rule }: { rule: KubeResource }) {
+  return (
+    <div className="flex min-w-0 flex-wrap gap-1">
+      {severities(rule).map((severity) => (
+        <Tag
+          key={severity}
+          className="max-w-full !whitespace-normal [overflow-wrap:anywhere]"
+          color={toneTagColor(severity === 'critical' ? 'danger' : severity === 'warning' ? 'warning' : 'info')}
+        >
+          {statusLabel(severity)}
+        </Tag>
+      ))}
+    </div>
+  )
+}
+
 export function AlertRuleListPage({ ctx, platform }: { ctx: Context; platform: boolean }) {
   return <AlertScope platform={platform}>{(target) => <AlertRuleList ctx={ctx} platform={platform} target={target} />}</AlertScope>
 }
 
 function AlertRuleList({ ctx, platform, target }: { ctx: Context; platform: boolean; target: AlertTarget }) {
-  const { cluster: targetCluster, namespace } = target
+  const { cluster: targetCluster, namespace, refreshing } = target
+  const compact = useCompactLayout(800)
   const queryClient = useQueryClient()
   const [deleting, setDeleting] = useState<KubeResource>()
   const [keyword, setKeyword] = useState('')
@@ -111,7 +129,7 @@ function AlertRuleList({ ctx, platform, target }: { ctx: Context; platform: bool
     queryKey: ['prometheus-rules', targetCluster, namespace],
     queryFn: () =>
       resourceApi.list(prometheusRuleDefinition, { cluster: targetCluster, namespace }, { pageNum: 1, pageSize: 1000 }, { silent: true }),
-    enabled: Boolean(targetCluster && namespace),
+    enabled: Boolean(targetCluster && namespace) && !refreshing,
   })
   const term = keyword.trim()
   const rules = (rulesQuery.data?.items || []).filter((rule) => rule.metadata.name.toLowerCase().includes(term.toLowerCase()))
@@ -129,54 +147,62 @@ function AlertRuleList({ ctx, platform, target }: { ctx: Context; platform: bool
     platform
       ? `/platform/PrometheusRule/${encodeURIComponent(targetCluster)}/${encodeURIComponent(rule.metadata.name)}/edit`
       : `/control/PrometheusRule/${encodeURIComponent(rule.metadata.name)}/edit`
-  const columns: TableColumnsType<KubeResource> = [
-    {
-      title: '规则名称',
-      key: 'name',
-      minWidth: 220,
-      fixed: 'left',
-      render: (_value, rule) => (
-        <Button type="link" className="!h-auto !p-0" onClick={() => void ctx.router.navigate(`${editPath(rule)}${ctx.router.search}`)}>
-          <span className="text-left">
-            <strong className="block">{rule.metadata.name}</strong>
-            <Typography.Text type="secondary">{formatDate(rule.metadata.creationTimestamp)}</Typography.Text>
-          </span>
-        </Button>
-      ),
-    },
-    { title: '规则组', key: 'groups', width: 100, render: (_value, rule) => groups(rule).length },
-    { title: '规则数量', key: 'rules', width: 100, render: (_value, rule) => ruleCount(rule) },
-    {
-      title: '告警级别',
-      key: 'severity',
-      render: (_value, rule) => (
-        <Space wrap>
-          {severities(rule).map((severity) => (
-            <Tag key={severity} color={toneTagColor(severity === 'critical' ? 'danger' : severity === 'warning' ? 'warning' : 'info')}>
-              {statusLabel(severity)}
-            </Tag>
-          ))}
-        </Space>
-      ),
-    },
-    { title: '集群', key: 'cluster', render: () => targetCluster },
-    {
-      title: '操作',
-      key: 'actions',
-      width: 160,
-      fixed: 'right',
-      render: (_value, rule) => (
-        <Space size={0}>
-          <Button type="link" size="small" onClick={() => void ctx.router.navigate(`${editPath(rule)}${ctx.router.search}`)}>
-            编辑
-          </Button>
-          <Button type="link" danger size="small" onClick={() => setDeleting(rule)}>
-            删除
-          </Button>
-        </Space>
-      ),
-    },
-  ]
+  const edit = (rule: KubeResource) => void ctx.router.navigate(`${editPath(rule)}${ctx.router.search}`)
+  const create = () => void ctx.router.navigate(`${createPath}${ctx.router.search}`)
+  const columns: TableColumnsType<KubeResource> = compact
+    ? [
+        {
+          key: 'summary',
+          render: (_value, rule) => (
+            <CompactAlertRow name={rule.metadata.name} disabled={refreshing} onEdit={() => edit(rule)} onDelete={() => setDeleting(rule)}>
+              <div className="flex flex-wrap items-center gap-2">
+                <SeverityTags rule={rule} />
+                <span>
+                  {groups(rule).length} 个规则组 · {ruleCount(rule)} 条规则
+                </span>
+              </div>
+              {rule.metadata.creationTimestamp ? (
+                <span className="text-xs text-ink-weak">{formatDate(rule.metadata.creationTimestamp)}</span>
+              ) : null}
+            </CompactAlertRow>
+          ),
+        },
+      ]
+    : [
+        {
+          title: '规则名称',
+          key: 'name',
+          render: (_value, rule) => (
+            <Button type="link" className="max-w-full !h-auto !p-0 !whitespace-normal" disabled={refreshing} onClick={() => edit(rule)}>
+              <span className="min-w-0 text-left [overflow-wrap:anywhere]">
+                <strong className="block">{rule.metadata.name}</strong>
+                {rule.metadata.creationTimestamp ? (
+                  <Typography.Text type="secondary">{formatDate(rule.metadata.creationTimestamp)}</Typography.Text>
+                ) : null}
+              </span>
+            </Button>
+          ),
+        },
+        { title: '规则组', key: 'groups', width: 80, render: (_value, rule) => groups(rule).length },
+        { title: '规则数量', key: 'rules', width: 92, render: (_value, rule) => ruleCount(rule) },
+        { title: '告警级别', key: 'severity', render: (_value, rule) => <SeverityTags rule={rule} /> },
+        { title: '集群', key: 'cluster', className: '[overflow-wrap:anywhere]', render: () => targetCluster },
+        {
+          title: '操作',
+          key: 'actions',
+          width: 124,
+          render: (_value, rule) => (
+            <Space size={0}>
+              <Button type="link" size="small" disabled={refreshing} onClick={() => edit(rule)}>
+                编辑
+              </Button>
+              <Button type="link" danger size="small" disabled={refreshing} onClick={() => setDeleting(rule)}>
+                删除
+              </Button>
+            </Space>
+          ),
+        },
+      ]
 
   return (
     <div>
@@ -189,7 +215,7 @@ function AlertRuleList({ ctx, platform, target }: { ctx: Context; platform: bool
             {target.clusterSelector}
             <Button
               icon={<RefreshCw size={14} />}
-              disabled={!targetCluster}
+              disabled={!targetCluster || refreshing}
               loading={rulesQuery.isFetching}
               onClick={() => void rulesQuery.refetch()}
             >
@@ -198,8 +224,8 @@ function AlertRuleList({ ctx, platform, target }: { ctx: Context; platform: bool
             <Button
               type="primary"
               icon={<Plus size={14} />}
-              disabled={!targetCluster || rulesQuery.isLoading}
-              onClick={() => void ctx.router.navigate(`${createPath}${ctx.router.search}`)}
+              disabled={!targetCluster || refreshing || rulesQuery.isLoading}
+              onClick={create}
             >
               创建告警规则
             </Button>
@@ -218,7 +244,7 @@ function AlertRuleList({ ctx, platform, target }: { ctx: Context; platform: bool
       <Panel>
         <PanelToolbar
           start={
-            <div className="w-[min(320px,48vw)]">
+            <div className="w-80 max-w-full">
               <Input
                 prefix={<Search size={14} />}
                 placeholder="搜索规则名称"
@@ -238,8 +264,9 @@ function AlertRuleList({ ctx, platform, target }: { ctx: Context; platform: bool
           loading={rulesQuery.isLoading}
           columns={columns}
           dataSource={rules}
-          scroll={{ x: 850 }}
-          pagination={{ pageSize: 10, hideOnSinglePage: true }}
+          tableLayout="fixed"
+          showHeader={!compact && rules.length > 0}
+          pagination={{ pageSize: 10, hideOnSinglePage: true, simple: compact, showSizeChanger: false }}
           locale={{
             emptyText: failedWithoutData ? (
               <ErrorState
@@ -254,7 +281,17 @@ function AlertRuleList({ ctx, platform, target }: { ctx: Context; platform: bool
                 action={<Button onClick={() => setKeyword('')}>清空筛选</Button>}
               />
             ) : (
-              <EmptyState text="暂无告警规则" hint={targetCluster ? '创建告警规则后，可在此管理规则组。' : '请先选择集群与项目。'} />
+              <EmptyState
+                text="暂无告警规则"
+                hint={targetCluster ? '创建告警规则后，可在此管理规则组。' : '请先选择集群与项目。'}
+                action={
+                  targetCluster && !rulesQuery.isLoading ? (
+                    <Button onClick={create} disabled={refreshing}>
+                      创建第一条规则
+                    </Button>
+                  ) : null
+                }
+              />
             ),
           }}
         />
@@ -298,14 +335,15 @@ export function AlertRuleEditorPage({
 }
 
 function AlertRuleEditor({ ctx, platform, target, instance }: { ctx: Context; platform: boolean; target: AlertTarget; instance?: string }) {
-  const { cluster, namespace } = target
+  const { cluster, namespace, refreshing } = target
+  const compact = useCompactLayout(500)
   const queryClient = useQueryClient()
   const [name, setName] = useState(instance || '')
   const [draft, setDraft] = useState<EditableGroup[]>()
   const loaded = useQuery({
     queryKey: ['prometheus-rule', cluster, namespace, instance],
     queryFn: () => resourceApi.get(prometheusRuleDefinition, { cluster, namespace, name: instance || '' }),
-    enabled: Boolean(instance && cluster && namespace),
+    enabled: Boolean(instance && cluster && namespace) && !refreshing,
   })
   const initial = useMemo(() => (loaded.data ? ruleGroupsFromResource(loaded.data) : [blankGroup()]), [loaded.data])
   const groupsValue = draft ?? initial
@@ -366,22 +404,25 @@ function AlertRuleEditor({ ctx, platform, target, instance }: { ctx: Context; pl
         actions={
           <>
             <Button onClick={() => void ctx.router.navigate(`${basePath}${ctx.router.search}`)}>返回列表</Button>
-            <Button
-              icon={<RefreshCw size={14} />}
-              loading={loaded.isFetching}
-              disabled={!instance || saveMutation.isPending}
-              onClick={() => void reload()}
-            >
-              重新加载
-            </Button>
+            {instance ? (
+              <Button
+                icon={<RefreshCw size={14} />}
+                loading={loaded.isFetching}
+                disabled={refreshing || saveMutation.isPending}
+                onClick={() => void reload()}
+              >
+                重新加载
+              </Button>
+            ) : null}
             <Button
               type="primary"
               loading={saveMutation.isPending}
-              disabled={loaded.isFetching || loaded.isError}
+              disabled={refreshing || loaded.isFetching || loaded.isError}
               onClick={() =>
                 saveMutation.mutate(undefined, {
                   // Only the mounted editor may leave the page when its request completes.
                   onSuccess: () => {
+                    if (!platform && ctx.scope.list().loading) return
                     void message.success(instance ? '告警规则已更新' : '告警规则已创建')
                     void ctx.router.navigate(`${basePath}${ctx.router.search}`)
                   },
@@ -394,7 +435,7 @@ function AlertRuleEditor({ ctx, platform, target, instance }: { ctx: Context; pl
         }
       />
       {loaded.isError || saveMutation.isError ? (
-        <Alert className="mb-3" type="error" showIcon message={userFacingError(loaded.error || saveMutation.error)} />
+        <Alert className="!mb-3" type="error" showIcon title={userFacingError(loaded.error || saveMutation.error)} />
       ) : null}
       <Panel className="mb-4">
         <PanelBody>
@@ -410,47 +451,49 @@ function AlertRuleEditor({ ctx, platform, target, instance }: { ctx: Context; pl
         </PanelBody>
       </Panel>
       {groupsValue.map((group) => (
-        <Card
-          key={group.id}
-          className="mb-4"
-          title={`规则组 · ${group.name || '未命名'}`}
-          extra={
-            <Button
-              danger
-              disabled={groupsValue.length === 1}
-              icon={<Trash2 size={13} />}
-              onClick={() => setGroupsValue((current) => current.filter((item) => item.id !== group.id))}
-            >
-              删除规则组
-            </Button>
-          }
-        >
-          <FieldGrid className="mb-4">
-            <Field label="规则组名称">
-              <Input
-                value={group.name}
-                placeholder="规则组名称"
-                onChange={(event) =>
-                  setGroupsValue((current) => current.map((item) => (item.id === group.id ? { ...item, name: event.target.value } : item)))
-                }
-              />
-            </Field>
-            <Field label="评估间隔">
-              <Input
-                value={group.interval}
-                placeholder="例如 30s"
-                onChange={(event) =>
-                  setGroupsValue((current) =>
-                    current.map((item) => (item.id === group.id ? { ...item, interval: event.target.value } : item)),
-                  )
-                }
-              />
-            </Field>
-          </FieldGrid>
-          <div className="grid gap-3">
-            {group.rules.map((rule) => (
-              <Panel key={rule.id}>
-                <PanelBody>
+        <Panel key={group.id} className="mb-4">
+          <PanelToolbar
+            start={<strong className="[overflow-wrap:anywhere]">规则组 · {group.name || '未命名'}</strong>}
+            end={
+              <Button
+                danger
+                aria-label="删除规则组"
+                disabled={groupsValue.length === 1}
+                icon={<Trash2 size={13} />}
+                onClick={() => setGroupsValue((current) => current.filter((item) => item.id !== group.id))}
+              >
+                {compact ? null : '删除规则组'}
+              </Button>
+            }
+          />
+          <PanelBody>
+            <FieldGrid className="mb-4">
+              <Field label="规则组名称">
+                <Input
+                  value={group.name}
+                  placeholder="规则组名称"
+                  onChange={(event) =>
+                    setGroupsValue((current) =>
+                      current.map((item) => (item.id === group.id ? { ...item, name: event.target.value } : item)),
+                    )
+                  }
+                />
+              </Field>
+              <Field label="评估间隔">
+                <Input
+                  value={group.interval}
+                  placeholder="例如 30s"
+                  onChange={(event) =>
+                    setGroupsValue((current) =>
+                      current.map((item) => (item.id === group.id ? { ...item, interval: event.target.value } : item)),
+                    )
+                  }
+                />
+              </Field>
+            </FieldGrid>
+            <div className="grid grid-cols-1 gap-3">
+              {group.rules.map((rule) => (
+                <section key={rule.id} className="min-w-0 border-t border-line-soft pt-4">
                   <FieldGrid>
                     <Field label="规则类型">
                       <Select
@@ -494,7 +537,7 @@ function AlertRuleEditor({ ctx, platform, target, instance }: { ctx: Context; pl
                     ) : null}
                   </FieldGrid>
                   {rule.kind === 'alert' && rule.mode === 'normal' ? (
-                    <div className="mt-4 grid gap-3">
+                    <div className="mt-4 grid grid-cols-1 gap-3">
                       <FieldGrid>
                         <Field label="维度">
                           <Select
@@ -545,8 +588,17 @@ function AlertRuleEditor({ ctx, platform, target, instance }: { ctx: Context; pl
                         </Field>
                       </FieldGrid>
                       {rule.normal.conditions.map((condition, index) => (
-                        <div className="grid grid-cols-[minmax(180px,1fr)_90px_minmax(100px,0.5fr)_36px] gap-2" key={index}>
+                        <div
+                          className={
+                            compact
+                              ? 'grid grid-cols-[68px_minmax(0,1fr)_32px] gap-2'
+                              : 'grid grid-cols-[minmax(180px,1fr)_90px_minmax(100px,0.5fr)_36px] gap-2'
+                          }
+                          key={index}
+                        >
                           <Input
+                            className={compact ? 'col-span-full' : undefined}
+                            aria-label={`指标 ${index + 1}`}
                             value={condition.record}
                             placeholder="指标 record"
                             onChange={(event) =>
@@ -561,6 +613,7 @@ function AlertRuleEditor({ ctx, platform, target, instance }: { ctx: Context; pl
                             }
                           />
                           <Select
+                            aria-label={`运算符 ${index + 1}`}
                             value={condition.operator}
                             options={normalOperators.map((value) => ({ label: value, value }))}
                             onChange={(value) =>
@@ -575,6 +628,7 @@ function AlertRuleEditor({ ctx, platform, target, instance }: { ctx: Context; pl
                             }
                           />
                           <Input
+                            aria-label={`阈值 ${index + 1}`}
                             value={condition.value}
                             placeholder="阈值"
                             onChange={(event) =>
@@ -591,6 +645,8 @@ function AlertRuleEditor({ ctx, platform, target, instance }: { ctx: Context; pl
                           <Button
                             type="text"
                             danger
+                            aria-label={`移除条件 ${index + 1}`}
+                            icon={<X size={14} />}
                             disabled={rule.normal.conditions.length === 1}
                             onClick={() =>
                               updateRule(group.id, rule.id, {
@@ -600,12 +656,10 @@ function AlertRuleEditor({ ctx, platform, target, instance }: { ctx: Context; pl
                                 },
                               })
                             }
-                          >
-                            ×
-                          </Button>
+                          />
                         </div>
                       ))}
-                      <Space>
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <Button
                           icon={<Plus size={13} />}
                           onClick={() =>
@@ -616,8 +670,10 @@ function AlertRuleEditor({ ctx, platform, target, instance }: { ctx: Context; pl
                         >
                           添加条件
                         </Button>
-                        <Typography.Text type="secondary">{normalRuleExpression(rule.normal) || '尚未生成表达式'}</Typography.Text>
-                      </Space>
+                        <Typography.Text type="secondary" className="min-w-0 [overflow-wrap:anywhere]">
+                          {normalRuleExpression(rule.normal) || '尚未生成表达式'}
+                        </Typography.Text>
+                      </div>
                     </div>
                   ) : (
                     <Field label="PromQL 表达式" className="mt-4">
@@ -631,13 +687,13 @@ function AlertRuleEditor({ ctx, platform, target, instance }: { ctx: Context; pl
                   )}
                   <Collapse
                     size="small"
-                    className="mt-4"
+                    className="!mt-4"
                     items={[
                       {
                         key: 'details',
                         label: '告警说明与额外标签（可选）',
                         children: (
-                          <>
+                          <div className="grid grid-cols-1 gap-3">
                             {rule.kind === 'alert' ? (
                               <>
                                 <FieldGrid>
@@ -677,7 +733,7 @@ function AlertRuleEditor({ ctx, platform, target, instance }: { ctx: Context; pl
                                 onChange={(annotations) => updateRule(group.id, rule.id, { annotations })}
                               />
                             </FieldGrid>
-                          </>
+                          </div>
                         ),
                       },
                     ]}
@@ -699,25 +755,27 @@ function AlertRuleEditor({ ctx, platform, target, instance }: { ctx: Context; pl
                       移除规则
                     </Button>
                   </div>
-                </PanelBody>
-              </Panel>
-            ))}
-          </div>
-          <Button
-            className="mt-3 w-full border-dashed"
-            icon={<Plus size={13} />}
-            onClick={() =>
-              setGroupsValue((current) =>
-                current.map((item) => (item.id === group.id ? { ...item, rules: [...item.rules, blankRule()] } : item)),
-              )
-            }
-          >
-            添加规则
-          </Button>
-        </Card>
+                </section>
+              ))}
+            </div>
+            <Button
+              type="dashed"
+              className="!mt-3 w-full"
+              icon={<Plus size={13} />}
+              onClick={() =>
+                setGroupsValue((current) =>
+                  current.map((item) => (item.id === group.id ? { ...item, rules: [...item.rules, blankRule()] } : item)),
+                )
+              }
+            >
+              添加规则
+            </Button>
+          </PanelBody>
+        </Panel>
       ))}
       <Button
-        className="mb-6 w-full border-dashed"
+        type="dashed"
+        className="!mb-6 w-full"
         icon={<Plus size={13} />}
         onClick={() => setGroupsValue((current) => [...current, blankGroup()])}
       >

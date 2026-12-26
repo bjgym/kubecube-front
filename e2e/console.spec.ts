@@ -673,7 +673,8 @@ test('agentenv restores a deleted environment', async ({ page }) => {
     .getByRole('button', { name: /恢\s*复/ })
     .click()
   await expect(row).toContainText('seeding')
-  await expect(row.getByRole('button', { name: /销\s*毁/ })).toBeVisible()
+  await row.getByRole('button', { name: 'deleted-env 更多操作', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: '销毁', exact: true })).toBeVisible()
 })
 
 test('workspace and control rails keep their own menu groups and collapse independently', async ({ page }) => {
@@ -889,7 +890,7 @@ test('member management can change a role, disable the account and remove the me
 // flow against the mock adapter, which mirrors the platform's real refusals.
 
 test('the agent centre explains the setup flow before asking for its parts', async ({ page }) => {
-  await login(page, `/control/agent?${scope}`)
+  await login(page, `/control/agent/resource-groups?${scope}`)
   const guide = page.locator('[data-test="agent-guide"]')
   await expect(guide).toBeVisible()
   await expect(guide.getByText('使用流程', { exact: true })).toBeVisible()
@@ -908,7 +909,7 @@ test('the agent centre explains the setup flow before asking for its parts', asy
 
 test('an empty workspace starts its guide at creating the first resource group', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('kubecube-mock-no-groups', '1'))
-  await login(page, `/control/agent?${scope}`)
+  await login(page, `/control/agent/resource-groups?${scope}`)
   const guide = page.locator('[data-test="agent-guide"]')
   await expect(guide).toBeVisible()
   await expect(guide).toContainText('还没有资源组')
@@ -923,12 +924,13 @@ test('an empty workspace starts its guide at creating the first resource group',
 
 test('agent group page names the declared members and the derived ones', async ({ page }) => {
   await login(page, `/control/agent?${scope}`)
-  // The three surfaces live in the workspace sidebar submenu; the manager
-  // lands on 资源组 by default.
+  // Managers land on session management and reach the group list through the sidebar.
+  await expect(page.getByTestId('agent-console').getByText('会话管理', { exact: true })).toBeVisible()
   const sidebar = page.locator('.shell-sidebar')
   const agentMenu = sidebar.getByRole('button', { name: '智能体申请中心', exact: true })
   await agentMenu.click()
-  await expect(sidebar.getByRole('button', { name: '资源组', exact: true })).toBeVisible()
+  await sidebar.getByRole('button', { name: '资源组', exact: true }).click()
+  await expect(page).toHaveURL(/\/control\/agent\/resource-groups\?/)
 
   const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
   await expect(row).toContainText('手动 1')
@@ -976,7 +978,7 @@ test('agent group page names the declared members and the derived ones', async (
 
 test('a caller without member-addition permission sees why before the action', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('kubecube-mock-deny-member-declare', '1'))
-  await login(page, `/control/agent?${scope}`)
+  await login(page, `/control/agent/resource-groups?${scope}`)
   const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
   await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
 
@@ -1012,7 +1014,7 @@ test('a resource group has a page of its own with its observed facts', async ({ 
 })
 
 test('a resource group opens from the list into a single workspace, and the old session link follows it', async ({ page }) => {
-  await login(page, `/control/agent?${scope}`)
+  await login(page, `/control/agent/resource-groups?${scope}`)
   const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
   // The whole row opens the group, not just the name link.
   await row.getByText('production-shanghai', { exact: true }).click()
@@ -1028,8 +1030,7 @@ test('a resource group opens from the list into a single workspace, and the old 
   await expandAdvancedConfiguration(page)
   await expect(page.locator('tr').filter({ hasText: 'sess-audit-readonly' }).first()).toBeVisible()
 
-  // A bookmark from the old sessions tab opens this page rather than a tab
-  // that no longer exists.
+  // Group-scoped session bookmarks still open the group's workspace.
   await page.goto(`/control/agent?tab=sessions&group=shop-web&${scope}`)
   await expect(page).toHaveURL(/\/control\/agent\/resource-groups\/online-shop\/shop-web/)
   await expect(page.getByRole('heading', { name: '在线商城', exact: true })).toBeVisible()
@@ -1047,6 +1048,7 @@ test('the agent centre switches surfaces from the sidebar and keeps approval sta
   const agentMenu = sidebar.getByRole('button', { name: '智能体申请中心', exact: true })
   await expect(page.getByTestId('agent-tabs-desktop')).toHaveCount(0)
   await agentMenu.click()
+  await expect(sidebar.getByRole('button', { name: '会话管理', exact: true })).toBeVisible()
   await expect(sidebar.getByRole('button', { name: '资源组', exact: true })).toBeVisible()
   await expect(sidebar.getByRole('button', { name: '审批', exact: true })).toBeVisible()
   await expect(sidebar.getByRole('button', { name: '策略', exact: true })).toBeVisible()
@@ -1073,7 +1075,10 @@ test('the agent centre switches surfaces from the sidebar and keeps approval sta
 })
 
 test('the agent centre lists every space when 全部空间 is selected', async ({ page }) => {
-  await login(page, '/control/agent?tenant=digital-retail&project=online-business&cluster=production-shanghai&namespace=__all__')
+  await login(
+    page,
+    '/control/agent/resource-groups?tenant=digital-retail&project=online-business&cluster=production-shanghai&namespace=__all__',
+  )
 
   // 全部空间 is a readable scope for the group list. The old warning that
   // demanded a namespace hid rows that the per-namespace API can already read.
@@ -1086,7 +1091,7 @@ test('the agent centre lists every space when 全部空间 is selected', async (
 })
 
 test('adding a member refreshes the group row and its member list', async ({ page }) => {
-  await login(page, `/control/agent?${scope}`)
+  await login(page, `/control/agent/resource-groups?${scope}`)
   const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
   await expect(row).toContainText('手动 1')
   await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
@@ -1107,7 +1112,7 @@ test('adding a member refreshes the group row and its member list', async ({ pag
 })
 
 test('the add-member dialog declares ordinary Kubernetes and custom resources', async ({ page }) => {
-  await login(page, `/control/agent?${scope}`)
+  await login(page, `/control/agent/resource-groups?${scope}`)
   const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
   await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
   const list = page.locator('[data-test="member-list"]')
@@ -1145,7 +1150,7 @@ test('the add-member dialog declares ordinary Kubernetes and custom resources', 
 })
 
 test('the add-member dialog offers searchable namespace candidates and the member list filters', async ({ page }) => {
-  await login(page, `/control/agent?${scope}`)
+  await login(page, `/control/agent/resource-groups?${scope}`)
   const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
   await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
   const list = page.locator('[data-test="member-list"]')
@@ -1183,7 +1188,7 @@ test('the add-member dialog offers searchable namespace candidates and the membe
 })
 
 test('the add-member dialog adds several anchors in one submission', async ({ page }) => {
-  await login(page, `/control/agent?${scope}`)
+  await login(page, `/control/agent/resource-groups?${scope}`)
   const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
   await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
   const list = page.locator('[data-test="member-list"]')
@@ -1213,7 +1218,7 @@ test('the add-member dialog adds several anchors in one submission', async ({ pa
 })
 
 test('a failed anchor in a multi-add stays selected for retry', async ({ page }) => {
-  await login(page, `/control/agent?${scope}`)
+  await login(page, `/control/agent/resource-groups?${scope}`)
   const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
   await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
   const list = page.locator('[data-test="member-list"]')
@@ -1245,7 +1250,7 @@ test('write actions pre-check the authorization the API enforces', async ({ page
     localStorage.setItem('kubecube-mock-deny-session-create', '1')
     localStorage.setItem('kubecube-mock-deny-group-create', '1')
   })
-  await login(page, `/control/agent?${scope}`)
+  await login(page, `/control/agent/resource-groups?${scope}`)
 
   // Group creation: the dialog states the missing permission before submit.
   await page.getByRole('button', { name: '新建资源组', exact: true }).click()
@@ -1294,9 +1299,8 @@ test('a reviewer-only account lands on its permission request queue without a wo
 })
 
 test('agent session flow creates a session and reveals its token once', async ({ page }) => {
-  await login(page, `/control/agent?${scope}`)
-  // Sessions live inside their group's workspace: opening the group shows its
-  // members, sessions and AI connection without a second navigation step.
+  await login(page, `/control/agent/resource-groups?${scope}`)
+  // Exercise the group-scoped session creator in the group's advanced settings.
   await page.getByRole('button', { name: 'shop-web', exact: true }).click()
   await expect(page.getByRole('heading', { name: '在线商城', exact: true })).toBeVisible()
   await expandAdvancedConfiguration(page)
@@ -1325,7 +1329,7 @@ test('agent session flow creates a session and reveals its token once', async ({
 
   // Re-issuing an existing token is an explicit rotation, not a silent break.
   const readyRow = page.locator('tr').filter({ hasText: 'sess-audit-readonly' }).first()
-  await readyRow.getByRole('button', { name: '接入 AI', exact: true }).click()
+  await readyRow.getByRole('button', { name: '重新签发', exact: true }).click()
   await page.getByRole('button', { name: '重新接入', exact: true }).click()
   await expect(reveal).toBeVisible()
   const token = await reveal.getByLabel('MCP 令牌明文').inputValue()
@@ -1345,12 +1349,12 @@ test('an expired or revoked session explains why it cannot connect', async ({ pa
   await expect(page.getByText('当前没有可接入的会话', { exact: true })).toBeVisible()
   // Records that can never connect again are folded into the recycle bin; the
   // active list does not look like it has rows that merely need more time.
-  await expect(page.getByRole('button', { name: '接入 AI', exact: true })).toHaveCount(0)
+  const actions = page.locator('[data-test^="issue-token-"]:visible')
+  await expect(actions).toHaveCount(0)
   const trashFilter = page.locator('[data-test="session-trash-filter"]')
   await expect(trashFilter).toBeVisible()
   await trashFilter.getByText('回收站 (2)').click()
   await expect(page.getByText('回收站中的会话已撤销或过期', { exact: false })).toBeVisible()
-  const actions = page.getByRole('button', { name: '接入 AI', exact: true })
   await expect(actions).toHaveCount(2)
   // A terminal record has nothing left to revoke; the bin is read-only.
   await expect(page.locator('tr').filter({ hasText: '已过期' }).first().getByRole('button', { name: '撤销', exact: true })).toHaveCount(0)
@@ -1387,7 +1391,8 @@ test('agent session actions remain reachable on a narrow screen', async ({ page 
   await page.setViewportSize({ width: 390, height: 844 })
   await login(page, `/control/agent/resource-groups/online-shop/shop-web?${scope}`)
   await expandAdvancedConfiguration(page)
-  const action = page.getByRole('button', { name: '接入 AI', exact: true }).first()
+  const action = page.locator('[data-test="issue-token-sess-audit-readonly"]:visible')
+  await expect(action).toHaveText('重新签发')
   await expect(action).toBeVisible()
   const box = await action.boundingBox()
   expect(box).not.toBeNull()

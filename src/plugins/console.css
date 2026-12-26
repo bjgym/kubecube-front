@@ -1,5 +1,6 @@
 .plugin-console-anchor {
   position: fixed;
+  z-index: 90;
 }
 
 .plugin-console-fab {
@@ -38,7 +39,8 @@
 
 .plugin-console-panel {
   display: grid;
-  width: min(520px, calc(100vw - 32px));
+  grid-template-columns: minmax(0, 1fr);
+  width: min(520px, calc(50vw - 72px));
   max-height: min(70vh, 620px);
   gap: 14px;
   overflow: auto;
@@ -47,6 +49,7 @@
 
 .plugin-console-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
@@ -66,6 +69,7 @@
 
 .plugin-console-label {
   display: flex;
+  flex-wrap: wrap;
   min-width: 0;
   align-items: center;
   gap: 6px;
@@ -93,4 +97,21 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 6px;
+}
+
+@media (max-width: 991px) {
+  .plugin-console-panel {
+    width: 100%;
+    max-height: none;
+    overflow: visible;
+    overflow-wrap: anywhere;
+  }
+
+  .plugin-console-label strong {
+    white-space: normal;
+  }
+
+  .plugin-console-row .ant-switch {
+    flex-shrink: 0;
+  }
 }

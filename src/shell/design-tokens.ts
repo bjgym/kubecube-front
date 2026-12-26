@@ -37,6 +37,7 @@ export const seedRoles = {
   colorText: 'color-text',
   colorTextSecondary: 'color-text-weak',
   colorTextTertiary: 'color-text-sub',
+  colorTextPlaceholder: 'color-text-sub',
   colorTextLightSolid: 'color-accent-fg',
   colorBgBase: 'color-surface',
   colorBgLayout: 'color-bg',
@@ -112,12 +113,10 @@ export function seedTokensFor(isDark: boolean): SeedTokens {
 }
 
 /**
- * Per-component corrections. Each entry exists because Ant Design's own
- * derivation produces a value that does not match the console's layer model —
- * a table header painted with an opaque fill, a drawer that floats above the
- * shell header.
+ * Only fixed table headings need a solid background (see app.css).
  */
 export const componentTokens: ThemeConfig['components'] = {
+  Tag: { fontSizeSM: Number.parseFloat(lightRoles['--font-size-xs']!) },
   Table: {
     headerBg: 'transparent',
     headerColor: 'var(--color-text-weak)',

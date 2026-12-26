@@ -17,7 +17,7 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByText('search-api', { exact: true }).first()).toBeVisible()
 })
 
-for (const width of [390, 760, 761]) {
+for (const width of [390, 760, 761, 991, 992]) {
   test('navigate to a Pod and log search by touch at width ' + width, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 })
     await button(page, '资源控制台').tap()
@@ -25,10 +25,8 @@ for (const width of [390, 760, 761]) {
     const expand = button(page, '展开导航')
     const collapse = button(page, '收起导航')
     const menu = sidebar(page)
-    if (width <= 760) {
-      await expect(expand).toHaveAttribute('aria-expanded', 'false')
-      await expand.tap()
-    }
+    if (width <= 991) await expect(expand).toHaveAttribute('aria-expanded', 'false')
+    await expand.tap()
     await collapse.tap()
     await expect(menu).toBeHidden()
     await expand.tap()
@@ -36,21 +34,53 @@ for (const width of [390, 760, 761]) {
     await menu.getByRole('button', { name: '工作负载' }).tap()
     await menu.getByRole('button', { name: 'Pods', exact: true }).tap()
     await expect(page).toHaveURL(/\/control\/pods\/list/)
-    if (width <= 760) await expect(menu).toBeHidden()
+    if (width <= 991) await expect(menu).toBeHidden()
     const pod = page.getByRole('article').first()
     const podName = await pod.getAttribute('aria-label')
     expect(podName).toBeTruthy()
     await pod.getByRole('button', { name: podName!, exact: true }).tap()
     await expect(page.getByRole('heading', { name: podName!, exact: true })).toBeVisible()
-    if (width <= 760) await expand.tap()
+    if (width <= 991) await expand.tap()
     await menu.getByRole('button', { name: '日志中心' }).tap()
     await menu.getByRole('button', { name: '日志查询', exact: true }).tap()
     await expect(page).toHaveURL(/\/control\/lens\/normal/)
-    if (width <= 760) await expect(menu).toBeHidden()
+    if (width <= 991) await expect(menu).toBeHidden()
     await page.goBack()
     await expect(page.getByRole('heading', { name: podName!, exact: true })).toBeVisible()
   })
 }
+
+test('workspace fields, search and plugin switches fit without horizontal scrolling', async ({ page }) => {
+  for (const width of [1024, 992]) {
+    await page.setViewportSize({ width, height: 800 })
+    const fields = page.locator('.scope-bar .ant-select')
+    await expect(fields).toHaveCount(4)
+    expect(await fields.evaluateAll((nodes) => nodes.every((node) => node.clientWidth >= 120))).toBe(true)
+    await expect(page.getByRole('article', { name: 'search-api' })).toBeVisible()
+  }
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 740 })
+    const input = page.getByPlaceholder('按名称搜索…')
+    const search = page.getByRole('button', { name: /^搜\s*索$/ })
+    const field = await input.boundingBox()
+    const action = await search.boundingBox()
+    expect(Math.abs(field!.y + field!.height / 2 - action!.y - action!.height / 2)).toBeLessThan(2)
+    await button(page, '当前工作空间').tap()
+    const drawer = page.getByRole('dialog')
+    await expect(drawer.locator('.scope-drawer-field')).toHaveCount(4)
+    await expect.poll(() => drawer.evaluate((node) => Math.round(node.getBoundingClientRect().bottom - innerHeight))).toBe(0)
+    await page.keyboard.press('Escape')
+    await expect(drawer).toBeHidden()
+    await button(page, '打开插件控制台').tap()
+    const switches = drawer.getByRole('switch')
+    await expect(switches.first()).toBeInViewport({ ratio: 1 })
+    expect(await switches.evaluateAll((nodes) => nodes.every((el) => el.getBoundingClientRect().right <= innerWidth))).toBe(true)
+    await switches.last().scrollIntoViewIfNeeded()
+    await expect(switches.last()).toBeInViewport({ ratio: 1 })
+    await page.keyboard.press('Escape')
+    await expect(drawer).toBeHidden()
+  }
+})
 
 test('drawer closes on Escape and history changes without changing the desktop preference', async ({ page }) => {
   const expand = button(page, '展开导航')

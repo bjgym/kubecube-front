@@ -1,12 +1,12 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
-import { Alert, Button, Divider, Input, Popover, Space, Switch, Tag, Typography, Upload, message } from 'antd'
+import { Alert, Button, Divider, Drawer, Input, Popover, Space, Switch, Tag, Typography, Upload, message } from 'antd'
 import { Puzzle, RefreshCw, ShieldCheck, Upload as UploadIcon } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react'
 import type { PluginStatus } from '@/shell/plugin-manager.ts'
 import { PluginCenterUnavailableError, type RemotePlugin } from '@/shell/plugin-center.ts'
 import type { InstalledPlugin } from '@/shell/runtime-plugins.ts'
 import { StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
-import { useMediaQuery } from '@/shell/use-media-query'
+import { compactNavigation, useMediaQuery } from '@/shell/use-media-query'
 import './console.css'
 
 const CONSOLE_POSITION_KEY = 'kubecube-cordis.console-position'
@@ -25,7 +25,7 @@ function useRuntimePlugins(ctx: Context): readonly InstalledPlugin[] {
   )
 }
 
-function readPosition(): { left: number; top: number } {
+function readPosition(): { left: number; top: number } | undefined {
   try {
     const value = JSON.parse(localStorage.getItem(CONSOLE_POSITION_KEY) || 'null') as unknown
     if (value && typeof value === 'object') {
@@ -35,7 +35,7 @@ function readPosition(): { left: number; top: number } {
   } catch {
     // Use the default anchor.
   }
-  return { left: 8, top: 208 }
+  return undefined
 }
 
 function errorMessage(error: unknown): string {
@@ -47,7 +47,7 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
   const runtimeItems = useRuntimePlugins(ctx)
   const [open, setOpen] = useState(false)
   const [position, setPosition] = useState(readPosition)
-  const docked = useMediaQuery('(max-width: 991px)')
+  const docked = useMediaQuery(compactNavigation)
   const [busy, setBusy] = useState('')
   const [actionError, setActionError] = useState('')
   const [urlInput, setUrlInput] = useState('/dev-plugins/hello-kubecube.js')
@@ -91,14 +91,15 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
   const pointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     const target = event.currentTarget
     target.setPointerCapture(event.pointerId)
+    const { left, top } = target.getBoundingClientRect()
     drag.current = {
       active: true,
       moved: false,
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
-      left: position.left,
-      top: position.top,
+      left,
+      top,
     }
   }
 
@@ -106,7 +107,8 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
     if (!drag.current.active || drag.current.pointerId !== event.pointerId) return
     const deltaX = event.clientX - drag.current.startX
     const deltaY = event.clientY - drag.current.startY
-    if (Math.abs(deltaX) + Math.abs(deltaY) > 4) drag.current.moved = true
+    if (!drag.current.moved && Math.abs(deltaX) + Math.abs(deltaY) <= 4) return
+    drag.current.moved = true
     setPosition({
       left: Math.max(8, Math.min(window.innerWidth - 56, drag.current.left + deltaX)),
       top: Math.max(48, Math.min(window.innerHeight - 56, drag.current.top + deltaY)),
@@ -117,6 +119,7 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
     if (drag.current.pointerId !== event.pointerId) return
     drag.current.active = false
     event.currentTarget.releasePointerCapture(event.pointerId)
+    if (!drag.current.moved || !position) return
     try {
       localStorage.setItem(CONSOLE_POSITION_KEY, JSON.stringify(position))
     } catch {
@@ -128,9 +131,11 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
   const panel = (
     <div className="plugin-console-panel">
       <div>
-        <Typography.Title level={4} className="!mb-0 !text-base">
-          插件控制台
-        </Typography.Title>
+        {!docked && (
+          <Typography.Title level={4} className="!mb-0 !text-base">
+            插件控制台
+          </Typography.Title>
+        )}
         <Typography.Text type="secondary">管理内置、运行时与插件中心贡献。</Typography.Text>
       </div>
       {actionError ? <Alert type="error" showIcon closable message={actionError} onClose={() => setActionError('')} /> : null}
@@ -148,7 +153,8 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
               {status.feature ? <Tag color={toneTagColor('info')}>{status.feature}</Tag> : null}
             </span>
             <Switch
-              size="small"
+              aria-label={status.label}
+              size={docked ? 'default' : 'small'}
               checked={status.active}
               disabled={status.core || status.locked || busy === status.name}
               checkedChildren="运行"
@@ -215,7 +221,7 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
       <Divider className="!my-0" />
 
       <section className="plugin-console-section" aria-labelledby="plugin-center">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <Typography.Text id="plugin-center" strong>
             插件中心
           </Typography.Text>
@@ -300,12 +306,37 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
     </div>
   )
 
+  if (docked) {
+    return (
+      <div data-testid="plugin-console">
+        <button type="button" className="plugin-console-fab" aria-label="打开插件控制台" onClick={() => setOpen(true)}>
+          <Puzzle size={20} />
+        </button>
+        <Drawer
+          title="插件控制台"
+          destroyOnHidden
+          placement="left"
+          open={open}
+          onClose={() => setOpen(false)}
+          size="min(520px, 100vw)"
+          closable={{ placement: 'end' }}
+        >
+          {panel}
+        </Drawer>
+      </div>
+    )
+  }
+
   return (
-    <div className={docked ? undefined : 'plugin-console-anchor'} style={docked ? undefined : position} data-testid="plugin-console">
+    <div
+      className={position ? 'plugin-console-anchor' : undefined}
+      style={position && { left: `clamp(8px, ${position.left}px, 100vw - 56px)`, top: `clamp(48px, ${position.top}px, 100dvh - 56px)` }}
+      data-testid="plugin-console"
+    >
       <Popover
         content={panel}
         trigger="click"
-        placement="rightTop"
+        placement="right"
         open={open}
         onOpenChange={setOpen}
         title={
@@ -320,7 +351,7 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
           type="button"
           aria-label="打开插件控制台"
           title="插件控制台"
-          onPointerDown={docked ? undefined : pointerDown}
+          onPointerDown={pointerDown}
           onPointerMove={pointerMove}
           onPointerUp={pointerUp}
           onClick={(event) => {

@@ -43,7 +43,10 @@ async function openConsole(page: Page, path: string, cluster: string) {
     })
     objects.set(`${collection(target, config)}/${config}`, {
       metadata: { name: config, namespace: project },
-      spec: { route: { receiver: target }, receivers: [{ name: target, webhookConfigs: [{ url: `https://example.invalid/${target}` }] }] },
+      spec: {
+        route: { receiver: target },
+        receivers: [{ name: target, webhookConfigs: [{ url: `https://example.invalid/${target}` }] }, { name: 'backup' }],
+      },
     })
   }
   let hold: { path: string; wait: Promise<void> } | undefined
@@ -67,6 +70,10 @@ async function openConsole(page: Page, path: string, cluster: string) {
     if (typeof original !== 'function') throw new Error('Requires the in-browser mock adapter')
     const browser = window as unknown as { mockAlert: (call: AlertRequest) => Promise<unknown> }
     http.defaults.adapter = async (request: { method: string; url: string; data?: string }) => {
+      if (request.url.endsWith('/authorization/tenants')) {
+        await browser.mockAlert({ method: 'GET', path: request.url })
+        return original(request)
+      }
       if (!/\/(prometheusrules|alertmanagerconfigs)(\/|$)/.test(request.url)) return original(request)
       const data = await browser.mockAlert({
         method: request.method.toUpperCase(),
@@ -136,6 +143,33 @@ for (const name of [rule, config]) {
   const path = collection(to, name)
   const title = isRule ? '告警规则' : '告警策略组'
 
+  test(`${name} keeps the name, summary and actions together in compact layouts`, async ({ page }) => {
+    const api = await openConsole(page, isRule ? rules : configs, from)
+    const item = row(page, name)
+    const actions = item.getByRole('button', { name: `${name} 更多操作` })
+    for (const width of [768, 390, 320]) {
+      await page.setViewportSize({ width, height: 800 })
+      await expect(actions).toBeInViewport({ ratio: 1 })
+      await expect(item.getByText(name, { exact: true })).toBeInViewport({ ratio: 1 })
+      await expect(item).toContainText(isRule ? '严重' : from)
+      await expect(item).toContainText(isRule ? '1 条规则' : '默认接收人')
+    }
+    if (!isRule) {
+      await item.getByText(/查看全部接收人/).click()
+      await expect(item.getByText('backup')).toBeVisible()
+    }
+    await actions.click()
+    await expect(page.getByRole('menuitem', { name: '编辑' })).toBeInViewport()
+    await page.getByRole('menuitem', { name: '删除' }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toContainText(`删除${title}`)
+    await expect(dialog.locator('strong')).toHaveText(name)
+    await expect(dialog).toContainText(`命名空间 ${project}`)
+    await dialog.getByRole('button', { name: /取\s*消/ }).click()
+    await expect(dialog).toHaveCount(0)
+    expect(api.writes()).toHaveLength(0)
+  })
+
   test(`${name} switches clusters from the sidebar and ignores a late list response`, async ({ page }) => {
     const api = await openConsole(page, '/control/deployments/list', from)
     const sidebar = page.locator('.shell-sidebar')
@@ -167,7 +201,7 @@ for (const name of [rule, config]) {
     await switchCluster(page, to)
     await expectTarget(page, to)
     await expect(row(page, name)).toHaveCount(0)
-    await expect(page.getByRole('button', { name: isRule ? '创建告警规则' : '新增告警配置' })).toBeDisabled()
+    await expect(page.getByRole('button', { name: isRule ? '创建告警规则' : '新增告警策略组' })).toBeDisabled()
     release()
     await row(page, name)
       .getByRole('button', { name: /删\s*除/ })
@@ -181,6 +215,45 @@ for (const name of [rule, config]) {
     expect(api.writes()).toEqual([expect.objectContaining({ method: 'DELETE', path: oldPath + '/' + name })])
   })
 }
+
+test('a scope refresh keeps the current rule draft but blocks saving while resolving the target', async ({ page }) => {
+  const api = await openConsole(page, '/control/PrometheusRule/create', shanghai)
+  const name = page.getByPlaceholder('例如 platform-availability')
+  const threshold = page.getByPlaceholder('阈值')
+  const save = page.getByRole('button', { name: /保\s*存/ })
+  await name.fill('my-draft')
+  await threshold.fill('87')
+  const release = api.pause('/api/v1/cube/authorization/tenants')
+  await page.getByRole('button', { name: '刷新当前空间' }).click()
+  try {
+    await expect(save).toBeDisabled()
+  } finally {
+    release()
+  }
+  await expect(save).toBeEnabled()
+  await expect(name).toHaveValue('my-draft')
+  await expect(threshold).toHaveValue('87')
+  expect(api.writes()).toHaveLength(0)
+})
+
+test('normal mode keeps the condition fields and actions visible at narrow widths', async ({ page }) => {
+  await openConsole(page, '/control/PrometheusRule/create', shanghai)
+  await page.getByPlaceholder('指标 record').fill('container_cpu_usage_seconds_total'.repeat(3))
+  await page.getByRole('button', { name: '添加条件' }).click()
+  const threshold = page.getByPlaceholder('阈值').last()
+  const remove = page.getByRole('button', { name: '移除条件 2' })
+  for (const width of [320, 390, 768]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.getByPlaceholder('指标 record').last().fill('cpu_usage')
+    await threshold.fill('42')
+    await expect(threshold).toHaveValue('42')
+    await threshold.scrollIntoViewIfNeeded()
+    await expect(threshold).toBeInViewport({ ratio: 1 })
+    await expect(remove).toBeInViewport({ ratio: 1 })
+  }
+  await remove.click()
+  await expect(page.getByPlaceholder('阈值')).toHaveCount(1)
+})
 
 test('an editor discards the previous cluster draft and waits for the current detail before saving', async ({ page }) => {
   const api = await openConsole(page, `/control/PrometheusRule/${rule}/edit`, shanghai)
@@ -231,9 +304,9 @@ test('new and edited receiver dialogs must reopen after switching before a write
   await expect(row(page, config)).toContainText(hangzhou)
   const dialog = page.getByRole('dialog')
   const edit = row(page, config).getByRole('button', { name: /编\s*辑/ })
-  const create = page.getByRole('button', { name: '新增告警配置' })
+  const create = page.getByRole('button', { name: '新增告警策略组' })
   const hook = page.getByPlaceholder('https://hooks.example.com/alert')
-  const save = dialog.getByRole('button', { name: '保存配置' })
+  const save = dialog.getByRole('button', { name: '保存策略组' })
   await switchCluster(page, shanghai)
   await edit.click()
   await expect(dialog).toContainText(shanghai)
@@ -264,7 +337,7 @@ test('new and edited receiver dialogs must reopen after switching before a write
     {
       method: 'PATCH',
       path: path + '/' + config,
-      body: { spec: { receivers: [{ name: shanghai, webhookConfigs: [{ url: 'https://example.invalid/updated' }] }] } },
+      body: { spec: { receivers: [{ name: shanghai, webhookConfigs: [{ url: 'https://example.invalid/updated' }] }, { name: 'backup' }] } },
     },
     { method: 'POST', path, body: { metadata: { name: 'platform-alerts', namespace: project } } },
   ])

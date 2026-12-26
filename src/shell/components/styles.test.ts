@@ -83,7 +83,7 @@ describe('the token vocabulary', () => {
     }
     expect(valueOf('gradient-rail')).toBe('linear-gradient(180deg, #f4f6fa 0%, #edf0f8 45%, #dce4f8 100%)')
     expect(valueOf('gradient-sidebar')).toBe('linear-gradient(180deg, #f3f5f9 0%, #f1f2f8 32%, #e4e9f7 58%, #d4ddf7 100%)')
-    expect(shellCss).toMatch(/\.shell-rail\s*\{[^}]*background:\s*var\(--gradient-rail\)/s)
+    expect(shellCss).toMatch(/\.shell-rail-stack\s*\{[^}]*background:\s*var\(--gradient-rail\)/s)
     expect(shellCss).toMatch(/\.shell-sidebar\s*\{[^}]*background:\s*var\(--gradient-sidebar\)/s)
     expect(shellCss).toMatch(/\.shell-nav-item\s*\{[^}]*color:\s*var\(--color-sidebar-text\)/s)
     const bottom = valueOf('gradient-sidebar')?.match(/(#[0-9a-f]+) 100%\)/)?.[1]
@@ -274,6 +274,7 @@ describe('the Ant Design bridge', () => {
     for (const isDark of [false, true]) {
       const tokens = antdTheme.getDesignToken(antdThemeConfig(isDark))
       const appearance = isDark ? 'dark' : 'light'
+      expect(tokens.colorTextPlaceholder).toBe(tokens.colorTextTertiary)
       expect(contrast(tokens.colorTextTertiary, tokens.colorBgContainer), `${appearance} tertiary text`).toBeGreaterThanOrEqual(4.5)
       expect(contrast(tokens.colorTextTertiary, tokens.colorBgLayout), `${appearance} page tertiary text`).toBeGreaterThanOrEqual(4.5)
       for (const [foreground, background] of [

@@ -225,7 +225,7 @@ export function PlatformAssistant({
         icon={<Bot size={18} />}
         aria-label="打开 KubeCube 助手"
         title="KubeCube 助手"
-        className="shadow-card"
+        className={open ? '!hidden' : 'shadow-card'}
         onClick={() => {
           if (open) return
           setToolsError(null)

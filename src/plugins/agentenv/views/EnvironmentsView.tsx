@@ -5,17 +5,17 @@ import {
   Button,
   Checkbox,
   Collapse,
+  Dropdown,
   Form,
   Input,
   InputNumber,
   Modal,
   Popconfirm,
   Select,
-  Space,
   Tag,
   message,
 } from 'antd'
-import { Eye, KeyRound, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
+import { Eye, KeyRound, MoreHorizontal, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { namespaceApi } from '@/api/cluster'
 import { ApiError } from '@/api/http'
@@ -36,6 +36,7 @@ import { EnvironmentResetDialog } from '../components/EnvironmentResetDialog'
 import { StateBlock } from '../components/StateBlock'
 import { toneTagColor, type Tone } from '@/shell/components/feedback.tsx'
 import { Card, Section } from '@/shell/components/primitives.tsx'
+import { useCompactLayout } from '@/shell/use-media-query'
 
 interface CreateEnvironmentForm {
   name: string
@@ -91,6 +92,9 @@ export function EnvironmentsView({
   onOpenCredentials: (envId: string) => void
   onOpenRuns: (envId: string) => void
 }) {
+  const compact = useCompactLayout(760)
+  const narrow = useCompactLayout(1060)
+  const [modal, modalHolder] = Modal.useModal()
   const queryClient = useQueryClient()
   const [keyword, setKeyword] = useState('')
   const [allNamespaces, setAllNamespaces] = useState(true)
@@ -338,8 +342,91 @@ export function EnvironmentsView({
     return <Alert type="info" showIcon title="选择集群后加载环境实例。" />
   }
 
+  const actions = (row: EnvironmentInstance) => (
+    <div className={compact ? 'flex flex-wrap items-center [&>button]:!h-10' : 'flex flex-wrap items-center'}>
+      <Button type="link" size="small" autoInsertSpace={false} icon={!compact && <Eye size={13} />} onClick={() => setInspectTarget(row)}>
+        详情
+      </Button>
+      <Button
+        type="link"
+        size="small"
+        icon={!compact && <KeyRound size={13} />}
+        onClick={() => setConnectTarget(row)}
+        data-test={`environment-connect-ai-${row.id}`}
+      >
+        接入 AI
+      </Button>
+      {row.status === 'deleted' ? (
+        <Popconfirm
+          title={`恢复环境 ${row.name}？`}
+          description="将按当前模板重新创建运行资源；未持久化的数据无法恢复。"
+          okText="恢复"
+          cancelText="取消"
+          onConfirm={() => restore.mutate(row.id)}
+        >
+          <Button type="link" size="small" autoInsertSpace={false} icon={!compact && <RotateCcw size={13} />}>
+            恢复
+          </Button>
+        </Popconfirm>
+      ) : (
+        <>
+          <Button
+            type="link"
+            size="small"
+            autoInsertSpace={false}
+            icon={!compact && <RotateCcw size={13} />}
+            disabled={row.status !== 'running'}
+            onClick={() => setResetTarget(row)}
+          >
+            重置
+          </Button>
+          <Dropdown
+            trigger={['click']}
+            menu={{
+              items: [
+                { key: 'credentials', label: '凭据', onClick: () => onOpenCredentials(row.id) },
+                { key: 'runs', label: 'E2E', onClick: () => onOpenRuns(row.id) },
+                { type: 'divider' },
+                {
+                  key: 'destroy',
+                  label: '销毁',
+                  danger: true,
+                  icon: <Trash2 size={13} />,
+                  onClick: () => {
+                    modal.confirm({
+                      title: `销毁环境 ${row.name}？`,
+                      content: (
+                        <div className="[overflow-wrap:anywhere]">
+                          <strong>
+                            {row.namespace} · {row.id}
+                          </strong>
+                          <div>运行中的资源、中间件绑定和临时凭据会被清理。</div>
+                        </div>
+                      ),
+                      okText: '销毁',
+                      cancelText: '取消',
+                      okButtonProps: { danger: true },
+                      onOk: () => remove.mutateAsync(row.id),
+                    })
+                  },
+                },
+              ],
+            }}
+          >
+            <Button
+              type="text"
+              size={compact ? 'large' : 'small'}
+              icon={<MoreHorizontal size={16} />}
+              aria-label={`${row.name} 更多操作`}
+            />
+          </Dropdown>
+        </>
+      )}
+    </div>
+  )
   return (
-    <section className="grid min-w-0 gap-3" data-testid="agentenv-environments-view">
+    <section className="grid min-w-0 grid-cols-1 gap-3" data-testid="agentenv-environments-view">
+      {modalHolder}
       {grainRestricted ? (
         <Alert
           type="warning"
@@ -351,7 +438,7 @@ export function EnvironmentsView({
       <div className="flex flex-wrap items-center gap-2">
         <Input
           allowClear
-          className="w-64"
+          className={compact ? 'w-full' : '!w-64'}
           value={keyword}
           placeholder="按名称或 ID 过滤环境"
           onChange={(event) => setKeyword(event.target.value)}
@@ -366,17 +453,14 @@ export function EnvironmentsView({
         <Checkbox checked={includeDeleted} onChange={(event) => setIncludeDeleted(event.target.checked)}>
           显示已删除
         </Checkbox>
-        <Button
-          className="ml-auto"
-          icon={<RefreshCw size={14} />}
-          loading={environments.isFetching}
-          onClick={() => void environments.refetch()}
-        >
-          刷新
-        </Button>
-        <Button type="primary" icon={<Plus size={14} />} disabled={grainRestricted} onClick={() => setCreateOpen(true)}>
-          新建环境
-        </Button>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <Button icon={<RefreshCw size={14} />} loading={environments.isFetching} onClick={() => void environments.refetch()}>
+            刷新
+          </Button>
+          <Button type="primary" icon={<Plus size={14} />} disabled={grainRestricted} onClick={() => setCreateOpen(true)}>
+            新建环境
+          </Button>
+        </div>
       </div>
 
       {namespaceRequired ? (
@@ -392,50 +476,59 @@ export function EnvironmentsView({
           rowKey="id"
           size="small"
           dataSource={filtered}
-          pagination={{ pageSize: 20, hideOnSinglePage: true }}
-          scroll={{ x: 1080 }}
+          pagination={{ simple: compact, pageSize: 20, hideOnSinglePage: true }}
           rowClassName={(row) => (row.id === selectedEnvId ? '[&>td]:bg-brand-soft' : '')}
           columns={[
             {
               title: '环境',
               key: 'name',
-              minWidth: 220,
-              fixed: 'left',
+              width: compact ? undefined : 200,
+              ellipsis: false,
               render: (_value, row) => (
-                <button type="button" className="agentenv-link-button" onClick={() => setInspectTarget(row)}>
-                  <strong>{row.name}</strong>
-                  <span className="font-mono">{row.id}</span>
-                </button>
+                <div className="grid grid-cols-1 justify-items-start gap-1.5 whitespace-normal [overflow-wrap:anywhere]">
+                  <button
+                    type="button"
+                    className="agentenv-link-button"
+                    onClick={() => setInspectTarget(row)}
+                    title={`${row.name} · ${row.id}`}
+                  >
+                    <strong className={compact ? '!whitespace-normal' : undefined}>{row.name}</strong>
+                    <span className={compact ? 'font-mono !whitespace-normal' : 'font-mono'}>{row.id}</span>
+                  </button>
+                  {narrow && row.expires_at && <span className="text-xs text-ink-weak">过期时间 · {formatDate(row.expires_at)}</span>}
+                  {compact && (
+                    <>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs text-ink-weak">{row.namespace}</span>
+                        {isolationTag(row)}
+                        {environmentStatus(row)}
+                      </div>
+                      {actions(row)}
+                    </>
+                  )}
+                </div>
               ),
             },
-            { title: '命名空间', dataIndex: 'namespace', width: 160 },
+            { title: '命名空间', dataIndex: 'namespace', hidden: compact },
             {
               title: '隔离模式',
               dataIndex: 'isolation_mode',
-              width: 130,
-              render: (value: EnvironmentInstance['isolation_mode']) => (
-                <Tag color={toneTagColor(value === 'dedicated_ns' ? 'warning' : 'info')}>
-                  {value === 'dedicated_ns' ? '独占命名空间' : '共享空间'}
-                </Tag>
-              ),
+              width: 112,
+              hidden: compact,
+              render: (_value, row) => isolationTag(row),
             },
             {
               title: '状态',
               dataIndex: 'status',
-              width: 110,
-              render: (value: string, row) => {
-                const failure = bootstrapFailure(row)
-                return (
-                  <Tag title={failure} color={toneTagColor(environmentStatusTone(value))}>
-                    {failure ? '初始化失败' : statusLabel(value)}
-                  </Tag>
-                )
-              },
+              width: 100,
+              hidden: compact,
+              render: (_value, row) => environmentStatus(row),
             },
             {
               title: '工具链',
               key: 'toolchain',
-              width: 170,
+              width: 144,
+              hidden: narrow,
               render: (_value, row) => {
                 const state = environmentToolchainState(row)
                 if (!state) return <Tag>待查询</Tag>
@@ -448,71 +541,13 @@ export function EnvironmentsView({
                 )
               },
             },
-            { title: '过期时间', dataIndex: 'expires_at', width: 190 },
+            { title: '过期时间', dataIndex: 'expires_at', hidden: narrow, width: 146, render: (value: string) => formatDate(value) },
             {
               title: '操作',
               key: 'actions',
-              width: 330,
-              fixed: 'right',
-              render: (_value, row) => (
-                <Space size={0} wrap>
-                  <Button type="link" size="small" icon={<Eye size={13} />} onClick={() => setInspectTarget(row)}>
-                    详情
-                  </Button>
-                  <Button
-                    type="link"
-                    size="small"
-                    icon={<KeyRound size={13} />}
-                    onClick={() => setConnectTarget(row)}
-                    data-test={`environment-connect-ai-${row.id}`}
-                  >
-                    接入 AI
-                  </Button>
-                  {row.status === 'deleted' ? (
-                    <Popconfirm
-                      title={`恢复环境 ${row.name}？`}
-                      description="将按当前模板重新创建运行资源；未持久化的数据无法恢复。"
-                      okText="恢复"
-                      cancelText="取消"
-                      onConfirm={() => restore.mutate(row.id)}
-                    >
-                      <Button type="link" size="small" icon={<RotateCcw size={13} />}>
-                        恢复
-                      </Button>
-                    </Popconfirm>
-                  ) : (
-                    <>
-                      <Button type="link" size="small" onClick={() => onOpenCredentials(row.id)}>
-                        凭据
-                      </Button>
-                      <Button type="link" size="small" onClick={() => onOpenRuns(row.id)}>
-                        E2E
-                      </Button>
-                      <Button
-                        type="link"
-                        size="small"
-                        icon={<RotateCcw size={13} />}
-                        disabled={row.status !== 'running'}
-                        onClick={() => setResetTarget(row)}
-                      >
-                        重置
-                      </Button>
-                      <Popconfirm
-                        title={`销毁环境 ${row.name}？`}
-                        description="运行中的资源、中间件绑定和临时凭据会被清理。"
-                        okText="销毁"
-                        cancelText="取消"
-                        okButtonProps={{ danger: true }}
-                        onConfirm={() => remove.mutate(row.id)}
-                      >
-                        <Button type="link" danger size="small" icon={<Trash2 size={13} />}>
-                          销毁
-                        </Button>
-                      </Popconfirm>
-                    </>
-                  )}
-                </Space>
-              ),
+              width: 246,
+              hidden: compact,
+              render: (_value, row) => actions(row),
             },
           ]}
         />
@@ -963,6 +998,20 @@ export function EnvironmentsView({
         />
       ) : null}
     </section>
+  )
+}
+
+function isolationTag(row: EnvironmentInstance) {
+  const dedicated = row.isolation_mode === 'dedicated_ns'
+  return <Tag color={toneTagColor(dedicated ? 'warning' : 'info')}>{dedicated ? '独占命名空间' : '共享空间'}</Tag>
+}
+
+function environmentStatus(row: EnvironmentInstance) {
+  const failure = bootstrapFailure(row)
+  return (
+    <Tag title={failure} color={toneTagColor(environmentStatusTone(row.status))}>
+      {failure ? '初始化失败' : statusLabel(row.status)}
+    </Tag>
   )
 }
 

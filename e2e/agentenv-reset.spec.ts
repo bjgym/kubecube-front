@@ -63,6 +63,27 @@ async function openEnvironment(page: Page, options: { brokenPreview?: boolean; s
   return { open, dialog, submissions, submit: dialog.getByRole('button', { name: '执行重置' }) }
 }
 
+test('environment name stays visible alongside actions on desktop and narrow screens', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { dialog, open, submissions } = await openEnvironment(page)
+  await dialog.getByRole('button', { name: /取\s*消/ }).click()
+  const row = page.getByRole('row').filter({ hasText: environment.id })
+  const name = row.getByRole('button', { name: /shop-test/ }).filter({ hasText: environment.id })
+  await expect(name).toBeInViewport({ ratio: 1 })
+  await page.setViewportSize({ width: 320, height: 844 })
+  await expect(row.getByRole('cell')).toHaveCount(1)
+  await expect(name).toBeInViewport({ ratio: 1 })
+  await expect(open).toBeInViewport({ ratio: 1 })
+  const more = row.getByRole('button', { name: 'shop-test 更多操作' })
+  await expect(more).toBeInViewport({ ratio: 1 })
+  await more.click()
+  await page.getByRole('menuitem', { name: '销毁' }).click()
+  const confirmation = page.getByRole('dialog', { name: /销毁环境 shop-test/ })
+  await expect(confirmation).toContainText(environment.id)
+  await confirmation.getByRole('button', { name: /取\s*消/ }).click()
+  expect(submissions).toEqual([])
+})
+
 test('workspace reset previews both checkouts, requires opt-in and cancels without a write', async ({ page }) => {
   const { dialog, open, submissions, submit } = await openEnvironment(page)
   for (const fragment of [

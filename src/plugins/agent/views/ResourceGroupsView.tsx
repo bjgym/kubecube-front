@@ -8,6 +8,7 @@ import { agentGroupsQueryKey, agentListsAllNamespaces, listGroupsForScope, type 
 import { userFacingError } from '../../shared'
 import { ErrorState, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
+import { useCompactLayout } from '@/shell/use-media-query'
 import { cn } from '@/shell/components/cn'
 import { formatDate } from '@/utils/format'
 import { groupCreateDenied, memberReleaseDenied } from '@/domain/agent-access'
@@ -275,7 +276,7 @@ export function MemberList({
     <div className={cn('member-list', className)} data-test="member-list">
       <div className="member-list-toolbar mb-3 flex flex-wrap items-center justify-between gap-3">
         {showHint ? (
-          <Typography.Text type="secondary" className="min-w-64 flex-1 text-xs leading-5">
+          <Typography.Text type="secondary" className="min-w-[min(16rem,100%)] flex-1 text-xs leading-5">
             {DECLARE_MEMBER_HINT} {MEMBER_LIST_DISPLAY_HINT}
           </Typography.Text>
         ) : (
@@ -290,7 +291,7 @@ export function MemberList({
               placeholder="搜索成员名称或类型"
               value={memberQuery}
               onChange={(event) => setMemberQuery(event.target.value)}
-              className="!w-52 shrink-0 sm:!w-56"
+              className="!w-52 max-w-full shrink-0 sm:!w-56"
               data-test="member-search"
             />
           ) : null}
@@ -568,6 +569,36 @@ interface GroupForm {
   }
 }
 
+function GroupStatus({ group }: { group: ResourceGroup }) {
+  const status = groupStatus(group)
+  return (
+    <span className="resource-group-status" data-test="group-status" data-phase={status.phase} data-tone={status.tone}>
+      <span className="resource-group-status-dot" aria-hidden />
+      <span>{status.label}</span>
+    </span>
+  )
+}
+
+function GroupMemberCounts({ group }: { group: ResourceGroup }) {
+  const members = group.status?.members
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5 whitespace-nowrap text-xs">
+      <span>
+        手动 <strong className="font-semibold tabular-nums text-ink">{members?.declared ?? 0}</strong>
+      </span>
+      <span className="text-ink-sub">·</span>
+      <span className="text-ink-weak">
+        自动 <strong className="font-semibold tabular-nums text-ink">{members?.derived ?? 0}</strong>
+      </span>
+      {members?.unlabelledWarnings ? (
+        <Tag color="warning" className="!mr-0 !ml-1">
+          {members.unlabelledWarnings} 个标签丢失
+        </Tag>
+      ) : null}
+    </span>
+  )
+}
+
 /** 资源组：一个空间内被划定为 AI 会话可用范围的对象集合。 */
 export function ResourceGroupsView({
   api,
@@ -594,6 +625,7 @@ export function ResourceGroupsView({
   const [form] = Form.useForm<GroupForm>()
   const selectedCluster = Form.useWatch('cluster', form) || scope.cluster
   const listingAll = agentListsAllNamespaces(scope)
+  const compact = useCompactLayout(850)
 
   const groups = useQuery({
     queryKey: agentGroupsQueryKey(scope),
@@ -661,19 +693,17 @@ export function ResourceGroupsView({
         <PanelToolbar
           start={
             <Typography.Text type="secondary">
-              {listingAll
-                ? '当前显示当前范围全部空间的资源组；新建资源组前请先在页面顶部选择一个空间。点击资源组所在行，进入它的组成员、会话和 AI 接入配置。'
-                : '资源组圈定 AI 能读取的对象范围。点击资源组所在行，进入它的组成员、会话和 AI 接入配置。'}
+              {listingAll ? '当前显示全部空间的资源组，新建前请先选择空间。' : '点击资源组，管理成员、会话和 AI 接入。'}
             </Typography.Text>
           }
           end={
             <>
-              <Button icon={<RefreshCw size={14} />} onClick={refresh} loading={groups.isFetching}>
+              <Button icon={compact ? undefined : <RefreshCw size={14} />} onClick={refresh} loading={groups.isFetching}>
                 刷新
               </Button>
               <Button
                 type="primary"
-                icon={<Plus size={14} />}
+                icon={compact ? undefined : <Plus size={14} />}
                 data-test="create-resource-group"
                 disabled={!scope.namespace}
                 title={!scope.namespace ? '请先选择一个空间' : undefined}
@@ -685,7 +715,8 @@ export function ResourceGroupsView({
           }
         />
         <Table<ResourceGroup>
-          className="resource-groups-table"
+          className={cn('resource-groups-table', compact && 'resource-groups-compact')}
+          tableLayout={compact ? 'fixed' : undefined}
           rowKey={(group) => group.metadata.uid || `${group.metadata.namespace || ''}/${group.metadata.name}`}
           loading={groups.isLoading}
           dataSource={groups.data?.items}
@@ -734,11 +765,11 @@ export function ResourceGroupsView({
               title: '资源组',
               dataIndex: ['metadata', 'name'],
               render: (_, record) => (
-                <div>
+                <div className="[overflow-wrap:anywhere]">
                   <Button
                     type="link"
                     size="small"
-                    className="!h-auto !px-0 !py-0 text-left font-semibold"
+                    className="!h-auto max-w-full !px-0 !py-0 text-left font-semibold !whitespace-normal"
                     data-test={`group-${record.metadata.name}`}
                     onClick={(event) => {
                       event.stopPropagation()
@@ -748,11 +779,26 @@ export function ResourceGroupsView({
                     {record.metadata.name}
                   </Button>
                   {groupSubtitle(record) ? <div className="mt-0.5 text-xs text-ink-weak">{groupSubtitle(record)}</div> : null}
+                  {compact ? (
+                    <div className="mt-1 grid grid-cols-1 gap-1">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <GroupStatus group={record} />
+                        <GroupMemberCounts group={record} />
+                      </div>
+                      <div className="text-xs text-ink-weak">
+                        {record.spec.cluster} / {record.metadata.namespace}
+                      </div>
+                      <div className="text-xs text-ink-weak">
+                        {environmentLabel[record.status?.environment || ''] || '—'} · 创建于 {formatDate(record.metadata.creationTimestamp)}
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               ),
             },
             {
               title: '集群 / 命名空间',
+              hidden: compact,
               key: 'location',
               render: (_, record) => (
                 <div className="flex min-w-0 items-center gap-1.5">
@@ -769,46 +815,27 @@ export function ResourceGroupsView({
             {
               title: '状态',
               key: 'phase',
+              hidden: compact,
               width: 100,
-              render: (_, record) => {
-                const status = groupStatus(record)
-                return (
-                  <span className="resource-group-status" data-test="group-status" data-phase={status.phase} data-tone={status.tone}>
-                    <span className="resource-group-status-dot" aria-hidden />
-                    <span>{status.label}</span>
-                  </span>
-                )
-              },
+              render: (_, record) => <GroupStatus group={record} />,
             },
             {
               title: '环境',
               key: 'env',
+              hidden: compact,
               width: 90,
               render: (_, record) => <span className="text-ink-weak">{environmentLabel[record.status?.environment || ''] || '—'}</span>,
             },
             {
               title: '成员',
               key: 'members',
-              render: (_, record) => (
-                <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs">
-                  <span>
-                    手动 <strong className="font-semibold tabular-nums text-ink">{record.status?.members?.declared ?? 0}</strong>
-                  </span>
-                  <span className="text-ink-sub">·</span>
-                  <span className="text-ink-weak">
-                    自动 <strong className="font-semibold tabular-nums text-ink">{record.status?.members?.derived ?? 0}</strong>
-                  </span>
-                  {record.status?.members?.unlabelledWarnings ? (
-                    <Tag color="warning" className="!mr-0 !ml-1">
-                      {record.status.members.unlabelledWarnings} 个标签丢失
-                    </Tag>
-                  ) : null}
-                </span>
-              ),
+              hidden: compact,
+              render: (_, record) => <GroupMemberCounts group={record} />,
             },
             {
               title: '创建时间',
               key: 'created',
+              hidden: compact,
               width: 170,
               render: (_, record) => (
                 <span className="whitespace-nowrap font-mono text-xs text-ink-weak">{formatDate(record.metadata.creationTimestamp)}</span>

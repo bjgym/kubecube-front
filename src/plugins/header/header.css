@@ -105,18 +105,22 @@
   gap: 7px;
 }
 
-.scope-drawer-field span {
+.scope-drawer-field > span {
   color: var(--color-text-weak);
   font-size: var(--font-size-xs);
 }
 
 @media (max-width: 1100px) {
+  .scope-select {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .scope-select-label {
     display: none;
   }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 991px) {
   .header-controls {
     gap: 4px;
   }

@@ -8,6 +8,7 @@ import { userApi } from '@/api/auth'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { EmptyState, ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
+import { useCompactLayout } from '@/shell/use-media-query'
 import type { KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { record, userFacingError } from '../shared'
@@ -39,6 +40,10 @@ function download(blob: Blob, filename: string) {
 }
 
 export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
+  const compact = useCompactLayout(560)
+  const hideLoginTime = useCompactLayout(660)
+  const hideContact = useCompactLayout(880)
+  const hideLoginDetails = useCompactLayout(1060)
   const queryClient = useQueryClient()
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
@@ -178,60 +183,89 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
     setSearch('')
     setPagination((current) => ({ ...current, pageNum: 1 }))
   }
+  const status = (user: KubeResource) => (
+    <StatusBadge status={userEnabled(user) ? 'enabled' : 'forbidden'}>{userEnabled(user) ? '启用' : '禁用'}</StatusBadge>
+  )
+  const actions = (user: KubeResource) => (
+    <Space size={0}>
+      <Button type="link" size={compact ? 'middle' : 'small'} onClick={() => openEdit(user)}>
+        编辑
+      </Button>
+      <Dropdown menu={{ items: rowMenu(user) }} trigger={['click']}>
+        <Button
+          type="text"
+          size={compact ? 'large' : 'small'}
+          aria-label={`${userName(user)} 更多操作`}
+          icon={<MoreHorizontal size={compact ? 18 : 15} />}
+        />
+      </Dropdown>
+    </Space>
+  )
   const columns: TableColumnsType<KubeResource> = [
     {
       title: '登录账号',
       key: 'name',
-      minWidth: 180,
-      fixed: 'left',
-      render: (_value, user) => (
-        <Space>
-          <span className="grid h-8 w-8 place-items-center rounded-md bg-brand-soft text-brand-deep">
-            {userField(user, 'displayName').slice(0, 1) || <UserRound size={14} />}
-          </span>
-          <span>
-            <strong className="block">{userName(user)}</strong>
-            <Typography.Text type="secondary">{userField(user, 'email') || '—'}</Typography.Text>
-          </span>
-        </Space>
-      ),
+      width: compact ? undefined : 260,
+      render: (_value, user) => {
+        const displayName = userField(user, 'displayName')
+        const email = userField(user, 'email')
+        return (
+          <div className="grid min-w-0 gap-1">
+            <div className="flex min-w-0 items-center gap-2.5">
+              {!compact && (
+                <span className="grid size-8 shrink-0 place-items-center rounded-md bg-brand-soft text-brand-deep">
+                  {displayName.slice(0, 1) || <UserRound size={14} />}
+                </span>
+              )}
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-baseline gap-x-2 [overflow-wrap:anywhere]">
+                  <strong>{userName(user)}</strong>
+                  {displayName && displayName !== userName(user) && <span>{displayName}</span>}
+                </div>
+                {email && (
+                  <Typography.Text
+                    ellipsis={{ tooltip: { title: email, trigger: ['hover', 'click'] } }}
+                    className="!block !text-xs !text-ink-weak"
+                  >
+                    {email}
+                  </Typography.Text>
+                )}
+              </div>
+            </div>
+            {compact && (
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                {status(user)}
+                {actions(user)}
+              </div>
+            )}
+          </div>
+        )
+      },
     },
-    { title: '用户名称', key: 'displayName', render: (_value, user) => userField(user, 'displayName') || '—' },
-    { title: '联系电话', key: 'phone', render: (_value, user) => userField(user, 'phone') || '—' },
+    { title: '联系电话', key: 'phone', width: 136, hidden: hideContact, render: (_value, user) => userField(user, 'phone') || '—' },
+    { title: '状态', key: 'state', width: 88, hidden: compact, render: (_value, user) => status(user) },
     {
-      title: '状态',
-      key: 'state',
+      title: '登录类型',
+      key: 'loginType',
       width: 100,
-      render: (_value, user) => (
-        <StatusBadge status={userEnabled(user) ? 'enabled' : 'forbidden'}>{userEnabled(user) ? '启用' : '禁用'}</StatusBadge>
-      ),
+      hidden: hideContact,
+      render: (_value, user) => loginTypeLabel(userField(user, 'loginType')),
     },
-    { title: '登录类型', key: 'loginType', width: 110, render: (_value, user) => loginTypeLabel(userField(user, 'loginType')) },
-    { title: '上次登录 IP', key: 'lastLoginIP', width: 140, render: (_value, user) => userField(user, 'lastLoginIP') || '—' },
+    {
+      title: '上次登录 IP',
+      key: 'lastLoginIP',
+      width: 146,
+      hidden: hideLoginDetails,
+      render: (_value, user) => userField(user, 'lastLoginIP') || '—',
+    },
     {
       title: '上次登录',
       key: 'lastLoginTime',
-      width: 172,
+      width: 164,
+      hidden: hideLoginTime,
       render: (_value, user) => formatDate(userField(user, 'lastLoginTime')),
     },
-    {
-      title: '操作',
-      key: 'actions',
-      width: 150,
-      fixed: 'right',
-      render: (_value, user) => (
-        <Space size={0}>
-          <Button type="link" size="small" onClick={() => openEdit(user)}>
-            编辑
-          </Button>
-          <Dropdown menu={{ items: rowMenu(user) }} trigger={['click']}>
-            <Button type="text" size="small" aria-label={`${userName(user)} 更多操作`}>
-              <MoreHorizontal size={15} />
-            </Button>
-          </Dropdown>
-        </Space>
-      ),
-    },
+    { title: '操作', key: 'actions', width: 124, hidden: compact, render: (_value, user) => actions(user) },
   ]
 
   const downloadFile = async (loader: () => Promise<{ data: Blob }>, filename: string) => {
@@ -252,12 +286,33 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
         description="维护平台登录账号、联系方式与账号状态。"
         actions={
           <>
-            <Button icon={<UploadIcon size={14} />} onClick={() => setImportOpen(true)}>
-              批量导入
-            </Button>
-            <Button icon={<Download size={14} />} onClick={() => void downloadFile(userApi.downloadKubeconfigs, 'kubeconfigs.zip')}>
-              下载 KubeConfig
-            </Button>
+            {compact ? (
+              <Dropdown
+                trigger={['click']}
+                menu={{
+                  items: [
+                    { key: 'import', label: '批量导入', icon: <UploadIcon size={14} />, onClick: () => setImportOpen(true) },
+                    {
+                      key: 'download',
+                      label: '下载 KubeConfig',
+                      icon: <Download size={14} />,
+                      onClick: () => void downloadFile(userApi.downloadKubeconfigs, 'kubeconfigs.zip'),
+                    },
+                  ],
+                }}
+              >
+                <Button aria-label="导入和下载" icon={<MoreHorizontal size={18} />} />
+              </Dropdown>
+            ) : (
+              <>
+                <Button icon={<UploadIcon size={14} />} onClick={() => setImportOpen(true)}>
+                  批量导入
+                </Button>
+                <Button icon={<Download size={14} />} onClick={() => void downloadFile(userApi.downloadKubeconfigs, 'kubeconfigs.zip')}>
+                  下载 KubeConfig
+                </Button>
+              </>
+            )}
             <Button type="primary" icon={<Plus size={14} />} onClick={openCreate}>
               新增用户
             </Button>
@@ -277,10 +332,11 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
         <PanelToolbar
           start={
             <>
-              <div className="w-[min(320px,48vw)]">
+              <div className="w-80 max-w-[calc(100%_-_72px)]">
                 <Input
                   allowClear
-                  prefix={<Search size={14} />}
+                  prefix={compact ? undefined : <Search size={14} />}
+                  aria-label="搜索登录账号"
                   placeholder="搜索登录账号"
                   value={searchInput}
                   onChange={(event) => setSearchInput(event.target.value)}
@@ -315,12 +371,14 @@ export function UserListPage({ ctx: _ctx }: { ctx: Context }) {
           loading={usersQuery.isLoading}
           columns={columns}
           dataSource={rows}
-          scroll={{ x: 850 }}
+          tableLayout="fixed"
           pagination={{
             current: pagination.pageNum,
             pageSize: pagination.pageSize,
             total,
-            showSizeChanger: true,
+            simple: compact,
+            hideOnSinglePage: compact,
+            showSizeChanger: !compact,
             onChange: (pageNum, pageSize) => setPagination({ pageNum, pageSize }),
           }}
           locale={{

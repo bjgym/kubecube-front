@@ -1,8 +1,6 @@
-import { mkdir } from 'node:fs/promises'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
 const scope = 'tenant=digital-retail&project=online-business&cluster=production-shanghai&namespace=online-shop'
-const screenshotDir = '/Users/wangxu/.gemini/antigravity/brain/c5fd6c7c-7fdb-481c-b08b-e9ed70d45177/scratch'
 const pageErrors = new WeakMap<Page, string[]>()
 const consoleErrors = new WeakMap<Page, string[]>()
 
@@ -90,8 +88,7 @@ async function login(page: Page, next: string) {
 }
 
 async function screenshot(page: Page, name: string) {
-  await mkdir(screenshotDir, { recursive: true })
-  await page.screenshot({ path: `${screenshotDir}/${name}.png`, fullPage: true })
+  await page.screenshot({ path: test.info().outputPath(`${name}.png`), fullPage: true })
 }
 
 function collapsePanel(dialog: Locator, label: string) {

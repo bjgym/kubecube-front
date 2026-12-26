@@ -59,8 +59,8 @@
 }
 
 .shell-nav-group-label.active {
-  background: var(--color-hover);
   color: var(--color-text);
+  font-weight: 700;
 }
 
 .shell-nav-group[data-depth='0'] > .shell-nav-group-label {

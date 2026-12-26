@@ -4,6 +4,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { monitorApi } from '@/api/observability'
 import { ErrorState, EmptyState, LoadingState } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
+import { useCompactLayout } from '@/shell/use-media-query'
 import { chartOption, formatMetric, statLink, tableCell, tableColumnLabel, tableLink } from '@/domain/dashboard/charts'
 import {
   buildVariableOptions,
@@ -217,28 +218,29 @@ export function DashboardPanels({
       {variables.length ? (
         <Panel className="mb-4">
           <PanelBody>
-            <Space wrap>
+            <div className="flex flex-wrap gap-3">
               {variables.map((variable) => {
                 const options = buildVariableOptions(variableQuery.data?.[variable.name] || variable.options || [], variable.includeAll)
                 return (
-                  <Space key={variable.name}>
+                  <div key={variable.name} className="flex min-w-0 flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
                     <Typography.Text type="secondary">{variable.label || variable.name}</Typography.Text>
                     <Select
-                      className="min-w-[160px]"
+                      className="w-40 max-w-full"
+                      aria-label={variable.label || variable.name}
                       value={values[variable.name]}
                       disabled={!options.length}
                       placeholder={options.length ? '请选择' : '暂无可选值'}
                       options={options.map((option) => ({ value: option, label: option }))}
                       onChange={(next) => setSelected((current) => ({ ...current, [variable.name]: next }))}
                     />
-                  </Space>
+                  </div>
                 )
               })}
-            </Space>
+            </div>
           </PanelBody>
         </Panel>
       ) : null}
-      <div className="flex flex-wrap gap-2">
+      <div className="mb-3 flex flex-wrap gap-2">
         {rows
           .flatMap((row) => row.panels)
           .map((panel) => {
@@ -246,6 +248,7 @@ export function DashboardPanels({
             return (
               <Button
                 key={panel.id}
+                className="max-w-full !h-auto !whitespace-normal [overflow-wrap:anywhere]"
                 size="small"
                 type={visible ? 'primary' : 'default'}
                 aria-pressed={visible}
@@ -281,12 +284,17 @@ function instantLast(response: unknown): number | null {
 }
 
 function RowPanels({ name, panels, values }: { name: string; panels: DynamicPanel[]; values: Record<string, string> }) {
+  const compact = useCompactLayout(760)
   return (
     <div className="mb-4">
       <Typography.Text strong>{name}</Typography.Text>
       <div className="mt-2 grid grid-cols-12 gap-3">
         {panels.map((panel) => (
-          <div key={panel.id} style={{ gridColumn: `span ${Math.min(12, Math.round(panelSpan(panel) / 2))}` }}>
+          <div
+            key={panel.id}
+            className="min-w-0"
+            style={{ gridColumn: compact ? '1 / -1' : `span ${Math.min(12, Math.round(panelSpan(panel) / 2))}` }}
+          >
             <Panel>
               <PanelBody>
                 <Section title={panel.title}>
@@ -356,7 +364,7 @@ function DashStats({ panel, values }: { panel: DynamicPanel; values: Record<stri
         const formatted = formatMetric(stat.value, panel.unit)
         const body = (
           <Statistic
-            title={stat.name}
+            title={panel.stats.length === 1 && stat.name === panel.title ? undefined : stat.name}
             value={stat.value === null ? '无数据' : formatted.value}
             suffix={stat.value === null ? undefined : formatted.unit}
           />

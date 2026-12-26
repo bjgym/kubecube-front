@@ -1,14 +1,15 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, Modal, Select, Space, Table, Tabs, Typography, message } from 'antd'
+import { Alert, Button, Dropdown, Form, Input, Modal, Select, Space, Table, Tabs, message } from 'antd'
 import type { TableColumnsType } from 'antd'
-import { Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
+import { MoreHorizontal, Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { clusterApi, namespaceApi } from '@/api/cluster'
 import { scopeApi } from '@/api/scope'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody } from '@/shell/components/primitives.tsx'
+import { useCompactLayout } from '@/shell/use-media-query'
 import type { ClusterInfo, KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { record, userFacingError } from '../shared'
@@ -43,6 +44,7 @@ function controlCluster(clusters: ClusterInfo[]): string {
 }
 
 export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementTab }) {
+  const compact = useCompactLayout(740)
   const queryClient = useQueryClient()
   const [keyword, setKeyword] = useState('')
   const [scopeOpen, setScopeOpen] = useState(false)
@@ -174,52 +176,104 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
     setScopeOpen(true)
   }
 
-  const columns: TableColumnsType<KubeResource> = [
-    {
-      title: tab === 'tenant' ? '租户' : '项目',
-      key: 'name',
-      render: (_value, resource) => (
-        <span>
-          <strong className="block">{displayName(resource)}</strong>
-          <Typography.Text type="secondary">{name(resource)}</Typography.Text>
-        </span>
-      ),
-    },
-    tab === 'project'
-      ? { title: '所属租户', key: 'tenant', render: (_value, resource) => projectTenant(resource) }
-      : { title: '命名空间', key: 'namespace', render: (_value, resource) => tenantNamespace(resource) },
-    { title: '描述', key: 'description', render: (_value, resource) => String(record(resource.spec).description || '—') },
-    { title: '创建时间', key: 'created', width: 170, render: (_value, resource) => formatDate(resource.metadata.creationTimestamp) },
-    {
-      title: '操作',
-      key: 'actions',
-      width: 140,
-      render: (_value, resource) => (
-        <Space size={0}>
-          <Button type="link" size="small" onClick={() => openEdit(tab === 'project' ? 'projects' : 'tenants', resource)}>
-            修改名称
-          </Button>
-          <Button
-            type="text"
-            size="small"
-            danger
-            icon={<Trash2 size={13} />}
-            aria-label={`删除 ${name(resource)}`}
-            onClick={() =>
-              Modal.confirm({
-                title: `删除${tab === 'project' ? '项目' : '租户'}`,
-                content: `删除“${name(resource)}”会同时移除关联的数据，确定继续吗？`,
-                okText: '确认删除',
-                okButtonProps: { danger: true },
-                cancelText: '取消',
-                onOk: () => deleteScopeMutation.mutateAsync(resource),
-              })
-            }
-          />
-        </Space>
-      ),
-    },
-  ]
+  const ownerLabel = tab === 'project' ? '所属租户' : '命名空间'
+  const owner = tab === 'project' ? projectTenant : tenantNamespace
+  const confirmDelete = (resource: KubeResource) => {
+    Modal.confirm({
+      title: `删除${tab === 'project' ? '项目' : '租户'}`,
+      content: `删除“${name(resource)}”会同时移除关联的数据，确定继续吗？`,
+      okText: '确认删除',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: () => deleteScopeMutation.mutateAsync(resource),
+    })
+  }
+  const confirmRebuild = (resource: KubeResource) => {
+    Modal.confirm({
+      title: `重建 ${name(resource)} 的命名空间`,
+      content: '将重建一个空的命名空间并重新打上归属标签。原来命名空间里的资源已经随删除消失，无法恢复。',
+      okText: '确认重建',
+      cancelText: '取消',
+      onOk: () => rebuildMutation.mutateAsync(resource),
+    })
+  }
+  const scopeColumns = (waiting: boolean): TableColumnsType<KubeResource> => {
+    const dateLabel = waiting ? '发现时间' : '创建时间'
+    const date = (resource: KubeResource) => formatDate(waiting ? deletionNoticedAt(resource) : resource.metadata.creationTimestamp)
+    const primary = (resource: KubeResource) =>
+      waiting ? confirmRebuild(resource) : openEdit(tab === 'project' ? 'projects' : 'tenants', resource)
+    const primaryLabel = waiting ? '重建' : '修改名称'
+    const description = (resource: KubeResource) => String(record(resource.spec).description || '')
+    return [
+      {
+        title: tab === 'tenant' ? '租户' : '项目',
+        key: 'name',
+        render: (_value, resource) => (
+          <div className="grid gap-1 [overflow-wrap:anywhere]">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <strong className="block">{displayName(resource)}</strong>
+                <span className="text-xs text-ink-weak">{name(resource)}</span>
+              </div>
+              {compact && (
+                <Dropdown
+                  trigger={['click']}
+                  menu={{
+                    items: [
+                      {
+                        key: 'primary',
+                        label: primaryLabel,
+                        disabled: waiting && rebuildMutation.isPending,
+                        onClick: () => primary(resource),
+                      },
+                      { key: 'delete', label: '删除', danger: true, onClick: () => confirmDelete(resource) },
+                    ],
+                  }}
+                >
+                  <Button type="text" size="large" aria-label={`${name(resource)} 更多操作`} icon={<MoreHorizontal size={18} />} />
+                </Dropdown>
+              )}
+            </div>
+            {compact && (
+              <div className="text-xs text-ink-weak">
+                <div>
+                  {ownerLabel} · {owner(resource)}
+                </div>
+                {!waiting && description(resource) && <div>{description(resource)}</div>}
+                <div>
+                  {dateLabel} · {date(resource)}
+                </div>
+              </div>
+            )}
+          </div>
+        ),
+      },
+      { title: ownerLabel, key: 'owner', hidden: compact, render: (_value, resource) => owner(resource) },
+      { title: '描述', key: 'description', hidden: compact || waiting, render: (_value, resource) => description(resource) || '—' },
+      { title: dateLabel, key: 'date', hidden: compact, width: 166, render: (_value, resource) => date(resource) },
+      {
+        title: waiting ? '处理' : '操作',
+        key: 'actions',
+        width: 140,
+        hidden: compact,
+        render: (_value, resource) => (
+          <Space size={0}>
+            <Button type="link" size="small" loading={waiting && rebuildMutation.isPending} onClick={() => primary(resource)}>
+              {primaryLabel}
+            </Button>
+            <Button
+              type="text"
+              size="small"
+              danger
+              icon={<Trash2 size={13} />}
+              aria-label={`删除 ${name(resource)}`}
+              onClick={() => confirmDelete(resource)}
+            />
+          </Space>
+        ),
+      },
+    ]
+  }
 
   // The objects whose own namespace was built and has since gone missing. They are
   // not shown in the table above as ordinary rows: what a person has to do about
@@ -233,73 +287,6 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
   const waitingResources = currentTabResources.filter(
     (resource) => namespaceHealthOf(resource, namespacesQuery.data ? namespaces : undefined) === 'missing',
   )
-
-  const waitingColumns: TableColumnsType<KubeResource> = [
-    {
-      title: tab === 'tenant' ? '租户' : '项目',
-      key: 'name',
-      render: (_value, resource) => (
-        <span>
-          <strong className="block">{displayName(resource)}</strong>
-          <Typography.Text type="secondary">{name(resource)}</Typography.Text>
-        </span>
-      ),
-    },
-    {
-      title: tab === 'tenant' ? '命名空间' : '所属租户',
-      key: 'namespace',
-      render: (_value, resource) =>
-        tab === 'tenant' ? String(record(resource.spec).namespace || `kubecube-tenant-${name(resource)}`) : projectTenant(resource),
-    },
-    {
-      title: '发现时间',
-      key: 'noticed',
-      width: 180,
-      render: (_value, resource) => formatDate(deletionNoticedAt(resource)),
-    },
-    {
-      title: '处理',
-      key: 'resolve',
-      width: 200,
-      render: (_value, resource) => (
-        <Space size={0}>
-          <Button
-            type="link"
-            size="small"
-            loading={rebuildMutation.isPending}
-            onClick={() =>
-              Modal.confirm({
-                title: `重建 ${name(resource)} 的命名空间`,
-                content: '将重建一个空的命名空间并重新打上归属标签。原来命名空间里的资源已经随删除消失，无法恢复。',
-                okText: '确认重建',
-                cancelText: '取消',
-                onOk: () => rebuildMutation.mutateAsync(resource),
-              })
-            }
-          >
-            重建
-          </Button>
-          <Button
-            type="text"
-            size="small"
-            danger
-            icon={<Trash2 size={13} />}
-            aria-label={`删除 ${name(resource)}`}
-            onClick={() =>
-              Modal.confirm({
-                title: `删除${tab === 'project' ? '项目' : '租户'}`,
-                content: `删除“${name(resource)}”会同时移除关联的数据，确定继续吗？`,
-                okText: '确认删除',
-                okButtonProps: { danger: true },
-                cancelText: '取消',
-                onOk: () => deleteScopeMutation.mutateAsync(resource),
-              })
-            }
-          />
-        </Space>
-      ),
-    },
-  ]
 
   return (
     <div>
@@ -334,6 +321,8 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
       ) : null}
       <Panel>
         <Tabs
+          className="!px-4"
+          classNames={{ header: '!mb-0' }}
           activeKey={tab}
           onChange={(value) => void ctx.router.navigate(`/platform/tenant/${value}${ctx.router.search}`)}
           items={[
@@ -343,7 +332,7 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
         />
         <PanelBody>
           {tab === 'project' ? (
-            <Space className="mb-3" wrap>
+            <div className="grid max-w-2xl grid-cols-[repeat(auto-fit,minmax(min(200px,100%),1fr))] gap-2">
               <Select
                 showSearch
                 allowClear
@@ -358,10 +347,10 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
               />
-            </Space>
+            </div>
           ) : (
             <Input
-              className="mb-3"
+              className="max-w-sm"
               allowClear
               prefix={<Search size={14} />}
               placeholder="搜索租户名称或标识"
@@ -369,15 +358,15 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
               onChange={(event) => setKeyword(event.target.value)}
             />
           )}
-          <Table
-            rowKey={name}
-            loading={tenantsQuery.isLoading || projectsQuery.isLoading}
-            columns={columns}
-            dataSource={filteredResources}
-            scroll={{ x: 900 }}
-            pagination={{ pageSize: 10, hideOnSinglePage: true }}
-          />
         </PanelBody>
+        <Table
+          rowKey={name}
+          loading={tenantsQuery.isLoading || projectsQuery.isLoading}
+          columns={scopeColumns(false)}
+          dataSource={filteredResources}
+          tableLayout="fixed"
+          pagination={{ simple: compact, pageSize: 10, hideOnSinglePage: true }}
+        />
       </Panel>
 
       {waitingResources.length ? (
@@ -390,7 +379,7 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
               message="有命名空间被删除，等待处理"
               description="这些租户或项目自身的命名空间曾被创建，现在已不存在。里面的内容随命名空间一起被删除且无法恢复；请选择重建一个空命名空间，或删除该租户/项目。"
             />
-            <Table rowKey={name} columns={waitingColumns} dataSource={waitingResources} pagination={false} scroll={{ x: 900 }} />
+            <Table rowKey={name} columns={scopeColumns(true)} dataSource={waitingResources} pagination={false} tableLayout="fixed" />
           </PanelBody>
         </Panel>
       ) : null}

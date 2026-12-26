@@ -1,7 +1,9 @@
 import { Button, Steps, Typography } from 'antd'
 import { ArrowRight, Plus } from 'lucide-react'
+import { useState } from 'react'
 import type { ResourceGroup } from '@/types/agent'
 import { Panel, PanelBody, SectionTitle } from '@/shell/components/primitives.tsx'
+import { useCompactLayout } from '@/shell/use-media-query'
 import { agentGuideState, agentGuideSteps } from '@/domain/agent-guide'
 
 /**
@@ -25,7 +27,11 @@ export function AgentGuide({
   /** 全部空间 can list groups but cannot create one until a namespace is chosen. */
   createDisabled?: boolean
 }) {
+  const compact = useCompactLayout(820)
+  const [expanded, setExpanded] = useState(false)
   if (!groups) return null
+  const collapsible = compact && groups.length > 0
+  const showSteps = !collapsible || expanded
   const state = agentGuideState(groups, { restricted })
   const steps = agentGuideSteps(restricted)
   const open = () => {
@@ -36,12 +42,22 @@ export function AgentGuide({
   return (
     <Panel className="mb-4" data-test="agent-guide">
       <PanelBody>
-        <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <SectionTitle>使用流程</SectionTitle>
-            <Typography.Text type="secondary">{state.summary}</Typography.Text>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 grow">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <SectionTitle>使用流程</SectionTitle>
+              {collapsible ? (
+                <Button type="link" size="small" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+                  {expanded ? '收起流程' : '展开流程'}
+                </Button>
+              ) : null}
+            </div>
+            <Typography.Text type="secondary">
+              {showSteps ? state.summary : `第 ${state.current + 1} / ${steps.length} 步 · ${steps[state.current]?.title}`}
+            </Typography.Text>
           </div>
           <Button
+            className="!h-auto min-h-8 max-w-full !whitespace-normal"
             type="primary"
             icon={state.action.type === 'create' ? <Plus size={14} /> : <ArrowRight size={14} />}
             onClick={open}
@@ -51,7 +67,15 @@ export function AgentGuide({
             {state.action.label}
           </Button>
         </div>
-        <Steps size="small" current={state.current} items={steps.map((step) => ({ title: step.title, description: step.description }))} />
+        {showSteps ? (
+          <Steps
+            className="!mt-3"
+            orientation={compact ? 'vertical' : 'horizontal'}
+            size="small"
+            current={state.current}
+            items={steps.map((step) => ({ title: step.title, description: step.description }))}
+          />
+        ) : null}
       </PanelBody>
     </Panel>
   )

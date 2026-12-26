@@ -8,6 +8,7 @@ import { resourceApi } from '@/api/resource'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { EmptyState, ErrorState } from '@/shell/components/feedback.tsx'
 import { FieldGrid, Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
+import { useCompactLayout } from '@/shell/use-media-query'
 import type { KubeResource } from '@/types/api'
 import {
   alertReceiversToForm,
@@ -18,7 +19,7 @@ import {
   receiverProblem,
 } from '@/domain/alertmanager'
 import { alertmanagerConfigDefinition } from './AlertRulePage'
-import { AlertScope, AlertDeleteDialog, type AlertTarget } from './AlertScope'
+import { AlertScope, AlertDeleteDialog, CompactAlertRow, type AlertTarget } from './AlertScope'
 import { record, userFacingError } from '../shared'
 
 interface ConfigFormValues {
@@ -33,8 +34,37 @@ export function AlertmanagerConfigPage({ ctx: _ctx, platform }: { ctx: Context; 
   return <AlertScope platform={platform}>{(target) => <AlertmanagerList platform={platform} target={target} />}</AlertScope>
 }
 
+function defaultReceiver(item: KubeResource) {
+  return String(record(record(item.spec).route).receiver || '—')
+}
+
+function ReceiverTags({ item, compact = false }: { item: KubeResource; compact?: boolean }) {
+  const receivers = record(item.spec).receivers
+  if (!Array.isArray(receivers) || !receivers.length) return compact ? null : '—'
+  const tags = (
+    <div className="flex min-w-0 flex-wrap gap-1">
+      {receivers.map((receiver: unknown) => (
+        <Tag key={String(record(receiver).name)} className="max-w-full !whitespace-normal [overflow-wrap:anywhere]">
+          {String(record(receiver).name || '—')}
+        </Tag>
+      ))}
+    </div>
+  )
+  if (!compact) return tags
+  if (receivers.length === 1 && record(receivers[0]).name === defaultReceiver(item)) return null
+  return (
+    <details>
+      <summary className="cursor-pointer py-1 text-ink-weak">查看全部接收人（{receivers.length}）</summary>
+      {tags}
+    </details>
+  )
+}
+
 function AlertmanagerList({ platform, target }: { platform: boolean; target: AlertTarget }) {
-  const { cluster: targetCluster, namespace } = target
+  const { cluster: targetCluster, namespace, refreshing } = target
+  const compact = useCompactLayout(800)
+  const label = platform ? '配置' : '策略组'
+  const resourceLabel = `告警${label}`
   const queryClient = useQueryClient()
   const [deleting, setDeleting] = useState<KubeResource>()
   const [keyword, setKeyword] = useState('')
@@ -51,7 +81,7 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
         { pageNum: 1, pageSize: 1000 },
         { silent: true },
       ),
-    enabled: Boolean(targetCluster && namespace),
+    enabled: Boolean(targetCluster && namespace) && !refreshing,
   })
   const term = keyword.trim()
   const configs = (configsQuery.data?.items || []).filter((item) => item.metadata.name.toLowerCase().includes(term.toLowerCase()))
@@ -99,7 +129,7 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
     const receivers = Array.isArray(spec.receivers) ? (spec.receivers as Record<string, any>[]) : []
     const route = record(spec.route)
     const routeReceiver = String(route.receiver || record(receivers[0]).name || '')
-    const receiver = receivers.find((entry) => entry.name === routeReceiver) || receivers[0]
+    const receiver = receivers.find((entry) => entry.name === routeReceiver) || receivers[0] || {}
     form.setFieldsValue({
       name: item.metadata.name,
       receiverName: String(receiver.name || 'platform-default'),
@@ -133,57 +163,70 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
         .filter(Boolean)
     : []
   const routeReceiverOptions = Array.from(new Set([receiverNameValue, ...existingReceivers].filter(Boolean)))
-  const columns: TableColumnsType<KubeResource> = [
-    { title: '配置名称', key: 'name', minWidth: 200, render: (_value, item) => <strong>{item.metadata.name}</strong> },
-    { title: '默认接收人', key: 'receiver', render: (_value, item) => String(record(record(item.spec).route).receiver || '—') },
-    {
-      title: '接收人',
-      key: 'receivers',
-      render: (_value, item) => (
-        <Space wrap>
-          {(Array.isArray(record(item.spec).receivers) ? record(item.spec).receivers : []).map((receiver: unknown) => (
-            <Tag key={String(record(receiver).name)}>{String(record(receiver).name || '—')}</Tag>
-          ))}
-        </Space>
-      ),
-    },
-    { title: '集群', key: 'cluster', render: () => targetCluster },
-    {
-      title: '操作',
-      key: 'actions',
-      width: 150,
-      render: (_value, item) => (
-        <Space size={0}>
-          <Button type="link" size="small" onClick={() => edit(item)}>
-            编辑
-          </Button>
-          <Button type="link" danger size="small" onClick={() => setDeleting(item)}>
-            删除
-          </Button>
-        </Space>
-      ),
-    },
-  ]
+  const columns: TableColumnsType<KubeResource> = compact
+    ? [
+        {
+          key: 'summary',
+          render: (_value, item) => (
+            <CompactAlertRow name={item.metadata.name} disabled={refreshing} onEdit={() => edit(item)} onDelete={() => setDeleting(item)}>
+              <div>默认接收人 · {defaultReceiver(item)}</div>
+              <ReceiverTags item={item} compact />
+            </CompactAlertRow>
+          ),
+        },
+      ]
+    : [
+        {
+          title: `${label}名称`,
+          key: 'name',
+          className: '[overflow-wrap:anywhere]',
+          render: (_value, item) => <strong>{item.metadata.name}</strong>,
+        },
+        { title: '默认接收人', key: 'receiver', className: '[overflow-wrap:anywhere]', render: (_value, item) => defaultReceiver(item) },
+        { title: '接收人', key: 'receivers', render: (_value, item) => <ReceiverTags item={item} /> },
+        { title: '集群', key: 'cluster', className: '[overflow-wrap:anywhere]', render: () => targetCluster },
+        {
+          title: '操作',
+          key: 'actions',
+          width: 124,
+          render: (_value, item) => (
+            <Space size={0}>
+              <Button type="link" size="small" disabled={refreshing} onClick={() => edit(item)}>
+                编辑
+              </Button>
+              <Button type="link" danger size="small" disabled={refreshing} onClick={() => setDeleting(item)}>
+                删除
+              </Button>
+            </Space>
+          ),
+        },
+      ]
 
   return (
     <div>
       <PageHeader
         breadcrumbs={platform ? ['平台治理', '告警管理'] : ['资源控制台', '告警管理']}
         title={platform ? '全局告警配置' : '告警策略组'}
-        description={target.description + '。管理其中的告警路由与接收人。'}
+        description={target.description}
         actions={
           <>
             {target.clusterSelector}
             <Button
               icon={<RefreshCw size={14} />}
-              disabled={!targetCluster}
+              disabled={!targetCluster || refreshing}
               loading={configsQuery.isFetching}
               onClick={() => void configsQuery.refetch()}
             >
               刷新
             </Button>
-            <Button type="primary" icon={<Plus size={14} />} disabled={!targetCluster || configsQuery.isLoading} onClick={create}>
-              新增告警配置
+            <Button
+              type="primary"
+              className="max-sm:!px-2.5"
+              icon={<Plus size={14} />}
+              disabled={!targetCluster || refreshing || configsQuery.isLoading}
+              onClick={create}
+            >
+              新增{resourceLabel}
             </Button>
           </>
         }
@@ -191,7 +234,7 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
       {configsQuery.isError && configsQuery.data ? (
         <div className="mb-3">
           <ErrorState
-            title="告警配置读取失败"
+            title={`${resourceLabel}读取失败`}
             description={userFacingError(configsQuery.error)}
             onRetry={() => void configsQuery.refetch()}
           />
@@ -200,10 +243,10 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
       <Panel>
         <PanelToolbar
           start={
-            <div className="w-[min(320px,48vw)]">
+            <div className="w-80 max-w-full">
               <Input
                 prefix={<Search size={14} />}
-                placeholder="搜索配置名称"
+                placeholder={`搜索${label}名称`}
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
               />
@@ -212,7 +255,9 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
           end={
             <>
               <Bell size={14} />
-              <Typography.Text type="secondary">{configs.length} 个告警配置</Typography.Text>
+              <Typography.Text type="secondary">
+                {configs.length} 个{resourceLabel}
+              </Typography.Text>
             </>
           }
         />
@@ -221,29 +266,40 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
           loading={configsQuery.isLoading}
           columns={columns}
           dataSource={configs}
-          scroll={{ x: 820 }}
-          pagination={{ pageSize: 10, hideOnSinglePage: true }}
+          tableLayout="fixed"
+          showHeader={!compact && configs.length > 0}
+          pagination={{ pageSize: 10, hideOnSinglePage: true, simple: compact, showSizeChanger: false }}
           locale={{
             emptyText: failedWithoutData ? (
               <ErrorState
-                title="告警配置加载失败"
+                title={`${resourceLabel}加载失败`}
                 description={userFacingError(configsQuery.error)}
                 onRetry={() => void configsQuery.refetch()}
               />
             ) : term ? (
               <EmptyState
-                text="没有匹配的告警配置"
-                hint={`未找到与“${term}”匹配的配置名称。`}
+                text={`没有匹配的${resourceLabel}`}
+                hint={`未找到与“${term}”匹配的${label}名称。`}
                 action={<Button onClick={() => setKeyword('')}>清空筛选</Button>}
               />
             ) : (
-              <EmptyState text="暂无告警配置" hint={targetCluster ? '新增告警配置后，可在此管理路由与接收人。' : '请先选择集群。'} />
+              <EmptyState
+                text={`暂无${resourceLabel}`}
+                hint={targetCluster ? `新增${resourceLabel}后，可在此管理路由与接收人。` : '请先选择集群。'}
+                action={
+                  targetCluster && !configsQuery.isLoading ? (
+                    <Button onClick={create} disabled={refreshing}>
+                      新增第一个{label}
+                    </Button>
+                  ) : null
+                }
+              />
             ),
           }}
         />
       </Panel>
       <AlertDeleteDialog
-        title="删除告警配置"
+        title={`删除${resourceLabel}`}
         target={target}
         name={deleting?.metadata.name}
         pending={deleteMutation.isPending}
@@ -252,7 +308,7 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
           if (deleting)
             deleteMutation.mutate(deleting, {
               onSuccess: () => {
-                void message.success('告警配置已删除')
+                void message.success(`${resourceLabel}已删除`)
                 setDeleting(undefined)
               },
             })
@@ -260,9 +316,10 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
       />
       <Modal
         open={open}
-        title={editing ? '编辑告警配置' : '新增告警配置'}
+        title={`${editing ? '编辑' : '新增'}${resourceLabel}`}
         width="min(860px, 96vw)"
-        okText="保存配置"
+        okText={`保存${label}`}
+        okButtonProps={{ disabled: refreshing }}
         cancelText="取消"
         confirmLoading={saveMutation.isPending}
         destroyOnHidden
@@ -279,19 +336,21 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
           form.submit()
         }}
       >
-        <p className="mb-3">{target.description}</p>
+        <div className="mb-3 text-ink-weak">{target.description}</div>
         <Form
           form={form}
           layout="vertical"
-          onFinish={(values) =>
+          className="grid min-w-0 grid-cols-1 gap-4 [&_.ant-form-item]:!mb-0"
+          onFinish={(values) => {
+            if (refreshing) return
             saveMutation.mutate(values, {
               onSuccess: () => {
-                void message.success(editing ? '告警配置已更新' : '告警配置已创建')
+                void message.success(`${resourceLabel}${editing ? '已更新' : '已创建'}`)
                 setOpen(false)
                 form.resetFields()
               },
             })
-          }
+          }}
           onValuesChange={(changed) => {
             if (changed.receiverName !== undefined) form.setFieldsValue({ routeReceiver: changed.receiverName })
           }}
@@ -299,9 +358,9 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
           <FieldGrid>
             <Form.Item
               name="name"
-              label="配置名称"
+              label={`${label}名称`}
               rules={[
-                { required: true, message: '请输入配置名称' },
+                { required: true, message: `请输入${label}名称` },
                 { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '请使用小写字母、数字或中划线' },
               ]}
             >
@@ -321,7 +380,6 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
           </FieldGrid>
           <Collapse
             size="small"
-            className="mb-3"
             items={[
               {
                 key: 'route',
@@ -350,7 +408,7 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
           />
           <Form.List name="channels">
             {(fields, { add, remove }) => (
-              <Space orientation="vertical" className="w-full">
+              <div className="grid min-w-0 grid-cols-1 gap-3">
                 {fields.map((field, index) => (
                   <Panel key={field.key}>
                     <PanelToolbar
@@ -440,7 +498,7 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
                                   <Input placeholder="https://hooks.example.com/alert" />
                                 </Form.Item>
                                 <Form.Item name={[field.name, 'maxAlerts']} label="最大告警数">
-                                  <InputNumber min={0} className="w-full" />
+                                  <InputNumber min={0} className="!w-full" />
                                 </Form.Item>
                               </>
                             )
@@ -457,11 +515,11 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
                   <Alert
                     type="warning"
                     showIcon
-                    message="至少添加一个通知渠道"
-                    description="没有渠道的告警配置不会发出任何通知；补全渠道后才能保存。"
+                    title="至少添加一个通知渠道"
+                    description={`添加渠道后才能保存${resourceLabel}并发送通知。`}
                   />
                 )}
-              </Space>
+              </div>
             )}
           </Form.List>
         </Form>

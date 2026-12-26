@@ -23,22 +23,37 @@ import { PageHeader } from '@/shell/components/PageHeader'
 import { ErrorState, StatusBadge } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { statusLabel } from '@/domain/status-label'
+import { replicaProgress } from '@/domain/resource-facts'
 import { useScopeState } from '@/shell/scope-service'
-import { useMediaQuery } from '@/shell/use-media-query'
+import { useCompactLayout } from '@/shell/use-media-query'
 import type { PageProps } from '@/shell/ui-service'
 import type { KubeResource, PaginationQuery } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { fromYAML, toYAML, validateYAML } from '@/utils/yaml'
 import { deleteSelected, objectIdentity, podImpact, restartImpact, validateObjectEdit } from '@/domain/resource-actions'
 import { DeleteImpact, ScaleDialog, TerminalDialog } from './ResourceActions'
-import { protectedSecret, record, resourceContext, scopeReady, scopedPath, userFacingError } from '../shared'
+import { protectedSecret, resourceContext, scopeReady, scopedPath, userFacingError } from '../shared'
 import { YamlEditorModal as YamlModal } from '../shared'
 
 const PAGE_SIZES = [10, 20, 50, 100]
+const TABLE_WIDTH = 900
+
+function replicaTone(resource: KubeResource, column: ResourceColumn) {
+  const daemon = column.prop === 'status.numberReady'
+  if (column.prop !== 'status' && !daemon) return
+  const { desired, ready } = replicaProgress(resource, daemon)
+  if (typeof desired !== 'number' || desired <= 0 || typeof ready !== 'number') return
+  return ready === desired ? 'success' : 'warning'
+}
 
 function columnValue(resource: KubeResource, column: ResourceColumn) {
   const value = valueForColumn(resource, column)
-  if (column.kind === 'status') return <StatusBadge status={value}>{statusLabel(value)}</StatusBadge>
+  if (column.kind === 'status')
+    return (
+      <StatusBadge status={value} tone={replicaTone(resource, column)}>
+        {statusLabel(value)}
+      </StatusBadge>
+    )
   return column.kind === 'date' ? formatDate(value) : value
 }
 
@@ -49,7 +64,10 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
 }
 
 function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: ResourceConfig; scope: ReturnType<typeof useScopeState> }) {
-  const compact = useMediaQuery('(max-width: 991px)')
+  const compact = useCompactLayout(TABLE_WIDTH + 2)
+  const phone = useCompactLayout(560)
+  const narrowActions = useCompactLayout(286)
+  const narrowTable = useCompactLayout(1060)
   // The definition speaks the version the scope's own cluster serves, read
   // from the platform's resource catalogue rather than a literal baked at
   // build time — a beta-spelled resource lands right on an old cluster and
@@ -396,6 +414,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
   }
 
   // Keep identity and actions in one cell so a sticky column cannot cover the name.
+  const statusColumns = config.columns.filter((column) => column.kind === 'status')
   const compactColumns: TableColumnsType<KubeResource> = [
     {
       title: (
@@ -422,61 +441,76 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
       render: (_, resource) => (
         <article className="min-w-0 [overflow-wrap:anywhere]" aria-label={resource.metadata.name}>
           <div className="flex items-start justify-between gap-2">
-            <button
-              type="button"
-              className="min-w-0 cursor-pointer border-0 bg-transparent px-0 py-2 text-left font-semibold text-brand"
-              onClick={() => navigate(detailPath(resource))}
-            >
-              {resource.metadata.name}
-            </button>
-            {actionMenu(resource)}
-          </div>
-          <div className="mb-2 text-xs text-ink-sub">空间 · {resource.metadata.namespace || scope.namespace}</div>
-          {config.columns
-            .filter((column) => column.kind === 'status')
-            .map((column) => (
-              <div key={column.prop}>{columnValue(resource, column)}</div>
-            ))}
-          <dl className="m-0 mt-2 grid gap-1 text-xs">
-            {config.columns
-              .filter((column) => column.prop !== 'metadata.name' && column.kind !== 'status')
-              .map((column) => (
-                <div key={column.prop} className="flex gap-2">
-                  <dt className="shrink-0 text-ink-sub">{column.label}</dt>
-                  <dd className="m-0 min-w-0">{columnValue(resource, column)}</dd>
+            <div className="min-w-0 flex-1">
+              <button
+                type="button"
+                className="max-w-full cursor-pointer border-0 bg-transparent px-0 py-2 text-left font-semibold text-brand"
+                onClick={() => navigate(detailPath(resource))}
+              >
+                {resource.metadata.name}
+              </button>
+              <div className="text-xs text-ink-sub">空间 · {resource.metadata.namespace || scope.namespace}</div>
+            </div>
+            {!phone &&
+              statusColumns.map((column) => (
+                <div className="w-52 pt-2" key={column.prop}>
+                  {columnValue(resource, column)}
                 </div>
               ))}
-          </dl>
+            {actionMenu(resource)}
+          </div>
+          {phone &&
+            statusColumns.map((column) => (
+              <div className="mt-2" key={column.prop}>
+                {columnValue(resource, column)}
+              </div>
+            ))}
+          {(phone || !statusColumns.length) && (
+            <dl className="m-0 mt-2 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+              {config.columns
+                .filter((column) => column.prop !== 'metadata.name' && column.kind !== 'status')
+                .map((column) => (
+                  <div key={column.prop} className="contents">
+                    <dt className="shrink-0 text-ink-sub">{column.label}</dt>
+                    <dd className="m-0 min-w-0">{columnValue(resource, column)}</dd>
+                  </div>
+                ))}
+            </dl>
+          )}
         </article>
       ),
     },
   ]
 
   const columns: TableColumnsType<KubeResource> = [
-    ...config.columns.map((column) => ({
-      title: column.label,
-      key: column.prop,
-      width: column.width,
-      ellipsis: true,
-      sorter: column.sortable,
-      sortOrder: sort.sortName === column.prop ? (sort.sortOrder === 'asc' ? ('ascend' as const) : ('descend' as const)) : null,
-      render: (_value: unknown, row: KubeResource) =>
-        column.prop === 'metadata.name' ? (
-          <Button type="link" styles={{ root: { paddingInline: 0 } }} onClick={() => navigate(detailPath(row))}>
-            <Space size={7}>
-              <Box size={14} />
-              <strong>{row.metadata.name}</strong>
-            </Space>
-          </Button>
-        ) : (
-          columnValue(row, column)
-        ),
-    })),
+    ...config.columns
+      .filter((column) => !narrowTable || column.prop !== 'spec.nodeName')
+      .map((column) => ({
+        title: column.label,
+        key: column.prop,
+        width: column.width ?? (column.kind === 'status' ? 206 : undefined),
+        ellipsis: true,
+        sorter: column.sortable,
+        sortOrder: sort.sortName === column.prop ? (sort.sortOrder === 'asc' ? ('ascend' as const) : ('descend' as const)) : null,
+        render: (_value: unknown, row: KubeResource) =>
+          column.prop === 'metadata.name' ? (
+            <button
+              type="button"
+              className="inline-flex max-w-full cursor-pointer items-center gap-2 border-0 bg-transparent px-0 py-1 text-left whitespace-normal text-brand hover:underline"
+              onClick={() => navigate(detailPath(row))}
+            >
+              <Box className="shrink-0" size={14} />
+              <strong className="min-w-0 [overflow-wrap:anywhere]">{row.metadata.name}</strong>
+            </button>
+          ) : (
+            columnValue(row, column)
+          ),
+      })),
     {
       title: '操作',
       key: 'actions',
       fixed: 'right',
-      width: config.canScale || config.key === 'pods' ? 230 : 178,
+      width: config.canScale ? 230 : 178,
       align: 'right',
       render: (_value, resource) => (
         <Space size={2} wrap>
@@ -521,18 +555,22 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
           <>
             <Button
               icon={<FileCode2 size={14} />}
+              aria-label="YAML 编排"
+              title={narrowActions ? 'YAML 编排' : undefined}
               disabled={!ctx.actions.has('yaml') || !scope.cluster}
               onClick={() => void ctx.actions.invoke('yaml', { resource: config.key })}
             >
-              YAML 编排
+              {!narrowActions && 'YAML 编排'}
             </Button>
             <Button
+              aria-label="刷新"
+              title={phone ? '刷新' : undefined}
               icon={<RefreshCw size={14} />}
               disabled={!ready}
               loading={listQuery.isFetching}
               onClick={() => void listQuery.refetch()}
             >
-              刷新
+              {!phone && '刷新'}
             </Button>
             {config.canCreate ? (
               <Button
@@ -564,27 +602,30 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
         <PanelToolbar
           start={
             <>
-              <div className="w-[min(320px,48vw)]">
-                <Input
-                  allowClear
-                  prefix={<Search size={14} />}
-                  placeholder="按名称搜索…"
-                  value={searchInput}
-                  onChange={(event) => setSearchInput(event.target.value)}
-                  onPressEnter={() => {
+              <div className="flex w-[390px] max-w-full min-w-0 items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <Input
+                    allowClear
+                    aria-label="按名称搜索"
+                    prefix={<Search size={14} />}
+                    placeholder="按名称搜索…"
+                    value={searchInput}
+                    onChange={(event) => setSearchInput(event.target.value)}
+                    onPressEnter={() => {
+                      setSearch(searchInput.trim())
+                      setPagination((current) => ({ ...current, pageNum: 1 }))
+                    }}
+                  />
+                </div>
+                <Button
+                  onClick={() => {
                     setSearch(searchInput.trim())
                     setPagination((current) => ({ ...current, pageNum: 1 }))
                   }}
-                />
+                >
+                  搜索
+                </Button>
               </div>
-              <Button
-                onClick={() => {
-                  setSearch(searchInput.trim())
-                  setPagination((current) => ({ ...current, pageNum: 1 }))
-                }}
-              >
-                搜索
-              </Button>
               {search ? <Typography.Text type="secondary">筛选结果 {total} 项</Typography.Text> : null}
             </>
           }
@@ -610,16 +651,18 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
                     删除已选 {visibleSelection.length} 项
                   </Button>
                 ) : null}
-                <Typography.Text type="secondary">共 {total} 项</Typography.Text>
-                {compact && (
-                  <Select
-                    aria-label="每页条数"
-                    size="small"
-                    value={pagination.pageSize}
-                    options={PAGE_SIZES.map((value) => ({ value, label: `${value} 条/页` }))}
-                    onChange={(pageSize) => setPagination({ pageNum: 1, pageSize })}
-                  />
-                )}
+                <Space>
+                  <Typography.Text type="secondary">共 {total} 项</Typography.Text>
+                  {compact && (
+                    <Select
+                      aria-label="每页条数"
+                      size="small"
+                      value={pagination.pageSize}
+                      options={PAGE_SIZES.map((value) => ({ value, label: `${value} 条/页` }))}
+                      onChange={(pageSize) => setPagination({ pageNum: 1, pageSize })}
+                    />
+                  )}
+                </Space>
               </Space>
             </>
           }
@@ -650,11 +693,12 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
           columns={compact ? compactColumns : columns}
           dataSource={rows}
           tableLayout={compact ? 'fixed' : undefined}
-          scroll={compact ? undefined : { x: 900 }}
+          scroll={compact ? undefined : { x: TABLE_WIDTH }}
           rowSelection={
             writeAllowed
               ? {
                   selectedRowKeys: visibleSelection,
+                  onCell: compact ? () => ({ style: { verticalAlign: 'top', paddingTop: 22 } }) : undefined,
                   getCheckboxProps: (row) => ({ disabled: protectedSecret(row), 'aria-label': `选择 ${row.metadata.name}` }),
                   onChange: (keys) => setSelectedKeys(keys.map(String)),
                 }

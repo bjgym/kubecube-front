@@ -16,6 +16,7 @@ import { EmptyState, ErrorState, StatusBadge } from '@/shell/components/feedback
 import { Metric, MetricGroup, Panel, PanelToolbar, SectionTitle } from '@/shell/components/primitives.tsx'
 import { useAuthState } from '@/shell/auth-service.ts'
 import { useScopeState, type ScopeState } from '@/shell/scope-service.ts'
+import { useCompactLayout } from '@/shell/use-media-query.ts'
 import type { ClusterInfo, KubeResource, NamespaceInfo } from '@/types/api'
 
 interface OverviewNamespace extends NamespaceInfo {
@@ -133,6 +134,7 @@ function quotaSummary(quotas: KubeResource[], tenant: string): string {
 }
 
 export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
+  const compact = useCompactLayout(760)
   const auth = useAuthState()
   const scope = useScopeState()
   const currentTenant = scope.tenants.find((item) => item.metadata.name === scope.tenant)
@@ -170,50 +172,57 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
   // spaces cannot be read right now: an abnormal cluster stays listed, greyed,
   // instead of making the filter look smaller than the visible-cluster count.
   const clusters = (data?.filterClusters || []).map((cluster) => clusterTargetOption(cluster, clusterLabel(cluster)))
+  const enter = (row: OverviewNamespace) =>
+    void ctx.router.navigate(
+      `/control/deployments/list?${new URLSearchParams({
+        tenant: tenantOf(row) || scope.tenant,
+        project: projectOf(row) || scope.project,
+        cluster: row.cluster,
+        namespace: row.metadata.name,
+      }).toString()}`,
+    )
+  const status = (row: OverviewNamespace) => <StatusBadge status={row.status?.phase}>{statusLabel(row.status?.phase)}</StatusBadge>
   const columns: TableColumnsType<OverviewNamespace> = [
     {
       title: '空间',
-      dataIndex: 'name',
       key: 'name',
       render: (_value, row) => (
-        <span className="inline-flex items-center gap-1.5">
-          <strong>{row.metadata.name}</strong>
-          {row.restricted ? (
-            <Tooltip title={CLUSTER_RESTRICTED_HINT}>
-              <Tag color="warning">{CLUSTER_RESTRICTED_LABEL}</Tag>
-            </Tooltip>
-          ) : null}
-        </span>
+        <div className="grid gap-1 [overflow-wrap:anywhere]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              className="flex min-w-0 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left text-brand hover:underline focus-visible:outline-offset-2"
+              onClick={() => enter(row)}
+            >
+              <strong>{row.metadata.name}</strong>
+              {compact && <ArrowRight size={15} className="shrink-0" aria-hidden />}
+            </button>
+            {row.restricted && (
+              <Tooltip title={CLUSTER_RESTRICTED_HINT}>
+                <Tag color="warning">{CLUSTER_RESTRICTED_LABEL}</Tag>
+              </Tooltip>
+            )}
+          </div>
+          {compact && (
+            <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-ink-weak">
+              <span>{row.clusterLabel}</span>
+              {status(row)}
+            </div>
+          )}
+        </div>
       ),
     },
-    { title: '集群', key: 'cluster', render: (_value, row) => row.clusterLabel },
-    { title: '租户', key: 'tenant', render: (_value, row) => (row.restricted ? '—' : tenantOf(row) || scope.tenant) },
-    { title: '项目', key: 'project', render: (_value, row) => (row.restricted ? '—' : projectOf(row) || scope.project) },
-    {
-      title: '状态',
-      key: 'status',
-      render: (_value, row) => <StatusBadge status={row.status?.phase}>{statusLabel(row.status?.phase)}</StatusBadge>,
-    },
+    { title: '集群', key: 'cluster', hidden: compact, render: (_value, row) => row.clusterLabel },
+    { title: '租户', key: 'tenant', hidden: compact, render: (_value, row) => (row.restricted ? '—' : tenantOf(row) || scope.tenant) },
+    { title: '项目', key: 'project', hidden: compact, render: (_value, row) => (row.restricted ? '—' : projectOf(row) || scope.project) },
+    { title: '状态', key: 'status', hidden: compact, width: 90, render: (_value, row) => status(row) },
     {
       title: '操作',
       key: 'actions',
-      width: 148,
+      width: 156,
+      hidden: compact,
       render: (_value, row) => (
-        <Button
-          type="link"
-          size="small"
-          icon={<ArrowRight size={13} />}
-          onClick={() =>
-            void ctx.router.navigate(
-              `/control/deployments/list?${new URLSearchParams({
-                tenant: tenantOf(row) || scope.tenant,
-                project: projectOf(row) || scope.project,
-                cluster: row.cluster,
-                namespace: row.metadata.name,
-              }).toString()}`,
-            )
-          }
-        >
+        <Button type="link" size="small" icon={<ArrowRight size={13} />} onClick={() => enter(row)}>
           进入资源控制台
         </Button>
       ),
@@ -225,7 +234,7 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
       <PageHeader
         breadcrumbs={['工作空间']}
         title="空间总览"
-        description={`${resourceLabel(currentTenant)} / ${resourceLabel(currentProject)}，集中查看可见集群、空间与租户配额。`}
+        description={compact ? undefined : '集中查看可见集群、空间与租户配额。'}
         actions={
           <Button icon={<RefreshCw size={14} />} loading={query.isFetching} onClick={() => void query.refetch()}>
             刷新
@@ -242,43 +251,71 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
         </div>
       ) : null}
       {data?.error ? <Alert className="mb-4" type="warning" showIcon message={data.error} /> : null}
-      <MetricGroup className="mb-5" aria-label="工作空间摘要">
+      <MetricGroup className={compact ? 'mb-4 [&>div]:!grid-cols-2' : 'mb-5'} aria-label="工作空间摘要">
+        {compact ? (
+          <div className="col-span-full grid gap-1 bg-surface px-4 py-3 [overflow-wrap:anywhere]">
+            <strong>
+              {resourceLabel(currentTenant)} / {resourceLabel(currentProject)}
+            </strong>
+            <span className="text-xs text-ink-weak">{quotaSummary(data?.quotas || [], scope.tenant)}</span>
+          </div>
+        ) : (
+          <>
+            <Metric
+              label="当前租户"
+              value={resourceLabel(currentTenant)}
+              icon={<Building2 size={15} />}
+              caption={quotaSummary(data?.quotas || [], scope.tenant)}
+            />
+            <Metric label="当前项目" value={resourceLabel(currentProject)} icon={<FolderKanban size={15} />} />
+          </>
+        )}
         <Metric
-          label="当前租户"
-          value={resourceLabel(currentTenant)}
-          icon={<Building2 size={15} />}
-          caption={quotaSummary(data?.quotas || [], scope.tenant)}
+          className={compact ? '!p-3' : undefined}
+          label="可见集群"
+          value={data?.filterClusters.length || 0}
+          icon={!compact && <Layers3 size={15} />}
+          loading={query.isLoading}
         />
-        <Metric label="当前项目" value={resourceLabel(currentProject)} icon={<FolderKanban size={15} />} />
-        <Metric label="可见集群" value={data?.filterClusters.length || 0} icon={<Layers3 size={15} />} loading={query.isLoading} />
-        <Metric label="可见空间" value={namespaces.length} icon={<Boxes size={15} />} loading={query.isLoading} />
+        <Metric
+          className={compact ? '!p-3' : undefined}
+          label="可见空间"
+          value={namespaces.length}
+          icon={!compact && <Boxes size={15} />}
+          loading={query.isLoading}
+        />
       </MetricGroup>
       <Panel>
         <PanelToolbar
-          start={<SectionTitle>可见空间</SectionTitle>}
+          start={
+            <>
+              <SectionTitle>可见空间</SectionTitle>
+              <Typography.Text type="secondary">
+                {visible.length === namespaces.length ? `${namespaces.length} 个空间` : `${visible.length} / ${namespaces.length} 个空间`}
+              </Typography.Text>
+            </>
+          }
           end={
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="w-[min(240px,42vw)]">
+            <div className="flex w-[420px] max-w-full min-w-0 flex-wrap items-center gap-2">
+              <div className="min-w-0 flex-[1_1_220px]">
                 <Input
                   allowClear
                   prefix={<Search size={14} />}
-                  placeholder="搜索空间、集群或集群别名"
+                  aria-label="搜索空间、集群或集群别名"
+                  placeholder={compact ? '搜索空间或集群' : '搜索空间、集群或集群别名'}
                   value={keyword}
                   onChange={(event) => setKeyword(event.target.value)}
                 />
               </div>
               <Select
                 allowClear
-                className="min-w-[160px]"
+                className="min-w-0 flex-[1_1_140px]"
                 placeholder="全部集群"
                 value={clusterFilter || undefined}
                 options={clusters}
                 onChange={(value) => setClusterFilter(value || '')}
                 popupMatchSelectWidth={false}
               />
-              <Typography.Text type="secondary">
-                {visible.length === namespaces.length ? `${namespaces.length} 个空间` : `${visible.length} / ${namespaces.length} 个空间`}
-              </Typography.Text>
             </div>
           }
         />
@@ -287,8 +324,8 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
           loading={query.isLoading}
           columns={columns}
           dataSource={visible.map((entry) => entry.row)}
-          scroll={{ x: 760 }}
-          pagination={{ pageSize: 10, hideOnSinglePage: true }}
+          tableLayout="fixed"
+          pagination={{ simple: compact, pageSize: 10, hideOnSinglePage: true }}
           locale={{
             emptyText:
               query.isError && !data ? (

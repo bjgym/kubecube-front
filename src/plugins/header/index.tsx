@@ -1,7 +1,8 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Avatar, Drawer, Dropdown, Segmented, Select, Tag, Tooltip } from 'antd'
-import { Monitor, Moon, RefreshCw, Sun, UserRound } from 'lucide-react'
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Monitor, Moon, RefreshCw, Sun, UserRound, X } from 'lucide-react'
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { compactNavigation, useMediaQuery } from '@/shell/use-media-query'
 import { useAuthState } from '@/shell/auth-service.ts'
 import { useT } from '@/shell/i18n/react.tsx'
 import type { Locale } from '@/shell/i18n/i18n-service.ts'
@@ -197,6 +198,7 @@ function ScopeFields({
     <label className={drawer ? 'scope-drawer-field' : 'scope-select'}>
       {drawer ? <span>{label}</span> : <span className="scope-select-label">{label}</span>}
       <Select
+        aria-label={typeof label === 'string' ? label : undefined}
         value={value || undefined}
         placeholder={typeof label === 'string' ? label : ''}
         loading={scope.loading}
@@ -253,22 +255,10 @@ function ScopeFields({
   )
 }
 
-function useMobileScope(): boolean {
-  const [mobile, setMobile] = useState(false)
-  useEffect(() => {
-    const media = window.matchMedia('(max-width: 767px)')
-    const update = () => setMobile(media.matches)
-    update()
-    media.addEventListener('change', update)
-    return () => media.removeEventListener('change', update)
-  }, [])
-  return mobile
-}
-
 function ScopeBar({ ctx }: { ctx: Context }) {
   const t = useT()
   const scope = useScopeState()
-  const mobile = useMobileScope()
+  const mobile = useMediaQuery(compactNavigation)
   const tenantProjectOnly = useRouterPath(ctx) === '/namespace'
   const [drawerOpen, setDrawerOpen] = useState(false)
   const currentCluster = scope.clusters.find((item) => item.clusterName === scope.cluster)
@@ -309,7 +299,15 @@ function ScopeBar({ ctx }: { ctx: Context }) {
         <span>{summary}</span>
         <Monitor size={14} />
       </button>
-      <Drawer title={t('header.scope')} placement="bottom" size="86%" open={mobile && drawerOpen} onClose={() => setDrawerOpen(false)}>
+      <Drawer
+        title={t('header.scope')}
+        placement="bottom"
+        size={tenantProjectOnly ? 'min(300px, 90dvh)' : 'min(468px, 90dvh)'}
+        open={mobile && drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        closable={{ placement: 'end' }}
+        closeIcon={<X size={18} />}
+      >
         <div className="scope-drawer-fields">
           <ScopeFields ctx={ctx} scope={scope} drawer tenantProjectOnly={tenantProjectOnly} />
         </div>

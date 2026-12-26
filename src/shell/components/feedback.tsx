@@ -183,7 +183,7 @@ export function StatusBadge({ status, tone, children }: { status?: string | null
     <Tag
       variant="filled"
       color={toneTag[resolved]}
-      icon={<span className={cn('inline-block size-1.5 rounded-full', toneDot[resolved])} aria-hidden />}
+      icon={<span className={cn('me-1 inline-block size-1.5 rounded-full', toneDot[resolved])} aria-hidden />}
     >
       {children ?? status ?? 'Unknown'}
     </Tag>

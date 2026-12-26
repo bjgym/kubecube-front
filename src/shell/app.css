@@ -29,11 +29,13 @@ body {
   grid-row: 1;
 }
 
-button,
-input,
-textarea,
-select {
-  font: inherit;
+@layer base {
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
 }
 
 .shell {
@@ -66,7 +68,7 @@ select {
   grid-column: 1 / -1;
   grid-row: 1;
   position: relative;
-  z-index: 2000;
+  z-index: 100;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -106,20 +108,23 @@ select {
 }
 
 .shell-rail-stack {
-  display: contents;
-}
-
-.shell-rail {
   grid-column: 1;
   grid-row: 2 / 4;
   display: flex;
   min-height: 0;
   flex-direction: column;
+  overflow-y: auto;
+  border-right: 1px solid var(--color-line-soft);
+  background: var(--gradient-rail);
+}
+
+.shell-rail {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
   align-items: center;
   gap: 4px;
   padding: 12px 0;
-  border-right: 1px solid var(--color-line-soft);
-  background: var(--gradient-rail);
 }
 
 .shell-rail-top,
@@ -288,7 +293,8 @@ select {
 }
 
 .shell-nav-item.active {
-  background: var(--color-hover);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-card);
   color: var(--color-text);
   font-weight: 600;
 }
@@ -298,7 +304,7 @@ select {
   top: 9px;
   bottom: 9px;
   left: 3px;
-  width: 2px;
+  width: 3px;
   border-radius: var(--radius-xs);
   background: var(--color-accent);
   content: '';
@@ -348,10 +354,6 @@ select {
   background: var(--gradient-shell);
 }
 
-.shell[data-page-layout='full-width'] .shell-rail {
-  grid-column: 1;
-}
-
 .shell[data-page-layout='full-width'] .shell-scopebar,
 .shell[data-page-layout='full-width'] .shell-main {
   grid-column: 2;
@@ -367,18 +369,11 @@ select {
 }
 
 .shell-floating {
-  position: fixed;
-  right: 24px;
-  bottom: 24px;
-  z-index: 1500;
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 8px;
-  pointer-events: none;
-}
-
-.shell-floating > * {
-  pointer-events: auto;
+  padding-bottom: 12px;
 }
 
 .shell-session-gate {
@@ -411,30 +406,6 @@ select {
 }
 
 @media (max-width: 991px) {
-  .shell-rail-stack {
-    grid-column: 1;
-    grid-row: 2 / 4;
-    display: flex;
-    flex-direction: column;
-    overflow-y: auto;
-    background: var(--gradient-rail);
-  }
-
-  .shell-rail-stack .shell-rail {
-    flex: 1 0 auto;
-    min-height: auto;
-    background: transparent;
-  }
-
-  .shell-rail-stack .shell-floating {
-    position: static;
-    align-items: center;
-    z-index: auto;
-    padding-bottom: 12px;
-  }
-}
-
-@media (max-width: 760px) {
   .shell {
     grid-template-columns: 64px 0 minmax(0, 1fr);
   }
@@ -445,8 +416,11 @@ select {
     min-height: 44px;
   }
 
-  .shell-rail .rail-button {
+  .shell-rail .rail-button,
+  .rail-button.drawer-dismiss,
+  .ant-drawer .ant-drawer-header .ant-drawer-close {
     width: 44px;
+    height: 44px;
   }
 
   .shell-main {
@@ -469,8 +443,13 @@ select {
   }
 }
 
-.ant-drawer .ant-drawer-content-wrapper {
+.ant-drawer:is(.ant-drawer-left, .ant-drawer-right) .ant-drawer-content-wrapper {
   top: 44px;
+}
+
+/* A fixed heading must cover cells scrolling underneath it. */
+.ant-table-wrapper .ant-table-thead > tr > th:is(.ant-table-cell-fix-start, .ant-table-cell-fix-end) {
+  background-color: var(--color-surface);
 }
 
 /* Native shell controls use the same keyboard ring as Ant Design's controls. */
@@ -479,7 +458,8 @@ select {
 .shell-nav-group-label:focus-visible,
 .header-account-button:focus-visible,
 .scope-mobile-trigger:focus-visible,
-.plugin-console-fab:focus-visible {
+.plugin-console-fab:focus-visible,
+.shell-main button:where(:not(.ant-btn)):focus-visible {
   outline: 2px solid var(--color-text-sub);
   outline-offset: 2px;
 }

@@ -68,7 +68,7 @@ export function GraphView({
   }, [fixedNamespace, namespaces.data])
 
   return (
-    <section className="grid gap-3" data-testid="graph-view">
+    <section className="grid grid-cols-1 gap-3" data-testid="graph-view">
       <div className="flex flex-wrap items-center gap-2">
         {!readOnly ? (
           <Segmented
@@ -89,7 +89,7 @@ export function GraphView({
             allowClear
             showSearch
             size="small"
-            className="min-w-52"
+            className="w-52 max-w-full"
             placeholder="全部命名空间"
             value={effectiveNamespace || ALL_NAMESPACES}
             loading={namespaces.isLoading}
@@ -129,7 +129,7 @@ export function GraphView({
         onRetry={() => void graph.refetch()}
       >
         {stats ? (
-          <div className="grid gap-3">
+          <div className="grid grid-cols-1 gap-3">
             <Space size={[6, 6]} wrap>
               <Tag>工作负载 {stats.nodeCount}</Tag>
               <Tag>允许边 {stats.edgeCount}</Tag>

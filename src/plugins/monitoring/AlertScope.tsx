@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { Modal, Select } from 'antd'
+import { Button, Dropdown, Modal, Select, Tooltip } from 'antd'
+import { Info, MoreHorizontal } from 'lucide-react'
 import { Fragment, useState, type ReactNode } from 'react'
 import { clusterApi } from '@/api/cluster'
 import { alertNamespace, alertNamespaceHint, projectNamespaceOf } from '@/domain/alert-namespace'
@@ -10,7 +11,9 @@ import { useScopeState } from '@/shell/scope-service'
 export interface AlertTarget {
   cluster: string
   namespace: string
-  description: string
+  context: ReactNode
+  description: ReactNode
+  refreshing: boolean
   clusterSelector?: ReactNode
 }
 
@@ -35,7 +38,7 @@ export function AlertScope({
   })
   if (!platform) {
     if (scope.error) return <ErrorState title="告警范围加载失败" description={scope.error} />
-    if (!scope.initialized || scope.loading) return <LoadingState text="正在加载告警范围" />
+    if (!scope.initialized) return <LoadingState text="正在加载告警范围" />
   }
   const cluster = platform
     ? (clusterName ?? (selection || scope.cluster || scope.clusters.find((item) => !item.isMemberCluster)?.clusterName || ''))
@@ -43,11 +46,31 @@ export function AlertScope({
   const project = scope.projects.find((item) => item.metadata.name === scope.project)
   const namespace = alertNamespace({ platform, projectNamespace: projectNamespaceOf(project), namespace: scope.namespace })
   if (!showPicker && (!cluster || !namespace)) return <ErrorState title="请先选择可用的集群和项目" tone="warning" />
-  const projectLabel = !platform && scope.project ? ` · 项目 ${scope.project}` : ''
-  const description = `集群 ${cluster || '未选择'}${projectLabel} · ${alertNamespaceHint(namespace, platform)}`
+  const context = (
+    <>
+      集群 {cluster || '未选择'}
+      {!platform && scope.project ? (
+        <span className="max-sm:block">
+          <span className="max-sm:hidden"> · </span>项目 {scope.project}
+        </span>
+      ) : null}
+    </>
+  )
+  const description = (
+    <span className="[overflow-wrap:anywhere]">
+      {context}
+      <span className="max-sm:block">
+        <span className="max-sm:hidden"> · </span>命名空间 {namespace}
+        <Tooltip title={alertNamespaceHint(namespace, platform)} trigger={['hover', 'focus', 'click']}>
+          <Button type="text" size="small" aria-label="告警范围说明" icon={<Info size={14} />} />
+        </Tooltip>
+      </span>
+    </span>
+  )
   const clusterSelector = showPicker ? (
     <Select
-      className="min-w-[190px]"
+      className="w-[190px] max-w-full"
+      aria-label="选择告警集群"
       value={cluster || undefined}
       placeholder="选择集群"
       options={(clusters.data?.items || []).map((item) => clusterTargetOption(item, item.clusterDisplayName || item.clusterName))}
@@ -56,10 +79,48 @@ export function AlertScope({
     />
   ) : null
 
-  // A switch must discard any open confirmation, form or editor draft, even
-  // when both clusters have an object with the same name.
+  // Refreshing the same target must not unmount a draft. Pause reads and
+  // writes while the service resolves the scope, then remount on a real switch.
+  const refreshing = !platform && scope.loading
   const key = [platform ? 'platform' : `${scope.tenant}/${scope.project}`, cluster, namespace].join('/')
-  return <Fragment key={key}>{children({ cluster, namespace, description, clusterSelector })}</Fragment>
+  return <Fragment key={key}>{children({ cluster, namespace, context, description, refreshing, clusterSelector })}</Fragment>
+}
+
+export function CompactAlertRow({
+  name,
+  disabled,
+  onEdit,
+  onDelete,
+  children,
+}: {
+  name: string
+  disabled: boolean
+  onEdit: () => void
+  onDelete: () => void
+  children: ReactNode
+}) {
+  return (
+    <div className="grid min-w-0 gap-1 [overflow-wrap:anywhere]">
+      <div className="flex items-center justify-between gap-2">
+        <Button type="link" className="min-w-0 !h-auto !p-0 !whitespace-normal" onClick={onEdit} disabled={disabled}>
+          <strong className="text-left">{name}</strong>
+        </Button>
+        <Dropdown
+          trigger={['click']}
+          disabled={disabled}
+          menu={{
+            items: [
+              { key: 'edit', label: '编辑', onClick: onEdit },
+              { key: 'delete', label: '删除', danger: true, onClick: onDelete },
+            ],
+          }}
+        >
+          <Button type="text" icon={<MoreHorizontal size={18} />} aria-label={`${name} 更多操作`} className="shrink-0" />
+        </Dropdown>
+      </div>
+      {children}
+    </div>
+  )
 }
 
 export function AlertDeleteDialog({
@@ -82,14 +143,23 @@ export function AlertDeleteDialog({
       open={Boolean(name)}
       title={title}
       okText="确认删除"
-      okButtonProps={{ danger: true }}
+      okButtonProps={{ danger: true, disabled: target.refreshing }}
       cancelText="取消"
       confirmLoading={pending}
       onCancel={onCancel}
-      onOk={onConfirm}
+      onOk={() => {
+        if (!target.refreshing) onConfirm()
+      }}
     >
-      <p>{target.description}</p>
-      <p>确认删除“{name}”吗？</p>
+      <div className="grid gap-2 [overflow-wrap:anywhere]">
+        <div>
+          确认删除“<strong>{name}</strong>”吗？
+        </div>
+        <div className="text-ink-weak">
+          <div>{target.context}</div>
+          <div>命名空间 {target.namespace}</div>
+        </div>
+      </div>
     </Modal>
   )
 }

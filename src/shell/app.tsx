@@ -7,7 +7,7 @@ import { AuthContext, type AuthState } from './auth-service.ts'
 import { FeatureContext, useFeatureState } from './feature-service.ts'
 import { I18nProvider, useT } from './i18n/react.tsx'
 import { PageShell } from './page-shell.tsx'
-import { useMediaQuery } from './use-media-query.ts'
+import { compactNavigation, useMediaQuery } from './use-media-query.ts'
 import { documentTitleFor } from '@/utils/document-title'
 import { brandName } from '@/utils/brand'
 import { QueryProvider } from './query.tsx'
@@ -89,7 +89,7 @@ function AppContent({ ctx, auth }: { ctx: Context; auth: AuthState }) {
   const activeId = resolved?.id ?? null
   const page = pages.find((entry) => contributionKey(entry.owner, entry.id) === activeId)
   const area = page?.area ?? areaForPath(router.path)
-  const compact = useMediaQuery('(max-width: 760px)')
+  const compact = useMediaQuery(compactNavigation)
   const navProps = useMemo<NavMenuProps>(
     () => ({
       activate: (path) => {
@@ -247,7 +247,9 @@ export function Sidebar({
   const t = useT()
   useFeatureState()
   usePolicyRevision(ctx)
-  const [collapsed, setCollapsed] = useState(readSidebarCollapsed)
+  const narrowDesktop = useMediaQuery('(max-width: 1199px)')
+  const [preference, setCollapsed] = useState(readSidebarCollapsed)
+  const collapsed = preference ?? narrowDesktop
   const [open, setOpen] = useState(false)
   useEffect(() => {
     if (!open) return
@@ -293,11 +295,15 @@ export function Sidebar({
         <Drawer
           title={title}
           placement="left"
-          zIndex={2100}
           size="min(320px, 90vw)"
           closable={false}
           extra={
-            <button type="button" className="rail-button" aria-label={t('shell.nav_collapse')} onClick={() => setOpen(false)}>
+            <button
+              type="button"
+              className="rail-button drawer-dismiss"
+              aria-label={t('shell.nav_collapse')}
+              onClick={() => setOpen(false)}
+            >
               <PanelLeftClose />
             </button>
           }
@@ -466,11 +472,12 @@ export function filterMenuItems(items: readonly UiContribution<NavMenuProps>[], 
   return items.filter(isVisible)
 }
 
-function readSidebarCollapsed(): boolean {
+function readSidebarCollapsed(): boolean | undefined {
   try {
-    return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1'
+    const saved = localStorage.getItem(SIDEBAR_COLLAPSED_KEY)
+    return saved === null ? undefined : saved === '1'
   } catch {
-    return false
+    return undefined
   }
 }
 

@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Segmented, Select, Space, Typography } from 'antd'
+import { Alert, Button, Segmented, Select, Typography } from 'antd'
 import { RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import { monitorApi } from '@/api/observability'
 import { useScopeState } from '@/shell/scope-service'
+import { useCompactLayout } from '@/shell/use-media-query'
 import { ErrorState, EmptyState, LoadingState } from '@/shell/components/feedback.tsx'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { Metric, MetricGroup, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
@@ -123,6 +124,7 @@ export function DashboardPage() {
   const scope = useScopeState()
   const queryClient = useQueryClient()
   const [rangeMinutes, setRangeMinutes] = useState(60)
+  const compact = useCompactLayout(600)
   const [refreshMs, setRefreshMs] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
   const ready = Boolean(scope.cluster && scope.namespace)
@@ -173,12 +175,22 @@ export function DashboardPage() {
       />
       <Panel className="mb-4">
         <PanelBody>
-          <Space wrap>
+          <div className={compact ? 'grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2' : 'flex items-center gap-3'}>
             <Typography.Text type="secondary">时间范围</Typography.Text>
-            <Segmented value={rangeMinutes} options={RANGES} onChange={(value) => setRangeMinutes(Number(value))} />
+            {compact ? (
+              <Select aria-label="时间范围" value={rangeMinutes} options={RANGES} onChange={setRangeMinutes} />
+            ) : (
+              <Segmented value={rangeMinutes} options={RANGES} onChange={(value) => setRangeMinutes(Number(value))} />
+            )}
             <Typography.Text type="secondary">自动刷新</Typography.Text>
-            <Select className="w-[130px]" value={refreshMs} options={REFRESH} onChange={setRefreshMs} />
-          </Space>
+            <Select
+              aria-label="自动刷新"
+              className={compact ? 'w-full' : 'w-[130px]'}
+              value={refreshMs}
+              options={REFRESH}
+              onChange={setRefreshMs}
+            />
+          </div>
         </PanelBody>
       </Panel>
       {!scope.cluster ? (

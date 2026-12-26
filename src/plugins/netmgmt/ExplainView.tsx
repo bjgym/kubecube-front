@@ -76,7 +76,7 @@ export function ExplainView({
   const verdictTone = verdict === 'allowed' ? 'success' : verdict === 'denied' ? 'danger' : 'warning'
 
   return (
-    <section className="grid gap-3" data-testid="explain-view">
+    <section className="grid grid-cols-1 gap-3" data-testid="explain-view">
       <div className="flex flex-wrap items-center gap-2">
         <StatusBadge tone="info">工作负载连通性诊断</StatusBadge>
         <Typography.Text type="secondary">结论仅基于调用者可见的标准 NetworkPolicy，不对方向或具体规则做归属。</Typography.Text>
@@ -94,7 +94,7 @@ export function ExplainView({
       <Alert type="info" showIcon message="多副本结果不一致时返回未知；路径可跨命名空间，因此请求固定使用集群级解释。" />
       <Panel>
         <PanelBody>
-          <div className="grid gap-3">
+          <div className="@container grid grid-cols-1 gap-3">
             <WorkloadFields
               label="来源工作负载"
               values={form}
@@ -107,7 +107,7 @@ export function ExplainView({
               side="to"
               onChange={(patch) => setForm((current) => ({ ...current, ...patch }))}
             />
-            <div className="grid gap-2 md:grid-cols-[minmax(180px,1fr)_110px_auto]">
+            <div className="grid grid-cols-1 gap-2 @min-[450px]:grid-cols-[minmax(180px,1fr)_110px_auto]">
               <Input
                 value={form.port}
                 placeholder="端口（可选，留空表示全部）"
@@ -211,9 +211,9 @@ function WorkloadFields({
   const kind = values[`${side}Kind`]
   const name = values[`${side}Name`]
   return (
-    <section className="grid gap-2">
+    <section className="@container grid grid-cols-1 gap-2">
       <Typography.Text strong>{label}</Typography.Text>
-      <div className="grid gap-2 md:grid-cols-[minmax(180px,1fr)_180px_minmax(180px,1fr)]">
+      <div className="grid grid-cols-1 gap-2 @min-[560px]:grid-cols-[minmax(180px,1fr)_180px_minmax(180px,1fr)]">
         <Input value={namespace} placeholder="命名空间" onChange={(event) => onChange({ [`${side}Namespace`]: event.target.value })} />
         <Select
           value={kind}

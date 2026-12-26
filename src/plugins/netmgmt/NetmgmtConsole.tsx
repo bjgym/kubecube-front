@@ -1,9 +1,10 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { Button, Segmented } from 'antd'
+import { Button, Segmented, Select } from 'antd'
 import { Network, RefreshCw } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { Section } from '@/shell/components/primitives.tsx'
 import { StatusBadge } from '@/shell/components/feedback.tsx'
+import { useCompactLayout } from '@/shell/use-media-query'
 import { createApi, type ApiClient } from './domain/api'
 import { normalizeCoverage } from './domain/normalize'
 import type { Coverage } from './domain/types'
@@ -28,6 +29,7 @@ const baseViews: Array<{ value: ConsoleView; label: string }> = [
 
 export function NetmgmtConsole({ ctx, cluster, namespace }: { ctx?: Context; cluster: string; namespace?: string }) {
   const readOnly = Boolean(namespace?.trim())
+  const compact = useCompactLayout(700)
   const context = useMemo(() => ({ cluster, namespace: namespace?.trim() || undefined, apiBase: '/api/v1/netmgmt' }), [cluster, namespace])
   const api = useMemo<ApiClient>(
     () =>
@@ -54,7 +56,7 @@ export function NetmgmtConsole({ ctx, cluster, namespace }: { ctx?: Context; clu
 
   return (
     <Section
-      className="grid gap-3"
+      className="grid min-w-0 grid-cols-1 gap-3 [overflow-wrap:anywhere]"
       title={
         <span className="flex items-center gap-2">
           <Network size={18} /> 网络管理
@@ -62,7 +64,7 @@ export function NetmgmtConsole({ ctx, cluster, namespace }: { ctx?: Context; clu
       }
       description="网络策略只读分析与变更预览；派生结果不代表真实流量。"
       extra={
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 [&_.ant-tag]:max-w-full [&_.ant-tag]:!whitespace-normal">
           <StatusBadge tone="info">集群 {cluster}</StatusBadge>
           {readOnly ? (
             <StatusBadge tone="warning">命名空间 {namespace} · 只读</StatusBadge>
@@ -82,19 +84,17 @@ export function NetmgmtConsole({ ctx, cluster, namespace }: { ctx?: Context; clu
         </div>
       }
     >
-      <div data-testid="netmgmt-console" className="grid gap-3">
+      <div data-testid="netmgmt-console" className="grid min-w-0 grid-cols-1 gap-3">
         <CoverageBanner
           coverage={coverage ?? awaitingCoverage}
           title={coverage ? undefined : '当前视图尚未形成覆盖检查结果；请在选择分析视图后查看服务端覆盖事实。'}
         />
 
-        <Segmented
-          value={view}
-          options={views.map((item) => ({ label: item.label, value: item.value }))}
-          onChange={(value) => {
-            setView(value as ConsoleView)
-          }}
-        />
+        {compact ? (
+          <Select<ConsoleView> aria-label="网络管理视图" value={view} options={views} onChange={setView} />
+        ) : (
+          <Segmented<ConsoleView> value={view} options={views} onChange={setView} />
+        )}
 
         {view === 'graph' ? (
           <GraphView

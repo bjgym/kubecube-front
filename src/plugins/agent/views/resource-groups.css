@@ -81,6 +81,11 @@
   background: var(--color-lane);
 }
 
+.resource-groups-table.resource-groups-compact .resource-group-members-row > .ant-table-cell,
+.resource-groups-table.resource-groups-compact .resource-group-members-row:hover > .ant-table-cell {
+  padding: 4px 8px 8px;
+}
+
 .member-list-expanded {
   overflow: hidden;
   border: 1px solid var(--color-line-soft);

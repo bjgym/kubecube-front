@@ -35,7 +35,7 @@ async function chooseTag(page: Page, dialog: Locator, field: string, value: stri
 test('a resource group carries and edits a template policy', async ({ page }) => {
   const groupName = `tpl-policy-e2e-${Date.now().toString(36)}`
   const displayName = '模板策略测试组'
-  await login(page, `/control/agent?${scope}`)
+  await login(page, `/control/agent/resource-groups?${scope}`)
   await page.locator('[data-test="create-resource-group"]').click()
   const dialog = page.getByRole('dialog', { name: '新建资源组' })
   await expect(dialog).toBeVisible()

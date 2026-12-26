@@ -60,14 +60,14 @@ export function PoliciesView({
   const policyError = policies.error ? classifyFailure(policies.error) : null
 
   return (
-    <section className="grid gap-3" data-testid="policies-view">
+    <section className="grid grid-cols-1 gap-3" data-testid="policies-view">
       <div className="flex flex-wrap items-center gap-2">
         <Typography.Text strong>命名空间</Typography.Text>
         {fixedNamespace ? (
           <StatusBadge tone="info">{fixedNamespace}</StatusBadge>
         ) : namespaceError ? (
           <Input
-            className="w-64"
+            className="w-64 max-w-full"
             value={listingAll ? '' : selectedNamespace}
             placeholder="手动输入命名空间"
             onChange={(event) => setSelectedNamespace(event.target.value)}
@@ -75,7 +75,7 @@ export function PoliciesView({
         ) : (
           <Select
             showSearch
-            className="w-64"
+            className="w-64 max-w-full"
             value={selectedNamespace || effectiveNamespace || undefined}
             placeholder="选择命名空间"
             loading={namespaces.isLoading}

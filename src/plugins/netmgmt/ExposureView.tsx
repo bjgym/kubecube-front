@@ -1,4 +1,5 @@
-import { Alert, Button, Segmented, Space, Table, Tag, Typography } from 'antd'
+import { Alert, Button, Segmented, Select, Space, Table, Tag, Typography } from 'antd'
+import { useCompactLayout } from '@/shell/use-media-query'
 import { RefreshCw, ShieldAlert } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
@@ -26,6 +27,7 @@ export function ExposureView({
   readOnly: boolean
 }) {
   const [filter, setFilter] = useState<ExposureFilter>('all')
+  const compact = useCompactLayout(360)
   const query: AnalysisQuery = namespace ? { scope: 'namespace', namespace } : { scope: 'cluster' }
   const exposure = useQuery({
     queryKey: ['netmgmt', 'exposure', cluster, query.scope, query.namespace],
@@ -40,6 +42,11 @@ export function ExposureView({
   const unknown = exposure.data?.unknown ?? []
   const unprotected = rows.filter((row) => !row.ingressProtected || !row.egressProtected)
   const hostNetwork = rows.filter((row) => row.hostNetwork)
+  const filters = [
+    { label: `全部 ${rows.length}`, value: 'all' },
+    { label: `无保护 ${unprotected.length}`, value: 'unprotected' },
+    { label: `hostNetwork ${hostNetwork.length}`, value: 'hostNetwork' },
+  ]
   const visibleRows = filter === 'unprotected' ? unprotected : filter === 'hostNetwork' ? hostNetwork : rows
   const error = exposure.error ? classifyFailure(exposure.error) : null
   const highlights = rows.filter(
@@ -52,17 +59,13 @@ export function ExposureView({
   )
 
   return (
-    <section className="grid gap-3" data-testid="exposure-view">
+    <section className="grid grid-cols-1 gap-3" data-testid="exposure-view">
       <div className="flex flex-wrap items-center gap-2">
-        <Segmented
-          value={filter}
-          options={[
-            { label: `全部 ${rows.length}`, value: 'all' },
-            { label: `无保护 ${unprotected.length}`, value: 'unprotected' },
-            { label: `hostNetwork ${hostNetwork.length}`, value: 'hostNetwork' },
-          ]}
-          onChange={(value) => setFilter(value as ExposureFilter)}
-        />
+        {compact ? (
+          <Select<ExposureFilter> aria-label="暴露面筛选" className="w-full" value={filter} options={filters} onChange={setFilter} />
+        ) : (
+          <Segmented value={filter} options={filters} onChange={(value) => setFilter(value as ExposureFilter)} />
+        )}
         <StatusBadge tone="info">{readOnly ? '命名空间只读' : '集群暴露面分析'}</StatusBadge>
         <Button
           className="ml-auto"

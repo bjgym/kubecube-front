@@ -311,6 +311,7 @@ test('a normal cluster keeps the full agent centre with approvals, policies and 
   await expect(sidebar.getByRole('button', { name: '审批', exact: true })).toBeVisible()
   await expect(sidebar.getByRole('button', { name: '策略', exact: true })).toBeVisible()
   await expect(sidebar.getByRole('button', { name: '授权', exact: true })).toHaveCount(0)
+  await sidebar.getByRole('button', { name: '资源组', exact: true }).click()
 
   const guide = page.locator('[data-test="agent-guide"]')
   await expect(guide.locator('.ant-steps-item')).toHaveCount(4)
