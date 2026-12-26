@@ -1200,6 +1200,8 @@ test('the add-member dialog offers searchable namespace candidates and the membe
   await expect(dialog.locator('[data-test="declare-member-select"]')).toContainText('在线商城金丝雀环境')
   await expect(dialog.locator('[data-test="declare-member-kind"]')).toContainText('AgentEnvironment')
   await expect(dialog.locator('[data-test="declare-member-api-version"]')).toContainText('app.kubecube.io/v1')
+  // The tags picker stays open for another selection. Leave it before submitting.
+  await objectInput.press('Tab')
 
   await dialog.getByRole('button', { name: '添加成员', exact: true }).click()
   await expect(page.getByText('已添加成员 AgentEnvironment/env-shop-web-canary，控制器观测后状态会更新')).toBeVisible()
@@ -1234,6 +1236,7 @@ test('the add-member dialog adds several anchors in one submission', async ({ pa
   const picker = dialog.locator('[data-test="declare-member-select"]')
   await expect(picker).toContainText('在线商城金丝雀环境')
   await expect(picker).toContainText('订单服务预览环境')
+  await input.press('Tab')
 
   await dialog.getByRole('button', { name: '添加成员', exact: true }).click()
   await expect(
@@ -1263,6 +1266,7 @@ test('a failed anchor in a multi-add stays selected for retry', async ({ page })
     .click()
   await input.fill('env-missing')
   await input.press('Enter')
+  await input.press('Tab')
   await dialog.getByRole('button', { name: '添加成员', exact: true }).click()
 
   await expect(page.getByText('已添加 1 个成员，1 个未添加，请修正后重试')).toBeVisible()
