@@ -6,7 +6,8 @@ import { serviceFormAdapter, type ServiceForm } from '@/domain/resource-editor/a
 import { mergeIngressSpec, type IngressRuleForm, type IngressTlsForm } from '@/domain/ingress'
 import { containerToForm, newContainer, podFormFromSpec, type ContainerForm, type WorkloadPodForm } from '@/domain/workload'
 import { buildWorkloadSpec, isWorkloadKey } from '@/domain/workload-spec'
-import { logConfigFormFromResource, logConfigSpec } from '@/domain/logconfig-form'
+import { validBackendPort } from './service'
+import { logConfigFormFromResource, logConfigSpec, logConfigProblem } from '@/domain/logconfig-form'
 import type { LogConfigForm } from '@/domain/logconfig-form'
 import type { KubeResource } from '@/types/api'
 import { applyFormChanges } from './resource-draft'
@@ -96,7 +97,7 @@ export function guideState(config: ResourceConfig, existing: KubeResource | unde
               path: String(path.path || '/'),
               pathType: path.pathType || 'Prefix',
               serviceName: String(record(record(path.backend).service).name || ''),
-              servicePort: Number(record(record(record(path.backend).service).port).number || 80),
+              servicePort: path.backend?.service?.port?.name ?? path.backend?.service?.port?.number ?? 80,
             }
           }),
         }
@@ -122,7 +123,7 @@ export function guideState(config: ResourceConfig, existing: KubeResource | unde
       ? Object.entries(existing.data).map(([key, value]) => ({ key, value }))
       : [{ key: 'app.properties', value: 'key=value' }],
     ingress: {
-      className: String(spec.ingressClassName || 'nginx'),
+      className: String(spec.ingressClassName ?? (existing ? '' : 'nginx')),
       rules: ingressRules,
       tls: Array.isArray(spec.tls)
         ? spec.tls.map((tlsValue: unknown) => {
@@ -224,9 +225,16 @@ export function formObject(config: ResourceConfig, state: GuideState, source?: K
   const next = buildGuidedResource(config, state, source, editing)
   if (!source) return next
   const initial = buildGuidedResource(config, guideState(config, source, state.base.namespace), source, editing)
-  return applyFormChanges(source, initial, next)
+  const merged = applyFormChanges(source, initial, next)
+  if (config.key === 'services' && state.service?.serviceType === 'ExternalName') merged.spec = next.spec
+  return merged
 }
 
+export function rowProblem(rows: Array<{ key: string }>, index: number) {
+  const key = rows[index]?.key
+  if (!key || !/^[A-Za-z0-9._-]+$/.test(key) || key === '.' || key.startsWith('..')) return '请填写有效的键名'
+  if (rows.some((row, i) => i !== index && row.key === key)) return '键名重复，不能覆盖另一行'
+}
 export function guideIssue(config: ResourceConfig, state: GuideState, source?: KubeResource): GuideIssue | undefined {
   const name = state.base.name
   if (!/^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/.test(name) || name.length > 253 || name.includes('..'))
@@ -237,6 +245,84 @@ export function guideIssue(config: ResourceConfig, state: GuideState, source?: K
   ] as const) {
     if (rows.some((v, i) => !v.key.trim() || rows.findIndex((item) => item.key === v.key) !== i))
       return { message: '标签键不能为空或重复', target: type + '-labels' }
+  }
+  if (config.key === 'logconfigs') {
+    const message = logConfigProblem(state.logConfig)
+    if (message)
+      return {
+        message,
+        target: message.includes('路径')
+          ? 'log-file'
+          : message.includes('正则')
+            ? 'log-pattern'
+            : message.includes('时长')
+              ? 'log-duration'
+              : 'log-fields',
+      }
+  }
+  if (config.key === 'services' && state.service) {
+    const svc = state.service
+    if (svc.serviceType === 'ExternalName') {
+      if (!svc.serviceExternalName.trim()) return { message: '请填写 ExternalName 对应的 DNS 名称', target: 'external-name' }
+    } else {
+      if (!svc.servicePorts.length) return { message: '请至少配置一条服务端口映射', target: 'add-port' }
+      for (const [i, p] of svc.servicePorts.entries()) {
+        if (
+          !validBackendPort(p.port) ||
+          !validBackendPort(p.targetPort) ||
+          (svc.servicePorts.length > 1 && !p.name) ||
+          svc.servicePorts.some(
+            (row, j) => j !== i && ((row.name && row.name === p.name) || (row.port === p.port && p.protocol === row.protocol)),
+          )
+        )
+          return {
+            message: '映射第 ' + (i + 1) + ' 行需填写独立端口名称、1–65535 服务端口和有效的数字或命名目标端口',
+            target: 'service-port-' + i,
+          }
+      }
+    }
+  }
+  if (config.key === 'ingresses') {
+    for (const [i, rule] of state.ingress.rules.entries()) {
+      for (const [j, path] of rule.paths.entries())
+        if (
+          !path.serviceName ||
+          !validBackendPort(path.servicePort) ||
+          (!path.path.startsWith('/') && path.pathType !== 'ImplementationSpecific')
+        )
+          return {
+            message: '规则 ' + (i + 1) + ' 第 ' + (j + 1) + ' 条路径需补全服务和命名或数字端口，路径以 / 开头',
+            target: 'route-' + i + '-' + j,
+          }
+    }
+    const missing = state.ingress.tls.findIndex((tls) => tls.hosts.trim() && !tls.secretName.trim())
+    if (missing >= 0) return { message: 'TLS 第 ' + (missing + 1) + ' 行缺少证书', target: 'tls-' + missing }
+  }
+  if (config.key === 'persistentvolumeclaims' && !/^\d+(?:\.\d+)?(?:[EPTGMK]i?|[mk])?$/.test(state.pvc.storage))
+    return { message: '请填写存储容量，如 20Gi', target: 'pvc-storage' }
+  if (config.key === 'configmaps' || (config.key === 'secrets' && state.secret?.secretType === 'Opaque')) {
+    const rows = config.key === 'secrets' ? state.secret!.data : state.data
+    for (const [i, row] of rows.entries()) {
+      const error = rowProblem(rows, i)
+      if (error) return { message: '第 ' + (i + 1) + ' 行' + error, target: 'data-' + i }
+      if ('intent' in row && row.intent === 'replace' && !row.value)
+        return { message: '替换值不能为空，如需空值请选择置空', target: 'replacement-' + i }
+    }
+  }
+  if (config.key === 'secrets' && state.secret) {
+    const s = state.secret
+    if (s.secretType === 'kubernetes.io/tls' && (!source || s.tlsMode === 'replace') && (!s.tlsCrt.trim() || !s.tlsKey.trim()))
+      return { message: '请输入完整证书与私钥', target: 'tls-crt' }
+    if (s.secretType === 'kubernetes.io/dockerconfigjson' && !s.registryUnsupported) {
+      const server = s.registryServer.trim()
+      if (
+        !server ||
+        (server !== s.registryOriginal && Object.hasOwn(s.registryConfig?.auths || {}, server)) ||
+        !s.registryUsername ||
+        !s.registryPassword
+      )
+        return { message: '请填写唯一仓库地址、用户名和密码', target: 'registry-server' }
+    }
   }
   if (isWorkloadKey(config.key)) {
     if (

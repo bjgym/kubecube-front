@@ -15,6 +15,9 @@ export interface LogConfigForm {
   /** `dockerStdout` collects the container's stdout; `k8sLogfile` reads a path. */
   type: 'dockerStdout' | 'k8sLogfile'
   path: string
+  extraPaths?: string[]
+  extraInputs?: LogConfigInput[]
+  primaryName?: string
   containerName: string
   labelSelector: Array<{ key: string; value: string }>
   matchFields: Array<{ key: string; value: string }>
@@ -67,6 +70,9 @@ export function logConfigFormFromResource(resource: KubeResource | undefined): L
           ? 'k8sLogfile'
           : 'dockerStdout'
   form.path = form.type === 'k8sLogfile' ? String(paths[0] || spec.path || '') : ''
+  form.primaryName = first.name
+  form.extraPaths = paths.slice(1)
+  form.extraInputs = inputs.slice(1)
   form.containerName = String(first.containerName || '')
   form.matchFields = Object.entries(record(first.matchFields)).map(([key, value]) => ({
     key,
@@ -105,10 +111,10 @@ export function logConfigInput(form: LogConfigForm): LogConfigInput {
     if (row.key.trim()) fields[row.key.trim()] = row.value
   }
   return {
-    name: '',
+    name: form.primaryName || '',
     // A log-file config without a path collects stdout anyway, which is the
     // silent default this wizard exists to remove.
-    paths: form.type === 'dockerStdout' ? ['stdout'] : form.path.trim() ? [form.path.trim()] : [],
+    paths: form.type === 'dockerStdout' ? ['stdout'] : form.path.trim() ? [form.path.trim(), ...(form.extraPaths || [])] : [],
     ...(form.type === 'k8sLogfile' && form.containerName.trim() ? { containerName: form.containerName.trim() } : {}),
     matchFields,
     fields,
@@ -135,7 +141,7 @@ export function logConfigSpec(form: LogConfigForm): Record<string, unknown> {
     type: form.type,
     ...(form.type === 'k8sLogfile' && form.path.trim() ? { path: form.path.trim() } : {}),
     labelSelector: selector,
-    inputs: [logConfigInput(form)],
+    inputs: [logConfigInput(form), ...(form.extraInputs ?? [])],
   }
 }
 
@@ -143,8 +149,42 @@ export function logConfigSpec(form: LogConfigForm): Record<string, unknown> {
 export function logConfigProblem(form: LogConfigForm): string | null {
   if (form.type === 'k8sLogfile' && !form.path.trim()) return '采集日志文件需要填写文件路径'
   if (form.multilineActive && !form.multilinePattern.trim()) return '开启多行合并后必须填写起始正则'
+  if (form.multilineActive) {
+    try {
+      new RegExp(form.multilinePattern)
+    } catch {
+      return '多行起始正则格式不正确'
+    }
+  }
   if (form.ignoreOlder.trim() && !/^\d+[smhd]$/.test(form.ignoreOlder.trim())) return '忽略早于的时间请写成 30m、6h、7d 这样的时长'
   if (form.retainDays < 0 || form.retainNum < 0) return '保留天数与保留条数不能为负数'
   for (const row of form.matchFields) if (!row.key.trim() && row.value.trim()) return '匹配字段需要填写字段名'
   return null
+}
+
+export function parseLogSample(form: LogConfigForm, sample: string) {
+  const re = form.multilineActive ? new RegExp(form.multilinePattern) : null
+  const messages: string[] = []
+  for (const line of sample.split(/\r?\n/)) {
+    if (!messages.length || !re || re.test(line)) messages.push(line)
+    else messages[messages.length - 1] += '\n' + line
+  }
+  return messages.map((message) => {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(message)
+    } catch {
+      parsed = { message }
+    }
+    const fields = Object.fromEntries(
+      form.fields
+        .filter((f) => f.key)
+        .map((f) => {
+          const keys = f.value.replace(/^json\./, '').split('.')
+          const value = keys.reduce<unknown>((prev, key) => (Object.hasOwn(record(prev), key) ? record(prev)[key] : undefined), parsed)
+          return [f.key, value ?? '未匹配']
+        }),
+    )
+    return { message, fields }
+  })
 }

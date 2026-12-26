@@ -46,7 +46,10 @@ function fillForm(resource: KubeResource): ServiceForm {
     servicePorts: (Array.isArray(spec?.ports) ? spec.ports : []).map((port: Record<string, any>) => ({
       name: String(port.name || ''),
       port: Number(port.port || 80),
-      targetPort: Number(port.targetPort || port.port || 8080),
+      targetPort: port.targetPort ?? port.port ?? 8080,
+      raw: Object.fromEntries(
+        Object.entries(port).filter(([key]) => !['name', 'port', 'targetPort', 'protocol', 'nodePort'].includes(key)),
+      ),
       protocol: port.protocol || 'TCP',
       nodePort: port.nodePort ? Number(port.nodePort) : undefined,
     })),

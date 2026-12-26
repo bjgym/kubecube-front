@@ -2,7 +2,7 @@ export interface IngressPathForm {
   path: string
   pathType: 'Prefix' | 'Exact' | 'ImplementationSpecific'
   serviceName: string
-  servicePort: number
+  servicePort: number | string
 }
 
 export interface IngressRuleForm {
@@ -22,6 +22,21 @@ export interface IngressSpecInput {
   editing: boolean
 }
 
+export function ingressMappings(spec: Record<string, any>) {
+  return (spec.rules ?? []).flatMap((rule: Record<string, any>) =>
+    (rule.http?.paths ?? []).map((p: Record<string, any>) => {
+      const service = p.backend?.service
+      const cert = (spec.tls ?? []).find((tls: Record<string, any>) => tls.hosts?.includes(rule.host))
+      return [
+        rule.host || '*',
+        p.path || '/',
+        service?.name ?? '—',
+        service?.port?.number ?? service?.port?.name ?? '—',
+        cert?.secretName || '未配置',
+      ].join(' · ')
+    }),
+  ) as string[]
+}
 export function mergeIngressSpec(spec: Record<string, any>, input: IngressSpecInput): Record<string, any> {
   const rules = input.rules
     .filter((rule) => rule.host || rule.paths.some((path) => path.path || path.serviceName))
@@ -36,7 +51,7 @@ export function mergeIngressSpec(spec: Record<string, any>, input: IngressSpecIn
             backend: {
               service: {
                 name: path.serviceName,
-                port: { number: path.servicePort },
+                port: typeof path.servicePort === 'string' ? { name: path.servicePort } : { number: path.servicePort },
               },
             },
           })),

@@ -1,7 +1,8 @@
 export interface ServicePortForm {
   name: string
   port: number
-  targetPort: number
+  targetPort: string | number
+  raw?: Record<string, unknown>
   protocol: 'TCP' | 'UDP' | 'SCTP'
   nodePort?: number
 }
@@ -18,6 +19,14 @@ export interface ServiceSpecInput {
   externalName?: string
 }
 
+export function namedOrNumericPort(value: string): number | string {
+  return /^\d+$/.test(value) ? Number(value) : value
+}
+export function validBackendPort(value: number | string) {
+  return typeof value === 'number'
+    ? Number.isInteger(value) && value > 0 && value <= 65535
+    : value.length <= 15 && /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(value) && /[a-z]/.test(value) && !value.includes('--')
+}
 export function serviceSelectorFromWorkload(spec: Record<string, any>): Record<string, string> {
   const selector = spec?.selector?.matchLabels || spec?.selector || {}
   if (!selector || typeof selector !== 'object' || Array.isArray(selector)) return {}
@@ -32,6 +41,7 @@ export function mergeServiceSpec(spec: Record<string, any>, input: ServiceSpecIn
     ports: input.ports
       .filter((port) => port.port)
       .map((port) => ({
+        ...port.raw,
         ...(port.name ? { name: port.name } : {}),
         port: port.port,
         targetPort: port.targetPort || port.port,
@@ -48,8 +58,25 @@ export function mergeServiceSpec(spec: Record<string, any>, input: ServiceSpecIn
   else delete next.externalName
   if (input.externalIPs.length) next.externalIPs = input.externalIPs
   else delete next.externalIPs
-  if (input.type === 'ExternalName') delete next.selector
-  else if (Object.keys(selector).length || input.editing) next.selector = selector
+  if (input.type === 'ExternalName') {
+    for (const field of [
+      'selector',
+      'ports',
+      'externalIPs',
+      'sessionAffinity',
+      'sessionAffinityConfig',
+      'clusterIP',
+      'clusterIPs',
+      'ipFamilies',
+      'ipFamilyPolicy',
+      'internalTrafficPolicy',
+      'externalTrafficPolicy',
+      'allocateLoadBalancerNodePorts',
+      'healthCheckNodePort',
+      'loadBalancerClass',
+    ])
+      delete next[field]
+  } else if (Object.keys(selector).length || input.editing) next.selector = selector
   else delete next.selector
   if (!next.sessionAffinityConfig) delete next.sessionAffinityConfig
   return next

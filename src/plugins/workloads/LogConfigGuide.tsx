@@ -1,7 +1,8 @@
+import { useState, useEffect } from 'react'
 import { Button, Collapse, Input, InputNumber, Select, Switch, Typography } from 'antd'
 import { Minus, Plus } from 'lucide-react'
 import { Field, FieldGrid, GroupTitle, RowGrid } from '@/shell/components/primitives.tsx'
-import { logConfigProblem, type LogConfigForm } from '@/domain/logconfig-form'
+import { logConfigSpec, logConfigProblem, type LogConfigForm } from '@/domain/logconfig-form'
 
 /**
  * Creating a LogConfig was bare YAML with `spec: {}`, which the service accepts
@@ -9,11 +10,43 @@ import { logConfigProblem, type LogConfigForm } from '@/domain/logconfig-form'
  * they did not describe and cannot see. The wizard asks the seven groups the
  * Vue one asked, and answers with a spec the serializer already understands.
  */
-export function LogConfigGuide({ state, onChange }: { state: LogConfigForm; onChange: (next: LogConfigForm) => void }) {
+export function LogConfigGuide({
+  state,
+  onChange,
+  expand,
+}: {
+  state: LogConfigForm
+  onChange: (next: LogConfigForm) => void
+  expand?: boolean
+}) {
+  const [sample, setSample] = useState('{"level":"info","message":"started"}')
+  const [preview, setPreview] = useState('')
+  const [run, setRun] = useState(false)
+  useEffect(() => {
+    if (!run) return
+    const worker = new Worker(new URL('./log-sample.worker.ts', import.meta.url), { type: 'module' })
+    const finish = (text: string) => {
+      setPreview(text)
+      setRun(false)
+    }
+    worker.onmessage = ({ data }) => finish(JSON.stringify(data, null, 2))
+    worker.onerror = () => finish('解析失败，请检查样例与规则')
+    const timer = window.setTimeout(() => finish('解析超时，请简化规则或缩短样例'), 2000)
+    worker.postMessage({ state, sample })
+    return () => {
+      window.clearTimeout(timer)
+      worker.terminate()
+    }
+  }, [run, state, sample])
   const patch = (next: Partial<LogConfigForm>) => onChange({ ...state, ...next })
   const problem = logConfigProblem(state)
   return (
     <>
+      <p className="mb-2">表单编辑第一项输入。其他路径、输入及字段会保留，如需修改可切换至 YAML。</p>
+      <details>
+        <summary>查看全部采集路径、容器和匹配规则（{1 + (state.extraInputs?.length || 0)} 项输入）</summary>
+        <pre className="max-h-64 overflow-auto">{JSON.stringify(logConfigSpec(state), null, 2)}</pre>
+      </details>
       <FieldGrid>
         <Field label="采集类型">
           <Select
@@ -28,7 +61,12 @@ export function LogConfigGuide({ state, onChange }: { state: LogConfigForm; onCh
         {state.type === 'k8sLogfile' ? (
           <>
             <Field label="文件路径">
-              <Input value={state.path} placeholder="/var/log/app.log" onChange={(event) => patch({ path: event.target.value })} />
+              <Input
+                id="log-file"
+                value={state.path}
+                placeholder="/var/log/app.log"
+                onChange={(event) => patch({ path: event.target.value })}
+              />
             </Field>
             <Field label="容器名（可选）">
               <Input
@@ -72,6 +110,7 @@ export function LogConfigGuide({ state, onChange }: { state: LogConfigForm; onCh
       </Button>
 
       <Collapse
+        defaultActiveKey={expand ? ['advanced'] : []}
         size="small"
         className="mt-3"
         items={[
@@ -84,6 +123,7 @@ export function LogConfigGuide({ state, onChange }: { state: LogConfigForm; onCh
                 {state.matchFields.map((row, index) => (
                   <RowGrid className="mb-2" key={`match-${index}`}>
                     <Input
+                      id={index === 0 ? 'log-fields' : undefined}
                       value={row.key}
                       placeholder="匹配字段名，例如 app"
                       onChange={(event) =>
@@ -152,6 +192,7 @@ export function LogConfigGuide({ state, onChange }: { state: LogConfigForm; onCh
                   {state.multilineActive ? (
                     <Field label="起始行正则">
                       <Input
+                        id="log-pattern"
                         value={state.multilinePattern}
                         placeholder={'^\\d{4}-\\d{2}-\\d{2}'}
                         onChange={(event) => patch({ multilinePattern: event.target.value })}
@@ -159,7 +200,12 @@ export function LogConfigGuide({ state, onChange }: { state: LogConfigForm; onCh
                     </Field>
                   ) : null}
                   <Field label="忽略早于（ignoreOlder）">
-                    <Input value={state.ignoreOlder} placeholder="6h" onChange={(event) => patch({ ignoreOlder: event.target.value })} />
+                    <Input
+                      id="log-duration"
+                      value={state.ignoreOlder}
+                      placeholder="6h"
+                      onChange={(event) => patch({ ignoreOlder: event.target.value })}
+                    />
                   </Field>
                   <Field label="排除文件" full>
                     <Select
@@ -186,6 +232,21 @@ export function LogConfigGuide({ state, onChange }: { state: LogConfigForm; onCh
         ]}
       />
 
+      <Field label="样例日志（浏览器内预览多行合并与 JSON 路径提取）" full>
+        <Input.TextArea
+          rows={3}
+          value={sample}
+          maxLength={8192}
+          onChange={(e) => {
+            setSample(e.target.value)
+            setPreview('')
+          }}
+        />
+        <Button disabled={!!problem || !sample.trim()} loading={run} onClick={() => setRun(true)}>
+          预览解析结果
+        </Button>
+        {preview && <pre className="max-h-64 overflow-auto">{preview}</pre>}
+      </Field>
       {problem ? (
         <div className="col-span-full mt-3">
           <Typography.Text type="danger">{problem}</Typography.Text>

@@ -4,7 +4,11 @@ import { buildBaseResource, newResourceFormBase, resourceFormBase, validateResou
 import type { KeyValue, ResourceFormAdapter, ResourceFormBase } from '../types'
 
 export interface SecretForm extends ResourceFormBase {
-  data: KeyValue[]
+  data: Array<KeyValue & { fresh?: boolean; intent?: 'keep' | 'replace' | 'empty' | 'delete' }>
+  tlsMode?: 'keep' | 'view' | 'replace'
+  registryConfig?: { auths?: Record<string, Record<string, string>>; [key: string]: unknown }
+  registryOriginal?: string
+  registryUnsupported?: boolean
   secretType: string
   tlsCrt: string
   tlsKey: string
@@ -16,7 +20,7 @@ export interface SecretForm extends ResourceFormBase {
 
 const secretKind = getResourceConfig('secrets')!
 
-function decodeBase64(value: string | undefined): string {
+export function decodeBase64(value: string | undefined): string {
   if (!value) return ''
   try {
     return new TextDecoder().decode(Uint8Array.from(atob(value), (character) => character.charCodeAt(0)))
@@ -58,7 +62,10 @@ function fillForm(resource: KubeResource): SecretForm {
   if (dockerConfig) {
     try {
       const parsed = JSON.parse(dockerConfig) as { auths?: Record<string, Record<string, string>> }
+      form.registryConfig = parsed
       const [server, auth] = Object.entries(parsed.auths || {})[0] || []
+      form.registryOriginal = server
+      form.registryUnsupported = !server || !auth || (!auth.username && !auth.password)
       if (server && auth) {
         form.registryServer = server
         form.registryUsername = auth.username || ''
@@ -66,6 +73,7 @@ function fillForm(resource: KubeResource): SecretForm {
         form.registryEmail = auth.email || ''
       }
     } catch {
+      form.registryUnsupported = true
       form.registryServer = 'https://index.docker.io/v1/'
     }
   }
@@ -88,26 +96,38 @@ function buildResource(form: SecretForm, existing?: KubeResource): KubeResource 
   } else if (form.secretType === 'kubernetes.io/dockerconfigjson') {
     if (form.registryUsername || form.registryPassword) {
       const server = form.registryServer.trim() || 'https://index.docker.io/v1/'
+      const auths = { ...form.registryConfig?.auths }
+      const original = form.registryOriginal ? auths[form.registryOriginal] : undefined
+      if (form.registryOriginal) delete auths[form.registryOriginal]
+      const pair = new TextEncoder().encode(form.registryUsername + ':' + form.registryPassword)
       base.stringData = {
         '.dockerconfigjson': JSON.stringify({
+          ...form.registryConfig,
           auths: {
+            ...auths,
             [server]: {
+              ...original,
               username: form.registryUsername,
               password: form.registryPassword,
               email: form.registryEmail || undefined,
-              auth: btoa(`${form.registryUsername}:${form.registryPassword}`),
+              auth: btoa(Array.from(pair, (b) => String.fromCharCode(b)).join('')),
             },
           },
         }),
       }
     }
   } else {
-    const desiredKeys = new Set(form.data.filter((item) => item.key).map((item) => item.key))
+    const desiredKeys = new Set(form.data.filter((item) => item.key && item.intent !== 'delete').map((item) => item.key))
     base.data = Object.fromEntries(Object.entries(existingData).filter(([key]) => desiredKeys.has(key)))
     base.stringData = Object.fromEntries(
       form.data
-        .filter((item) => item.key && (!Object.hasOwn(existingData, item.key) || item.value !== ''))
-        .map((item) => [item.key, item.value]),
+        .filter(
+          (item) =>
+            item.key &&
+            item.intent !== 'delete' &&
+            (item.intent === 'empty' || !Object.hasOwn(existingData, item.key) || item.value !== ''),
+        )
+        .map((item) => [item.key, item.intent === 'empty' ? '' : item.value]),
     )
   }
   return base

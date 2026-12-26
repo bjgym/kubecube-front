@@ -1,3 +1,6 @@
+import { ServiceSelection, IngressBackend, DataFields, TlsFields, ClaimFields } from './ResourceFields'
+import { namedOrNumericPort } from '@/domain/service'
+import { ingressMappings } from '@/domain/ingress'
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Collapse, Divider, Input, InputNumber, Segmented, Select, Space, Tag, Typography, message } from 'antd'
@@ -254,111 +257,117 @@ function GuidedResourceEditor({
               onChange={(serviceType) => patch({ service: { ...state.service!, serviceType } })}
             />
           </Field>
-          <Field label="ExternalName">
-            <Input
-              value={state.service.serviceExternalName}
-              disabled={state.service.serviceType !== 'ExternalName'}
-              onChange={(event) => patch({ service: { ...state.service!, serviceExternalName: event.target.value } })}
-            />
-          </Field>
-          <Field label="Pod 选择器" full>
-            <KeyValueEditor
-              entries={state.service.serviceSelector}
-              onChange={(serviceSelector) => patch({ service: { ...state.service!, serviceSelector } })}
-              keyPlaceholder="标签键"
-              valuePlaceholder="标签值"
-            />
-          </Field>
-          <Field label="服务端口" full>
-            {state.service.servicePorts.map((portValue, index) => (
-              <RowGrid className="mb-2" key={index}>
-                <Input
-                  value={portValue.name}
-                  placeholder="http"
-                  onChange={(event) =>
-                    patch({
-                      service: {
-                        ...state.service!,
-                        servicePorts: state.service!.servicePorts.map((item, itemIndex) =>
-                          itemIndex === index ? { ...item, name: event.target.value } : item,
-                        ),
-                      },
-                    })
-                  }
-                />
-                <InputNumber
-                  min={1}
-                  max={65535}
-                  value={portValue.port}
-                  onChange={(value) =>
-                    patch({
-                      service: {
-                        ...state.service!,
-                        servicePorts: state.service!.servicePorts.map((item, itemIndex) =>
-                          itemIndex === index ? { ...item, port: Number(value || 1) } : item,
-                        ),
-                      },
-                    })
-                  }
-                />
-                <InputNumber
-                  min={1}
-                  max={65535}
-                  value={portValue.targetPort}
-                  onChange={(value) =>
-                    patch({
-                      service: {
-                        ...state.service!,
-                        servicePorts: state.service!.servicePorts.map((item, itemIndex) =>
-                          itemIndex === index ? { ...item, targetPort: Number(value || 1) } : item,
-                        ),
-                      },
-                    })
-                  }
-                />
-                <Select
-                  value={portValue.protocol}
-                  options={['TCP', 'UDP', 'SCTP'].map((value) => ({ value }))}
-                  onChange={(protocol) =>
-                    patch({
-                      service: {
-                        ...state.service!,
-                        servicePorts: state.service!.servicePorts.map((item, itemIndex) =>
-                          itemIndex === index ? { ...item, protocol } : item,
-                        ),
-                      },
-                    })
-                  }
-                />
+          {state.service.serviceType === 'ExternalName' ? (
+            <Field label="ExternalName">
+              <Input
+                value={state.service.serviceExternalName}
+                id="external-name"
+                onChange={(event) => patch({ service: { ...state.service!, serviceExternalName: event.target.value } })}
+              />
+            </Field>
+          ) : (
+            <>
+              <ServiceSelection service={state.service} onChange={(service) => patch({ service })} />
+              <Field label="服务端口" full>
+                {state.service.servicePorts.map((portValue, index) => (
+                  <RowGrid className="mb-2" key={index}>
+                    <Input
+                      id={'service-port-' + index}
+                      value={portValue.name}
+                      placeholder="http"
+                      onChange={(event) =>
+                        patch({
+                          service: {
+                            ...state.service!,
+                            servicePorts: state.service!.servicePorts.map((item, itemIndex) =>
+                              itemIndex === index ? { ...item, name: event.target.value } : item,
+                            ),
+                          },
+                        })
+                      }
+                    />
+                    <label>
+                      服务端口
+                      <InputNumber
+                        aria-label="服务端口"
+                        min={1}
+                        max={65535}
+                        value={portValue.port}
+                        onChange={(value) =>
+                          patch({
+                            service: {
+                              ...state.service!,
+                              servicePorts: state.service!.servicePorts.map((item, itemIndex) =>
+                                itemIndex === index ? { ...item, port: Number(value || 1) } : item,
+                              ),
+                            },
+                          })
+                        }
+                      />
+                    </label>
+                    <label>
+                      目标端口或名称
+                      <Input
+                        aria-label="目标端口或名称"
+                        value={portValue.targetPort}
+                        onChange={(event) =>
+                          patch({
+                            service: {
+                              ...state.service!,
+                              servicePorts: state.service!.servicePorts.map((v, j) =>
+                                j === index ? { ...v, targetPort: namedOrNumericPort(event.target.value) } : v,
+                              ),
+                            },
+                          })
+                        }
+                      />
+                    </label>
+                    <Select
+                      value={portValue.protocol}
+                      options={['TCP', 'UDP', 'SCTP'].map((value) => ({ value }))}
+                      onChange={(protocol) =>
+                        patch({
+                          service: {
+                            ...state.service!,
+                            servicePorts: state.service!.servicePorts.map((item, itemIndex) =>
+                              itemIndex === index ? { ...item, protocol } : item,
+                            ),
+                          },
+                        })
+                      }
+                    />
+                    <Button
+                      danger
+                      type="text"
+                      icon={<Minus size={14} />}
+                      onClick={() =>
+                        patch({
+                          service: {
+                            ...state.service!,
+                            servicePorts: state.service!.servicePorts.filter((_item, itemIndex) => itemIndex !== index),
+                          },
+                        })
+                      }
+                    />
+                  </RowGrid>
+                ))}
                 <Button
-                  danger
-                  type="text"
-                  icon={<Minus size={14} />}
+                  id="add-port"
+                  icon={<Plus size={14} />}
                   onClick={() =>
                     patch({
                       service: {
                         ...state.service!,
-                        servicePorts: state.service!.servicePorts.filter((_item, itemIndex) => itemIndex !== index),
+                        servicePorts: [...state.service!.servicePorts, { name: '', port: 80, targetPort: 8080, protocol: 'TCP' }],
                       },
                     })
                   }
-                />
-              </RowGrid>
-            ))}
-            <Button
-              icon={<Plus size={14} />}
-              onClick={() =>
-                patch({
-                  service: {
-                    ...state.service!,
-                    servicePorts: [...state.service!.servicePorts, { name: '', port: 80, targetPort: 8080, protocol: 'TCP' }],
-                  },
-                })
-              }
-            >
-              添加端口
-            </Button>
-          </Field>
+                >
+                  添加端口
+                </Button>
+              </Field>
+            </>
+          )}
         </>
       ) : null}
 
@@ -367,6 +376,7 @@ function GuidedResourceEditor({
           <Divider className="col-span-full" size="small" />
           <Field label="Secret 类型">
             <Select
+              disabled={Boolean(existing)}
               value={state.secret.secretType}
               options={[
                 { label: 'Opaque', value: 'Opaque' },
@@ -377,52 +387,60 @@ function GuidedResourceEditor({
             />
           </Field>
           {state.secret.secretType === 'kubernetes.io/tls' ? (
-            <>
-              <Field label="证书 tls.crt" full>
-                <Input.TextArea
-                  rows={4}
-                  value={state.secret.tlsCrt}
-                  onChange={(event) => patch({ secret: { ...state.secret!, tlsCrt: event.target.value } })}
-                />
-              </Field>
-              <Field label="私钥 tls.key" full>
-                <Input.TextArea
-                  rows={4}
-                  value={state.secret.tlsKey}
-                  onChange={(event) => patch({ secret: { ...state.secret!, tlsKey: event.target.value } })}
-                />
-              </Field>
-            </>
+            <TlsFields form={state.secret} existing={existing} onChange={(secret) => patch({ secret })} />
           ) : state.secret.secretType === 'kubernetes.io/dockerconfigjson' ? (
-            <>
-              <Field label="仓库地址">
-                <Input
-                  value={state.secret.registryServer}
-                  onChange={(event) => patch({ secret: { ...state.secret!, registryServer: event.target.value } })}
-                />
-              </Field>
-              <Field label="用户名">
-                <Input
-                  value={state.secret.registryUsername}
-                  onChange={(event) => patch({ secret: { ...state.secret!, registryUsername: event.target.value } })}
-                />
-              </Field>
-              <Field label="密码">
-                <Input.Password
-                  value={state.secret.registryPassword}
-                  onChange={(event) => patch({ secret: { ...state.secret!, registryPassword: event.target.value } })}
-                />
-              </Field>
-              <Field label="邮箱">
-                <Input
-                  value={state.secret.registryEmail}
-                  onChange={(event) => patch({ secret: { ...state.secret!, registryEmail: event.target.value } })}
-                />
-              </Field>
-            </>
+            state.secret.registryUnsupported ? (
+              <Alert type="warning" message="此仓库凭据需在 YAML 中编辑。保留原始配置，可直接调整标签。" />
+            ) : (
+              <>
+                {Object.keys(state.secret.registryConfig?.auths || {}).length > 1 && (
+                  <Alert
+                    type="info"
+                    className="col-span-full"
+                    message={
+                      '当前有 ' +
+                      Object.keys(state.secret.registryConfig!.auths!).length +
+                      ' 个仓库。此处仅编辑 ' +
+                      state.secret.registryOriginal +
+                      '，其他条目保持原状，请在 YAML 中查看或调整。'
+                    }
+                  />
+                )}
+                <Field label="仓库地址">
+                  <Input
+                    id="registry-server"
+                    value={state.secret.registryServer}
+                    onChange={(event) => patch({ secret: { ...state.secret!, registryServer: event.target.value } })}
+                  />
+                </Field>
+                <Field label="用户名">
+                  <Input
+                    value={state.secret.registryUsername}
+                    onChange={(event) => patch({ secret: { ...state.secret!, registryUsername: event.target.value } })}
+                  />
+                </Field>
+                <Field label="密码">
+                  <Input.Password
+                    value={state.secret.registryPassword}
+                    onChange={(event) => patch({ secret: { ...state.secret!, registryPassword: event.target.value } })}
+                  />
+                </Field>
+                <Field label="邮箱">
+                  <Input
+                    value={state.secret.registryEmail}
+                    onChange={(event) => patch({ secret: { ...state.secret!, registryEmail: event.target.value } })}
+                  />
+                </Field>
+              </>
+            )
           ) : (
             <Field label="敏感数据" full>
-              <KeyValueEditor entries={state.secret.data} onChange={(data) => patch({ secret: { ...state.secret!, data } })} />
+              <DataFields
+                secret
+                source={existing}
+                rows={state.secret.data}
+                onChange={(data) => patch({ secret: { ...state.secret!, data } })}
+              />
             </Field>
           )}
         </>
@@ -430,12 +448,7 @@ function GuidedResourceEditor({
 
       {config.key === 'configmaps' ? (
         <Field label="配置数据" full>
-          <KeyValueEditor
-            entries={state.data}
-            onChange={(data) => patch({ data })}
-            keyPlaceholder="键 / 文件名"
-            valuePlaceholder="值或文件内容"
-          />
+          <DataFields rows={state.data} onChange={(data) => patch({ data })} />
         </Field>
       ) : null}
 
@@ -444,6 +457,7 @@ function GuidedResourceEditor({
           <Divider className="col-span-full" size="small" />
           <Field label="Ingress Class">
             <Input
+              placeholder="留空交由集群处理"
               value={state.ingress.className}
               onChange={(event) => patch({ ingress: { ...state.ingress, className: event.target.value } })}
             />
@@ -540,44 +554,15 @@ function GuidedResourceEditor({
                         })
                       }
                     />
-                    <Input
-                      value={pathValue.serviceName}
-                      placeholder="Service"
-                      onChange={(event) =>
+                    <IngressBackend
+                      id={'route-' + ruleIndex + '-' + pathIndex}
+                      value={pathValue}
+                      onChange={(next) =>
                         patch({
                           ingress: {
                             ...state.ingress,
-                            rules: state.ingress.rules.map((item, itemIndex) =>
-                              itemIndex === ruleIndex
-                                ? {
-                                    ...item,
-                                    paths: item.paths.map((pathItem, pathItemIndex) =>
-                                      pathItemIndex === pathIndex ? { ...pathItem, serviceName: event.target.value } : pathItem,
-                                    ),
-                                  }
-                                : item,
-                            ),
-                          },
-                        })
-                      }
-                    />
-                    <InputNumber
-                      min={1}
-                      max={65535}
-                      value={pathValue.servicePort}
-                      onChange={(value) =>
-                        patch({
-                          ingress: {
-                            ...state.ingress,
-                            rules: state.ingress.rules.map((item, itemIndex) =>
-                              itemIndex === ruleIndex
-                                ? {
-                                    ...item,
-                                    paths: item.paths.map((pathItem, pathItemIndex) =>
-                                      pathItemIndex === pathIndex ? { ...pathItem, servicePort: Number(value || 80) } : pathItem,
-                                    ),
-                                  }
-                                : item,
+                            rules: state.ingress.rules.map((item, i) =>
+                              i === ruleIndex ? { ...item, paths: item.paths.map((v, j) => (j === pathIndex ? next : v)) } : item,
                             ),
                           },
                         })
@@ -641,6 +626,8 @@ function GuidedResourceEditor({
                   }
                 />
                 <Input
+                  id={'tls-' + index}
+                  status={tls.hosts.trim() && !tls.secretName.trim() ? 'error' : undefined}
                   value={tls.secretName}
                   placeholder="TLS Secret"
                   onChange={(event) =>
@@ -654,6 +641,7 @@ function GuidedResourceEditor({
                     })
                   }
                 />
+                {tls.hosts.trim() && !tls.secretName.trim() && <Typography.Text type="danger">请为这些域名指定证书</Typography.Text>}
                 <Button
                   danger
                   type="text"
@@ -671,35 +659,29 @@ function GuidedResourceEditor({
               添加 TLS
             </Button>
           </Field>
+          <p>域名 · 路径 · 服务 · 端口 · 证书</p>
+          {ingressMappings(record(formObject(config, state, existing, editing).spec)).map((line, i) => (
+            <p key={i}>{line}</p>
+          ))}
         </>
       ) : null}
 
       {config.key === 'persistentvolumeclaims' ? (
         <>
           <Divider className="col-span-full" size="small" />
-          <Field label="存储容量">
-            <Input value={state.pvc.storage} onChange={(event) => patch({ pvc: { ...state.pvc, storage: event.target.value } })} />
-          </Field>
-          <Field label="存储类别">
-            <Input
-              value={state.pvc.storageClass}
-              onChange={(event) => patch({ pvc: { ...state.pvc, storageClass: event.target.value } })}
-            />
-          </Field>
-          <Field label="访问模式">
-            <Select
-              value={state.pvc.accessMode}
-              options={['ReadWriteOnce', 'ReadOnlyMany', 'ReadWriteMany'].map((value) => ({ value }))}
-              onChange={(accessMode) => patch({ pvc: { ...state.pvc, accessMode } })}
-            />
-          </Field>
+          <ClaimFields value={state.pvc} source={existing} editing={editing} onChange={(pvc) => patch({ pvc })} />
         </>
       ) : null}
 
       {config.key === 'logconfigs' ? (
         <>
           <Divider className="col-span-full" size="small" />
-          <LogConfigGuide state={state.logConfig} onChange={(logConfig) => patch({ logConfig })} />
+          <LogConfigGuide
+            key={issue?.target}
+            expand={issue?.target.startsWith('log-')}
+            state={state.logConfig}
+            onChange={(logConfig) => patch({ logConfig })}
+          />
         </>
       ) : null}
     </FieldGrid>
