@@ -31,6 +31,7 @@ export function aiEnvironmentTtlChoices(maxSeconds: number, unlimitedAllowed: bo
 export const AI_ENVIRONMENT_STATE_LABEL: Record<AIEnvironmentState, string> = {
   preparing: '准备中',
   ready: '可用',
+  cleanup_pending: '待清理',
   failed: '失败',
   stopped: '已停用',
 }
@@ -39,6 +40,7 @@ export const AI_ENVIRONMENT_STATE_LABEL: Record<AIEnvironmentState, string> = {
 export const AI_ENVIRONMENT_STATE_TONE: Record<AIEnvironmentState, 'warning' | 'success' | 'danger' | 'neutral'> = {
   preparing: 'warning',
   ready: 'success',
+  cleanup_pending: 'danger',
   failed: 'danger',
   stopped: 'neutral',
 }

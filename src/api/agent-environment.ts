@@ -5,7 +5,7 @@ import { request } from './http'
  * the optional agentenv component; when that component is off the console
  * never queries it because the card is gated on the agentenv feature flag.
  */
-export type AIEnvironmentState = 'preparing' | 'ready' | 'failed' | 'stopped'
+export type AIEnvironmentState = 'preparing' | 'ready' | 'failed' | 'cleanup_pending' | 'stopped'
 
 export interface AIEnvironmentRecord {
   group_uid: string

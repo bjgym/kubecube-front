@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Input, Modal, Spin, Tag, Typography, message } from 'antd'
+import { Alert, Button, Input, Modal, Select, Spin, Tag, Typography, message } from 'antd'
 import { Play } from 'lucide-react'
 import { useState } from 'react'
 import { getAIEnvironmentTask, listAIEnvironmentTasks, startAIEnvironmentTask, type AIEnvironmentTask } from '@/api/agent-environment'
@@ -40,12 +40,14 @@ export function AIEnvironmentWorkbench({
   context,
   groupUID,
   environmentId,
+  sandbox = false,
   open,
   onClose,
 }: {
   context: AgentEnvContext
   groupUID: string
   environmentId?: string
+  sandbox?: boolean
   open: boolean
   onClose: () => void
 }) {
@@ -65,7 +67,7 @@ export function AIEnvironmentWorkbench({
     enabled: open && Boolean(activeRunId),
     refetchInterval: (query) => (isLive(query.state.data) ? 2000 : false),
   })
-  const latest = activeRun.data || tasks.data?.[0] || null
+  const latest = activeRunId ? (activeRun.data ?? tasks.data?.find((task) => task.id === activeRunId)) : tasks.data?.[0]
 
   const start = useMutation({
     mutationFn: () => startAIEnvironmentTask(groupUID, prompt.trim()),
@@ -80,14 +82,29 @@ export function AIEnvironmentWorkbench({
   return (
     <Modal open={open} title="AI 工作台" onCancel={onClose} footer={null} width={760} destroyOnHidden>
       <div className="flex flex-col gap-4">
-        <Typography.Text type="secondary">
-          AI 已连接到这个应用，并按你选择的范围工作。直接说明要它做什么即可；需要修改时只在试用副本中进行。
-        </Typography.Text>
+        <Typography.Text type="secondary">{sandbox ? '仅在隔离的试用副本中修改。' : '当前授权为只读分析。'}</Typography.Text>
         {environmentId ? <ToolchainStatusPanel context={context} envId={environmentId} /> : null}
         <div>
           <div className="mb-2 flex flex-wrap gap-2">
-            {quickTasks.map((task) => (
-              <Button key={task} size="small" onClick={() => setPrompt(task)}>
+            {quickTasks.slice(0, sandbox ? 3 : 2).map((task) => (
+              <Button
+                key={task}
+                size="small"
+                disabled={start.isPending}
+                onClick={() => {
+                  if (!prompt.trim()) {
+                    setPrompt(task)
+                    return
+                  }
+                  Modal.confirm({
+                    title: '追加到已有提示词？',
+                    content: task,
+                    okText: '追加',
+                    cancelText: '取消',
+                    onOk: () => setPrompt((previous) => previous + '\n' + task),
+                  })
+                }}
+              >
                 {task}
               </Button>
             ))}
@@ -111,6 +128,17 @@ export function AIEnvironmentWorkbench({
             </Button>
           </div>
         </div>
+        {Boolean(tasks.data?.length) && (
+          <Select
+            aria-label="任务历史"
+            value={latest?.id || activeRunId || undefined}
+            onChange={setActiveRunId}
+            options={tasks.data?.map((run) => ({
+              value: run.id,
+              label: `${new Date(run.created_at).toLocaleString()} · ${run.id} · ${runStatusLabel[run.status] || run.status}`,
+            }))}
+          />
+        )}
         {tasks.isError ? <Alert type="warning" showIcon title="任务记录加载失败" description={errorMessage(tasks.error)} /> : null}
         {activeRun.isError ? <Alert type="warning" showIcon title="任务状态读取失败" description={errorMessage(activeRun.error)} /> : null}
         {latest ? (

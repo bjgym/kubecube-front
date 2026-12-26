@@ -144,6 +144,21 @@ describe('AI working environment deep link from a resource group', () => {
     expect(await screen.findByText('未创建')).toBeTruthy()
   })
 
+  it('keeps successful namespaces visible and retries only the failing one', async () => {
+    stub({ environments: async () => [] })
+    api.listResourceGroups.mockRejectedValueOnce(new Error('denied'))
+    render(
+      withQueryClient(
+        <AIEnvironmentsView
+          context={{ ...context(), scope: { ...scope, allNamespaces: true, namespaces: ['denied', 'agentenv-workloads'] } }}
+        />,
+      ),
+    )
+    expect(await screen.findByText('未创建')).toBeTruthy()
+    fireEvent.click(await screen.findByRole('button', { name: '重试此空间' }))
+    await waitFor(() => expect(api.listResourceGroups).toHaveBeenCalledTimes(3))
+    expect(api.listResourceGroups).toHaveBeenLastCalledWith('denied', 'pivot-cluster')
+  })
   it('offers the workbench only for a ready environment, through the same server UID', async () => {
     stub({})
     render(withQueryClient(<AIEnvironmentsView context={context()} search={`?${agentEnvGroupLinkQuery(link)}`} />))
@@ -151,5 +166,11 @@ describe('AI working environment deep link from a resource group', () => {
     fireEvent.click(await screen.findByRole('button', { name: /打开 AI 工作台/ }))
     expect(await screen.findByText('AI 工作台')).toBeTruthy()
     expect(api.listAIEnvironmentTasks).toHaveBeenCalledWith('uid-real', expect.anything())
+    expect(screen.queryByText('修改配置并验证')).toBeNull()
+    const draft = screen.getByPlaceholderText(/看看这个应用/)
+    fireEvent.change(draft, { target: { value: '已有内容' } })
+    fireEvent.click(screen.getByText('找出最近的报错'))
+    expect((await screen.findAllByText('追加到已有提示词？')).length).toBeGreaterThan(0)
+    expect((draft as HTMLTextAreaElement).value).toBe('已有内容')
   })
 })

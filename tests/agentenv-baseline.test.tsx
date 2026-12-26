@@ -479,7 +479,9 @@ describe('baseline views', () => {
     }
     render(withQueryClient(<CredentialsView context={contextWith(api)} selectedEnvId={environment.id} onSelectEnvironment={vi.fn()} />))
 
-    fireEvent.click(await screen.findByRole('button', { name: '签发 MCP Token' }))
+    const issue = (await screen.findByRole('button', { name: '签发 MCP Token' })) as HTMLButtonElement
+    await waitFor(() => expect(issue.disabled).toBe(false))
+    fireEvent.click(issue)
     const dialog = await screen.findByRole('dialog')
     fireEvent.click(within(dialog).getByRole('button', { name: '确认签发' }))
     await waitFor(() =>
@@ -496,7 +498,7 @@ describe('baseline views', () => {
     await waitFor(() => expect(api.revokeMCPSession).toHaveBeenCalledWith(environment.id, 'mcps-1'))
   })
 
-  it('requires an explicit confirmation when the MCP whitelist is cleared', async () => {
+  it('blocks a cleared whitelist and confirms explicit full access', async () => {
     const api = {
       listEnvironments: vi.fn().mockResolvedValue({ items: [environment], total: 1 }),
       listLLMProviders: vi.fn().mockResolvedValue({ items: [], total: 0 }),
@@ -518,9 +520,16 @@ describe('baseline views', () => {
     }
     render(withQueryClient(<CredentialsView context={contextWith(api)} selectedEnvId={environment.id} onSelectEnvironment={vi.fn()} />))
 
-    fireEvent.click(await screen.findByRole('button', { name: '签发 MCP Token' }))
+    const issue = (await screen.findByRole('button', { name: '签发 MCP Token' })) as HTMLButtonElement
+    await waitFor(() => expect(issue.disabled).toBe(false))
+    fireEvent.click(issue)
     const dialog = await screen.findByRole('dialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Clear' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认签发' }))
+    expect(await screen.findByText('请选择至少一个工具或明确授权全部工具')).toBeTruthy()
+    expect(api.createMCPSession).not.toHaveBeenCalled()
+    fireEvent.mouseDown(within(dialog).getByRole('combobox'))
+    fireEvent.click(await screen.findByText('全部工具（包括写入、重置与删除）'))
     fireEvent.click(within(dialog).getByRole('button', { name: '确认签发' }))
     expect((await screen.findAllByText('签发拥有全部工具权限的令牌？')).length).toBeGreaterThan(0)
     expect(api.createMCPSession).not.toHaveBeenCalled()

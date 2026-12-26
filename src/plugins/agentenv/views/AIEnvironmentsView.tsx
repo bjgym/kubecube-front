@@ -57,7 +57,7 @@ export function AIEnvironmentsView({
 }) {
   const queryClient = useQueryClient()
   const [dialog, setDialog] = useState<{ groupUID?: string; lockGroup: boolean } | null>(null)
-  const [workbench, setWorkbench] = useState<{ groupUID: string; environmentId?: string } | null>(null)
+  const [workbench, setWorkbench] = useState<{ groupUID: string; environmentId?: string; sandbox: boolean } | null>(null)
   // A deep link from a resource group's own page names one group by location.
   // The page then reads that group from the server for the current account and
   // uses the answer's UID — never a UID carried in the URL, which nobody could
@@ -70,26 +70,22 @@ export function AIEnvironmentsView({
       ? [context.scope.namespace]
       : []
   const cluster = context.scope.cluster
-  const groupsQuery = useQuery({
-    queryKey: [
-      'agentenv',
-      'ai-environments',
-      'groups',
-      cluster,
-      context.scope.allNamespaces ? 'all' : context.scope.namespace,
-      namespaces.join(','),
-    ],
-    queryFn: async () => {
-      const pages = await Promise.all(namespaces.map((namespace) => agentApi.listResourceGroups(namespace, cluster)))
-      return {
-        items: pages.flatMap((page) => page.items),
-        total: pages.reduce((total, page) => total + page.total, 0),
-      }
-    },
-    // A deep link addresses one group; listing every group of the scope would
-    // reach across tenants for no reason the operator asked for.
-    enabled: Boolean(cluster && namespaces.length) && !groupLink,
+  const groupPages = useQueries({
+    queries: groupLink
+      ? []
+      : namespaces.map((namespace) => ({
+          queryKey: ['agentenv', 'ai-environments', 'groups', cluster, namespace],
+          queryFn: () => agentApi.listResourceGroups(namespace, cluster),
+          enabled: Boolean(cluster),
+          retry: false,
+        })),
   })
+  const groupsQuery = {
+    isLoading: groupPages.length > 0 && groupPages.every((page) => page.isLoading),
+    isFetching: groupPages.some((page) => page.isFetching),
+    isError: groupPages.some((page) => page.isError),
+    refetch: () => Promise.all(groupPages.map((page) => page.refetch())),
+  }
   // The single-group read a deep link needs. It uses the current account's own
   // credential through the same agent API the detail page uses, so the backend
   // re-checks that this account may read this group and its real UID comes from
@@ -108,7 +104,7 @@ export function AIEnvironmentsView({
   // never read, so a link cannot name one group and act on another.
   const linkedUID = linkedGroupUID(groupLink, linkedGroup)
   const linkedGroupMismatch = Boolean(groupLink) && Boolean(linkedGroup) && !linkedUID
-  const listedGroups = groupsQuery.data?.items ?? EMPTY_GROUPS
+  const listedGroups = groupPages.flatMap((page) => page.data?.items ?? EMPTY_GROUPS)
   // The deep link owns the list when it named a group: exactly that group, or
   // nothing at all while it loads or after it was refused.
   const groups = useMemo(
@@ -148,7 +144,8 @@ export function AIEnvironmentsView({
   const environmentsFetching = environments.some((query) => query.isFetching)
 
   const refresh = () => {
-    void groupsQuery.refetch()
+    if (groupLink) void linkedGroupQuery.refetch()
+    else void groupsQuery.refetch()
     void queryClient.invalidateQueries({ queryKey: ['agent', 'ai-environment'] })
   }
 
@@ -227,13 +224,21 @@ export function AIEnvironmentsView({
         description="本页负责准备和人工管理 AI 工作环境，不作为资源 MCP 授权来源；旧版 AI 工作环境不会自动升级或携带旧令牌授权。控制台助手与个人授权由平台 MCP（/mcp/platform）管理；需要 AI 访问资源时，请到智能体申请中心「会话管理」创建资源会话并通过 /mcp 接入。"
         data-test="ai-environment-division-notice"
       />
-      {groupsQuery.isError ? (
-        <ErrorState
-          title="AI 工作环境列表加载失败"
-          description={errorMessage(groupsQuery.error)}
-          onRetry={() => void groupsQuery.refetch()}
-        />
-      ) : null}
+      {groupPages.map((page, index) =>
+        page.error ? (
+          <Alert
+            type="error"
+            key={namespaces[index]}
+            title={`空间 ${namespaces[index]} 读取失败`}
+            description={errorMessage(page.error)}
+            action={
+              <Button loading={page.isFetching} onClick={() => void page.refetch()}>
+                重试此空间
+              </Button>
+            }
+          />
+        ) : null,
+      )}
       <Panel>
         {groupsQuery.isLoading || (groupLink && linkedGroupQuery.isLoading) ? (
           <div className="flex items-center gap-2 px-4 py-10 text-ink-weak">
@@ -302,7 +307,13 @@ export function AIEnvironmentsView({
                   <AIEnvironmentRowActions
                     row={row}
                     onEdit={(groupUID) => setDialog({ groupUID, lockGroup: true })}
-                    onWorkbench={(groupUID) => setWorkbench({ groupUID, environmentId: row.record?.environment_id })}
+                    onWorkbench={(groupUID) =>
+                      setWorkbench({
+                        groupUID,
+                        environmentId: row.record?.environment_id,
+                        sandbox: row.record?.preset === 'sandbox' && !context.restricted,
+                      })
+                    }
                   />
                 ),
               },
@@ -329,6 +340,7 @@ export function AIEnvironmentsView({
           context={context}
           groupUID={workbench.groupUID}
           environmentId={workbench.environmentId}
+          sandbox={workbench.sandbox}
           open
           onClose={() => setWorkbench(null)}
         />
@@ -374,7 +386,9 @@ function AIEnvironmentStatusCell({ row }: { row: EnvironmentRow }) {
     <div className="flex flex-col items-start gap-1.5">
       <StatusBadge tone={AI_ENVIRONMENT_STATE_TONE[state]}>{AI_ENVIRONMENT_STATE_LABEL[state] || state}</StatusBadge>
       {state === 'preparing' ? <span className="text-xs text-ink-weak">平台正在授权 AI 并准备试用副本，通常需要一两分钟。</span> : null}
-      {state === 'failed' && current.failure_reason ? <span className="text-xs text-danger">{current.failure_reason}</span> : null}
+      {(state === 'failed' || state === 'cleanup_pending') && current.failure_reason ? (
+        <span className="text-xs text-danger">{current.failure_reason}</span>
+      ) : null}
       {state === 'stopped' ? <span className="text-xs text-ink-weak">已停用，重新创建后会获得新的授权。</span> : null}
     </div>
   )
@@ -408,7 +422,10 @@ function AIEnvironmentRowActions({
       void invalidate()
       void message.success('已停用 AI 工作环境')
     },
-    onError: (error) => void message.error(errorMessage(error)),
+    onError: (error) => {
+      void invalidate()
+      void message.error(errorMessage(error))
+    },
   })
   const retry = useMutation({
     mutationFn: () => retryAIEnvironment(row.groupUID),
@@ -432,7 +449,10 @@ function AIEnvironmentRowActions({
       void invalidate()
       void message.success('已移除 AI 工作环境')
     },
-    onError: (error) => void message.error(errorMessage(error)),
+    onError: (error) => {
+      void invalidate()
+      void message.error(errorMessage(error))
+    },
   })
 
   if (!row.groupUID) {
@@ -475,7 +495,7 @@ function AIEnvironmentRowActions({
           重试
         </Button>
       ) : null}
-      {current.state !== 'preparing' ? (
+      {current.state !== 'preparing' && current.state !== 'cleanup_pending' ? (
         <Button size="small" icon={<Sparkles size={13} />} onClick={() => onEdit(row.groupUID)}>
           重新创建
         </Button>
@@ -498,9 +518,23 @@ function AIEnvironmentRowActions({
           续期
         </Button>
       ) : null}
-      {current.state === 'ready' ? (
-        <Button size="small" loading={stop.isPending} disabled={busy} onClick={() => stop.mutate()}>
-          停用
+      {current.state === 'ready' || current.state === 'cleanup_pending' ? (
+        <Button
+          size="small"
+          loading={stop.isPending}
+          disabled={busy}
+          onClick={() =>
+            Modal.confirm({
+              title: '停用 AI 工作环境？',
+              content: `${current.group_name} · 撤销会话 ${current.session_name || '已撤销'}，回收环境 ${current.environment_id || '未创建'}。进行中的任务将中断，业务应用保留。`,
+              okText: '确认停用',
+              cancelText: '取消',
+              okButtonProps: { danger: true },
+              onOk: () => stop.mutateAsync(),
+            })
+          }
+        >
+          {current.state === 'cleanup_pending' ? '重试清理' : '停用'}
         </Button>
       ) : null}
       <Button

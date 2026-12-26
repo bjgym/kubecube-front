@@ -12,6 +12,7 @@ import {
 } from '@/domain/agent-environment'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage } from '../domain/helpers'
+import { AGENT_SESSIONS_PATH } from '@/plugins/agent/paths'
 
 export function aiEnvironmentGroupUID(group: ResourceGroup): string {
   return group.metadata.uid || group.status?.groupUID || ''
@@ -108,19 +109,43 @@ export function AIEnvironmentDialog({
       onCreated(groupUID)
       onClose()
     },
-    onError: (error) => void message.error(errorMessage(error)),
+    onError: (error) => {
+      void queryClient.invalidateQueries({ queryKey: aiEnvironmentQueryKey(groupUID) })
+      void message.error(errorMessage(error))
+    },
   })
 
   const preparing = current?.state === 'preparing'
   const cannotSubmit =
-    !groupUID || !namespace || !groupName || options.isLoading || options.isError || record.isLoading || record.isError || preparing
+    !groupUID ||
+    !namespace ||
+    !groupName ||
+    options.isLoading ||
+    options.isError ||
+    record.isLoading ||
+    record.isError ||
+    preparing ||
+    current?.state === 'cleanup_pending'
 
   return (
     <Modal
       open={open}
       title={active ? '重新创建 AI 工作环境' : '为 AI 准备工作环境'}
       onCancel={onClose}
-      onOk={() => create.mutate()}
+      onOk={() => {
+        if (!active && current?.state !== 'failed') {
+          create.mutate()
+          return
+        }
+        Modal.confirm({
+          title: '确认替换 AI 工作环境？',
+          content: `将撤销 ${groupName} 的原授权并回收现有运行环境，正在进行的任务会中断。保留原环境请返回。`,
+          okText: '确认替换',
+          cancelText: '返回',
+          okButtonProps: { danger: true },
+          onOk: () => create.mutateAsync(),
+        })
+      }}
       okText={active ? '替换现有环境' : '创建'}
       cancelText="取消"
       confirmLoading={create.isPending}
@@ -215,7 +240,10 @@ export function AIEnvironmentDialog({
           />
         </div>
         <Typography.Text type="secondary">
-          AI 将以你的身份在授权范围内工作；修改只发生在隔离的试用副本中，不会改动正式环境。续期或停用会重新签发或撤销授权。
+          {groupCluster} / {namespace} / {groupName} · {preset === 'sandbox' ? '仅在隔离试用副本中修改' : '只读分析'} ·{' '}
+          {initialDuration < 0 ? '不限时' : initialDuration + ' 秒'}。本次按你的身份授权平台托管的 AI 工作台。个人资源客户端请另行前往
+          <a href={AGENT_SESSIONS_PATH}>会话管理</a>签发资源会话。
+          {current?.state === 'cleanup_pending' && current.failure_reason}
         </Typography.Text>
       </div>
     </Modal>
