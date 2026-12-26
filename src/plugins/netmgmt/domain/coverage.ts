@@ -81,7 +81,7 @@ export function writeBlockReasons(coverage: Coverage, admission?: Admission): st
     reasons.push(`可选策略 API 状态不可判定：${unreadable.map((entry) => `${entry.resource}(${apiStateLabel(entry.state)})`).join('、')}。`)
   }
   if (coverage.policyProfile.state !== 'verified') {
-    reasons.push(`写入配置档状态为「${coverage.policyProfile.state}」，只有 verified 允许写入。`)
+    reasons.push(`写入配置档状态为「${profileStateLabel(coverage.policyProfile.state)}」，验证通过后才可提交。`)
   }
   if (coverage.endpointModel.source !== 'pods') {
     reasons.push('端点模型来源不是实际 Pod，无法用于写入判定。')
@@ -122,17 +122,12 @@ export function writeBlockReasons(coverage: Coverage, admission?: Admission): st
   return reasons
 }
 
-/** A compact one-line summary for the header banner. */
+export function profileStateLabel(state: Coverage['policyProfile']['state']) {
+  return { verified: '已验证', attested: '已声明', unsupported: '不支持', unknown: '待确认' }[state]
+}
+
 export function coverageSummary(coverage: Coverage): string {
-  const parts: string[] = [coverageLabel(coverage.status)]
-  parts.push(coverage.scope === 'cluster' ? '集群级分析' : '命名空间级分析')
-  parts.push(`策略配置档 ${coverage.policyProfile.name}（${coverage.policyProfile.state}）`)
-  if (coverage.writeEligible) {
-    parts.push('可进入写入预览')
-  } else {
-    parts.push('只读')
-  }
-  return parts.join(' · ')
+  return (coverage.pairScope === 'cluster' ? '集群范围' : '仅同一命名空间') + ' · 按配置推导，未观测真实流量'
 }
 
 /** The distinct coverage facts worth listing verbatim in the details dialog. */
@@ -140,13 +135,13 @@ export function coverageFacts(coverage: Coverage): { label: string; value: strin
   return [
     { label: '覆盖状态', value: coverageLabel(coverage.status) },
     { label: '分析作用域', value: coverage.scope === 'cluster' ? '集群' : '命名空间' },
-    { label: '对端覆盖', value: coverage.pairScope },
-    { label: '写入资格', value: coverage.writeEligible ? '允许' : '禁止' },
+    { label: '对端覆盖', value: coverage.pairScope === 'cluster' ? '集群内' : '仅同一命名空间' },
+
     {
       label: '端点模型',
       value: `${coverage.endpointModel.source}${coverage.endpointModel.mixed ? '（混合）' : ''} · hostNetwork: ${coverage.endpointModel.hostNetwork}`,
     },
-    { label: '同一工作负载内', value: coverage.intraWorkload },
+    { label: '同一工作负载内', value: { modeled: '已建模', 'not-applicable': '不适用', unknown: '未知' }[coverage.intraWorkload] },
     { label: '支持策略类型', value: coverage.supportedPolicyKinds.join('、') || '—' },
     { label: '未建模策略类型', value: coverage.unsupportedPolicyKinds.join('、') || '—' },
     { label: '缺失输入', value: coverage.missingInputs.join('、') || '—' },

@@ -3,11 +3,11 @@
 // object uses selector expressions the form cannot represent, in raw JSON so nothing is
 // silently dropped. Everything here is pure and unit-tested.
 import { asRecord, asString, asStrings, asStringMap, asArray } from './normalize'
-import { formatLabelSelector } from './format'
+import type { PolicyRef } from './types'
 
 export type LabelEntry = { key: string; value: string }
 export type PolicyType = 'Ingress' | 'Egress'
-export type PeerType = 'all' | 'namespace' | 'pod' | 'ipblock'
+export type PeerType = 'all' | 'namespace' | 'pod' | 'combined' | 'ipblock'
 export type RuleDirection = 'ingress' | 'egress'
 
 export interface PeerDraft {
@@ -22,6 +22,7 @@ export interface PortDraft {
   protocol: 'TCP' | 'UDP' | 'SCTP'
   port: string
   endPort: string
+  allPorts?: boolean
 }
 
 export interface RuleDraft {
@@ -46,13 +47,23 @@ export interface DraftParseResult {
   unrepresentable: string[]
 }
 
-const NAME_PATTERN = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/
+const DNS_LABEL = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/
 const KEY_PATTERN = /^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$/
 const IANA_SVC_NAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/
 const IPV4_CIDR = /^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/
 const IPV6_CIDR = /^[0-9a-fA-F:]+\/\d{1,3}$/
 
-export function emptyPeer(type: PeerType = 'all'): PeerDraft {
+export function dnsName(value: string) {
+  return value.length <= 253 && value.split('.').every((label) => DNS_LABEL.test(label))
+}
+
+function validLabelKey(key: string) {
+  const parts = key.split('/')
+  const name = parts.pop() ?? ''
+  return name.length <= 63 && KEY_PATTERN.test(name) && (!parts.length || (parts.length === 1 && dnsName(parts[0])))
+}
+
+export function emptyPeer(type: PeerType = 'pod'): PeerDraft {
   return { type, namespaceLabels: [], podLabels: [], cidr: '', except: '' }
 }
 
@@ -72,9 +83,36 @@ export function emptyDraft(namespace: string): PolicyDraft {
     annotations: [],
     podSelector: [],
     policyTypes: ['Ingress'],
-    ingress: [emptyRule()],
+    ingress: [],
     egress: [],
   }
+}
+
+export const policyTemplates = [
+  { key: 'isolate', label: '默认隔离入站' },
+  { key: 'local', label: '同空间互访' },
+  { key: 'specific', label: '指定来源与端口' },
+  { key: 'both', label: '默认隔离双向' },
+] as const
+
+export function applyTemplate(draft: PolicyDraft, key: (typeof policyTemplates)[number]['key']): PolicyDraft {
+  const next: PolicyDraft = { ...draft, policyTypes: key === 'both' ? ['Ingress', 'Egress'] : ['Ingress'], ingress: [], egress: [] }
+  if (key === 'local') next.ingress = [emptyRule()]
+  if (key === 'specific') {
+    next.ingress = [
+      {
+        peers: [
+          {
+            ...emptyPeer('combined'),
+            namespaceLabels: [{ key: 'kubernetes.io/metadata.name', value: draft.namespace }],
+            podLabels: [{ key: 'app', value: '' }],
+          },
+        ],
+        ports: [{ ...emptyPort(), port: '443' }],
+      },
+    ]
+  }
+  return next
 }
 
 function entriesToMap(entries: LabelEntry[]): Record<string, string> {
@@ -82,7 +120,7 @@ function entriesToMap(entries: LabelEntry[]): Record<string, string> {
   for (const entry of entries) {
     const key = entry.key.trim()
     if (key) {
-      result[key] = entry.value.trim()
+      result[key] = entry.value
     }
   }
   return result
@@ -100,17 +138,20 @@ function mapToEntries(map: Record<string, string> | undefined): LabelEntry[] {
 function portValue(port: string): number | string {
   const trimmed = port.trim()
   const numeric = Number(trimmed)
-  return Number.isInteger(numeric) && numeric > 0 ? numeric : trimmed
+  return /^\d+$/.test(trimmed) && Number.isInteger(numeric) && numeric > 0 ? numeric : trimmed
 }
 
 function ruleToJson(rule: RuleDraft, direction: RuleDirection): Record<string, unknown> {
   const selectorKey = direction === 'ingress' ? 'from' : 'to'
+  const selector = (entries: LabelEntry[]) => (entries.length ? { matchLabels: entriesToMap(entries) } : {})
   const peers = rule.peers.map((peer) => {
     switch (peer.type) {
       case 'namespace':
-        return { namespaceSelector: { matchLabels: entriesToMap(peer.namespaceLabels) } }
+        return { namespaceSelector: selector(peer.namespaceLabels) }
       case 'pod':
-        return { podSelector: { matchLabels: entriesToMap(peer.podLabels) } }
+        return { podSelector: selector(peer.podLabels) }
+      case 'combined':
+        return { namespaceSelector: selector(peer.namespaceLabels), podSelector: selector(peer.podLabels) }
       case 'ipblock': {
         const ipBlock: Record<string, unknown> = { cidr: peer.cidr.trim() }
         const except = peer.except
@@ -123,12 +164,14 @@ function ruleToJson(rule: RuleDraft, direction: RuleDirection): Record<string, u
         return { ipBlock }
       }
       default:
-        return {}
+        return null
     }
   })
-  const result: Record<string, unknown> = { [selectorKey]: peers }
+  // An unrestricted rule omits from/to. A [{}] peer is not valid Kubernetes.
+  const result: Record<string, unknown> = peers.includes(null) ? {} : { [selectorKey]: peers }
   if (rule.ports.length > 0) {
     result.ports = rule.ports.map((port) => {
+      if (port.allPorts) return { protocol: port.protocol }
       const item: Record<string, unknown> = {
         protocol: port.protocol,
         port: portValue(port.port),
@@ -180,8 +223,8 @@ export function validateDraft(draft: PolicyDraft): string[] {
   const name = draft.name.trim()
   if (!name) {
     errors.push('策略名称不能为空。')
-  } else if (!NAME_PATTERN.test(name) || name.length > 63) {
-    errors.push('策略名称必须是小写 DNS-1123 名称（可含数字和连字符，最长 63 字符）。')
+  } else if (!dnsName(name)) {
+    errors.push('策略名称应为小写 DNS 子域名，可含数字、点和连字符，最长 253 字符。')
   }
   if (!draft.namespace.trim()) {
     errors.push('命名空间不能为空。')
@@ -213,7 +256,7 @@ function validateLabelEntries(entries: LabelEntry[], label: string): string[] {
   const seen = new Set<string>()
   for (const entry of entries) {
     const key = entry.key.trim()
-    const value = entry.value.trim()
+    const value = entry.value
     if (!key && !value) {
       errors.push(`${label}存在空键值对。`)
       continue
@@ -222,15 +265,15 @@ function validateLabelEntries(entries: LabelEntry[], label: string): string[] {
       errors.push(`${label}的键不能为空（值 ${value}）。`)
       continue
     }
-    if (!KEY_PATTERN.test(key)) {
+    if (!validLabelKey(key)) {
       errors.push(`${label}键「${key}」不是合法的标签键。`)
     }
     if (seen.has(key)) {
       errors.push(`${label}键「${key}」重复。`)
     }
     seen.add(key)
-    if (value.length > 63) {
-      errors.push(`${label}值「${value}」超过 63 字符。`)
+    if (label !== '注解' && value && (value.length > 63 || !KEY_PATTERN.test(value))) {
+      errors.push(`${label}「${key}」的值需符合标签格式且不超过 63 字符。`)
     }
   }
   return errors
@@ -241,20 +284,17 @@ function validateRule(rule: RuleDraft, label: string): string[] {
   if (rule.peers.length === 0) {
     errors.push(`${label}至少需要一个来源/目标。`)
   }
+  if (rule.peers.length > 1 && rule.peers.some((peer) => peer.type === 'all')) {
+    errors.push(`${label}的「不限」已包含所有来源或目标，请移除多余条件。`)
+  }
   rule.peers.forEach((peer, index) => {
     const peerLabel = `${label}的第 ${index + 1} 个来源/目标`
     switch (peer.type) {
       case 'namespace':
-        if (Object.keys(entriesToMap(peer.namespaceLabels)).length === 0) {
-          errors.push(`${peerLabel}选择了命名空间但未填写标签，请改为「全部」或补充标签。`)
-        }
-        errors.push(...validateLabelEntries(peer.namespaceLabels, `${peerLabel}标签`))
-        break
       case 'pod':
-        if (Object.keys(entriesToMap(peer.podLabels)).length === 0) {
-          errors.push(`${peerLabel}选择了 Pod 但未填写标签，请改为「全部」或补充标签。`)
-        }
-        errors.push(...validateLabelEntries(peer.podLabels, `${peerLabel}标签`))
+      case 'combined':
+        if (peer.type !== 'pod') errors.push(...validateLabelEntries(peer.namespaceLabels, `${peerLabel}命名空间标签`))
+        if (peer.type !== 'namespace') errors.push(...validateLabelEntries(peer.podLabels, `${peerLabel} Pod 标签`))
         break
       case 'ipblock': {
         const cidr = peer.cidr.trim()
@@ -277,6 +317,7 @@ function validateRule(rule: RuleDraft, label: string): string[] {
     }
   })
   rule.ports.forEach((port, index) => {
+    if (port.allPorts) return
     const portLabel = `${label}的第 ${index + 1} 个端口`
     const value = port.port.trim()
     if (!value) {
@@ -288,8 +329,8 @@ function validateRule(rule: RuleDraft, label: string): string[] {
       if (!Number.isInteger(numeric) || numeric < 1 || numeric > 65535) {
         errors.push(`${portLabel}必须是 1-65535 的数字。`)
       }
-    } else if (!IANA_SVC_NAME.test(value) || value.length > 15) {
-      errors.push(`${portLabel}必须是把端口号或合法的端口名。`)
+    } else if (!IANA_SVC_NAME.test(value) || value.includes('--') || value.length > 15) {
+      errors.push(`${portLabel}必须是端口号或合法的端口名。`)
     }
     if (port.endPort.trim()) {
       const end = Number(port.endPort.trim())
@@ -306,8 +347,11 @@ function validateRule(rule: RuleDraft, label: string): string[] {
   return errors
 }
 
-/** Parse a raw candidate JSON document from the advanced editor mode. */
-export function parseCandidateJson(text: string): { candidate: Record<string, unknown> } | { error: string } {
+/** Bind a pasted document to the selected workspace before deriving the preview target. */
+export function parseCandidateJson(
+  text: string,
+  scope?: { namespace: string; name?: string },
+): { candidate: Record<string, unknown>; target: PolicyRef } | { error: string } {
   let value: unknown
   try {
     value = JSON.parse(text) as unknown
@@ -315,120 +359,121 @@ export function parseCandidateJson(text: string): { candidate: Record<string, un
     return { error: 'JSON 解析失败，请检查括号、引号和逗号。' }
   }
   const candidate = asRecord(value)
-  if (asString(candidate.apiVersion) !== 'networking.k8s.io/v1') {
-    return { error: '候选对象的 apiVersion 必须为 networking.k8s.io/v1。' }
-  }
-  if (asString(candidate.kind) !== 'NetworkPolicy') {
-    return { error: '候选对象的 kind 必须为 NetworkPolicy。' }
-  }
+  if (candidate.apiVersion !== 'networking.k8s.io/v1' || candidate.kind !== 'NetworkPolicy')
+    return { error: '请使用 networking.k8s.io/v1 的 NetworkPolicy 对象。' }
   const metadata = asRecord(candidate.metadata)
-  if (!asString(metadata.name).trim()) {
-    return { error: '候选对象缺少 metadata.name。' }
-  }
-  if (!asRecord(candidate.spec) || Object.keys(asRecord(candidate.spec)).length === 0) {
-    return { error: '候选对象缺少 spec。' }
-  }
-  return { candidate }
+  const name = asString(metadata.name)
+  if (!dnsName(name)) return { error: '请在 metadata.name 中填写有效的策略名称。' }
+  if (scope?.name && name !== scope.name) return { error: `编辑时不能更改策略名称，请填写 ${scope.name}。` }
+  const namespace = metadata.namespace === undefined ? (scope?.namespace ?? '') : asString(metadata.namespace)
+  if (scope && namespace !== scope.namespace) return { error: `策略必须位于当前命名空间 ${scope.namespace}，请检查 metadata.namespace。` }
+  if (!Object.keys(asRecord(candidate.spec)).length) return { error: '候选对象缺少 spec。' }
+  return { candidate: { ...candidate, metadata: { ...metadata, namespace } }, target: { name, namespace } }
 }
 
-const PEER_KEYS = ['podSelector', 'namespaceSelector', 'ipBlock'] as const
-
-/** Convert a current NetworkPolicy object into the form draft, flagging what it cannot hold. */
+/** Keep unsupported selector expressions, metadata and rule shapes in the JSON editor. */
 export function draftFromObject(object: Record<string, unknown>, fallbackNamespace: string): DraftParseResult {
-  const unrepresentable: string[] = []
-  const metadata = asRecord(object.metadata)
-  const spec = asRecord(object.spec)
-  const podSelector = asRecord(spec.podSelector)
-  if (asArray<unknown>(podSelector.matchExpressions).length > 0) {
-    unrepresentable.push('spec.podSelector.matchExpressions')
+  const unsupported = new Set<string>()
+  const checkKeys = (record: Record<string, unknown>, keys: string[], path: string) => {
+    for (const key of Object.keys(record)) if (!keys.includes(key)) unsupported.add(`${path}.${key}`)
   }
-  const ingress: RuleDraft[] = []
-  const egress: RuleDraft[] = []
-  const readRules = (raw: unknown, direction: RuleDirection, target: RuleDraft[]): void => {
-    asArray<unknown>(raw).forEach((ruleValue, index) => {
-      const rule = asRecord(ruleValue)
-      const rest = Object.keys(rule).filter((key) => key !== 'ports' && key !== (direction === 'ingress' ? 'from' : 'to'))
-      if (rest.length > 0) {
-        unrepresentable.push(`${direction === 'ingress' ? 'ingress' : 'egress'}[${index}].${rest.join(',')}`)
+  function entries(value: unknown, path: string) {
+    const map = asStringMap(value)
+    const record = asRecord(value)
+    if (value !== undefined && (value !== record || Object.keys(map ?? {}).length !== Object.keys(record).length)) unsupported.add(path)
+    return mapToEntries(map)
+  }
+  function selector(value: unknown, path: string) {
+    const record = asRecord(value)
+    if (value !== undefined && value !== record) unsupported.add(path)
+    checkKeys(record, ['matchLabels'], path)
+    return entries(record.matchLabels, path)
+  }
+  function list(value: unknown, path: string) {
+    if (value !== undefined && !Array.isArray(value)) unsupported.add(path)
+    return asArray<unknown>(value)
+  }
+  function readRule(raw: unknown, direction: RuleDirection, index: number): RuleDraft {
+    const path = `${direction}[${index}]`
+    const rule = asRecord(raw)
+    if (rule !== raw) unsupported.add(path)
+    const key = direction === 'ingress' ? 'from' : 'to'
+    checkKeys(rule, ['ports', key], path)
+    const peers = list(rule[key], path).map((rawPeer, i): PeerDraft => {
+      const peer = asRecord(rawPeer)
+      const peerPath = `${path}.${key}[${i}]`
+      checkKeys(peer, ['ipBlock', 'namespaceSelector', 'podSelector'], peerPath)
+      const hasNamespace = 'namespaceSelector' in peer
+      const hasPod = 'podSelector' in peer
+      if ('ipBlock' in peer) {
+        if (hasPod || hasNamespace) unsupported.add(peerPath)
+        const block = asRecord(peer.ipBlock)
+        checkKeys(block, ['cidr', 'except'], peerPath)
+        const except = asStrings(block.except)
+        if (list(block.except, peerPath).length !== except.length) unsupported.add(peerPath)
+        return { ...emptyPeer('ipblock'), cidr: asString(block.cidr), except: except.join(', ') }
       }
-      const peers: PeerDraft[] = []
-      const rawPeers = asArray<unknown>(rule[direction === 'ingress' ? 'from' : 'to'])
-      if (rawPeers.length === 0) {
-        // An omitted peer list allows every source/target.
-        peers.push(emptyPeer('all'))
-      }
-      rawPeers.forEach((peerValue) => {
-        const peer = asRecord(peerValue)
-        const peerKeys = Object.keys(peer)
-        if (peerKeys.length === 0) {
-          peers.push(emptyPeer('all'))
-          return
-        }
-        if (peerKeys.length !== 1 || !PEER_KEYS.includes(peerKeys[0] as (typeof PEER_KEYS)[number])) {
-          unrepresentable.push(`${direction}[${index}] 的来源/目标形状`)
-          return
-        }
-        if (peerKeys[0] === 'ipBlock') {
-          const ipBlock = asRecord(peer.ipBlock)
-          peers.push({
-            ...emptyPeer('ipblock'),
-            cidr: asString(ipBlock.cidr),
-            except: asStrings(ipBlock.except).join(', '),
-          })
-          return
-        }
-        const selector = asRecord(peer[peerKeys[0]])
-        if (asArray<unknown>(selector.matchExpressions).length > 0) {
-          unrepresentable.push(`${direction}[${index}].${peerKeys[0]}.matchExpressions`)
-        }
-        const labels = mapToEntries(asStringMap(selector.matchLabels))
-        // An empty selector (`podSelector: {}` / `namespaceSelector: {}`) selects everything;
-        // map it to the "all" peer so the round-trip stays semantically identical.
-        if (labels.length === 0) {
-          peers.push(emptyPeer('all'))
-          return
-        }
-        peers.push({
-          ...emptyPeer(peerKeys[0] === 'podSelector' ? 'pod' : 'namespace'),
-          ...(peerKeys[0] === 'podSelector' ? { podLabels: labels } : { namespaceLabels: labels }),
-        })
-      })
-      const ports: PortDraft[] = asArray<unknown>(rule.ports).map((portValue) => {
-        const port = asRecord(portValue)
-        const rawPort = port.port
-        return {
-          protocol: (['TCP', 'UDP', 'SCTP'] as const).includes(port.protocol as 'TCP') ? (port.protocol as 'TCP') : 'TCP',
-          port: typeof rawPort === 'number' ? String(rawPort) : asString(rawPort),
-          endPort: typeof port.endPort === 'number' ? String(port.endPort) : '',
-        }
-      })
-      if (ports.length === 0) {
-        target.push({ peers, ports: [] })
-      } else {
-        target.push({ peers, ports })
+      if (!hasNamespace && !hasPod) unsupported.add(peerPath)
+      return {
+        ...emptyPeer(hasNamespace ? (hasPod ? 'combined' : 'namespace') : 'pod'),
+        namespaceLabels: selector(peer.namespaceSelector, `${peerPath}.namespaceSelector`),
+        podLabels: selector(peer.podSelector, `${peerPath}.podSelector`),
       }
     })
+    if (!peers.length) peers.push(emptyPeer('all'))
+    const ports = list(rule.ports, path).map((rawPort, i): PortDraft => {
+      const port = asRecord(rawPort)
+      const portPath = `${path}.ports[${i}]`
+      checkKeys(port, ['port', 'protocol', 'endPort'], portPath)
+      const protocol = port.protocol ?? 'TCP'
+      if (
+        rawPort !== port ||
+        (protocol !== 'TCP' && protocol !== 'UDP' && protocol !== 'SCTP') ||
+        ('endPort' in port && (typeof port.endPort !== 'number' || typeof port.port !== 'number')) ||
+        ('port' in port && typeof port.port !== 'number' && typeof port.port !== 'string')
+      )
+        unsupported.add(portPath)
+      return {
+        protocol: protocol as PortDraft['protocol'],
+        port: typeof port.port === 'number' ? String(port.port) : asString(port.port),
+        endPort: typeof port.endPort === 'number' ? String(port.endPort) : '',
+        allPorts: !('port' in port),
+      }
+    })
+    return { peers, ports }
   }
-  readRules(spec.ingress, 'ingress', ingress)
-  readRules(spec.egress, 'egress', egress)
-  const policyTypes = asStrings(spec.policyTypes).filter((item): item is PolicyType => item === 'Ingress' || item === 'Egress')
-  return {
-    draft: {
-      name: asString(metadata.name),
-      namespace: asString(metadata.namespace, fallbackNamespace),
-      labels: mapToEntries(asStringMap(metadata.labels)),
-      annotations: mapToEntries(asStringMap(metadata.annotations)),
-      podSelector: mapToEntries(asStringMap(podSelector.matchLabels)),
-      policyTypes: policyTypes.length > 0 ? policyTypes : ['Ingress'],
-      ingress,
-      egress,
-    },
-    unrepresentable,
+  const metadata = asRecord(object.metadata)
+  const spec = asRecord(object.spec)
+  checkKeys(spec, ['podSelector', 'ingress', 'egress', 'policyTypes'], 'spec')
+  checkKeys(
+    metadata,
+    [
+      'name',
+      'namespace',
+      'labels',
+      'annotations',
+      'creationTimestamp',
+      'generation',
+      'managedFields',
+      'resourceVersion',
+      'uid',
+      'selfLink',
+    ],
+    'metadata',
+  )
+  const ingress = list(spec.ingress, 'ingress').map((item, i) => readRule(item, 'ingress', i))
+  const egress = list(spec.egress, 'egress').map((item, i) => readRule(item, 'egress', i))
+  const policyTypes = asStrings(spec.policyTypes).filter((value): value is PolicyType => value === 'Ingress' || value === 'Egress')
+  if (list(spec.policyTypes, 'policyTypes').length !== policyTypes.length) unsupported.add('policyTypes')
+  const draft: PolicyDraft = {
+    name: asString(metadata.name),
+    namespace: asString(metadata.namespace, fallbackNamespace),
+    labels: entries(metadata.labels, 'metadata.labels'),
+    annotations: entries(metadata.annotations, 'metadata.annotations'),
+    podSelector: selector(spec.podSelector, 'spec.podSelector'),
+    policyTypes: policyTypes.length ? policyTypes : egress.length ? ['Ingress', 'Egress'] : ['Ingress'],
+    ingress,
+    egress,
   }
-}
-
-/** Human-readable summary of the draft, used in the editor header. */
-export function describeDraft(draft: PolicyDraft): string {
-  const selector = formatLabelSelector(entriesToMap(draft.podSelector))
-  return `Pod 选择器：${selector} · ${draft.policyTypes.join(' / ') || '未声明'}`
+  return { draft, unrepresentable: [...unsupported] }
 }

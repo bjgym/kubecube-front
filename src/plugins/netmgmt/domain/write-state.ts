@@ -1,7 +1,44 @@
 // Write/deletion outcome states (implementation plan §8.4). The HTTP status never decides
 // what happened: the response body says it, and the UI renders that machine state verbatim.
 // `unknown` must never be presented as success or as "not written".
-import type { Operation, WriteResponse, WriteState } from './types'
+import { asRecord } from './normalize'
+import { writeBlockReasons } from './coverage'
+import { formatPortRange } from './format'
+import { classifyFailure } from './reasons'
+import type { ImpactRequest, ImpactResponse, Operation, PortRange, WriteResponse, WriteState } from './types'
+
+/** A missing side of an external IP change is an empty set. All ports has its own sentinel. */
+export function externalPortLabel(ports: PortRange[]) {
+  if (!ports.length) return '无'
+  if (ports.some((port) => port.from === 0 && port.to === 65535)) return '全部端口'
+  return ports.map(formatPortRange).join('、')
+}
+
+/** Check the identity echoed by a successful preview. The server rechecks it on submission. */
+export function previewBlockReasons(preview: ImpactResponse, request: ImpactRequest): string[] {
+  const reasons = writeBlockReasons(preview.coverage, preview.admission)
+  const matches = (obj: Record<string, unknown> | null) => {
+    const meta = asRecord(obj?.metadata)
+    return meta.name === request.target.name && meta.namespace === request.target.namespace
+  }
+  const { operation } = request
+  if (!preview.candidateDigest || !preview.effectiveCandidateDigest || !preview.semanticInputDigest || !preview.impactDigest)
+    reasons.push('预览缺少必要摘要，请重新预览。')
+  if (operation !== 'delete' && (!preview.commitObjectDigest || !matches(preview.commitObject)))
+    reasons.push('预览缺少完整提交对象或对象与目标不一致。')
+  if (
+    operation !== 'create' &&
+    (!preview.targetObjectDigest ||
+      !matches(preview.targetObject) ||
+      !preview.targetUID ||
+      !preview.targetResourceVersion ||
+      preview.targetUID !== request.editorTargetUID ||
+      preview.targetResourceVersion !== request.editorTargetResourceVersion)
+  ) {
+    reasons.push('预览没有匹配的变更前对象和版本，请重新读取策略。')
+  }
+  return reasons
+}
 
 export type WriteTone = 'success' | 'warning' | 'danger' | 'info'
 
@@ -25,7 +62,20 @@ export function describeWriteOutcome(response: WriteResponse, operation: Operati
     mustVerify: false,
     retryUnsafe: false,
   }
+  if (response.writeState === 'not-written') {
+    const reason = typeof response.details.reason === 'string' ? classifyFailure(response.details) : undefined
+    return { ...base, tone: 'danger', title: '未写入', message: reason?.message || '服务端明确拒绝本次变更。' }
+  }
   if (operation === 'delete') {
+    if (response.writeState !== 'written' || !['deleted', 'deletion-accepted'].includes(response.deletionState))
+      return {
+        ...base,
+        tone: 'danger',
+        title: '删除结果未知',
+        message: '无法确认删除是否完成，请刷新列表并读取目标对象确认。',
+        mustVerify: true,
+        retryUnsafe: true,
+      }
     switch (response.deletionState) {
       case 'deleted':
         return {
@@ -42,16 +92,6 @@ export function describeWriteOutcome(response: WriteResponse, operation: Operati
           message: '删除请求已受理，但对象仍有 finalizer 或删除标记，当前仍然存在，请稍后确认。',
           mustVerify: true,
         }
-      case 'unknown':
-        return {
-          ...base,
-          tone: 'danger',
-          title: '删除结果未知',
-          message: '无法确认删除是否完成，请刷新列表并读取目标对象确认。',
-          mustVerify: true,
-          retryUnsafe: true,
-        }
-      // not-applicable cannot happen for a delete; fall through to the write state below.
     }
   }
   switch (response.writeState) {
@@ -80,13 +120,6 @@ export function describeWriteOutcome(response: WriteResponse, operation: Operati
         mustVerify: true,
         retryUnsafe: true,
       }
-    default:
-      return {
-        ...base,
-        tone: 'danger',
-        title: '未写入',
-        message: '服务端明确拒绝或没有发出真实写入请求。',
-      }
   }
 }
 
@@ -97,7 +130,7 @@ export function needsVerification(outcome: WriteOutcome): boolean {
 
 /** Whether the operator can immediately preview again from the editor. */
 export function canPreviewAgain(outcome: WriteOutcome): boolean {
-  return !outcome.retryUnsafe && outcome.writeState !== 'written'
+  return !outcome.mustVerify && !outcome.retryUnsafe && outcome.writeState === 'not-written' && outcome.deletionState !== 'deleted'
 }
 
 /** The write result ids only exist for confirmed persistent writes (§8.4). */

@@ -39,6 +39,20 @@ for the agent surface, `netmgmt` and `agentenv` for the other two — all `"fals
 chart install. The route policies live in `src/config/policy.ts`, so an offline console still
 shows Shells, workloads and audit without any of the three.
 
+### Network policies
+
+Cluster Detail provides a read-only policy inventory at `/platform/cluster/:cluster/network`.
+It reads standard NetworkPolicy objects through the resource API and can display rules
+and matching Pods even when the optional network management service is unavailable.
+
+With network management enabled, the cluster tab opens the analysis view. Select a
+namespace to create a policy. The workspace view at `/control/netmgmt` is read-only.
+From a topology path, diagnose a protocol and port, inspect the policies selecting
+either endpoint, then preview a change in the cluster view. Switching views keeps
+the draft within the current session and expires its preview. After submission,
+repeat the diagnosis to compare configuration-derived results for the same path.
+Live traffic and individual rule attribution are outside this analysis.
+
 ## Requirements
 
 - Node.js 22.12 or later

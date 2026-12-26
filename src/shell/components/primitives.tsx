@@ -333,7 +333,7 @@ export function KeyValueEditor({
   return (
     <div className="grid gap-2">
       {entries.map((entry, index) => (
-        <RowGrid key={`${index}-${entry.key}`}>
+        <RowGrid key={index}>
           <Input
             size={size}
             value={entry.key}

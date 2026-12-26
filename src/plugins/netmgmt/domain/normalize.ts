@@ -124,7 +124,7 @@ export function normalizePorts(raw: unknown): ConnectivityPorts[] {
     const ports = asArray<unknown>(value.ports)
       .map(normalizePortRange)
       .filter((port): port is PortRange => port !== null)
-    return [{ protocol, allPorts: asBoolean(value.allPorts, ports.length === 0), ports }]
+    return [{ protocol, allPorts: asBoolean(value.allPorts, false), ports }]
   })
 }
 
@@ -250,8 +250,8 @@ function normalizeExposureEntry(raw: unknown): ExposureEntry {
   const value = asRecord(raw)
   return {
     entireCluster: asBoolean(value.entireCluster, false),
-    namespaceLabel: asStringMap(value.namespaceLabel),
-    podLabel: asStringMap(value.podLabel),
+    namespaceLabel: value.namespaceLabel ? asStringMap(value.namespaceLabel) : undefined,
+    podLabel: value.podLabel ? asStringMap(value.podLabel) : undefined,
     ports: normalizePorts(value.ports),
   }
 }
@@ -266,6 +266,8 @@ export function normalizeExposure(raw: unknown): ExposureResponse {
       egressProtected: asBoolean(entry.egressProtected, false),
       ingressExposure: asArray<unknown>(entry.ingressExposure).map(normalizeExposureEntry),
       egressExposure: asArray<unknown>(entry.egressExposure).map(normalizeExposureEntry),
+      ingressUnknown: entry.ingressUnknown === true,
+      egressUnknown: entry.egressUnknown === true,
       hostNetwork: asBoolean(entry.hostNetwork, false) || undefined,
     }
   })

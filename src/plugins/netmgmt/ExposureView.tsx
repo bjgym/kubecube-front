@@ -1,165 +1,220 @@
-import { Alert, Button, Segmented, Select, Space, Table, Tag, Typography } from 'antd'
-import { useCompactLayout } from '@/shell/use-media-query'
-import { RefreshCw, ShieldAlert } from 'lucide-react'
+import { Alert, Button, Input, Segmented, Select, Table, Tooltip } from 'antd'
+import { ArrowRight, CircleHelp, RefreshCw, Search } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
-import { StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
-import { Section } from '@/shell/components/primitives.tsx'
+import { useMemo, useState } from 'react'
+import { StatusBadge } from '@/shell/components/feedback'
+import { useCompactLayout } from '@/shell/use-media-query'
 import type { ApiClient, AnalysisQuery } from './domain/api'
+import { exposureGroups, exposureRows, type ExposureFilter, type ExposureRow } from './domain/exposure'
 import { formatExposureEntry, formatWorkload } from './domain/format'
 import { classifyFailure } from './domain/reasons'
-import type { Coverage, ExposureEntry, WorkloadExposure } from './domain/types'
+import type { DiagnosisSeed } from './domain/types'
 import { StateBlock } from './components/StateBlock'
+import { CoverageBanner } from './components/CoverageBanner'
 
-type ExposureFilter = 'all' | 'unprotected' | 'hostNetwork'
-
-export function ExposureView({
-  api,
-  cluster,
-  namespace,
-  onCoverage,
-  readOnly,
-}: {
+interface ExposureProps {
   api: ApiClient
   cluster: string
   namespace?: string
-  onCoverage?: (coverage: Coverage) => void
-  readOnly: boolean
-}) {
-  const [filter, setFilter] = useState<ExposureFilter>('all')
-  const compact = useCompactLayout(360)
+  onFilter: (next: ExposureFilter) => void
+}
+
+function useExposure({ api, cluster, namespace }: ExposureProps) {
   const query: AnalysisQuery = namespace ? { scope: 'namespace', namespace } : { scope: 'cluster' }
-  const exposure = useQuery({
+  const response = useQuery({
     queryKey: ['netmgmt', 'exposure', cluster, query.scope, query.namespace],
     queryFn: ({ signal }) => api.exposure(cluster, query, signal),
+    staleTime: 30_000,
+    retry: false,
   })
+  const rows = useMemo(() => exposureRows(response.data), [response.data])
+  const groups = useMemo(() => exposureGroups(rows), [rows])
+  return { response, rows, groups }
+}
 
-  useEffect(() => {
-    if (exposure.data) onCoverage?.(exposure.data.coverage)
-  }, [exposure.data, onCoverage])
-
-  const rows = exposure.data?.items ?? []
-  const unknown = exposure.data?.unknown ?? []
-  const unprotected = rows.filter((row) => !row.ingressProtected || !row.egressProtected)
-  const hostNetwork = rows.filter((row) => row.hostNetwork)
-  const filters = [
-    { label: `全部 ${rows.length}`, value: 'all' },
-    { label: `无保护 ${unprotected.length}`, value: 'unprotected' },
-    { label: `hostNetwork ${hostNetwork.length}`, value: 'hostNetwork' },
-  ]
-  const visibleRows = filter === 'unprotected' ? unprotected : filter === 'hostNetwork' ? hostNetwork : rows
-  const error = exposure.error ? classifyFailure(exposure.error) : null
-  const highlights = rows.filter(
-    (row) =>
-      !row.ingressProtected ||
-      !row.egressProtected ||
-      row.hostNetwork ||
-      row.ingressExposure.some((entry) => entry.entireCluster) ||
-      row.egressExposure.some((entry) => entry.entireCluster),
-  )
-
+export function NetworkOverview(props: ExposureProps) {
+  const { response, groups } = useExposure(props)
+  if (response.isError)
+    return (
+      <Alert
+        type="warning"
+        showIcon
+        title="工作负载暴露统计暂不可用"
+        description={classifyFailure(response.error).message}
+        action={
+          <Button size="small" onClick={() => void response.refetch()}>
+            重试
+          </Button>
+        }
+      />
+    )
   return (
-    <section className="grid grid-cols-1 gap-3" data-testid="exposure-view">
+    <section aria-label="网络概览" className="@container min-w-0" data-testid="network-overview">
+      <div className="grid grid-cols-2 gap-2 @min-[580px]:grid-cols-4">
+        {groups
+          .filter((g) => g.value !== 'all' && g.value !== 'hostNetwork')
+          .map(({ value, label, count, description }) => (
+            <button
+              type="button"
+              key={value}
+              onClick={() => props.onFilter(value)}
+              className="group flex cursor-pointer flex-col rounded-md border border-solid border-line bg-surface p-3 text-left hover:border-brand hover:bg-hover"
+            >
+              <span className="flex w-full items-center justify-between gap-2 text-sm text-ink-weak">
+                {label}
+                <ArrowRight size={14} />
+              </span>
+              <strong
+                className={`my-1 block font-num text-xl ${count && value === 'open' ? 'text-danger' : count && value !== 'both' ? 'text-warning' : 'text-ink'}`}
+              >
+                {response.data ? count : '…'}
+              </strong>
+              <span className="hidden text-xs leading-5 text-ink-sub @min-[760px]:block">{description}</span>
+            </button>
+          ))}
+      </div>
+      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-sub">
+        <span>{props.namespace || '全部命名空间'} · 按工作负载统计，各项可能重叠</span>
+        {response.data && response.data.coverage.status !== 'complete' ? <StatusBadge tone="warning">仅统计可见对象</StatusBadge> : null}
+        <Tooltip title="只统计当前快照中的标准网络策略。选中工作负载的策略仍可能允许所有访问。">
+          <CircleHelp size={14} aria-label="统计口径" tabIndex={0} />
+        </Tooltip>
+      </div>
+    </section>
+  )
+}
+
+export function ExposureView(
+  props: ExposureProps & { filter: ExposureFilter; onDiagnose: (seed: DiagnosisSeed) => void; onPolicies: (namespace: string) => void },
+) {
+  const { filter, onFilter, onDiagnose, onPolicies, namespace } = props
+  const { response, rows, groups } = useExposure(props)
+  const [search, setSearch] = useState('')
+  const compact = useCompactLayout(730)
+  const current = groups.find((g) => g.value === filter)!
+  const visible = rows.filter(
+    (row) => current.matches(row) && formatWorkload(row.workload).toLowerCase().includes(search.trim().toLowerCase()),
+  )
+  const options = groups.map((g) => ({ value: g.value, label: g.label + ' ' + (response.data ? g.count : '…') }))
+  const actions = (row: ExposureRow) => (
+    <div className="flex flex-wrap gap-1">
+      <Button size="small" onClick={() => onDiagnose({ to: row.workload })}>
+        查入站
+      </Button>
+      <Button size="small" onClick={() => onDiagnose({ from: row.workload })}>
+        查出站
+      </Button>
+      <Button size="small" type="link" onClick={() => onPolicies(row.workload.namespace)}>
+        空间策略
+      </Button>
+    </div>
+  )
+  const identity = (row: ExposureRow) => (
+    <div className="grid min-w-0 gap-1">
+      <strong>{row.workload.name}</strong>
+      <span className="text-xs text-ink-sub">
+        {row.workload.namespace} · {row.workload.kind}
+      </span>
+      {row.hostNetwork ? <StatusBadge tone="warning">主机网络</StatusBadge> : null}
+    </div>
+  )
+  return (
+    <section className="grid min-w-0 grid-cols-1 gap-3" data-testid="exposure-view">
       <div className="flex flex-wrap items-center gap-2">
         {compact ? (
-          <Select<ExposureFilter> aria-label="暴露面筛选" className="w-full" value={filter} options={filters} onChange={setFilter} />
+          <Select aria-label="暴露面筛选" className="w-full" value={filter} options={options} onChange={onFilter} />
         ) : (
-          <Segmented value={filter} options={filters} onChange={(value) => setFilter(value as ExposureFilter)} />
+          <Segmented value={filter} options={options} onChange={onFilter} />
         )}
-        <StatusBadge tone="info">{readOnly ? '命名空间只读' : '集群暴露面分析'}</StatusBadge>
         <Button
           className="ml-auto"
           size="small"
           icon={<RefreshCw size={14} />}
-          loading={exposure.isFetching}
-          onClick={() => void exposure.refetch()}
+          loading={response.isFetching}
+          onClick={() => void response.refetch()}
         >
           刷新
         </Button>
       </div>
-
-      {unknown.length ? (
-        <Alert
-          type="warning"
-          showIcon
-          message={`${unknown.length} 个工作负载的输入不完整，无法判断暴露状态`}
-          description={
-            <Space size={[6, 6]} wrap>
-              {unknown.map((workload) => (
-                <Tag key={`${workload.kind}/${workload.namespace}/${workload.name}`}>{formatWorkload(workload)}</Tag>
-              ))}
-            </Space>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-sm text-ink-weak">
+          {namespace || '全部命名空间'} · {current.description}
+        </span>
+        <Input
+          allowClear
+          prefix={<Search size={14} />}
+          className="w-60 max-w-full"
+          placeholder="搜索工作负载或命名空间"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </div>
+      {response.data ? <CoverageBanner coverage={response.data.coverage} /> : null}
+      {response.error && response.data ? <Alert type="warning" showIcon title="刷新失败，当前显示上次分析结果" /> : null}
+      <StateBlock
+        loading={response.isLoading}
+        error={response.error && !response.data ? classifyFailure(response.error) : null}
+        empty={!visible.length}
+        emptyText="当前条件下没有工作负载"
+        onRetry={() => void response.refetch()}
+      >
+        <Table<ExposureRow>
+          rowKey={(row) => formatWorkload(row.workload)}
+          size="small"
+          pagination={{ pageSize: 15, hideOnSinglePage: true, showSizeChanger: false }}
+          dataSource={visible}
+          columns={
+            compact
+              ? [
+                  {
+                    title: '工作负载与暴露方向',
+                    render: (_, row) => (
+                      <div className="grid gap-2">
+                        {identity(row)}
+                        <ExposureCell row={row} ingress compact />
+                        <ExposureCell row={row} compact />
+                        {actions(row)}
+                      </div>
+                    ),
+                  },
+                ]
+              : [
+                  { title: '工作负载', render: (_, row) => identity(row) },
+                  { title: '入站来源', render: (_, row) => <ExposureCell row={row} ingress /> },
+                  { title: '出站目标', render: (_, row) => <ExposureCell row={row} /> },
+                  { title: '排查', width: 202, render: (_, row) => actions(row) },
+                ]
           }
         />
-      ) : null}
-      {highlights.length ? (
-        <Alert
-          type="error"
-          showIcon
-          icon={<ShieldAlert size={16} />}
-          message={`${highlights.length} 个工作负载存在无保护、hostNetwork 或整个集群暴露`}
-          description={highlights.map((row) => formatWorkload(row.workload)).join('、')}
-        />
-      ) : null}
-
-      <StateBlock
-        loading={exposure.isLoading}
-        error={error}
-        empty={!exposure.isLoading && !error && visibleRows.length === 0 && unknown.length === 0}
-        emptyText={filter === 'all' ? '当前作用域下没有可审计的工作负载' : '当前筛选条件下没有工作负载'}
-        loadingText="正在审计暴露面"
-        minHeight={300}
-        onRetry={() => void exposure.refetch()}
-      >
-        <Section title="工作负载暴露面" extra={<Typography.Text type="secondary">共 {visibleRows.length} 个工作负载</Typography.Text>}>
-          <Table<WorkloadExposure>
-            rowKey={(row) => `${row.workload.kind}/${row.workload.namespace}/${row.workload.name}`}
-            size="small"
-            pagination={{ pageSize: 20, hideOnSinglePage: true }}
-            dataSource={visibleRows}
-            scroll={{ x: 900 }}
-            columns={[
-              {
-                title: '工作负载',
-                key: 'workload',
-                minWidth: 220,
-                render: (_value, row) => (
-                  <Space size={[4, 4]} wrap>
-                    <span>{formatWorkload(row.workload)}</span>
-                    {row.hostNetwork ? <StatusBadge tone="danger">hostNetwork</StatusBadge> : null}
-                  </Space>
-                ),
-              },
-              {
-                title: '入站保护',
-                key: 'ingress',
-                minWidth: 260,
-                render: (_value, row) => <ExposureCell protected={row.ingressProtected} entries={row.ingressExposure} />,
-              },
-              {
-                title: '出站保护',
-                key: 'egress',
-                minWidth: 260,
-                render: (_value, row) => <ExposureCell protected={row.egressProtected} entries={row.egressExposure} />,
-              },
-            ]}
-          />
-        </Section>
       </StateBlock>
     </section>
   )
 }
 
-function ExposureCell({ protected: protectedDirection, entries }: { protected: boolean; entries: ExposureEntry[] }) {
+function ExposureCell({ row, ingress = false, compact }: { row: ExposureRow; ingress?: boolean; compact?: boolean }) {
+  const protectedDirection = ingress ? row.ingressProtected : row.egressProtected
+  const entries = ingress ? row.ingressExposure : row.egressExposure
+  const uncertain = ingress ? row.ingressUnknown : row.egressUnknown
   return (
-    <Space size={[4, 4]} wrap>
-      <StatusBadge tone={protectedDirection ? 'success' : 'warning'}>{protectedDirection ? '已有策略' : '无保护'}</StatusBadge>
-      {entries.map((entry) => (
-        <Tag key={formatExposureEntry(entry)} color={toneTagColor(entry.entireCluster ? 'danger' : 'warning')}>
+    <div className="grid gap-1">
+      <div className="flex flex-wrap items-center gap-2">
+        {compact ? <strong>{ingress ? '入站' : '出站'}</strong> : null}
+        {row.missing ? null : (
+          <StatusBadge tone={protectedDirection ? 'info' : 'warning'}>{protectedDirection ? '已有策略' : '缺少策略'}</StatusBadge>
+        )}
+      </div>
+      {entries.map((entry, index) => (
+        <div key={index} className={entry.entireCluster ? 'text-danger' : 'text-ink'}>
           {formatExposureEntry(entry)}
-        </Tag>
+        </div>
       ))}
-      {entries.length === 0 ? <Typography.Text type="secondary">无暴露</Typography.Text> : null}
-    </Space>
+      {uncertain ? (
+        <span className="text-warning">
+          {row.hostNetwork ? '使用主机网络，无法判断' : entries.length ? '仅显示部分暴露范围' : '输入不完整，无法判断'}
+        </span>
+      ) : !entries.length ? (
+        <span className="text-ink-weak">可见范围内未发现潜在暴露</span>
+      ) : null}
+    </div>
   )
 }

@@ -1,0 +1,203 @@
+import { test, expect, type Page } from '@playwright/test'
+
+const cluster = 'production-shanghai'
+const namespace = 'online-shop'
+const name = 'shop-frontend'
+const coverage = {
+  scope: 'cluster',
+  pairScope: 'cluster',
+  status: 'complete',
+  derived: true,
+  writeEligible: true,
+  policyProfile: { name: 'mock', state: 'verified' },
+  endpointModel: { source: 'pods', mixed: false, hostNetwork: 'none' },
+  intraWorkload: 'modeled',
+  supportedPolicyKinds: ['NetworkPolicy'],
+  unsupportedPolicyKinds: [],
+  apiStates: [],
+  missingInputs: [],
+  engineWarnings: [],
+}
+const current = {
+  apiVersion: 'networking.k8s.io/v1',
+  kind: 'NetworkPolicy',
+  metadata: { namespace, name },
+  spec: { podSelector: { matchLabels: { app: 'web' } }, policyTypes: ['Ingress'], ingress: [{ from: [{ podSelector: {} }] }] },
+}
+
+test.use({ viewport: { width: 1440, height: 960 } })
+async function openEditor(page: Page, mode: 'create' | 'delete') {
+  const writes: { method: string; path: string; body: Record<string, unknown> }[] = []
+  const previews: Record<string, unknown>[] = []
+  const existed = mode === 'delete'
+  const targetUID = existed ? 'np-old' : ''
+  const targetResourceVersion = existed ? '15' : ''
+  const prefix = `/api/v1/netmgmt/v1/clusters/${cluster}`
+  await page.route('**/api/v1/netmgmt/**', (route) => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname.slice(prefix.length)
+    const json = (data: unknown) => route.fulfill({ json: data })
+    if (path === '/namespaces') return json({ total: 2, items: [namespace, 'shop-staging'] })
+    if (path === '/graph') return json({ scope: 'cluster', pairScope: 'cluster', nodes: [], edges: [], denied: [], coverage })
+    if (path === '/impact') {
+      const body = req.postDataJSON()
+      previews.push(body)
+      return json({
+        candidateDigest: 'candidate',
+        effectiveCandidateDigest: 'effective',
+        semanticInputDigest: 'semantic',
+        impactDigest: 'impact-' + previews.length,
+        commitObjectDigest: existed ? '' : 'commit',
+        targetObjectDigest: existed ? 'old' : '',
+        targetUID,
+        targetResourceVersion,
+        targetObject: existed ? current : null,
+        commitObject: body.candidate,
+        admission: { writeGate: 'clear', mutatingWebhookState: 'clear' },
+        coverage,
+        impact: {
+          added: [],
+          removed: [],
+          changed: [],
+          intraWorkload: [],
+          externalCidrs: {
+            added: [
+              {
+                workload: { kind: 'Deployment', namespace, name: 'web' },
+                protocol: 'TCP',
+                cidrs: ['192.0.2.0/24'],
+                direction: 'from',
+                beforePorts: [],
+                afterPorts: [{ from: 443 }],
+                hostNetwork: false,
+              },
+            ],
+            removed: [],
+            changed: [],
+          },
+        },
+      })
+    }
+    if (req.method() !== 'GET') {
+      writes.push({ method: req.method(), path, body: req.postDataJSON() })
+      return json({
+        writeState: 'written',
+        deletionState: existed ? 'deletion-accepted' : 'not-applicable',
+        target: { cluster, namespace, name, uid: targetUID, resourceVersion: targetResourceVersion },
+        writeResultUID: existed ? '' : 'np-new',
+        writeResultResourceVersion: existed ? '' : '16',
+      })
+    }
+    if (path === `/namespaces/${namespace}/policies/${name}`) return json({ object: current, targetUID, targetResourceVersion })
+    if (existed && path === `/namespaces/${namespace}/policies`)
+      return json({
+        total: 1,
+        items: [
+          {
+            namespace,
+            name,
+            uid: targetUID,
+            resourceVersion: targetResourceVersion,
+            ruleSummary: { podSelector: 'app=web', ingressRuleCount: 1, egressRuleCount: 0, policyTypes: ['Ingress'] },
+          },
+        ],
+      })
+    return json({ items: [], total: 0 })
+  })
+  await page.addInitScript(() => {
+    if (location.protocol.startsWith('http')) localStorage.setItem('kubecube-cordis.locale', 'zh-Hans')
+  })
+  await page.goto('/login?next=' + encodeURIComponent(`/platform/cluster/${cluster}/netmgmt`))
+  await page.getByPlaceholder('请输入账号').fill('admin')
+  await page.getByPlaceholder('请输入密码').fill('Admin@12345')
+  await page.getByRole('button', { name: /登\s*录/ }).click()
+  const panel = page.getByTestId('netmgmt-console')
+  await panel.getByText('网络策略列表', { exact: true }).click({ timeout: 20_000 })
+  const list = panel.getByTestId('policies-view')
+  if (mode === 'create') {
+    await expect(list.getByRole('button', { name: '新建策略' })).toBeDisabled()
+    await list.getByRole('combobox', { name: '命名空间' }).click()
+    await page
+      .locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+      .filter({ hasText: /^online-shop$/ })
+      .click()
+    await list.getByRole('button', { name: '新建策略' }).click()
+  } else {
+    await list.getByRole('button', { name: '删除并预览' }).click()
+  }
+  return { panel, editor: panel.getByTestId('editor-view'), writes, previews }
+}
+
+test('netmgmt keeps drafts across analysis views and only commits the reviewed revision', async ({ page }) => {
+  const { panel, editor, writes, previews } = await openEditor(page, 'create')
+  const preview = editor.getByRole('button', { name: '预览影响', exact: true })
+  const submit = editor.getByRole('button', { name: '确认创建策略' })
+  await editor.getByRole('button', { name: '添加选择器标签' }).click()
+  const key = editor.getByPlaceholder('标签键', { exact: true })
+  await key.pressSequentially('app.kubernetes.io/name')
+  await expect(key).toHaveValue('app.kubernetes.io/name')
+  await editor.getByRole('button', { name: 'JSON 模式' }).click()
+  const document = editor.getByRole('textbox', { name: 'NetworkPolicy JSON' })
+  await document.fill(JSON.stringify({ ...current, metadata: { name, namespace: 'shop-staging' } }))
+  await preview.click()
+  await expect(editor.getByText(/策略必须位于当前命名空间/)).toBeVisible()
+  expect(previews).toHaveLength(0)
+  await document.fill(JSON.stringify(current))
+  await preview.click()
+  await expect(submit).toBeEnabled()
+  const external = editor.getByRole('row').filter({ hasText: '192.0.2.0/24' })
+  await expect(external.getByRole('cell').nth(5)).toHaveText('无')
+  await expect(external.getByRole('cell').nth(6)).toHaveText('443')
+  expect(previews[0]).toMatchObject({ operation: 'create', target: { namespace, name }, candidate: current })
+  await panel.getByText('拓扑连通图', { exact: true }).click()
+  await expect(panel.getByTestId('graph-view').locator('.ant-select-content')).toHaveText(namespace)
+  await expect(editor).toBeHidden()
+  await panel.getByText('编排与预览', { exact: true }).click()
+  await expect(document).toHaveValue(JSON.stringify(current))
+  await expect(submit).toBeDisabled()
+  await preview.click()
+  await expect(submit).toBeEnabled()
+  expect(writes).toHaveLength(0)
+  await submit.click()
+  await expect(editor.getByTestId('write-result')).toContainText('写入版本 16')
+  await expect(editor.getByRole('button', { name: '重新读取策略' })).toBeVisible()
+  expect(writes).toHaveLength(1)
+  expect(writes[0]).toMatchObject({
+    method: 'POST',
+    path: `/namespaces/${namespace}/policies`,
+    body: { candidate: current, preview: { impactDigest: 'impact-2' } },
+  })
+})
+
+test('netmgmt requires a fresh delete confirmation and shows pending deletion without offering retry', async ({ page }) => {
+  const { editor, writes, previews } = await openEditor(page, 'delete')
+  const preview = editor.getByRole('button', { name: '预览影响', exact: true })
+  const submit = editor.getByRole('button', { name: '确认删除策略' })
+  await preview.click()
+  await expect(submit).toBeDisabled()
+  expect(previews[0]).toMatchObject({
+    operation: 'delete',
+    target: { name, namespace },
+    editorTargetUID: 'np-old',
+    editorTargetResourceVersion: '15',
+    candidate: null,
+  })
+  const confirm = editor.getByRole('checkbox', { name: /已保存变更前对象/ })
+  await confirm.check()
+  await expect(submit).toBeEnabled()
+  await preview.click()
+  await expect(confirm).not.toBeChecked()
+  await expect(submit).toBeDisabled()
+  await expect(editor.getByRole('button', { name: '导出回滚材料' })).toBeVisible()
+  expect(writes).toHaveLength(0)
+  await confirm.check()
+  await submit.click()
+  await expect(editor.getByTestId('write-result')).toContainText('删除已受理')
+  await expect(editor.getByRole('button', { name: '返回编辑' })).toHaveCount(0)
+  expect(writes).toHaveLength(1)
+  expect(writes[0]).toMatchObject({
+    method: 'DELETE',
+    path: `/namespaces/${namespace}/policies/${name}`,
+    body: { preview: { impactDigest: 'impact-2', targetUID: 'np-old', targetResourceVersion: '15' } },
+  })
+})

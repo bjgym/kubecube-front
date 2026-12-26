@@ -1,7 +1,7 @@
-import { Alert, Button, Descriptions, Modal, Space, Table, Tag, Tooltip, Typography } from 'antd'
+import { Alert, Button, Descriptions, Modal, Space, Table } from 'antd'
 import { Info } from 'lucide-react'
 import { useState } from 'react'
-import { StatusBadge, alertTypeOf, toneTagColor } from '@/shell/components/feedback.tsx'
+import { StatusBadge } from '@/shell/components/feedback.tsx'
 import { Section } from '@/shell/components/primitives.tsx'
 import {
   apiStateBlocksWrite,
@@ -11,19 +11,9 @@ import {
   coverageSummary,
   coverageTone,
   writeBlockReasons,
-  type TagTone,
+  profileStateLabel,
 } from '../domain/coverage'
 import type { Admission, Capabilities, Coverage } from '../domain/types'
-
-/**
- * The shell owns the tag palette. This file used to keep its own `TagTone` → antd colour
- * literals (`green`/`orange`/`red`/`blue`), so a palette change reached whichever plugin
- * happened to agree and missed the rest. It now only names the domain tone; the colour
- * comes from `toneTagColor`.
- */
-function tagColor(tone: TagTone): string | undefined {
-  return toneTagColor(tone)
-}
 
 export function CoverageBanner({
   coverage,
@@ -37,45 +27,24 @@ export function CoverageBanner({
   title?: string
 }) {
   const [open, setOpen] = useState(false)
-  const blocks = writeBlockReasons(coverage, admission ?? undefined)
-  const blockingWarnings = coverage.engineWarnings.filter((warning) => warning.severity !== 'info').length
-  const tone = coverageTone(coverage.status)
 
+  const warnings = coverage.engineWarnings.filter((w) => w.severity !== 'info').length
   return (
-    <section data-testid="coverage-banner">
-      <Alert
-        type={alertTypeOf(tone)}
-        showIcon
-        title={title ?? coverageSummary(coverage)}
-        description={coverage.unsupportedPolicyKinds.length > 0 && blocks.length > 0 ? blocks[0] : undefined}
-      />
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-        <Space size={[6, 6]} wrap>
-          <Tag color={tagColor(tone)}>覆盖：{coverageLabel(coverage.status)}</Tag>
-          <Tag>{coverage.scope === 'cluster' ? '集群级分析' : '命名空间级分析'}</Tag>
-          <StatusBadge tone={coverage.writeEligible ? 'success' : 'warning'}>
-            {coverage.writeEligible ? '可进入写入预览' : '只读（禁止写入）'}
-          </StatusBadge>
-          {coverage.pairScope !== 'cluster' ? <StatusBadge tone="warning">对端覆盖仅同命名空间</StatusBadge> : null}
-          {coverage.unsupportedPolicyKinds.length > 0 ? (
-            <StatusBadge tone="danger">未建模策略 {coverage.unsupportedPolicyKinds.length} 类</StatusBadge>
-          ) : null}
-          {coverage.missingInputs.length > 0 ? <StatusBadge tone="warning">缺失输入 {coverage.missingInputs.length} 项</StatusBadge> : null}
-          {blockingWarnings > 0 ? <StatusBadge tone="danger">阻断告警 {blockingWarnings} 项</StatusBadge> : null}
-          <StatusBadge tone={coverage.policyProfile.state === 'verified' ? 'success' : 'warning'}>
-            配置档 {coverage.policyProfile.state}
-          </StatusBadge>
-          {admission && admission.writeGate !== 'clear' ? <StatusBadge tone="danger">准入门禁未通过</StatusBadge> : null}
-        </Space>
-        <Tooltip title="查看服务端判定覆盖与写入资格的全部事实">
-          <Button type="link" size="small" icon={<Info size={14} />} onClick={() => setOpen(true)}>
-            覆盖详情
-          </Button>
-        </Tooltip>
-      </div>
-      <Typography.Text type="secondary" className="mt-1 block text-xs">
-        结果按配置推导，未观测真实流量；预览描述的是检查时刻的配置影响。
-      </Typography.Text>
+    <section
+      data-testid="coverage-banner"
+      className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-lane px-3 py-1 text-xs text-ink-weak"
+    >
+      {title ? <strong>{title}</strong> : null}
+      <StatusBadge tone={coverageTone(coverage.status)}>{coverageLabel(coverage.status)}</StatusBadge>
+      <span>{coverageSummary(coverage)}</span>
+      {coverage.missingInputs.length ? <span className="text-warning">缺失 {coverage.missingInputs.length} 项输入</span> : null}
+      {coverage.unsupportedPolicyKinds.length ? (
+        <span className="text-warning">{coverage.unsupportedPolicyKinds.length} 类策略未参与分析</span>
+      ) : null}
+      {warnings ? <span className="text-warning">{warnings} 项阻断告警</span> : null}
+      <Button type="link" size="small" className="ml-auto" icon={<Info size={14} />} onClick={() => setOpen(true)}>
+        覆盖详情
+      </Button>
       <CoverageDetailsDialog
         open={open}
         coverage={coverage}
@@ -102,7 +71,14 @@ function CoverageDetailsDialog({
 }) {
   const blocks = writeBlockReasons(coverage, admission ?? undefined)
   return (
-    <Modal open={open} title="覆盖详情与写入资格" width="min(860px, 96vw)" footer={null} destroyOnHidden onCancel={onClose}>
+    <Modal
+      open={open}
+      title={admission ? '写入预览检查' : '分析范围与数据来源'}
+      width="min(860px, 96vw)"
+      footer={null}
+      destroyOnHidden
+      onCancel={onClose}
+    >
       <Space orientation="vertical" size={16} className="w-full">
         <Descriptions
           bordered
@@ -114,30 +90,41 @@ function CoverageDetailsDialog({
             children: fact.value,
           }))}
         />
-        <Section title="不可写入的原因">
-          {blocks.length ? (
-            <Alert
-              type="warning"
-              showIcon
-              description={
-                <ul className="m-0 pl-5">
-                  {blocks.map((reason) => (
-                    <li key={reason}>{reason}</li>
-                  ))}
-                </ul>
-              }
-            />
-          ) : (
-            <Alert type="success" showIcon title="当前覆盖与准入门禁满足写入条件" />
-          )}
-        </Section>
+        {admission ? (
+          <Section title="提交条件">
+            {blocks.length ? (
+              <Alert
+                type="warning"
+                showIcon
+                description={
+                  <ul className="m-0 pl-5">
+                    {blocks.map((reason) => (
+                      <li key={reason}>{reason}</li>
+                    ))}
+                  </ul>
+                }
+              />
+            ) : (
+              <Alert type="success" showIcon title="当前覆盖与准入门禁满足写入条件" />
+            )}
+          </Section>
+        ) : (
+          <Alert type="info" showIcon title="此处仅展示分析范围。提交条件由每次变更的独立预览检查。" />
+        )}
         {admission ? (
           <Section title="准入门禁">
             <Space wrap>
               <StatusBadge tone={admission.mutatingWebhookState === 'clear' ? 'success' : 'danger'}>
-                mutating webhook: {admission.mutatingWebhookState}
+                变更 Webhook{' '}
+                {admission.mutatingWebhookState === 'clear'
+                  ? '通过'
+                  : admission.mutatingWebhookState === 'unverified'
+                    ? '未验证'
+                    : '未通过'}
               </StatusBadge>
-              <StatusBadge tone={admission.writeGate === 'clear' ? 'success' : 'danger'}>writeGate: {admission.writeGate}</StatusBadge>
+              <StatusBadge tone={admission.writeGate === 'clear' ? 'success' : 'danger'}>
+                准入检查 {admission.writeGate === 'clear' ? '通过' : '未通过'}
+              </StatusBadge>
             </Space>
           </Section>
         ) : null}
@@ -147,7 +134,11 @@ function CoverageDetailsDialog({
             bordered
             column={1}
             items={[
-              { key: 'profile', label: '配置档', children: `${coverage.policyProfile.name}（${coverage.policyProfile.state}）` },
+              {
+                key: 'profile',
+                label: '配置档',
+                children: `${coverage.policyProfile.name}（${profileStateLabel(coverage.policyProfile.state)}）`,
+              },
               { key: 'evidence', label: '证据', children: coverage.policyProfile.evidence.join('、') || '—' },
             ]}
           />

@@ -20,6 +20,14 @@ export interface WorkloadRef {
   name: string
 }
 
+/** A path can start with just one endpoint from a policy or exposure row. */
+export interface DiagnosisSeed {
+  from?: WorkloadRef
+  to?: WorkloadRef
+  port?: string
+  protocol?: string
+}
+
 export interface PortRange {
   from: number
   to?: number
@@ -74,6 +82,8 @@ export interface WorkloadExposure {
   egressProtected: boolean
   ingressExposure: ExposureEntry[]
   egressExposure: ExposureEntry[]
+  ingressUnknown?: boolean
+  egressUnknown?: boolean
   hostNetwork?: boolean
 }
 

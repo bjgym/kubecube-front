@@ -5,7 +5,8 @@ import { useEffect, useMemo } from 'react'
 import { StatusBadge } from '@/shell/components/feedback.tsx'
 import { Section } from '@/shell/components/primitives.tsx'
 import type { ApiClient } from './domain/api'
-import { apiStateLabel } from './domain/coverage'
+import { apiStateLabel, apiStateBlocksWrite, profileStateLabel } from './domain/coverage'
+import { CoverageBanner } from './components/CoverageBanner'
 import { classifyFailure } from './domain/reasons'
 import type { CalicoList, Coverage } from './domain/types'
 import { StateBlock } from './components/StateBlock'
@@ -40,17 +41,29 @@ export function CalicoView({ api, cluster, onCoverage }: { api: ApiClient; clust
     }
     return [...names].sort((left, right) => left.localeCompare(right))
   }, [coverage])
+  const incomplete =
+    !coverage ||
+    graph.isError ||
+    !coverage.apiStates.length ||
+    coverage.apiStates.some((s) => apiStateBlocksWrite(s.state)) ||
+    [globalPolicies, clusterPolicies].some((query) => query.isError || !query.data || query.data.resourceState === 'unknown')
   const anyCalico = Boolean(
     (globalPolicies.data?.resourceState === 'present' && globalPolicies.data.total > 0) ||
     (clusterPolicies.data?.resourceState === 'present' && clusterPolicies.data.total > 0),
   )
 
   return (
-    <section className="grid gap-4" data-testid="calico-view">
+    <section className="grid min-w-0 grid-cols-1 gap-4" data-testid="calico-view">
       <div className="flex flex-wrap items-center gap-2">
         <Typography.Text strong>非标准 CNI / 策略检测</Typography.Text>
-        <StatusBadge tone={detected.length ? 'danger' : 'success'}>
-          {detected.length ? `检测到 ${detected.length} 类` : '未检测到'}
+        <StatusBadge tone={detected.length || anyCalico || incomplete ? 'warning' : 'success'}>
+          {detected.length
+            ? `检测到 ${detected.length} 类`
+            : anyCalico
+              ? '检测到 Calico 策略'
+              : incomplete
+                ? '检测尚不完整'
+                : '未检测到其他策略'}
         </StatusBadge>
         <Button
           className="ml-auto"
@@ -68,7 +81,11 @@ export function CalicoView({ api, cluster, onCoverage }: { api: ApiClient; clust
         </Button>
       </div>
 
-      {anyCalico ? <Alert type="warning" showIcon message="检测到 Calico 集群级策略：覆盖检查会将其标记为未建模策略并阻断写入。" /> : null}
+      {graph.error ? (
+        <Alert type="warning" showIcon title="无法更新集群检测结果" description={classifyFailure(graph.error).message} />
+      ) : null}
+      {coverage ? <CoverageBanner coverage={coverage} capabilities={capabilities.data} /> : null}
+      {anyCalico ? <Alert type="warning" showIcon title="检测到 Calico 集群级策略，当前分析无法涵盖这些规则。" /> : null}
 
       <Descriptions
         bordered
@@ -78,28 +95,23 @@ export function CalicoView({ api, cluster, onCoverage }: { api: ApiClient; clust
           {
             key: 'profile',
             label: '策略配置档',
-            children: coverage ? `${coverage.policyProfile.name}（${coverage.policyProfile.state}）` : '等待覆盖检查',
+            children: coverage ? `${coverage.policyProfile.name}（${profileStateLabel(coverage.policyProfile.state)}）` : '尚未确认',
           },
           {
             key: 'admission',
             label: '写入准入',
-            children: coverage ? (
-              <StatusBadge tone={coverage.writeEligible ? 'success' : 'warning'}>
-                {coverage.writeEligible ? '可进入预览复核' : '准入阻断 / 只读'}
-              </StatusBadge>
-            ) : (
-              '等待覆盖检查'
-            ),
+            children: '在具体策略的变更预览中检查',
           },
           {
             key: 'unsupported',
             label: '未建模策略类型',
-            children: detected.length ? detected.join('、') : '无',
+            children: detected.length ? detected.join('、') : incomplete || anyCalico ? '尚未确认' : '无',
           },
           {
             key: 'hostNetwork',
             label: 'hostNetwork 端点',
-            children: coverage?.endpointModel.hostNetwork ?? 'unknown',
+            children:
+              coverage?.endpointModel.hostNetwork === 'present' ? '存在' : coverage?.endpointModel.hostNetwork === 'none' ? '无' : '未知',
           },
         ]}
       />

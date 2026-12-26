@@ -135,15 +135,19 @@ async function requestRaw(
 }
 
 async function errorFromResponse(response: Response): Promise<ApiError> {
-  let body: Partial<ErrorEnvelope> | undefined
+  let body: Partial<ErrorEnvelope & WriteResponse> | undefined
   try {
     body = (await response.json()) as Partial<ErrorEnvelope>
   } catch {
     body = undefined
   }
-  const reason = typeof body?.reason === 'string' && body.reason ? body.reason : 'HTTP_ERROR'
+  // Go's finishUpsert/finishDelete return the write result itself on non-2xx.
+  // Keep all its fields, including the UID and resource version of applied writes.
+  const write = typeof body?.writeState === 'string' ? body : undefined
+  const rawReason = body?.reason || write?.details?.reason
+  const reason = typeof rawReason === 'string' && rawReason ? rawReason : 'HTTP_ERROR'
   const message = typeof body?.message === 'string' && body.message ? body.message : `请求失败（HTTP ${response.status}）`
-  const rawDetails = body?.details
+  const rawDetails = write ?? body?.details
   const details = rawDetails !== null && typeof rawDetails === 'object' ? (rawDetails as Record<string, unknown>) : {}
   return new ApiError(response.status, reason, message, details)
 }
@@ -161,9 +165,7 @@ export function previewFromError(error: unknown): ImpactResponse | null {
 }
 
 /**
- * A write that may have been applied but is reported with a non-2xx status
- * (written-with-difference / unknown, §8.4) still returns the machine state under
- * `details`. This extracts it so the UI never asks the operator to guess.
+ * Both a top-level write result and an error envelope may carry the machine state.
  */
 export function writeResponseFromError(error: unknown): WriteResponse | null {
   if (!(error instanceof ApiError)) {

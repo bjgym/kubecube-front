@@ -3,13 +3,11 @@
 // owns lifecycle (init, resize, dispose).
 import type { EChartsOption } from 'echarts'
 import { CHART_COLORS } from '@/domain/chart-tokens'
-import { formatPorts, formatWorkload } from './format'
-import type { ConnectivityPorts, GraphResponse, WorkloadRef } from './types'
+import { formatWorkload } from './format'
+import { nodeId, pathId, pathKind, pathSource, pathPorts, pathLabels, type NetworkPath } from './paths'
+import type { GraphResponse, WorkloadRef } from './types'
 
-/** Stable graph node id: owner identity, never a pod name. */
-export function nodeId(ref: WorkloadRef): string {
-  return `${ref.kind}/${ref.namespace}/${ref.name}`
-}
+export { nodeId } from './paths'
 
 /**
  * The graph categories cycle the console's chart roles, so a palette change
@@ -30,12 +28,10 @@ interface GraphTooltipData {
 function tooltipHtml(params: GraphTooltipData): string {
   const data = params.data ?? {}
   if (params.dataType === 'edge') {
-    const src = escapeHtml(formatWorkload(data.src as WorkloadRef | undefined))
-    const dst = escapeHtml(formatWorkload(data.dst as WorkloadRef | undefined))
-    const ports = escapeHtml(formatPorts(data.ports as ConnectivityPorts[] | undefined))
-    const published = typeof data.published === 'string' && data.published ? `<br/>发布路径：${escapeHtml(data.published)}` : ''
-    return `${src} → ${dst}<br/>允许端口：${ports}${published}<br/><span style="color:var(--color-text-sub)">由配置推导</span>`
+    const path = data.path as NetworkPath
+    return `${escapeHtml(pathSource(path))} → ${escapeHtml(formatWorkload(path.dst))}<br/>${pathLabels[pathKind(path)]} · ${escapeHtml(pathPorts(path))}`
   }
+  if (data.virtual) return 'Ingress / Route 发布入口（根据配置推导）'
   const workload = data.workload as WorkloadRef | undefined
   const replicas = typeof data.replicas === 'number' ? data.replicas : 0
   const hostNetwork = data.hostNetwork === true ? '<br/>hostNetwork 端点' : ''
@@ -44,20 +40,19 @@ function tooltipHtml(params: GraphTooltipData): string {
 
 /** Build the complete graph option: namespaces are categories, owner workloads are nodes. */
 export function buildGraphOption(graph: GraphResponse): EChartsOption {
-  const namespaces: string[] = []
-  for (const node of graph.nodes) {
-    if (!namespaces.includes(node.namespace)) {
-      namespaces.push(node.namespace)
-    }
+  const namespaces = [...new Set(graph.nodes.map((n) => n.namespace))].sort()
+  const categories = namespaces.map((name) => ({ name }))
+  const ambiguous = new Set<string>()
+  const names = new Set<string>()
+  for (const { workload } of graph.nodes) {
+    if (names.has(workload.name)) ambiguous.add(workload.name)
+    names.add(workload.name)
   }
-  namespaces.sort((left, right) => left.localeCompare(right))
-  const categories = namespaces.map((namespace) => ({ name: namespace }))
-
   const nodes = graph.nodes.map((node) => {
     const category = namespaces.indexOf(node.namespace)
     return {
       id: nodeId(node.workload),
-      name: `${node.kind} ${node.workload.name}`,
+      name: ambiguous.has(node.workload.name) ? formatWorkload(node.workload) : node.workload.name,
       category,
       symbolSize: Math.min(64, 14 + Math.sqrt(Math.max(node.replicas, 1)) * 7),
       value: node.replicas,
@@ -68,15 +63,40 @@ export function buildGraphOption(graph: GraphResponse): EChartsOption {
     }
   })
 
-  const edges = graph.edges.map((edge) => ({
-    source: nodeId(edge.src),
-    target: nodeId(edge.dst),
-    src: edge.src,
-    dst: edge.dst,
-    ports: edge.ports,
-    published: edge.published,
-    lineStyle: { color: 'var(--color-text-sub)', width: 1.2, curveness: 0.08, opacity: 0.8 },
-  }))
+  // The API sends publication edges without real workload nodes for their virtual source.
+  // ECharts silently drops links if either endpoint id is absent.
+  const ids = new Set(nodes.map((node) => node.id))
+  const virtual = []
+  for (const edge of graph.edges) {
+    const id = nodeId(edge.src)
+    if (!edge.published || ids.has(id)) continue
+    ids.add(id)
+    virtual.push({
+      id,
+      name: 'Ingress / Route 入口',
+      virtual: true,
+      symbol: 'diamond',
+      symbolSize: 32,
+      itemStyle: { color: 'var(--color-info)' },
+    })
+  }
+
+  const edges = [...graph.edges, ...(graph.denied ?? [])].map((path) => {
+    const kind = pathKind(path)
+    return {
+      id: pathId(path),
+      source: nodeId(path.src),
+      target: nodeId(path.dst),
+      path,
+      lineStyle: {
+        color: kind === 'denied' ? 'var(--color-danger)' : kind === 'published' ? 'var(--color-info)' : 'var(--color-online)',
+        type: kind === 'denied' ? ('dashed' as const) : ('solid' as const),
+        width: 1.4,
+        curveness: 0.12,
+        opacity: 0.72,
+      },
+    }
+  })
 
   return {
     animation: false,
@@ -103,8 +123,9 @@ export function buildGraphOption(graph: GraphResponse): EChartsOption {
         layout: 'force',
         roam: true,
         draggable: true,
-        focusNodeAdjacency: false,
-        data: nodes,
+        data: [...nodes, ...virtual],
+        bottom: 46,
+        labelLayout: { hideOverlap: true },
         links: edges,
         categories,
         edgeSymbol: ['none', 'arrow'],
@@ -116,11 +137,9 @@ export function buildGraphOption(graph: GraphResponse): EChartsOption {
           distance: 4,
           fontSize: 11,
           color: 'var(--color-text)',
-          formatter: (params: unknown) => {
-            const data = (params as { data?: Record<string, unknown> }).data ?? {}
-            const workload = data.workload as WorkloadRef | undefined
-            return workload ? workload.name : String((params as { name?: string }).name ?? '')
-          },
+          formatter: '{b}',
+          width: 165,
+          overflow: 'truncate',
         },
         lineStyle: { color: 'var(--color-text-sub)', width: 1.2, curveness: 0.08, opacity: 0.8 },
         emphasis: { focus: 'adjacency', lineStyle: { width: 2.4, opacity: 1 } },
@@ -132,6 +151,7 @@ export function buildGraphOption(graph: GraphResponse): EChartsOption {
 export interface GraphStats {
   nodeCount: number
   edgeCount: number
+  publishedCount: number
   deniedCount: number
   namespaceCount: number
 }
@@ -141,6 +161,7 @@ export function graphStats(graph: GraphResponse): GraphStats {
   return {
     nodeCount: graph.nodes.length,
     edgeCount: graph.edges.length,
+    publishedCount: graph.edges.filter((edge) => edge.published).length,
     deniedCount: graph.denied?.length ?? 0,
     namespaceCount: namespaces.size,
   }

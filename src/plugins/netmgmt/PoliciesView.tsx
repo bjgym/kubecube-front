@@ -1,232 +1,333 @@
-import { Alert, Button, Input, Modal, Select, Space, Table, Tag, Typography } from 'antd'
-import { Eye, Plus, RefreshCw, Trash2 } from 'lucide-react'
-import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { Alert, Button, Input, Segmented, Select, Table, Typography } from 'antd'
+import { Plus, RefreshCw, Search } from 'lucide-react'
+import { useQueries, useQuery } from '@tanstack/react-query'
+import { useState, type ReactNode } from 'react'
 import { StatusBadge } from '@/shell/components/feedback.tsx'
-import { Section } from '@/shell/components/primitives.tsx'
+import { useCompactLayout } from '@/shell/use-media-query'
 import type { ApiClient } from './domain/api'
-import { formatPolicySelector } from './domain/format'
+import { policyDirections, policyListQueue } from './domain/policy-reader'
 import { classifyFailure } from './domain/reasons'
-import type { PolicyListItem } from './domain/types'
+import type { PolicyListItem, PolicyRef, RuleSummary } from './domain/types'
 import type { EditorLaunch } from './EditorView'
-import { JsonBlock } from './components/JsonBlock'
 import { StateBlock } from './components/StateBlock'
 
 const ALL_NAMESPACES = '__all__'
+
+function Direction({ enabled, count }: { enabled: boolean; count: number }) {
+  if (!enabled) return <span className="text-ink-sub">未设置</span>
+  return count ? <span>允许规则 {count} 条</span> : <StatusBadge tone="warning">无允许规则</StatusBadge>
+}
+
+export function PolicyDirections({ summary }: { summary: RuleSummary }) {
+  const { ingress, egress } = policyDirections(summary.policyTypes, summary.egressRuleCount)
+  return (
+    <div className="flex flex-wrap gap-x-4 gap-y-1">
+      <span>
+        入站 <Direction enabled={ingress} count={summary.ingressRuleCount} />
+      </span>
+      <span>
+        出站 <Direction enabled={egress} count={summary.egressRuleCount} />
+      </span>
+    </div>
+  )
+}
 
 export function PoliciesView({
   api,
   cluster,
   namespace,
+  selectedNamespace,
+  onNamespaceChange,
   readOnly,
   onOpenEditor,
+  onInspect,
 }: {
   api: ApiClient
   cluster: string
   namespace?: string
+  selectedNamespace: string
+  onNamespaceChange: (ns: string) => void
   readOnly: boolean
   onOpenEditor?: (launch: EditorLaunch) => void
+  onInspect: (ref: PolicyRef) => void
 }) {
-  const fixedNamespace = namespace?.trim() ?? ''
-  const [selectedNamespace, setSelectedNamespace] = useState(fixedNamespace)
-  const [inspect, setInspect] = useState<PolicyListItem | null>(null)
+  const [enqueue] = useState(policyListQueue)
+  const fixedNamespace = namespace?.trim() || ''
+  const effectiveNamespace = fixedNamespace || selectedNamespace
+  const editable = !readOnly && !fixedNamespace && Boolean(onOpenEditor)
   const namespaces = useQuery({
     queryKey: ['netmgmt', 'namespaces', cluster],
     queryFn: ({ signal }) => api.listNamespaces(cluster, signal),
     enabled: !fixedNamespace,
   })
-  const namespaceError = namespaces.error ? classifyFailure(namespaces.error) : null
-  const namespaceNames = namespaces.data?.map((item) => item.name) ?? []
-  const listingAll = !fixedNamespace && selectedNamespace === ALL_NAMESPACES
-  const effectiveNamespace = fixedNamespace || (listingAll ? '' : selectedNamespace || (!namespaceError ? (namespaceNames[0] ?? '') : ''))
-  const canList = listingAll ? namespaceNames.length > 0 : Boolean(effectiveNamespace)
-  const policies = useQuery({
-    queryKey: ['netmgmt', 'policies', cluster, listingAll ? ALL_NAMESPACES : effectiveNamespace, listingAll ? namespaceNames : undefined],
-    queryFn: async ({ signal }) => {
-      if (listingAll) {
-        const groups = await Promise.all(namespaceNames.map((name) => api.listPolicies(cluster, name, signal)))
-        return groups.flat()
-      }
-      return api.listPolicies(cluster, effectiveNamespace, signal)
-    },
-    enabled: canList,
+  const names = namespaces.data?.map((item) => item.name) ?? []
+  const requested = effectiveNamespace ? [effectiveNamespace] : names
+  const results = useQueries({
+    queries: requested.map((name) => ({
+      queryKey: ['netmgmt', 'policies', cluster, name],
+      queryFn: ({ signal }: { signal: AbortSignal }) => enqueue(signal, () => api.listPolicies(cluster, name, signal)),
+      retry: false,
+    })),
   })
-  const detail = useQuery({
-    queryKey: ['netmgmt', 'policy-detail', cluster, inspect?.namespace, inspect?.name],
-    queryFn: ({ signal }) => api.getPolicy(cluster, inspect!.namespace, inspect!.name, signal),
-    enabled: inspect !== null,
+  const failures = results.flatMap((result, index) =>
+    result.error ? [{ name: requested[index], result, reason: classifyFailure(result.error) }] : [],
+  )
+  const fetching = results.some((result) => result.isFetching)
+  const loading = results.some((result) => result.isLoading) || (!effectiveNamespace && namespaces.isLoading)
+  const partial = failures.length > 0 || (!effectiveNamespace && namespaces.isError)
+  const allRows = results.flatMap((result) => result.data ?? [])
+  const changeNamespace = (name: string) => onNamespaceChange(name === ALL_NAMESPACES ? '' : name)
+  return (
+    <section className="grid min-w-0 grid-cols-1 gap-3" data-testid="policies-view">
+      <PolicyInventory
+        items={allRows}
+        onInspect={onInspect}
+        onOpenEditor={editable ? onOpenEditor : undefined}
+        namespace={effectiveNamespace}
+        loading={loading}
+        partial={partial}
+        toolbarStart={
+          fixedNamespace ? (
+            <StatusBadge tone="info">{fixedNamespace} · 只读</StatusBadge>
+          ) : namespaces.isError && !names.length ? (
+            <Input.Search
+              key={effectiveNamespace}
+              aria-label="命名空间"
+              className="w-56 max-w-full"
+              defaultValue={effectiveNamespace}
+              placeholder="输入命名空间"
+              enterButton="查询"
+              onSearch={(value) => changeNamespace(value.trim())}
+            />
+          ) : (
+            <Select
+              aria-label="命名空间"
+              showSearch
+              className="w-52 max-w-full"
+              value={effectiveNamespace || ALL_NAMESPACES}
+              loading={namespaces.isLoading}
+              options={[{ value: ALL_NAMESPACES, label: '全部命名空间' }, ...names.map((name) => ({ value: name, label: name }))]}
+              onChange={changeNamespace}
+            />
+          )
+        }
+        toolbarEnd={
+          <>
+            <Button
+              icon={<RefreshCw size={14} />}
+              loading={fetching || namespaces.isFetching}
+              onClick={() => {
+                if (!fixedNamespace) void namespaces.refetch()
+                for (const result of results) void result.refetch()
+              }}
+            >
+              刷新
+            </Button>
+            {editable ? (
+              <Button
+                type="primary"
+                icon={<Plus size={14} />}
+                disabled={!effectiveNamespace}
+                onClick={() => onOpenEditor?.({ mode: 'create', namespace: effectiveNamespace })}
+              >
+                新建策略
+              </Button>
+            ) : null}
+          </>
+        }
+        warnings={
+          <>
+            {!fixedNamespace && namespaces.error ? (
+              <Alert
+                type="warning"
+                showIcon
+                title="无法刷新命名空间"
+                description={classifyFailure(namespaces.error).message}
+                action={
+                  <Button size="small" onClick={() => void namespaces.refetch()}>
+                    重试
+                  </Button>
+                }
+              />
+            ) : null}
+            {failures.length ? (
+              <Alert
+                type="warning"
+                showIcon
+                title={`${failures.length} 个命名空间读取失败，列表可能不完整`}
+                description={
+                  <div className="max-h-32 overflow-auto break-all">
+                    {failures.map(({ name, reason, result }) => (
+                      <div key={name}>
+                        {name} · {reason.title}
+                        {result.data ? '（显示上次结果）' : ''}
+                      </div>
+                    ))}
+                  </div>
+                }
+                action={
+                  <Button
+                    size="small"
+                    loading={failures.some((f) => f.result.isFetching)}
+                    onClick={() => failures.forEach((f) => void f.result.refetch())}
+                  >
+                    重试失败项
+                  </Button>
+                }
+              />
+            ) : null}
+          </>
+        }
+      />
+    </section>
+  )
+}
+
+export function PolicyInventory({
+  items: allRows,
+  namespace: effectiveNamespace,
+  loading = false,
+  partial,
+  toolbarStart,
+  toolbarEnd,
+  warnings,
+  onInspect,
+  onOpenEditor,
+}: {
+  items: PolicyListItem[]
+  namespace?: string
+  loading?: boolean
+  partial?: boolean
+  toolbarStart?: ReactNode
+  toolbarEnd?: ReactNode
+  warnings?: ReactNode
+  onOpenEditor?: (launch: EditorLaunch) => void
+  onInspect: (ref: PolicyRef) => void
+}) {
+  const editable = Boolean(onOpenEditor)
+  const compact = useCompactLayout(790)
+  const [search, setSearch] = useState('')
+  const [direction, setDirection] = useState<'all' | 'ingress' | 'egress'>('all')
+  const keyword = search.trim().toLowerCase()
+  const rows = allRows.filter(({ namespace, name, ruleSummary: s }) => {
+    if (direction !== 'all' && !policyDirections(s.policyTypes, s.egressRuleCount)[direction]) return false
+    return !keyword || [namespace, name, s.podSelector || '本命名空间全部 Pod'].some((value) => value.toLowerCase().includes(keyword))
   })
 
-  const policyError = policies.error ? classifyFailure(policies.error) : null
+  const actions = (row: PolicyListItem) => (
+    <div className="flex flex-wrap gap-1">
+      <Button size="small" type="link" onClick={() => onInspect({ namespace: row.namespace, name: row.name })}>
+        查看规则
+      </Button>
+      {editable ? (
+        <>
+          <Button
+            type="link"
+            size="small"
+            onClick={() => onOpenEditor?.({ mode: 'update', namespace: row.namespace, name: row.name, listItem: row })}
+          >
+            编辑并预览
+          </Button>
+          <Button
+            type="link"
+            size="small"
+            danger
+            onClick={() => onOpenEditor?.({ mode: 'delete', namespace: row.namespace, name: row.name, listItem: row })}
+          >
+            删除并预览
+          </Button>
+        </>
+      ) : null}
+    </div>
+  )
+  const target = ({ podSelector }: RuleSummary) =>
+    podSelector === '<invalid selector>' ? '选择条件无法解析' : podSelector || '本命名空间全部 Pod'
+  const identity = (row: PolicyListItem) => (
+    <div className="grid min-w-0 grid-cols-1 gap-1 break-all">
+      <button
+        type="button"
+        className="w-fit cursor-pointer border-0 bg-transparent p-0 text-left font-medium text-info hover:underline"
+        onClick={() => onInspect({ namespace: row.namespace, name: row.name })}
+      >
+        {row.name}
+      </button>
+      {!effectiveNamespace ? <span className="text-xs text-ink-sub">{row.namespace}</span> : null}
+      {compact ? (
+        <>
+          <div className="text-ink-weak">作用范围 · {target(row.ruleSummary)}</div>
+          <PolicyDirections summary={row.ruleSummary} />
+          {actions(row)}
+        </>
+      ) : null}
+    </div>
+  )
 
   return (
-    <section className="grid grid-cols-1 gap-3" data-testid="policies-view">
+    <section className="grid min-w-0 grid-cols-1 gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Typography.Text strong>命名空间</Typography.Text>
-        {fixedNamespace ? (
-          <StatusBadge tone="info">{fixedNamespace}</StatusBadge>
-        ) : namespaceError ? (
-          <Input
-            className="w-64 max-w-full"
-            value={listingAll ? '' : selectedNamespace}
-            placeholder="手动输入命名空间"
-            onChange={(event) => setSelectedNamespace(event.target.value)}
-          />
-        ) : (
-          <Select
-            showSearch
-            className="w-64 max-w-full"
-            value={selectedNamespace || effectiveNamespace || undefined}
-            placeholder="选择命名空间"
-            loading={namespaces.isLoading}
-            options={[{ value: ALL_NAMESPACES, label: '全部命名空间' }, ...namespaceNames.map((name) => ({ value: name, label: name }))]}
-            onChange={(value) => setSelectedNamespace(value)}
-          />
-        )}
-        {readOnly ? <StatusBadge tone="info">命名空间只读</StatusBadge> : <StatusBadge tone="success">集群写入预览</StatusBadge>}
-        <Button
-          className="ml-auto"
-          size="small"
-          icon={<RefreshCw size={14} />}
-          loading={policies.isFetching}
-          disabled={!canList}
-          onClick={() => void policies.refetch()}
-        >
-          刷新
-        </Button>
-        {readOnly ? null : (
-          <Button
-            type="primary"
-            size="small"
-            icon={<Plus size={14} />}
-            disabled={!effectiveNamespace}
-            onClick={() => onOpenEditor?.({ mode: 'create', namespace: effectiveNamespace })}
-          >
-            新建策略
-          </Button>
-        )}
+        {toolbarStart}
+        <Input
+          allowClear
+          className="min-w-44 flex-1"
+          aria-label="搜索策略"
+          prefix={<Search size={14} />}
+          value={search}
+          placeholder="策略名、命名空间或标签"
+          onChange={(event) => setSearch(event.target.value)}
+        />
+
+        {toolbarEnd}
       </div>
-
-      {namespaceError ? (
-        <Alert type="warning" showIcon message={namespaceError.title} description={`${namespaceError.message}（可手动输入命名空间）`} />
-      ) : null}
-      {readOnly ? (
-        <Alert type="info" showIcon message="命名空间作用域只读；编辑、删除和写入入口均已关闭。" />
-      ) : (
-        <Alert type="info" showIcon message="所有变更都会先取得集群级完整预览；命名空间级图只用于阅读和定位。" />
-      )}
-
+      {warnings}
+      <div className="flex flex-wrap items-center gap-2">
+        <Segmented
+          size="small"
+          value={direction}
+          onChange={setDirection}
+          options={[
+            { value: 'all', label: '全部方向' },
+            { value: 'ingress', label: '含入站' },
+            { value: 'egress', label: '含出站' },
+          ]}
+        />
+        <Typography.Text type="secondary" className="ml-auto">
+          {loading || partial ? '已列出' : '共'} {rows.length} 条
+        </Typography.Text>
+      </div>
       <StateBlock
-        loading={policies.isLoading}
-        error={policyError}
-        empty={!canList || (!policies.isLoading && !policyError && (policies.data?.length ?? 0) === 0)}
-        emptyText={listingAll ? '当前集群下没有 NetworkPolicy' : effectiveNamespace ? '该命名空间下没有 NetworkPolicy' : '请先选择命名空间'}
-        loadingText="正在读取 NetworkPolicy"
-        minHeight={280}
-        onRetry={() => void policies.refetch()}
+        loading={loading && !rows.length}
+        loadingText="正在读取网络策略"
+        minHeight={160}
+        empty={!rows.length}
+        emptyText={
+          allRows.length ? '没有匹配的策略，请调整搜索词或方向' : partial ? '读取尚未完成，请重试失败项' : '当前范围内没有网络策略'
+        }
       >
-        <Section title="NetworkPolicy" extra={<Typography.Text type="secondary">共 {policies.data?.length ?? 0} 条</Typography.Text>}>
-          <Table<PolicyListItem>
-            rowKey={(row) => `${row.namespace}/${row.name}`}
-            size="small"
-            pagination={{ pageSize: 20, hideOnSinglePage: true }}
-            dataSource={policies.data ?? []}
-            scroll={{ x: 1080 }}
-            columns={[
-              { title: '命名空间', dataIndex: 'namespace', width: 180 },
-              { title: '名称', dataIndex: 'name', minWidth: 220 },
-              {
-                title: '规则摘要',
-                key: 'summary',
-                minWidth: 300,
-                render: (_value, row) => (
-                  <div>
-                    <Typography.Text>{formatPolicySelector(row.ruleSummary)}</Typography.Text>
-                    <Typography.Text type="secondary" className="mt-1 block text-xs">
-                      入站 {row.ruleSummary.ingressRuleCount} 条 · 出站 {row.ruleSummary.egressRuleCount} 条
-                    </Typography.Text>
-                  </div>
-                ),
-              },
-              {
-                title: '策略类型',
-                key: 'types',
-                width: 160,
-                render: (_value, row) =>
-                  row.ruleSummary.policyTypes.length ? (
-                    <Space size={[4, 4]} wrap>
-                      {row.ruleSummary.policyTypes.map((type) => (
-                        <Tag key={type}>{type}</Tag>
-                      ))}
-                    </Space>
-                  ) : (
-                    <Typography.Text type="secondary">未声明</Typography.Text>
-                  ),
-              },
-              { title: '版本', dataIndex: 'resourceVersion', width: 110 },
-              {
-                title: '操作',
-                key: 'actions',
-                width: readOnly ? 110 : 260,
-                fixed: 'right',
-                render: (_value, row) => (
-                  <Space size={0}>
-                    <Button type="link" size="small" icon={<Eye size={13} />} onClick={() => setInspect(row)}>
-                      查看规则
-                    </Button>
-                    {readOnly ? null : (
-                      <>
-                        <Button
-                          type="link"
-                          size="small"
-                          onClick={() => onOpenEditor?.({ mode: 'update', namespace: row.namespace, name: row.name, listItem: row })}
-                        >
-                          编辑并预览
-                        </Button>
-                        <Button
-                          type="link"
-                          danger
-                          size="small"
-                          icon={<Trash2 size={13} />}
-                          onClick={() => onOpenEditor?.({ mode: 'delete', namespace: row.namespace, name: row.name, listItem: row })}
-                        >
-                          删除并预览
-                        </Button>
-                      </>
-                    )}
-                  </Space>
-                ),
-              },
-            ]}
-          />
-        </Section>
+        <Table<PolicyListItem>
+          rowKey={(row) => `${row.namespace}/${row.name}`}
+          size="small"
+          tableLayout="fixed"
+          pagination={{ pageSize: 20, hideOnSinglePage: true, showSizeChanger: false, simple: compact }}
+          dataSource={rows}
+          columns={[
+            { title: effectiveNamespace ? '策略名称' : '策略名称 / 命名空间', key: 'name', render: (_, row) => identity(row) },
+            {
+              title: '作用范围',
+              key: 'target',
+              hidden: compact,
+              render: (_, row) => <span className="break-all">{target(row.ruleSummary)}</span>,
+            },
+            {
+              title: '方向与规则',
+              key: 'directions',
+              hidden: compact,
+              width: 178,
+              render: (_, row) => <PolicyDirections summary={row.ruleSummary} />,
+            },
+            { title: '操作', key: 'actions', hidden: compact, width: editable ? 280 : 100, render: (_, row) => actions(row) },
+          ]}
+        />
       </StateBlock>
-
-      <Modal
-        open={inspect !== null}
-        title={inspect ? `${inspect.namespace}/${inspect.name}` : 'NetworkPolicy'}
-        width="min(820px, 96vw)"
-        footer={null}
-        destroyOnHidden
-        onCancel={() => setInspect(null)}
-      >
-        <StateBlock
-          loading={detail.isLoading}
-          error={detail.error ? classifyFailure(detail.error) : null}
-          onRetry={() => void detail.refetch()}
-        >
-          {detail.data ? (
-            <Space orientation="vertical" size={12} className="w-full">
-              <Alert
-                type="info"
-                showIcon
-                message={`目标 UID ${detail.data.targetUID || '—'} · 版本 ${detail.data.targetResourceVersion || '—'}`}
-              />
-              <JsonBlock title="NetworkPolicy 对象" value={detail.data.object} open />
-            </Space>
-          ) : null}
-        </StateBlock>
-      </Modal>
     </section>
   )
 }

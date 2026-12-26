@@ -1,7 +1,7 @@
-import { Button, Checkbox, Collapse, Input, Modal, Space, Typography } from 'antd'
+import { Button, Checkbox, Collapse, Input, Modal, Popconfirm, Space, Typography } from 'antd'
 import { Plus, X } from 'lucide-react'
 import { Field, FieldGrid, Panel, PanelBody, Section, KeyValueEditor } from '@/shell/components/primitives.tsx'
-import { emptyRule, type PolicyDraft, type PolicyType, type RuleDraft } from '../domain/policy-form'
+import { applyTemplate, policyTemplates, emptyRule, type PolicyDraft, type PolicyType, type RuleDraft } from '../domain/policy-form'
 import { RuleEditor } from './RuleEditor'
 
 export function PolicyForm({
@@ -50,10 +50,11 @@ export function PolicyForm({
 
   return (
     <div className="grid gap-5" data-testid="policy-form">
-      <Section title="基本信息" className="grid gap-3">
+      <Section title="策略与作用对象" className="grid gap-3">
         <FieldGrid>
           <Field label="名称">
             <Input
+              aria-label="策略名称"
               value={draft.name}
               disabled={disabled || mode !== 'create'}
               placeholder="策略名称"
@@ -95,9 +96,10 @@ export function PolicyForm({
             },
           ]}
         />
-      </Section>
-
-      <Section title="Pod 选择器" description="留空表示选中命名空间内全部 Pod；多个键值之间是“与”的关系。" className="grid gap-2">
+        <Typography.Text strong>作用于哪些 Pod</Typography.Text>
+        <Typography.Text type={draft.podSelector.length ? 'secondary' : 'warning'}>
+          {draft.podSelector.length ? '仅选择同时符合以下标签的 Pod。' : '未设置标签，将选择 ' + draft.namespace + ' 内全部 Pod。'}
+        </Typography.Text>
         <KeyValueEditor
           size="small"
           entries={draft.podSelector}
@@ -108,7 +110,39 @@ export function PolicyForm({
         />
       </Section>
 
-      <Section title="策略类型" className="grid gap-2">
+      {mode === 'create' ? (
+        <Section title="快速模板" description="套用模板仅替换方向与规则，保留名称、标签和作用对象。请按需调整。" className="grid gap-2">
+          <Space wrap>
+            {policyTemplates.map((template) => {
+              const apply = () => onChange(applyTemplate(draft, template.key))
+              const configured = draft.ingress.length > 0 || draft.egress.length > 0
+              const button = (
+                <Button size="small" disabled={disabled} onClick={configured ? undefined : apply}>
+                  {template.label}
+                </Button>
+              )
+              return configured ? (
+                <Popconfirm
+                  key={template.key}
+                  title={`使用「${template.label}」替换已填规则？`}
+                  okText="替换"
+                  cancelText="取消"
+                  onConfirm={apply}
+                >
+                  {button}
+                </Popconfirm>
+              ) : (
+                <span key={template.key}>{button}</span>
+              )
+            })}
+          </Space>
+        </Section>
+      ) : null}
+      <Section
+        title="隔离方向与允许规则"
+        description="启用方向会隔离所选 Pod。各条规则和其他选中相同 Pod 的策略所允许的流量取并集。"
+        className="grid gap-2"
+      >
         <Checkbox.Group
           value={draft.policyTypes}
           disabled={disabled}
@@ -118,68 +152,68 @@ export function PolicyForm({
           ]}
           onChange={(values) => changePolicyTypes(values as PolicyType[])}
         />
-      </Section>
-
-      {(['ingress', 'egress'] as const).map((direction) => {
-        const enabled = draft.policyTypes.includes(typeFor(direction))
-        return (
-          <Section
-            key={direction}
-            title={direction === 'ingress' ? '入站规则' : '出站规则'}
-            extra={
-              <Button
-                size="small"
-                icon={<Plus size={14} />}
-                disabled={disabled}
-                title={enabled ? undefined : `添加规则会自动勾选${direction === 'ingress' ? '入站' : '出站'}策略类型`}
-                onClick={() => addRule(direction)}
-              >
-                添加{direction === 'ingress' ? '入站' : '出站'}规则
-              </Button>
-            }
-            className="grid gap-3"
-          >
-            {!enabled ? (
-              <Typography.Text type={draft[direction].length > 0 ? 'warning' : 'secondary'}>
-                {draft[direction].length > 0
-                  ? `未勾选${direction === 'ingress' ? '入站（Ingress）' : '出站（Egress）'}策略类型，这些规则不会生效。`
-                  : `未启用${direction === 'ingress' ? '入站（Ingress）' : '出站（Egress）'}策略类型；添加规则时会自动勾选。`}
-              </Typography.Text>
-            ) : draft[direction].length === 0 ? (
-              <Typography.Text type="secondary">
-                没有{direction === 'ingress' ? '入站' : '出站'}规则：在对应类型下表示拒绝全部{direction === 'ingress' ? '入站' : '出站'}。
-              </Typography.Text>
-            ) : null}
-            {draft[direction].map((rule, index) => (
-              <Panel key={`${direction}-${index}`}>
-                <PanelBody>
-                  <div className="mb-3 flex items-center justify-between gap-3">
-                    <Typography.Text strong>
-                      {direction === 'ingress' ? '入站' : '出站'}规则 {index + 1}
-                    </Typography.Text>
-                    <Button
-                      size="small"
-                      type="text"
-                      danger
-                      icon={<X size={14} />}
+        {(['ingress', 'egress'] as const).map((direction) => {
+          const enabled = draft.policyTypes.includes(typeFor(direction))
+          if (!enabled && !draft[direction].length) return null
+          return (
+            <Section
+              key={direction}
+              title={direction === 'ingress' ? '允许哪些来源访问所选 Pod' : '允许所选 Pod 访问哪些目标'}
+              extra={
+                <Button
+                  size="small"
+                  icon={<Plus size={14} />}
+                  disabled={disabled}
+                  title={enabled ? undefined : `添加规则会自动勾选${direction === 'ingress' ? '入站' : '出站'}策略类型`}
+                  onClick={() => addRule(direction)}
+                >
+                  添加{direction === 'ingress' ? '入站' : '出站'}规则
+                </Button>
+              }
+              className="grid gap-3"
+            >
+              {!enabled ? (
+                <Typography.Text type={draft[direction].length > 0 ? 'warning' : 'secondary'}>
+                  {draft[direction].length > 0
+                    ? `未勾选${direction === 'ingress' ? '入站（Ingress）' : '出站（Egress）'}策略类型，这些规则不会生效。`
+                    : `未启用${direction === 'ingress' ? '入站（Ingress）' : '出站（Egress）'}策略类型；添加规则时会自动勾选。`}
+                </Typography.Text>
+              ) : draft[direction].length === 0 ? (
+                <Typography.Text type="warning">
+                  这条策略未放行任何{direction === 'ingress' ? '入站' : '出站'}连接。其他策略允许的连接仍可能通过。
+                </Typography.Text>
+              ) : null}
+              {draft[direction].map((rule, index) => (
+                <Panel key={`${direction}-${index}`}>
+                  <PanelBody>
+                    <div className="mb-3 flex items-center justify-between gap-3">
+                      <Typography.Text strong>
+                        {direction === 'ingress' ? '入站' : '出站'}规则 {index + 1}
+                      </Typography.Text>
+                      <Button
+                        size="small"
+                        type="text"
+                        danger
+                        icon={<X size={14} />}
+                        disabled={disabled}
+                        onClick={() => update({ [direction]: draft[direction].filter((_item, current) => current !== index) })}
+                      >
+                        移除规则
+                      </Button>
+                    </div>
+                    <RuleEditor
+                      rule={rule}
+                      direction={direction}
                       disabled={disabled}
-                      onClick={() => update({ [direction]: draft[direction].filter((_item, current) => current !== index) })}
-                    >
-                      移除规则
-                    </Button>
-                  </div>
-                  <RuleEditor
-                    rule={rule}
-                    direction={direction}
-                    disabled={disabled}
-                    onChange={(next) => updateRule(direction, index, next)}
-                  />
-                </PanelBody>
-              </Panel>
-            ))}
-          </Section>
-        )
-      })}
+                      onChange={(next) => updateRule(direction, index, next)}
+                    />
+                  </PanelBody>
+                </Panel>
+              ))}
+            </Section>
+          )
+        })}
+      </Section>
       {disabled || mode === 'delete' ? (
         <Space>
           <Typography.Text type="secondary">当前表单不可编辑。</Typography.Text>

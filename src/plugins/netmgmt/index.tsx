@@ -1,5 +1,5 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
-import { Alert, Typography } from 'antd'
+import { Alert, Spin } from 'antd'
 import { Network } from 'lucide-react'
 import { NavItem } from '../shared'
 import { useScopeState } from '@/shell/scope-service'
@@ -7,21 +7,15 @@ import { NetmgmtConsole } from './NetmgmtConsole'
 
 function NetmgmtStandalonePage({ ctx }: { ctx: Context }) {
   const scope = useScopeState()
+  // The cluster resolves before the namespace. A transient empty namespace
+  // must never start a cluster-wide query or expose the cluster editor.
+  if (scope.loading) return <Spin aria-label="正在加载工作空间" />
+  if (scope.error) return <Alert type="warning" showIcon title="工作空间加载失败" description={scope.error} />
   if (!scope.cluster) {
-    return <Alert type="warning" showIcon message="请先选择集群" description="网络管理需要明确的目标集群；当前作用域没有可用集群。" />
+    return <Alert type="warning" showIcon title="请先选择集群" description="当前工作空间没有可用集群。" />
   }
+  if (!scope.namespace && !scope.allNamespaces) return <Alert type="info" showIcon title="请选择要查看的命名空间" />
   return <NetmgmtConsole ctx={ctx} cluster={scope.cluster} namespace={scope.namespace || undefined} />
-}
-
-function NetmgmtClusterTab({ ctx, cluster }: { ctx: Context; cluster: string }) {
-  return (
-    <div>
-      <Typography.Text type="secondary" className="mb-3 block">
-        该视图固定为集群作用域，网络策略编排与真实写入均需完整覆盖预览。
-      </Typography.Text>
-      <NetmgmtConsole ctx={ctx} cluster={cluster} namespace={undefined} />
-    </div>
-  )
 }
 
 export const netmgmtPlugin: Plugin.Object<void> = {
@@ -53,7 +47,7 @@ export const netmgmtPlugin: Plugin.Object<void> = {
       order: 70,
       tabKey: 'netmgmt',
       label: '网络管理',
-      component: ({ cluster }) => <NetmgmtClusterTab ctx={ctx} cluster={cluster} />,
+      component: ({ cluster }) => <NetmgmtConsole ctx={ctx} cluster={cluster} embedded />,
     })
   },
 }

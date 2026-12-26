@@ -21,13 +21,8 @@ import { statusLabel } from '@/domain/status-label'
 import { formatDate } from '@/utils/format'
 import { toYAML } from '@/utils/yaml'
 import { record, userFacingError, YamlEditorModal } from '../shared'
-import {
-  clusterNetworkPolicyDefinition,
-  clusterPodDefinition,
-  nodeDefinition,
-  persistentVolumeDefinition,
-  storageClassDefinition,
-} from './definitions'
+import { ClusterPolicyInventory } from './ClusterPolicyInventory'
+import { clusterPodDefinition, nodeDefinition, persistentVolumeDefinition, storageClassDefinition } from './definitions'
 import {
   clusterCredentialKind,
   clusterNodeCountLabel,
@@ -98,7 +93,8 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
     (entry) =>
       entry.tabKey && ctx.policy.canAccessPath(`/platform/cluster/${encodeURIComponent(clusterName)}/${encodeURIComponent(entry.tabKey)}`),
   )
-  const dynamic = accessibleDynamicTabs.find((entry) => entry.tabKey === activeTab)
+  const networkTab = accessibleDynamicTabs.find((entry) => entry.tabKey === 'netmgmt')
+  const activeKey = networkTab && activeTab === 'network' ? 'netmgmt' : activeTab
   const openYaml = async (resource: KubeResource, definition: typeof nodeDefinition) => {
     try {
       const loaded = await resourceApi.get(definition, { cluster: clusterName, name: resource.metadata.name })
@@ -203,6 +199,7 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
     }
   }
   function renderBuiltin(tab: string) {
+    if (tab === 'network') return <ClusterPolicyInventory key={clusterName} cluster={clusterName} />
     if (tab === 'info') {
       return cluster ? (
         <Descriptions
@@ -293,12 +290,34 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
     )
   }
 
+  // Keep the original resource-only URL reachable even if the optional
+  // analysis service is offline. There is just one network tab in either mode.
   const tabs = [
-    ...BUILTIN_TABS.map((tab) => ({ ...tab, children: renderBuiltin(tab.key) })),
+    ...BUILTIN_TABS.filter((tab) => tab.key !== 'network' || !networkTab).map((tab) => ({ ...tab, children: renderBuiltin(tab.key) })),
     ...accessibleDynamicTabs.map((entry) => ({
       key: entry.tabKey!,
       label: entry.label || entry.tabKey!,
-      children: entry.tabKey === activeTab ? <Contribution entry={entry} ownerProps={{ cluster: clusterName }} /> : null,
+      children:
+        entry === networkTab && activeTab === 'network' ? (
+          <ClusterPolicyInventory
+            key={clusterName}
+            cluster={clusterName}
+            onManage={(policy) => {
+              const params = new URLSearchParams(ctx.router.search)
+              params.delete('policyNamespace')
+              params.delete('policy')
+              if (policy) {
+                params.set('policy', policy.name)
+                params.set('policyNamespace', policy.namespace)
+              }
+              void ctx.router.navigate(
+                '/platform/cluster/' + encodeURIComponent(clusterName) + '/netmgmt' + (params.size ? '?' + params : ''),
+              )
+            }}
+          />
+        ) : entry.tabKey === activeTab ? (
+          <Contribution entry={entry} ownerProps={{ cluster: clusterName }} />
+        ) : null,
     })),
   ]
 
@@ -360,7 +379,7 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
       ) : null}
       <Panel>
         <Tabs
-          activeKey={dynamic || BUILTIN_TABS.some((tab) => tab.key === activeTab) ? activeTab : 'info'}
+          activeKey={tabs.some((tab) => tab.key === activeKey) ? activeKey : 'info'}
           items={tabs}
           onChange={(key) =>
             void ctx.router.navigate(`/platform/cluster/${encodeURIComponent(clusterName)}/${encodeURIComponent(key)}${ctx.router.search}`)
@@ -452,15 +471,7 @@ function ClusterResourceTable({
   onDrainNode: (node: KubeResource) => void
 }) {
   const targetClass = tab === 'storageclass' ? new URLSearchParams(ctx.router.search).get('storageClass') : null
-  const netPath = '/platform/cluster/' + encodeURIComponent(cluster) + '/netmgmt'
-  const definition =
-    tab === 'node'
-      ? nodeDefinition
-      : tab === 'storageclass'
-        ? storageClassDefinition
-        : tab === 'persistentvolumes'
-          ? persistentVolumeDefinition
-          : clusterNetworkPolicyDefinition
+  const definition = tab === 'node' ? nodeDefinition : tab === 'storageclass' ? storageClassDefinition : persistentVolumeDefinition
   const query = useQuery({
     queryKey: ['cluster-resources', cluster, tab],
     queryFn: () => resourceApi.list(definition, { cluster }, { pageNum: 1, pageSize: 1000 }),
@@ -546,113 +557,70 @@ function ClusterResourceTable({
               render: (_value, resource) => formatDate(resource.metadata.creationTimestamp),
             },
           ]
-        : tab === 'persistentvolumes'
-          ? [
-              { title: '持久卷', key: 'name', dataIndex: ['metadata', 'name'] },
-              {
-                title: '状态',
-                key: 'phase',
-                width: 100,
-                render: (_value, resource) => (
-                  <StatusBadge status={String(record(resource.status).phase || '')}>
-                    {statusLabel(record(resource.status).phase)}
-                  </StatusBadge>
+        : [
+            { title: '持久卷', key: 'name', dataIndex: ['metadata', 'name'] },
+            {
+              title: '状态',
+              key: 'phase',
+              width: 100,
+              render: (_value, resource) => (
+                <StatusBadge status={String(record(resource.status).phase || '')}>{statusLabel(record(resource.status).phase)}</StatusBadge>
+              ),
+            },
+            {
+              title: '容量',
+              key: 'capacity',
+              width: 110,
+              render: (_value, resource) => String(record(record(resource.spec).capacity).storage || '—'),
+            },
+            {
+              title: '存储类别',
+              key: 'class',
+              render: (_, resource) =>
+                resource.spec?.storageClassName ? (
+                  <Button
+                    type="link"
+                    onClick={() =>
+                      void ctx.router.navigate(
+                        '/platform/cluster/' +
+                          encodeURIComponent(cluster) +
+                          '/storageclass?storageClass=' +
+                          encodeURIComponent(String(resource.spec?.storageClassName)),
+                      )
+                    }
+                  >
+                    {String(resource.spec.storageClassName)}
+                  </Button>
+                ) : (
+                  '—'
                 ),
+            },
+            { title: '访问模式', key: 'access', render: (_value, resource) => repeatLabel(record(resource.spec).accessModes) },
+            {
+              title: '绑定声明',
+              key: 'claim',
+              render: (_, resource) => {
+                const claim = record(resource.spec?.claimRef)
+                return claim.name && claim.namespace ? (
+                  <Button
+                    type="link"
+                    onClick={() =>
+                      void ctx.router.navigate(
+                        '/control/persistentvolumeclaims/' +
+                          encodeURIComponent(claim.name) +
+                          '/info?' +
+                          new URLSearchParams({ cluster, namespace: claim.namespace }),
+                      )
+                    }
+                  >
+                    {claim.namespace} / {claim.name}
+                  </Button>
+                ) : (
+                  '—'
+                )
               },
-              {
-                title: '容量',
-                key: 'capacity',
-                width: 110,
-                render: (_value, resource) => String(record(record(resource.spec).capacity).storage || '—'),
-              },
-              {
-                title: '存储类别',
-                key: 'class',
-                render: (_, resource) =>
-                  resource.spec?.storageClassName ? (
-                    <Button
-                      type="link"
-                      onClick={() =>
-                        void ctx.router.navigate(
-                          '/platform/cluster/' +
-                            encodeURIComponent(cluster) +
-                            '/storageclass?storageClass=' +
-                            encodeURIComponent(String(resource.spec?.storageClassName)),
-                        )
-                      }
-                    >
-                      {String(resource.spec.storageClassName)}
-                    </Button>
-                  ) : (
-                    '—'
-                  ),
-              },
-              { title: '访问模式', key: 'access', render: (_value, resource) => repeatLabel(record(resource.spec).accessModes) },
-              {
-                title: '绑定声明',
-                key: 'claim',
-                render: (_, resource) => {
-                  const claim = record(resource.spec?.claimRef)
-                  return claim.name && claim.namespace ? (
-                    <Button
-                      type="link"
-                      onClick={() =>
-                        void ctx.router.navigate(
-                          '/control/persistentvolumeclaims/' +
-                            encodeURIComponent(claim.name) +
-                            '/info?' +
-                            new URLSearchParams({ cluster, namespace: claim.namespace }),
-                        )
-                      }
-                    >
-                      {claim.namespace} / {claim.name}
-                    </Button>
-                  ) : (
-                    '—'
-                  )
-                },
-              },
-            ]
-          : [
-              {
-                title: '网络策略',
-                key: 'name',
-                render: (_, r) => (
-                  <div>
-                    {r.metadata.name}
-                    {ctx.policy.canAccessPath(netPath) ? (
-                      <Button
-                        type="link"
-                        onClick={() =>
-                          void ctx.router.navigate(
-                            netPath + '?' + new URLSearchParams({ policy: r.metadata.name, policyNamespace: r.metadata.namespace || '' }),
-                          )
-                        }
-                      >
-                        查看网络解释
-                      </Button>
-                    ) : (
-                      <div>网络管理未启用或当前账号无权限</div>
-                    )}
-                  </div>
-                ),
-              },
-              { title: '空间', key: 'namespace', render: (_value, resource) => resource.metadata.namespace || '—' },
-              { title: '策略类型', key: 'types', render: (_value, resource) => repeatLabel(record(resource.spec).policyTypes) },
-              {
-                title: '入口 / 出口',
-                key: 'rules',
-                width: 130,
-                render: (_value, resource) =>
-                  `${Array.isArray(record(resource.spec).ingress) ? record(resource.spec).ingress.length : 0} / ${Array.isArray(record(resource.spec).egress) ? record(resource.spec).egress.length : 0}`,
-              },
-              {
-                title: '创建时间',
-                key: 'created',
-                width: 170,
-                render: (_value, resource) => formatDate(resource.metadata.creationTimestamp),
-              },
-            ]
+            },
+          ]
   return (
     <>
       {query.isError ? (

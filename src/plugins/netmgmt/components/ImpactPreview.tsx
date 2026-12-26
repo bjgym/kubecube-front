@@ -1,31 +1,27 @@
-import { Alert, Collapse, Descriptions, Space, Table, Tag, Typography } from 'antd'
-import type { ColumnsType } from 'antd/es/table'
+import { Alert, Collapse, Descriptions, Space, Table, Typography } from 'antd'
 import { StatusBadge } from '@/shell/components/feedback.tsx'
 import { Section } from '@/shell/components/primitives.tsx'
-import { writeBlockReasons } from '../domain/coverage'
 import { formatDigest, formatPorts, formatWorkload } from '../domain/format'
-import type { ConnectionChange, ExternalCIDRChange, ImpactResponse, IntraWorkloadChange } from '../domain/types'
+import { externalPortLabel } from '../domain/write-state'
+import type { ConnectionChange, ExternalCIDRChange, ImpactResponse } from '../domain/types'
 import { CoverageBanner } from './CoverageBanner'
 import { JsonBlock } from './JsonBlock'
 
-interface ExternalRow extends ExternalCIDRChange {
-  kind: '新增' | '移除' | '变化'
+type Change = '移除' | '变化' | '新增'
+function category(kind: Change) {
+  return <StatusBadge tone={kind === '移除' ? 'danger' : kind === '变化' ? 'warning' : 'info'}>{kind}</StatusBadge>
 }
+const pagination = { pageSize: 8, hideOnSinglePage: true, showSizeChanger: false }
 
-function connectionColumns(extra: ColumnsType<ConnectionChange>[number]): ColumnsType<ConnectionChange> {
-  return [
-    { title: '来源', key: 'src', render: (_value, row) => formatWorkload(row.src) },
-    { title: '目标', key: 'dst', render: (_value, row) => formatWorkload(row.dst) },
-    extra,
-  ]
-}
-
-export function ImpactPreview({ preview, stale }: { preview: ImpactResponse; stale?: boolean }) {
-  const blocks = writeBlockReasons(preview.coverage, preview.admission)
-  const externalRows: ExternalRow[] = [
-    ...preview.impact.externalCidrs.added.map((item) => ({ ...item, kind: '新增' as const })),
-    ...preview.impact.externalCidrs.removed.map((item) => ({ ...item, kind: '移除' as const })),
-    ...preview.impact.externalCidrs.changed.map((item) => ({ ...item, kind: '变化' as const })),
+export function ImpactPreview({ preview, stale, blocks }: { preview: ImpactResponse; stale: boolean; blocks: string[] }) {
+  const { impact } = preview
+  const pairs = (kind: Change, rows: ConnectionChange[]) => rows.map((row) => ({ ...row, kind }))
+  const connections = [...pairs('移除', impact.removed), ...pairs('变化', impact.changed), ...pairs('新增', impact.added)]
+  const external = (kind: Change, rows: ExternalCIDRChange[]) => rows.map((row) => ({ ...row, kind }))
+  const externalRows = [
+    ...external('移除', impact.externalCidrs.removed),
+    ...external('变化', impact.externalCidrs.changed),
+    ...external('新增', impact.externalCidrs.added),
   ]
   const digestRows = [
     { label: '候选对象摘要', value: preview.candidateDigest },
@@ -37,23 +33,16 @@ export function ImpactPreview({ preview, stale }: { preview: ImpactResponse; sta
     { label: '目标版本', value: preview.targetResourceVersion },
     { label: '目标对象摘要', value: preview.targetObjectDigest },
   ]
-  const hasDiffs =
-    preview.impact.added.length +
-      preview.impact.removed.length +
-      preview.impact.changed.length +
-      preview.impact.intraWorkload.length +
-      externalRows.length >
-    0
-
+  const hasDiffs = connections.length + impact.intraWorkload.length + externalRows.length > 0
+  const risk = impact.removed.length > 0 || impact.changed.length > 0 || impact.intraWorkload.length > 0 || externalRows.length > 0
   return (
-    <section className="grid gap-4" data-testid="impact-preview">
-      {stale ? <Alert type="warning" showIcon message="候选对象已修改，当前预览已过期，请重新预览后再写入。" /> : null}
-      <CoverageBanner coverage={preview.coverage} admission={preview.admission} title="写入前覆盖检查" />
+    <section className="grid min-w-0 grid-cols-1 gap-3" data-testid="impact-preview">
+      {stale ? <Alert type="warning" showIcon title="预览已过期，请重新预览后再提交。" /> : null}
       {blocks.length ? (
         <Alert
           type="warning"
           showIcon
-          message="当前预览不能写入"
+          title="当前预览不能提交"
           description={
             <ul className="m-0 pl-5">
               {blocks.map((reason) => (
@@ -63,145 +52,124 @@ export function ImpactPreview({ preview, stale }: { preview: ImpactResponse; sta
           }
         />
       ) : null}
-      <Space size={[6, 6]} wrap>
-        <Tag>连通对差异 {preview.impact.added.length + preview.impact.removed.length + preview.impact.changed.length}</Tag>
-        <Tag>同一工作负载内差异 {preview.impact.intraWorkload.length}</Tag>
-        <Tag>外部 CIDR 差异 {externalRows.length}</Tag>
-      </Space>
-
-      {!hasDiffs ? <Typography.Text type="secondary">未检测到连通性差异。</Typography.Text> : null}
-      {preview.impact.added.length ? (
-        <DiffSection title="新增允许的连通对" empty="无">
+      <Alert
+        type={risk ? 'warning' : 'info'}
+        showIcon
+        title={hasDiffs ? (risk ? '请先核对可能中断的连接和端口变化' : '请核对新增的访问范围') : '在当前分析范围内未发现连通性差异'}
+        description={
+          <Space wrap>
+            <StatusBadge tone={impact.removed.length ? 'danger' : 'info'}>移除允许 {impact.removed.length}</StatusBadge>
+            <StatusBadge tone={impact.changed.length ? 'warning' : 'info'}>端口变化 {impact.changed.length}</StatusBadge>
+            <StatusBadge tone="info">新增允许 {impact.added.length}</StatusBadge>
+            <span>副本间变化 {impact.intraWorkload.length}</span>
+            <span>外部网段变化 {externalRows.length}</span>
+          </Space>
+        }
+      />
+      {connections.length ? (
+        <Section title="工作负载间的访问变化">
           <Table
-            rowKey={(row) => `${formatWorkload(row.src)}-${formatWorkload(row.dst)}`}
+            rowKey={(row) => JSON.stringify([row.src, row.dst])}
             size="small"
-            pagination={false}
-            dataSource={preview.impact.added}
-            columns={connectionColumns({
-              title: '新增允许端口',
-              key: 'after',
-              render: (_value, row) => formatPorts(row.after),
-            })}
+            pagination={pagination}
+            scroll={{ x: 660 }}
+            dataSource={connections}
+            columns={[
+              { title: '变化', key: 'change', width: 80, render: (_, row) => category(row.kind) },
+              { title: '来源', key: 'src', render: (_, row) => formatWorkload(row.src) },
+              { title: '目标', key: 'dst', render: (_, row) => formatWorkload(row.dst) },
+              { title: '变更前允许', key: 'before', render: (_, row) => formatPorts(row.before) },
+              { title: '变更后允许', key: 'after', render: (_, row) => formatPorts(row.after) },
+            ]}
           />
-        </DiffSection>
+        </Section>
       ) : null}
-      {preview.impact.removed.length ? (
-        <DiffSection title="移除的允许连通对" empty="无">
+      {impact.intraWorkload.length ? (
+        <Section title="同一工作负载的副本间变化">
           <Table
-            rowKey={(row) => `${formatWorkload(row.src)}-${formatWorkload(row.dst)}`}
-            size="small"
-            pagination={false}
-            dataSource={preview.impact.removed}
-            columns={connectionColumns({
-              title: '移除前允许端口',
-              key: 'before',
-              render: (_value, row) => formatPorts(row.before),
-            })}
-          />
-        </DiffSection>
-      ) : null}
-      {preview.impact.changed.length ? (
-        <DiffSection title="端口变化的连通对" empty="无">
-          <Table
-            rowKey={(row) => `${formatWorkload(row.src)}-${formatWorkload(row.dst)}`}
-            size="small"
-            pagination={false}
-            dataSource={preview.impact.changed}
-            columns={connectionColumns({
-              title: '端口变化',
-              key: 'change',
-              render: (_value, row) => `${formatPorts(row.before)} → ${formatPorts(row.after)}`,
-            })}
-          />
-        </DiffSection>
-      ) : null}
-      {preview.impact.intraWorkload.length ? (
-        <DiffSection title="同一工作负载内差异" empty="无">
-          <Table<IntraWorkloadChange>
             rowKey={(row) => formatWorkload(row.workload)}
             size="small"
-            pagination={false}
-            dataSource={preview.impact.intraWorkload}
+            pagination={pagination}
+            dataSource={impact.intraWorkload}
             columns={[
-              { title: '工作负载', key: 'workload', render: (_value, row) => formatWorkload(row.workload) },
-              { title: '变化前', key: 'before', render: (_value, row) => formatPorts(row.before) },
-              { title: '变化后', key: 'after', render: (_value, row) => formatPorts(row.after) },
+              { title: '工作负载', key: 'workload', render: (_, row) => formatWorkload(row.workload) },
+              { title: '变更前允许', key: 'before', render: (_, row) => formatPorts(row.before) },
+              { title: '变更后允许', key: 'after', render: (_, row) => formatPorts(row.after) },
             ]}
           />
-        </DiffSection>
+        </Section>
       ) : null}
       {externalRows.length ? (
-        <DiffSection title="外部 CIDR 差异" empty="无">
-          <Table<ExternalRow>
-            rowKey={(row) => `${row.kind}-${formatWorkload(row.workload)}-${row.direction}-${row.protocol}`}
+        <Section title="外部网段变化">
+          <Table
+            rowKey={(row) => JSON.stringify([row.kind, row.workload, row.direction, row.protocol, row.cidrs])}
             size="small"
-            pagination={false}
-            scroll={{ x: 900 }}
+            pagination={pagination}
+            scroll={{ x: 790 }}
             dataSource={externalRows}
             columns={[
+              { title: '变化', key: 'change', width: 80, render: (_, row) => category(row.kind) },
               {
-                title: '变化',
-                dataIndex: 'kind',
-                width: 80,
-                render: (kind: ExternalRow['kind']) => (
-                  <StatusBadge tone={kind === '新增' ? 'success' : kind === '移除' ? 'danger' : 'warning'}>{kind}</StatusBadge>
+                title: '工作负载',
+                key: 'workload',
+                render: (_, row) => (
+                  <>
+                    {formatWorkload(row.workload)} {row.hostNetwork ? <StatusBadge tone="warning">主机网络</StatusBadge> : null}
+                  </>
                 ),
               },
-              { title: '工作负载', key: 'workload', render: (_value, row) => formatWorkload(row.workload) },
-              { title: '方向', dataIndex: 'direction', width: 80 },
-              { title: 'CIDR', key: 'cidrs', render: (_value, row) => row.cidrs.join('、') || '—' },
-              { title: '协议', dataIndex: 'protocol', width: 80 },
               {
-                title: '变化前端口',
-                key: 'before',
-                render: (_value, row) =>
-                  formatPorts([{ protocol: row.protocol, allPorts: row.beforePorts.length === 0, ports: row.beforePorts }]),
+                title: '方向',
+                dataIndex: 'direction',
+                width: 70,
+                render: (value: string) =>
+                  ['from', 'ingress'].includes(value.toLowerCase())
+                    ? '入站'
+                    : ['to', 'egress'].includes(value.toLowerCase())
+                      ? '出站'
+                      : value,
               },
-              {
-                title: '变化后端口',
-                key: 'after',
-                render: (_value, row) =>
-                  formatPorts([{ protocol: row.protocol, allPorts: row.afterPorts.length === 0, ports: row.afterPorts }]),
-              },
-              {
-                title: 'hostNetwork',
-                dataIndex: 'hostNetwork',
-                width: 110,
-                render: (value: boolean) => (value ? <StatusBadge tone="danger">是</StatusBadge> : '否'),
-              },
+              { title: '网段', key: 'cidrs', render: (_, row) => row.cidrs.join('、') || '—' },
+              { title: '协议', dataIndex: 'protocol', width: 70, render: (value: string) => (value === '*' ? '全部' : value) },
+              { title: '变更前允许端口', key: 'before', render: (_, row) => externalPortLabel(row.beforePorts) },
+              { title: '变更后允许端口', key: 'after', render: (_, row) => externalPortLabel(row.afterPorts) },
             ]}
           />
-        </DiffSection>
+        </Section>
       ) : null}
+      <Typography.Text type="secondary">结果由集群配置推导，未测量实际流量。提交前服务端会重新核对策略与分析输入。</Typography.Text>
       <Collapse
         size="small"
         items={[
           {
+            key: 'coverage',
+            label: '覆盖与准入检查',
+            children: <CoverageBanner coverage={preview.coverage} admission={preview.admission} title="写入前覆盖检查" />,
+          },
+          {
             key: 'audit',
-            label: '审计详情（摘要、目标身份与回滚数据）',
+            label: '变更前后对象与审计摘要',
             children: (
-              <>
-                <Section title="摘要与目标身份">
-                  <Descriptions
-                    bordered
-                    size="small"
-                    column={{ xs: 1, md: 2 }}
-                    items={digestRows.map((row) => ({
+              <div className="grid gap-2">
+                {preview.targetObject ? <JsonBlock title="变更前对象" value={preview.targetObject} /> : null}
+                {preview.commitObject ? <JsonBlock title="预计提交对象" value={preview.commitObject} /> : null}
+                <Descriptions
+                  bordered
+                  size="small"
+                  column={{ xs: 1, md: 2 }}
+                  items={digestRows
+                    .filter((row) => row.value)
+                    .map((row) => ({
                       key: row.label,
                       label: row.label,
-                      children: <span className="break-all">{formatDigest(row.value)}</span>,
+                      children: (
+                        <span title={row.value} className="break-all">
+                          {formatDigest(row.value)}
+                        </span>
+                      ),
                     }))}
-                  />
-                </Section>
-                <Section title="预览对象" className="mt-4 grid gap-2">
-                  <JsonBlock title="提交对象 commitObject" value={preview.commitObject} />
-                  {preview.targetObject ? (
-                    <JsonBlock title="变更前对象 targetObject（请保存以便回滚）" value={preview.targetObject} />
-                  ) : (
-                    <Typography.Text type="secondary">创建操作没有变更前对象。</Typography.Text>
-                  )}
-                </Section>
-              </>
+                />
+              </div>
             ),
           },
         ]}
@@ -209,9 +177,3 @@ export function ImpactPreview({ preview, stale }: { preview: ImpactResponse; sta
     </section>
   )
 }
-
-function DiffSection({ title, empty, children }: { title: string; empty: string; children: ReactElementLike }) {
-  return <Section title={title}>{children || <Typography.Text type="secondary">{empty}</Typography.Text>}</Section>
-}
-
-type ReactElementLike = React.ReactElement

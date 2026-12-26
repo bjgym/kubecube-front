@@ -13,10 +13,11 @@ export function formatPorts(ports: ConnectivityPorts[] | undefined): string {
     return '无'
   }
   const parts = ports.map((entry) => {
-    const protocol = entry.protocol || 'TCP'
-    if (entry.allPorts || !entry.ports || entry.ports.length === 0) {
+    const protocol = entry.protocol === '*' ? '全部协议' : entry.protocol || 'TCP'
+    if (entry.allPorts) {
       return `${protocol} 全部端口`
     }
+    if (!entry.ports?.length) return '无'
     return `${protocol} ${entry.ports.map(formatPortRange).join(', ')}`
   })
   return parts.join('；')

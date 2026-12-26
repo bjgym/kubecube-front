@@ -618,7 +618,11 @@ test('netmgmt renders standalone and as the Cluster Detail network tab', async (
   await page.locator('.ant-segmented-item').filter({ hasText: '网络策略列表' }).click()
   const policiesView = page.getByTestId('policies-view')
   const policyNamespaceSelect = policiesView.getByRole('combobox')
+  await expect(policiesView.locator('.ant-select-content')).toHaveText('全部命名空间')
+  await policyNamespaceSelect.click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: 'online-shop' }).click()
   await expect(policiesView.locator('.ant-select-content')).toHaveText('online-shop')
+  await expect(policiesView.getByRole('button', { name: '新建策略', exact: true })).toBeEnabled()
 
   await policyNamespaceSelect.click()
   const policyDropdown = page.locator('.ant-select-dropdown:visible')

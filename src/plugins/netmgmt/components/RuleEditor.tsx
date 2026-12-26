@@ -1,13 +1,14 @@
-import { Button, Input, Select, Space, Typography } from 'antd'
+import { Button, Checkbox, Input, Select, Space, Typography } from 'antd'
 import { Plus, X } from 'lucide-react'
 import { Panel, PanelBody, RowGrid, KeyValueEditor } from '@/shell/components/primitives.tsx'
 import { emptyPeer, emptyPort, type PeerType, type PortDraft, type RuleDirection, type RuleDraft } from '../domain/policy-form'
 
 const peerTypes: Array<{ value: PeerType; label: string }> = [
-  { value: 'all', label: '全部' },
-  { value: 'namespace', label: '命名空间标签' },
-  { value: 'pod', label: 'Pod 标签' },
-  { value: 'ipblock', label: 'IP 段' },
+  { value: 'pod', label: '同空间的 Pod' },
+  { value: 'namespace', label: '指定空间的全部 Pod' },
+  { value: 'combined', label: '空间与 Pod 同时匹配' },
+  { value: 'ipblock', label: 'IP 地址段' },
+  { value: 'all', label: '不限' },
 ]
 
 const protocols: Array<PortDraft['protocol']> = ['TCP', 'UDP', 'SCTP']
@@ -34,17 +35,18 @@ export function RuleEditor({
   return (
     <div className="grid gap-4">
       <div className="grid gap-2">
-        <Typography.Text strong>{peerLabel}</Typography.Text>
+        <Typography.Text strong>{peerLabel} · 满足任意一项</Typography.Text>
         {rule.peers.map((peer, index) => (
           <Panel key={index}>
             <PanelBody>
-              <div className="flex items-start gap-2">
+              <div className="flex flex-wrap items-start gap-2">
                 <Select
                   size="small"
                   value={peer.type}
                   options={peerTypes}
                   disabled={disabled}
-                  className="min-w-32"
+                  aria-label={`${peerLabel} ${index + 1} 类型`}
+                  className="min-w-44"
                   onChange={(type: PeerType) =>
                     updatePeer(index, {
                       ...emptyPeer(type),
@@ -55,26 +57,38 @@ export function RuleEditor({
                     })
                   }
                 />
-                <div className="min-w-0 flex-1">
-                  {peer.type === 'namespace' ? (
-                    <KeyValueEditor
-                      size="small"
-                      entries={peer.namespaceLabels}
-                      onChange={(namespaceLabels) => updatePeer(index, { namespaceLabels })}
-                      disabled={disabled}
-                      keyPlaceholder="命名空间标签键"
-                      addLabel="添加命名空间标签"
-                    />
-                  ) : peer.type === 'pod' ? (
-                    <KeyValueEditor
-                      size="small"
-                      entries={peer.podLabels}
-                      onChange={(podLabels) => updatePeer(index, { podLabels })}
-                      disabled={disabled}
-                      keyPlaceholder="Pod 标签键"
-                      addLabel="添加 Pod 标签"
-                    />
-                  ) : peer.type === 'ipblock' ? (
+                <div className="grid min-w-0 flex-auto basis-64 gap-2">
+                  {peer.type === 'namespace' || peer.type === 'combined' ? (
+                    <>
+                      <Typography.Text type={peer.namespaceLabels.length ? 'secondary' : 'warning'}>
+                        {peer.namespaceLabels.length ? '命名空间需满足全部标签' : '未设置空间标签，匹配全部命名空间'}
+                      </Typography.Text>
+                      <KeyValueEditor
+                        size="small"
+                        entries={peer.namespaceLabels}
+                        onChange={(namespaceLabels) => updatePeer(index, { namespaceLabels })}
+                        disabled={disabled}
+                        keyPlaceholder="命名空间标签键"
+                        addLabel="添加命名空间标签"
+                      />
+                    </>
+                  ) : null}
+                  {peer.type === 'pod' || peer.type === 'combined' ? (
+                    <>
+                      <Typography.Text type="secondary">
+                        {peer.podLabels.length ? 'Pod 需满足全部标签' : '匹配上述空间中的全部 Pod'}
+                      </Typography.Text>
+                      <KeyValueEditor
+                        size="small"
+                        entries={peer.podLabels}
+                        onChange={(podLabels) => updatePeer(index, { podLabels })}
+                        disabled={disabled}
+                        keyPlaceholder="Pod 标签键"
+                        addLabel="添加 Pod 标签"
+                      />
+                    </>
+                  ) : null}
+                  {peer.type === 'ipblock' ? (
                     <Space.Compact className="w-full">
                       <Input
                         size="small"
@@ -91,9 +105,8 @@ export function RuleEditor({
                         onChange={(event) => updatePeer(index, { except: event.target.value })}
                       />
                     </Space.Compact>
-                  ) : (
-                    <Typography.Text type="secondary">允许{peerLabel}为全部对象</Typography.Text>
-                  )}
+                  ) : null}
+                  {peer.type === 'all' ? <Typography.Text type="warning">不限制{peerLabel}，包括集群外的 IP 地址</Typography.Text> : null}
                 </div>
                 <Button
                   size="small"
@@ -111,7 +124,7 @@ export function RuleEditor({
         <Button
           size="small"
           icon={<Plus size={14} />}
-          disabled={disabled}
+          disabled={disabled || rule.peers.some((peer) => peer.type === 'all')}
           onClick={() => onChange({ ...rule, peers: [...rule.peers, emptyPeer()] })}
         >
           添加{peerLabel}
@@ -119,31 +132,43 @@ export function RuleEditor({
       </div>
 
       <div className="grid gap-2">
-        <Typography.Text strong>端口（不添加表示全部端口）</Typography.Text>
+        <Typography.Text strong>目标端口 · {rule.ports.length ? '满足任意一项' : '未限制协议和端口'}</Typography.Text>
         {rule.ports.map((port, index) => (
           <RowGrid key={index}>
             <Select
               size="small"
               value={port.protocol}
+              aria-label={`协议 ${index + 1}`}
               options={protocols.map((protocol) => ({ value: protocol, label: protocol }))}
               disabled={disabled}
               className="w-24"
               onChange={(protocol: PortDraft['protocol']) => updatePort(index, { protocol })}
             />
-            <Input
-              size="small"
-              value={port.port}
-              placeholder="端口号或端口名"
+            <Checkbox
+              checked={Boolean(port.allPorts)}
               disabled={disabled}
-              onChange={(event) => updatePort(index, { port: event.target.value })}
-            />
-            <Input
-              size="small"
-              value={port.endPort}
-              placeholder="结束端口（可选）"
-              disabled={disabled}
-              onChange={(event) => updatePort(index, { endPort: event.target.value })}
-            />
+              onChange={(event) => updatePort(index, { allPorts: event.target.checked })}
+            >
+              该协议全部端口
+            </Checkbox>
+            {!port.allPorts ? (
+              <>
+                <Input
+                  size="small"
+                  value={port.port}
+                  placeholder="端口号或端口名"
+                  disabled={disabled}
+                  onChange={(event) => updatePort(index, { port: event.target.value })}
+                />
+                <Input
+                  size="small"
+                  value={port.endPort}
+                  placeholder="结束端口（可选）"
+                  disabled={disabled}
+                  onChange={(event) => updatePort(index, { endPort: event.target.value })}
+                />
+              </>
+            ) : null}
             <Button
               size="small"
               type="text"

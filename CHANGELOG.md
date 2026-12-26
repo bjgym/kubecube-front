@@ -6,6 +6,8 @@
 
 ## Feature
 
+- Cluster Detail and network management share a searchable NetworkPolicy inventory with rule summaries and matching Pods. Operators can diagnose a path, preview a change and repeat the same diagnosis after submission. Creating a policy requires an explicit namespace.
+- Policy editing preserves advanced selectors in JSON mode. Exposure and impact views distinguish missing evidence, empty port lists and unrestricted access.
 - Frontend v1.3.9-multi moves providers and environment virtual keys to 智能体环境 → LLM配置. MCP, integration credentials and the built-in registry remain under MCP 与集成凭据.
 
 - Frontend v1.3.7-multi lets users copy a runtime template, edit the draft and save it as a separate template.
