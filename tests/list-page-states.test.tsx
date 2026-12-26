@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AuthContext } from '@/shell/auth-service'
 import { userApi } from '@/api/auth'
 import { OpenApiPage } from '@/plugins/openapi/index'
 import { UserListPage } from '@/plugins/platform-org/UserListPage'
@@ -28,9 +29,15 @@ const admin = {
   spec: { displayName: '平台管理员', state: 'normal', loginType: 'normal', email: 'admin@example.com' },
 }
 
-function renderPage(node: ReactNode = <UserListPage ctx={{} as never} />) {
+const account = { user: { AccountId: 'admin' } }
+const auth = { subscribe: () => () => {}, list: () => account }
+function renderPage(node: ReactNode = <UserListPage ctx={{ i18n: { locale: 'zh' } } as never} />) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
-  return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>)
+  return render(
+    <AuthContext.Provider value={auth as never}>
+      <QueryClientProvider client={client}>{node}</QueryClientProvider>
+    </AuthContext.Provider>,
+  )
 }
 
 beforeEach(() => {

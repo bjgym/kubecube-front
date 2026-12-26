@@ -41,6 +41,7 @@ describe('AI working environment lifetime choices', () => {
       ready: '可用',
       failed: '失败',
       stopped: '已停用',
+      cleanup_pending: '待清理',
     })
     expect(AI_ENVIRONMENT_PRESET_LABEL).toEqual({ analyze: '只读分析', sandbox: '试用副本试改' })
     expect(aiEnvironmentQueryKey('group-uid-1')).toEqual(['agent', 'ai-environment', 'group-uid-1'])
