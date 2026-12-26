@@ -1,3 +1,4 @@
+import { useScopeState } from '@/shell/scope-service'
 import { changedLines } from '@/domain/resource-actions'
 import type { Context } from '@deepseek-ai/cordis'
 import { Alert, Modal, Space, Tag } from 'antd'
@@ -166,14 +167,28 @@ export function NavActionItem({
   label: string
   icon?: ComponentType<{ size?: number }>
 }) {
-  const available = ctx.actions.has(action)
+  const scope = useScopeState()
+  const reason = !ctx.actions.has(action)
+    ? '未启用'
+    : !scope.initialized || scope.loading
+      ? '读取范围中'
+      : scope.error
+        ? '范围读取失败'
+        : scope.replacement
+          ? '待确认范围'
+          : !scope.cluster
+            ? '请选择集群'
+            : ''
+
   const depth = _navProps.depth ?? (_navProps.nested ? 1 : 0)
   return (
     <button
       className={`shell-nav-item${depth ? ' nested' : ''}`}
       type="button"
       style={depth ? { paddingLeft: `${18 + depth * 14}px` } : undefined}
-      disabled={!available}
+      aria-label={label}
+      title={reason || undefined}
+      disabled={Boolean(reason)}
       onClick={() => void ctx.actions.invoke(action)}
     >
       <Icon size={14} />
@@ -185,9 +200,9 @@ export function NavActionItem({
         specific the selector is. A wrapper without antd's reset lets the utility
         apply, and it is not a `!important`.
       */}
-      {!available ? (
+      {reason ? (
         <span className="ml-auto">
-          <Tag>未启用</Tag>
+          <Tag>{reason}</Tag>
         </span>
       ) : null}
     </button>
