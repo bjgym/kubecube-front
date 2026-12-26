@@ -4,6 +4,8 @@ import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resourceApi } from '@/api/resource'
 import { createApi } from '@/plugins/netmgmt/domain/api'
+import { normalizeCoverage } from '@/plugins/netmgmt/domain/normalize'
+import { CoverageBanner } from '@/plugins/netmgmt/components/CoverageBanner'
 import { PoliciesView } from '@/plugins/netmgmt/PoliciesView'
 import { PolicyReader } from '@/plugins/netmgmt/components/PolicyReader'
 import { ContentWidthContext } from '@/shell/use-media-query'
@@ -20,6 +22,23 @@ function show(child: ReactNode) {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+})
+
+describe('optional policy coverage', () => {
+  const resource = 'globalnetworkpolicies.crd.projectcalico.org'
+  const absent = { resource: 'clusternetworkpolicies.crd.projectcalico.org', state: 'absent' }
+  it.each([
+    [[absent, { resource, state: 'registered-empty' }], '未检测到对象'],
+    [[absent], '未检测到对象'],
+    [[absent, { resource, state: 'present' }], resource],
+    [[absent, { resource, state: 'unreadable' }], '未确认'],
+    [[{ resource, state: 'unknown' }], '未确认'],
+    [[], '未确认'],
+  ] as const)('distinguishes confirmed empty extension lists from missing evidence (%#)', (apiStates, expected) => {
+    const coverage = normalizeCoverage({ apiStates, policyProfile: { name: 'calico', state: 'verified' } })
+    show(<CoverageBanner coverage={coverage} />)
+    expect(screen.getByTestId('coverage-banner').textContent).toContain('扩展策略 · ' + expected)
+  })
 })
 
 describe('policy inventory and selected Pods', () => {

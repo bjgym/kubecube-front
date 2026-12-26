@@ -29,6 +29,11 @@ export function CoverageBanner({
   const [open, setOpen] = useState(false)
 
   const warnings = coverage.engineWarnings.filter((w) => w.severity !== 'info').length
+  const extensions = coverage.apiStates.filter((item) => item.state === 'present').map((item) => item.resource)
+  const confirmedEmpty =
+    coverage.apiStates.length > 0 &&
+    !coverage.unsupportedPolicyKinds.length &&
+    coverage.apiStates.every((item) => item.state === 'absent' || item.state === 'registered-empty')
   return (
     <section
       data-testid="coverage-banner"
@@ -40,13 +45,7 @@ export function CoverageBanner({
       <span>
         配置档 · {coverage.policyProfile.name || '未知'}（{profileStateLabel(coverage.policyProfile.state)}）
       </span>
-      <span>
-        已检测策略类型 ·{' '}
-        {coverage.apiStates
-          .filter((item) => item.state === 'present')
-          .map((item) => item.resource)
-          .join('、') || '未确认'}
-      </span>
+      <span>扩展策略 · {extensions.join('、') || (confirmedEmpty ? '未检测到对象' : '未确认')}</span>
       {coverage.policyProfile.state !== 'verified' ? <span className="text-warning">请管理员核对策略配置档，依据见覆盖详情。</span> : null}
       {coverage.apiStates.some((item) => item.state === 'unreadable') ? (
         <span>部分策略读取失败，请核对读取权限与服务状态后刷新。</span>
