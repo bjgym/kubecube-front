@@ -3,15 +3,10 @@ import { Alert, Button, Form, Input, Modal, Popconfirm, Select, Space, Switch, T
 import { PackagePlus, RefreshCw, Rocket, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
-import { errorMessage } from '../domain/helpers'
+import { errorMessage, environmentListRequest } from '../domain/helpers'
+import { describeKit, matchesKit } from '../domain/kits'
 import { middlewareKindLabel, shareScopeLabel } from '../domain/labels'
-import type {
-  MiddlewareConnectionInfo,
-  MiddlewareInstance,
-  MiddlewareInstanceStatus,
-  MiddlewareTemplate,
-  UpdateInstanceSharingPayload,
-} from '../domain/types'
+import type { MiddlewareInstance, MiddlewareTemplate, UpdateInstanceSharingPayload } from '../domain/types'
 import { statusLabel } from '@/domain/status-label'
 import { JsonPreview } from '../components/JsonPreview'
 import { StateBlock } from '../components/StateBlock'
@@ -34,10 +29,53 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
   const queryClient = useQueryClient()
   const [selectedTemplate, setSelectedTemplate] = useState<MiddlewareTemplate | null>(null)
   const [preview, setPreview] = useState('')
-  const [statusData, setStatusData] = useState<{
-    status: MiddlewareInstanceStatus
-    connection?: MiddlewareConnectionInfo
-  } | null>(null)
+  const [statusTarget, setStatusTarget] = useState<MiddlewareInstance | null>(null)
+  const [filter, setFilter] = useState('')
+  const [category, setCategory] = useState<string>()
+  const [previewStale, setPreviewStale] = useState(false)
+  const [rendering, setRendering] = useState(false)
+  const [impact, setImpact] = useState<MiddlewareInstance>()
+  const status = useQuery({
+    queryKey: ['agentenv', 'middleware-status', statusTarget?.id],
+    queryFn: ({ signal }) => context.api.getMiddlewareStatus(statusTarget!.id, { signal }),
+    enabled: Boolean(statusTarget),
+    retry: false,
+    gcTime: 0,
+  })
+  const statusData = status.data ? { status: status.data, connection: status.data.connection } : null
+  const request = environmentListRequest(context.scope, {
+    platformAdmin: context.platformAdmin,
+    includeAllNamespaces: true,
+    omitTenancyWhenAllNamespaces: true,
+  })
+  const usage = useQuery({
+    queryKey: ['agentenv', 'environments', request.filter],
+    queryFn: ({ signal }) => context.api.listEnvironments(request.filter, { signal }),
+    enabled: Boolean(impact) && request.enabled,
+  })
+  function showImpact(row: MiddlewareInstance) {
+    const deps = usage.data?.items?.filter((env) => env.id === row.owner_env_id || env.bindings?.some((b) => b.instance_id === row.id))
+    return (
+      <div>
+        {row.cluster} / {row.namespace} · #{row.id} · {row.shareable ? '共享实例' : '私有实例'}
+        <br />
+        访问可能中断，卸载可能清除独占数据。可见依赖{' '}
+        {usage.isFetching
+          ? '正在查询'
+          : !request.enabled || usage.error
+            ? '无法读取，请先核对'
+            : deps?.map((e) => (
+                <a
+                  key={e.id}
+                  href={`/control/agentenv/environments?cluster=${encodeURIComponent(e.cluster)}&namespace=${encodeURIComponent(e.namespace)}&envId=${encodeURIComponent(e.id)}`}
+                >
+                  {e.name} ({e.id}){' '}
+                </a>
+              ))}
+        {!deps?.length && !usage.isFetching && !usage.error && request.enabled ? '未发现，其他空间请另行核对' : ''}
+      </div>
+    )
+  }
   const [dialogError, setDialogError] = useState('')
   const [sharingTarget, setSharingTarget] = useState<MiddlewareInstance | null>(null)
   const [deployForm] = Form.useForm<{ name: string; namespace: string; spec: Record<string, unknown> }>()
@@ -53,11 +91,23 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
     queryFn: ({ signal }) => context.api.listMiddlewareInstances(context.scope.cluster, { signal }),
     enabled: tab === 'instances' && Boolean(context.scope.cluster),
   })
+  const matched = (templates.data?.items ?? []).filter((t) => matchesKit(t, filter, category))
+  const draft = Form.useWatch((values) => values, deployForm)
+  const [rendered, setRendered] = useState('')
+  const changed = previewStale || Boolean(preview && rendered !== JSON.stringify(draft))
+  const refreshInstances = async () => {
+    await Promise.all(
+      ['middleware-instances', 'middleware-catalog', 'middleware-status'].map((name) =>
+        queryClient.invalidateQueries({ queryKey: ['agentenv', name] }),
+      ),
+    )
+  }
   const seed = useMutation({
     mutationFn: () => context.api.seedMiddlewareTemplates(),
     onSuccess: async (result) => {
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'middleware-templates'] })
-      void message.success(`已导入 ${result.imported} 套模板，跳过 ${result.skipped} 套`)
+      if (result.errors?.length) void message.warning(`已导入 ${result.imported} 套，失败 ${result.errors.length} 套，请查看明细`)
+      else void message.success(`已导入 ${result.imported} 套模板，排除 ${result.skipped} 套`)
     },
     onError: (error) => void message.error(errorMessage(error)),
   })
@@ -78,7 +128,7 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
       setPreview('')
       setDialogError('')
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'middleware-instances'] })
-      void message.success('中间件实例已部署')
+      void message.success('中间件实例已部署。需供其他环境使用时，请在实例列表设置共享范围。')
       onDeployed?.()
     },
     onError: (error) => setDialogError(errorMessage(error)),
@@ -86,7 +136,7 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
   const reconcile = useMutation({
     mutationFn: (id: number) => context.api.deployMiddlewareInstance(id),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['agentenv', 'middleware-instances'] })
+      await refreshInstances()
       void message.success('实例已重新部署')
     },
     onError: (error) => void message.error(errorMessage(error)),
@@ -94,7 +144,7 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
   const remove = useMutation({
     mutationFn: (id: number) => context.api.deleteMiddlewareInstance(id),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['agentenv', 'middleware-instances'] })
+      await refreshInstances()
       void message.success('中间件实例已卸载')
     },
     onError: (error) => void message.error(errorMessage(error)),
@@ -122,6 +172,8 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
 
   const openDeploy = (template: MiddlewareTemplate) => {
     setSelectedTemplate(template)
+    setPreviewStale(false)
+    deployForm.resetFields()
     setPreview('')
     setDialogError('')
     deployForm.setFieldsValue({
@@ -134,6 +186,7 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
   const renderPreview = async () => {
     if (!selectedTemplate) return
     setDialogError('')
+    setRendering(true)
     try {
       const values = await deployForm.validateFields()
       const result = await context.api.renderMiddlewareTemplate(selectedTemplate.id, {
@@ -142,18 +195,12 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
         spec: buildNestedSpec(values.spec ?? {}),
       })
       setPreview(result.manifest)
+      setRendered(JSON.stringify(draft))
+      setPreviewStale(false)
     } catch (error) {
       if (error instanceof Error) setDialogError(errorMessage(error))
-    }
-  }
-
-  const showStatus = async (row: MiddlewareInstance) => {
-    setDialogError('')
-    try {
-      const result = await context.api.getMiddlewareStatus(row.id)
-      setStatusData({ status: result, connection: result.connection })
-    } catch (error) {
-      setDialogError(errorMessage(error))
+    } finally {
+      setRendering(false)
     }
   }
 
@@ -172,7 +219,29 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
   return (
     <section className="grid min-w-0 gap-3" data-testid={`agentenv-middleware-${tab}-view`}>
       <div className="flex flex-wrap items-center gap-2">
-        {tab === 'templates' ? (
+        {tab === 'templates' && (
+          <>
+            <Input
+              allowClear
+              className="!w-64"
+              placeholder="按套件名、用途或协议搜索"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+            <Select
+              allowClear
+              placeholder="全部类别"
+              className="w-44"
+              value={category}
+              onChange={setCategory}
+              options={Array.from(new Set(templates.data?.items.map((t) => t.type))).map((value) => ({
+                value,
+                label: middlewareKindLabel(value),
+              }))}
+            />
+          </>
+        )}
+        {tab === 'templates' && context.platformAdmin ? (
           <Button className="ml-auto" icon={<PackagePlus size={14} />} loading={seed.isPending} onClick={() => seed.mutate()}>
             导入内置套件
           </Button>
@@ -186,7 +255,23 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
           刷新
         </Button>
       </div>
-
+      {tab === 'templates' && !context.platformAdmin && <Alert type="info" title="导入内置套件需联系平台管理员" />}
+      {tab === 'templates' && seed.data && (
+        <Alert
+          type={seed.data.errors?.length ? 'warning' : 'success'}
+          title={`成功 ${seed.data.imported} · 排除 ${seed.data.skipped - (seed.data.errors?.length || 0)} · 失败 ${seed.data.errors?.length || 0}`}
+          description={
+            <>
+              <div>已导入 {seed.data.kits?.join('、')}</div>
+              <div>排除 {seed.data.excluded?.join('、')}</div>
+              {seed.data.errors?.map((error) => (
+                <div key={error}>{error}</div>
+              ))}
+            </>
+          }
+        />
+      )}
+      {tab === 'instances' && <div>独立部署仅表示无所属环境。流水线需引用运行中且已设置相应共享范围的制品库或镜像库。</div>}
       {tab === 'templates' && templates.error ? (
         <Alert type="error" showIcon title="中间件模板加载失败" description={errorMessage(templates.error)} />
       ) : null}
@@ -203,7 +288,33 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
           <AgentEnvTable<MiddlewareTemplate>
             rowKey="id"
             size="small"
-            dataSource={templates.data?.items ?? []}
+            dataSource={matched}
+            expandable={{
+              expandedRowRender: (t) => (
+                <div>
+                  <div>{describeKit(t).summary}</div>
+                  {['image_registry', 'artifact_repository'].includes(t.type) && (
+                    <div>流水线引用条件为实例运行中，并在实例列表开启当前范围共享。</div>
+                  )}
+                  {context.platformAdmin && (
+                    <details>
+                      <summary>维护自定义模板 · #{t.id}</summary>
+                      <p>
+                        在 /api/v1/agentenv/v1/middleware/templates 使用 POST 新建，按 /{t.id} 使用 GET、PUT 或 DELETE。修改前先保存 GET
+                        结果，修改后核对 ID、版本与渲染差异。部署弹窗的「预览 YAML」仅渲染，不部署。
+                      </p>
+                      <JsonPreview
+                        value={{
+                          path: `/${t.id}/render`,
+                          method: 'POST',
+                          body: { name: t.name, namespace: context.scope.namespace, spec: {} },
+                        }}
+                      />
+                    </details>
+                  )}
+                </div>
+              ),
+            }}
             pagination={{ pageSize: 20, hideOnSinglePage: true }}
             scroll={{ x: 900 }}
             columns={[
@@ -247,7 +358,7 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
                 title: '所属环境',
                 dataIndex: 'owner_env_id',
                 width: 150,
-                render: (value?: string) => <span className="font-mono">{value || '共享实例'}</span>,
+                render: (value?: string) => <span className="font-mono">{value || '独立部署'}</span>,
               },
               {
                 title: '状态',
@@ -278,18 +389,29 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
                     <Button type="link" size="small" onClick={() => openSharing(row)}>
                       共享配置
                     </Button>
-                    <Button type="link" size="small" onClick={() => void showStatus(row)}>
+                    <Button type="link" size="small" onClick={() => setStatusTarget(row)}>
                       状态与连接
                     </Button>
-                    <Button
-                      type="link"
-                      size="small"
-                      loading={reconcile.isPending && reconcile.variables === row.id}
-                      onClick={() => reconcile.mutate(row.id)}
+                    <Popconfirm
+                      title={`重新部署 ${row.name}？`}
+                      description={showImpact(row)}
+                      onOpenChange={(open) => setImpact(open ? row : undefined)}
+                      okText="重新部署"
+                      cancelText="取消"
+                      onConfirm={() => reconcile.mutate(row.id)}
                     >
-                      重新部署
-                    </Button>
-                    <Popconfirm title={`卸载实例 ${row.name}？`} okText="卸载" cancelText="取消" onConfirm={() => remove.mutate(row.id)}>
+                      <Button type="link" size="small" loading={reconcile.isPending && reconcile.variables === row.id}>
+                        重新部署
+                      </Button>
+                    </Popconfirm>
+                    <Popconfirm
+                      title={`卸载实例 ${row.name}？`}
+                      description={showImpact(row)}
+                      onOpenChange={(open) => setImpact(open ? row : undefined)}
+                      okText="卸载"
+                      cancelText="取消"
+                      onConfirm={() => remove.mutate(row.id)}
+                    >
                       <Button type="link" danger size="small" icon={<Trash2 size={13} />}>
                         卸载
                       </Button>
@@ -341,6 +463,7 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
         okText="立即部署"
         cancelText="取消"
         confirmLoading={deploy.isPending}
+        okButtonProps={{ disabled: changed || rendering }}
         onCancel={() => {
           setSelectedTemplate(null)
           setPreview('')
@@ -349,17 +472,26 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
         onOk={() => deployForm.submit()}
         footer={(_, { OkBtn, CancelBtn }) => (
           <>
-            <Button onClick={() => void renderPreview()}>预览 YAML</Button>
+            <Button loading={rendering} onClick={() => void renderPreview()}>
+              预览 YAML
+            </Button>
             <CancelBtn />
             <OkBtn />
           </>
         )}
       >
         {dialogError ? <Alert className="mb-3" type="error" showIcon title={dialogError} /> : null}
+        {selectedTemplate && <p>{describeKit(selectedTemplate).summary}</p>}
+        {changed && <Alert type="warning" title="部署参数已更改，原预览已过时，请刷新 YAML 后再部署。" />}
         <Form
+          onValuesChange={() => {
+            if (preview) setPreviewStale(true)
+          }}
           form={deployForm}
           layout="vertical"
-          onFinish={(values) => deploy.mutate({ ...values, spec: buildNestedSpec(values.spec ?? {}) })}
+          onFinish={(values) => {
+            if (!changed && !rendering) deploy.mutate({ ...values, spec: buildNestedSpec(values.spec ?? {}) })
+          }}
         >
           <div className="grid gap-3 md:grid-cols-2">
             <Form.Item name="name" label="实例名称" rules={[{ required: true, message: '请输入实例名称' }]}>
@@ -373,7 +505,7 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
             <DynamicField key={field.key} field={field} />
           ))}
         </Form>
-        {preview ? (
+        {preview && !changed ? (
           <Panel className="mt-3">
             <PanelBody>
               <Section title="渲染后 YAML">
@@ -385,14 +517,18 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
       </Modal>
 
       <Modal
-        open={Boolean(statusData)}
-        title="实例状态与连接信息"
+        open={Boolean(statusTarget)}
+        title={`实例状态与连接信息 · ${statusTarget?.name} (#${statusTarget?.id})`}
         width="min(760px, 96vw)"
         footer={null}
         destroyOnHidden
-        onCancel={() => setStatusData(null)}
+        onCancel={() => setStatusTarget(null)}
       >
-        {statusData ? (
+        {status.isFetching ? (
+          <div role="status">读取中…</div>
+        ) : status.error ? (
+          <Alert type="error" title={errorMessage(status.error)} action={<Button onClick={() => void status.refetch()}>重试</Button>} />
+        ) : statusData ? (
           <div className="grid min-w-0 gap-3">
             <Alert
               type={statusData.status.live ? 'success' : 'error'}

@@ -427,7 +427,7 @@ export class AgentEnvApi {
     return this.request('DELETE', `/v1/middleware/templates/${id}`)
   }
 
-  seedMiddlewareTemplates(): Promise<{ imported: number; skipped: number }> {
+  seedMiddlewareTemplates(): Promise<{ imported: number; skipped: number; kits?: string[]; excluded?: string[]; errors?: string[] }> {
     return this.request('POST', '/v1/middleware/templates/seed', {})
   }
 

@@ -563,6 +563,7 @@ export interface ToolSourceToolList extends ToolReadiness {
 }
 
 export interface ToolSourceStatus extends ToolReadiness {
+  import_configured?: boolean
   limits?: { allow_on_demand: boolean; allow_public: boolean }
   targets?: { platform: string; spec: string; status: string; message?: string; attempts: number; next_retry?: string }[]
   catalog_error?: string
@@ -627,6 +628,12 @@ export interface ToolSourceJob {
   target_revision?: string
   operator?: string
   progress?: number
+  targets?: string[]
+  platforms?: string[]
+  upload_id?: string
+  preview?: boolean
+  prune_candidates?: string[]
+  reclaimable_bytes?: number
   failures?: ToolSourceJobFailure[]
   missing?: ToolSourceJobFailure[]
 }

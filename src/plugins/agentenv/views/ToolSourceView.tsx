@@ -20,7 +20,7 @@ import {
   ViewHeader,
 } from '@/shell/components/primitives.tsx'
 import { AgentEnvTable } from '../components/AgentEnvTable'
-
+import { canPrune, upstreamTestReason } from '../domain/maintenance'
 type ToolSourceTab = 'catalog' | 'settings' | 'jobs' | 'storage'
 
 interface SettingsFormValues {
@@ -35,6 +35,7 @@ function operationLabel(operation?: string): string {
   if (operation === 'export') return '导出'
   if (operation === 'verify') return '校验'
   if (operation === 'prune') return '清理'
+  if (operation === 'reconcile') return '修复目录与缓存'
   return operation || '—'
 }
 
@@ -84,7 +85,9 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
   const [archFilter, setArchFilter] = useState<string | undefined>(undefined)
   const [settingsForm] = Form.useForm<SettingsFormValues>()
   const watchedUpstreams = Form.useWatch('upstreams', settingsForm) ?? []
-  const [prunePreview, setPrunePreview] = useState<ToolSourceJob | null>(null)
+  const [pruneId, setPruneId] = useState('')
+  const [completedUpload, setCompletedUpload] = useState('')
+  const [lastJob, setLastJob] = useState('')
   const [uploadMessage, setUploadMessage] = useState('')
 
   const status = useQuery({
@@ -161,22 +164,33 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
     mutationFn: (id: string) => context.api.checkToolSourceUpstream(id),
     onSuccess: (result, id) => {
       const detail = typeof result?.message === 'string' ? `：${result.message}` : ''
-      void message.success(`上游 ${id} 连通性检查完成${detail}`)
+      const label = `${id} · ${settings.data?.upstreams.find((item) => item.id === id)?.base_url} · ${new Date().toLocaleString()}${detail}`
+      if (result?.healthy === false) void message.error(label)
+      else void message.success(label)
       void queryClient.invalidateQueries({ queryKey: ['agentenv', 'tool-source', 'status'] })
     },
     onError: (error) => void message.error(errorMessage(error)),
   })
   const createJob = useMutation({
     mutationFn: (payload: ToolSourceJobPayload) => context.api.createToolSourceJob(payload),
-    onSuccess: async (job) => {
+    onSuccess: async (job, input) => {
+      setLastJob(job.id)
+      if (input.upload_id) {
+        setCompletedUpload('')
+        setUploadMessage('已提交导入任务 ' + job.id)
+      }
       await invalidate()
       void message.success(`任务 ${job.id} 已提交`)
     },
-    onError: (error) => void message.error(errorMessage(error)),
+    onError: (error, input) => {
+      if (input.upload_id) setUploadMessage('上传已完成，导入任务提交失败 · ' + errorMessage(error))
+      void message.error(errorMessage(error))
+    },
   })
   const retryJob = useMutation({
     mutationFn: (id: string) => context.api.retryToolSourceJob(id),
     onSuccess: async (job) => {
+      setLastJob(job.id)
       await invalidate()
       void message.success(`任务 ${job.id} 已重试`)
     },
@@ -184,17 +198,17 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
   })
   const uploadArchive = useMutation({
     mutationFn: async (file: File) => {
+      setCompletedUpload('')
       setUploadMessage('正在计算离线包和分片摘要…')
       const uploaded = await context.api.uploadToolSourceArchive(file, {
         onProgress: ({ partNumber, totalParts }) => setUploadMessage(`正在上传分片 ${partNumber}/${totalParts}…`),
       })
       setUploadMessage(`上传完成（${uploaded.parts} 个分片），正在提交导入任务…`)
-      return context.api.createToolSourceJob({ operation: 'import', upload_id: uploaded.upload.id })
+      return uploaded.upload.id
     },
-    onSuccess: async (job) => {
-      setUploadMessage(`已提交导入任务 ${job.id}`)
-      await invalidate()
-      void message.success('离线包已上传并提交导入任务')
+    onSuccess: (id) => {
+      setCompletedUpload(id)
+      createJob.mutate({ operation: 'import', upload_id: id })
     },
     onError: (error) => {
       setUploadMessage(`上传失败：${errorMessage(error)}`)
@@ -211,6 +225,14 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
     })
   const toolItems = tools.data?.items ?? []
   const jobItems = jobs.data?.items ?? []
+  const previewQuery = useQuery({
+    queryKey: ['agentenv', 'tool-source', 'prune', pruneId],
+    queryFn: ({ signal }) => context.api.getToolSourceJob(pruneId, { signal }),
+    enabled: admin && Boolean(pruneId),
+    refetchInterval: (query) => (['queued', 'running', 'verifying'].includes(query.state.data?.status || '') ? 2000 : false),
+  })
+  const prunePreview = previewQuery.data
+  const confirmed = canPrune(prunePreview, status.data?.revision) && !previewQuery.error && !status.error && !status.isFetching
   const archOptions = [...new Set(['amd64', 'arm64', ...toolItems.map((item) => item.arch)])]
     .filter(Boolean)
     .map((arch) => ({ value: arch, label: arch }))
@@ -230,16 +252,16 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
         revision: status.data.revision,
         preview: true,
       },
-      { onSuccess: (job) => setPrunePreview(job) },
+      { onSuccess: (job) => setPruneId(job.id) },
     )
   }
 
   const confirmPrune = () => {
-    if (!status.data?.revision) return
+    if (!confirmed || !prunePreview) return
     createJob.mutate(
-      { operation: 'prune', revision: status.data.revision },
+      { operation: 'prune', revision: prunePreview.revision, preview_id: prunePreview.id },
       {
-        onSuccess: () => setPrunePreview(null),
+        onSuccess: () => setPruneId(''),
       },
     )
   }
@@ -267,6 +289,22 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
       />
       {admin && (
         <>
+          {lastJob && (
+            <Alert
+              type="info"
+              title={`任务 ${lastJob} 已提交`}
+              action={
+                <Button
+                  onClick={() => {
+                    setTab('jobs')
+                    void jobs.refetch()
+                  }}
+                >
+                  查看任务
+                </Button>
+              }
+            />
+          )}
           {status.error ? <Alert type="error" showIcon title="制品源状态读取失败" description={errorMessage(status.error)} /> : null}
           <Panel>
             <PanelBody>
@@ -296,7 +334,12 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
             <Alert
               type="error"
               title={status.data.catalog_error}
-              action={<Button onClick={() => submitOperation('reconcile')}>重试读取</Button>}
+              action={
+                <Space>
+                  <Button onClick={() => void status.refetch()}>刷新状态</Button>
+                  <Button onClick={() => submitOperation('reconcile')}>发起修复任务</Button>
+                </Space>
+              }
             />
           )}
           {failedOnly && failures.length > 0 && (
@@ -354,11 +397,15 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                   />
                   {admin && (
                     <Space className="ml-auto" wrap>
-                      <Button loading={createJob.isPending} onClick={() => submitOperation('sync')}>
+                      <span>下列操作针对系统目录，筛选仅影响表格。</span>
+                      <Button disabled={offline} loading={createJob.isPending} onClick={() => submitOperation('sync')}>
                         同步
                       </Button>
-                      <Button loading={createJob.isPending} onClick={() => submitOperation('import')}>
-                        导入
+                      <Button
+                        loading={createJob.isPending}
+                        onClick={() => (status.data?.import_configured ? submitOperation('import') : setTab('jobs'))}
+                      >
+                        {status.data?.import_configured ? '导入已配置文件' : '上传离线包并导入'}
                       </Button>
                       <Button loading={createJob.isPending} onClick={() => submitOperation('export')}>
                         导出
@@ -466,6 +513,7 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                           {fields.map((field, index) => {
                             const id = String(watchedUpstreams[index]?.id ?? '').trim()
                             const health = status.data?.upstreams?.find((item) => item.id === id)
+                            const reason = upstreamTestReason(offline, watchedUpstreams[index], settings.data?.upstreams?.[index])
                             return (
                               <Card className="mb-2" tone="sunken" key={field.key}>
                                 <div className="grid gap-3 md:grid-cols-3">
@@ -515,11 +563,13 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                                   <Button
                                     size="small"
                                     loading={checkUpstream.isPending && checkUpstream.variables === id}
-                                    disabled={!id}
+                                    disabled={Boolean(reason)}
+                                    title={reason || `测试已保存地址 ${watchedUpstreams[index]?.base_url}`}
                                     onClick={() => checkUpstream.mutate(id)}
                                   >
                                     测试连通性
                                   </Button>
+                                  {reason && <Typography.Text type="secondary">{reason}</Typography.Text>}
                                   <Button danger size="small" icon={<Trash2 size={13} />} onClick={() => remove(field.name)}>
                                     移除
                                   </Button>
@@ -570,7 +620,7 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                           className="max-w-56"
                           type="file"
                           accept=".tar.gz,.tgz"
-                          disabled={uploadArchive.isPending}
+                          disabled={uploadArchive.isPending || createJob.isPending || Boolean(completedUpload)}
                           onChange={(event) => {
                             const file = event.target.files?.[0]
                             if (file) uploadArchive.mutate(file)
@@ -582,9 +632,27 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                   />
                   {uploadMessage ? (
                     <PanelBody>
-                      <Typography.Text type={uploadMessage.startsWith('上传失败') ? 'danger' : 'secondary'}>
-                        {uploadMessage}
-                      </Typography.Text>
+                      <Typography.Text type={uploadMessage.includes('失败') ? 'danger' : 'secondary'}>{uploadMessage}</Typography.Text>
+                      {completedUpload && (
+                        <div>
+                          已上传 · {completedUpload}
+                          <Button
+                            disabled={createJob.isPending}
+                            onClick={() => createJob.mutate({ operation: 'import', upload_id: completedUpload })}
+                          >
+                            仅重试提交导入任务
+                          </Button>
+                          <Button
+                            disabled={createJob.isPending}
+                            onClick={() => {
+                              setCompletedUpload('')
+                              setUploadMessage('')
+                            }}
+                          >
+                            清除上传记录
+                          </Button>
+                        </div>
+                      )}
                     </PanelBody>
                   ) : null}
                 </Panel>
@@ -593,7 +661,26 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                   rowKey="id"
                   size="small"
                   loading={jobs.isLoading}
-                  dataSource={jobItems}
+                  dataSource={lastJob ? [...jobItems].sort((a, b) => Number(b.id === lastJob) - Number(a.id === lastJob)) : jobItems}
+                  expandable={{
+                    expandedRowRender: (row) => (
+                      <div>
+                        工具与版本 {row.targets?.join('、') || '全量'} · 平台 {row.platforms?.join('、') || '全部'} · 修订{' '}
+                        {row.target_revision || row.revision || '-'} · 进度 {row.progress || 0}% · 上传 {row.upload_id || '无'} ·{' '}
+                        {jobFailureText(row) || row.error || '无失败项'}
+                        {row.operation === 'prune' && row.preview && (
+                          <Button
+                            onClick={() => {
+                              setPruneId(row.id)
+                              setTab('storage')
+                            }}
+                          >
+                            查看清理预览
+                          </Button>
+                        )}
+                      </div>
+                    ),
+                  }}
                   pagination={{ pageSize: 20, hideOnSinglePage: true }}
                   scroll={{ x: 900 }}
                   columns={[
@@ -697,22 +784,45 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                           预览清理影响
                         </Button>
                       </Space>
+                      {previewQuery.isLoading && <span>正在读取预览任务…</span>}
+                      {previewQuery.error && (
+                        <Alert
+                          type="error"
+                          title={errorMessage(previewQuery.error)}
+                          action={<Button onClick={() => void previewQuery.refetch()}>重试</Button>}
+                        />
+                      )}
                       {prunePreview ? (
                         <Card className="mt-3" tone="sunken">
                           <div className="grid gap-2">
                             <Typography.Text strong>清理预览任务 {prunePreview.id}</Typography.Text>
                             <Typography.Text type="secondary">
-                              当前修订号 {status.data?.revision || '—'}；状态 {jobStatusLabel(prunePreview.status)}
+                              预览修订 {prunePreview.revision} · 当前修订 {status.data?.revision || '—'} · 状态{' '}
+                              {jobStatusLabel(prunePreview.status)}
                               {prunePreview.error ? `；${prunePreview.error}` : ''}
                             </Typography.Text>
                             {jobFailureText(prunePreview) ? (
                               <Typography.Text type="danger">{jobFailureText(prunePreview)}</Typography.Text>
                             ) : null}
+                            {prunePreview.status === 'succeeded' && (
+                              <>
+                                <div>
+                                  未被目录和缓存引用的制品 · {prunePreview.prune_candidates?.length || 0} 个，预计释放{' '}
+                                  {formatBytes(prunePreview.reclaimable_bytes ?? 0, 'B')}
+                                </div>
+                                <pre className="max-h-48 overflow-auto">
+                                  {prunePreview.prune_candidates?.join('\n') || '无可确认清理的候选'}
+                                </pre>
+                                {prunePreview.revision !== status.data?.revision && (
+                                  <Alert type="warning" title="修订号已变化，请重新预览。" />
+                                )}
+                              </>
+                            )}
                             <Space wrap>
-                              <Button danger loading={createJob.isPending} onClick={confirmPrune}>
-                                按修订号 {status.data?.revision || '—'} 确认清理
+                              <Button danger loading={createJob.isPending} onClick={confirmPrune} disabled={!confirmed}>
+                                按修订号 {prunePreview.revision || '—'} 确认清理
                               </Button>
-                              <Button onClick={() => setPrunePreview(null)}>取消</Button>
+                              <Button onClick={() => setPruneId('')}>取消</Button>
                             </Space>
                           </div>
                         </Card>
