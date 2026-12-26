@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, AutoComplete, Button, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Tag, message } from 'antd'
 import { Ban, Download, FileSearch, Play, RefreshCw } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage } from '../domain/helpers'
-import { cliHelp, providerAvailable, runActive } from '../domain/targets'
+import { cliHelp, runActive } from '../domain/targets'
 import { EnvironmentAlerts, EnvironmentSelect, useAgentEnvEnvironments } from './EnvironmentSelector'
 import type { E2ERun } from '../domain/types'
 import { JsonPreview } from '../components/JsonPreview'
@@ -19,6 +19,17 @@ interface RunForm {
   prompt: string
   timeout_seconds: number
 }
+const runModelLabels: Record<string, string> = {
+  configured: '已核对环境模型、协议和虚拟密钥授权',
+  external: '环境使用自带配置，无法核验外部模型权限',
+  inactive_key: '环境模型密钥已失效，请重新配置',
+  provider_unavailable: '当前模型上游已不可用',
+  protocol_unavailable: '当前环境未配置该 CLI 所需协议或协议已停用',
+  exhausted: '环境模型额度已耗尽',
+  model_unavailable: '当前部署模型已不在上游授权目录',
+  responses_unverified: '当前为 OpenAI Chat 路由，尚未确认上游支持 Responses',
+  unknown: '无法读取模型配置，仅可按环境默认配置运行',
+}
 
 export function RunsView({
   context,
@@ -30,7 +41,8 @@ export function RunsView({
   onSelectEnvironment: (envId: string) => void
 }) {
   const queryClient = useQueryClient()
-  const [startOpen, setStartOpen] = useState(false)
+  const [startTarget, setStartTarget] = useState('')
+  const startOpen = Boolean(startTarget && startTarget === selectedEnvId)
   const [activeRunId, setActiveRunId] = useState('')
   const [dialogError, setDialogError] = useState('')
   const [form] = Form.useForm<RunForm>()
@@ -49,26 +61,33 @@ export function RunsView({
     ready.data?.runtime?.ready &&
     ready.data?.runtime?.envd_ok &&
     (!ready.data?.environment?.id || ready.data.environment.id === selectedEnvId)
-  const providers = useQuery({
-    queryKey: ['agentenv', 'llm-providers'],
-    queryFn: ({ signal }) => context.api.listLLMProviders({ signal }),
-    enabled: startOpen,
+  const capabilities = useQuery({
+    queryKey: ['agentenv', 'run-capabilities', context.currentUser, selectedEnvId],
+    queryFn: async ({ signal }) => {
+      const data = await context.api.getRunCapabilities(selectedEnvId, { signal })
+      if (data.environment_id !== selectedEnvId || !Array.isArray(data.tools)) throw new Error('返回的运行环境与目标不一致，请重试。')
+      return data
+    },
+    enabled: startOpen && !!available,
+    gcTime: 0,
+    retry: false,
   })
-  const models = Array.from(
-    new Set(
-      providers.data?.items.filter((p) => providerAvailable(p, selectedEnvironment?.tenant)).flatMap((p) => p.allowed_models ?? []) ?? [],
-    ),
-  )
+  const cliName = Form.useWatch('cli_name', form)
   const model = Form.useWatch('model', form)
-  const tools = selectedEnvironment?.toolchain?.tools ?? []
-  const cliOptions = ['claude', 'codex', 'gemini', 'opencode'].map((value) => {
-    const info = tools.find((tool) => tool.tool === value)
-    return {
-      value,
-      label: `${value} · ${info?.state || '未探测，请核对镜像'}`,
-      disabled: info?.state === 'failed' || info?.state === 'missing',
-    }
-  })
+  const tools = capabilities.error ? [] : (capabilities.data?.tools ?? [])
+  const selectedTool = tools.find((t) => t.name === cliName)
+  const models = selectedTool?.models ?? []
+  const cliOptions = tools.map((tool) => ({
+    value: tool.name,
+    label: `${tool.name} · ${tool.installed === true ? '已安装' : tool.installed === false ? '未安装或不在 PATH 中' : '未探测到安装状态'} · ${runModelLabels[tool.model_status] ?? '未能核对模型授权'}`,
+    disabled: tool.installed !== true || !['configured', 'external', 'responses_unverified', 'unknown'].includes(tool.model_status),
+  }))
+  const firstCLI = cliOptions.find((item) => !item.disabled)?.value
+  useEffect(() => {
+    if (startOpen && firstCLI && !form.getFieldValue('cli_name')) form.setFieldValue('cli_name', firstCLI)
+  }, [startOpen, firstCLI, form])
+  const invalidModel = Boolean(model?.trim() && selectedTool?.model_status !== 'external' && !models.includes(model.trim()))
+  const canRun = available && !capabilities.isFetching && !invalidModel && cliOptions.some((opt) => opt.value === cliName && !opt.disabled)
   const runs = useQuery({
     queryKey: ['agentenv', 'runs', selectedEnvId],
     queryFn: ({ signal }) => context.api.listRuns(selectedEnvId, { signal }),
@@ -94,7 +113,7 @@ export function RunsView({
         timeout_seconds: values.timeout_seconds,
       }),
     onSuccess: async (run) => {
-      setStartOpen(false)
+      setStartTarget('')
       setDialogError('')
       form.resetFields()
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'runs', selectedEnvId] })
@@ -138,8 +157,9 @@ export function RunsView({
           disabled={!available}
           onClick={() => {
             setDialogError('')
-            form.setFieldsValue({ cli_name: cliOptions.find((item) => !item.disabled)?.value, timeout_seconds: 600 })
-            setStartOpen(true)
+            form.resetFields()
+            form.setFieldsValue({ timeout_seconds: 600 })
+            setStartTarget(selectedEnvId)
           }}
         >
           下发 E2E 任务
@@ -224,9 +244,9 @@ export function RunsView({
         destroyOnHidden
         okText="立即执行"
         cancelText="取消"
-        okButtonProps={{ disabled: !available }}
+        okButtonProps={{ disabled: !canRun }}
         confirmLoading={start.isPending}
-        onCancel={() => setStartOpen(false)}
+        onCancel={() => setStartTarget('')}
         onOk={() => form.submit()}
       >
         {dialogError ? <Alert className="mb-3" type="error" showIcon title={dialogError} /> : null}
@@ -240,27 +260,59 @@ export function RunsView({
           className="mb-3"
           type="info"
           title={cliHelp}
-          description="CLI 来自环境工具链记录，未探测的工具需自行确认已安装。模型候选来自当前租户可用上游，实际授权以环境密钥为准。"
+          description={
+            <>
+              {capabilities.isFetching ? (
+                '正在核对运行环境的可执行文件和模型授权…'
+              ) : capabilities.error ? (
+                errorMessage(capabilities.error)
+              ) : (
+                <>
+                  {capabilities.data?.checked_at && <>检查于 {new Date(capabilities.data.checked_at).toLocaleString()}。 </>}
+                  {selectedTool && (
+                    <>
+                      {runModelLabels[selectedTool.model_status]} {selectedTool.protocol}{' '}
+                      {models.length > 0 ? ' · 默认模型 ' + models[0] : ''}
+                    </>
+                  )}
+                </>
+              )}
+              <Button size="small" type="link" loading={capabilities.isFetching} onClick={() => void capabilities.refetch()}>
+                重新检查
+              </Button>
+            </>
+          }
         />
-        {model?.trim() && !models.includes(model.trim()) && (
-          <Alert type="warning" title="所填模型未在可用目录中找到，请核对自带密钥或提供方。" />
+        {!capabilities.isFetching && !capabilities.error && !firstCLI && (
+          <Alert
+            type="warning"
+            title="没有可直接执行的 CLI，请核对运行时安装、envd 版本及模型授权。"
+            description={cliOptions.map((o) => (
+              <div key={o.value}>{o.label}</div>
+            ))}
+          />
         )}
+        {invalidModel && <Alert type="error" title="所填模型与该 CLI 环境授权不匹配，请改选候选或留空使用默认模型。" />}
         <Form
           form={form}
           layout="vertical"
           onFinish={(values) => {
-            if (available) start.mutate(values)
+            if (canRun && values.cli_name === cliName) start.mutate(values)
           }}
         >
           <div className="grid gap-3 md:grid-cols-2">
             <Form.Item name="cli_name" label="Agent CLI" rules={[{ required: true, message: '请选择可用 CLI' }]}>
-              <Select options={cliOptions} />
+              <Select options={cliOptions} loading={capabilities.isFetching} onChange={() => form.setFieldValue('model', undefined)} />
             </Form.Item>
             <Form.Item name="model" label="模型（可选）">
-              <AutoComplete options={models.map((value) => ({ value }))} placeholder="选择目录模型或填写自带密钥的模型" />
+              <AutoComplete
+                disabled={!selectedTool || selectedTool.model_status === 'unknown'}
+                options={models.map((value) => ({ value }))}
+                placeholder={models[0] ? `默认 ${models[0]}` : '填写自带配置的模型或留空'}
+              />
             </Form.Item>
             <Form.Item name="timeout_seconds" label="超时（秒）">
-              <InputNumber min={30} max={86400} className="w-full" />
+              <InputNumber min={30} max={3600} className="w-full" />
             </Form.Item>
           </div>
           <Form.Item name="prompt" label="执行提示词" rules={[{ required: true, whitespace: true, message: '请输入执行提示词' }]}>

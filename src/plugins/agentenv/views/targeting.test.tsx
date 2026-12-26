@@ -20,6 +20,14 @@ function mount(selected: string, items: unknown[], ready = false) {
     listRuns: vi.fn().mockResolvedValue({ items: [] }),
     getEnvironmentStatus: vi.fn().mockResolvedValue({ runtime: { ready, envd_ok: ready } }),
     listLLMProviders: vi.fn().mockResolvedValue({ items: [] }),
+    getRunCapabilities: vi.fn().mockResolvedValue({
+      environment_id: selected,
+      checked_at: '2026-12-26T01:00:00Z',
+      tools: [
+        { name: 'claude', installed: false, models: [], model_status: 'protocol_unavailable', protocol: '' },
+        { name: 'codex', installed: true, models: ['permitted'], model_status: 'configured', protocol: 'openai-responses' },
+      ],
+    }),
     startRun: vi.fn(),
   }
   const onSelectEnvironment = vi.fn()
@@ -73,6 +81,7 @@ it('requires a ready runtime and rejects whitespace-only runs', async () => {
   const open = screen.getByRole('button', { name: /下发 E2E/ }) as HTMLButtonElement
   await waitFor(() => expect(open.disabled).toBe(false))
   fireEvent.click(open)
+  await screen.findByText(/默认模型 permitted/)
   fireEvent.change(await screen.findByLabelText('执行提示词'), { target: { value: '   ' } })
   fireEvent.click(screen.getByRole('button', { name: '立即执行' }))
   await screen.findByText('请输入执行提示词')
@@ -136,4 +145,28 @@ it('routes visible app bindings to the matching environment and blocks uninstall
   await screen.findByText(/另有 1 个不可见绑定/)
   expect((screen.getAllByRole('button', { name: /^卸\s*载$/ }).at(-1) as HTMLButtonElement).disabled).toBe(true)
   expect(api.deleteMiddlewareInstance).not.toHaveBeenCalled()
+})
+
+it('prevents an out-of-scope model from starting and keeps the prompt after authorization changes', async () => {
+  const { api } = mount('e1', [{ name: 'environment', id: 'e1', status: 'running' }], true)
+  const open = screen.getByRole('button', { name: /下发 E2E/ }) as HTMLButtonElement
+  await waitFor(() => expect(open.disabled).toBe(false))
+  fireEvent.click(open)
+  await screen.findByText(/默认模型 permitted/)
+  expect(api.getRunCapabilities).toHaveBeenCalledWith('e1', expect.anything())
+  const prompt = screen.getByLabelText('执行提示词') as HTMLTextAreaElement
+  fireEvent.change(prompt, { target: { value: 'do work' } })
+  const model = screen.getByLabelText('模型（可选）')
+  fireEvent.change(model, { target: { value: 'other' } })
+  await screen.findByText(/所填模型与该 CLI 环境授权不匹配/)
+  const confirm = screen.getByRole('button', { name: '立即执行' }) as HTMLButtonElement
+  expect(confirm.disabled).toBe(true)
+  expect(api.startRun).not.toHaveBeenCalled()
+  fireEvent.change(model, { target: { value: 'permitted' } })
+  api.startRun.mockRejectedValueOnce(new Error('已撤销授权'))
+  await waitFor(() => expect(confirm.disabled).toBe(false))
+  fireEvent.click(confirm)
+  await screen.findByText('已撤销授权')
+  expect(prompt.value).toBe('do work')
+  expect(api.startRun).toHaveBeenCalledWith('e1', expect.objectContaining({ cli_name: 'codex', env: { AGENTENV_MODEL: 'permitted' } }))
 })
