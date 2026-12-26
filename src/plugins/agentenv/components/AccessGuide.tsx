@@ -1,21 +1,11 @@
 import { useState, useEffect } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { Button, Alert, Input, Typography } from 'antd'
+import { Button, Input, Typography } from 'antd'
 import { agentMcpEndpoint } from '@/domain/agent-onboarding'
 import { AGENT_SESSIONS_PATH } from '@/plugins/agent/paths'
 import type { AgentEnvContext } from '../domain/context'
-import { errorMessage } from '../domain/helpers'
-import { AgentEnvTable } from './AgentEnvTable'
-import type { AuditLog } from '../domain/types'
+import { AuditHistory } from './AuditHistory'
 
 export function AccessGuide({ context }: { context: AgentEnvContext }) {
-  const [auditOpen, showAudit] = useState(false)
-  const [query, setQuery] = useState('')
-  const logs = useQuery({
-    queryKey: ['agentenv', 'audit-logs', context.currentUser],
-    queryFn: ({ signal }) => context.api.listAuditLogs(200, { signal }),
-    enabled: Boolean(auditOpen && context.platformAdmin),
-  })
   return (
     <details>
       <summary>客户端地址、迁移与运维</summary>
@@ -45,32 +35,8 @@ export function AccessGuide({ context }: { context: AgentEnvContext }) {
             旧环境锚点迁移仅处理资源归属。平台管理员通过 POST /api/v1/agentenv/v1/admin/legacy-anchors/migrate
             发起，逐项核对迁移、跳过、绑定与失败结果。例如已手动解绑的环境应保持解绑。迁移不会代替令牌重建。
           </p>
-          <p>普通设置按类别保存，开发工具源在独立页面按修订号管理。查询最近 200 条审计，可按操作人、时间、动作或实体标识筛选。</p>
-          <Button
-            onClick={() => {
-              if (auditOpen) void logs.refetch()
-              showAudit(true)
-            }}
-          >
-            查看或刷新审计
-          </Button>
-          {auditOpen && (
-            <>
-              <Input allowClear value={query} onChange={(e) => setQuery(e.target.value)} placeholder="输入操作人、日期、动作或实体 ID" />
-              {logs.error && <Alert type="error" title={errorMessage(logs.error)} />}
-              <AgentEnvTable<AuditLog>
-                loading={logs.isLoading}
-                rowKey="id"
-                dataSource={logs.data?.items?.filter((row) => [row.actor, row.action, row.entity, row.at].join(' ').includes(query.trim()))}
-                columns={[
-                  { title: '时间', dataIndex: 'at' },
-                  { title: '操作人', dataIndex: 'actor' },
-                  { title: '动作', dataIndex: 'action' },
-                  { title: '实体', dataIndex: 'entity' },
-                ]}
-              />
-            </>
-          )}
+          <p>普通设置可按 settings/类别 检索，开发工具源按配置修订号管理，审计实体为 settings/tool-source。</p>
+          <AuditHistory context={context} />
         </>
       )}
     </details>

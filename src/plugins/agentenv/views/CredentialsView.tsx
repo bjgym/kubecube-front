@@ -24,6 +24,7 @@ import { absoluteMcpEndpoint, mcpClientConfigs } from '@/domain/mcp-client-confi
 import { formatDate } from '@/utils/format'
 import { registryState } from '../domain/registry-state'
 import { EnvironmentAlerts, EnvironmentSelect, useAgentEnvEnvironments } from './EnvironmentSelector'
+import { AuditHistory } from '../components/AuditHistory'
 import { AccessGuide, MaskedPrivateKey } from '../components/AccessGuide'
 import { readOnlyTool, toolLabel } from '../domain/access'
 const allTools = '__all__'
@@ -273,6 +274,7 @@ export function CredentialsView({
     retry: false,
   })
 
+  const [integrationAudit, setIntegrationAudit] = useState<{ entity: string; updatedAt: number }>()
   const createIntegration = useMutation({
     mutationFn: (values: IntegrationCredentialForm) => {
       let metadata: Record<string, unknown> | undefined
@@ -315,7 +317,8 @@ export function CredentialsView({
         secret,
       })
     },
-    onSuccess: async () => {
+    onSuccess: async (credential) => {
+      if (credential?.name) setIntegrationAudit({ entity: credential.name, updatedAt: Date.now() })
       setIntegrationOpen(false)
       setDialogError('')
       integrationForm.resetFields()
@@ -326,7 +329,8 @@ export function CredentialsView({
   })
   const removeIntegration = useMutation({
     mutationFn: (id: number) => context.api.deleteIntegrationCredential(id, context.scope.tenant),
-    onSuccess: async () => {
+    onSuccess: async (_, id) => {
+      setIntegrationAudit({ entity: String(id), updatedAt: Date.now() })
       setUsageTarget(undefined)
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'integration-credentials'] })
       void message.success('集成凭据已删除')
@@ -507,6 +511,9 @@ export function CredentialsView({
         />
       ) : null}
       {section === 'mcp' && <AccessGuide context={context} />}
+      {section === 'integrations' && integrationAudit && (
+        <AuditHistory key={integrationAudit.updatedAt} context={context} {...integrationAudit} />
+      )}
       {section === 'integrations' ? (
         <Panel>
           <PanelBody>

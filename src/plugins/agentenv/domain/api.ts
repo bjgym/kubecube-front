@@ -801,8 +801,12 @@ export class AgentEnvApi {
     return this.request('PUT', `/v1/settings/${encodeURIComponent(category)}`, payload)
   }
 
-  listAuditLogs(limit = 100, options?: RequestOptions): Promise<ListEnvelope<AuditLog>> {
-    const query = toQueryString({ limit: String(limit) })
+  listAuditLogs(
+    limit = 100,
+    options?: RequestOptions,
+    filters: { q?: string; from?: string; until?: string; before?: string } = {},
+  ): Promise<ListEnvelope<AuditLog> & { nextBefore?: string }> {
+    const query = toQueryString({ ...filters, limit: String(limit) })
     return this.request('GET', `/v1/audit-logs${query}`, undefined, options)
   }
 }

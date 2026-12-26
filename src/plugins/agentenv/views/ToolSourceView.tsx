@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Form, Input, Progress, Select, Space, Switch, Tabs, Tag, Typography, message } from 'antd'
 import { ArrowDown, ArrowUp, Plus, RefreshCw, RotateCcw, Trash2, Upload } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { AuditHistory } from '../components/AuditHistory'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage } from '../domain/helpers'
 import { readinessLabel, toolSourceEntryStatus, toolSourceStatusLabel, toolSourceStatusTone } from '../domain/toolchain'
@@ -139,6 +140,7 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
       queryClient.invalidateQueries({ queryKey: ['agentenv', 'tool-source', 'tools'] }),
     ])
   }
+  const [savedAt, setSavedAt] = useState(0)
   const saveSettings = useMutation({
     mutationFn: (values: SettingsFormValues) => {
       const payload: ToolSourceSettingsPayload = {
@@ -154,6 +156,7 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
       return context.api.updateToolSourceSettings(payload)
     },
     onSuccess: async (updated) => {
+      setSavedAt(Date.now())
       queryClient.setQueryData(['agentenv', 'tool-source', 'settings'], updated)
       await invalidate()
       void message.success('工具源配置已保存')
@@ -593,6 +596,15 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                     保存工具源配置
                   </Button>
                 </Form>
+                {saveSettings.isSuccess && (
+                  <AuditHistory
+                    key={savedAt}
+                    context={context}
+                    entity="settings/tool-source"
+                    revision={saveSettings.data?.revision}
+                    updatedAt={savedAt}
+                  />
+                )}
               </div>
             ),
           },
