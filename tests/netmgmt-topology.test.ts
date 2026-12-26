@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildTopology, graphLayout, namespaceColors, workloadLabels } from '@/plugins/netmgmt/domain/graph-option'
+import { buildTopology, focusedPage, graphLayout, namespaceColors, workloadLabels } from '@/plugins/netmgmt/domain/graph-option'
 import { normalizeGraph } from '@/plugins/netmgmt/domain/normalize'
 import { filterGraph, nodeId } from '@/plugins/netmgmt/domain/paths'
 
@@ -24,6 +24,29 @@ describe('connectivity topology', () => {
         expect(point.y + layout.verticalInset).toBeLessThanOrEqual(layout.height - 48)
       }
     }
+  })
+
+  it('keeps nodes accessible above the link limit and draws only the focused paths', () => {
+    const workloads = Array.from({ length: 24 }, (_, i) => ({ namespace: 'shop', kind: 'Deployment', name: 'worker-' + i }))
+    const edges = workloads.flatMap((src) => workloads.filter((dst) => src !== dst).map((dst) => ({ src, dst, ports: [] })))
+    const graph = normalizeGraph({ nodes: workloads.map((workload) => ({ workload, replicas: 1 })), edges })
+    const colors = namespaceColors(graph)
+    const overview = buildTopology(graph, 266, colors, '', true)
+    expect(overview.overLinkLimit).toBe(true)
+    expect(overview.option.series).toMatchObject([{ data: workloads.map(() => expect.anything()), links: [] }])
+    expect(graph.edges).toHaveLength(552)
+    const focus = nodeId(workloads[0])
+    const focused = filterGraph(graph, 'all', '', focus)
+    const detail = buildTopology(focused, 266, colors, focus)
+    expect(detail.overLinkLimit).toBe(false)
+    expect(detail.option.series).toMatchObject([{ links: Array.from({ length: 46 }, () => expect.anything()) }])
+    const pages = Array.from({ length: 6 }, (_, i) => focusedPage(focused, focus, i + 1, 4))
+    expect(pages[0].total).toBe(23)
+    expect(pages[0].graph.nodes).toHaveLength(5)
+    expect(new Set(pages.flatMap((page) => page.graph.edges))).toEqual(new Set(focused.edges))
+    expect(pages.at(-1)!.graph.edges).toHaveLength(6)
+    expect(focusedPage(focused, focus, 6, 8).current).toBe(3)
+    expect(focused.edges).toHaveLength(46)
   })
 
   it('keeps namespace colours after filtering, and separates dense chart visibility from path data', () => {

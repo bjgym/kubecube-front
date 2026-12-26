@@ -68,6 +68,13 @@ test('the topology fits a narrow cluster panel and keeps dense paths and host-ne
     await fitsPhone(page)
     await expect(graph).toContainText('连通路径 · 56')
   }
+  await graph.locator('tbody .ant-table-row button').first().click()
+  await expect(graph).toContainText('关联端点 1–4 / 7')
+  await graph.getByLabel('关联端点分页').locator('.ant-pagination-next button').click()
+  await expect(graph).toContainText('关联端点 5–7 / 7')
+  await expect(graph).toContainText('连通路径 · 14')
+  await fitsPhone(page)
+  await graph.getByRole('button', { name: '清除筛选' }).click()
   await graph.getByRole('button', { name: /system\/node-agent/ }).click()
   await expect(graph).toContainText('宿主机网络 · 无法推导连通性')
   await expect(graph).toContainText('连通路径 · 0')
@@ -94,7 +101,7 @@ test('netmgmt namespace overview opens uncertain exposures by direction and keep
     endpointModel: { source: 'pods', mixed: false, hostNetwork: 'present' },
     supportedPolicyKinds: ['NetworkPolicy'],
     missingInputs: ['namespace:other'],
-    policyProfile: { state: 'unknown' },
+    policyProfile: { state: 'unknown', evidence: ['test-evidence-' + 'x'.repeat(190)] },
   }
   const entry = { ingressProtected: true, egressProtected: true, ingressExposure: [], egressExposure: [] }
   const prefix = '/api/v1/netmgmt/v1/clusters/' + cluster
@@ -158,6 +165,15 @@ test('netmgmt namespace overview opens uncertain exposures by direction and keep
   const uncertain = panel.getByTestId('network-overview').getByRole('button', { name: /待确认/ })
   await expect(uncertain.locator('strong')).toHaveText('4')
   await expect(panel.getByTestId('graph-view')).toContainText('工作负载 5')
+  const coverageBanner = panel.getByTestId('graph-view').getByTestId('coverage-banner')
+  await expect(coverageBanner).not.toContainText('test-evidence-')
+  await coverageBanner.getByRole('button', { name: '覆盖详情' }).click()
+  const dialog = page.getByRole('dialog', { name: '分析范围与数据来源' })
+  await expect(dialog).toContainText('test-evidence-')
+  await expect(dialog).toContainText('NETMGMT_POLICY_PROFILE')
+  await expect.poll(() => dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await page.keyboard.press('Escape')
+  await expect(dialog).not.toBeVisible()
   await fitsPhone(page)
   await uncertain.click()
   const exposure = panel.getByTestId('exposure-view')

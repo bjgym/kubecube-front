@@ -4,7 +4,7 @@ import { useQueries, useQuery } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
 import { StatusBadge } from '@/shell/components/feedback'
 import { useCompactLayout } from '@/shell/use-media-query'
-import type { ApiClient } from './domain/api'
+import { ApiError, type ApiClient } from './domain/api'
 import { policyDirections, policyListQueue } from './domain/policy-reader'
 import { filterAccess, groupWorkloads, summarizeAccess, type Direction } from './domain/inventory'
 import { classifyFailure } from './domain/reasons'
@@ -147,7 +147,11 @@ export function PoliciesView({
           type="warning"
           showIcon
           title={workloads.data ? '工作负载刷新失败，正在显示上次的结果' : '无法加载工作负载，匹配数量未知'}
-          description={classifyFailure(workloads.error).message}
+          description={
+            workloads.error instanceof ApiError && workloads.error.status === 404 && workloads.error.reason === 'HTTP_ERROR'
+              ? '工作负载接口未找到（404）。请管理员核对网络管理服务版本。'
+              : classifyFailure(workloads.error).message
+          }
           action={
             <Button size="small" onClick={() => void workloads.refetch()}>
               重试

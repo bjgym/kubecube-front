@@ -105,7 +105,7 @@ function GraphExplorer({ graph, onDiagnose, onPolicies }: PathActions & { graph:
   const current = selection ? paths.find((path) => pathId(path) === selection) : undefined
   const colors = useMemo(() => namespaceColors(graph), [graph])
   // Never sample or drop rows when the graph exceeds the rendering limit.
-  const dense = visible.nodes.length > 120 || paths.length > 500
+  const tooManyNodes = visible.nodes.length > 120
   const filters = [
     { key: 'all', label: '全部路径', count: stats.edgeCount + stats.deniedCount },
     { key: 'allowed', label: '允许', count: stats.edgeCount - stats.publishedCount },
@@ -184,7 +184,7 @@ function GraphExplorer({ graph, onDiagnose, onPolicies }: PathActions & { graph:
       </div>
       {node ? (
         <div className="flex flex-wrap items-center gap-2">
-          <Tag closable onClose={() => focusNode('')}>
+          <Tag className="max-w-full !whitespace-normal [overflow-wrap:anywhere]" closable onClose={() => focusNode('')}>
             聚焦 {formatWorkload(node.workload)}
           </Tag>
           <Typography.Text type="secondary">副本 {node.replicas}</Typography.Text>
@@ -202,9 +202,12 @@ function GraphExplorer({ graph, onDiagnose, onPolicies }: PathActions & { graph:
           ) : null}
         </div>
       ) : null}
-      {dense ? <Alert showIcon type="info" title="路径较多，已完整保留在下方列表。选择命名空间或搜索工作负载以显示拓扑。" /> : null}
-      {!dense && visible.nodes.length ? (
+      {tooManyNodes ? (
+        <Alert showIcon type="info" title="节点较多，全部路径已保留在下方列表。选择命名空间或搜索工作负载以显示拓扑。" />
+      ) : null}
+      {!tooManyNodes && visible.nodes.length ? (
         <Topology
+          key={JSON.stringify([activeFocus, kind, keyword])}
           graph={visible}
           colors={colors}
           focus={activeFocus}

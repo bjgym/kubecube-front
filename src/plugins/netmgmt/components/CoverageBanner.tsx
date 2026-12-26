@@ -1,4 +1,4 @@
-import { Alert, Button, Descriptions, Modal, Space, Table } from 'antd'
+import { Alert, Button, Descriptions, Grid, Modal, Space, Table } from 'antd'
 import { Info } from 'lucide-react'
 import { useState } from 'react'
 import { StatusBadge } from '@/shell/components/feedback.tsx'
@@ -32,7 +32,7 @@ export function CoverageBanner({
   return (
     <section
       data-testid="coverage-banner"
-      className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-lane px-3 py-1 text-xs text-ink-weak"
+      className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-lane px-3 py-2 text-xs text-ink-weak [overflow-wrap:anywhere]"
     >
       {title ? <strong>{title}</strong> : null}
       <StatusBadge tone={coverageTone(coverage.status)}>{coverageLabel(coverage.status)}</StatusBadge>
@@ -47,11 +47,7 @@ export function CoverageBanner({
           .map((item) => item.resource)
           .join('、') || '未确认'}
       </span>
-      {coverage.policyProfile.state !== 'verified' ? (
-        <span className="text-warning">
-          请管理员核对 Helm netmgmt.policyProfile 或 NETMGMT_POLICY_PROFILE。依据 · {coverage.policyProfile.evidence.join('、') || '未提供'}
-        </span>
-      ) : null}
+      {coverage.policyProfile.state !== 'verified' ? <span className="text-warning">请管理员核对策略配置档，依据见覆盖详情。</span> : null}
       {coverage.apiStates.some((item) => item.state === 'unreadable') ? (
         <span>部分策略读取失败，请核对读取权限与服务状态后刷新。</span>
       ) : null}
@@ -89,6 +85,7 @@ function CoverageDetailsDialog({
   onClose: () => void
 }) {
   const blocks = writeBlockReasons(coverage, admission ?? undefined)
+  const compact = !Grid.useBreakpoint().md
   return (
     <Modal
       open={open}
@@ -98,7 +95,7 @@ function CoverageDetailsDialog({
       destroyOnHidden
       onCancel={onClose}
     >
-      <Space orientation="vertical" size={16} className="w-full">
+      <div className="grid w-full grid-cols-1 gap-4 [overflow-wrap:anywhere]">
         <Descriptions
           bordered
           size="small"
@@ -148,7 +145,12 @@ function CoverageDetailsDialog({
           </Section>
         ) : null}
         <Section title="策略配置档与证据">
+          {coverage.policyProfile.state !== 'verified' && (
+            <p className="text-warning">请管理员核对 Helm netmgmt.policyProfile 或 NETMGMT_POLICY_PROFILE。</p>
+          )}
           <Descriptions
+            styles={{ label: { width: 84 } }}
+            layout={compact ? 'vertical' : 'horizontal'}
             size="small"
             bordered
             column={1}
@@ -168,18 +170,35 @@ function CoverageDetailsDialog({
             size="small"
             pagination={false}
             dataSource={coverage.apiStates}
-            columns={[
-              { title: '资源', dataIndex: 'resource' },
-              {
-                title: '状态',
-                dataIndex: 'state',
-                width: 130,
-                render: (state: Coverage['apiStates'][number]['state']) => (
-                  <StatusBadge tone={apiStateBlocksWrite(state) ? 'danger' : 'info'}>{apiStateLabel(state)}</StatusBadge>
-                ),
-              },
-              { title: '说明', dataIndex: 'detail' },
-            ]}
+            tableLayout={compact ? 'fixed' : undefined}
+            columns={
+              compact
+                ? [
+                    {
+                      key: 'resource',
+                      title: '资源与状态',
+                      render: (_, item) => (
+                        <div className="grid grid-cols-1 justify-items-start gap-1 [overflow-wrap:anywhere]">
+                          <strong>{item.resource}</strong>
+                          <StatusBadge tone={apiStateBlocksWrite(item.state) ? 'danger' : 'info'}>{apiStateLabel(item.state)}</StatusBadge>
+                          {item.detail && <span className="text-xs text-ink-weak">{item.detail}</span>}
+                        </div>
+                      ),
+                    },
+                  ]
+                : [
+                    { title: '资源', dataIndex: 'resource' },
+                    {
+                      title: '状态',
+                      dataIndex: 'state',
+                      width: 130,
+                      render: (state: Coverage['apiStates'][number]['state']) => (
+                        <StatusBadge tone={apiStateBlocksWrite(state) ? 'danger' : 'info'}>{apiStateLabel(state)}</StatusBadge>
+                      ),
+                    },
+                    { title: '说明', dataIndex: 'detail' },
+                  ]
+            }
           />
         </Section>
         <Section title="引擎告警">
@@ -222,7 +241,7 @@ function CoverageDetailsDialog({
             />
           </Section>
         ) : null}
-      </Space>
+      </div>
     </Modal>
   )
 }

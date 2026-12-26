@@ -1,10 +1,10 @@
-import { Button } from 'antd'
+import { Button, Pagination } from 'antd'
 import { RotateCcw } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { EChart } from '@/shell/components/EChart.tsx'
 import { Panel } from '@/shell/components/primitives.tsx'
 import { formatWorkload } from '../domain/format'
-import { buildTopology, nodeId, workloadLabels } from '../domain/graph-option'
+import { buildTopology, focusedPage, nodeId, workloadLabels } from '../domain/graph-option'
 import type { GraphResponse } from '../domain/types'
 
 interface TopologyProps {
@@ -21,6 +21,7 @@ export function Topology({ graph, colors, focus, onFocus, onSelect, onPublished 
   const [width, setWidth] = useState(0)
   const [revision, setRevision] = useState(0)
   const [showAll, setShowAll] = useState(false)
+  const [peerPage, setPeerPage] = useState(1)
   useEffect(() => {
     const container = root.current
     if (!container) return
@@ -29,17 +30,19 @@ export function Topology({ graph, colors, focus, onFocus, onSelect, onPublished 
     return () => observer.disconnect()
   }, [])
 
-  const { plot, hosts, hostLabel, namespaces } = useMemo(() => {
+  const { plot, hosts, hostLabel } = useMemo(() => {
     // Keep both ends of every returned path on the canvas, including mixed workloads.
     const endpoints = new Set([...graph.edges, ...(graph.denied ?? [])].flatMap((path) => [nodeId(path.src), nodeId(path.dst)]))
     const hosts = graph.nodes.filter((node) => node.hostNetwork && !endpoints.has(nodeId(node.workload)))
     const nodes = graph.nodes.filter((node) => !node.hostNetwork || endpoints.has(nodeId(node.workload)))
-    const namespaces = [...new Set(graph.nodes.map((node) => node.namespace))].sort()
-    return { plot: { ...graph, nodes }, hosts, hostLabel: workloadLabels(hosts), namespaces }
+    return { plot: { ...graph, nodes }, hosts, hostLabel: workloadLabels(hosts) }
   }, [graph])
+  const pageSize = width < 740 ? 4 : 8
+  const page = useMemo(() => focusedPage(plot, focus, peerPage, pageSize), [plot, focus, peerPage, pageSize])
+  const namespaces = [...new Set([...page.graph.nodes, ...hosts].map((node) => node.namespace))].sort()
   const chart = useMemo(
-    () => (width && plot.nodes.length ? buildTopology(plot, width, colors, focus, showAll) : null),
-    [plot, width, colors, focus, showAll],
+    () => (width && page.graph.nodes.length ? buildTopology(page.graph, width, colors, focus, showAll) : null),
+    [page, width, colors, focus, showAll],
   )
   const toggle = (id: string) => onFocus(id === focus ? '' : id)
   return (
@@ -48,26 +51,32 @@ export function Topology({ graph, colors, focus, onFocus, onSelect, onPublished 
         {chart ? (
           <>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 pt-2 text-xs text-ink-weak">
-              {plot.edges.some((edge) => !edge.published) ? (
+              {page.graph.edges.some((edge) => !edge.published) ? (
                 <span className="flex items-center gap-1">
                   <span className="w-5 border-t-2 border-online" />
                   允许
                 </span>
               ) : null}
-              {plot.denied?.length ? (
+              {page.graph.denied?.length ? (
                 <span className="flex items-center gap-1">
                   <span className="w-5 border-0 border-t-2 border-dashed border-danger" />
                   拒绝
                 </span>
               ) : null}
-              {plot.edges.some((edge) => edge.published) ? (
+              {page.graph.edges.some((edge) => edge.published) ? (
                 <span className="flex items-center gap-2">
                   <span className="size-2 rotate-45 bg-info" />
                   发布入口
                 </span>
               ) : null}
-              <span>{chart.dense && !showAll ? '路径密集，已收起连线。点节点查看相关路径。' : '点节点聚焦，点连线查看路径'}</span>
-              {chart.dense ? (
+              <span>
+                {chart.overLinkLimit
+                  ? '路径超过 500 条，已收起连线。点击节点或筛选路径查看连线，完整列表在图下方。'
+                  : chart.dense && !showAll
+                    ? '路径密集，已收起连线。点节点查看相关路径。'
+                    : '点节点聚焦，点连线查看路径'}
+              </span>
+              {chart.dense && !chart.overLinkLimit ? (
                 <Button size="small" onClick={() => setShowAll(!showAll)}>
                   {showAll ? '收起连线' : '显示全部连线'}
                 </Button>
@@ -84,6 +93,23 @@ export function Topology({ graph, colors, focus, onFocus, onSelect, onPublished 
                 </Button>
               ) : null}
             </div>
+            {page.total > pageSize && (
+              <div className="flex flex-wrap items-center justify-between gap-1 px-3 pt-2 text-xs text-ink-weak">
+                <span>
+                  关联端点 {(page.current - 1) * pageSize + 1}–{Math.min(page.current * pageSize, page.total)} / {page.total}
+                </span>
+                <Pagination
+                  aria-label="关联端点分页"
+                  simple={{ readOnly: true }}
+                  size="small"
+                  current={page.current}
+                  onChange={setPeerPage}
+                  total={page.total}
+                  pageSize={pageSize}
+                  showSizeChanger={false}
+                />
+              </div>
+            )}
             <div className="max-h-[620px] overflow-y-auto">
               <EChart
                 key={revision}
@@ -106,7 +132,7 @@ export function Topology({ graph, colors, focus, onFocus, onSelect, onPublished 
           aria-label="命名空间图例"
         >
           {namespaces.map((name) => (
-            <span key={name} className="flex min-w-0 items-center gap-1.5">
+            <span key={name} className="flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
               <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: colors.get(name) }} />
               {name}
             </span>

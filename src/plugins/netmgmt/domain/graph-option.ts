@@ -7,6 +7,30 @@ import type { GraphResponse, WorkloadRef } from './types'
 
 export { nodeId } from './paths'
 
+// Page the chart only. All directions and port variants for a peer stay together.
+export function focusedPage(graph: GraphResponse, focus: string, page: number, size: number) {
+  if (!focus) return { graph, total: 0, current: 1 }
+  const peers = new Set<string>()
+  for (const path of [...graph.edges, ...(graph.denied ?? [])]) {
+    for (const id of [nodeId(path.src), nodeId(path.dst)]) if (id !== focus) peers.add(id)
+  }
+  if (peers.size <= size) return { graph, total: peers.size, current: 1 }
+  const current = Math.min(page, Math.ceil(peers.size / size))
+  const ids = new Set([...peers].slice((current - 1) * size, current * size))
+  ids.add(focus)
+  const included = (path: NetworkPath) => ids.has(nodeId(path.src)) && ids.has(nodeId(path.dst))
+  return {
+    graph: {
+      ...graph,
+      nodes: graph.nodes.filter((node) => ids.has(nodeId(node.workload))),
+      edges: graph.edges.filter(included),
+      denied: graph.denied?.filter(included),
+    },
+    total: peers.size,
+    current,
+  }
+}
+
 // Separate the two greens in the shared palette, especially on graphs with only two namespaces.
 export function namespaceColors(graph: GraphResponse) {
   const names = [...new Set(graph.nodes.map((node) => node.namespace))].sort()
@@ -136,11 +160,22 @@ export function buildTopology(graph: GraphResponse, width: number, colors: Map<s
   }
 
   const data = [...nodes, ...virtual]
-  const layout = graphLayout(data.length, width)
+  const center = data.length >= 5 && data.length <= 9 ? data.findIndex((item) => item.id === focus) : -1
+  const layout = graphLayout(data.length - (center >= 0 ? 1 : 0), width)
+  if (center >= 0) {
+    layout.points.splice(center, 0, {
+      x: width / 2 - layout.inset,
+      y: layout.height / 2 - layout.verticalInset,
+      label: { position: 'bottom' },
+    })
+  }
   const paths = [...graph.edges, ...(graph.denied ?? [])]
+  // Keep nodes interactive even when the full set of links exceeds the chart budget.
+  const overLinkLimit = paths.length > 500
   const dense = !focus && paths.length > Math.max(40, data.length * 4)
+  const hideLinks = overLinkLimit || (dense && !showAll)
   const roam = !layout.compact && layout.height <= 620
-  const edges = paths.map((path) => {
+  const edges = (hideLinks ? [] : paths).map((path) => {
     const kind = pathKind(path)
     return {
       id: pathId(path),
@@ -178,13 +213,21 @@ export function buildTopology(graph: GraphResponse, width: number, colors: Map<s
         roam,
         scaleLimit: { min: 0.65, max: 4 },
         draggable: roam,
-        data: data.map((node, i) => ({ ...node, ...layout.points[i] })),
+        data: data.map((node, i) => {
+          const point = layout.points[i]
+          const capacity = Math.max(6, Math.floor((layout.labelWidth - 10) / 7))
+          if (node.name.length <= capacity || 'virtual' in node) return { ...node, ...point }
+          // Preserve the identifying suffix of workloads with a shared prefix.
+          const tail = Math.floor(capacity * 0.45)
+          const short = node.name.slice(0, capacity - tail) + '…' + node.name.slice(-tail)
+          return { ...node, ...point, label: { ...point.label, formatter: () => short } }
+        }),
         left: layout.inset,
         right: layout.inset,
         top: layout.verticalInset,
         bottom: layout.verticalInset,
         labelLayout: { hideOverlap: true },
-        links: dense && !showAll ? [] : edges,
+        links: edges,
         categories,
         edgeSymbol: ['none', 'arrow'],
         edgeSymbolSize: [0, 6],
@@ -206,7 +249,7 @@ export function buildTopology(graph: GraphResponse, width: number, colors: Map<s
       },
     ],
   }
-  return { option, height: layout.height, dense, roam }
+  return { option, height: layout.height, dense, overLinkLimit, roam }
 }
 
 export interface GraphStats {
