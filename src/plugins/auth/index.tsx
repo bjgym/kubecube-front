@@ -242,7 +242,7 @@ export function LoginPage({ ctx }: { ctx: Context }) {
             K
           </span>
           <span>
-            <Typography.Title level={3} className="!mb-0 !text-base">
+            <Typography.Title level={3} className="!my-0 !text-base">
               {brandName()}
             </Typography.Title>
             <Typography.Text type="secondary">{en ? 'Cloud native management platform' : '企业级云原生管理平台'}</Typography.Text>
@@ -250,7 +250,7 @@ export function LoginPage({ ctx }: { ctx: Context }) {
         </Space>
 
         <div className="mb-6">
-          <Typography.Title id="login-title" level={2} className="!mb-1 !text-xl">
+          <Typography.Title id="login-title" level={2} className="!mt-0 !mb-1 !text-xl">
             {en ? 'Welcome back' : '欢迎回来'}
           </Typography.Title>
           <Typography.Text type="secondary">
@@ -303,7 +303,7 @@ export function LoginPage({ ctx }: { ctx: Context }) {
               disabled={busy}
             />
           </Form.Item>
-          <div className="mb-4 flex items-center justify-between">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <Typography.Text type="secondary">{en ? 'Local sign-in' : '普通登录'}</Typography.Text>
             <Button type="link" size="small" disabled={busy} onClick={openReset}>
               {en ? 'Change known password' : '修改已知密码'}
@@ -356,10 +356,15 @@ export function LoginPage({ ctx }: { ctx: Context }) {
           </div>
         ) : null}
 
-        <p className="mt-6 mb-0 text-center text-xs text-ink-sub">
-          {en
-            ? 'Forgot your password? Contact your administrator. Some console features are available in Chinese only.'
-            : '忘记密码？请联系平台管理员核对账号并重置。外部账号请联系身份提供方。'}
+        <p className="mt-6 mb-0 text-center text-xs text-balance text-ink-sub">
+          {en ? (
+            'Forgot your password? Contact your administrator. Some console features are available in Chinese only.'
+          ) : (
+            <>
+              忘记密码？请联系平台管理员核对账号并重置。
+              <span className="block">外部账号请联系身份提供方。</span>
+            </>
+          )}
         </p>
       </main>
 
