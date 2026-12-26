@@ -560,10 +560,11 @@ function EditorSession({
                 <Section
                   title="策略 JSON"
                   description={`目标命名空间为 ${namespace}，留空时自动补全 metadata.namespace。原属主由服务端保留，不能新增或更改 metadata.ownerReferences。`}
-                  className="grid gap-2"
+                  className="grid grid-cols-1 gap-2 [overflow-wrap:anywhere]"
                 >
                   {parsed?.unrepresentable.length ? (
                     <Alert
+                      className="min-w-0 max-sm:!p-3"
                       type="info"
                       showIcon
                       title="已使用 JSON 保留表单无法表示的字段"

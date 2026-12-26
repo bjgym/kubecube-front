@@ -68,13 +68,14 @@ export function PolicyDialog({
       open
       onCancel={onClose}
       title={
-        <span className="block break-all pr-6">
-          {namespace} / {name}
+        <span className="flex flex-wrap gap-x-1 pr-6 [overflow-wrap:anywhere]">
+          <span>{namespace} /</span>
+          <span>{name}</span>
         </span>
       }
       width="min(860px,96vw)"
       footer={
-        <div className="flex flex-wrap justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2 max-sm:[&_.ant-btn]:!px-2">
           {onDelete ? (
             <Button className="mr-auto" danger onClick={onDelete} disabled={!current || detail.isError}>
               删除并预览

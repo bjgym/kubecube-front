@@ -8,6 +8,7 @@ import { clusterNetworkPolicyDefinition } from '@/plugins/platform-cluster/defin
 import { podDefinition, userFacingError } from '@/plugins/shared'
 import { StatusBadge } from '@/shell/components/feedback'
 import { CodeBlock, Section } from '@/shell/components/primitives'
+import { useCompactLayout } from '@/shell/use-media-query'
 import type { KubeResource } from '@/types/api'
 import { asRecord, asString } from '../domain/normalize'
 import { policyTargets, readPolicy, widePolicySummary } from '../domain/policy-reader'
@@ -49,7 +50,7 @@ function Rules({ inbound, direction }: { inbound: boolean; direction: ReturnType
         rules.map((rule, index) => (
           <div key={index} className="mt-2 flex items-start gap-3 rounded-md bg-lane px-3 py-2">
             <span className="shrink-0 text-xs text-ink-sub">#{index + 1}</span>
-            <div className="grid min-w-0 gap-1 break-words [overflow-wrap:anywhere]">
+            <div className="grid min-w-0 grid-cols-1 gap-1 [overflow-wrap:anywhere]">
               <div>
                 <span className="mr-3 text-ink-weak">{inbound ? '来源' : '目标'}</span>
                 {rule.peers.join(' 或 ')}
@@ -171,6 +172,7 @@ export function PolicyReach({ object, cluster, namespace, api }: Pick<ReaderProp
   )
 }
 export function TargetList({ object, cluster, namespace, onDiagnose, onInspect, api }: ReaderProps) {
+  const compact = useCompactLayout(500)
   const pods = useResources(podDefinition, cluster, namespace, true, api)
   const matched = useMemo(() => policyTargets(object, namespace, pods.data ?? [], []), [object, namespace, pods.data])
   const others = useResources(policyDefinition, cluster, namespace, matched.length > 0, api)
@@ -180,6 +182,32 @@ export function TargetList({ object, cluster, namespace, onDiagnose, onInspect, 
   )
   const count = new Set(rows.map(({ workload }) => `${workload.kind}/${workload.name}`)).size
   const summary = readPolicy(object)
+  const otherPolicies = (row: (typeof rows)[number]) => {
+    if (!others.data) return others.isLoading ? '读取中…' : '未知'
+    if (!row.policies.length) return '无'
+    return (
+      <div className="grid grid-cols-1 gap-1 break-all">
+        {row.policies.map((p) => (
+          <div key={p.name}>
+            {onInspect ? (
+              <button
+                type="button"
+                className="max-w-full cursor-pointer border-0 bg-transparent p-0 text-left text-info hover:underline"
+                onClick={() => onInspect({ namespace, name: p.name })}
+              >
+                {p.name}
+              </button>
+            ) : (
+              p.name
+            )}
+            <span className="ml-1 text-xs text-ink-weak">
+              {[p.directions.ingress && '入站', p.directions.egress && '出站'].filter(Boolean).join(' / ')}
+            </span>
+          </div>
+        ))}
+      </div>
+    )
+  }
   return (
     <Section
       title="当前选中的 Pod"
@@ -266,43 +294,20 @@ export function TargetList({ object, cluster, namespace, onDiagnose, onInspect, 
                           ) : null}
                         </div>
                       ) : null}
+                      {compact && (
+                        <div className="flex flex-wrap items-center gap-1 text-xs">
+                          <span className="text-ink-weak">同时选中的其他策略</span>
+                          {otherPolicies(row)}
+                        </div>
+                      )}
                     </div>
                   ),
                 },
                 {
                   title: '同时选中的其他策略',
                   key: 'policies',
-                  render: (_, row) =>
-                    !others.data ? (
-                      others.isLoading ? (
-                        '读取中…'
-                      ) : (
-                        '未知'
-                      )
-                    ) : !row.policies.length ? (
-                      '无'
-                    ) : (
-                      <div className="grid grid-cols-1 gap-1 break-all">
-                        {row.policies.map((p) => (
-                          <div key={p.name}>
-                            {onInspect ? (
-                              <button
-                                type="button"
-                                className="cursor-pointer border-0 bg-transparent p-0 text-left text-info hover:underline"
-                                onClick={() => onInspect({ namespace, name: p.name })}
-                              >
-                                {p.name}
-                              </button>
-                            ) : (
-                              p.name
-                            )}
-                            <span className="ml-1 text-xs text-ink-weak">
-                              {[p.directions.ingress && '入站', p.directions.egress && '出站'].filter(Boolean).join(' / ')}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    ),
+                  hidden: compact,
+                  render: (_, row) => otherPolicies(row),
                 },
               ]}
             />
