@@ -8,6 +8,7 @@ import { StatusBadge } from '@/shell/components/feedback.tsx'
 import { fontFamily, terminalTheme } from '@/shell/token-values.ts'
 import { createOverlayController, NavActionItem, record, useOverlay, userFacingError } from '../shared'
 import {
+  SHELL_RETRIES,
   SHELL_HEARTBEAT_MS,
   SHELL_RETRY_DELAY_MS,
   SHELL_STATUS_LABEL,
@@ -59,6 +60,8 @@ function CloudShellSession({
   // Set when the drawer is closed on purpose, so the socket's close handler
   // does not schedule a reconnect for a session nobody is watching.
   const closingRef = useRef(false)
+  const retriesRef = useRef(0)
+  const [attempt, setAttempt] = useState(0)
   const [error, setError] = useState('')
   const [generation, setGeneration] = useState(0)
 
@@ -70,7 +73,7 @@ function CloudShellSession({
     let resizeObserver: ResizeObserver | undefined
     let heartbeat: ReturnType<typeof setInterval> | undefined
     let retryTimer: ReturnType<typeof setTimeout> | undefined
-    let retries = 0
+    let retries = retriesRef.current
     const cleanup = () => {
       clearInterval(heartbeat)
       heartbeat = undefined
@@ -140,6 +143,7 @@ function CloudShellSession({
         socket.onopen = () => {
           if (cancelled) return
           retries = 0
+          retriesRef.current = 0
           setStatus('connected')
           socket?.send(JSON.stringify({ Op: 'bind', SessionID: id }))
           clearInterval(heartbeat)
@@ -164,6 +168,8 @@ function CloudShellSession({
           setStatus(decision.status)
           if (decision.action === 'retry') {
             retries = decision.attempt
+            retriesRef.current = retries
+            setAttempt(retries)
             retryTimer = setTimeout(() => {
               if (cancelled) return
               setStatus(statusAfterReconnect())
@@ -223,12 +229,20 @@ function CloudShellSession({
             size="small"
             icon={<RefreshCw size={13} />}
             onClick={() => {
+              retriesRef.current = 0
+              setAttempt(0)
               setGeneration((value) => value + 1)
             }}
           >
             重新连接
           </Button>
-          <Button size="small" onClick={controller.close}>
+          <Button
+            size="small"
+            onClick={() => {
+              closingRef.current = true
+              controller.close()
+            }}
+          >
             关闭
           </Button>
         </Space>
@@ -244,7 +258,9 @@ function CloudShellSession({
         <div className="terminal-drawer-host" ref={hostRef} />
         <div className="terminal-drawer-footer">
           <span>Ctrl + C 中断命令 · Ctrl + L 清屏</span>
-          <span>会话通过 WebConsole 加密连接</span>
+          <span>
+            {attempt ? '自动重连 ' + attempt + '/' + SHELL_RETRIES + ' · ' : ''}关闭或断线后原命令结果未知，请先核对任务状态再执行。
+          </span>
         </div>
       </div>
     </Drawer>

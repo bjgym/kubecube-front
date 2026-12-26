@@ -70,7 +70,7 @@ export const platformMcpPlugin: Plugin.Object<void> = {
       order: 20,
       path: PLATFORM_MCP_PAGE_PATH,
       label: 'MCP 接入',
-      component: (navProps) => <NavItem navProps={navProps} path={PLATFORM_MCP_PAGE_PATH} label="MCP 接入" icon={PlugZap} />,
+      component: (navProps) => <NavItem navProps={navProps} path={PLATFORM_MCP_PAGE_PATH} label="MCP 接入 · 平台自动化" icon={PlugZap} />,
     })
 
     ctx.ui.place('page', {

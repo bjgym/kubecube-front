@@ -144,12 +144,13 @@ export class FeatureService extends Service {
       agentenv: enabled(raw?.agentenv),
       mcp: enabled(raw?.mcp),
     }
+    let auditError: string | null = null
     let auditEnabled = false
     if (features.audit) {
       try {
         auditEnabled = await auditApi.enabled()
       } catch {
-        auditEnabled = false
+        auditError = '审计服务探测失败，无法确认是否启用'
       }
     }
     this.update({
@@ -158,7 +159,7 @@ export class FeatureService extends Service {
       clusterOnboardMode: onboardMode(raw?.clusterOnboardMode),
       loaded: true,
       loading: false,
-      error: null,
+      error: auditError,
     })
     this.loadPromise = null
   }

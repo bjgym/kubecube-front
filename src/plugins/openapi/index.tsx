@@ -1,3 +1,4 @@
+import { useAuthState } from '@/shell/auth-service'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Modal, Space, Table, Tag, Tooltip, Typography, message } from 'antd'
@@ -47,6 +48,7 @@ function formatDate(value: string): string {
 }
 
 export function OpenApiPage() {
+  const account = useAuthState().user?.AccountId
   const queryClient = useQueryClient()
   const keysQuery = useQuery({ queryKey: ['openapi-keys'], queryFn: userApi.keys })
   const createMutation = useMutation({
@@ -150,7 +152,11 @@ export function OpenApiPage() {
       <PageHeader
         breadcrumbs={['系统设置']}
         title="开放密钥 (OpenAPI)"
-        description="管理当前账号的 API 访问凭证。SecretKey 仅在创建成功时完整展示，请立即妥善保存。"
+        description={
+          '当前账号 ' +
+          account +
+          ' · 用于以本账号权限调用 OpenAPI。平台自动化请前往 MCP 接入，资源访问请使用资源组会话。SecretKey 仅创建时完整展示。'
+        }
         actions={
           <Button type="primary" icon={<Plus size={14} />} loading={createMutation.isPending} onClick={() => createMutation.mutate()}>
             创建密钥
@@ -217,7 +223,7 @@ function AccountMenuEntry({ ctx, close }: { ctx: Context; close: () => void }) {
 function AccountMenuAction({ onOpen }: { onOpen: () => void }) {
   return (
     <Button type="text" block className="!justify-start" icon={<KeyRound size={14} />} onClick={onOpen}>
-      密钥管理
+      密钥管理 · 调用 OpenAPI
     </Button>
   )
 }
@@ -233,7 +239,7 @@ function SettingsNavEntry({ navProps, path }: { navProps: NavMenuProps; path: st
       onClick={() => path && activate(path)}
     >
       <KeyRound size={14} />
-      <span>密钥管理</span>
+      <span>密钥管理 · OpenAPI</span>
     </button>
   )
 }

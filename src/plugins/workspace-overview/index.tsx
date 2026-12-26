@@ -4,6 +4,7 @@ import { Alert, Button, Input, Select, Table, Tag, Tooltip, Typography } from 'a
 import { ArrowRight, Boxes, Building2, FolderKanban, Layers3, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
 import type { TableColumnsType } from 'antd'
+import { overviewQuota } from '@/domain/overview-quota'
 import { clusterApi, namespaceApi } from '@/api/cluster.ts'
 import { scopeApi } from '@/api/scope.ts'
 import { CLUSTER_RESTRICTED_HINT, CLUSTER_RESTRICTED_LABEL, clusterIsRestricted } from '@/domain/cluster-grain'
@@ -31,6 +32,7 @@ interface OverviewData {
   filterClusters: ClusterInfo[]
   namespaces: OverviewNamespace[]
   quotas: KubeResource[]
+  quotaFailed: boolean
   error: string | null
 }
 
@@ -108,11 +110,12 @@ async function loadOverview(scope: ScopeState): Promise<OverviewData> {
   })
   const controlCluster = allClusters.find((cluster) => !cluster.isMemberCluster)?.clusterName
   let quotas: KubeResource[] = []
+  let quotaFailed = !controlCluster
   if (controlCluster) {
     try {
       quotas = (await scopeApi.quotas(controlCluster)).items || []
     } catch {
-      // Quota data is supplementary and must not hide visible namespaces.
+      quotaFailed = true
     }
   }
   return {
@@ -120,17 +123,9 @@ async function loadOverview(scope: ScopeState): Promise<OverviewData> {
     filterClusters,
     namespaces,
     quotas,
+    quotaFailed,
     error: namespaceErrors.length ? `部分空间加载失败：${namespaceErrors.join('；')}` : null,
   }
-}
-
-function quotaSummary(quotas: KubeResource[], tenant: string): string {
-  const quota = quotas.find((item) => item.metadata.labels?.['kubecube.io/tenant'] === tenant)
-  if (!quota) return '暂无配额'
-  const used = (quota.status as Record<string, unknown> | undefined)?.used as Record<string, string> | undefined
-  const hard = (quota.spec as Record<string, unknown> | undefined)?.hard as Record<string, string> | undefined
-  if (!used || !hard) return '暂无配额'
-  return `CPU ${used['requests.cpu'] || '0'} / ${hard['requests.cpu'] || '0'} · 内存 ${used['requests.memory'] || '0'} / ${hard['requests.memory'] || '0'}`
 }
 
 export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
@@ -257,7 +252,13 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
             <strong>
               {resourceLabel(currentTenant)} / {resourceLabel(currentProject)}
             </strong>
-            <span className="text-xs text-ink-weak">{quotaSummary(data?.quotas || [], scope.tenant)}</span>
+            <span className="text-xs text-ink-weak">
+              {data
+                ? overviewQuota(data.quotas, scope.tenant, clusterFilter || scope.cluster, data.quotaFailed)
+                : query.isError
+                  ? '配额读取失败'
+                  : '配额加载中'}
+            </span>
           </div>
         ) : (
           <>
@@ -265,7 +266,13 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
               label="当前租户"
               value={resourceLabel(currentTenant)}
               icon={<Building2 size={15} />}
-              caption={quotaSummary(data?.quotas || [], scope.tenant)}
+              caption={
+                data
+                  ? overviewQuota(data.quotas, scope.tenant, clusterFilter || scope.cluster, data.quotaFailed)
+                  : query.isError
+                    ? '配额读取失败'
+                    : '配额加载中'
+              }
             />
             <Metric label="当前项目" value={resourceLabel(currentProject)} icon={<FolderKanban size={15} />} />
           </>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore, useState, type ReactNode } from 'react'
-import { Button, Drawer, Result, Spin } from 'antd'
+import { Alert, Button, Drawer, Result, Spin } from 'antd'
 import type { Context } from '@deepseek-ai/cordis'
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { AntdProvider } from './antd.tsx'
@@ -11,7 +11,7 @@ import { compactNavigation, useMediaQuery } from './use-media-query.ts'
 import { documentTitleFor } from '@/utils/document-title'
 import { brandName } from '@/utils/brand'
 import { QueryProvider } from './query.tsx'
-import { ScopeContext } from './scope-service.ts'
+import { ScopeContext, useScopeState } from './scope-service.ts'
 import { ThemeContext } from './theme-service.ts'
 import { Contribution, Slot, useSlot } from './slot.tsx'
 import { contributionKey, type NavMenuProps, type PageProps, type UiContribution } from './ui-service.ts'
@@ -82,7 +82,8 @@ export function App({ ctx }: { ctx: Context }) {
 function AppContent({ ctx, auth }: { ctx: Context; auth: AuthState }) {
   const t = useT()
   const router = useRouter(ctx)
-  useFeatureState()
+  const featureState = useFeatureState()
+  const scopeState = useScopeState()
   usePolicyRevision(ctx)
   const pages = useSlot(ctx, 'page')
   const resolved = ctx.router.resolve(router.path)
@@ -196,7 +197,35 @@ function AppContent({ ctx, auth }: { ctx: Context; auth: AuthState }) {
       showScope={Boolean(page?.showScope)}
       floating={<Slot ctx={ctx} name="floating" />}
     >
-      {activeId === null ? (
+      {featureState.error ? (
+        <Alert
+          type="warning"
+          title="组件状态读取失败，部分入口暂不可用"
+          description={featureState.error}
+          action={
+            <Button loading={featureState.loading} onClick={() => void ctx.features.load()}>
+              重新探测
+            </Button>
+          }
+        />
+      ) : null}
+      {page?.showScope && (scopeState.error || scopeState.replacement) ? (
+        <Alert
+          type="warning"
+          title={scopeState.error || scopeState.replacement}
+          description="核对目标后再继续。可通过顶栏选择其他范围。"
+          action={
+            <>
+              <Button loading={scopeState.loading} onClick={() => void ctx.scope.refresh()}>
+                重新读取
+              </Button>
+              {scopeState.replacement ? <Button onClick={() => ctx.scope.acceptReplacement()}>确认当前范围</Button> : null}
+            </>
+          }
+        />
+      ) : page?.showScope && scopeState.loading && !scopeState.initialized ? (
+        <Spin />
+      ) : activeId === null ? (
         <StatusPage status="404" titleKey="shell.not_found" descriptionKey="shell.not_found_description" ctx={ctx} />
       ) : !ctx.policy.canAccessPath(router.path) ? (
         <StatusPage status="403" titleKey="shell.forbidden_title" descriptionKey="shell.forbidden_description" ctx={ctx} />
@@ -377,7 +406,26 @@ function StatusPage({
         <Result
           status={status}
           title={t(titleKey)}
-          subTitle={t(descriptionKey)}
+          subTitle={
+            <>
+              <p>{t(descriptionKey)}</p>
+              <p>
+                账号 · {ctx.auth.user?.AccountId} / 当前身份 ·{' '}
+                {Object.entries(ctx.auth.list().identities)
+                  .filter(([, active]) => active)
+                  .map(([key]) => key)
+                  .join('、') || '普通用户'}
+              </p>
+              <p>
+                未启用的组件 ·{' '}
+                {Object.entries(ctx.features.list().features)
+                  .filter(([, enabled]) => !enabled)
+                  .map(([key]) => key)
+                  .join('、') || '无'}
+              </p>
+              <Button onClick={() => void ctx.features.load()}>重新探测组件</Button>
+            </>
+          }
           extra={
             <Button type="primary" onClick={() => void ctx.router.navigate(ctx.router.landingPath() ?? '/')}>
               {t('shell.back_home')}

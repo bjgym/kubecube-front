@@ -35,6 +35,7 @@ export interface ScopeState extends ScopeSnapshot {
   loading: boolean
   initialized: boolean
   error: string | null
+  replacement?: string
 }
 
 // The URL value for 全部空间; a Kubernetes namespace name cannot contain underscores.
@@ -173,8 +174,15 @@ export class ScopeService extends Service {
     })
   }
 
+  acceptReplacement() {
+    if (this.state.replacement && !this.state.loading && !this.state.error) {
+      this.update({ replacement: undefined })
+      this.commitQuery()
+    }
+  }
+
   refresh(): Promise<void> {
-    return this.loadAll(this.query)
+    return this.loadAll(this.state.error || this.state.replacement ? readScopeQuery(this.ctx.root.router?.search ?? '') : this.query)
   }
 
   /**
@@ -239,7 +247,7 @@ export class ScopeService extends Service {
       return
     }
     const current = ++this.generation
-    this.update({ loading: true, error: null })
+    this.update({ loading: true, error: null, permissions: {}, replacement: undefined })
     try {
       await Promise.all([this.loadClusters(requested.cluster), this.loadTenants(requested.tenant)])
       if (current !== this.generation) return
@@ -256,8 +264,13 @@ export class ScopeService extends Service {
       }
       await this.loadPermissions()
       if (current === this.generation) {
-        this.update({ initialized: true })
-        this.commitQuery()
+        const names = { tenant: '租户', project: '项目', cluster: '集群', namespace: '命名空间' }
+        const mismatches = scopeKeys.filter((key) => requested[key] && requested[key] !== scopeStateValue(this.state, key))
+        const replacement = mismatches
+          .map((key) => names[key] + ' ' + requested[key] + ' 不可用，当前候选 ' + (scopeStateValue(this.state, key) || '未选择'))
+          .join('。')
+        this.update({ initialized: true, replacement: replacement || undefined })
+        if (!replacement) this.commitQuery()
       }
     } catch (error) {
       if (current === this.generation) this.update({ error: errorMessage(error) })
@@ -312,8 +325,9 @@ export class ScopeService extends Service {
       }
       const selected = choose(namespaces, requested || this.state.namespace, (item) => item.metadata.name)
       this.update({ namespaces, namespace: selected?.metadata.name || '', allNamespaces: false })
-    } catch {
-      this.update({ namespaces: [], namespace: '', allNamespaces: requested === ALL_NAMESPACES })
+    } catch (error) {
+      this.update({ namespaces: [], namespace: '', allNamespaces: false, permissions: {} })
+      throw new Error('命名空间读取失败 · ' + this.state.cluster + ' · ' + errorMessage(error), { cause: error })
     }
   }
 
