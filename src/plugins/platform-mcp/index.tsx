@@ -42,7 +42,7 @@ function AccountEntry({ ctx, close }: { ctx: Context; close: () => void }) {
 
 export const platformMcpPlugin: Plugin.Object<void> = {
   name: 'kubecube-platform-mcp',
-  inject: ['ui', 'router', 'scope', 'auth'],
+  inject: ['ui', 'router', 'scope', 'auth', 'policy'],
   apply(ctx: Context) {
     const transport = createPlatformMcpTransport({ onUnauthorized: () => ctx.auth.handleUnauthorized() })
     const api = new PlatformMcpApi(transport)

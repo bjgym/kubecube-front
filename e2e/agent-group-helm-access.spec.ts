@@ -35,7 +35,14 @@ async function login(page: Page, next: string) {
  */
 async function recordHelmBindingRequests(page: Page) {
   await page.evaluate(async () => {
-    const httpModule = (await import('/src/api/http.ts')) as {
+    // Vite tags modules with their revision. Import the same client instance
+    // the page uses, including that revision, when the app has been reloaded.
+    const clientUrl = performance
+      .getEntriesByType('resource')
+      .map((entry) => entry.name)
+      .filter((name) => new URL(name).pathname === '/src/api/http.ts')
+      .at(-1)
+    const httpModule = (await import(clientUrl || '/src/api/http.ts')) as {
       http: {
         defaults: {
           adapter?: (config: { baseURL?: string; url?: string; method?: string; data?: unknown }) => Promise<unknown>

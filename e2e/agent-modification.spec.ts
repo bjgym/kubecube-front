@@ -267,6 +267,13 @@ test('a session owner configures per-session default-approved members from the s
   const toolSelect = policyDialog
     .locator('#session-policy-tool-select')
     .locator('xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " ant-select ")][1]')
+  await expect(toolSelect.locator('.ant-select-selection-item')).toHaveCount(0)
+  await expect(policyDialog.locator('[data-test="add-session-policy-members"]')).toBeDisabled()
+  await toolSelect.click()
+  const offered = page.locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+  await expect(offered.filter({ hasText: '调整工作负载副本数' })).toHaveCount(0)
+  for (const tool of ['更换容器镜像', '重启工作负载', '删除工作负载']) await offered.filter({ hasText: tool }).click()
+  await policyDialog.locator('.ant-modal-title').click()
   await expect(toolSelect.locator('.ant-select-selection-item')).toHaveCount(3)
   await expect(toolSelect).toContainText('更换容器镜像')
   await expect(toolSelect).toContainText('重启工作负载')
@@ -290,6 +297,9 @@ test('a session owner configures per-session default-approved members from the s
   await expect(policyDialog.locator('[data-test="save-session-policy"]')).toBeEnabled()
 
   await policyDialog.locator('[data-test="save-session-policy"]').click()
+  const confirm = page.getByRole('dialog', { name: /确认自动执行的默认审批/ })
+  await expect(confirm).toContainText('node-log-collector')
+  await confirm.getByRole('button', { name: '确认默认审批' }).click()
   await expect(page.getByText('会话审批策略已更新')).toBeVisible()
   await expect(policyDialog).toHaveCount(0)
   await expect(ownedRow.locator('[data-test="session-policy-tag-sess-audit-readonly"]')).toContainText('默认审批 2 项')
