@@ -20,11 +20,20 @@ export class RuntimePluginService extends Service {
   private readonly items: InstalledPlugin[]
   private readonly listeners = new Set<() => void>()
   private snapshot: readonly InstalledPlugin[] = Object.freeze([])
+  private readonly modules = new Map<string, NamedObjectPlugin>()
   private loader: RuntimeLoader
 
   constructor(ctx: Context, loader?: RuntimeLoader) {
     super(ctx, 'runtimePlugins')
-    this.loader = loader ?? ((url) => import(/* @vite-ignore */ url))
+    this.loader =
+      loader ??
+      ((url) => {
+        if (!this.modules.size || !this.items.some((item) => item.url === url && this.modules.has(item.name)))
+          return import(/* @vite-ignore */ url)
+        const update = new URL(url, location.href)
+        update.searchParams.set('kubecube-update', String(Date.now()))
+        return import(/* @vite-ignore */ update.href)
+      })
     this.items = this.load()
     this.rebuildSnapshot()
   }
@@ -45,7 +54,7 @@ export class RuntimePluginService extends Service {
   async install(url: string): Promise<InstalledPlugin> {
     const normalized = normalizeUrl(url)
     const sameUrl = this.items.find((entry) => entry.url === normalized)
-    if (sameUrl) await this.uninstall(sameUrl.name)
+    const previous = sameUrl && this.modules.get(sameUrl.name)
 
     let loaded: unknown
     try {
@@ -57,7 +66,8 @@ export class RuntimePluginService extends Service {
     validatePlugin(plugin)
 
     const rootPlugins = this.ctx.root.plugins
-    if (rootPlugins.has(plugin.name) || this.items.some((entry) => entry.name === plugin.name)) {
+    if (sameUrl && plugin.name !== sameUrl.name) throw new Error('更新插件名称不匹配，保留原插件 ' + sameUrl.name)
+    if ((rootPlugins.has(plugin.name) && !previous) || this.items.some((entry) => entry !== sameUrl && entry.name === plugin.name)) {
       throw new Error(`插件名冲突：${plugin.name} 已存在`)
     }
 
@@ -67,14 +77,22 @@ export class RuntimePluginService extends Service {
       label: plugin.name,
       installedAt: Date.now(),
     }
-    rootPlugins.declare([{ name: entry.name, label: entry.label, plugin }])
+    const wasActive = rootPlugins.isActive(entry.name)
+    if (previous) await rootPlugins.remove(entry.name)
     try {
+      rootPlugins.declare([{ name: entry.name, label: entry.label, plugin }])
       await rootPlugins.activate(entry.name)
     } catch (error) {
       await rootPlugins.remove(entry.name).catch(() => {})
+      if (previous && sameUrl) {
+        rootPlugins.declare([{ name: sameUrl.name, label: sameUrl.label, plugin: previous }])
+        if (wasActive) await rootPlugins.activate(sameUrl.name)
+      }
       throw new Error(`插件激活失败：${errorMessage(error)}`, { cause: error })
     }
-    this.items.push(entry)
+    this.modules.set(entry.name, plugin)
+    if (sameUrl) this.items.splice(this.items.indexOf(sameUrl), 1, entry)
+    else this.items.push(entry)
     this.persist()
     this.notify()
     return entry
@@ -84,6 +102,7 @@ export class RuntimePluginService extends Service {
     const index = this.items.findIndex((entry) => entry.name === name)
     if (index < 0) return
     await this.ctx.root.plugins.remove(name)
+    this.modules.delete(name)
     this.items.splice(index, 1)
     this.persist()
     this.notify()
@@ -103,6 +122,7 @@ export class RuntimePluginService extends Service {
         }
         rootPlugins.declare([{ name: entry.name, label: entry.label, plugin }])
         await rootPlugins.activate(entry.name)
+        this.modules.set(entry.name, plugin)
         if (entry.error) {
           delete entry.error
           changed = true

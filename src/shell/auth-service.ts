@@ -10,6 +10,7 @@ import { registerUnauthorizedHandler } from '@/utils/unauthorized'
 export type SessionStatus = 'unknown' | 'authenticated' | 'unauthenticated'
 
 export interface AuthState {
+  signOutReason?: 'expired' | 'manual'
   user: UserAccount | null
   identities: RoleIdentities
   sessionStatus: SessionStatus
@@ -107,10 +108,11 @@ export class AuthService extends Service {
     return authenticated
   }
 
-  logout(): void {
+  logout(reason: 'expired' | 'manual' = 'manual'): void {
     storage.remove('user')
     this.initializePromise = null
     this.state = Object.freeze({
+      signOutReason: reason,
       user: null,
       identities: {},
       sessionStatus: 'unauthenticated',
@@ -122,7 +124,7 @@ export class AuthService extends Service {
 
   handleUnauthorized(): void {
     if (this.state.sessionStatus === 'unauthenticated' && !this.state.user) return
-    this.logout()
+    this.logout('expired')
   }
 
   private async loadIdentities(user: UserAccount): Promise<UserAccount | null> {
@@ -141,7 +143,7 @@ export class AuthService extends Service {
       return user
     } catch (error) {
       const unauthorized = error instanceof ApiError && error.status === 401
-      if (unauthorized) this.logout()
+      if (unauthorized) this.logout('expired')
       else {
         this.update({
           loading: false,

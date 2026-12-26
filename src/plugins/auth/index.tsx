@@ -2,6 +2,8 @@ import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Alert, Button, Divider, Form, Input, Modal, Space, Typography, message } from 'antd'
 import { KeyRound, LockKeyhole, LogIn, ShieldCheck, UserRound } from 'lucide-react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { strongPassword, passwordRule } from '@/domain/login-password'
+import { useTranslation } from 'react-i18next'
 import { authApi, userApi } from '@/api/auth'
 import { brandName } from '@/utils/brand'
 import { isSafeInternalPath } from '@/utils/last-location'
@@ -42,27 +44,23 @@ function parseSsoBlock(block: string): Record<string, string> {
 }
 
 async function loadSsoProviders(): Promise<SsoProvider[]> {
-  try {
-    const response = await authApi.ssoConfig()
-    const global = response.global ? parseSsoBlock(response.global) : {}
-    return Object.entries(response).flatMap(([key, block]) => {
-      if (key === 'global') return []
-      const config = { ...global, ...parseSsoBlock(block) }
-      if (config.enabled !== 'true') return []
-      return [
-        {
-          key,
-          name: config.describeName || global.describeName || key,
-          config: {
-            ...config,
-            host: config.host || global.host || '',
-          },
+  const response = await authApi.ssoConfig()
+  const global = response.global ? parseSsoBlock(response.global) : {}
+  return Object.entries(response).flatMap(([key, block]) => {
+    if (key === 'global') return []
+    const config = { ...global, ...parseSsoBlock(block) }
+    if (config.enabled !== 'true') return []
+    return [
+      {
+        key,
+        name: config.describeName || global.describeName || key,
+        config: {
+          ...config,
+          host: config.host || global.host || '',
         },
-      ]
-    })
-  } catch {
-    return []
-  }
+      },
+    ]
+  })
 }
 
 function sessionSsoKey(): string {
@@ -119,19 +117,15 @@ async function authenticatedDestination(ctx: Context): Promise<string> {
   return destination
 }
 
-function strongPassword(value: string): string | null {
-  if (value.length < 8 || value.length > 20) return '密码需为 8–20 位'
-  if (/\s/.test(value) || /[\u4E00-\u9FA5]/.test(value)) return '密码不能包含空格或中文字符'
-  const categories = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((pattern) => pattern.test(value)).length
-  if (categories < 2) return '密码至少包含字母、数字、特殊字符中的两类'
-  return null
-}
-
 export function LoginPage({ ctx }: { ctx: Context }) {
   const auth = useSyncExternalStore(
     (listener) => ctx.auth.subscribe(listener),
     () => ctx.auth.list(),
   )
+  const { i18n } = useTranslation()
+  const en = i18n.language?.startsWith('en')
+  const [ssoFailed, setSsoFailed] = useState(false)
+  const [attempt, retry] = useState(0)
   const [ssoProviders, setSsoProviders] = useState<SsoProvider[]>([])
   const [ssoLoading, setSsoLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -145,15 +139,22 @@ export function LoginPage({ ctx }: { ctx: Context }) {
 
   useEffect(() => {
     let active = true
-    void loadSsoProviders().then((providers) => {
-      if (!active) return
-      setSsoProviders(providers)
-      setSsoLoading(false)
-    })
+    void loadSsoProviders()
+      .then((providers) => {
+        if (!active) return
+        setSsoProviders(providers)
+        setSsoLoading(false)
+      })
+      .catch(() => {
+        if (active) {
+          setSsoFailed(true)
+          setSsoLoading(false)
+        }
+      })
     return () => {
       active = false
     }
-  }, [])
+  }, [attempt])
 
   useEffect(() => {
     if (auth.sessionStatus !== 'authenticated' || redirecting.current) return
@@ -237,55 +238,98 @@ export function LoginPage({ ctx }: { ctx: Context }) {
             <Typography.Title level={3} className="!mb-0 !text-base">
               {brandName()}
             </Typography.Title>
-            <Typography.Text type="secondary">企业级云原生管理平台</Typography.Text>
+            <Typography.Text type="secondary">{en ? 'Cloud native management platform' : '企业级云原生管理平台'}</Typography.Text>
           </span>
         </Space>
 
         <div className="mb-6">
           <Typography.Title id="login-title" level={2} className="!mb-1 !text-xl">
-            欢迎回来
+            {en ? 'Welcome back' : '欢迎回来'}
           </Typography.Title>
-          <Typography.Text type="secondary">登录后继续管理集群、租户与工作空间。</Typography.Text>
+          <Typography.Text type="secondary">
+            {en ? 'Sign in to manage your clusters and workspaces.' : '登录后继续管理集群、租户与工作空间。'}
+          </Typography.Text>
         </div>
 
+        {auth.signOutReason && (
+          <Alert
+            type={auth.signOutReason === 'expired' ? 'warning' : 'info'}
+            title={
+              auth.signOutReason === 'expired'
+                ? en
+                  ? 'Session expired. Sign in and verify previous changes before retrying.'
+                  : '登录已过期，请重新登录并核对原对象状态后再提交。'
+                : en
+                  ? 'Signed out'
+                  : '已主动退出登录'
+            }
+          />
+        )}
+        {ssoToken && !sessionSsoKey() && <Alert type="warning" title="单点登录回调缺少提供方，请重新选择登录方式" />}
         {error ? <Alert className="mb-4" type="error" showIcon closable message={error} onClose={() => setError('')} /> : null}
 
         <Form form={loginForm} layout="vertical" requiredMark={false} className="login-form" onFinish={submit}>
-          <Form.Item name="name" label="账号" rules={[{ required: true, message: '请输入账号' }]}>
+          <Form.Item
+            name="name"
+            label={en ? 'Account' : '账号'}
+            rules={[{ required: true, message: en ? 'Enter your account' : '请输入账号' }]}
+          >
             <Input
               autoComplete="username"
               autoFocus
               size="large"
               prefix={<UserRound size={15} />}
-              placeholder="请输入账号"
+              placeholder={en ? 'Enter your account' : '请输入账号'}
               disabled={busy}
             />
           </Form.Item>
-          <Form.Item name="password" label="密码" rules={[{ required: true, message: '请输入密码' }]}>
+          <Form.Item
+            name="password"
+            label={en ? 'Password' : '密码'}
+            rules={[{ required: true, message: en ? 'Enter your password' : '请输入密码' }]}
+          >
             <Input.Password
               autoComplete="current-password"
               size="large"
               prefix={<LockKeyhole size={15} />}
-              placeholder="请输入密码"
+              placeholder={en ? 'Enter your password' : '请输入密码'}
               disabled={busy}
             />
           </Form.Item>
           <div className="mb-4 flex items-center justify-between">
-            <Typography.Text type="secondary">普通登录</Typography.Text>
+            <Typography.Text type="secondary">{en ? 'Local sign-in' : '普通登录'}</Typography.Text>
             <Button type="link" size="small" disabled={busy} onClick={openReset}>
-              重置密码
+              {en ? 'Change known password' : '修改已知密码'}
             </Button>
           </div>
           <Button type="primary" htmlType="submit" size="large" block loading={busy} icon={<LogIn size={15} />}>
-            {busy ? '正在登录…' : '登录'}
+            {busy ? (en ? 'Signing in…' : '正在登录…') : en ? 'Sign in' : '登录'}
           </Button>
         </Form>
 
+        {ssoFailed && (
+          <Alert
+            className="mt-3"
+            type="warning"
+            title={en ? 'SSO settings unavailable' : '单点登录配置暂不可用'}
+            action={
+              <Button
+                onClick={() => {
+                  setSsoFailed(false)
+                  setSsoLoading(true)
+                  retry((a) => a + 1)
+                }}
+              >
+                {en ? 'Retry' : '重试'}
+              </Button>
+            }
+          />
+        )}
         {ssoLoading || ssoProviders.length ? (
           <div className="mt-6">
-            <Divider plain>或使用以下方式登录</Divider>
+            <Divider plain>{en ? 'Or sign in with' : '或使用以下方式登录'}</Divider>
             {ssoLoading ? (
-              <Typography.Text type="secondary">正在检查单点登录配置…</Typography.Text>
+              <Typography.Text type="secondary">{en ? 'Checking SSO settings…' : '正在检查单点登录配置…'}</Typography.Text>
             ) : (
               <Space orientation="vertical" className="w-full">
                 {ssoProviders.map((provider) => (
@@ -297,7 +341,7 @@ export function LoginPage({ ctx }: { ctx: Context }) {
                     icon={<ShieldCheck size={15} />}
                     onClick={() => startSso(provider)}
                   >
-                    使用 {provider.name} 账号登录
+                    {en ? 'Sign in with ' + provider.name : '使用 ' + provider.name + ' 账号登录'}
                   </Button>
                 ))}
               </Space>
@@ -305,11 +349,15 @@ export function LoginPage({ ctx }: { ctx: Context }) {
           </div>
         ) : null}
 
-        <p className="mt-6 mb-0 text-center text-xs text-ink-sub">无法登录？请联系平台管理员检查账号状态。</p>
+        <p className="mt-6 mb-0 text-center text-xs text-ink-sub">
+          {en
+            ? 'Forgot your password? Contact your administrator. Some console features are available in Chinese only.'
+            : '忘记密码？请联系平台管理员核对账号并重置。外部账号请联系身份提供方。'}
+        </p>
       </main>
 
       <Modal
-        title="重置密码"
+        title="修改已知密码"
         open={resetOpen}
         confirmLoading={resetBusy}
         okText="确认重置"
@@ -319,9 +367,7 @@ export function LoginPage({ ctx }: { ctx: Context }) {
           if (!resetBusy) setResetOpen(false)
         }}
       >
-        <Typography.Paragraph type="secondary">
-          验证当前密码后即可设置新密码。新密码需为 8–20 位，并包含字母、数字、特殊字符中的至少两类。
-        </Typography.Paragraph>
+        <Typography.Paragraph type="secondary">请输入当前密码。新密码要求 · {passwordRule}。</Typography.Paragraph>
         {resetError ? <Alert className="mb-4" type="error" showIcon message={resetError} /> : null}
         <Form form={resetForm} layout="vertical" requiredMark={false}>
           <Form.Item name="userName" label="账号" rules={[{ required: true, message: '请输入账号' }]}>

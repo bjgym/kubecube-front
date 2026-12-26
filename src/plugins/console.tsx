@@ -1,5 +1,5 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
-import { Alert, Button, Divider, Drawer, Input, Popover, Space, Switch, Tag, Typography, Upload, message } from 'antd'
+import { Modal, Alert, Button, Divider, Drawer, Input, Popover, Space, Switch, Tag, Typography, Upload, message } from 'antd'
 import { Puzzle, RefreshCw, ShieldCheck, Upload as UploadIcon } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react'
 import type { PluginStatus } from '@/shell/plugin-manager.ts'
@@ -50,7 +50,7 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
   const docked = useMediaQuery(compactNavigation)
   const [busy, setBusy] = useState('')
   const [actionError, setActionError] = useState('')
-  const [urlInput, setUrlInput] = useState('/dev-plugins/hello-kubecube.js')
+  const [urlInput, setUrlInput] = useState('')
   const [centerItems, setCenterItems] = useState<RemotePlugin[]>([])
   const [centerLoading, setCenterLoading] = useState(false)
   const [centerUnavailable, setCenterUnavailable] = useState(false)
@@ -136,7 +136,7 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
             插件控制台
           </Typography.Title>
         )}
-        <Typography.Text type="secondary">管理内置、运行时与插件中心贡献。</Typography.Text>
+        <Typography.Text type="secondary">停用只隐藏本浏览器里的对应入口，不会修改集群。可在此重新启用。</Typography.Text>
       </div>
       {actionError ? <Alert type="error" showIcon closable message={actionError} onClose={() => setActionError('')} /> : null}
 
@@ -179,6 +179,7 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
         </Typography.Text>
         <div className="plugin-console-url">
           <Input
+            placeholder="/dev-plugins/hello-kubecube.js"
             aria-label="运行时插件 URL"
             value={urlInput}
             disabled={Boolean(busy)}
@@ -209,7 +210,7 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
                 loading={busy === `uninstall-${item.name}`}
                 onClick={() => void run(`uninstall-${item.name}`, () => ctx.runtimePlugins.uninstall(item.name), '运行时插件已卸载')}
               >
-                卸载
+                从本浏览器卸载
               </Button>
             </div>
           ))
@@ -276,24 +277,32 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
                       )
                     }
                   >
-                    {installed ? '卸载' : '安装'}
+                    {installed ? '从本浏览器卸载' : '安装'}
                   </Button>
                   <Button
                     size="small"
                     danger
                     loading={busy === `delete-${item.name}`}
                     onClick={() =>
-                      void run(
-                        `delete-${item.name}`,
-                        async () => {
-                          await ctx.pluginCenter.remove(item.name)
-                          await refreshCenter()
-                        },
-                        '插件已从中心删除',
-                      )
+                      Modal.confirm({
+                        title: '从中心删除 ' + item.name + '？',
+                        content: '删除后，其他用户将无法再从中心安装此文件。已安装的浏览器副本不会自动卸载。',
+                        okText: '从中心删除',
+                        okButtonProps: { danger: true },
+                        cancelText: '取消',
+                        onOk: () =>
+                          run(
+                            'delete-' + item.name,
+                            async () => {
+                              await ctx.pluginCenter.remove(item.name)
+                              await refreshCenter()
+                            },
+                            '插件已从中心删除',
+                          ),
+                      })
                     }
                   >
-                    删除
+                    从中心删除
                   </Button>
                 </div>
               </div>
