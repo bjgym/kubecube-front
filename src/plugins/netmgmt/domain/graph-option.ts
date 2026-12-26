@@ -161,12 +161,32 @@ export function buildTopology(graph: GraphResponse, width: number, colors: Map<s
   }
 
   const data = [...nodes, ...virtual]
+  const entrance = virtual[0]?.id
+  // A single entrance at the corner of a phone grid sends arrows through
+  // intervening nodes. Give it a column opposite its published targets.
+  const fanOut =
+    width < 460 &&
+    virtual.length === 1 &&
+    nodes.length >= 2 &&
+    nodes.length <= 8 &&
+    !graph.denied?.length &&
+    graph.edges.every((edge) => edge.published && nodeId(edge.src) === entrance)
   const center = data.length >= 5 && data.length <= 9 ? data.findIndex((item) => item.id === focus) : -1
-  const layout = graphLayout(data.length - (center >= 0 ? 1 : 0), width)
+  const layout = graphLayout(fanOut ? 2 : data.length - (center >= 0 ? 1 : 0), width)
   // Budget for the ellipsis and the width of a 12px monospace glyph. Otherwise
   // ECharts can truncate the suffix a second time on a narrow canvas.
   const capacity = Math.max(2, Math.floor((layout.labelWidth - 14) / 7.3))
-  if (center >= 0) {
+  if (fanOut) {
+    const spacing = 72
+    const span = (nodes.length - 1) * spacing
+    layout.height = span + 2 * layout.verticalInset
+    layout.points = nodes.map((_, i) => ({
+      x: width - 2 * layout.inset,
+      y: i * spacing,
+      label: { position: i * spacing < span / 2 ? 'top' : 'bottom' },
+    }))
+    layout.points.push({ x: 0, y: span / 2, label: { position: 'bottom' } })
+  } else if (center >= 0) {
     layout.points.splice(center, 0, {
       x: width / 2 - layout.inset,
       y: layout.height / 2 - layout.verticalInset,
@@ -193,7 +213,7 @@ export function buildTopology(graph: GraphResponse, width: number, colors: Map<s
         color: kind === 'denied' ? 'var(--color-danger)' : kind === 'published' ? 'var(--color-info)' : 'var(--color-online)',
         type: kind === 'denied' ? ('dashed' as const) : ('solid' as const),
         width: 1.4,
-        curveness: Math.min(layout.compact ? 0.08 : 0.12, 74 / Math.max(width, layout.height)),
+        curveness: fanOut ? 0 : Math.min(layout.compact ? 0.08 : 0.12, 74 / Math.max(width, layout.height)),
         opacity: paths.length > data.length * 3 ? 0.4 : 0.75,
       },
     }
@@ -222,6 +242,9 @@ export function buildTopology(graph: GraphResponse, width: number, colors: Map<s
         draggable: roam,
         data: data.map((node, i) => {
           const point = layout.points[i]
+          if ('virtual' in node && fanOut) {
+            return { ...node, ...point, label: { position: 'left' as const, width: 28, formatter: '发布\n入口' } }
+          }
           if ('virtual' in node && layout.labelWidth < 150) {
             return { ...node, ...point, label: { ...point.label, formatter: '发布入口' } }
           }

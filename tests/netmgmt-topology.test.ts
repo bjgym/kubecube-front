@@ -38,6 +38,24 @@ describe('connectivity topology', () => {
     for (const label of labels) expect((label.length - 1) * 7.3 + 14).toBeLessThanOrEqual(graphLayout(2, width).labelWidth)
   })
 
+  it.each([196, 266])('keeps published targets out of each other’s paths at %i px', (width) => {
+    const src = { namespace: 'system', kind: 'IngressController', name: 'entry' }
+    const peers = Array.from({ length: 5 }, (_, i) => ({ namespace: 'shop', kind: 'Deployment', name: 'web-' + i }))
+    const graph = normalizeGraph({
+      nodes: peers.map((workload) => ({ workload, replicas: 1 })),
+      edges: peers.map((dst) => ({ src, dst, published: 'ingress-controller', ports: [] })),
+    })
+    const { option } = buildTopology(graph, width, namespaceColors(graph), '')
+    const [series] = option.series as { data: { x: number; y: number; virtual?: boolean }[]; links: unknown[] }[]
+    const entry = series.data.find((node) => node.virtual)!
+    const targets = series.data.filter((node) => !node.virtual)
+    expect(series.links).toHaveLength(5)
+    expect(new Set(targets.map((node) => node.x)).size).toBe(1)
+    expect(new Set(targets.map((node) => node.y)).size).toBe(5)
+    expect(entry.x).toBeLessThan(targets[0].x)
+    expect(entry.y).toBe(targets[2].y)
+  })
+
   it('keeps nodes accessible above the link limit and draws only the focused paths', () => {
     const workloads = Array.from({ length: 24 }, (_, i) => ({ namespace: 'shop', kind: 'Deployment', name: 'worker-' + i }))
     const edges = workloads.flatMap((src) => workloads.filter((dst) => src !== dst).map((dst) => ({ src, dst, ports: [] })))
