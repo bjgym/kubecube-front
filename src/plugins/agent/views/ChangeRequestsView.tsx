@@ -123,6 +123,7 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
   const [focused, setFocused] = useState<RequestTarget | null>(() => agentRequestFromSearch(search))
   const setDetail = (record: AgentChangeRequest | null) => setFocused(record?.metadata ?? null)
   const [keyword, setKeyword] = useState('')
+  const [mine, setMine] = useState(false)
   const [phaseFilter, setPhaseFilter] = useState('')
   const [rejectTarget, setRejectTarget] = useState<AgentChangeRequest | null>(null)
   const [rejectReason, setRejectReason] = useState('')
@@ -233,6 +234,9 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
           <Alert type="warning" message="未找到指定变更单，可能已过期或无权查看" closable onClose={() => setFocused(null)} />
         )}
         <Space className="mb-2" wrap>
+          <Button aria-pressed={mine} type={mine ? 'primary' : 'default'} onClick={() => setMine(!mine)}>
+            待我处理
+          </Button>
           <Input allowClear placeholder="按编号、空间或 UID 查找" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
           <Select
             aria-label="变更单阶段"
@@ -245,11 +249,14 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
           rowKey={(change) => change.metadata.uid || change.metadata.name}
           loading={changes.isLoading}
           dataSource={changes.data?.items.filter(
-            (c) => matchRequest(c.metadata, keyword) && (!phaseFilter || (c.status?.phase || 'Pending') === phaseFilter),
+            (c) =>
+              (!mine || (c.status?.phase === 'Pending' && c.canApprove === true)) &&
+              matchRequest(c.metadata, keyword) &&
+              (!phaseFilter || (c.status?.phase || 'Pending') === phaseFilter),
           )}
           pagination={false}
           size="small"
-          locale={{ emptyText: '暂无变更单' }}
+          locale={{ emptyText: mine ? '未找到服务器确认可由我审批的变更单' : '暂无变更单' }}
           columns={[
             {
               title: '变更单与摘要',
@@ -308,7 +315,8 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
                         size="small"
                         type="link"
                         data-test={`approve-${record.metadata.name}`}
-                        disabled={busy}
+                        disabled={busy || record.canApprove === false}
+                        title={record.canApprove === false ? '当前账号不可审批或已投票' : undefined}
                         loading={approve.isPending}
                         onClick={() => requestApproval(record)}
                       >
@@ -411,7 +419,7 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
               <Button
                 type="primary"
                 data-test="approve-in-detail"
-                disabled={busy}
+                disabled={busy || detail.canApprove === false}
                 loading={approve.isPending}
                 onClick={() => detail && requestApproval(detail)}
               >

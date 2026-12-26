@@ -1,3 +1,4 @@
+import { matchRequest } from '@/domain/approval-search'
 import { modificationReviewLinks } from '@/domain/agent-permission-impact'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Collapse, Descriptions, Input, Modal, Select, Space, Spin, Table, Tag, Tooltip, Typography, message } from 'antd'
@@ -511,6 +512,8 @@ export function ModificationRequestsView({
 }) {
   const queryClient = useQueryClient()
   const [phase, setPhase] = useState('')
+  const [keyword, setKeyword] = useState('')
+  const [mine, setMine] = useState(false)
   const [action, setAction] = useState<ModificationViewAction | null>(null)
   const [reason, setReason] = useState('')
   const [actionError, setActionError] = useState('')
@@ -677,6 +680,11 @@ export function ModificationRequestsView({
   // A default-approved request needs no human decision even if a server bug
   // offered one: the contract fixes its actions at none, and the UI refuses to
   // render a consent/approve/reject/cancel button for it.
+  const visibleRows = rows.filter(
+    (row) =>
+      matchRequest(row.request.metadata, keyword) &&
+      (!mine || (row.decidable && !row.request.status?.defaultApproval && isActive(row) && row.request.status?.phase !== 'Executing')),
+  )
   const decidableCount = rows.filter((entry) => entry.decidable && !entry.request.status?.defaultApproval).length
   const readonlyCount = rows.filter((entry) => !entry.decidable && !entry.request.status?.defaultApproval).length
   const detailActions = detail && !detail.request.status?.defaultApproval ? modificationViewActions(detail.actions) : []
@@ -765,16 +773,22 @@ export function ModificationRequestsView({
       <Panel>
         <PanelToolbar
           start={
-            <Select
-              aria-label="按阶段筛选修改申请"
-              className="w-44"
-              value={phase}
-              onChange={setPhase}
-              options={PHASE_FILTERS.map((value) => ({
-                value,
-                label: value ? MODIFICATION_PHASE_LABELS[value] || value : '全部阶段',
-              }))}
-            />
+            <Space wrap>
+              <Button aria-pressed={mine} type={mine ? 'primary' : 'default'} onClick={() => setMine(!mine)}>
+                待我处理
+              </Button>
+              <Input allowClear placeholder="按编号、空间或 UID 查找" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
+              <Select
+                aria-label="按阶段筛选修改申请"
+                className="w-44"
+                value={phase}
+                onChange={setPhase}
+                options={PHASE_FILTERS.map((value) => ({
+                  value,
+                  label: value ? MODIFICATION_PHASE_LABELS[value] || value : '全部阶段',
+                }))}
+              />
+            </Space>
           }
           end={
             <Button
@@ -792,12 +806,15 @@ export function ModificationRequestsView({
         <Table<AgentModificationRequestView>
           rowKey={(view) => view.request.metadata.uid || `${view.request.metadata.namespace}/${view.request.metadata.name}`}
           loading={requests.isLoading}
-          dataSource={rows}
+          dataSource={visibleRows}
           pagination={false}
           size="small"
           scroll={{ x: 980 }}
           locale={{
-            emptyText: '暂无与你相关的修改申请；AI 在会话中提交修改工具调用后会出现在这里，命中会话默认审批的申请会自动执行并显示在这里。',
+            emptyText:
+              mine || keyword || phase
+                ? '没有匹配的修改申请'
+                : '暂无与你相关的修改申请；AI 在会话中提交修改工具调用后会出现在这里，命中会话默认审批的申请会自动执行并显示在这里。',
           }}
           columns={[
             {

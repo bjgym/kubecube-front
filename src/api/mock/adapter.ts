@@ -3493,7 +3493,17 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   if (path === '/api/v1/cube/changerequests' && method === 'GET') {
     const ns = text(params.namespace)
     rejectGrainUnsupported(config, 'change requests', text(params.cluster), ns)
-    const items = agentChangeRequests.filter((entry) => !ns || entry.metadata.namespace === ns)
+    const caller = mockModificationUser()
+    const items = agentChangeRequests
+      .filter((entry) => !ns || entry.metadata.namespace === ns)
+      .map((entry) => ({
+        ...entry,
+        canApprove:
+          entry.status?.phase === 'Pending' &&
+          !!entry.status.requester &&
+          entry.status.requester !== caller &&
+          !entry.status.approvals?.some((a) => a.user === caller),
+      }))
     return response(config, { items: clone(items), total: items.length })
   }
   const changeRequestMatch = path.match(/^\/api\/v1\/cube\/changerequests\/([^/]+)\/([^/]+)(?:\/(approve|reject|land|cancel))?$/)

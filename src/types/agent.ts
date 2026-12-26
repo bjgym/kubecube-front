@@ -742,6 +742,8 @@ export interface AgentChangeRequestStatus {
 }
 
 export interface AgentChangeRequest {
+  /** Optional caller-specific hint from the list endpoint. */
+  canApprove?: boolean
   apiVersion?: string
   kind?: string
   metadata: KubeMetadata

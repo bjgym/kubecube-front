@@ -66,6 +66,21 @@ afterEach(() => {
 })
 
 describe('change request decisions', () => {
+  it('filters on the server approval hint without treating missing hints as permission', async () => {
+    const api = changeApi([
+      { ...change('can-vote', 'Pending'), canApprove: true },
+      { ...change('read-only', 'Pending'), canApprove: false },
+      change('legacy', 'Pending'),
+    ])
+    render(withClient(queryClient(), <ChangeRequestsView api={api} />))
+    expect(await screen.findByText('can-vote')).toBeTruthy()
+    expect(action('approve-read-only').disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '待我处理' }))
+    expect(screen.queryByText('read-only')).toBeNull()
+    expect(screen.queryByText('legacy')).toBeNull()
+    expect(screen.getByText('can-vote')).toBeTruthy()
+    expect(api.approveChangeRequest).not.toHaveBeenCalled()
+  })
   it('confirms the exact change before recording an approval', async () => {
     const api = changeApi([change('change-pending', 'Pending')])
     render(withClient(queryClient(), <ChangeRequestsView api={api} />))
