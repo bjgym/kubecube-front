@@ -17,7 +17,8 @@ import { deletionNoticedAt, namespaceHealthOf, rebuildPatch } from './namespace-
 import { userApi } from '@/api/auth'
 import { memberRows, projectNamespace } from './member-row'
 import { projectTenant } from './member-row'
-import { projectCreateResource, projectsForTenant } from './tenant-project'
+import { spaceRow } from '../platform-cluster/space-row'
+import { linkedSpaceNames, projectCreateResource, projectsForTenant } from './tenant-project'
 
 type ManagementTab = 'tenant' | 'project'
 type ScopeKind = 'tenants' | 'projects'
@@ -202,6 +203,15 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
     queryFn: () => userApi.list({ pageNum: 1, pageSize: 1000 }),
   })
   const id = name(target?.item)
+  const tenantId = tab === 'project' && target ? projectTenant(target.item) : id
+  const linkedSpaces = useQuery({
+    queryKey: ['deletion-spaces', control, tenantId],
+    enabled: reviewing && Boolean(tenantId),
+    queryFn: () => clusterApi.subnamespaces({ tenant: tenantId, pageNum: 1, pageSize: 10000 }),
+    retry: false,
+  })
+  const managed = linkedSpaceNames((linkedSpaces.data?.items || []).map(spaceRow), tenantId, tab === 'project' ? id : undefined)
+  const inventoryPartial = !linkedSpaces.isSuccess || (linkedSpaces.data.total ?? 0) > linkedSpaces.data.items.length
   const linked = tab === 'project' ? (target ? [target.item] : []) : projects.filter((row) => projectTenant(row) === id)
   const projectIds = new Set(linked.map(name))
   const spaces = new Set(
@@ -223,6 +233,7 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
   ].flat()
   const visibleMembers = [...new Set(relevant.map((m) => m.user))]
   const limited =
+    inventoryPartial ||
     accounts.isError ||
     namespacesQuery.isError ||
     projectsQuery.isError ||
@@ -359,7 +370,8 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
         okText="确认删除"
         okButtonProps={{
           danger: true,
-          disabled: !id || typed !== id || accounts.isFetching || projectsQuery.isFetching || namespacesQuery.isFetching,
+          disabled:
+            !id || typed !== id || linkedSpaces.isFetching || accounts.isFetching || projectsQuery.isFetching || namespacesQuery.isFetching,
         }}
         onCancel={() => setTarget(undefined)}
         onOk={() => {
@@ -371,7 +383,7 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
           type="warning"
           title="删除可能同时移除关联数据，无法撤销"
           description={
-            (limited ? '部分查询失败或列表不完整。' : '') + '仅列管控集群中可见的关联项，其他集群、纳管空间及内部资源影响未知，请先核查。'
+            (limited ? '部分查询失败或列表不完整。' : '') + '仅列当前可见的关联项。不可达集群、受限集群和空间内部资源的影响未知，请先核查。'
           }
         />
         <div className="max-h-60 overflow-auto [overflow-wrap:anywhere]">
@@ -380,6 +392,10 @@ export function TenantProjectPage({ ctx, tab }: { ctx: Context; tab: ManagementT
           </p>
           <p>项目 · {[...projectIds].join('、') || '未发现'}</p>
           <p>关联命名空间 · {[...spaces].join('、') || '未发现'}</p>
+          <p>
+            跨集群纳管空间 · {linkedSpaces.isFetching ? '查询中' : managed.join('、') || (inventoryPartial ? '未知' : '可见范围内未发现')}
+          </p>
+          {tenantId && linkedSpaces.isError && <Button onClick={() => void linkedSpaces.refetch()}>重新读取纳管空间</Button>}
           <p>成员 · {accounts.isFetching ? '查询中' : visibleMembers.join('、') || '未发现'}</p>
         </div>
         <label>

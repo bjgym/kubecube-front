@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { projectCreateResource, projectsForTenant } from '@/plugins/platform-org/tenant-project'
+import { linkedSpaceNames, projectCreateResource, projectsForTenant } from '@/plugins/platform-org/tenant-project'
 import type { KubeResource } from '@/types/api'
 
 describe('projectCreateResource', () => {
@@ -37,4 +37,19 @@ describe('projectsForTenant', () => {
     expect(projectsForTenant(projects, '').map((item) => item.metadata.name)).toEqual(['shop', 'data'])
     expect(projectsForTenant(projects, 'data-ai').map((item) => item.metadata.name)).toEqual(['data'])
   })
+})
+
+it('shows adopted spaces in each cluster without mixing tenants or projects', () => {
+  const first = { cluster: 'a', namespace: 'production', tenant: 'shop', project: 'web', unmanaged: false, level: 'space' }
+  const rows = [
+    first,
+    { ...first, cluster: 'b' },
+    { ...first, cluster: 'c', unmanaged: true },
+    { ...first, cluster: 'd', tenant: 'ops' },
+    { ...first, cluster: 'e', project: 'jobs' },
+    { ...first, cluster: 'f', level: 'tenant' },
+  ]
+  expect(linkedSpaceNames(rows, 'shop', 'web')).toEqual(['a/production', 'b/production'])
+  expect(linkedSpaceNames(rows, 'shop')).toEqual(['a/production', 'b/production', 'e/production'])
+  expect(linkedSpaceNames(rows, '')).toEqual([])
 })

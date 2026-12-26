@@ -40,3 +40,27 @@ export function projectsForTenant(projects: readonly KubeResource[], tenant: str
   if (!tenant) return [...projects]
   return projects.filter((project) => projectTenant(project) === tenant)
 }
+
+/** Report the full cluster/namespace identity, even for identically named spaces. */
+export function linkedSpaceNames(
+  rows: readonly { tenant: string; project: string; cluster: string; namespace: string; unmanaged: boolean; level: string }[],
+  tenant: string,
+  project?: string,
+) {
+  if (!tenant) return []
+  return [
+    ...new Set(
+      rows
+        .filter(
+          (row) =>
+            !row.unmanaged &&
+            (!row.level || row.level === 'space') &&
+            row.tenant === tenant &&
+            (!project || row.project === project) &&
+            row.namespace &&
+            row.cluster,
+        )
+        .map((row) => row.cluster + '/' + row.namespace),
+    ),
+  ].sort()
+}
