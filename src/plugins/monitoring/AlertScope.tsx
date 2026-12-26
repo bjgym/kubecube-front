@@ -44,7 +44,9 @@ export function AlertScope({
     ? (clusterName ?? (selection || scope.cluster || scope.clusters.find((item) => !item.isMemberCluster)?.clusterName || ''))
     : scope.cluster
   const project = scope.projects.find((item) => item.metadata.name === scope.project)
-  const namespace = alertNamespace({ platform, projectNamespace: projectNamespaceOf(project), namespace: scope.namespace })
+  const projectNamespace = projectNamespaceOf(project)
+  const fallback = !platform && !projectNamespace
+  const namespace = alertNamespace({ platform, projectNamespace, namespace: scope.namespace })
   if (!showPicker && (!cluster || !namespace)) return <ErrorState title="请先选择可用的集群和项目" tone="warning" />
   const context = (
     <>
@@ -61,7 +63,8 @@ export function AlertScope({
       {context}
       <span className="max-sm:block">
         <span className="max-sm:hidden"> · </span>命名空间 {namespace}
-        <Tooltip title={alertNamespaceHint(namespace, platform)} trigger={['hover', 'focus', 'click']}>
+        <span>（{platform ? '平台固定空间' : fallback ? '项目空间不可用，已回退到当前空间，仅在此空间读写' : '项目共享空间'}）</span>
+        <Tooltip title={alertNamespaceHint(namespace, platform, fallback)} trigger={['hover', 'focus', 'click']}>
           <Button type="text" size="small" aria-label="告警范围说明" icon={<Info size={14} />} />
         </Tooltip>
       </span>

@@ -4217,7 +4217,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
         )
       )
         fail(config, 409, `${resourceName(item)} 已存在`)
-      collection.push(item)
+      if (params.dryRun !== 'All') collection.push(item)
       return response(config, item)
     }
     if ((method === 'PUT' || method === 'PATCH') && !isCollection) {

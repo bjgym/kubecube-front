@@ -65,6 +65,19 @@ async function open(page: Page, path: string, scenario = '', params = 'online-sh
       }
       if (/\/(query|audit|_search|prometheusrules|alertmanagerconfigs)(\/|$)/.test(url))
         await browser.observeRequest({ url, params, body: req.data ? JSON.parse(req.data) : undefined })
+      if (scenario === 'rule' && url.includes('/prometheusrules/') && req.method.toLowerCase() === 'get') fail('read-rule')
+      if (scenario === 'receiver' && url.endsWith('/alertmanagerconfigs') && req.method.toLowerCase() === 'get') {
+        const response = await mock(req)
+        const config = response.data.items[0]
+        if (!first.has('seed')) {
+          first.add('seed')
+          config.spec.receivers = [
+            { name: 'feishu-oncall', webhookConfigs: [{ url: 'https://example.invalid/notify', sendResolved: true }] },
+            { name: 'backup', emailConfigs: [{ to: 'backup@example.com' }] },
+          ]
+        }
+        return response
+      }
       if (url.endsWith('/dashboards')) return ok({ items: [dashboard('first'), dashboard('second')] })
       if (url.includes('/dashboards/')) {
         if (scenario === 'fallback') fail('dashboard')
@@ -218,4 +231,82 @@ test('first log failure and field help failure are independent; export stays blo
   await expect(button).toBeEnabled()
   await expect(page.getByText(/检索成功于/)).toBeVisible()
   await expect(page.getByText(/日志字段建议读取失败/)).toBeVisible()
+})
+
+test('rule load failure prevents writes and editing, manual draft and removals can be recovered', async ({ page }) => {
+  const calls = await open(page, '/control/PrometheusRule/shop-service-alerts/edit', 'rule')
+  const save = page.locator('main').getByRole('button', { name: /^保\s*存$/ })
+  await expect(page.getByText('告警规则加载失败')).toBeVisible()
+  await expect(save).toHaveCount(0)
+  await page
+    .locator('main')
+    .getByRole('button', { name: /重\s*试/ })
+    .click()
+  const group = page.getByPlaceholder('规则组名称')
+  await expect(group).toHaveValue('availability')
+  await group.fill('ops')
+  await page.getByRole('button', { name: '重新加载' }).click()
+  await expect(page.getByRole('dialog')).toContainText('availability → ops')
+  await page.getByRole('button', { name: '继续编辑' }).click()
+  await expect(group).toHaveValue('ops')
+  const prom = page.getByLabel('PromQL 表达式', { exact: true }).first()
+  await prom.fill('up == 0')
+  await page.getByText('普通模式', { exact: true }).click()
+  await page.getByPlaceholder('指标 record').fill('node_up')
+  await page.getByPlaceholder('阈值').fill('1')
+  await page.getByText('PromQL', { exact: true }).click()
+  await expect(prom).toHaveValue('up == 0')
+  await page.getByText('告警说明与额外标签（可选）').first().click()
+  const labels = page.getByLabel(/额外 Labels/).first()
+  await labels.pressSequentially('owner=ops')
+  await labels.press('Enter')
+  await labels.pressSequentially('owner=duplicate')
+  await expect(labels).toHaveValue('owner=ops\nowner=duplicate')
+  await save.click()
+  await expect(page.getByText(/重复键 owner/).first()).toBeVisible()
+  expect(calls.filter((c) => c.url.includes('/prometheusrules/') && c.body)).toHaveLength(0)
+  await labels.fill('owner=ops\ntier=web')
+  await page.getByRole('button', { name: '添加规则', exact: true }).click()
+  await page.getByRole('button', { name: '移除规则' }).first().click()
+  await page.getByRole('button', { name: '撤销移除' }).click()
+  await expect(prom).toHaveValue('up == 0')
+  await page.getByRole('button', { name: '移除规则' }).last().click()
+  await save.click()
+  await expect.poll(() => calls.filter((c) => c.url.includes('/prometheusrules/') && c.body).length).toBe(1)
+  expect(calls.find((c) => c.url.includes('/prometheusrules/') && c.body)?.body).toMatchObject({
+    spec: { groups: [{ name: 'ops', rules: [{ expr: 'up == 0', labels: { owner: 'ops', tier: 'web' } }] }] },
+  })
+})
+test('receiver routing and channel checks do not modify the backup destination', async ({ page }) => {
+  const calls = await open(page, '/control/AlertmanagerConfig/list', 'receiver')
+  await page
+    .locator('main')
+    .getByRole('button', { name: /编\s*辑/ })
+    .first()
+    .click()
+  const dialog = page.getByRole('dialog')
+  const hook = page.getByPlaceholder('https://hooks.example.com/alert')
+  await expect(hook).toHaveValue('https://example.invalid/notify')
+  await dialog.getByRole('combobox').first().click()
+  await page.locator('.ant-select-item-option').filter({ hasText: 'backup' }).click()
+  await expect(dialog).toContainText('默认路由发往 backup')
+  await expect(dialog).toContainText('正在编辑接收人 feishu-oncall')
+  await hook.fill('bad url')
+  await dialog.getByRole('button', { name: '预检此渠道' }).click()
+  await expect(dialog).toContainText('请输入完整的 HTTP')
+  await hook.fill('https://example.invalid/fixed')
+  await dialog.getByRole('button', { name: '预检此渠道' }).click()
+  await expect(dialog).toContainText('服务端配置校验通过')
+  expect(calls.filter((c) => c.body && c.url.includes('/alertmanagerconfigs')).map((c) => c.params?.dryRun)).toEqual(['All'])
+  await dialog.getByRole('button', { name: '保存策略组' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(calls.find((c) => c.url.endsWith('/alertmanagerconfigs/shop-notifications'))?.body).toMatchObject({
+    spec: {
+      route: { receiver: 'backup' },
+      receivers: [
+        { name: 'feishu-oncall', webhookConfigs: [{ url: 'https://example.invalid/fixed' }] },
+        { name: 'backup', emailConfigs: [{ to: 'backup@example.com' }] },
+      ],
+    },
+  })
 })

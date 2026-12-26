@@ -46,6 +46,7 @@ export function projectNamespaceOf(project: KubeResource | undefined): string {
  * indistinguishable from a project with no rules; the page states the namespace
  * it used so the operator can see which of the two happened.
  */
-export function alertNamespaceHint(namespace: string, platform: boolean): string {
+export function alertNamespaceHint(namespace: string, platform: boolean, fallback = false): string {
+  if (!platform && fallback) return '项目命名空间不可用，当前仅读写所选空间 ' + namespace + '，无法确认项目共享范围。'
   return platform ? `平台侧告警对象读取自 ${namespace}` : `项目侧告警对象读取自 ${namespace}；同一项目下的所有空间共享这套规则`
 }

@@ -225,9 +225,60 @@ export function buildAlertmanagerSpec({
  * silent until an alert never arrives. The Vue editor refused this.
  */
 export function channelIsDeliverable(channel: AlertReceiverForm): boolean {
-  if (channel.type === 'wechat') return Boolean(channel.toUser || channel.toParty || channel.toTag)
-  if (channel.type === 'email') return Boolean(channel.to)
-  return Boolean(channel.url)
+  if (channel.type === 'wechat') return [channel.toUser, channel.toParty, channel.toTag].some((value) => value?.trim())
+  if (channel.type === 'email') return Boolean(channel.to?.trim())
+  return Boolean(channel.url?.trim())
+}
+
+function validAddress(value: string) {
+  try {
+    const url = new URL(value)
+    return ['http:', 'https:'].includes(url.protocol) && !!url.hostname && !/\s/.test(value)
+  } catch {
+    return false
+  }
+}
+const emailAddress = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/
+export function channelProblem(channel: AlertReceiverForm): string | null {
+  if (!channelIsDeliverable(channel)) return '缺少目标，请填写接收人或地址'
+  if (channel.type === 'webhook') {
+    if (!validAddress(channel.url)) return '请输入完整的 HTTP 或 HTTPS Webhook 地址'
+    if (channel.maxAlerts !== null && channel.maxAlerts !== undefined && (!Number.isInteger(channel.maxAlerts) || channel.maxAlerts < 0))
+      return '最大告警数必须是非负整数'
+    return null
+  }
+  if (!!channel.secretName !== !!channel.secretKey) return 'Secret 名称和键需要一起填写'
+  if (channel.secretName && (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(channel.secretName) || !/^[\w.-]+$/.test(channel.secretKey)))
+    return 'Secret 名称或键格式无效'
+  if (channel.type === 'email') {
+    if (channel.to.split(',').some((address) => !emailAddress.test(address.trim()))) return '收件人邮箱格式无效，多个地址请用英文逗号分隔'
+    if (channel.from && !emailAddress.test(channel.from)) return '发件人邮箱格式无效'
+    if (channel.smarthost) {
+      const parts = /^(?:[^\s:]+|\[[a-f0-9:]+\]):(\d+)$/i.exec(channel.smarthost)
+      if (!parts || Number(parts[1]) < 1 || Number(parts[1]) > 65535) return '请填写 SMTP 主机和有效端口，例如 smtp.example.com:465'
+    }
+    if (channel.authPassword && channel.secretName) return '请只选择一种 SMTP 凭据方式'
+    if ((channel.authPassword || channel.secretName) && !channel.authUsername?.trim()) return '使用 SMTP 凭据时请填写用户名'
+  } else {
+    if (channel.apiURL && !validAddress(channel.apiURL)) return '企业微信 API URL 必须是完整的 HTTP 或 HTTPS 地址'
+    for (const value of [channel.toUser, channel.toParty, channel.toTag])
+      if (value && value.split('|').some((item) => !item.trim())) return '接收人列表中存在空项'
+    if ([channel.toParty, channel.toTag].some((ids) => ids && !/^\d+(?:\|\d+)*$/.test(ids))) return '部门和标签 ID 请用数字，多项用 | 分隔'
+    if (channel.agentID && !/^\d+$/.test(channel.agentID)) return 'AgentID 必须为数字'
+    if (
+      [channel.corpID, channel.agentID, channel.secretName].some(Boolean) &&
+      !(channel.corpID?.trim() && channel.agentID && channel.secretName)
+    )
+      return '自定义企业应用需同时填写 CorpID、AgentID 和 Secret'
+  }
+  return null
+}
+
+export function channelSummary(channels: AlertReceiverForm[]) {
+  const labels = { wechat: '企业微信', email: '邮件', webhook: 'Webhook' }
+  return channels.length
+    ? channels.map((c) => labels[c.type] + (c.sendResolved ? '（含恢复）' : '（仅告警）')).join('、')
+    : '无受支持的通知渠道'
 }
 
 /** The reason a save is refused, or null when the configuration can notify. */
@@ -239,5 +290,9 @@ export function receiverProblem(channels: AlertReceiverForm[]): string | null {
   // the operator configured a channel and expects it to fire.
   const empty = channels.length - deliverable.length
   if (empty) return `有 ${empty} 个渠道没有填写目标，保存后不会生效；请补全或移除它们`
+  for (const [index, channel] of channels.entries()) {
+    const problem = channelProblem(channel)
+    if (problem) return '渠道 ' + (index + 1) + ' · ' + problem
+  }
   return null
 }

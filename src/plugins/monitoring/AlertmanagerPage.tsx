@@ -4,7 +4,9 @@ import { Alert, Button, Collapse, Form, Input, InputNumber, Modal, Select, Space
 import type { TableColumnsType } from 'antd'
 import { Bell, Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import { resourceApi } from '@/api/resource'
+import { resourceApi, resourcePath } from '@/api/resource'
+import { request } from '@/api/http'
+import { formatDate } from '@/utils/format'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { EmptyState, ErrorState } from '@/shell/components/feedback.tsx'
 import { FieldGrid, Panel, PanelBody, PanelToolbar } from '@/shell/components/primitives.tsx'
@@ -16,6 +18,8 @@ import {
   newAlertReceiver,
   type AlertReceiverForm,
   type AlertRouteForm,
+  channelProblem,
+  channelSummary,
   receiverProblem,
 } from '@/domain/alertmanager'
 import { alertmanagerConfigDefinition } from './AlertRulePage'
@@ -60,6 +64,64 @@ function ReceiverTags({ item, compact = false }: { item: KubeResource; compact?:
   )
 }
 
+function ChannelCheck({ target, channel }: { target: AlertTarget; channel: AlertReceiverForm }) {
+  const [checking, setChecking] = useState(false)
+  const [result, setResult] = useState<{ message: string; ok: boolean; at: string }>()
+  const check = async () => {
+    if (checking || target.refreshing) return
+    const { cluster, namespace } = target
+    const complete = (message: string, ok = false) => setResult({ message, ok, at: formatDate(new Date().toISOString(), true) })
+    const invalid = channelProblem(channel)
+    if (invalid) return complete(invalid)
+    setChecking(true)
+    try {
+      if (channel.type !== 'webhook' && channel.secretName) {
+        try {
+          const secret = await resourceApi.get(
+            { kind: 'Secret', plural: 'secrets', version: 'v1', namespaced: true },
+            { cluster, namespace, name: channel.secretName },
+          )
+          const data = record(secret.data)
+          if (!Object.hasOwn(data, channel.secretKey) || !data[channel.secretKey])
+            return complete('Secret 中找不到指定的有效键，请核对名称、键和空间。')
+        } catch {
+          return complete('无法读取引用的 Secret，请确认其存在并检查当前空间的读取权限。')
+        }
+      }
+      // Server-side admission only. Never contact endpoints or publish a synthetic alert.
+      const spec = buildAlertmanagerSpec({ receiverName: 'channel-preview', channels: [channel], route: {} })
+      await request({
+        url: resourcePath(alertmanagerConfigDefinition, { cluster, namespace }),
+        method: 'POST',
+        params: { dryRun: 'All', fieldValidation: 'Strict' },
+        silent: true,
+        data: {
+          apiVersion: 'monitoring.coreos.com/v1alpha1',
+          kind: 'AlertmanagerConfig',
+          metadata: { name: 'channel-preview-' + Date.now().toString(36), namespace },
+          spec,
+        },
+      })
+      complete('服务端配置校验通过 · ' + (channel.sendResolved ? '发送告警和恢复通知' : '仅发送告警'), true)
+    } catch (error) {
+      complete('服务端未通过预检，检查渠道字段、引用和创建权限。' + (record(error).status ? ' HTTP ' + record(error).status : ''))
+    } finally {
+      setChecking(false)
+    }
+  }
+  return (
+    <div className="mt-3 grid gap-2">
+      <div>
+        <Button size="small" disabled={target.refreshing} loading={checking} onClick={() => void check()}>
+          预检此渠道
+        </Button>
+        <Typography.Text type="secondary"> 检查格式、凭据引用与集群接纳规则。不会保存或试发，无法验证实际投递。</Typography.Text>
+      </div>
+      {result && <Alert type={result.ok ? 'success' : 'error'} message={result.message} description={'最近验证 ' + result.at} />}
+    </div>
+  )
+}
+
 function AlertmanagerList({ platform, target }: { platform: boolean; target: AlertTarget }) {
   const { cluster: targetCluster, namespace, refreshing } = target
   const compact = useCompactLayout(800)
@@ -72,6 +134,18 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
   const [editing, setEditing] = useState<KubeResource>()
   const [form] = Form.useForm<ConfigFormValues>()
   const receiverNameValue = Form.useWatch('receiverName', form) || ''
+  const routeName = Form.useWatch('routeReceiver', form) || ''
+  const draftChannels = Form.useWatch('channels', form) as AlertReceiverForm[] | undefined
+  const [revision, setRevision] = useState(0)
+  const routed =
+    routeName === receiverNameValue
+      ? draftChannels
+      : alertReceiversToForm(
+          (Array.isArray(editing?.spec?.receivers) ? editing.spec.receivers : []).find(
+            (entry: Record<string, unknown>) => entry.name === routeName,
+          ),
+        )
+
   const configsQuery = useQuery({
     queryKey: ['alertmanager-configs', targetCluster, namespace],
     queryFn: () =>
@@ -88,6 +162,8 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
   const failedWithoutData = configsQuery.isError && !configsQuery.data
   const saveMutation = useMutation({
     mutationFn: async (values: ConfigFormValues) => {
+      const problem = receiverProblem(values.channels || [])
+      if (problem) throw new Error(problem)
       // Both edits and creates land on the spec the config already has: an
       // unedited open-then-save must not drop the receiver's other channels,
       // its sibling receivers, or a route field the form never showed.
@@ -102,7 +178,10 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
         return resourceApi.patch(
           alertmanagerConfigDefinition,
           { cluster: targetCluster, namespace, name: editing.metadata.name },
-          { spec: { route: spec.route, receivers: spec.receivers } },
+          {
+            ...(editing.metadata.resourceVersion ? { metadata: { resourceVersion: editing.metadata.resourceVersion } } : {}),
+            spec: { route: spec.route, receivers: spec.receivers },
+          },
           'merge',
         )
       return resourceApi.create(
@@ -124,7 +203,9 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['alertmanager-configs', targetCluster, namespace] }),
   })
   const edit = (item: KubeResource) => {
+    form.resetFields()
     setEditing(item)
+    setRevision((value) => value + 1)
     const spec = record(item.spec)
     const receivers = Array.isArray(spec.receivers) ? (spec.receivers as Record<string, any>[]) : []
     const route = record(spec.route)
@@ -273,7 +354,11 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
             emptyText: failedWithoutData ? (
               <ErrorState
                 title={`${resourceLabel}加载失败`}
-                description={userFacingError(configsQuery.error)}
+                description={
+                  record(configsQuery.error).status === 403
+                    ? '无权查看此范围，请联系管理员授予查看通知配置的权限，或切换有权限的集群。'
+                    : userFacingError(configsQuery.error)
+                }
                 onRetry={() => void configsQuery.refetch()}
               />
             ) : term ? (
@@ -343,6 +428,11 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
           className="grid min-w-0 grid-cols-1 gap-4 [&_.ant-form-item]:!mb-0"
           onFinish={(values) => {
             if (refreshing) return
+            const problem = receiverProblem(values.channels || [])
+            if (problem) {
+              void message.warning(problem)
+              return
+            }
             saveMutation.mutate(values, {
               onSuccess: () => {
                 void message.success(`${resourceLabel}${editing ? '已更新' : '已创建'}`)
@@ -352,6 +442,7 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
             })
           }}
           onValuesChange={(changed) => {
+            if (changed.channels) setRevision((value) => value + 1)
             if (changed.receiverName !== undefined) form.setFieldsValue({ routeReceiver: changed.receiverName })
           }}
         >
@@ -378,6 +469,24 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
               />
             </Form.Item>
           </FieldGrid>
+          <Alert
+            type={routeName !== receiverNameValue ? 'warning' : 'info'}
+            message={'正在编辑接收人 ' + receiverNameValue + ' · ' + channelSummary(draftChannels || [])}
+            description={
+              <div>
+                <div>
+                  默认路由发往 {routeName || '未指定'} · {channelSummary(routed || [])}
+                </div>
+                {routeName !== receiverNameValue && (
+                  <div>
+                    切换默认路由不会切换下方编辑对象。保存只更新 {receiverNameValue} 的渠道，保留 {routeName} 原有渠道。
+                  </div>
+                )}
+              </div>
+            }
+          />
+          {saveMutation.isError && <Alert type="error" message="保存通知配置失败" description={userFacingError(saveMutation.error)} />}
+
           <Collapse
             size="small"
             items={[
@@ -412,7 +521,11 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
                 {fields.map((field, index) => (
                   <Panel key={field.key}>
                     <PanelToolbar
-                      start={<Typography.Text strong>通知渠道 {index + 1}</Typography.Text>}
+                      start={
+                        <Typography.Text strong>
+                          {receiverNameValue} · 通知渠道 {index + 1}
+                        </Typography.Text>
+                      }
                       end={
                         <Button type="text" danger icon={<Trash2 size={13} />} onClick={() => remove(field.name)}>
                           移除
@@ -505,6 +618,9 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
                           }}
                         </Form.Item>
                       </FieldGrid>
+                      {draftChannels?.[index] && (
+                        <ChannelCheck key={revision + '-' + index} channel={draftChannels[index]} target={target} />
+                      )}
                     </PanelBody>
                   </Panel>
                 ))}

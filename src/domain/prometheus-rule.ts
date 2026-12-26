@@ -24,6 +24,9 @@ export interface EditableRule {
   labels: RuleKeyValue[]
   /** `annotations` minus summary/description/runbook_url/extendInfo. */
   annotations: RuleKeyValue[]
+  labelsText?: string
+  annotationsText?: string
+  manualEdited?: boolean
 }
 
 export interface EditableGroup {
@@ -110,8 +113,8 @@ export function ruleGroupsFromResource(resource: { spec?: unknown }): EditableGr
               summary: String(annotations.summary || ''),
               description: String(annotations.description || ''),
               runbookUrl: String(annotations.runbook_url || ''),
-              labels: keyValues(rule.labels, ['severity']),
-              annotations: keyValues(annotations, ANNOTATION_OWNED),
+              labels: keyValues(rule.labels, rule.record ? [] : ['severity']),
+              annotations: keyValues(annotations, rule.record ? [] : ANNOTATION_OWNED),
             }
           })
         : [blankRule()],
@@ -119,8 +122,45 @@ export function ruleGroupsFromResource(resource: { spec?: unknown }): EditableGr
   })
 }
 
-function pairs(rows: RuleKeyValue[]): Record<string, string> {
-  return Object.fromEntries(rows.filter((row) => row.key).map((row) => [row.key, row.value]))
+export function rulePairs(raw: string | undefined, rows: RuleKeyValue[], owned: string[], label: string) {
+  const pairs: [string, string][] = []
+  const seen = new Set<string>()
+  const lines = raw === undefined ? rows.map((row) => row.key + '=' + row.value) : raw.split('\n')
+  for (const [i, line] of lines.entries()) {
+    if (!line.trim()) continue
+    const eq = line.indexOf('=')
+    const key = line.slice(0, eq).trim()
+    const prefix = label + ' 第 ' + (i + 1) + ' 行'
+    if (eq <= 0 || !key) throw new Error(prefix + ' 请按 key=value 输入')
+    if (owned.includes(key)) throw new Error(prefix + ' 的 ' + key + ' 已由专用字段管理，请在该字段修改')
+    if (seen.has(key)) throw new Error(prefix + ' 重复键 ' + key + '，将覆盖前值，请只保留一项')
+    pairs.push([key, line.slice(eq + 1)])
+    seen.add(key)
+  }
+  return Object.fromEntries(pairs) as Record<string, string>
+}
+export function manualRuleExpression(rule: EditableRule) {
+  return rule.manualEdited || rule.expr ? rule.expr : normalRuleExpression(rule.normal)
+}
+export function changedRuleGroups(initial: EditableGroup[], current: EditableGroup[]) {
+  const changes: string[] = []
+  for (const before of initial) {
+    const after = current.find((item) => item.id === before.id)
+    if (!after) {
+      changes.push('已移除规则组 ' + before.name)
+      continue
+    }
+    if (JSON.stringify(before) === JSON.stringify(after)) continue
+    const fields: string[] = []
+    if (before.name !== after.name) fields.push('名称 ' + before.name + ' → ' + after.name)
+    if (before.interval !== after.interval) fields.push('间隔 ' + (before.interval || '默认') + ' → ' + (after.interval || '默认'))
+    if (before.rules.length !== after.rules.length) fields.push('数量 ' + before.rules.length + ' → ' + after.rules.length)
+    const rules = after.rules.filter((r) => JSON.stringify(r) !== JSON.stringify(before.rules.find((old) => old.id === r.id)))
+    if (rules.length) fields.push('已编辑规则 ' + rules.map((r) => r.name || '未命名').join('、'))
+    changes.push('组 ' + before.name + ' · ' + fields.join(' · '))
+  }
+  for (const group of current) if (!initial.some((item) => item.id === group.id)) changes.push('新增组 ' + group.name)
+  return changes
 }
 
 /** Builds the PrometheusRule spec, keeping a group's interval and a rule's metadata. */
@@ -133,19 +173,20 @@ export function prometheusRuleSpec(groups: EditableGroup[]): { groups: Array<Rec
       rules: group.rules.map((rule) => {
         const expr = rule.kind === 'alert' && rule.mode === 'normal' ? normalRuleExpression(rule.normal) : rule.expr.trim()
         if (!rule.name.trim() || !expr.trim()) throw new Error(`规则“${rule.name || group.name}”缺少名称或表达式`)
+        const labels = rulePairs(rule.labelsText, rule.labels, rule.kind === 'alert' ? ['severity'] : [], 'Labels')
         const annotations: Record<string, string> = {
           ...(rule.kind === 'alert' && rule.summary.trim() ? { summary: rule.summary.trim() } : {}),
           ...(rule.kind === 'alert' && rule.description.trim() ? { description: rule.description.trim() } : {}),
           ...(rule.kind === 'alert' && rule.runbookUrl.trim() ? { runbook_url: rule.runbookUrl.trim() } : {}),
           ...(rule.kind === 'alert' && rule.mode === 'normal' ? { extendInfo: JSON.stringify(rule.normal) } : {}),
-          ...pairs(rule.annotations),
+          ...rulePairs(rule.annotationsText, rule.annotations, rule.kind === 'alert' ? ANNOTATION_OWNED : [], 'Annotations'),
         }
         return {
           [rule.kind]: rule.name.trim(),
           expr,
           ...(rule.kind === 'alert' ? { for: rule.duration || undefined } : {}),
-          ...(Object.keys(pairs(rule.labels)).length || rule.kind === 'alert'
-            ? { labels: { ...(rule.kind === 'alert' ? { severity: rule.severity } : {}), ...pairs(rule.labels) } }
+          ...(Object.keys(labels).length || rule.kind === 'alert'
+            ? { labels: { ...(rule.kind === 'alert' ? { severity: rule.severity } : {}), ...labels } }
             : {}),
           ...(Object.keys(annotations).length ? { annotations } : {}),
         }
