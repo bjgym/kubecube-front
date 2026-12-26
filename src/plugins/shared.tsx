@@ -132,8 +132,7 @@ export function NavItem({
   label: string
   icon?: ComponentType<{ size?: number }>
 }) {
-  const base = path.endsWith('/list') ? path.slice(0, -5) : path
-  const active = navProps.current === path || (Boolean(base) && navProps.current.startsWith(`${base}/`))
+  const active = navProps.containsActive
   const depth = navProps.depth ?? (navProps.nested ? 1 : 0)
   return (
     <button

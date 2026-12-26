@@ -14,6 +14,8 @@ export interface UiContribution<P = unknown> {
   parentId?: string
   label?: string
   path?: string
+  /** Additional exact paths that highlight this menu item without changing its destination or access policy. */
+  activePaths?: readonly string[]
   layout?: 'default' | 'full-width' | 'bare'
   showScope?: boolean
   policy?: PagePolicy

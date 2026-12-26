@@ -27,8 +27,20 @@ export const platformOrgPlugin: Plugin.Object<void> = {
     })
     const items = [
       { id: 'plat-user', label: '用户管理', path: '/platform/user/list', icon: UserRound },
-      { id: 'plat-role', label: '角色管理', path: '/platform/role/platform', icon: KeyRound },
-      { id: 'plat-tenant', label: '租户与项目', path: '/platform/tenant/tenant', icon: Building2 },
+      {
+        id: 'plat-role',
+        label: '角色管理',
+        path: '/platform/role/platform',
+        activePaths: ['/platform/role/tenant', '/platform/role/project'],
+        icon: KeyRound,
+      },
+      {
+        id: 'plat-tenant',
+        label: '租户与项目',
+        path: '/platform/tenant/tenant',
+        activePaths: ['/platform/tenant/project'],
+        icon: Building2,
+      },
       { id: 'plat-member', label: '成员管理', path: '/platform/member', icon: UserCog },
       { id: 'plat-bootstrap', label: '快速向导', path: '/platform/bootstrap', icon: FolderKanban },
     ]
@@ -40,6 +52,7 @@ export const platformOrgPlugin: Plugin.Object<void> = {
         parentId: 'plat-org',
         label: item.label,
         path: item.path,
+        activePaths: item.activePaths,
         component: (navProps) => (
           <NavItem
             navProps={navProps}

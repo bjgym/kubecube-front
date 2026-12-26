@@ -471,7 +471,7 @@ function renderMenuNodes(
       nested: depth > 0,
       depth,
       containsActive: entry.path
-        ? navPathActive(entry.path, navProps.current)
+        ? navPathActive(entry, navProps.current)
         : children.some((child) => subtreeContainsActive(child, all, navProps.current, nestedAncestors)),
       children: children.length ? (
         <div className="shell-nav-children">{renderMenuNodes(children, all, navProps, depth + 1, nestedAncestors)}</div>
@@ -488,13 +488,15 @@ function subtreeContainsActive(
   ancestors: ReadonlySet<string>,
 ): boolean {
   if (ancestors.has(entry.id)) return false
-  if (entry.path && navPathActive(entry.path, current)) return true
+  if (navPathActive(entry, current)) return true
   const nextAncestors = new Set(ancestors)
   nextAncestors.add(entry.id)
   return all.filter((child) => child.parentId === entry.id).some((child) => subtreeContainsActive(child, all, current, nextAncestors))
 }
 
-function navPathActive(path: string, current: string): boolean {
+function navPathActive({ path, activePaths }: UiContribution<NavMenuProps>, current: string): boolean {
+  if (!path) return false
+  if (activePaths?.includes(current)) return true
   const base = path.endsWith('/list') ? path.slice(0, -5) : path
   return current === path || (Boolean(base) && current.startsWith(`${base}/`))
 }
