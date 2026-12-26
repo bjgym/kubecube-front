@@ -78,6 +78,15 @@ export interface MiddlewareInstanceStatus {
   connection?: MiddlewareConnectionInfo
 }
 
+export interface NetworkDeployment {
+  cluster?: string
+  namespace?: string
+  status?: string
+  error?: string
+  connectivity?: string
+  resource_refs?: ResourceRef[]
+}
+
 export interface GatewayItem {
   id: number
   name: string
@@ -90,6 +99,7 @@ export interface GatewayItem {
   description?: string
   created_at: string
   updated_at?: string
+  deployment?: NetworkDeployment
 }
 
 export interface NetworkRouteItem {
@@ -104,6 +114,7 @@ export interface NetworkRouteItem {
   status: string
   created_at: string
   updated_at?: string
+  deployments?: { primary: NetworkDeployment; reverse?: NetworkDeployment }
 }
 
 export interface MiddlewarePreset {

@@ -490,12 +490,12 @@ export class AgentEnvApi {
     return this.request('POST', `/v1/gateways/${id}/deploy`, payload)
   }
 
-  undeployGateway(id: number, payload: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-    return this.request('POST', `/v1/gateways/${id}/undeploy`, payload)
+  undeployGateway(id: number, payload: Record<string, unknown> = {}, legacyCleaned = false): Promise<Record<string, unknown>> {
+    return this.request('POST', `/v1/gateways/${id}/undeploy${legacyCleaned ? '?legacy_cleaned=true' : ''}`, payload)
   }
 
-  deleteGateway(id: number): Promise<void> {
-    return this.request('DELETE', `/v1/gateways/${id}`)
+  deleteGateway(id: number, legacyCleaned = false): Promise<void> {
+    return this.request('DELETE', `/v1/gateways/${id}${legacyCleaned ? '?legacy_cleaned=true' : ''}`)
   }
 
   listNetworks(options?: RequestOptions): Promise<ListEnvelope<NetworkRouteItem>> {
@@ -518,8 +518,8 @@ export class AgentEnvApi {
     return this.request('POST', `/v1/networks/${id}/activate`, payload)
   }
 
-  deleteNetwork(id: number): Promise<void> {
-    return this.request('DELETE', `/v1/networks/${id}`)
+  deleteNetwork(id: number, legacyCleaned = false): Promise<void> {
+    return this.request('DELETE', `/v1/networks/${id}${legacyCleaned ? '?legacy_cleaned=true' : ''}`)
   }
 
   listMCPSessions(envId: string, options?: RequestOptions): Promise<ListEnvelope<MCPSession>> {
