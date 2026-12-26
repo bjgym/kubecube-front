@@ -1,5 +1,4 @@
 import { Alert } from 'antd'
-import { useState } from 'react'
 import { AgentEnvContextStore } from './domain/context'
 import type { AgentEnvScope, AgentEnvContext as AgentEnvContextValue } from './domain/context'
 import type { AgentEnvApi } from './domain/api'
@@ -30,6 +29,7 @@ export function AgentEnvConsole({
   api,
   scope,
   platformAdmin = false,
+  tenantAdmin = false,
   restricted = false,
   currentUser = '',
   activeView,
@@ -40,17 +40,19 @@ export function AgentEnvConsole({
   api: AgentEnvApi
   scope: AgentEnvScope
   platformAdmin?: boolean
+  tenantAdmin?: boolean
   restricted?: boolean
   currentUser?: string
   activeView: AgentEnvView
-  onNavigate: (view: AgentEnvView) => void
+  onNavigate: (view: AgentEnvView, envId?: string) => void
   /** The page query, so a deep link from a resource group can be read here and not in the router. */
   search?: string
   /** Opens the resource group a deep link came from, on the group's own page. */
   onOpenGroup?: (link: { cluster: string; namespace: string; name: string }) => void
 }) {
-  const [selectedEnvId, setSelectedEnvId] = useState('')
-  const context: AgentEnvContextValue = { api, scope, platformAdmin, restricted, currentUser }
+  const selectedEnvId = new URLSearchParams(search).get('envId') || ''
+  const setSelectedEnvId = (envId: string) => onNavigate(activeView, envId)
+  const context: AgentEnvContextValue = { api, scope, platformAdmin, tenantAdmin, restricted, currentUser }
 
   return (
     <AgentEnvContextStore.Provider value={context}>
@@ -70,14 +72,8 @@ export function AgentEnvConsole({
             context={context}
             selectedEnvId={selectedEnvId}
             onSelectEnvironment={setSelectedEnvId}
-            onOpenCredentials={(envId) => {
-              setSelectedEnvId(envId)
-              onNavigate('credentials')
-            }}
-            onOpenRuns={(envId) => {
-              setSelectedEnvId(envId)
-              onNavigate('runs')
-            }}
+            onOpenCredentials={(envId) => onNavigate('credentials', envId)}
+            onOpenRuns={(envId) => onNavigate('runs', envId)}
           />
         ) : null}
         {activeView === 'ai-environments' ? <AIEnvironmentsView context={context} search={search} onOpenGroup={onOpenGroup} /> : null}
@@ -89,12 +85,14 @@ export function AgentEnvConsole({
         {activeView === 'middleware-instances' ? <MiddlewareInstancesView context={context} /> : null}
         {activeView === 'gateways' ? <GatewaysView context={context} /> : null}
         {activeView === 'llm' ? (
-          <LLMConfigView context={context} selectedEnvId={selectedEnvId} onSelectEnvironment={setSelectedEnvId} />
+          <LLMConfigView key={selectedEnvId} context={context} selectedEnvId={selectedEnvId} onSelectEnvironment={setSelectedEnvId} />
         ) : null}
         {activeView === 'credentials' ? (
-          <CredentialsView context={context} selectedEnvId={selectedEnvId} onSelectEnvironment={setSelectedEnvId} />
+          <CredentialsView key={selectedEnvId} context={context} selectedEnvId={selectedEnvId} onSelectEnvironment={setSelectedEnvId} />
         ) : null}
-        {activeView === 'runs' ? <RunsView context={context} selectedEnvId={selectedEnvId} onSelectEnvironment={setSelectedEnvId} /> : null}
+        {activeView === 'runs' ? (
+          <RunsView key={selectedEnvId} context={context} selectedEnvId={selectedEnvId} onSelectEnvironment={setSelectedEnvId} />
+        ) : null}
       </section>
     </AgentEnvContextStore.Provider>
   )

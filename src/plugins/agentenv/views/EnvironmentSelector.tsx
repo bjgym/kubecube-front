@@ -9,30 +9,23 @@ export function useAgentEnvEnvironments(context: AgentEnvContext, selectedEnvId:
   const request = environmentListRequest(context.scope, {
     platformAdmin: context.platformAdmin,
     includeAllNamespaces: true,
+    omitTenancyWhenAllNamespaces: true,
   })
   const environments = useQuery({
-    queryKey: [
-      'agentenv',
-      'environments',
-      context.scope.cluster,
-      context.scope.namespace,
-      context.scope.tenant,
-      context.scope.project,
-      context.platformAdmin,
-      true,
-      false,
-    ],
+    queryKey: ['agentenv', 'environments', request.filter],
     queryFn: ({ signal }) => context.api.listEnvironments(request.filter, { signal }),
     enabled: request.enabled,
   })
 
   useEffect(() => {
-    const items = environments.data?.items
-    if (!items) return
-    if (!items.some((item) => item.id === selectedEnvId)) onSelectEnvironment(items[0]?.id ?? '')
-  }, [environments.data?.items, onSelectEnvironment, selectedEnvId])
-
-  return environments
+    const first = environments.data?.items[0]
+    if (!selectedEnvId && first && !environments.error && request.enabled) onSelectEnvironment(first.id)
+  }, [environments.data?.items, environments.error, onSelectEnvironment, selectedEnvId, request.enabled])
+  const selected =
+    request.enabled && !environments.error
+      ? environments.data?.items.find((item) => item.id === selectedEnvId && item.status !== 'deleted')
+      : undefined
+  return { ...environments, selected, selectedEnvId, enabled: request.enabled }
 }
 
 export function EnvironmentSelect({
@@ -54,7 +47,8 @@ export function EnvironmentSelect({
         loading={environments.isLoading}
         options={(environments.data?.items ?? []).map((item: EnvironmentInstance) => ({
           value: item.id,
-          label: `${item.name} (${item.id})`,
+          label: [`${item.name} (${item.id})`, item.tenant, item.project, item.namespace].filter(Boolean).join(' · '),
+          disabled: item.status === 'deleted',
         }))}
         onChange={onChange}
       />
@@ -69,6 +63,9 @@ export function EnvironmentAlerts({
   environments: ReturnType<typeof useAgentEnvEnvironments>
   emptyDescription?: string
 }) {
+  if (!environments.enabled) return <Alert type="warning" showIcon title="请先选择集群和命名空间" />
+  if (!environments.error && !environments.isLoading && !environments.selected && environments.selectedEnvId)
+    return <Alert type="warning" showIcon title={`当前范围无法使用环境 ${environments.selectedEnvId}，请重新选择目标环境。`} />
   return (
     <>
       {environments.error ? (

@@ -79,8 +79,14 @@ export function AgentEnvStandalonePage({ ctx, view }: { ctx: Context; view?: str
           `/control/agent/resource-groups/${encodeURIComponent(link.namespace)}/${encodeURIComponent(link.name)}${kept ? `?${kept}` : ''}`,
         )
       }}
-      onNavigate={(nextView) => void ctx.router.navigate(`${AGENTENV_PATH}/${nextView}`)}
+      onNavigate={(nextView, envId) => {
+        const query = new URLSearchParams(router.query)
+        if (envId) query.set('envId', envId)
+        else query.delete('envId')
+        void ctx.router.navigate(`${AGENTENV_PATH}/${nextView}?${query.toString()}`)
+      }}
       platformAdmin={Boolean(auth.identities.platformAdmin)}
+      tenantAdmin={Boolean(auth.identities.tenantAdmin)}
       restricted={clusterIsRestricted(currentCluster)}
       currentUser={auth.user?.AccountId || ''}
       scope={{

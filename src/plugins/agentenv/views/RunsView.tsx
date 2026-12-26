@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Drawer, Form, Input, InputNumber, Modal, Select, Space, Tag, message } from 'antd'
+import { Alert, AutoComplete, Button, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Tag, message } from 'antd'
 import { Ban, Download, FileSearch, Play, RefreshCw } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
-import { environmentListRequest, errorMessage } from '../domain/helpers'
-import type { E2ERun, EnvironmentInstance } from '../domain/types'
+import { errorMessage } from '../domain/helpers'
+import { cliHelp, providerAvailable, runActive } from '../domain/targets'
+import { EnvironmentAlerts, EnvironmentSelect, useAgentEnvEnvironments } from './EnvironmentSelector'
+import type { E2ERun } from '../domain/types'
 import { JsonPreview } from '../components/JsonPreview'
 import { StateBlock } from '../components/StateBlock'
 import { AgentEnvTable } from '../components/AgentEnvTable'
@@ -33,30 +35,44 @@ export function RunsView({
   const [dialogError, setDialogError] = useState('')
   const [form] = Form.useForm<RunForm>()
 
-  const environmentsRequest = environmentListRequest(context.scope, {
-    platformAdmin: context.platformAdmin,
-    includeAllNamespaces: true,
+  const environments = useAgentEnvEnvironments(context, selectedEnvId, onSelectEnvironment)
+  const selectedEnvironment = environments.selected
+  const ready = useQuery({
+    queryKey: ['agentenv', 'environment-status', selectedEnvId],
+    queryFn: ({ signal }) => context.api.getEnvironmentStatus(selectedEnvId, { signal }),
+    enabled: selectedEnvironment?.status === 'running',
+    refetchInterval: (query) => (query.state.data?.runtime?.ready && query.state.data?.runtime?.envd_ok ? false : 5000),
   })
-  const environments = useQuery({
-    queryKey: [
-      'agentenv',
-      'environments',
-      context.scope.cluster,
-      context.scope.namespace,
-      context.scope.tenant,
-      context.scope.project,
-      context.platformAdmin,
-      true,
-      false,
-    ],
-    queryFn: ({ signal }) => context.api.listEnvironments(environmentsRequest.filter, { signal }),
-    enabled: environmentsRequest.enabled,
+  const available =
+    selectedEnvironment?.status === 'running' &&
+    !ready.error &&
+    ready.data?.runtime?.ready &&
+    ready.data?.runtime?.envd_ok &&
+    (!ready.data?.environment?.id || ready.data.environment.id === selectedEnvId)
+  const providers = useQuery({
+    queryKey: ['agentenv', 'llm-providers'],
+    queryFn: ({ signal }) => context.api.listLLMProviders({ signal }),
+    enabled: startOpen,
   })
-  const selectedEnvironment = environments.data?.items.find((item: EnvironmentInstance) => item.id === selectedEnvId)
+  const models = Array.from(
+    new Set(
+      providers.data?.items.filter((p) => providerAvailable(p, selectedEnvironment?.tenant)).flatMap((p) => p.allowed_models ?? []) ?? [],
+    ),
+  )
+  const model = Form.useWatch('model', form)
+  const tools = selectedEnvironment?.toolchain?.tools ?? []
+  const cliOptions = ['claude', 'codex', 'gemini', 'opencode'].map((value) => {
+    const info = tools.find((tool) => tool.tool === value)
+    return {
+      value,
+      label: `${value} · ${info?.state || '未探测，请核对镜像'}`,
+      disabled: info?.state === 'failed' || info?.state === 'missing',
+    }
+  })
   const runs = useQuery({
     queryKey: ['agentenv', 'runs', selectedEnvId],
     queryFn: ({ signal }) => context.api.listRuns(selectedEnvId, { signal }),
-    enabled: Boolean(selectedEnvId),
+    enabled: Boolean(selectedEnvironment),
     refetchInterval: (query) => {
       const data = query.state.data as { items?: E2ERun[] } | undefined
       return data?.items?.some((run) => run.status === 'queued' || run.status === 'running') ? 3000 : false
@@ -65,15 +81,9 @@ export function RunsView({
   const detail = useQuery({
     queryKey: ['agentenv', 'run', selectedEnvId, activeRunId],
     queryFn: ({ signal }) => context.api.getRun(selectedEnvId, activeRunId, { signal }),
-    enabled: Boolean(selectedEnvId && activeRunId),
-    refetchInterval: 3000,
+    enabled: Boolean(selectedEnvironment && activeRunId),
+    refetchInterval: (query) => (runActive(query.state.data) ? 3000 : false),
   })
-
-  useEffect(() => {
-    const items = environments.data?.items
-    if (!items) return
-    if (!items.some((item) => item.id === selectedEnvId)) onSelectEnvironment(items[0]?.id ?? '')
-  }, [environments.data?.items, onSelectEnvironment, selectedEnvId])
 
   const start = useMutation({
     mutationFn: (values: RunForm) =>
@@ -95,10 +105,11 @@ export function RunsView({
   })
   const cancel = useMutation({
     mutationFn: (runId: string) => context.api.cancelRun(selectedEnvId, runId),
-    onSuccess: async () => {
+    onSuccess: async (result) => {
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'runs', selectedEnvId] })
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'run', selectedEnvId] })
-      void message.success('E2E 任务已取消')
+      if (result.status === 'cancelled') void message.success(`E2E 任务 ${result.id} 已取消`)
+      else void message.info(`任务 ${result.id} 当前状态为${runStatusLabel(result.status)}`)
     },
     onError: (error) => void message.error(errorMessage(error)),
   })
@@ -108,35 +119,39 @@ export function RunsView({
   return (
     <section className="grid min-w-0 gap-3" data-testid="agentenv-runs-view">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-medium">目标环境</span>
-        <Select
-          className="w-80"
-          value={selectedEnvId || undefined}
-          placeholder="选择环境实例"
-          loading={environments.isLoading}
-          options={(environments.data?.items ?? []).map((item: EnvironmentInstance) => ({
-            value: item.id,
-            label: `${item.name} (${item.id})`,
-          }))}
-          onChange={onSelectEnvironment}
-        />
-        <Button className="ml-auto" icon={<RefreshCw size={14} />} loading={runs.isFetching} onClick={() => void runs.refetch()}>
+        <EnvironmentSelect environments={environments} selectedEnvId={selectedEnvId} onChange={onSelectEnvironment} />
+        <Button
+          className="ml-auto"
+          icon={<RefreshCw size={14} />}
+          loading={runs.isFetching || environments.isFetching || ready.isFetching}
+          onClick={() => {
+            if (environments.enabled) void environments.refetch()
+            if (selectedEnvironment) void runs.refetch()
+            if (selectedEnvironment?.status === 'running') void ready.refetch()
+          }}
+        >
           刷新
         </Button>
         <Button
           type="primary"
           icon={<Play size={14} />}
-          disabled={!selectedEnvId}
+          disabled={!available}
           onClick={() => {
             setDialogError('')
-            form.setFieldsValue({ cli_name: 'claude', timeout_seconds: 600 })
+            form.setFieldsValue({ cli_name: cliOptions.find((item) => !item.disabled)?.value, timeout_seconds: 600 })
             setStartOpen(true)
           }}
         >
           下发 E2E 任务
         </Button>
       </div>
-
+      <EnvironmentAlerts environments={environments} emptyDescription="请先创建可运行的环境。" />
+      {selectedEnvironment && !available && (
+        <Alert
+          type={ready.error ? 'error' : 'info'}
+          title={ready.error ? errorMessage(ready.error) : '等待环境、运行时 Pod 与 envd 就绪后下发任务。'}
+        />
+      )}
       {runs.error ? <Alert type="error" showIcon title="E2E 执行记录加载失败" description={errorMessage(runs.error)} /> : null}
       <StateBlock
         loading={runs.isLoading}
@@ -177,17 +192,24 @@ export function RunsView({
                   <Button type="link" size="small" icon={<FileSearch size={13} />} onClick={() => setActiveRunId(row.id)}>
                     日志与产物
                   </Button>
-                  <Button
-                    type="link"
-                    danger
-                    size="small"
-                    icon={<Ban size={13} />}
-                    disabled={row.status !== 'queued' && row.status !== 'running'}
-                    loading={cancel.isPending && cancel.variables === row.id}
-                    onClick={() => cancel.mutate(row.id)}
+                  <Popconfirm
+                    title={`取消 ${selectedEnvironment?.name}（${selectedEnvId}）的任务 ${row.id}？`}
+                    okText="取消任务"
+                    cancelText="返回"
+                    onConfirm={() => cancel.mutate(row.id)}
+                    disabled={!runActive(row) || !selectedEnvironment}
                   >
-                    取消
-                  </Button>
+                    <Button
+                      type="link"
+                      danger
+                      size="small"
+                      icon={<Ban size={13} />}
+                      disabled={!runActive(row) || !selectedEnvironment}
+                      loading={cancel.isPending && cancel.variables === row.id}
+                    >
+                      取消
+                    </Button>
+                  </Popconfirm>
                 </Space>
               ),
             },
@@ -202,6 +224,7 @@ export function RunsView({
         destroyOnHidden
         okText="立即执行"
         cancelText="取消"
+        okButtonProps={{ disabled: !available }}
         confirmLoading={start.isPending}
         onCancel={() => setStartOpen(false)}
         onOk={() => form.submit()}
@@ -213,19 +236,34 @@ export function RunsView({
             <span className="font-mono text-xs">{selectedEnvironment.id}</span>
           </div>
         ) : null}
-        <Form form={form} layout="vertical" onFinish={(values) => start.mutate(values)}>
+        <Alert
+          className="mb-3"
+          type="info"
+          title={cliHelp}
+          description="CLI 来自环境工具链记录，未探测的工具需自行确认已安装。模型候选来自当前租户可用上游，实际授权以环境密钥为准。"
+        />
+        {model?.trim() && !models.includes(model.trim()) && (
+          <Alert type="warning" title="所填模型未在可用目录中找到，请核对自带密钥或提供方。" />
+        )}
+        <Form
+          form={form}
+          layout="vertical"
+          onFinish={(values) => {
+            if (available) start.mutate(values)
+          }}
+        >
           <div className="grid gap-3 md:grid-cols-2">
-            <Form.Item name="cli_name" label="Agent CLI">
-              <Select options={[{ value: 'claude' }, { value: 'codex' }, { value: 'gemini' }, { value: 'opencode' }]} />
+            <Form.Item name="cli_name" label="Agent CLI" rules={[{ required: true, message: '请选择可用 CLI' }]}>
+              <Select options={cliOptions} />
             </Form.Item>
             <Form.Item name="model" label="模型（可选）">
-              <Input placeholder="例如 gpt-4.1 / claude-sonnet" />
+              <AutoComplete options={models.map((value) => ({ value }))} placeholder="选择目录模型或填写自带密钥的模型" />
             </Form.Item>
             <Form.Item name="timeout_seconds" label="超时（秒）">
               <InputNumber min={30} max={86400} className="w-full" />
             </Form.Item>
           </div>
-          <Form.Item name="prompt" label="执行提示词" rules={[{ required: true, message: '请输入执行提示词' }]}>
+          <Form.Item name="prompt" label="执行提示词" rules={[{ required: true, whitespace: true, message: '请输入执行提示词' }]}>
             <Input.TextArea rows={5} placeholder="描述 E2E 验收目标与截图/报告要求；产物写入 $AGENTENV_ARTIFACT_DIR" />
           </Form.Item>
         </Form>
@@ -266,8 +304,14 @@ function RunDetail({ context, run, onRefresh }: { context: AgentEnvContext; run:
       <Panel>
         <PanelBody>
           <Section title="测试产物">
-            {run.artifacts.length === 0 ? (
-              <Alert type="info" showIcon title="暂无产物" />
+            {!Array.isArray(run.artifacts) ? (
+              <Alert type="error" title="未获取到产物清单，请刷新重试。" />
+            ) : run.artifacts.length === 0 ? (
+              <Alert
+                type="info"
+                title={runActive(run) ? '正在等待产物' : '任务结束，未生成产物'}
+                description="产物应写入 $AGENTENV_ARTIFACT_DIR 目录。"
+              />
             ) : (
               <div className="grid gap-3">
                 {run.artifacts.map((artifact) => {
@@ -286,6 +330,9 @@ function RunDetail({ context, run, onRefresh }: { context: AgentEnvContext; run:
                         <img
                           src={url}
                           alt={artifact.name}
+                          onError={(event) => {
+                            event.currentTarget.alt = '预览失败，请下载产物查看'
+                          }}
                           className="max-h-96 max-w-full rounded-md border border-line-soft object-contain"
                         />
                       ) : null}

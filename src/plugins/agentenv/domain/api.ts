@@ -534,6 +534,9 @@ export class AgentEnvApi {
     return this.request('DELETE', `/v1/environments/${encodeURIComponent(envId)}/mcp-sessions/${encodeURIComponent(sessionId)}`)
   }
 
+  listGatewayTools(scopeType: string, options?: RequestOptions): Promise<ListEnvelope<string>> {
+    return this.request('GET', `/v1/mcp-gateway/tools${toQueryString({ scope_type: scopeType })}`, undefined, options)
+  }
   listMCPGatewayTokens(scopeType?: string, options?: RequestOptions): Promise<ListEnvelope<MCPGatewayToken>> {
     const query = toQueryString({ scope_type: scopeType })
     return this.request('GET', `/v1/mcp-gateway/tokens${query}`, undefined, options)
@@ -551,8 +554,8 @@ export class AgentEnvApi {
     return this.request('GET', '/v1/llm/providers', undefined, options)
   }
 
-  listIntegrationCredentials(options?: RequestOptions): Promise<ListEnvelope<IntegrationCredential>> {
-    return this.request('GET', '/v1/credentials', undefined, options)
+  listIntegrationCredentials(options?: RequestOptions, tenant?: string): Promise<ListEnvelope<IntegrationCredential>> {
+    return this.request('GET', `/v1/credentials${toQueryString({ tenant })}`, undefined, options)
   }
 
   createIntegrationCredential(payload: CreateIntegrationCredentialPayload): Promise<IntegrationCredential> {

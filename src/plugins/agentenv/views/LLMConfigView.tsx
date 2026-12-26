@@ -11,7 +11,7 @@ import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { statusLabel } from '@/domain/status-label'
 import { EnvironmentAlerts, EnvironmentSelect, useAgentEnvEnvironments } from './EnvironmentSelector'
-
+import { cliHelp, effectiveExpiry, providerAvailable, wireAllowed, wirePaths } from '../domain/targets'
 interface ProviderRouteForm {
   client_protocol: LLMProviderRoute['client_protocol']
   upstream_protocol: LLMProviderRoute['upstream_protocol']
@@ -93,7 +93,23 @@ export function LLMConfigView({
   const providerScope = Form.useWatch('scope', providerForm)
   const providerProtocol = Form.useWatch('protocol', providerForm)
   const providerModels = Form.useWatch('models', providerForm)
-
+  const routes = Form.useWatch('routes', providerForm)
+  const primaryBase = Form.useWatch('base_url', providerForm)
+  const primaryWire = Form.useWatch('wire_api', providerForm)
+  const ttl = Form.useWatch('ttl_minutes', keyForm)
+  const tokens = Form.useWatch('max_tokens', keyForm)
+  const canManage = (provider?: LLMProvider) =>
+    context.platformAdmin ||
+    Boolean(
+      context.tenantAdmin &&
+      context.scope.tenant &&
+      (!provider || (provider.scope === 'tenant' && provider.tenant === context.scope.tenant)),
+    )
+  const templates = useQuery({
+    queryKey: ['agentenv', 'env-templates', context.scope.cluster],
+    queryFn: ({ signal }) => context.api.listEnvTemplates({ signal }),
+    enabled: canManage(),
+  })
   const environments = useAgentEnvEnvironments(context, selectedEnvId, onSelectEnvironment)
   const providers = useQuery({
     queryKey: ['agentenv', 'llm-providers'],
@@ -102,9 +118,19 @@ export function LLMConfigView({
   const keys = useQuery({
     queryKey: ['agentenv', 'llm-keys', selectedEnvId],
     queryFn: ({ signal }) => context.api.listEnvLLMKeys(selectedEnvId, { signal }),
-    enabled: Boolean(selectedEnvId),
+    enabled: Boolean(environments.selected),
   })
-
+  const usable = providers.data?.items.filter((item) => providerAvailable(item, environments.selected?.tenant)) ?? []
+  const providerNames = new Map(providers.data?.items.map((p) => [p.id, p.name]))
+  const [now, setNow] = useState(() => Date.now())
+  const canIssue = Boolean(
+    environments.selected &&
+    environments.selected.status !== 'deleting' &&
+    usable.length &&
+    !providers.error &&
+    !(Date.parse(environments.selected.expires_at) > 0 && Date.parse(environments.selected.expires_at) <= now),
+  )
+  const expiry = effectiveExpiry(ttl || 120, environments.selected?.expires_at, now)
   const saveProvider = useMutation({
     mutationFn: async (values: ProviderForm) => {
       const models = (values.models ?? [])
@@ -133,7 +159,9 @@ export function LLMConfigView({
       for (const route of routes) {
         if (routeProtocols.has(route.client_protocol)) throw new Error('客户端协议路由不能重复，也不能与默认协议相同')
         routeProtocols.add(route.client_protocol)
+        if (!wireAllowed(route.client_protocol, route.wire_api)) throw new Error('客户端协议与格式不匹配')
       }
+      if (!allowedModels.includes(defaultModel)) throw new Error('默认模型已移除，请重新选择')
       const payload = {
         name: values.name.trim(),
         scope: values.scope,
@@ -173,12 +201,14 @@ export function LLMConfigView({
     onError: (error) => void message.error(errorMessage(error)),
   })
   const issueKey = useMutation({
-    mutationFn: (values: KeyForm) =>
-      context.api.createEnvLLMKey(selectedEnvId, {
+    mutationFn: async (values: KeyForm) => {
+      if (!canIssue || !usable.some((p) => p.id === values.provider_id)) throw new Error('环境或模型提供方已不可用，请重新选择')
+      return context.api.createEnvLLMKey(selectedEnvId, {
         provider_id: values.provider_id,
         max_tokens: values.max_tokens,
         ttl_minutes: values.ttl_minutes,
-      }),
+      })
+    },
     onSuccess: async (key) => {
       setIssued({
         title: '环境虚拟 LLM Key',
@@ -203,7 +233,7 @@ export function LLMConfigView({
     setDialogError('')
     providerForm.setFieldsValue({
       name: provider?.name ?? '',
-      scope: provider?.scope ?? 'platform',
+      scope: provider?.scope ?? (context.platformAdmin ? 'platform' : 'tenant'),
       tenant: provider?.tenant ?? context.scope.tenant,
       protocol: provider?.protocol ?? 'openai',
       wire_api: provider?.wire_api ?? defaultWireAPI(provider?.protocol ?? 'openai'),
@@ -228,9 +258,10 @@ export function LLMConfigView({
     setProviderOpen(true)
   }
   const openKey = () => {
+    setNow(Date.now())
     setDialogError('')
     keyForm.setFieldsValue({
-      provider_id: providers.data?.items[0]?.id,
+      provider_id: usable[0]?.id,
       max_tokens: 0,
       ttl_minutes: 120,
     })
@@ -266,9 +297,9 @@ export function LLMConfigView({
           icon={<RefreshCw size={14} />}
           loading={providers.isFetching || keys.isFetching}
           onClick={() => {
-            void environments.refetch()
+            if (environments.enabled) void environments.refetch()
             void providers.refetch()
-            if (selectedEnvId) void keys.refetch()
+            if (environments.selected) void keys.refetch()
           }}
         >
           刷新
@@ -281,14 +312,33 @@ export function LLMConfigView({
       />
       {keys.error ? <Alert type="error" showIcon title="虚拟 Key 加载失败" description={errorMessage(keys.error)} /> : null}
       {providers.error ? <Alert type="error" showIcon title="LLM Provider 加载失败" description={errorMessage(providers.error)} /> : null}
-
+      <details>
+        <summary>客户端接口和错误排查</summary>
+        <p>{cliHelp} 流式调用结束后会异步更新用量。</p>
+        <ul>
+          <li>KEY_INACTIVE / KEY_EXPIRED / UNAUTHENTICATED：检查环境虚拟密钥，重新签发并替换客户端配置。</li>
+          <li>ENVIRONMENT_UNAVAILABLE：在运行时实例页确认环境未被回收且已就绪。</li>
+          <li>TOKEN_QUOTA_EXCEEDED：额度用尽，请环境管理员核对用量与新密钥额度。</li>
+          <li>MODEL_NOT_ALLOWED：改用上游目录允许的模型 ID。</li>
+          <li>ROUTE_DISABLED / ROUTE_NOT_ENABLED / PROVIDER_DISABLED：请管理员核对协议和启用状态。</li>
+          <li>UPSTREAM_ERROR / INVALID_PROVIDER_URL / PROVIDER_UNAVAILABLE：请管理员核对上游地址、连通性与超时。</li>
+        </ul>
+      </details>
+      {!canManage() && <Alert type="info" title="由平台管理员或当前租户管理员维护上游，租户管理员需先选择租户。" />}
       <Panel>
         <PanelBody>
           <Section
             title="上游 LLM Provider"
             extra={
               <>
-                <Button className="ml-auto" type="primary" size="small" icon={<Plus size={13} />} onClick={() => openProvider()}>
+                <Button
+                  className="ml-auto"
+                  type="primary"
+                  size="small"
+                  icon={<Plus size={13} />}
+                  disabled={!canManage()}
+                  onClick={() => openProvider()}
+                >
                   新增 Provider
                 </Button>
               </>
@@ -351,16 +401,24 @@ export function LLMConfigView({
                     fixed: 'right',
                     render: (_value, row) => (
                       <Space size={0}>
-                        <Button type="link" size="small" icon={<Pencil size={13} />} onClick={() => openProvider(row)}>
+                        <Button
+                          type="link"
+                          size="small"
+                          icon={<Pencil size={13} />}
+                          disabled={!canManage(row)}
+                          onClick={() => openProvider(row)}
+                        >
                           编辑
                         </Button>
                         <Popconfirm
                           title={`删除 Provider ${row.name}？`}
+                          disabled={!canManage(row)}
+                          description={`删除会影响依赖该上游的实例。可见模板 ${templates.data?.items.filter((t) => t.llm_provider_id === row.id).length ?? '未知'} 个，当前环境虚拟 Key ${keys.data?.items.filter((k) => k.provider_id === row.id).length ?? '未知'} 个。其他环境请另行核对。`}
                           okText="删除"
                           cancelText="取消"
                           onConfirm={() => removeProvider.mutate(row.id)}
                         >
-                          <Button type="link" danger size="small" icon={<Trash2 size={13} />}>
+                          <Button type="link" danger size="small" disabled={!canManage(row)} icon={<Trash2 size={13} />}>
                             删除
                           </Button>
                         </Popconfirm>
@@ -385,7 +443,7 @@ export function LLMConfigView({
                   type="primary"
                   size="small"
                   icon={<KeyRound size={13} />}
-                  disabled={!selectedEnvId || !providers.data?.items.length}
+                  disabled={!canIssue}
                   onClick={openKey}
                 >
                   签发虚拟 Key
@@ -403,7 +461,8 @@ export function LLMConfigView({
                 rowKey="id"
                 size="small"
                 pagination={false}
-                dataSource={keys.data?.items ?? []}
+                scroll={{ x: 920 }}
+                dataSource={environments.selected ? (keys.data?.items ?? []) : []}
                 columns={[
                   {
                     title: 'Key ID',
@@ -411,7 +470,18 @@ export function LLMConfigView({
                     width: 140,
                     render: (value: string) => <span className="font-mono">{value}</span>,
                   },
-                  { title: 'Provider', dataIndex: 'provider_id', width: 90 },
+                  {
+                    title: 'Provider',
+                    dataIndex: 'provider_id',
+                    width: 160,
+                    render: (id: number) => `${providerNames.get(id) || '未知'} (#${id})`,
+                  },
+                  {
+                    title: '到期时间',
+                    dataIndex: 'expires_at',
+                    width: 190,
+                    render: (time?: string) => (time ? new Date(time).toLocaleString() : '未提供'),
+                  },
                   {
                     title: '用量',
                     key: 'usage',
@@ -429,16 +499,23 @@ export function LLMConfigView({
                     key: 'actions',
                     width: 80,
                     render: (_value, row) => (
-                      <Button
-                        type="link"
-                        danger
-                        size="small"
-                        disabled={row.status !== 'active'}
-                        loading={revokeKey.isPending && revokeKey.variables === row.id}
-                        onClick={() => revokeKey.mutate(row.id)}
+                      <Popconfirm
+                        title={`吊销 ${environments.selected?.name} 的 Key ${row.id}？`}
+                        description={`${providerNames.get(row.provider_id) || row.provider_id} · 依赖此密钥的请求将中断。`}
+                        okText="确认吊销"
+                        cancelText="取消"
+                        onConfirm={() => revokeKey.mutate(row.id)}
                       >
-                        吊销
-                      </Button>
+                        <Button
+                          type="link"
+                          danger
+                          size="small"
+                          disabled={row.status !== 'active'}
+                          loading={revokeKey.isPending && revokeKey.variables === row.id}
+                        >
+                          吊销
+                        </Button>
+                      </Popconfirm>
                     ),
                   },
                 ]}
@@ -476,11 +553,17 @@ export function LLMConfigView({
               />
             </Form.Item>
             <Form.Item name="scope" label="作用域">
-              <Select options={[{ value: 'platform' }, { value: 'tenant' }]} />
+              <Select
+                disabled={!context.platformAdmin}
+                options={[
+                  { value: 'platform', label: '平台' },
+                  { value: 'tenant', label: '租户' },
+                ]}
+              />
             </Form.Item>
             {providerScope === 'tenant' ? (
               <Form.Item name="tenant" label="租户" rules={[{ required: true, message: '请输入租户' }]}>
-                <Input />
+                <Select disabled={!context.platformAdmin} options={context.scope.tenantOptions} />
               </Form.Item>
             ) : null}
           </div>
@@ -504,6 +587,12 @@ export function LLMConfigView({
               })}
             />
           </Form.Item>
+          <Alert
+            className="mb-3"
+            type="info"
+            title={cliHelp}
+            description={`默认目标 ${primaryBase || ''} · ${primaryWire ? wirePaths[primaryWire] : ''}`}
+          />
           <Form.Item label="兼容客户端路由">
             <Form.List name="routes">
               {(fields, { add, remove }) => (
@@ -520,7 +609,18 @@ export function LLMConfigView({
                   ) : null}
                   {fields.map((field) => (
                     <div className="agentenv-route-grid" key={field.key}>
-                      <Form.Item name={[field.name, 'client_protocol']} rules={[{ required: true, message: '请选择客户端协议' }]}>
+                      <Form.Item
+                        name={[field.name, 'client_protocol']}
+                        rules={[
+                          { required: true, message: '请选择客户端协议' },
+                          {
+                            validator: async (_, value) => {
+                              if (value === providerProtocol || routes?.some((r, i) => i !== field.name && r?.client_protocol === value))
+                                throw new Error('与主协议或其他行重复')
+                            },
+                          },
+                        ]}
+                      >
                         <Select
                           options={[
                             { value: 'openai', label: 'OpenAI' },
@@ -542,8 +642,33 @@ export function LLMConfigView({
                           ]}
                         />
                       </Form.Item>
-                      <Form.Item name={[field.name, 'wire_api']} rules={[{ required: true, message: '请选择客户端格式' }]}>
-                        <Select options={wireAPIOptions} />
+                      <Form.Item
+                        name={[field.name, 'wire_api']}
+                        rules={[
+                          { required: true, message: '请选择客户端格式' },
+                          {
+                            validator: async (_, value) => {
+                              const protocol = routes?.[field.name]?.client_protocol
+                              if (protocol && !wireAllowed(protocol, value || '')) throw new Error('客户端格式不匹配')
+                            },
+                          },
+                        ]}
+                        extra={
+                          routes?.[field.name] && (
+                            <span className="[overflow-wrap:anywhere]">
+                              {routes[field.name]?.base_url || primaryBase} · {wirePaths[routes[field.name]!.wire_api]}
+                              {routes[field.name]?.upstream_protocol !== routes[field.name]?.client_protocol
+                                ? ' · 协议不同，请确认上游支持原始请求'
+                                : ''}
+                            </span>
+                          )
+                        }
+                      >
+                        <Select
+                          options={wireAPIOptions.filter((item) =>
+                            wireAllowed(routes?.[field.name]?.client_protocol || 'openai', item.value),
+                          )}
+                        />
                       </Form.Item>
                       <Form.Item name={[field.name, 'base_url']}>
                         <Input className="font-mono" placeholder="默认 Base URL" />
@@ -632,7 +757,11 @@ export function LLMConfigView({
                         danger
                         icon={<Trash2 size={14} />}
                         disabled={fields.length === 1}
-                        onClick={() => remove(field.name)}
+                        onClick={() => {
+                          if (providerModels?.[field.name]?.id === providerForm.getFieldValue('default_model'))
+                            providerForm.setFieldValue('default_model', undefined)
+                          remove(field.name)
+                        }}
                       />
                     </div>
                   ))}
@@ -667,7 +796,8 @@ export function LLMConfigView({
       </Modal>
 
       <Modal
-        open={keyOpen}
+        open={keyOpen && Boolean(environments.selected)}
+        okButtonProps={{ disabled: !canIssue }}
         title="签发环境虚拟 LLM Key"
         width="min(520px, 96vw)"
         forceRender
@@ -678,10 +808,15 @@ export function LLMConfigView({
         onOk={() => keyForm.submit()}
       >
         {dialogError ? <Alert className="mb-3" type="error" showIcon title={dialogError} /> : null}
+        <Alert
+          type="info"
+          title={`${environments.selected?.name} · ${selectedEnvId}`}
+          description={`预计到期 ${expiry.toLocaleString()}（不超过环境有效期），Token 配额 ${tokens || '不限'}。`}
+        />
         <Form form={keyForm} layout="vertical" onFinish={(values) => issueKey.mutate(values)}>
           <Form.Item name="provider_id" label="模型提供方" rules={[{ required: true, message: '请选择模型提供方' }]}>
             <Select
-              options={(providers.data?.items ?? []).map((item) => ({
+              options={usable.map((item) => ({
                 value: item.id,
                 label: `${item.name} (${llmProviderRouteLabel(item)})`,
               }))}
@@ -690,7 +825,7 @@ export function LLMConfigView({
           <Form.Item name="max_tokens" label="Token 配额" extra="0 表示不限制">
             <InputNumber min={0} step={100000} className="w-full" />
           </Form.Item>
-          <Form.Item name="ttl_minutes" label="有效期（分钟）">
+          <Form.Item name="ttl_minutes" label="有效期（分钟）" rules={[{ required: true, message: '请填写有效期' }]}>
             <InputNumber min={1} max={43200} className="w-full" />
           </Form.Item>
         </Form>

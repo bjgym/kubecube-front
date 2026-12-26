@@ -23,6 +23,17 @@ import { absoluteMcpEndpoint, mcpClientConfigs } from '@/domain/mcp-client-confi
 import { formatDate } from '@/utils/format'
 import { statusLabel } from '@/domain/status-label'
 import { EnvironmentAlerts, EnvironmentSelect, useAgentEnvEnvironments } from './EnvironmentSelector'
+import { AccessGuide, MaskedPrivateKey } from '../components/AccessGuide'
+import { readOnlyTool, toolLabel } from '../domain/access'
+const allTools = '__all__'
+const toolsRule = [
+  { required: true, type: 'array' as const, min: 1, message: '请选择至少一个工具或明确授权全部工具' },
+  {
+    validator: async (_: unknown, values: string[]) => {
+      if (values?.includes(allTools) && values.length > 1) throw new Error('全部工具与单项不能同时选择')
+    },
+  },
+]
 
 interface MCPForm {
   client_name?: string
@@ -120,29 +131,41 @@ const credentialStatus: Record<string, { label: string; color?: 'success' | 'war
 }
 
 function groupedToolOptions(tools: string[]) {
-  const options = (items: string[]) => items.map((value) => ({ value, label: value }))
+  const options = (items: string[]) => items.map((value) => ({ value, label: toolLabel(value) }))
   return [
-    { label: '只读工具', options: options(tools.filter((tool) => gatewayReadTools.includes(tool))) },
+    { label: '完全授权', options: [{ value: allTools, label: '全部工具（包括写入、重置与删除）' }] },
+    { label: '只读工具', options: options(tools.filter(readOnlyTool)) },
     {
       label: '写入与执行工具',
-      options: options(tools.filter((tool) => !gatewayReadTools.includes(tool) && !destructiveTools.has(tool))),
+      options: options(tools.filter((tool) => !readOnlyTool(tool) && !destructiveTools.has(tool))),
     },
     { label: '重置与删除（高风险）', options: options(tools.filter((tool) => destructiveTools.has(tool))) },
   ].filter((group) => group.options.length)
 }
 
 function withFullToolConfirmation<T extends { allowed_tools?: string[] }>(values: T, scope: string, action: (values: T) => void) {
-  if (values.allowed_tools?.length) {
+  const list = values.allowed_tools ?? []
+  if (!list.length) return
+  if (list.every(readOnlyTool)) {
     action(values)
     return
   }
+  const all = list.includes(allTools)
   Modal.confirm({
-    title: '签发拥有全部工具权限的令牌？',
-    content: `${scope}将允许全部工具，包括写入、执行、重置或删除。请确认客户端确实需要这些权限。`,
+    title: all ? '签发拥有全部工具权限的令牌？' : '确认授予写入或执行权限？',
+    content:
+      scope +
+      '。' +
+      (all
+        ? '将允许全部工具，包括写入、执行、重置或删除。'
+        : list
+            .filter((name) => !readOnlyTool(name))
+            .map(toolLabel)
+            .join('、')),
     okText: '仍要签发',
     okButtonProps: { danger: true },
     cancelText: '返回修改',
-    onOk: () => action(values),
+    onOk: () => action({ ...values, allowed_tools: all ? [] : list }),
   })
 }
 
@@ -168,7 +191,7 @@ export function CredentialsView({
   } | null>(null)
   const [issuedGatewayToken, setIssuedGatewayToken] = useState<MCPGatewayToken | null>(null)
   const [migrationTarget, setMigrationTarget] = useState<
-    { kind: 'environment'; envId: string } | { kind: 'gateway'; token: MCPGatewayToken } | null
+    { kind: 'environment'; envId: string; source: string } | { kind: 'gateway'; token: MCPGatewayToken } | null
   >(null)
   const [dialogError, setDialogError] = useState('')
   const [integrationForm] = Form.useForm<IntegrationCredentialForm>()
@@ -179,21 +202,42 @@ export function CredentialsView({
   const isTokenCredential = integrationType === 'multica_token' || integrationType === 'mesh_token'
   const tenantOptions = context.scope.tenantOptions ?? []
   const gatewayTokenScope = Form.useWatch('scope_type', gatewayTokenForm)
-
+  const [migrated, setMigrated] = useState<string[]>([])
+  const tenant = Form.useWatch('tenant', gatewayTokenForm)
+  const project = Form.useWatch('project', gatewayTokenForm)
+  const ttl = Form.useWatch('ttl_minutes', gatewayTokenForm)
+  const scopeSummary = `${gatewayTokenScope === 'ci' ? 'CI' : '个人'} 跨环境令牌 · ${tenant || '所有获授权租户'} / ${project || '所有获授权项目'} · ${ttl || 1440} 分钟，与上方当前环境无关`
+  const catalogue = useQuery({
+    queryKey: ['agentenv', 'gateway-tools', gatewayTokenScope],
+    queryFn: ({ signal }) => context.api.listGatewayTools(gatewayTokenScope || 'user', { signal }),
+    enabled: gatewayTokenOpen && Boolean(gatewayTokenScope),
+  })
+  const projects = useQuery({
+    queryKey: ['agentenv', 'credential-projects', context.scope.tenant],
+    queryFn: ({ signal }) => context.api.listProjects(context.scope.tenant, undefined, { signal }),
+    enabled: section === 'integrations' && Boolean(context.scope.tenant),
+  })
+  const templates = useQuery({
+    queryKey: ['agentenv', 'env-templates', context.scope.cluster],
+    queryFn: ({ signal }) => context.api.listEnvTemplates({ signal }),
+    enabled: section === 'integrations',
+  })
   const environments = useAgentEnvEnvironments(context, selectedEnvId, onSelectEnvironment)
   const integrationCredentials = useQuery({
-    queryKey: ['agentenv', 'integration-credentials'],
-    queryFn: ({ signal }) => context.api.listIntegrationCredentials({ signal }),
+    queryKey: ['agentenv', 'integration-credentials', context.scope.tenant],
+    queryFn: ({ signal }) => context.api.listIntegrationCredentials({ signal }, context.scope.tenant),
+    enabled: Boolean(context.platformAdmin || context.scope.tenant),
   })
   const registryStatus = useQuery({
     queryKey: ['agentenv', 'registry-status'],
     queryFn: ({ signal }) => context.api.getRegistryStatus({ signal }),
     enabled: Boolean(context.scope.cluster),
+    refetchInterval: (query) => (query.state.data?.builtin_enabled && !query.state.data.ready ? 4000 : false),
   })
   const sessions = useQuery({
     queryKey: ['agentenv', 'mcp-sessions', selectedEnvId],
     queryFn: ({ signal }) => context.api.listMCPSessions(selectedEnvId, { signal }),
-    enabled: Boolean(selectedEnvId),
+    enabled: Boolean(environments.selected),
   })
   const gatewayTokens = useQuery({
     queryKey: ['agentenv', 'mcp-gateway-tokens'],
@@ -280,7 +324,7 @@ export function CredentialsView({
     onSuccess: async (status) => {
       queryClient.setQueryData(['agentenv', 'registry-status'], status)
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'registry-status'] })
-      void message.success('平台内置镜像仓已启用')
+      void message.success(status.ready ? '平台内置镜像仓已就绪' : '启用请求已提交，请等待镜像仓就绪')
     },
     onError: (error) => void message.error(errorMessage(error)),
   })
@@ -408,11 +452,11 @@ export function CredentialsView({
           icon={<RefreshCw size={14} />}
           loading={integrationCredentials.isFetching || registryStatus.isFetching || sessions.isFetching || gatewayTokens.isFetching}
           onClick={() => {
-            void environments.refetch()
-            void integrationCredentials.refetch()
+            if (environments.enabled) void environments.refetch()
+            if (context.platformAdmin || context.scope.tenant) void integrationCredentials.refetch()
             void registryStatus.refetch()
             void gatewayTokens.refetch()
-            if (selectedEnvId) void sessions.refetch()
+            if (environments.selected) void sessions.refetch()
           }}
         >
           刷新
@@ -422,7 +466,10 @@ export function CredentialsView({
       {section === 'mcp' && sessions.error ? (
         <Alert type="error" showIcon title="MCP 会话加载失败" description={errorMessage(sessions.error)} />
       ) : null}
-      <EnvironmentAlerts environments={environments} />
+      {section === 'mcp' && <EnvironmentAlerts environments={environments} />}
+      {section === 'integrations' && !context.platformAdmin && !context.scope.tenant && (
+        <Alert type="warning" title="请先选择租户后查询集成凭据" />
+      )}
       {section === 'integrations' && integrationCredentials.error ? (
         <Alert type="error" showIcon title="集成凭据加载失败" description={errorMessage(integrationCredentials.error)} />
       ) : null}
@@ -439,7 +486,7 @@ export function CredentialsView({
           data-test="legacy-credentials-notice"
         />
       ) : null}
-
+      {section === 'mcp' && <AccessGuide context={context} />}
       {section === 'integrations' ? (
         <Panel>
           <PanelBody>
@@ -499,6 +546,17 @@ export function CredentialsView({
                       render: (_value, row) => (
                         <Popconfirm
                           title={`删除集成凭据 ${row.name}？`}
+                          description={`${integrationCredentialTypeLabel(row.type)} · 可能影响工程 ${
+                            projects.data?.items
+                              .filter((p) => p.git_credential_id === row.id || p.registry_cred_id === row.id)
+                              .map((p) => p.name)
+                              .join('、') ?? '未查询'
+                          }，可能使用此类型的模板 ${
+                            templates.data?.items
+                              .filter((t) => t.env_schema?.some((v) => v.credential_type === row.type))
+                              .map((t) => t.name)
+                              .join('、') ?? '未查询'
+                          }。仅列当前可见范围，请先核实依赖并替换凭据。`}
                           okText="删除"
                           cancelText="取消"
                           onConfirm={() => removeIntegration.mutate(row.id)}
@@ -525,7 +583,15 @@ export function CredentialsView({
               extra={
                 <>
                   <Tag color={registryStatus.data?.ready ? 'success' : registryStatus.data?.builtin_enabled ? 'warning' : 'default'}>
-                    {registryStatus.data?.ready ? statusLabel('Ready') : registryStatus.data?.builtin_enabled ? '启用中' : '未启用'}
+                    {registryStatus.error
+                      ? '查询失败'
+                      : !registryStatus.data
+                        ? '状态未知'
+                        : registryStatus.data.ready
+                          ? statusLabel('Ready')
+                          : registryStatus.data.builtin_enabled
+                            ? '启用中'
+                            : '未启用'}
                   </Tag>
                   {context.platformAdmin ? (
                     <Button
@@ -534,7 +600,9 @@ export function CredentialsView({
                       size="small"
                       icon={<ShieldCheck size={13} />}
                       loading={enableBuiltinRegistry.isPending}
-                      disabled={Boolean(registryStatus.data?.ready)}
+                      disabled={Boolean(
+                        !registryStatus.data || registryStatus.error || registryStatus.data.ready || registryStatus.data.builtin_enabled,
+                      )}
                       onClick={() => enableBuiltinRegistry.mutate()}
                     >
                       一键启用内置镜像仓
@@ -625,7 +693,7 @@ export function CredentialsView({
                       width: 160,
                       render: (tools?: string[]) => {
                         const list = tools || []
-                        const readOnly = list.length > 0 && list.every((tool) => gatewayReadTools.includes(tool))
+                        const readOnly = list.length > 0 && list.every(readOnlyTool)
                         return (
                           <Tag
                             color={list.length === 0 || !readOnly ? 'warning' : 'success'}
@@ -704,6 +772,9 @@ export function CredentialsView({
                                 吊销
                               </Button>
                             </Popconfirm>
+                            {row.status === 'active' && migrated.includes(row.id) && (
+                              <span>新会话已创建，旧令牌仍有效。验证连接后可吊销。</span>
+                            )}
                           </Space>
                         )
                       },
@@ -729,7 +800,7 @@ export function CredentialsView({
                       type="primary"
                       size="small"
                       icon={<ShieldCheck size={13} />}
-                      disabled={!selectedEnvId}
+                      disabled={!environments.selected}
                       onClick={openMCP}
                     >
                       签发 MCP Token
@@ -788,7 +859,9 @@ export function CredentialsView({
                                 data-test={`migrate-mcp-session-${row.id}`}
                                 disabled={!canMigrate}
                                 title={canMigrate ? undefined : '当前工作空间未找到该环境，无法预填迁移向导'}
-                                onClick={() => setMigrationTarget({ kind: 'environment', envId: row.env_id || selectedEnvId })}
+                                onClick={() =>
+                                  setMigrationTarget({ kind: 'environment', envId: row.env_id || selectedEnvId, source: row.id })
+                                }
                               >
                                 重建为会话
                               </Button>
@@ -809,6 +882,9 @@ export function CredentialsView({
                                   吊销
                                 </Button>
                               </Popconfirm>
+                              {row.status === 'active' && migrated.includes(row.id) && (
+                                <span>新会话已创建，旧令牌仍有效。验证连接后可吊销。</span>
+                              )}
                             </Space>
                           )
                         },
@@ -915,7 +991,7 @@ export function CredentialsView({
                 <Input className="font-mono" placeholder="git.example.com" />
               </Form.Item>
               <Form.Item name="private_key" label="SSH 私钥" rules={[{ required: true, message: '请输入 SSH 私钥' }]}>
-                <Input.TextArea className="font-mono" rows={6} autoComplete="off" />
+                <MaskedPrivateKey />
               </Form.Item>
               <Form.Item name="known_hosts" label="known_hosts（可选）">
                 <Input.TextArea className="font-mono" rows={3} />
@@ -964,8 +1040,9 @@ export function CredentialsView({
         <Form
           form={gatewayTokenForm}
           layout="vertical"
-          onFinish={(values) => withFullToolConfirmation(values, '该网关令牌', (confirmed) => issueGatewayToken.mutate(confirmed))}
+          onFinish={(values) => withFullToolConfirmation(values, scopeSummary, (confirmed) => issueGatewayToken.mutate(confirmed))}
         >
+          <Alert type="info" title={scopeSummary} className="mb-3" />
           <Form.Item name="name" label="令牌名称" rules={[{ required: true, message: '请输入令牌名称' }]}>
             <Input placeholder="例如 laptop-claude 或 deploy-ci" />
           </Form.Item>
@@ -983,17 +1060,43 @@ export function CredentialsView({
               label="租户"
               rules={gatewayTokenScope === 'ci' ? [{ required: true, message: 'CI 令牌必须指定租户' }] : undefined}
             >
-              <Input placeholder="CI 令牌必填" />
+              <Select
+                showSearch
+                allowClear
+                options={tenantOptions}
+                onChange={() => gatewayTokenForm.setFieldValue('project', undefined)}
+                placeholder="CI 令牌必填"
+              />
             </Form.Item>
             <Form.Item name="project" label="项目">
-              <Input placeholder="可选项目范围" />
+              <Select
+                showSearch
+                allowClear
+                disabled={!tenant || tenant !== context.scope.tenant}
+                options={context.scope.projects?.map((p) => ({ value: p.name }))}
+                placeholder={tenant === context.scope.tenant ? '可选项目范围' : '切换至对应工作空间后可限制项目'}
+              />
             </Form.Item>
           </div>
           <Form.Item name="ttl_minutes" label="有效期（分钟）" extra="默认 1440 分钟，最长 365 天。">
             <InputNumber min={1} max={525600} className="w-full" />
           </Form.Item>
-          <Form.Item name="allowed_tools" label="工具白名单" extra="默认只读；清空后签发会要求确认全部工具权限，包括写入、执行和删除。">
-            <Select mode="multiple" allowClear placeholder="留空表示允许当前作用域的全部工具" options={groupedToolOptions(gatewayTools)} />
+          {catalogue.error && (
+            <Alert
+              type="warning"
+              title="目录加载失败，暂列基础工具，可重试读取完整清单"
+              action={<Button onClick={() => void catalogue.refetch()}>重试</Button>}
+            />
+          )}
+          <Form.Item name="allowed_tools" label="工具白名单" rules={toolsRule} extra="默认只读，选择全部工具前请先清空单项。">
+            <Select
+              mode="multiple"
+              allowClear
+              loading={catalogue.isLoading}
+              optionFilterProp="label"
+              placeholder="请选择工具"
+              options={groupedToolOptions(catalogue.data?.items?.length ? catalogue.data.items : gatewayTools)}
+            />
           </Form.Item>
         </Form>
       </Modal>
@@ -1016,7 +1119,7 @@ export function CredentialsView({
       ) : null}
 
       <Modal
-        open={mcpOpen}
+        open={mcpOpen && Boolean(environments.selected)}
         title="签发单环境 MCP Token"
         width="min(620px, 96vw)"
         destroyOnHidden
@@ -1030,7 +1133,11 @@ export function CredentialsView({
         <Form
           form={mcpForm}
           layout="vertical"
-          onFinish={(values) => withFullToolConfirmation(values, '该单环境令牌', (confirmed) => issueMCP.mutate(confirmed))}
+          onFinish={(values) =>
+            withFullToolConfirmation(values, `单环境 ${environments.selected?.name} · ${selectedEnvId}`, (confirmed) =>
+              issueMCP.mutate(confirmed),
+            )
+          }
         >
           <Form.Item name="client_name" label="客户端标识">
             <Input placeholder="claude-code / cursor" />
@@ -1038,8 +1145,13 @@ export function CredentialsView({
           <Form.Item name="ttl_minutes" label="有效期（分钟）">
             <InputNumber min={5} max={1440} className="w-full" />
           </Form.Item>
-          <Form.Item name="allowed_tools" label="工具白名单" extra="默认只读；清空后签发会要求确认全部工具权限，包括写入、执行和重置。">
-            <Select mode="multiple" allowClear placeholder="留空表示允许全部 22 个工具" options={groupedToolOptions(mcpTools)} />
+          <Form.Item
+            name="allowed_tools"
+            label="工具白名单"
+            rules={toolsRule}
+            extra="默认只读。进程、日志和文件依赖运行时，截图等浏览器操作需 CDP 就绪，数据库工具需已绑定实例。"
+          >
+            <Select mode="multiple" optionFilterProp="label" allowClear placeholder="请选择工具" options={groupedToolOptions(mcpTools)} />
           </Form.Item>
         </Form>
       </Modal>
@@ -1079,6 +1191,7 @@ export function CredentialsView({
           currentUser={context.currentUser || ''}
           onClose={() => setMigrationTarget(null)}
           onCreated={() => {
+            setMigrated((current) => [...current, migrationTarget.kind === 'gateway' ? migrationTarget.token.id : migrationTarget.source])
             setMigrationTarget(null)
             void queryClient.invalidateQueries({ queryKey: ['agent', 'unified-sessions'] })
           }}
