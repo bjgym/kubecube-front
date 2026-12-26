@@ -161,7 +161,7 @@ test('compact rows keep long similar names, namespace and actions on the same ta
     await button(page, name + ' 更多操作').tap()
     await page.getByRole('menuitem', { name: '调整副本数' }).tap()
     const dialog = page.getByRole('dialog')
-    await expect(dialog).toContainText('online-shop / ' + name)
+    await expect(dialog).toContainText('production-shanghai / online-shop / Deployment / ' + name)
     await dialog.getByRole('spinbutton').fill(String(11 + i))
     await dialog.getByRole('button', { name: '确认调整' }).tap()
     await expect(dialog).toBeHidden()

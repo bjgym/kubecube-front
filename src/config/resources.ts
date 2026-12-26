@@ -175,20 +175,20 @@ export const resourceConfigs: ResourceConfig[] = [
     tabs: ['info', 'monitor', 'event', 'condition', 'log'],
     columns: [
       nameColumn,
-      { prop: 'status.podIP', label: 'Pod IP', width: 140 },
-      { prop: 'status.phase', label: '状态', width: 120, kind: 'status' },
+      { prop: 'status.podIP', label: 'Pod IP', width: 120 },
+      { prop: 'status.phase', label: '状态', width: 106, kind: 'status' },
       {
         prop: 'status.containerStatuses',
         label: '重启次数',
-        width: 160,
+        width: 136,
         format: (row) => {
           const count = (key: string) =>
             (getByPath(row, key) as Array<{ restartCount?: number }> | undefined)?.reduce((sum, c) => sum + (c.restartCount || 0), 0) || 0
           return `业务 ${count('status.containerStatuses')} · Init ${count('status.initContainerStatuses')}`
         },
       },
-      { prop: 'spec.nodeName', label: '节点', minWidth: 140 },
-      dateColumn,
+      { prop: 'spec.nodeName', label: '节点', width: 106 },
+      { ...dateColumn, width: 160 },
     ],
   },
   {

@@ -531,6 +531,11 @@ test('the header adoption entry offers the namespaces nobody owns', async ({ pag
   await expect(dialog).toContainText('纳管后，空间内已有资源将纳入所选项目的权限与配额管理')
   await expect(dialog.getByText('待纳管命名空间', { exact: true })).toBeVisible()
 
+  const chooseTarget = async (label: string, option: string) => {
+    await dialog.getByRole('combobox', { name: new RegExp(label + '$') }).click()
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: option }).click()
+  }
+  await chooseTarget('集群', '生产集群 · 上海')
   const nameField = dialog.locator('.ant-form-item').filter({ hasText: '待纳管命名空间' })
   await nameField.getByRole('combobox').click()
   const dropdown = page.locator('.ant-select-dropdown:visible')
@@ -542,6 +547,8 @@ test('the header adoption entry offers the namespaces nobody owns', async ({ pag
   // A namespace somebody already owns is not adoptable, so it is not on the list.
   await expect(dropdown.locator('.ant-select-item-option-content', { hasText: 'online-shop' })).toHaveCount(0)
   await option.click()
+  await chooseTarget('租户', '数字零售事业部')
+  await chooseTarget('关联项目', '线上业务')
 
   await dialog.getByRole('button', { name: '确认纳管', exact: true }).click()
   await expect(page.getByText('空间已纳管', { exact: true })).toBeVisible()
