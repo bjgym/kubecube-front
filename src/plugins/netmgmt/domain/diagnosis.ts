@@ -49,6 +49,7 @@ export function prepareDiagnosis(form: DiagnosisForm): { error: string } | { que
 }
 
 const unknownReasons: Record<string, string> = {
+  'unsupported-protocol': '当前仅支持 TCP、UDP 和 SCTP，请重新选择协议。',
   'ambiguous-replicas': '同一工作负载的副本标签或端口不一致，请检查滚动更新状态及各副本配置。',
   'host-network-unknown': '路径涉及使用宿主机网络的 Pod，请核对集群网络插件的实际处理方式。',
   'named-port-unresolved': '目标 Pod 无法解析这个命名端口，请检查容器端口名称或改用端口号。',

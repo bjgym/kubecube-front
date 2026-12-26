@@ -51,13 +51,29 @@ Cluster Detail provides a read-only policy inventory at `/platform/cluster/:clus
 It reads standard NetworkPolicy objects through the resource API and can display rules
 and matching Pods even when the optional network management service is unavailable.
 
-With network management enabled, the cluster tab opens the analysis view. Select a
-namespace to create a policy. The workspace view at `/control/netmgmt` is read-only.
-From a topology path, diagnose a protocol and port, inspect the policies selecting
-either endpoint, then preview a change in the cluster view. Switching views keeps
-the draft within the current session and expires its preview. After submission,
-repeat the diagnosis to compare configuration-derived results for the same path.
-Live traffic and individual rule attribution are outside this analysis.
+With network management enabled, the cluster tab opens the policy inventory.
+Search by policy, namespace, workload, label or port. The workload view groups
+current Pods by their direct controller. Select a workload to check its replicas,
+labels, declared ports and applicable policies. Network analysis contains topology,
+published paths and exposure filters. Environment and coverage shows policy APIs,
+the network profile, missing inputs and access checks.
+
+Check a connection by source, destination, protocol and port. The result separates
+source egress and destination ingress. These are configuration-derived assessments.
+The console does not observe traffic or attribute packets to individual rules.
+
+In Cluster Detail, select a namespace to start a draft or use a denied connection
+to prefill the workload wizard. Check the generated selectors. Keep the existing
+allowance to create another policy, or replace a specific eligible rule in place.
+The form and JSON editor support more complex policies. Switching to another view
+keeps the draft within the current session and expires the preview. Review internal
+and external connectivity changes, export rollback material and acknowledge possible
+interruptions before submitting. Recheck the original path after submission.
+
+Deploy a matching network service before enabling the new console. Check that the
+workload inventory loads and that the policy list returns `spec`. Older services
+can still supply rule counts, but cannot provide reliable workload selections
+or separate endpoint verdicts. The workspace at `/control/netmgmt` stays read-only.
 
 ## Requirements
 

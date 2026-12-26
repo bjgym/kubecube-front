@@ -14,6 +14,7 @@ import type {
   Coverage,
   CoverageStatus,
   DeleteRequest,
+  DirectionVerdict,
   EngineWarning,
   ExplainResponse,
   ExposureEntry,
@@ -39,6 +40,7 @@ import type {
   Scope,
   Verdict,
   WorkloadExposure,
+  WorkloadItem,
   WorkloadPair,
   WorkloadRef,
   WriteRequest,
@@ -294,11 +296,20 @@ function normalizePolicyRefs(raw: unknown): PolicyRef[] {
 
 const VERDICTS: readonly Verdict[] = ['allowed', 'denied', 'unknown']
 
+function endpointVerdict(raw: unknown): DirectionVerdict {
+  const { verdict, basis } = asRecord(raw)
+  if (verdict === 'allowed' && (basis === 'unisolated' || basis === 'allowed-by-rule')) return { verdict, basis }
+  if (verdict === 'denied' && basis === 'no-matching-rule') return { verdict, basis }
+  return { verdict: 'unknown', basis: 'unknown' }
+}
+
 export function normalizeExplain(raw: unknown): ExplainResponse {
   const value = asRecord(raw)
   const replicas = asRecord(value.replicas)
   return {
     verdict: oneOf(value.verdict, VERDICTS, 'unknown'),
+    sourceEgress: endpointVerdict(value.sourceEgress),
+    destinationIngress: endpointVerdict(value.destinationIngress),
     from: normalizeWorkloadRef(value.from),
     to: normalizeWorkloadRef(value.to),
     port: asString(value.port),
@@ -498,6 +509,50 @@ export function normalizeNamespaces(raw: unknown): NamespaceInfo[] {
   }).items
 }
 
+// Selectors generated from a truncated inventory could match unrelated pods.
+export function normalizeWorkloads(raw: unknown, namespace?: string): WorkloadItem[] {
+  const { items, total } = asRecord(raw)
+  const invalid = new Error('工作负载列表不完整，请刷新后重试。')
+  if (items === null && total === 0) return []
+  if (!Array.isArray(items) || total !== items.length) throw invalid
+  const seen = new Set<string>()
+  return items.map((item: unknown) => {
+    const row = asRecord(item)
+    const workload = normalizeWorkloadRef(row.workload)
+    if (
+      !workload.name ||
+      !workload.namespace ||
+      !workload.kind ||
+      workload.kind === '未知' ||
+      (namespace && workload.namespace !== namespace) ||
+      !Array.isArray(row.pods) ||
+      !row.pods.length
+    )
+      throw invalid
+    const pods = row.pods.map((pod: unknown) => {
+      const record = asRecord(pod)
+      const name = asString(record.name)
+      const key = workload.namespace + '/' + name
+      const labels = asStringMap(record.labels) ?? {}
+      if (
+        !name ||
+        seen.has(key) ||
+        typeof record.hostNetwork !== 'boolean' ||
+        (record.labels != null &&
+          (record.labels !== asRecord(record.labels) || Object.keys(labels).length !== Object.keys(record.labels).length))
+      )
+        throw invalid
+      seen.add(key)
+      const containerPorts = asArray<unknown>(record.containerPorts).map((item) => {
+        const port = asRecord(item)
+        return { name: asString(port.name) || undefined, port: asNumber(port.port), protocol: asString(port.protocol, 'TCP') }
+      })
+      return { name, labels, hostNetwork: record.hostNetwork, containerPorts }
+    })
+    return { workload, pods }
+  })
+}
+
 export function normalizePolicies(raw: unknown): PolicyListItem[] {
   return normalizeList<PolicyListItem>(raw, (item) => {
     const value = asRecord(item)
@@ -511,6 +566,7 @@ export function normalizePolicies(raw: unknown): PolicyListItem[] {
       name,
       uid: asString(value.uid),
       resourceVersion: asString(value.resourceVersion),
+      spec: asRecord(value.spec).podSelector != null ? asRecord(value.spec) : undefined,
       ruleSummary: {
         podSelector: asString(summary.podSelector),
         policyTypes: asStrings(summary.policyTypes),

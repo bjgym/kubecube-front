@@ -1,6 +1,7 @@
 import { Button, Checkbox, Input, Select, Space, Typography } from 'antd'
 import { Plus, X } from 'lucide-react'
 import { Panel, PanelBody, RowGrid, KeyValueEditor } from '@/shell/components/primitives.tsx'
+import { protocols } from '../domain/diagnosis'
 import { emptyPeer, emptyPort, type PeerType, type PortDraft, type RuleDirection, type RuleDraft } from '../domain/policy-form'
 
 const peerTypes: Array<{ value: PeerType; label: string }> = [
@@ -10,8 +11,6 @@ const peerTypes: Array<{ value: PeerType; label: string }> = [
   { value: 'ipblock', label: 'IP 地址段' },
   { value: 'all', label: '不限' },
 ]
-
-const protocols: Array<PortDraft['protocol']> = ['TCP', 'UDP', 'SCTP']
 
 export function RuleEditor({
   rule,
@@ -76,7 +75,7 @@ export function RuleEditor({
                   {peer.type === 'pod' || peer.type === 'combined' ? (
                     <>
                       <Typography.Text type="secondary">
-                        {peer.podLabels.length ? 'Pod 需满足全部标签' : '匹配上述空间中的全部 Pod'}
+                        {peer.podLabels.length ? 'Pod 需满足全部标签' : '匹配所选命名空间中的全部 Pod'}
                       </Typography.Text>
                       <KeyValueEditor
                         size="small"
@@ -93,6 +92,7 @@ export function RuleEditor({
                       <Input
                         size="small"
                         value={peer.cidr}
+                        aria-label={peerLabel + '网段 ' + (index + 1)}
                         placeholder="CIDR，例如 10.0.0.0/8"
                         disabled={disabled}
                         onChange={(event) => updatePeer(index, { cidr: event.target.value })}
@@ -100,7 +100,8 @@ export function RuleEditor({
                       <Input
                         size="small"
                         value={peer.except}
-                        placeholder="except 段（逗号分隔，可选）"
+                        aria-label={peerLabel + '排除网段 ' + (index + 1)}
+                        placeholder="排除网段（逗号分隔，可选）"
                         disabled={disabled}
                         onChange={(event) => updatePeer(index, { except: event.target.value })}
                       />
@@ -133,6 +134,11 @@ export function RuleEditor({
 
       <div className="grid gap-2">
         <Typography.Text strong>目标端口 · {rule.ports.length ? '满足任意一项' : '未限制协议和端口'}</Typography.Text>
+        {rule.ports.length ? (
+          <Typography.Text type="secondary">
+            端口与{peerLabel}必须同时符合本规则。连续范围请填写起始和结束端口，端口名仅适用于单个端口。
+          </Typography.Text>
+        ) : null}
         {rule.ports.map((port, index) => (
           <RowGrid key={index}>
             <Select
@@ -156,6 +162,7 @@ export function RuleEditor({
                 <Input
                   size="small"
                   value={port.port}
+                  aria-label={'起始端口或端口名 ' + (index + 1)}
                   placeholder="端口号或端口名"
                   disabled={disabled}
                   onChange={(event) => updatePort(index, { port: event.target.value })}
@@ -163,6 +170,7 @@ export function RuleEditor({
                 <Input
                   size="small"
                   value={port.endPort}
+                  aria-label={'结束端口 ' + (index + 1)}
                   placeholder="结束端口（可选）"
                   disabled={disabled}
                   onChange={(event) => updatePort(index, { endPort: event.target.value })}

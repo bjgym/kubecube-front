@@ -14,6 +14,7 @@ import {
   normalizeNamespaces,
   normalizePolicies,
   normalizePolicyDetail,
+  normalizeWorkloads,
   normalizeWriteResponse,
   toDeleteRequest,
   toWriteRequest,
@@ -33,6 +34,7 @@ import type {
   PolicyDetail,
   PolicyListItem,
   PreviewDigests,
+  WorkloadItem,
   WriteRequest,
   WriteResponse,
 } from './types'
@@ -181,6 +183,7 @@ export interface ApiClient {
   health(signal?: AbortSignal): Promise<boolean>
   listClusters(signal?: AbortSignal): Promise<ClusterInfo[]>
   listNamespaces(cluster: string, signal?: AbortSignal): Promise<NamespaceInfo[]>
+  listWorkloads(cluster: string, query: AnalysisQuery, signal?: AbortSignal): Promise<WorkloadItem[]>
   listPolicies(cluster: string, namespace: string, signal?: AbortSignal): Promise<PolicyListItem[]>
   getPolicy(cluster: string, namespace: string, name: string, signal?: AbortSignal): Promise<PolicyDetail>
   listCalico(cluster: string, kind: CalicoPolicyName, signal?: AbortSignal): Promise<CalicoList>
@@ -229,6 +232,10 @@ export function createApi(context: NetmgmtContext, hooks: RequestOptionsOverride
     },
     async listNamespaces(cluster, signal) {
       return normalizeNamespaces(await requestRaw(context, `${clusterPath(cluster)}/namespaces`, { signal }, hooks))
+    },
+    async listWorkloads(cluster, query, signal) {
+      const raw = await requestRaw(context, `${clusterPath(cluster)}/workloads`, { query: { ...query }, signal }, hooks)
+      return normalizeWorkloads(raw, query.namespace)
     },
     async listPolicies(cluster, namespace, signal) {
       return normalizePolicies(await requestRaw(context, policyPath(cluster, namespace), { signal }, hooks))

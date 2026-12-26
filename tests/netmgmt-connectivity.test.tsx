@@ -57,6 +57,7 @@ describe('network paths', () => {
 
   it('requires a port, hides outdated results and diagnoses the edited path with the right scope', async () => {
     const api = createApi({ cluster: 'pivot', apiBase: '/api/v1/netmgmt' })
+    api.listWorkloads = vi.fn().mockResolvedValue([])
     api.graph = vi.fn().mockResolvedValue(graph)
     const policy = { namespace: 'shop', name: 'allow-db' }
     const explain = vi.fn().mockResolvedValue(
@@ -108,6 +109,7 @@ describe('network paths', () => {
     expect(screen.queryByText(/engine-verdict|visible-standard-policies|partial/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'shop/allow-db' }))
     expect(inspect).toHaveBeenCalledWith(policy)
+    fireEvent.click(screen.getByText('手动输入类型和命名空间'))
     fireEvent.change(screen.getByLabelText('目标命名空间'), { target: { value: 'auth' } })
     expect(screen.queryByTestId('explain-result')).toBeNull()
     submit()

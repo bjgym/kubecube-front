@@ -5,6 +5,9 @@ import { StateBlock } from './StateBlock'
 import type { ApiClient } from '../domain/api'
 import type { DiagnosisSeed, PolicyRef } from '../domain/types'
 import { classifyFailure } from '../domain/reasons'
+import { groupWorkloads, summarizeAccess } from '../domain/inventory'
+import { summarizePolicy } from '../domain/policy-reader'
+import { AccessPath } from './AccessPath'
 
 interface PolicyDialogProps {
   cluster: string
@@ -13,6 +16,7 @@ interface PolicyDialogProps {
   onInspect: (ref: PolicyRef) => void
   onDiagnose?: (seed: DiagnosisSeed) => void
   onEdit?: () => void
+  onDelete?: () => void
   editLabel?: string
   api?: ApiClient
   object?: Record<string, unknown>
@@ -25,6 +29,7 @@ export function PolicyDialog({
   onInspect,
   onDiagnose,
   onEdit,
+  onDelete,
   editLabel = '编辑并预览',
   api,
   object,
@@ -38,6 +43,26 @@ export function PolicyDialog({
     retry: false,
   })
   const current = object ?? detail.data?.object
+  const workloads = useQuery({
+    queryKey: ['netmgmt', 'workloads', cluster, namespace],
+    queryFn: ({ signal }) => api!.listWorkloads(cluster, { scope: 'namespace', namespace }, signal),
+    enabled: Boolean(api && onDiagnose),
+    staleTime: 30000,
+    retry: false,
+  })
+  const paths =
+    current && onDiagnose && workloads.data
+      ? summarizeAccess(
+          {
+            ...policy,
+            uid: detail.data?.targetUID ?? '',
+            resourceVersion: detail.data?.targetResourceVersion ?? '',
+            spec: current.spec as Record<string, unknown> | undefined,
+            ruleSummary: summarizePolicy(current),
+          },
+          groupWorkloads(workloads.data),
+        ).lines.filter((line) => line.seed)
+      : []
   return (
     <Modal
       open
@@ -50,6 +75,11 @@ export function PolicyDialog({
       width="min(860px,96vw)"
       footer={
         <div className="flex flex-wrap justify-end gap-2">
+          {onDelete ? (
+            <Button className="mr-auto" danger onClick={onDelete} disabled={!current || detail.isError}>
+              删除并预览
+            </Button>
+          ) : null}
           <Button onClick={onClose}>关闭</Button>
           {onEdit ? (
             <Button type="primary" onClick={onEdit} disabled={!current || detail.isError}>
@@ -68,14 +98,30 @@ export function PolicyDialog({
         minHeight={160}
       >
         {current ? (
-          <PolicyReader
-            key={namespace + '/' + name}
-            object={current}
-            cluster={cluster}
-            namespace={namespace}
-            onInspect={onInspect}
-            onDiagnose={onDiagnose}
-          />
+          <>
+            {paths.length ? (
+              <div className="mb-3 grid min-w-0 grid-cols-1 gap-2 rounded-md bg-lane p-3">
+                {paths.map((line, i) => (
+                  <div key={i} className="flex min-w-0 flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
+                    <AccessPath line={line} />
+                    <span className="text-xs text-ink-sub">{line.ports.join(' 或 ')}</span>
+                    <Button className="ml-auto" size="small" onClick={() => onDiagnose?.(line.seed!)}>
+                      检查此连接
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            <PolicyReader
+              api={api}
+              key={namespace + '/' + name}
+              object={current}
+              cluster={cluster}
+              namespace={namespace}
+              onInspect={onInspect}
+              onDiagnose={onDiagnose}
+            />
+          </>
         ) : null}
       </StateBlock>
     </Modal>

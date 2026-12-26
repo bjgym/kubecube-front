@@ -43,6 +43,7 @@ export function ClusterPolicyInventory({ cluster, onManage }: { cluster: string;
       resourceVersion: obj.metadata.resourceVersion || '',
       uid: obj.metadata.uid || '',
       ruleSummary: summarizePolicy({ ...obj }),
+      spec: obj.spec,
     }))
   const current = inspect ? query.data?.rows.get(inspect.namespace + '/' + inspect.name) : undefined
   return (

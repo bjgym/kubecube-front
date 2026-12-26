@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Collapse, Table, Typography } from 'antd'
 import { ArrowDownLeft, ArrowUpRight, RefreshCw } from 'lucide-react'
 import { useMemo } from 'react'
@@ -11,11 +11,13 @@ import { CodeBlock, Section } from '@/shell/components/primitives'
 import type { KubeResource } from '@/types/api'
 import { asRecord, asString } from '../domain/normalize'
 import { policyTargets, readPolicy, widePolicySummary } from '../domain/policy-reader'
+import { ApiError, type ApiClient } from '../domain/api'
 import type { DiagnosisSeed, PolicyRef } from '../domain/types'
 
 const policyDefinition = { ...clusterNetworkPolicyDefinition, namespaced: true }
 
 type ReaderProps = {
+  api?: ApiClient
   object: Record<string, unknown>
   cluster: string
   namespace: string
@@ -107,18 +109,54 @@ async function loadResources(definition: ResourceDefinition, cluster: string, na
   }
 }
 
-function useResources(definition: ResourceDefinition, cluster: string, namespace: string, enabled: boolean) {
+function useResources(definition: ResourceDefinition, cluster: string, namespace: string, enabled: boolean, api?: ApiClient) {
+  const queries = useQueryClient()
+  const read = async (signal: AbortSignal): Promise<KubeResource[]> => {
+    if (!api) return loadResources(definition, cluster, namespace, signal)
+    if (definition === podDefinition) {
+      try {
+        const groups = await queries.fetchQuery({
+          queryKey: ['netmgmt', 'workloads', cluster, namespace],
+          queryFn: ({ signal }) => api.listWorkloads(cluster, { scope: 'namespace', namespace }, signal),
+          staleTime: 3000,
+          retry: false,
+        })
+        return groups.flatMap(({ workload, pods }) =>
+          pods.map((pod) => ({
+            metadata: {
+              namespace,
+              name: pod.name,
+              labels: pod.labels,
+              ownerReferences: workload.kind === 'Pod' ? [] : [{ ...workload, controller: true }],
+            },
+            spec: { hostNetwork: pod.hostNetwork },
+          })),
+        )
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return loadResources(definition, cluster, namespace, signal)
+        throw e
+      }
+    }
+    const policies = await queries.fetchQuery({
+      queryKey: ['netmgmt', 'policies', cluster, namespace],
+      queryFn: ({ signal }) => api.listPolicies(cluster, namespace, signal),
+      staleTime: 3000,
+      retry: false,
+    })
+    if (policies.some((p) => !p.spec)) return loadResources(definition, cluster, namespace, signal)
+    return policies.map(({ name, spec }) => ({ metadata: { namespace, name }, spec }))
+  }
   return useQuery({
-    queryKey: ['netmgmt', 'policy-reader', cluster, namespace, definition.plural],
-    queryFn: ({ signal }) => loadResources(definition, cluster, namespace, signal),
+    queryKey: ['netmgmt', 'policy-reader', cluster, namespace, definition.plural, api ? 'network' : 'resource'],
+    queryFn: ({ signal }) => read(signal),
     enabled,
     retry: false,
     staleTime: 0,
   })
 }
 
-export function PolicyReach({ object, cluster, namespace }: Pick<ReaderProps, 'object' | 'cluster' | 'namespace'>) {
-  const pods = useResources(podDefinition, cluster, namespace, true)
+export function PolicyReach({ object, cluster, namespace, api }: Pick<ReaderProps, 'object' | 'cluster' | 'namespace' | 'api'>) {
+  const pods = useResources(podDefinition, cluster, namespace, true, api)
   const matched = policyTargets(object, namespace, pods.data ?? [], [])
   const scope = widePolicySummary(object)
   return (
@@ -132,10 +170,10 @@ export function PolicyReach({ object, cluster, namespace }: Pick<ReaderProps, 'o
     />
   )
 }
-export function TargetList({ object, cluster, namespace, onDiagnose, onInspect }: ReaderProps) {
-  const pods = useResources(podDefinition, cluster, namespace, true)
+export function TargetList({ object, cluster, namespace, onDiagnose, onInspect, api }: ReaderProps) {
+  const pods = useResources(podDefinition, cluster, namespace, true, api)
   const matched = useMemo(() => policyTargets(object, namespace, pods.data ?? [], []), [object, namespace, pods.data])
-  const others = useResources(policyDefinition, cluster, namespace, matched.length > 0)
+  const others = useResources(policyDefinition, cluster, namespace, matched.length > 0, api)
   const rows = useMemo(
     () => (others.data ? policyTargets(object, namespace, pods.data ?? [], others.data) : matched),
     [object, namespace, pods.data, others.data, matched],
@@ -198,6 +236,15 @@ export function TargetList({ object, cluster, namespace, onDiagnose, onInspect }
                   render: (_, row) => (
                     <div className="grid min-w-0 grid-cols-1 gap-1 break-all">
                       <span>{row.name}</span>
+                      <details className="text-xs text-ink-sub">
+                        <summary className="cursor-pointer">Pod 标签</summary>
+                        {Object.entries(row.labels).map(([k, v]) => (
+                          <div key={k}>
+                            {k}={v}
+                          </div>
+                        ))}
+                        {Object.keys(row.labels).length === 0 ? '无标签' : null}
+                      </details>
                       {row.workload.kind !== 'Pod' ? (
                         <span className="text-xs text-ink-sub">
                           {row.workload.kind} / {row.workload.name}

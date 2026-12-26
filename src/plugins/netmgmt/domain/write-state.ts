@@ -5,13 +5,78 @@ import { asRecord } from './normalize'
 import { writeBlockReasons } from './coverage'
 import { formatPortRange } from './format'
 import { classifyFailure } from './reasons'
-import type { ImpactRequest, ImpactResponse, Operation, PortRange, WriteResponse, WriteState } from './types'
+import { nodeId } from './paths'
+import type {
+  ConnectivityPorts,
+  DiagnosisSeed,
+  ImpactDiff,
+  ImpactRequest,
+  ImpactResponse,
+  Operation,
+  PortRange,
+  WriteResponse,
+  WriteState,
+} from './types'
 
 /** A missing side of an external IP change is an empty set. All ports has its own sentinel. */
 export function externalPortLabel(ports: PortRange[]) {
   if (!ports.length) return '无'
   if (ports.some((port) => port.from === 0 && port.to === 65535)) return '全部端口'
   return ports.map(formatPortRange).join('、')
+}
+
+function permits(before: PortRange[], after: PortRange[]) {
+  const sorted = [...after].sort((a, b) => a.from - b.from)
+  return before.every(({ from, to }) => {
+    let next = Math.max(1, from)
+    for (const range of sorted) {
+      if (range.from > next) break
+      next = Math.max(next, (range.to ?? range.from) + 1)
+      if (next > (to ?? from)) return true
+    }
+    return false
+  })
+}
+
+function ranges(entry: ConnectivityPorts) {
+  return entry.allPorts ? [{ from: 1, to: 65535 }] : (entry.ports ?? [])
+}
+
+function narrowed({ before, after }: { before?: ConnectivityPorts[]; after?: ConnectivityPorts[] }) {
+  return before?.some((entry) => {
+    const allowed = after?.filter((item) => item.protocol === '*' || item.protocol === entry.protocol).flatMap(ranges) ?? []
+    return !permits(ranges(entry), allowed)
+  })
+}
+
+export function interruptionCount(diff: ImpactDiff) {
+  return (
+    diff.removed.length +
+    diff.changed.filter((change) => !change.before?.length || narrowed(change)).length +
+    diff.intraWorkload.filter(narrowed).length +
+    diff.externalCidrs.removed.length +
+    diff.externalCidrs.changed.filter(({ beforePorts, afterPorts }) => !permits(beforePorts, afterPorts)).length
+  )
+}
+
+// The diff contains changed pairs only. A missing pair cannot establish a verdict.
+export function reviewedPath(diff: ImpactDiff, seed: DiagnosisSeed) {
+  const { from, to, port, protocol } = seed
+  if (!from || !to || !protocol || !port || !/^\d+$/.test(port)) return
+  const src = nodeId(from)
+  const dst = nodeId(to)
+  const row =
+    src === dst
+      ? diff.intraWorkload.find((pair) => nodeId(pair.workload) === src)
+      : [...diff.added, ...diff.removed, ...diff.changed].find((pair) => nodeId(pair.src) === src && nodeId(pair.dst) === dst)
+  if (!row) return
+  const permitted = (entries?: ConnectivityPorts[]) =>
+    !!entries?.some(
+      (entry) =>
+        (entry.protocol === '*' || entry.protocol === protocol) &&
+        ranges(entry).some((range) => Number(port) >= range.from && Number(port) <= (range.to ?? range.from)),
+    )
+  return { before: permitted(row.before), after: permitted(row.after) }
 }
 
 /** Check the identity echoed by a successful preview. The server rechecks it on submission. */

@@ -45,6 +45,7 @@ describe('policy inventory and selected Pods', () => {
       ]
     })
     api.listPolicies = list
+    api.listWorkloads = vi.fn().mockResolvedValue([])
     const inspect = vi.fn(),
       edit = vi.fn()
     show(
@@ -52,27 +53,29 @@ describe('policy inventory and selected Pods', () => {
         <PoliciesView
           api={api}
           cluster="pivot"
-          readOnly={false}
+          tab="policies"
           selectedNamespace=""
-          onNamespaceChange={vi.fn()}
+          onDiagnose={vi.fn()}
           onInspect={inspect}
           onOpenEditor={edit}
         />
       </ContentWidthContext.Provider>,
     )
     expect(await screen.findByText('shop-policy')).toBeTruthy()
-    expect(screen.getByText('新建策略').closest('button')?.disabled).toBe(true)
+    expect(screen.queryByText('新建策略')).toBeNull()
     fail = false
     fireEvent.click(await screen.findByText('重试失败项'))
     await screen.findByText('共 2 条')
     expect(list.mock.calls.map((call) => call[1])).toEqual(['shop', 'other', 'other'])
-    fireEvent.click(screen.getByText('含入站'))
+    fireEvent.mouseDown(screen.getByLabelText('策略方向'))
+    fireEvent.click(await screen.findByText('含入站'))
     expect(screen.queryByText('other-policy')).toBeNull()
-    fireEvent.click(screen.getByText('查看规则'))
+    fireEvent.click(screen.getByRole('button', { name: '查看规则' }))
     expect(inspect).toHaveBeenCalledWith({ name: 'shop-policy', namespace: 'shop' })
-    fireEvent.click(screen.getByText('编辑并预览'))
+    fireEvent.click(screen.getByRole('button', { name: '编辑并预览' }))
     expect(edit).toHaveBeenCalledWith(expect.objectContaining({ mode: 'update', namespace: 'shop', name: 'shop-policy' }))
-    fireEvent.click(screen.getByText('全部方向'))
+    fireEvent.mouseDown(screen.getByLabelText('策略方向'))
+    fireEvent.click(await screen.findByText('全部方向'))
     fireEvent.change(screen.getByLabelText('搜索策略'), { target: { value: 'app=other' } })
     expect(screen.queryByText('shop-policy')).toBeNull()
     expect(screen.getByText('other-policy')).toBeTruthy()

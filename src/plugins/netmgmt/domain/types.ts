@@ -20,6 +20,16 @@ export interface WorkloadRef {
   name: string
 }
 
+export interface WorkloadItem {
+  workload: WorkloadRef
+  pods: {
+    name: string
+    labels: Record<string, string>
+    hostNetwork: boolean
+    containerPorts: { name?: string; port: number; protocol: string }[]
+  }[]
+}
+
 /** A path can start with just one endpoint from a policy or exposure row. */
 export interface DiagnosisSeed {
   from?: WorkloadRef
@@ -106,8 +116,15 @@ export interface ReplicaCounts {
   to: number
 }
 
-/** Explain carries no direction, rule number, rule attribution or engine text. */
+export interface DirectionVerdict {
+  verdict: Verdict
+  basis: 'unisolated' | 'allowed-by-rule' | 'no-matching-rule' | 'unknown'
+}
+
+/** Endpoint assessments are optional on older servers. No rule attribution is implied. */
 export interface ExplainResult {
+  sourceEgress?: DirectionVerdict
+  destinationIngress?: DirectionVerdict
   verdict: Verdict
   from: WorkloadRef
   to: WorkloadRef
@@ -303,6 +320,7 @@ export interface RuleSummary {
 }
 
 export interface PolicyListItem {
+  spec?: Record<string, unknown>
   namespace: string
   name: string
   uid: string

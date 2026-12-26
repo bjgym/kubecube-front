@@ -6,6 +6,8 @@
 
 ## Feature
 
+- Network management opens on the policy inventory. The workload view, directional diagnosis and guided policy editor use the workload inventory, policy specs and endpoint assessments in the matching netmgmt service. Deploy the service first and check that the workload list resolves Pod labels before using the wizard.
+- Review changes to existing allowances, acknowledge possible interruptions and recheck the original connection after submission. The editor preserves existing owner references during updates.
 - Cluster Detail and network management share a searchable NetworkPolicy inventory with rule summaries and matching Pods. Operators can diagnose a path, preview a change and repeat the same diagnosis after submission. Creating a policy requires an explicit namespace.
 - Policy editing preserves advanced selectors in JSON mode. Exposure and impact views distinguish missing evidence, empty port lists and unrestricted access.
 - Frontend v1.3.9-multi moves providers and environment virtual keys to 智能体环境 → LLM配置. MCP, integration credentials and the built-in registry remain under MCP 与集成凭据.

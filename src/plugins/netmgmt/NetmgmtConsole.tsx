@@ -1,10 +1,10 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Modal, Segmented, Select } from 'antd'
-import { ArrowLeft, ArrowRight, Network } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Alert, Button, Drawer, Input, Modal, Popconfirm, Segmented, Select, Tabs } from 'antd'
+import { ArrowLeft, ArrowRight, ArrowLeftRight, Plus, Activity, BookOpen, Network } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { StatusBadge } from '@/shell/components/feedback'
-import { useCompactLayout } from '@/shell/use-media-query'
+import { classifyFailure } from './domain/reasons'
 import { createApi } from './domain/api'
 import { formatWorkload } from './domain/format'
 import { dnsName } from './domain/policy-form'
@@ -18,16 +18,23 @@ import { GraphView } from './GraphView'
 import { PoliciesView } from './PoliciesView'
 import { PolicyDialog } from './components/PolicyDialog'
 
-type ConsoleView = 'graph' | 'exposure' | 'explain' | 'policies' | 'editor' | 'calico'
-const views: { value: ConsoleView; label: string }[] = [
-  { value: 'graph', label: '拓扑连通图' },
-  { value: 'policies', label: '网络策略列表' },
-  { value: 'exposure', label: '暴露面分析' },
-  { value: 'explain', label: '连通性诊断' },
-  { value: 'editor', label: '编排与预览' },
-  { value: 'calico', label: '环境检测' },
+type Home = 'policies' | 'workloads' | 'analysis'
+type View = Home | 'explain' | 'editor'
+const tabs = [
+  { key: 'policies', label: '策略清单' },
+  { key: 'workloads', label: '工作负载' },
+  { key: 'analysis', label: '网络分析' },
 ]
-
+const index = [
+  ['查找策略', '策略清单 → 查看规则', '搜索策略、标签、工作负载或端口，筛选方向，重试读取失败的空间。'],
+  ['核对作用对象', '工作负载 → 查看策略', '检查匹配的 Pod、标签、端口和入站、出站的叠加策略。策略详情可查看原始 YAML。'],
+  ['定位连接问题', '检查连接', '比较来源出站和目标入站，查看适用策略，交换两端，按原路径复核。'],
+  ['分析全局风险', '网络分析', '筛选允许、拒绝和发布路径，查看拓扑、暴露面和主机网络例外。'],
+  ['创建与维护', '新建策略或清单 → 编辑、删除', '使用工作负载向导或切换到表单、JSON。支持模板、多条规则、标签表达式、网段和端口范围。'],
+  ['核对变更', '预览影响 → 提交', '查看内外部连接变化、对象对比，导出回滚材料。提交时再次校验版本、准入和预览摘要。'],
+  ['检查分析条件', '环境与覆盖', '查看网络插件、可选策略 API、分析输入、写入条件和权限。'],
+  ['只读与授权', '工作空间 → 集群管理', '在命名空间内只读查看。有权限的管理员可在集群中管理策略。服务未启用时可使用集群基础清单。'],
+]
 interface ConsoleProps {
   ctx: Context
   cluster: string
@@ -43,7 +50,6 @@ export function NetmgmtConsole(props: ConsoleProps) {
 const verdictLabels = { allowed: '允许', denied: '拒绝', unknown: '未知' }
 
 function NetworkSession({ ctx, cluster, namespace, embedded }: ConsoleProps) {
-  const compact = useCompactLayout(700)
   const queries = useQueryClient()
   const api = useMemo(
     () =>
@@ -62,7 +68,33 @@ function NetworkSession({ ctx, cluster, namespace, embedded }: ConsoleProps) {
   const space = embedded && !readOnly ? params.get('policyNamespace')?.trim() || '' : ''
   const startInSpace = space.length <= 63 && !space.includes('.') && dnsName(space) ? space : ''
   const [selected, setSelected] = useState(namespace || startInSpace || '')
-  const [view, setView] = useState<ConsoleView>(startInSpace ? 'policies' : 'graph')
+  const [home, setHome] = useState<Home>('policies')
+  const [view, setView] = useState<View>('policies')
+  const [analysis, setAnalysis] = useState<'graph' | 'exposure'>('graph')
+  const [environment, setEnvironment] = useState(false)
+  const [help, setHelp] = useState(false)
+  const [choosing, setChoosing] = useState(false)
+  const [choice, setChoice] = useState('')
+  const [editorId, newEditorId] = useState(0)
+  const [dirty, setDirty] = useState(false)
+  const [pendingScope, setPendingScope] = useState<string | null>(null)
+  const namespaces = useQuery({
+    queryKey: ['netmgmt', 'namespaces', cluster],
+    queryFn: ({ signal }) => api.listNamespaces(cluster, signal),
+    enabled: !namespace,
+    retry: false,
+    staleTime: 30000,
+  })
+  const options = (namespaces.data ?? []).map((n) => ({ label: n.name, value: n.name }))
+  const canManage = readOnly && ctx.policy.canAccessPath(clusterView)
+  const handoff = (policy?: PolicyRef) => {
+    const ns = policy?.namespace || selected
+    if (ns) params.set('policyNamespace', ns)
+    else params.delete('policyNamespace')
+    if (policy) params.set('policy', policy.name)
+    else params.delete('policy')
+    void ctx.router.navigate(clusterView + (params.size ? '?' + params : ''))
+  }
   const firstPolicy = params.get('policy')
   const [inspect, setInspect] = useState<PolicyRef | null>(
     startInSpace && firstPolicy && dnsName(firstPolicy) ? { namespace: startInSpace, name: firstPolicy } : null,
@@ -75,56 +107,92 @@ function NetworkSession({ ctx, cluster, namespace, embedded }: ConsoleProps) {
   const [path, setPath] = useState<DiagnosisSeed>()
   const [result, setResult] = useState<ExplainResponse>()
   const [before, setBefore] = useState<ExplainResponse>()
-  const tabs = views.filter((tab) => tab.value !== 'editor' || editor)
+  const [origin, setOrigin] = useState<{ path: DiagnosisSeed; result?: ExplainResponse }>()
   const shared = { api, cluster, namespace, selectedNamespace: selected }
+  const visit = (next: Home) => {
+    setView(next)
+    setHome(next)
+  }
   const exposure = {
     api,
     cluster,
     namespace: selected || undefined,
     onFilter: (next: ExposureFilter) => {
       setFilter(next)
-      setView('exposure')
+      setAnalysis('exposure')
+      visit('analysis')
     },
   }
   const diagnose = (seed: DiagnosisSeed, review = false) => {
+    if (writing) return
     setInspect(null)
     setDiagnosis((prev) => ({ seed, id: prev.id + 1 }))
-    if (!review) {
-      setBefore(undefined)
-      setResult(undefined)
-      setPath(undefined)
-    }
+    setPath(undefined)
+    setResult(undefined)
+    if (!review) setBefore(undefined)
     setView('explain')
   }
+  const clearEditor = () => {
+    if (writing) return
+    setOrigin(undefined)
+    setEditor(null)
+    setDirty(false)
+    setPending(null)
+  }
   const changeNamespace = (ns: string) => {
-    if (namespace || ns === selected) return
+    if (namespace || ns === selected || writing) return
+    if (editor && dirty) {
+      setPendingScope(ns)
+      return
+    }
+    clearEditor()
+    resetScope(ns)
+  }
+  const resetScope = (ns: string) => {
     setSelected(ns)
     setFilter('all')
     setPath(undefined)
     setBefore(undefined)
     setResult(undefined)
     setDiagnosis((prev) => ({ id: prev.id + 1 }))
+    setInspect(null)
+    setPendingScope(null)
   }
   const showPolicies = (ns: string) => {
     changeNamespace(ns)
-    setView('policies')
+    visit('policies')
+  }
+  const open = (launch: EditorLaunch) => {
+    setOrigin(view === 'explain' && path ? { path, result } : undefined)
+    setPending(null)
+    setDirty(false)
+    newEditorId((id) => id + 1)
+    setEditor(launch)
+    setView('editor')
   }
   const begin = (launch: EditorLaunch) => {
     if (readOnly || writing) return
     setInspect(null)
-    if (editor && (editor.mode !== launch.mode || editor.namespace !== launch.namespace || editor.name !== launch.name)) {
+    if (editor && dirty) {
       setPending(launch)
       return
     }
-    setEditor(launch)
-    setView('editor')
+    open(launch)
   }
+  const create = () => {
+    if (!selected) {
+      setChoice('')
+      setChoosing(true)
+    } else begin({ mode: 'create', namespace: selected })
+  }
+  const valid = (name: string) => Boolean(name && name.length <= 63 && !name.includes('.') && dnsName(name))
   const handleWriting = (next: boolean) => {
     setWriting(next)
     if (next) {
-      if (result) setBefore(result)
+      setInspect(null)
       return
     }
+    setBefore(undefined)
     // A timeout can still mean the server applied a change. Never reuse an
     // old verdict or automatically retry a write when returning to the path.
     setResult(undefined)
@@ -136,74 +204,190 @@ function NetworkSession({ ctx, cluster, namespace, embedded }: ConsoleProps) {
     void queries.invalidateQueries({ queryKey: ['cluster-resources', cluster, 'network'] })
   }
 
+  const inHome = view !== 'editor' && view !== 'explain'
+  const showList = home !== 'analysis'
+  const scopePicker = namespace ? (
+    <StatusBadge>命名空间 {namespace} · 只读</StatusBadge>
+  ) : namespaces.isError && !options.length ? (
+    <Input.Search
+      key={selected}
+      aria-label="命名空间"
+      defaultValue={selected}
+      className="w-56 max-w-full"
+      placeholder="输入命名空间"
+      enterButton="查询"
+      onSearch={(v) => {
+        if (!v.trim() || valid(v.trim())) changeNamespace(v.trim())
+      }}
+    />
+  ) : (
+    <Select
+      aria-label="命名空间"
+      className="w-52 max-w-full"
+      showSearch
+      value={selected || '__all__'}
+      options={[{ value: '__all__', label: '全部命名空间' }, ...options]}
+      loading={namespaces.isLoading}
+      onChange={(value) => changeNamespace(value === '__all__' ? '' : value)}
+    />
+  )
   return (
     <section
       className={`grid min-w-0 grid-cols-1 gap-3 [overflow-wrap:anywhere] [&_.ant-tag]:max-w-full [&_.ant-tag]:!whitespace-normal ${embedded ? 'p-3' : ''}`}
       data-testid="netmgmt-console"
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <Network size={17} />
-        <strong className="text-lg">{view === 'graph' ? '网络概览' : views.find((t) => t.value === view)?.label}</strong>
-        <StatusBadge tone="info">集群 {cluster}</StatusBadge>
-        {readOnly ? <StatusBadge>{selected ? '命名空间 ' + selected : '全部命名空间'} · 只读</StatusBadge> : null}
-        {embedded && !editor ? (
-          <Button
-            className="ml-auto"
-            type="link"
-            size="small"
-            onClick={() => {
-              params.delete('policyNamespace')
-              params.delete('policy')
-              void ctx.router.navigate(target + '/network' + (params.size ? '?' + params : ''))
-            }}
-          >
-            基础策略清单
-          </Button>
-        ) : null}
-        {readOnly && ctx.policy.canAccessPath(clusterView) ? (
-          <Button
-            className="ml-auto"
-            size="small"
-            onClick={() => {
-              params.delete('policy')
-              if (selected) params.set('policyNamespace', selected)
-              else params.delete('policyNamespace')
-              void ctx.router.navigate(clusterView + '?' + params.toString())
-            }}
-          >
-            到集群编排策略 <ArrowRight size={14} />
-          </Button>
-        ) : null}
-      </div>
-      {compact ? (
-        <Select<ConsoleView> aria-label="网络管理视图" options={tabs} value={view} onChange={setView} disabled={writing} />
-      ) : (
-        <Segmented<ConsoleView> className="max-w-full" value={view} options={tabs} onChange={setView} disabled={writing} />
-      )}
-      {view === 'graph' ? (
-        <>
-          <NetworkOverview {...exposure} />
-          <GraphView {...shared} onNamespaceChange={changeNamespace} onDiagnose={diagnose} onPolicies={showPolicies} />
-        </>
-      ) : null}
-      {view === 'exposure' ? <ExposureView {...exposure} filter={filter} onDiagnose={diagnose} onPolicies={showPolicies} /> : null}
-      {view === 'policies' ? (
-        <>
-          {readOnly ? (
-            <span className="text-sm text-ink-weak">当前工作空间可查看规则及匹配对象。变更需由有权限的管理员在集群范围预览后提交。</span>
-          ) : !selected ? (
-            <span className="text-sm text-ink-weak">选择具体命名空间后可新建策略。所有变更均需先预览集群影响。</span>
+      <header className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {inHome ? (
+            <>
+              <Network size={18} />
+              <strong className="text-lg">网络策略</strong>
+              {scopePicker}
+              {readOnly && !namespace ? <StatusBadge>只读</StatusBadge> : null}
+            </>
+          ) : (
+            <>
+              <Button type="text" icon={<ArrowLeft size={15} />} disabled={writing} onClick={() => setView(home)}>
+                返回网络策略
+              </Button>
+              {view === 'explain' ? (
+                <>
+                  <strong>检查连接</strong>
+                  <StatusBadge>{selected || cluster}</StatusBadge>
+                </>
+              ) : null}
+            </>
+          )}
+        </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {canManage ? (
+            <Button onClick={() => handoff()}>
+              到集群编排策略 <ArrowRight size={14} />
+            </Button>
           ) : null}
-          <PoliciesView
-            {...shared}
-            readOnly={readOnly}
-            onInspect={setInspect}
-            onNamespaceChange={changeNamespace}
-            onOpenEditor={readOnly ? undefined : begin}
-          />
-        </>
+          {inHome ? (
+            <>
+              <Button icon={<ArrowLeftRight size={15} />} onClick={() => setView('explain')}>
+                检查连接
+              </Button>
+              {!readOnly ? (
+                <Button icon={<Plus size={15} />} type="primary" onClick={create}>
+                  新建策略
+                </Button>
+              ) : null}
+            </>
+          ) : (
+            <Button icon={<Activity size={14} />} type="text" onClick={() => setEnvironment(true)}>
+              环境与覆盖
+            </Button>
+          )}
+        </div>
+      </header>
+      {inHome && readOnly ? (
+        <span className="text-xs text-ink-sub">当前工作空间只读。策略变更需由有权限的管理员在集群范围预览后提交。</span>
       ) : null}
-      {view === 'calico' ? <CalicoView api={api} cluster={cluster} /> : null}
+      {inHome && namespaces.error ? (
+        <Alert
+          type="warning"
+          title="无法刷新命名空间"
+          description={classifyFailure(namespaces.error).message}
+          showIcon
+          action={
+            <Button size="small" onClick={() => void namespaces.refetch()}>
+              重试
+            </Button>
+          }
+        />
+      ) : null}
+      {editor && view !== 'editor' ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-md bg-lane px-3 py-2">
+          <span className="mr-auto text-sm">
+            {dirty ? '未完成的草稿' : '最近的编排'} · {editor.namespace} / {editor.name || '新建策略'}
+          </span>
+          <Button size="small" type="link" onClick={() => setView('editor')}>
+            {dirty ? '继续编辑' : '返回编排'}
+          </Button>
+          <Popconfirm
+            disabled={writing}
+            title={dirty ? '放弃当前草稿和预览？' : '关闭当前编排？'}
+            okText="确认关闭"
+            cancelText="取消"
+            onConfirm={clearEditor}
+          >
+            <Button size="small" type="text" disabled={writing}>
+              {dirty ? '放弃草稿' : '关闭编排'}
+            </Button>
+          </Popconfirm>
+        </div>
+      ) : null}
+      <div hidden={!inHome}>
+        <div className="grid min-w-0 grid-cols-1 gap-3">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-1 border-b border-line-soft">
+            <Tabs
+              tabBarGutter={14}
+              size="small"
+              className="min-w-0 [&_.ant-tabs-nav]:!mb-0"
+              activeKey={home}
+              onChange={(key) => visit(key as Home)}
+              items={tabs}
+            />
+            <Button type="text" size="small" icon={<Activity size={14} />} onClick={() => setEnvironment(true)}>
+              环境与覆盖
+            </Button>
+          </div>
+          {showList ? (
+            <PoliciesView
+              key={selected}
+              {...shared}
+              tab={home}
+              onInspect={setInspect}
+              onOpenEditor={readOnly ? undefined : begin}
+              onDiagnose={diagnose}
+              onExposure={() => exposure.onFilter('all')}
+            />
+          ) : null}
+          {view === 'analysis' ? (
+            <>
+              <Segmented
+                className="justify-self-start"
+                options={[
+                  { label: '连通拓扑', value: 'graph' },
+                  { label: '暴露面', value: 'exposure' },
+                ]}
+                value={analysis}
+                onChange={setAnalysis}
+              />
+              {analysis === 'graph' ? (
+                <>
+                  <NetworkOverview {...exposure} />
+                  <GraphView {...shared} onDiagnose={diagnose} onPolicies={showPolicies} />
+                </>
+              ) : (
+                <ExposureView {...exposure} filter={filter} onDiagnose={diagnose} onPolicies={showPolicies} />
+              )}
+            </>
+          ) : null}
+          <footer className="flex flex-wrap items-center justify-end gap-2 text-xs text-ink-sub">
+            <span className="mr-auto break-all">集群 · {cluster}</span>
+            {embedded && !editor ? (
+              <Button
+                type="link"
+                size="small"
+                onClick={() => {
+                  params.delete('policyNamespace')
+                  params.delete('policy')
+                  void ctx.router.navigate(target + '/network' + (params.size ? '?' + params : ''))
+                }}
+              >
+                基础策略清单
+              </Button>
+            ) : null}
+            <Button size="small" type="text" icon={<BookOpen size={13} />} onClick={() => setHelp(true)}>
+              功能索引
+            </Button>
+          </footer>
+        </div>
+      </div>
       {view === 'explain' || path || diagnosis.seed ? (
         <div hidden={view !== 'explain'}>
           {before ? (
@@ -235,28 +419,49 @@ function NetworkSession({ ctx, cluster, namespace, embedded }: ConsoleProps) {
               setPath(next)
               setResult(undefined)
             }}
+            onChangePath={() => {
+              setResult(undefined)
+              setPath(undefined)
+              setBefore(undefined)
+            }}
+            onAllow={
+              readOnly
+                ? undefined
+                : (seed, direction) =>
+                    begin({ mode: 'create', namespace: (direction === 'ingress' ? seed.to : seed.from).namespace, seed, direction })
+            }
           />
         </div>
       ) : null}
       {editor && !readOnly ? (
         <div hidden={view !== 'editor'}>
           <EditorView
+            key={editorId}
             active={view === 'editor'}
             api={api}
             cluster={cluster}
             readOnly={readOnly}
             launch={editor}
             onInspect={setInspect}
+            onDirtyChange={setDirty}
             onBack={() => {
-              setEditor(null)
-              setView('policies')
+              clearEditor()
+              visit('policies')
             }}
             onWriting={handleWriting}
-            onReviewPath={path ? () => diagnose(path, true) : undefined}
+            onReviewPath={
+              origin
+                ? () => {
+                    setBefore(origin.result)
+                    diagnose(origin.path, true)
+                  }
+                : undefined
+            }
+            onReviewSeed={(seed) => diagnose(seed)}
           />
         </div>
       ) : null}
-      {inspect ? (
+      {inspect && !writing ? (
         <PolicyDialog
           api={api}
           cluster={cluster}
@@ -265,31 +470,77 @@ function NetworkSession({ ctx, cluster, namespace, embedded }: ConsoleProps) {
           onClose={() => setInspect(null)}
           onInspect={setInspect}
           onDiagnose={diagnose}
-          onEdit={readOnly || view === 'editor' ? undefined : () => begin({ mode: 'update', ...inspect })}
+          onEdit={
+            canManage ? () => handoff(inspect) : readOnly || view === 'editor' ? undefined : () => begin({ mode: 'update', ...inspect })
+          }
+          editLabel={canManage ? '到集群查看并编排' : undefined}
+          onDelete={readOnly || view === 'editor' ? undefined : () => begin({ mode: 'delete', ...inspect })}
         />
       ) : null}
       <Modal
-        open={!!pending}
+        title="在哪个命名空间创建策略？"
+        open={choosing}
+        onCancel={() => setChoosing(false)}
+        okText="开始编排"
+        cancelText="取消"
+        okButtonProps={{ disabled: !valid(choice) }}
+        onOk={() => {
+          setChoosing(false)
+          begin({ mode: 'create', namespace: choice })
+        }}
+      >
+        {namespaces.error ? (
+          <Input aria-label="创建策略的命名空间" value={choice} onChange={(e) => setChoice(e.target.value.trim())} />
+        ) : (
+          <Select
+            className="w-full"
+            aria-label="创建策略的命名空间"
+            placeholder="选择命名空间"
+            showSearch
+            value={choice || undefined}
+            options={options}
+            loading={namespaces.isLoading}
+            onChange={setChoice}
+          />
+        )}
+      </Modal>
+      <Modal
+        open={Boolean(pending) || pendingScope !== null}
         title="替换当前编排？"
         okText="放弃并切换"
         okButtonProps={{ danger: true }}
         cancelText="保留编排"
-        onCancel={() => setPending(null)}
-        onOk={() => {
-          setEditor(pending)
+        onCancel={() => {
           setPending(null)
-          setView('editor')
+          setPendingScope(null)
+        }}
+        onOk={() => {
+          clearEditor()
+          if (pending) open(pending)
+          if (pendingScope !== null) resetScope(pendingScope)
         }}
       >
-        切换到 {pending?.namespace}/{pending?.name || '新策略'} 会清除 {editor?.namespace}/{editor?.name || '新策略'} 的草稿和预览。
+        切换将清除 {editor?.namespace} 中未提交的草稿和预览。
       </Modal>
-      {editor && view !== 'editor' ? (
-        <div>
-          <Button icon={<ArrowLeft size={14} />} onClick={() => setView('editor')}>
-            返回编排 · {editor.namespace}/{editor.name || '新策略'}
-          </Button>
-        </div>
-      ) : null}
+      <Drawer
+        open={environment}
+        title={'环境与覆盖 · ' + cluster}
+        size="min(860px, 96vw)"
+        destroyOnHidden
+        onClose={() => setEnvironment(false)}
+      >
+        <CalicoView api={api} cluster={cluster} />
+      </Drawer>
+      <Modal open={help} onCancel={() => setHelp(false)} title="功能索引" width={760} footer={null}>
+        {index.map(([task, where, features]) => (
+          <div className="grid gap-1 border-t border-line-soft py-2" key={task}>
+            <strong>
+              {task} · {where}
+            </strong>
+            <span className="text-sm text-ink-weak">{features}</span>
+          </div>
+        ))}
+      </Modal>
     </section>
   )
 }

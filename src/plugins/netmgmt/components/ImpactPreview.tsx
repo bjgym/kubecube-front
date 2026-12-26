@@ -2,8 +2,10 @@ import { Alert, Collapse, Descriptions, Space, Table, Typography } from 'antd'
 import { StatusBadge } from '@/shell/components/feedback.tsx'
 import { Section } from '@/shell/components/primitives.tsx'
 import { formatDigest, formatPorts, formatWorkload } from '../domain/format'
-import { externalPortLabel } from '../domain/write-state'
-import type { ConnectionChange, ExternalCIDRChange, ImpactResponse } from '../domain/types'
+import { nodeId } from '../domain/paths'
+import { externalPortLabel, interruptionCount, reviewedPath } from '../domain/write-state'
+import { PolicySummary } from './PolicyReader'
+import type { DiagnosisSeed, Operation, ConnectionChange, ExternalCIDRChange, ImpactResponse } from '../domain/types'
 import { CoverageBanner } from './CoverageBanner'
 import { JsonBlock } from './JsonBlock'
 
@@ -13,10 +15,29 @@ function category(kind: Change) {
 }
 const pagination = { pageSize: 8, hideOnSinglePage: true, showSizeChanger: false }
 
-export function ImpactPreview({ preview, stale, blocks }: { preview: ImpactResponse; stale: boolean; blocks: string[] }) {
+export function ImpactPreview({
+  preview,
+  stale,
+  blocks,
+  operation,
+  seed,
+}: {
+  preview: ImpactResponse
+  stale: boolean
+  blocks: string[]
+  operation: Operation
+  seed?: DiagnosisSeed
+}) {
   const { impact } = preview
   const pairs = (kind: Change, rows: ConnectionChange[]) => rows.map((row) => ({ ...row, kind }))
-  const connections = [...pairs('移除', impact.removed), ...pairs('变化', impact.changed), ...pairs('新增', impact.added)]
+  const relevance = (row: ConnectionChange) => {
+    if (!seed?.from || !seed.to) return 0
+    if (nodeId(seed.from) === nodeId(row.src) && nodeId(seed.to) === nodeId(row.dst)) return 2
+    return row.src.namespace === seed.from.namespace && row.dst.namespace === seed.to.namespace ? 1 : 0
+  }
+  const connections = [...pairs('移除', impact.removed), ...pairs('变化', impact.changed), ...pairs('新增', impact.added)].sort(
+    (a, b) => relevance(b) - relevance(a),
+  )
   const external = (kind: Change, rows: ExternalCIDRChange[]) => rows.map((row) => ({ ...row, kind }))
   const externalRows = [
     ...external('移除', impact.externalCidrs.removed),
@@ -34,7 +55,8 @@ export function ImpactPreview({ preview, stale, blocks }: { preview: ImpactRespo
     { label: '目标对象摘要', value: preview.targetObjectDigest },
   ]
   const hasDiffs = connections.length + impact.intraWorkload.length + externalRows.length > 0
-  const risk = impact.removed.length > 0 || impact.changed.length > 0 || impact.intraWorkload.length > 0 || externalRows.length > 0
+  const risk = interruptionCount(impact)
+  const path = seed ? reviewedPath(impact, seed) : undefined
   return (
     <section className="grid min-w-0 grid-cols-1 gap-3" data-testid="impact-preview">
       {stale ? <Alert type="warning" showIcon title="预览已过期，请重新预览后再提交。" /> : null}
@@ -55,7 +77,11 @@ export function ImpactPreview({ preview, stale, blocks }: { preview: ImpactRespo
       <Alert
         type={risk ? 'warning' : 'info'}
         showIcon
-        title={hasDiffs ? (risk ? '请先核对可能中断的连接和端口变化' : '请核对新增的访问范围') : '在当前分析范围内未发现连通性差异'}
+        title={
+          hasDiffs
+            ? '工作负载间新增放行 ' + impact.added.length + ' 条，全部变化中可能中断 ' + risk + ' 条'
+            : '在当前分析范围内未发现连通性差异'
+        }
         description={
           <Space wrap>
             <StatusBadge tone={impact.removed.length ? 'danger' : 'info'}>移除允许 {impact.removed.length}</StatusBadge>
@@ -66,6 +92,22 @@ export function ImpactPreview({ preview, stale, blocks }: { preview: ImpactRespo
           </Space>
         }
       />
+      {seed?.from && seed.to ? (
+        <div className="flex flex-wrap items-baseline gap-2 break-all">
+          <strong>
+            {formatWorkload(seed.from)} → {formatWorkload(seed.to)} · {seed.protocol} {seed.port}
+          </strong>
+          {path ? (
+            <>
+              <StatusBadge tone={path.before ? 'success' : 'danger'}>{path.before ? '允许' : '拒绝'}</StatusBadge> →
+              <StatusBadge tone={path.after ? 'success' : 'danger'}>{path.after ? '允许' : '拒绝'}</StatusBadge>
+              {!path.after ? <Typography.Text type="warning">预计仍会被拒绝，请核对来源出站和目标入站规则。</Typography.Text> : null}
+            </>
+          ) : (
+            <Typography.Text type="secondary">预览没有给出这条路径的变化，提交后请复核。</Typography.Text>
+          )}
+        </div>
+      ) : null}
       {connections.length ? (
         <Section title="工作负载间的访问变化">
           <Table
@@ -75,7 +117,19 @@ export function ImpactPreview({ preview, stale, blocks }: { preview: ImpactRespo
             scroll={{ x: 660 }}
             dataSource={connections}
             columns={[
-              { title: '变化', key: 'change', width: 80, render: (_, row) => category(row.kind) },
+              {
+                title: '访问变化',
+                key: 'change',
+                width: 116,
+                render: (_, row) =>
+                  row.kind === '变化' ? (
+                    '端口变化'
+                  ) : (
+                    <StatusBadge tone={row.kind === '移除' ? 'danger' : 'success'}>
+                      {row.kind === '移除' ? '允许 → 拒绝' : '拒绝 → 允许'}
+                    </StatusBadge>
+                  ),
+              },
               { title: '来源', key: 'src', render: (_, row) => formatWorkload(row.src) },
               { title: '目标', key: 'dst', render: (_, row) => formatWorkload(row.dst) },
               { title: '变更前允许', key: 'before', render: (_, row) => formatPorts(row.before) },
@@ -137,6 +191,38 @@ export function ImpactPreview({ preview, stale, blocks }: { preview: ImpactRespo
           />
         </Section>
       ) : null}
+      <details className="min-w-0 rounded-md border border-line-soft p-3">
+        <summary className="cursor-pointer font-medium">规则对照与回滚材料</summary>
+        <div className="mt-3 grid min-w-0 grid-cols-1 gap-3">
+          <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="grid min-w-0 content-start gap-2">
+              <Typography.Text strong>变更前</Typography.Text>
+              {preview.targetObject ? (
+                <PolicySummary object={preview.targetObject} />
+              ) : operation === 'create' ? (
+                '尚无此策略'
+              ) : (
+                '未返回原对象'
+              )}
+            </div>
+            <div className="grid min-w-0 content-start gap-2">
+              <Typography.Text strong>变更后</Typography.Text>
+              {preview.commitObject ? (
+                <PolicySummary object={preview.commitObject} />
+              ) : operation === 'delete' ? (
+                '移除策略及其全部规则。删除最后一条限制可能扩大开放范围。'
+              ) : (
+                '未返回提交对象'
+              )}
+            </div>
+          </div>
+          <Typography.Text type="secondary">
+            {operation === 'create'
+              ? '如需撤回，可先核对最新对象和删除影响，再删除新策略。'
+              : '请导出并保存原对象和版本。需要恢复时，先核对最新状态，再按原规则重新预览。'}
+          </Typography.Text>
+        </div>
+      </details>
       <Typography.Text type="secondary">结果由集群配置推导，未测量实际流量。提交前服务端会重新核对策略与分析输入。</Typography.Text>
       <Collapse
         size="small"

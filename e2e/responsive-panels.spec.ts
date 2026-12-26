@@ -50,11 +50,11 @@ test('log time selection fits the desktop form and a phone shows message and exp
 test('network management keeps view selection and failure feedback within the page', async ({ page }) => {
   await page.route('**/api/v1/netmgmt/**', (route) => route.fulfill({ status: 503, json: { message: '暂不可用' } }))
   await openPanel(page, 'netmgmt')
+  await page.getByRole('tab', { name: '网络分析' }).tap()
   await expect(page.getByTestId('graph-view').getByRole('button', { name: /重\s*试/ })).toBeVisible()
   await expectNoPageOverflow(page)
   await page.setViewportSize({ width: 768, height: 960 })
-  await page.getByRole('combobox', { name: '网络管理视图' }).tap()
-  await page.getByText('网络策略列表', { exact: true }).tap()
+  await page.getByRole('tab', { name: '策略清单' }).tap()
   await expect(page.getByTestId('policies-view')).toBeVisible()
   await expectNoPageOverflow(page)
 })

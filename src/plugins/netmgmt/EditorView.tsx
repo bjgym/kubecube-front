@@ -1,15 +1,17 @@
-import { Alert, Button, Checkbox, Collapse, Input, Popconfirm, Space, Tag, Typography } from 'antd'
+import { Alert, Button, Checkbox, Collapse, Input, Modal, Popconfirm, Space, Tag, Typography } from 'antd'
 import { ArrowLeft, Download, FlaskConical, ShieldCheck } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { Section } from '@/shell/components/primitives.tsx'
 import { previewFromError, writeResponseFromError, type ApiClient } from './domain/api'
+import { nodeId } from './domain/paths'
 import { normalizeWriteResponse, previewFromImpact } from './domain/normalize'
 import { classifyFailure, type FailureInfo } from './domain/reasons'
 import { draftFromObject, draftToCandidate, emptyDraft, parseCandidateJson, validateDraft, type PolicyDraft } from './domain/policy-form'
-import { canPreviewAgain, describeWriteOutcome, previewBlockReasons } from './domain/write-state'
+import { interruptionCount, canPreviewAgain, describeWriteOutcome, previewBlockReasons } from './domain/write-state'
 import type {
   Coverage,
+  DiagnosisSeed,
   ImpactRequest,
   ImpactResponse,
   Operation,
@@ -18,8 +20,11 @@ import type {
   PolicyRef,
   WriteResponse,
 } from './domain/types'
+import { JsonBlock } from './components/JsonBlock'
 import { ImpactPreview } from './components/ImpactPreview'
 import { PolicyReach, PolicySummary, TargetList } from './components/PolicyReader'
+import { usePolicyWizard } from './usePolicyWizard'
+import { PolicyWizard } from './components/PolicyWizard'
 import { PolicyForm } from './components/PolicyForm'
 import { StateBlock } from './components/StateBlock'
 import { WriteResultPanel } from './components/WriteResultPanel'
@@ -29,6 +34,8 @@ export interface EditorLaunch {
   namespace: string
   name?: string
   listItem?: PolicyListItem
+  seed?: DiagnosisSeed
+  direction?: 'ingress' | 'egress'
 }
 
 interface EditorProps {
@@ -41,6 +48,8 @@ interface EditorProps {
   onCoverage?: (coverage: Coverage) => void
   onInspect: (ref: PolicyRef) => void
   onReviewPath?: () => void
+  onReviewSeed?: (seed: DiagnosisSeed) => void
+  onDirtyChange?: (dirty: boolean) => void
   onWriting?: (writing: boolean) => void
 }
 
@@ -89,12 +98,12 @@ interface Review {
   request: ImpactRequest
   response: ImpactResponse
   stale: boolean
+  seed?: DiagnosisSeed
 }
 
-function downloadReview(cluster: string, review: Review) {
+function reviewRecord(cluster: string, review: Review) {
   const { request, response } = review
-  const { namespace, name } = request.target
-  const record = {
+  return {
     exportedAt: new Date().toISOString(),
     cluster,
     operation: request.operation,
@@ -103,13 +112,22 @@ function downloadReview(cluster: string, review: Review) {
     targetObject: response.targetObject,
     commitObject: response.commitObject,
     impact: response.impact,
+    coverage: response.coverage,
+    admission: response.admission,
+    stale: review.stale,
   }
+}
+
+function downloadReview(cluster: string, review: Review) {
+  const { request } = review
+  const { namespace, name } = request.target
+  const record = reviewRecord(cluster, review)
   const url = URL.createObjectURL(new Blob([JSON.stringify(record, null, 2)], { type: 'application/json' }))
   const link = document.createElement('a')
   link.href = url
   link.download = `${namespace}-${name}-${request.operation}-preview.json`
   link.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  setTimeout(() => URL.revokeObjectURL(url), 30000)
 }
 
 const labels = { create: '创建', update: '更新', delete: '删除' }
@@ -125,25 +143,39 @@ function EditorSession({
   onCoverage,
   onInspect,
   onReviewPath,
+  onReviewSeed,
+  onDirtyChange,
   onWriting,
   onReload,
 }: EditorProps & { launch: EditorLaunch; initial: PolicyDetail | null; onReload: () => Promise<void> }) {
-  const { mode, namespace } = launch
+  const { namespace } = launch
   // Keep the initial identity and draft together. A background refetch must not rebase the draft.
-  const [target] = useState(initial)
-  const [parsed] = useState(() => (target ? draftFromObject(target.object, namespace) : null))
+  const [original] = useState(initial)
+  const [parsed] = useState(() => (original ? draftFromObject(original.object, namespace) : null))
+  const [guided, setGuided] = useState(launch.mode === 'create')
+  const [expertEdits, setExpertEdits] = useState(false)
   const [draft, setDraft] = useState<PolicyDraft>(() => parsed?.draft ?? emptyDraft(namespace))
   const [raw, setRaw] = useState<string | null>(() =>
-    parsed?.unrepresentable.length && target ? JSON.stringify(target.object, null, 2) : null,
+    parsed?.unrepresentable.length && original ? JSON.stringify(original.object, null, 2) : null,
   )
   const [errors, setErrors] = useState<string[]>([])
   const [review, setReview] = useState<Review | null>(null)
+  const [recordText, setRecordText] = useState('')
   const [failure, setFailure] = useState<FailureInfo | null>(null)
-  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [confirmed, setConfirmed] = useState(false)
   const [previewing, setPreviewing] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [writing, setWriting] = useState(false)
   const [result, setResult] = useState<WriteResponse | null>(null)
+  const wizard = usePolicyWizard(api, cluster, launch, active && guided && !result)
+  const replacing = guided && !!wizard.values.replace
+  const target = replacing ? wizard.selection?.policy : undefined
+  const mode = replacing ? 'update' : launch.mode
+  const currentDraft = guided ? wizard.plan.draft : draft
+  const unsaved = dirty && (!result || result.writeState === 'not-written')
+  useEffect(() => {
+    onDirtyChange?.(unsaved)
+  }, [onDirtyChange, unsaved])
   const previewPanel = useRef<HTMLDivElement>(null)
   const editorPanel = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -153,17 +185,49 @@ function EditorSession({
   const pending = useRef<AbortController | null>(null)
   const rawCandidate = raw !== null ? parseCandidateJson(raw, launch) : null
   const candidate =
-    mode === 'delete' ? null : rawCandidate ? ('candidate' in rawCandidate ? rawCandidate.candidate : null) : draftToCandidate(draft)
-  const name =
-    mode !== 'create' ? launch.name : rawCandidate ? ('target' in rawCandidate ? rawCandidate.target.name : '') : draft.name.trim()
+    mode === 'delete'
+      ? null
+      : replacing
+        ? wizard.candidate
+        : rawCandidate
+          ? 'candidate' in rawCandidate
+            ? rawCandidate.candidate
+            : null
+          : draftToCandidate(currentDraft)
+  const name = replacing
+    ? target?.name
+    : mode !== 'create'
+      ? launch.name
+      : rawCandidate
+        ? 'target' in rawCandidate
+          ? rawCandidate.target.name
+          : ''
+        : currentDraft.name.trim()
   const busy = previewing || writing
   const disabled = busy || !active || readOnly
+  const expertBlocked = guided && !wizard.canTransfer
+  const previewBlocked = guided && (wizard.blocked || !!wizard.duplicate)
+  const version = target?.resourceVersion ?? original?.targetResourceVersion ?? ''
+  const uid = target?.uid ?? original?.targetUID ?? ''
 
   useEffect(() => {
     if (!active) pending.current?.abort()
     return () => pending.current?.abort()
   }, [active])
-  if (!active && review && !review.stale && !result && !writing) setReview({ ...review, stale: true })
+  // A refresh can change the labels used for a generated selector without an input event.
+  if (
+    review &&
+    !review.stale &&
+    !result &&
+    !writing &&
+    (!active ||
+      (guided &&
+        (wizard.stale ||
+          wizard.unavailable ||
+          review.request.editorTargetResourceVersion !== version ||
+          JSON.stringify(candidate) !== JSON.stringify(review.request.candidate))))
+  )
+    setReview({ ...review, stale: true })
   const coverage = active && !review?.stale ? review?.response.coverage : undefined
   useEffect(() => {
     if (coverage) onCoverage?.(coverage)
@@ -172,11 +236,28 @@ function EditorSession({
   const invalidate = () => {
     setErrors([])
     setFailure(null)
-    setConfirmDelete(false)
+    setConfirmed(false)
     setReview((previous) => (previous ? { ...previous, stale: true } : null))
   }
+  const editedDraft = () => {
+    invalidate()
+    setDirty(true)
+  }
+  const toWizard = () => {
+    invalidate()
+    setGuided(true)
+    setExpertEdits(false)
+    setRaw(null)
+  }
+  const toExpert = (json: boolean) => {
+    if (expertBlocked) return
+    invalidate()
+    setGuided(false)
+    setDraft(currentDraft)
+    setRaw(json ? JSON.stringify(draftToCandidate(currentDraft), null, 2) : null)
+  }
   const toForm = () => {
-    if (!rawCandidate) return
+    if (!rawCandidate) return toExpert(false)
     if ('error' in rawCandidate) {
       setErrors([rawCandidate.error])
       return
@@ -192,10 +273,14 @@ function EditorSession({
   }
 
   const runPreview = async () => {
-    if (disabled) return
+    if (disabled || previewBlocked) return
     invalidate()
     if (mode !== 'delete') {
-      const issues = rawCandidate ? ('error' in rawCandidate ? [rawCandidate.error] : []) : validateDraft(draft)
+      const issues = rawCandidate
+        ? 'error' in rawCandidate
+          ? [rawCandidate.error]
+          : []
+        : validateDraft(replacing && name ? { ...currentDraft, name } : currentDraft)
       if (issues.length) {
         setErrors(issues)
         return
@@ -207,16 +292,17 @@ function EditorSession({
       operation: mode,
       target: { namespace, name },
       candidate,
-      editorTargetUID: target?.targetUID ?? '',
-      editorTargetResourceVersion: target?.targetResourceVersion ?? '',
+      editorTargetUID: uid,
+      editorTargetResourceVersion: version,
     }
+    const seed = launch.mode === 'create' ? wizard.plan.seed : launch.seed
     const controller = new AbortController()
     pending.current = controller
     setPreviewing(true)
     setReview(null)
     try {
       const response = await api.impact(cluster, request, controller.signal)
-      if (!controller.signal.aborted) setReview({ request, response, stale: false })
+      if (!controller.signal.aborted) setReview({ request, response, seed, stale: false })
     } catch (error) {
       if (!controller.signal.aborted) {
         const response = previewFromError(error)
@@ -230,11 +316,14 @@ function EditorSession({
   }
 
   const blocks = review ? previewBlockReasons(review.response, review.request) : []
-  const canWrite = review && !review.stale && !failure && !disabled && !result && !blocks.length && (mode !== 'delete' || confirmDelete)
+  const needsConfirmation = review && (review.request.operation === 'delete' || interruptionCount(review.response.impact) > 0)
+  const canWrite =
+    review && !review.stale && !failure && !disabled && !previewBlocked && !result && !blocks.length && (!needsConfirmation || confirmed)
   const runWrite = async () => {
     if (!review || !canWrite) return
     const { response, request } = review
     const { namespace, name } = request.target
+    const mode = request.operation
     setWriting(true)
     onWriting?.(true)
     try {
@@ -251,7 +340,7 @@ function EditorSession({
       const problem = classifyFailure(error)
       const fresh = previewFromError(error)
       setFailure(problem)
-      setConfirmDelete(false)
+      setConfirmed(false)
       if (outcome) setResult(outcome)
       else if (
         problem.kind === 'network' ||
@@ -273,39 +362,104 @@ function EditorSession({
     }
   }
   const download = review ? (
-    <Button size="small" icon={<Download size={14} />} onClick={() => downloadReview(cluster, review)}>
-      {mode === 'create' ? '导出变更记录' : '导出回滚材料'}
-    </Button>
+    <Space wrap size="small">
+      <Button size="small" onClick={() => setRecordText(JSON.stringify(reviewRecord(cluster, review), null, 2))}>
+        查看变更记录
+      </Button>
+      <Button size="small" icon={<Download size={14} />} onClick={() => downloadReview(cluster, review)}>
+        {review.request.operation === 'create' ? '导出变更记录' : '导出回滚材料'}
+      </Button>
+    </Space>
   ) : null
-  const edited = mode === 'delete' ? target?.object : candidate
+  const edited = mode === 'delete' ? original?.object : guided && previewBlocked ? null : candidate
+  const displayedName = result && review ? review.request.target.name : name
+  const displayedVersion = result && review ? review.request.editorTargetResourceVersion : version
+  const showWizard = launch.mode === 'create'
+  const reviewedSeed = review?.seed
+  const originalSeed = launch.seed
+  const samePath =
+    reviewedSeed?.from &&
+    reviewedSeed.to &&
+    originalSeed?.from &&
+    originalSeed.to &&
+    nodeId(reviewedSeed.from) === nodeId(originalSeed.from) &&
+    nodeId(reviewedSeed.to) === nodeId(originalSeed.to) &&
+    reviewedSeed.protocol === originalSeed.protocol &&
+    reviewedSeed.port === originalSeed.port
+  const reviewPath =
+    reviewedSeed && onReviewSeed && (!samePath || !onReviewPath)
+      ? () => onReviewSeed(reviewedSeed)
+      : launch.mode === 'create' && !reviewedSeed
+        ? undefined
+        : onReviewPath
+  const wizardButton = (
+    <Button
+      size="small"
+      aria-pressed={guided}
+      type={guided ? 'primary' : 'default'}
+      disabled={disabled}
+      onClick={guided || expertEdits ? undefined : toWizard}
+    >
+      工作负载向导
+    </Button>
+  )
   return (
     <section ref={editorPanel} className="grid min-w-0 scroll-mt-4 grid-cols-1 gap-4" data-testid="editor-view">
+      <Modal
+        open={!!recordText}
+        title="完整变更记录"
+        width={780}
+        onCancel={() => setRecordText('')}
+        footer={<Button onClick={() => setRecordText('')}>关闭</Button>}
+      >
+        <Typography.Paragraph copyable={{ text: recordText }}>
+          可复制或选中全部内容，保存本次预览的对象、影响和版本信息。
+        </Typography.Paragraph>
+        <Input.TextArea
+          aria-label="完整变更记录 JSON"
+          readOnly
+          rows={16}
+          value={recordText}
+          className="font-mono"
+          onFocus={(event) => event.target.select()}
+        />
+      </Modal>
       <div className="flex flex-wrap items-center gap-2">
-        <Popconfirm
-          disabled={!dirty || !!result}
-          title="放弃当前草稿？"
-          description="如需保留草稿，可通过上方视图切换到策略列表。"
-          okText="放弃并返回"
-          okButtonProps={{ danger: true }}
-          cancelText="继续编辑"
-          onConfirm={onBack}
-        >
-          <Button size="small" disabled={writing} icon={<ArrowLeft size={14} />} onClick={dirty && !result ? undefined : onBack}>
-            返回策略列表
-          </Button>
-        </Popconfirm>
         <Typography.Text strong>{labels[mode]}网络策略</Typography.Text>
         <Tag>
           {namespace}
-          {name ? `/${name}` : ''}
+          {displayedName ? '/' + displayedName : ''}
         </Tag>
-        {target?.targetResourceVersion ? <Tag>原版本 {target.targetResourceVersion}</Tag> : null}
+        {displayedVersion ? <Tag>原版本 {displayedVersion}</Tag> : null}
+        {unsaved || result ? (
+          <Popconfirm
+            disabled={!unsaved}
+            title="放弃当前草稿？"
+            description="点击上方的“返回网络策略”可以保留草稿。"
+            okText="放弃并返回"
+            okButtonProps={{ danger: true }}
+            cancelText="继续编辑"
+            onConfirm={onBack}
+          >
+            <Button
+              className="ml-auto"
+              size="small"
+              disabled={writing}
+              type={unsaved ? 'text' : 'default'}
+              icon={unsaved ? undefined : <ArrowLeft size={14} />}
+              onClick={unsaved ? undefined : onBack}
+            >
+              {unsaved ? '放弃草稿' : '返回策略列表'}
+            </Button>
+          </Popconfirm>
+        ) : null}
       </div>
       {readOnly ? <Alert type="warning" showIcon title="命名空间视图只读，请在集群视图中操作。" /> : null}
       {result && review ? (
         <WriteResultPanel
           response={result}
-          operation={mode}
+          operation={review.request.operation}
+          seed={review.seed}
           actions={
             <>
               {result.deletionState !== 'deleted' ? (
@@ -313,7 +467,7 @@ function EditorSession({
                   重新读取策略
                 </Button>
               ) : null}
-              {onReviewPath ? <Button onClick={onReviewPath}>复核原连通路径</Button> : null}
+              {reviewPath ? <Button onClick={reviewPath}>复核原连通路径</Button> : null}
               {download}
               {canPreviewAgain(describeWriteOutcome(result, mode)) ? (
                 <Button
@@ -341,25 +495,71 @@ function EditorSession({
           ) : (
             <>
               <Space wrap>
-                <Button size="small" disabled={disabled || raw === null} type={raw === null ? 'primary' : 'default'} onClick={toForm}>
+                {showWizard ? (
+                  expertEdits ? (
+                    <Popconfirm
+                      title="放弃专业编辑并返回上次的向导？"
+                      description="当前表单或 JSON 修改将被清除。"
+                      okText="返回向导"
+                      cancelText="继续编辑"
+                      onConfirm={toWizard}
+                    >
+                      {wizardButton}
+                    </Popconfirm>
+                  ) : (
+                    wizardButton
+                  )
+                ) : null}
+                <Button
+                  size="small"
+                  disabled={disabled || expertBlocked}
+                  aria-pressed={!guided && raw === null}
+                  type={!guided && raw === null ? 'primary' : 'default'}
+                  onClick={!guided && raw === null ? undefined : toForm}
+                >
                   表单模式
                 </Button>
                 <Button
                   size="small"
-                  disabled={disabled || raw !== null}
+                  disabled={disabled || expertBlocked}
+                  aria-pressed={raw !== null}
                   type={raw !== null ? 'primary' : 'default'}
-                  onClick={() => {
-                    invalidate()
-                    setRaw(JSON.stringify(candidate, null, 2))
-                  }}
+                  onClick={raw !== null ? undefined : () => toExpert(true)}
                 >
                   JSON 模式
                 </Button>
+                {replacing ? (
+                  <Typography.Text type="secondary">替换仅修改指定规则。需要编辑其他字段时，请从策略清单打开原策略。</Typography.Text>
+                ) : expertBlocked ? (
+                  <>
+                    <Typography.Text type="secondary">
+                      {wizard.loading ? '正在核对选择范围。' : '请补全向导后切换模式，或清空向导重新填写。'}
+                    </Typography.Text>
+                    <Popconfirm
+                      title="清空向导中的输入和预览？"
+                      okText="确认清空"
+                      cancelText="保留输入"
+                      okButtonProps={{ danger: true }}
+                      onConfirm={() => {
+                        invalidate()
+                        setReview(null)
+                        setDirty(false)
+                        wizard.reset()
+                      }}
+                    >
+                      <Button type="link" size="small" disabled={disabled}>
+                        清空向导
+                      </Button>
+                    </Popconfirm>
+                  </>
+                ) : null}
               </Space>
-              {raw !== null ? (
+              {guided ? (
+                <PolicyWizard wizard={wizard} disabled={disabled} onChange={editedDraft} onRefresh={invalidate} />
+              ) : raw !== null ? (
                 <Section
                   title="策略 JSON"
-                  description={`目标命名空间为 ${namespace}，未填写 metadata.namespace 时自动补全。`}
+                  description={`目标命名空间为 ${namespace}，留空时自动补全 metadata.namespace。原属主由服务端保留，不能新增或更改 metadata.ownerReferences。`}
                   className="grid gap-2"
                 >
                   {parsed?.unrepresentable.length ? (
@@ -378,8 +578,8 @@ function EditorSession({
                     value={raw}
                     disabled={disabled}
                     onChange={(event) => {
-                      invalidate()
-                      setDirty(true)
+                      editedDraft()
+                      setExpertEdits(true)
                       setRaw(event.target.value)
                     }}
                   />
@@ -390,17 +590,41 @@ function EditorSession({
                   mode={mode}
                   disabled={disabled}
                   onChange={(next) => {
-                    invalidate()
-                    setDirty(true)
+                    editedDraft()
+                    setExpertEdits(true)
                     setDraft(next)
                   }}
                 />
               )}
             </>
           )}
-          {edited ? (
+          {edited && guided ? (
+            <Collapse
+              size="small"
+              destroyOnHidden
+              items={[
+                {
+                  key: 'summary',
+                  label: '核对选择器、规则与匹配的 Pod',
+                  children: (
+                    <div className="grid min-w-0 grid-cols-1 gap-2">
+                      <PolicySummary object={edited} />
+                      <TargetList
+                        api={api}
+                        object={edited}
+                        cluster={cluster}
+                        namespace={namespace}
+                        onInspect={busy ? undefined : onInspect}
+                      />
+                      <JsonBlock title="策略 JSON" value={edited} />
+                    </div>
+                  ),
+                },
+              ]}
+            />
+          ) : edited ? (
             <Section title={mode === 'delete' ? '将删除的规则' : '当前规则摘要'}>
-              <PolicyReach object={edited} cluster={cluster} namespace={namespace} />
+              <PolicyReach api={api} object={edited} cluster={cluster} namespace={namespace} />
               <PolicySummary object={edited} />
               <Collapse
                 size="small"
@@ -409,7 +633,15 @@ function EditorSession({
                   {
                     key: 'matches',
                     label: '查看当前匹配的 Pod 与其他适用策略',
-                    children: <TargetList object={edited} cluster={cluster} namespace={namespace} onInspect={onInspect} />,
+                    children: (
+                      <TargetList
+                        api={api}
+                        object={edited}
+                        cluster={cluster}
+                        namespace={namespace}
+                        onInspect={busy ? undefined : onInspect}
+                      />
+                    ),
                   },
                 ]}
               />
@@ -441,7 +673,7 @@ function EditorSession({
                     <Button size="small" onClick={() => onInspect({ namespace, name })}>
                       读取最新策略
                     </Button>
-                    {mode !== 'create' ? (
+                    {launch.mode !== 'create' ? (
                       <Popconfirm
                         title={`按最新版本重新加载 ${namespace}/${name}？`}
                         description="将清除当前草稿和预览。"
@@ -464,7 +696,7 @@ function EditorSession({
               type="primary"
               icon={<FlaskConical size={14} />}
               loading={previewing}
-              disabled={readOnly || writing || !active}
+              disabled={readOnly || writing || !active || previewBlocked}
               onClick={() => void runPreview()}
             >
               预览影响
@@ -473,30 +705,56 @@ function EditorSession({
           </Space>
           {review ? (
             <div ref={previewPanel} className="min-w-0 scroll-mt-4">
-              <Section title="影响预览" extra={download} className="grid min-w-0 grid-cols-1 gap-3">
-                <ImpactPreview preview={review.response} stale={review.stale} blocks={blocks} />
-                {review.request.candidate && !review.stale ? (
-                  <PolicyReach object={review.request.candidate} cluster={cluster} namespace={namespace} />
+              <Section title={labels[review.request.operation] + '前预览'} extra={download} className="grid min-w-0 grid-cols-1 gap-3">
+                <ImpactPreview
+                  preview={review.response}
+                  operation={review.request.operation}
+                  seed={review.seed}
+                  stale={review.stale}
+                  blocks={blocks}
+                />
+                {(review.response.commitObject || review.response.targetObject) && !review.stale ? (
+                  <PolicyReach
+                    api={api}
+                    object={(review.response.commitObject ?? review.response.targetObject)!}
+                    cluster={cluster}
+                    namespace={namespace}
+                  />
                 ) : null}
-                {mode === 'delete' ? (
+                {needsConfirmation ? (
                   <Checkbox
-                    checked={confirmDelete && !review.stale}
+                    checked={confirmed && !review.stale}
                     disabled={disabled || review.stale || !!blocks.length}
-                    onChange={(event) => setConfirmDelete(event.target.checked)}
+                    onChange={(event) => setConfirmed(event.target.checked)}
                   >
-                    我已保存变更前对象，并确认删除 {namespace}/{name}
+                    {review.request.operation === 'delete'
+                      ? '我已保存变更前对象，核对访问变化并确认删除 ' + namespace + '/' + review.request.target.name
+                      : '已确认这些访问可以中断'}
                   </Checkbox>
                 ) : null}
                 <Space wrap>
                   <Button
+                    disabled={busy}
+                    onClick={() => {
+                      if (mode === 'delete') onBack()
+                      else {
+                        invalidate()
+                        setReview(null)
+                        editorPanel.current?.scrollIntoView?.({ block: 'start' })
+                      }
+                    }}
+                  >
+                    {mode === 'delete' ? '取消删除' : '返回编辑'}
+                  </Button>
+                  <Button
                     type="primary"
-                    danger={mode === 'delete'}
+                    danger={review.request.operation === 'delete'}
                     icon={<ShieldCheck size={14} />}
                     disabled={!canWrite}
                     loading={writing}
                     onClick={() => void runWrite()}
                   >
-                    确认{labels[mode]}策略
+                    确认{labels[review.request.operation]}策略
                   </Button>
                   <Typography.Text type="secondary">
                     {cluster} / {review.request.target.namespace} / {review.request.target.name}

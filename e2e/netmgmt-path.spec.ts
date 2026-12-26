@@ -88,6 +88,14 @@ test('netmgmt keeps a diagnosed path through policy inspection, preview, update 
       })
     }
     if (endpoint === '/namespaces') return json({ items: [namespace], total: 1 })
+    if (endpoint === '/workloads')
+      return json({
+        total: 3,
+        items: [web, db, cache].map((workload) => ({
+          workload,
+          pods: [{ name: workload.name, labels: { app: workload.name }, hostNetwork: false, containerPorts: [] }],
+        })),
+      })
     if (endpoint === '/graph')
       return json({
         coverage,
@@ -135,6 +143,7 @@ test('netmgmt keeps a diagnosed path through policy inspection, preview, update 
   await page.getByPlaceholder('请输入账号').fill('admin')
   await page.getByPlaceholder('请输入密码').fill('Admin@12345')
   await page.getByRole('button', { name: /登\s*录/ }).click()
+  await page.getByRole('tab', { name: '网络分析' }).click()
   const graph = page.getByTestId('graph-view')
   const row = graph.getByRole('row').filter({ hasText: '拒绝' })
   await expect(row.getByRole('button', { name: /online-shop\/db$/ })).toBeVisible()
@@ -198,6 +207,8 @@ test('netmgmt keeps a diagnosed path through policy inspection, preview, update 
     },
   ])
   expect(writes).toEqual([])
+  await expect(editor.getByRole('button', { name: '确认更新策略' })).toBeDisabled()
+  await editor.getByRole('checkbox', { name: /已确认这些访问可以中断/ }).check()
   await editor.getByRole('button', { name: '确认更新策略' }).click()
   await expect(editor.getByTestId('write-result')).toContainText('写入版本 6')
   const expectedWrite = { method: 'PUT', path: base + policyPath, body: { scope: 'cluster', candidate, preview } }

@@ -279,6 +279,17 @@ function validateLabelEntries(entries: LabelEntry[], label: string): string[] {
   return errors
 }
 
+export function portProblem(port: string) {
+  const value = port.trim()
+  if (!value) return '不能为空。'
+  if (/^\d+$/.test(value)) {
+    if (Number(value) < 1 || Number(value) > 65535) return '必须是 1-65535 的数字。'
+  } else if (!IANA_SVC_NAME.test(value) || value.includes('--') || value.length > 15) {
+    return '必须是端口号或合法的端口名。'
+  }
+  return ''
+}
+
 function validateRule(rule: RuleDraft, label: string): string[] {
   const errors: string[] = []
   if (rule.peers.length === 0) {
@@ -320,18 +331,10 @@ function validateRule(rule: RuleDraft, label: string): string[] {
     if (port.allPorts) return
     const portLabel = `${label}的第 ${index + 1} 个端口`
     const value = port.port.trim()
-    if (!value) {
-      errors.push(`${portLabel}不能为空。`)
-      return
-    }
+    const problem = portProblem(value)
+    if (problem) errors.push(portLabel + problem)
+    if (!value) return
     const numeric = Number(value)
-    if (/^\d+$/.test(value)) {
-      if (!Number.isInteger(numeric) || numeric < 1 || numeric > 65535) {
-        errors.push(`${portLabel}必须是 1-65535 的数字。`)
-      }
-    } else if (!IANA_SVC_NAME.test(value) || value.includes('--') || value.length > 15) {
-      errors.push(`${portLabel}必须是端口号或合法的端口名。`)
-    }
     if (port.endPort.trim()) {
       const end = Number(port.endPort.trim())
       if (!/^\d+$/.test(port.endPort.trim()) || !Number.isInteger(end) || end < 1 || end > 65535) {
@@ -430,6 +433,7 @@ export function draftFromObject(object: Record<string, unknown>, fallbackNamespa
         rawPort !== port ||
         (protocol !== 'TCP' && protocol !== 'UDP' && protocol !== 'SCTP') ||
         ('endPort' in port && (typeof port.endPort !== 'number' || typeof port.port !== 'number')) ||
+        (typeof port.port === 'string' && /^\d+$/.test(port.port.trim())) ||
         ('port' in port && typeof port.port !== 'number' && typeof port.port !== 'string')
       )
         unsupported.add(portPath)
@@ -444,6 +448,7 @@ export function draftFromObject(object: Record<string, unknown>, fallbackNamespa
   }
   const metadata = asRecord(object.metadata)
   const spec = asRecord(object.spec)
+  checkKeys(object, ['apiVersion', 'kind', 'metadata', 'spec'], '对象')
   checkKeys(spec, ['podSelector', 'ingress', 'egress', 'policyTypes'], 'spec')
   checkKeys(
     metadata,

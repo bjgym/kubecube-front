@@ -55,7 +55,7 @@ export function describeSelector(raw: unknown): string {
     .join(' 且 ')
 }
 
-function compileSelector(raw: unknown) {
+export function compileSelector(raw: unknown) {
   const conditions = selectorConditions(raw)
   return (labels: Labels) => conditions.every((c) => c.matches(labels))
 }
@@ -195,6 +195,7 @@ export function policyTargets(object: Record<string, unknown>, namespace: string
     .filter((pod) => pod.metadata.namespace === namespace && matches(pod.metadata.labels ?? {}))
     .map((pod) => ({
       name: pod.metadata.name,
+      labels: pod.metadata.labels ?? {},
       workload: podWorkload(pod, namespace),
       hostNetwork: pod.spec?.hostNetwork === true,
       policies: policies.filter((p) => p.matches(pod.metadata.labels ?? {})),

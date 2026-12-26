@@ -40,7 +40,7 @@ export function PolicyForm({
     }
     Modal.confirm({
       title: '关闭策略类型会移除对应规则',
-      content: `已填写的${removed.map((type) => (type === 'Ingress' ? '入站' : '出站')).join('、')}规则将被移除；确定继续吗？`,
+      content: `已填写的${removed.map((type) => (type === 'Ingress' ? '入站' : '出站')).join('、')}规则将被移除。确定继续吗？`,
       okText: '移除规则',
       okButtonProps: { danger: true },
       cancelText: '取消',
@@ -50,7 +50,11 @@ export function PolicyForm({
 
   return (
     <div className="grid gap-5" data-testid="policy-form">
-      <Section title="策略与作用对象" className="grid gap-3">
+      <Section
+        title="策略与作用对象"
+        description="专业表单支持多条规则、网段和端口范围。需要表达式选择器时，请使用 JSON 模式。"
+        className="grid gap-3"
+      >
         <FieldGrid>
           <Field label="名称">
             <Input
@@ -176,7 +180,7 @@ export function PolicyForm({
                 <Typography.Text type={draft[direction].length > 0 ? 'warning' : 'secondary'}>
                   {draft[direction].length > 0
                     ? `未勾选${direction === 'ingress' ? '入站（Ingress）' : '出站（Egress）'}策略类型，这些规则不会生效。`
-                    : `未启用${direction === 'ingress' ? '入站（Ingress）' : '出站（Egress）'}策略类型；添加规则时会自动勾选。`}
+                    : `未启用${direction === 'ingress' ? '入站（Ingress）' : '出站（Egress）'}策略类型。添加规则时会自动勾选。`}
                 </Typography.Text>
               ) : draft[direction].length === 0 ? (
                 <Typography.Text type="warning">

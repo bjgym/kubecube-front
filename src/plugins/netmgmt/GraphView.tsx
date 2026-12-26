@@ -1,4 +1,4 @@
-import { Alert, Button, Input, Select, Table, Tag, Typography } from 'antd'
+import { Alert, Button, Input, Table, Tag, Typography } from 'antd'
 import { RefreshCw, Search } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
@@ -26,8 +26,6 @@ import type { DiagnosisSeed, GraphResponse, WorkloadRef } from './domain/types'
 import { StateBlock } from './components/StateBlock'
 import { CoverageBanner } from './components/CoverageBanner'
 
-const ALL_NAMESPACES = '__all__'
-
 interface PathActions {
   onDiagnose: (seed: DiagnosisSeed) => void
   onPolicies?: (namespace: string) => void
@@ -36,67 +34,30 @@ interface PathActions {
 export function GraphView({
   api,
   cluster,
-  namespace,
   selectedNamespace,
-  onNamespaceChange,
   onDiagnose,
   onPolicies,
 }: PathActions & {
   api: ApiClient
   cluster: string
-  namespace?: string
   selectedNamespace: string
-  onNamespaceChange: (namespace: string) => void
 }) {
-  const effectiveNamespace = namespace?.trim() || selectedNamespace
-  const compact = useCompactLayout(780)
+  const effectiveNamespace = selectedNamespace
   const queryClient = useQueryClient()
 
-  const namespaces = useQuery({
-    queryKey: ['netmgmt', 'namespaces', cluster],
-    queryFn: ({ signal }) => api.listNamespaces(cluster, signal),
-    enabled: !namespace,
-  })
   const query: AnalysisQuery = effectiveNamespace ? { scope: 'namespace', namespace: effectiveNamespace } : { scope: 'cluster' }
   const graph = useQuery({
     queryKey: ['netmgmt', 'graph', cluster, query.scope, query.namespace],
     queryFn: ({ signal }) => api.graph(cluster, query, signal),
   })
   const error = graph.error ? classifyFailure(graph.error) : null
-  const namespaceOptions = useMemo(() => {
-    const names = (namespaces.data ?? []).map((item) => item.name)
-    if (effectiveNamespace && !names.includes(effectiveNamespace)) names.push(effectiveNamespace)
-    return [
-      { label: '全部命名空间', value: ALL_NAMESPACES },
-      ...names.sort((left, right) => left.localeCompare(right)).map((name) => ({ label: name, value: name })),
-    ]
-  }, [effectiveNamespace, namespaces.data])
 
   return (
     <section className="grid grid-cols-1 gap-3" data-testid="graph-view">
       <div className="flex flex-wrap items-center gap-2">
-        {!namespace ? (
-          <Select
-            allowClear
-            showSearch
-            size="small"
-            aria-label="拓扑命名空间"
-            className={compact ? 'min-w-0 flex-1' : 'w-52 max-w-full'}
-            placeholder="全部命名空间"
-            value={effectiveNamespace || ALL_NAMESPACES}
-            loading={namespaces.isLoading}
-            options={namespaceOptions}
-            onChange={(value) => onNamespaceChange(value === ALL_NAMESPACES ? '' : (value ?? ''))}
-          />
-        ) : null}
-        <Typography.Text type="secondary" className={compact && !namespace ? 'order-last w-full' : undefined}>
-          <span className="block">
-            管理对象 · {cluster} / {namespace || '全部命名空间'}
-          </span>
-          <span className="block">
-            当前图范围 · {effectiveNamespace || '整个集群'} ·{' '}
-            {effectiveNamespace ? '仅展示当前命名空间内的路径。' : '当前展示集群级派生连通关系。'}
-          </span>
+        <Typography.Text type="secondary">
+          当前图范围 · {effectiveNamespace || '整个集群'} ·{' '}
+          {effectiveNamespace ? '仅展示当前命名空间内的路径。' : '当前展示集群级派生连通关系。'}
         </Typography.Text>
         <Button
           className="ml-auto"
@@ -111,18 +72,6 @@ export function GraphView({
           刷新
         </Button>
       </div>
-      {namespaces.isError ? (
-        <Alert
-          type="warning"
-          title="无法读取命名空间列表"
-          action={
-            <Button size="small" onClick={() => void namespaces.refetch()}>
-              重试
-            </Button>
-          }
-          showIcon
-        />
-      ) : null}
       {graph.data && error ? <Alert type="warning" title="刷新失败，保留上次的分析结果" description={error.message} showIcon /> : null}
       {graph.data ? <CoverageBanner coverage={graph.data.coverage} /> : null}
       <StateBlock
