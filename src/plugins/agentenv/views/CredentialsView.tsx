@@ -226,16 +226,15 @@ export function CredentialsView({
     queryFn: ({ signal }) => context.api.listGatewayTools(gatewayTokenScope || 'user', { signal }),
     enabled: gatewayTokenOpen && Boolean(gatewayTokenScope),
   })
-  const projects = useQuery({
-    queryKey: ['agentenv', 'credential-projects', context.scope.tenant],
-    queryFn: ({ signal }) => context.api.listProjects(context.scope.tenant, undefined, { signal }),
-    enabled: section === 'integrations' && Boolean(context.scope.tenant),
+  const [usageTarget, setUsageTarget] = useState<IntegrationCredential>()
+  const usage = useQuery({
+    queryKey: ['agentenv', 'integration-credential-usage', usageTarget?.id, context.scope.tenant, context.currentUser],
+    queryFn: ({ signal }) => context.api.getIntegrationCredentialUsage(usageTarget!.id, context.scope.tenant, { signal }),
+    enabled: Boolean(usageTarget),
+    gcTime: 0,
+    retry: false,
   })
-  const templates = useQuery({
-    queryKey: ['agentenv', 'env-templates', context.scope.cluster],
-    queryFn: ({ signal }) => context.api.listEnvTemplates({ signal }),
-    enabled: section === 'integrations',
-  })
+  const referenced = Boolean(usage.data && (usage.data.project_count > 0 || usage.data.upstream_count > 0))
   const environments = useAgentEnvEnvironments(context, selectedEnvId, onSelectEnvironment)
   const integrationCredentials = useQuery({
     queryKey: ['agentenv', 'integration-credentials', context.scope.tenant],
@@ -326,12 +325,16 @@ export function CredentialsView({
     onError: (error) => setDialogError(errorMessage(error)),
   })
   const removeIntegration = useMutation({
-    mutationFn: (id: number) => context.api.deleteIntegrationCredential(id),
+    mutationFn: (id: number) => context.api.deleteIntegrationCredential(id, context.scope.tenant),
     onSuccess: async () => {
+      setUsageTarget(undefined)
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'integration-credentials'] })
       void message.success('集成凭据已删除')
     },
-    onError: (error) => void message.error(errorMessage(error)),
+    onError: (error) => {
+      void message.error(errorMessage(error))
+      void usage.refetch()
+    },
   })
   const enableBuiltinRegistry = useMutation({
     mutationFn: () => context.api.enableBuiltinRegistry(),
@@ -561,27 +564,9 @@ export function CredentialsView({
                       key: 'actions',
                       width: 90,
                       render: (_value, row) => (
-                        <Popconfirm
-                          title={`删除集成凭据 ${row.name}？`}
-                          description={`${integrationCredentialTypeLabel(row.type)} · 可能影响工程 ${
-                            projects.data?.items
-                              .filter((p) => p.git_credential_id === row.id || p.registry_cred_id === row.id)
-                              .map((p) => p.name)
-                              .join('、') ?? '未查询'
-                          }，可能使用此类型的模板 ${
-                            templates.data?.items
-                              .filter((t) => t.env_schema?.some((v) => v.credential_type === row.type))
-                              .map((t) => t.name)
-                              .join('、') ?? '未查询'
-                          }。仅列当前可见范围，请先核实依赖并替换凭据。`}
-                          okText="删除"
-                          cancelText="取消"
-                          onConfirm={() => removeIntegration.mutate(row.id)}
-                        >
-                          <Button type="link" danger size="small" icon={<Trash2 size={13} />}>
-                            删除
-                          </Button>
-                        </Popconfirm>
+                        <Button type="link" danger size="small" icon={<Trash2 size={13} />} onClick={() => setUsageTarget(row)}>
+                          删除
+                        </Button>
                       ),
                     },
                   ]}
@@ -591,6 +576,44 @@ export function CredentialsView({
           </PanelBody>
         </Panel>
       ) : null}
+      <Modal
+        title={`删除集成凭据 ${usageTarget?.name ?? ''}？`}
+        open={Boolean(usageTarget)}
+        okText="删除"
+        cancelText="取消"
+        confirmLoading={removeIntegration.isPending}
+        okButtonProps={{ danger: true, disabled: usage.isFetching || !!usage.error || !usage.data || referenced }}
+        onCancel={() => setUsageTarget(undefined)}
+        onOk={() => {
+          if (usageTarget && !referenced && usage.data && !usage.error && !usage.isFetching) removeIntegration.mutate(usageTarget.id)
+        }}
+      >
+        {usage.isFetching ? (
+          '正在核对所有工程和网关上游…'
+        ) : usage.error ? (
+          <Alert
+            type="error"
+            title="依赖查询失败，无法删除"
+            description={errorMessage(usage.error)}
+            action={<Button onClick={() => void usage.refetch()}>重试</Button>}
+          />
+        ) : usage.data ? (
+          <Space direction="vertical">
+            <Alert
+              type={referenced ? 'warning' : 'info'}
+              title={referenced ? '请先替换关联凭据，再重试删除。' : '没有直接引用，删除后无法恢复。'}
+              description="统计覆盖所有作用域，仅展示可见名称。"
+            />
+            <span>
+              工程 {usage.data.project_count} 个 · {usage.data.projects.join('、') || '无可见引用'}
+            </span>
+            <span>
+              MCP 网关上游 {usage.data.upstream_count} 个 · {usage.data.upstreams.join('、') || '无可见引用'}
+            </span>
+            <span>可选用此凭据类型的模板（非直接引用） · {usage.data.compatible_templates.join('、') || '无'}</span>
+          </Space>
+        ) : null}
+      </Modal>
 
       {section === 'registry' ? (
         <Panel>

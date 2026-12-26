@@ -212,6 +212,17 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
     },
     onError: clearError('networks'),
   })
+  const health = useMutation({
+    mutationFn: (row: NetworkRouteItem) => context.api.checkNetworkHealth(row.id),
+    onSuccess: async (result) => {
+      await queryClient.invalidateQueries({ queryKey: ['agentenv', 'networks'] })
+      const directions = [result.deployments?.primary, result.deployments?.reverse].filter(Boolean)
+      if (directions.length > 0 && directions.every((item) => item?.connectivity === 'endpoints_ready'))
+        void message.success('已部署方向的 Kubernetes 服务端点均已就绪，业务协议仍需单独验证')
+      else void message.warning('部分方向未就绪或未能核对，请查看各方向的检查时间与原因')
+    },
+    onError: clearError('networks'),
+  })
   const removeRoute = useMutation({
     mutationFn: (id: number) => context.api.deleteNetwork(id, legacyChecked),
     onSuccess: async () => {
@@ -533,7 +544,7 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
                 {
                   title: '操作',
                   key: 'actions',
-                  width: 226,
+                  width: 298,
                   fixed: 'right',
                   render: (_value, row) => (
                     <Space size={0}>
@@ -548,6 +559,16 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
                         onClick={() => confirm({ kind: '激活', route: row })}
                       >
                         {row.status === 'active' ? '已应用' : row.status === 'partial' ? '重试反向' : '激活'}
+                      </Button>
+                      <Button
+                        type="link"
+                        size="small"
+                        loading={health.isPending && health.variables?.id === row.id}
+                        disabled={busy || row.deployments?.primary?.status !== 'applied' || !['partial', 'active'].includes(row.status)}
+                        onClick={() => health.mutate(row)}
+                        title="只读取已部署方向的 Kubernetes 服务端点就绪状态"
+                      >
+                        检查端点
                       </Button>
                       <Button type="link" danger size="small" onClick={() => confirm({ kind: '删除路由', route: row })}>
                         {row.status === 'cleanup_pending' ? '重试清理' : '删除'}

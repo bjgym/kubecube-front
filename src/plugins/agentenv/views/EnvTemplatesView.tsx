@@ -313,6 +313,15 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
     }
   }, [editingBase, editorTitle, form, newTemplate, runtimeDefaults.data, watchedRuntimeImage])
 
+  const { cluster, namespace } = context.scope
+  const secretScope = Boolean(cluster && namespace && !context.scope.allNamespaces)
+  const gitSecrets = useQuery({
+    queryKey: ['agentenv', 'git-secrets', context.currentUser, cluster, namespace],
+    queryFn: ({ signal }) => context.api.listGitSecretNames(cluster, namespace, { signal }),
+    enabled: Boolean(editorTitle) && secretScope,
+    gcTime: 0,
+    retry: false,
+  })
   const save = useMutation({
     mutationFn: async (values: TemplateFormValues) => {
       const base = cloneEnvironmentTemplate(editingBase ?? emptyTemplate())
@@ -406,6 +415,20 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
         },
         default_ttl_minutes: values.default_ttl_minutes,
       }
+      const names = new Set(
+        gitRepos(next.git_config)
+          .map((r) => r.auth_secret_name)
+          .filter((name): name is string => !!name),
+      )
+      if (names.size && !secretScope) throw new Error('请先选择目标集群和命名空间，再校验 Git Secret。')
+      for (const name of names) {
+        try {
+          const checked = await context.api.checkGitSecret(cluster, namespace, name)
+          if (checked.name !== name) throw new Error('返回的名称与选择不一致')
+        } catch (error) {
+          throw new Error(`无法核验 Git Secret ${cluster}/${namespace}/${name}，${errorMessage(error)}`, { cause: error })
+        }
+      }
       if (editingBase?.id) return context.api.updateEnvTemplate(editingBase.id, next)
       const { id: _id, created_at: _createdAt, updated_at: _updatedAt, ...payload } = next
       return context.api.createEnvTemplate(payload)
@@ -444,13 +467,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
     setEditorTitle(copy ? '复制环境模板' : template ? '编辑环境模板' : '新建环境模板')
   }
   const runtimePreset = templates.data?.items.find((item) => item.name === 'builtin-agent-runtime' && item.agent_cli_config?.mesh_cli)
-  const secretOptions = Array.from(
-    new Set(
-      templates.data?.items.flatMap((t) =>
-        gitRepos(t.git_config).flatMap((repo) => (repo.auth_secret_name ? [repo.auth_secret_name] : [])),
-      ),
-    ),
-  ).map((value) => ({ value }))
+  const secretOptions = (gitSecrets.error ? [] : (gitSecrets.data?.names ?? [])).map((value) => ({ value }))
   const toolSourceItems = toolSourceToolsQuery.data?.items ?? []
   const availableToolNames = toolSourceTools(toolSourceItems)
   const defaultRuntimeImage = runtimeDefaults.data?.runtime_image || FALLBACK_RUNTIME_IMAGE
@@ -855,9 +872,24 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                               <Form.Item
                                 name={[field.name, 'auth_secret_name']}
                                 label="Git 凭据 Secret"
-                                extra="填写运行时 Pod 所在命名空间的 Kubernetes Secret 名称。下方仅提示可见模板使用过的名称，需确认目标空间存在并有权限使用。项目库集成凭据 ID 不适用。"
+                                extra={
+                                  <>
+                                    {secretScope
+                                      ? `当前目标为 ${cluster}/${namespace}。仅显示当前用户可访问的 Kubernetes Secret 名称，保存及启动时再次按名称校验。无需填写项目库凭据 ID。`
+                                      : '请先选择目标集群和命名空间。'}
+                                    {gitSecrets.isFetching && ' 正在加载名称…'}
+                                    {gitSecrets.error && (
+                                      <span> 名称列表不可用，可手动输入有读取权限的名称。{errorMessage(gitSecrets.error)}</span>
+                                    )}
+                                    {secretScope && (
+                                      <Button type="link" size="small" onClick={() => void gitSecrets.refetch()}>
+                                        刷新候选
+                                      </Button>
+                                    )}
+                                  </>
+                                }
                               >
-                                <AutoComplete options={secretOptions} placeholder="可选 Secret 名称" />
+                                <AutoComplete disabled={!secretScope} options={secretOptions} placeholder="可选 Secret 名称" allowClear />
                               </Form.Item>
                             </div>
                             <Button danger size="small" onClick={() => remove(field.name)}>
