@@ -101,6 +101,9 @@ test('AI working environments are created and managed under 智能体环境', as
   await page.keyboard.press('Escape')
 
   await row.getByRole('button', { name: /停\s*用/ }).click()
+  const stop = page.getByRole('dialog', { name: /停用 AI 工作环境/ })
+  await expect(row).toContainText('可用')
+  await stop.getByRole('button', { name: '确认停用' }).click()
   await expect(row).toContainText('已停用')
   await row.getByRole('button', { name: '重新创建', exact: true }).click()
   await page
@@ -186,7 +189,7 @@ test('LLM配置 opens directly and shows virtual keys for the selected environme
   await page.setViewportSize({ width: 1600, height: 900 })
   await login(page, `/control/agentenv/llm?${scope}`)
   const view = page.getByTestId('agentenv-llm-view')
-  await expect(view.getByText('shop-provider')).toBeVisible()
+  await expect(view.getByRole('cell', { name: 'shop-provider', exact: true })).toBeVisible()
   await expect(view.getByText('key-env-a')).toBeVisible()
   await expect(view.getByRole('tab')).toHaveCount(0)
   await view.getByRole('combobox').click()
@@ -528,11 +531,21 @@ test('agentenv creates Multica environment with an integration credential refere
 
   await createDialog.getByLabel('环境模板').click()
   await page.getByText('alternate-runtime (runtime:test)', { exact: true }).click()
+  const swap = page.getByRole('dialog').filter({ hasText: '切换环境模板？' })
+  await swap.getByRole('button', { name: '保留草稿' }).click()
+  await expect(createDialog.getByRole('checkbox', { name: 'Multica', exact: true })).toBeChecked()
+  await expect(createDialog.getByLabel('TTL（分钟）', { exact: true })).toHaveValue('240')
+  await createDialog.getByLabel('环境模板').click()
+  await page.locator('.ant-select-dropdown:visible').getByText('alternate-runtime (runtime:test)', { exact: true }).click()
+  await swap.getByRole('button', { name: '切换模板' }).click()
+  await expect(swap).toBeHidden()
   await createDialog.getByRole('checkbox', { name: '使用模板绑定的用户自带密钥' }).check()
   await expect(createDialog.getByLabel('TTL（分钟）', { exact: true })).toHaveValue('720')
   await expect(createDialog.getByLabel('Multica Server URL', { exact: true })).toHaveCount(0)
   await createDialog.getByLabel('环境模板').click()
   await page.getByText('builtin-agent-runtime (runtime:test)', { exact: true }).click()
+  await swap.getByRole('button', { name: '切换模板' }).click()
+  await expect(swap).toBeHidden()
   await createDialog.getByRole('checkbox', { name: 'Multica', exact: true }).check()
   await expect(createDialog.getByLabel('TTL（分钟）', { exact: true })).toHaveValue('240')
   const ownKey = createDialog.getByRole('checkbox', { name: '当前模板不允许使用自带模型密钥' })
@@ -897,11 +910,12 @@ test('agentenv manages a templateless environment, dynamic middleware, sharing, 
   const secretDialog = page.getByRole('dialog').filter({ hasText: '接入 MCP 网关' })
   await expect(secretDialog.getByLabel('MCP 令牌明文')).toHaveValue('agw_e2e_plaintext_secret')
   await expect(secretDialog.getByLabel('Claude Code 配置')).toHaveValue(/mcpServers/)
-  await expect(secretDialog.getByLabel('Claude Code 配置')).toHaveValue(/http:\/\/127\.0\.0\.1:4330\/api\/v1\/agentenv\/mcp\/gateway/)
+  const gatewayEndpoint = new URL('/api/v1/agentenv/mcp/gateway', page.url()).href
+  expect(await secretDialog.getByLabel('Claude Code 配置').inputValue()).toContain(gatewayEndpoint)
   await secretDialog.getByRole('tab', { name: 'Codex' }).click()
   await expect(secretDialog.getByLabel('Codex 配置')).toHaveValue(/mcp_servers\.agentenv/)
   await expect(secretDialog.getByText(/export AGENTENV_GATEWAY_TOKEN=/)).toBeVisible()
-  await expect(secretDialog.getByText('http://127.0.0.1:4330/api/v1/agentenv/mcp/gateway', { exact: true }).first()).toBeVisible()
+  await expect(secretDialog.getByText(gatewayEndpoint, { exact: true }).first()).toBeVisible()
   await secretDialog.getByRole('button', { name: '我已妥善保存', exact: true }).click()
   const tokenRow = page.getByRole('row').filter({ hasText: 'local-claude' })
   await expect(tokenRow).toContainText('有效')
@@ -910,3 +924,51 @@ test('agentenv manages a templateless environment, dynamic middleware, sharing, 
   await expect(tokenRow).toContainText('已吊销')
   await screenshot(page, 'agentenv-dynamic-middleware-and-gateway-pat')
 })
+for (const viewport of [
+  { width: 1280, height: 720 },
+  { width: 1600, height: 900 },
+]) {
+  test('restore deleted environment by mouse and keyboard at ' + viewport.width, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    const env = {
+      id: 'env-restore',
+      name: 'recover-checkout',
+      status: 'deleted',
+      cluster: 'production-shanghai',
+      tenant: 'digital-retail',
+      project: 'online-business',
+      namespace: 'online-shop',
+      isolation_mode: 'space_shared',
+      group_uid: 'old-group',
+    }
+    let count = 0
+    const restored = { ...env, status: 'running', group_uid: '', expires_at: '2030-02-03T12:00:00Z' }
+    await page.route('**/api/v1/agentenv/v1/environments?*', async (route) => {
+      const params = new URL(route.request().url()).searchParams
+      const items = count ? [restored] : params.get('include_deleted') === 'true' ? [env] : []
+      return route.fulfill({ json: { items, total: items.length } })
+    })
+    await page.route('**/api/v1/agentenv/v1/environments/env-restore/restore', (route) => {
+      count++
+      return route.fulfill({ json: restored })
+    })
+    await login(page, '/control/agentenv/environments?' + scope)
+    await page.getByRole('checkbox', { name: '显示已删除' }).check()
+    const row = page.getByRole('row').filter({ hasText: env.id })
+    await expect(row.getByRole('button', { name: '接入 AI' })).toHaveCount(0)
+    const button = row.getByRole('button', { name: '恢复', exact: true })
+    await expect(button).toBeInViewport({ ratio: 1 })
+    await button.click()
+    const dialog = page.getByRole('dialog').filter({ hasText: '恢复环境 ' + env.name })
+    await expect(dialog).toContainText('旧网关令牌将撤销')
+    await dialog.getByRole('button', { name: /取\s*消/ }).click()
+    await expect(dialog).toBeHidden()
+    expect(count).toBe(0)
+    await button.press('Enter')
+    await expect(dialog).toContainText('新锚点未绑定资源组')
+    await dialog.getByRole('button', { name: /恢\s*复/ }).press('Enter')
+    await expect(page.getByText(/资源组未绑定.*2030/)).toBeVisible()
+    await expect(page.getByRole('button', { name: '重新接入 AI' })).toBeVisible()
+    expect(count).toBe(1)
+  })
+}
