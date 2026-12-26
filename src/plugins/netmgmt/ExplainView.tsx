@@ -3,6 +3,7 @@ import { ArrowLeftRight, Search, Plus } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { StatusBadge } from '@/shell/components/feedback.tsx'
+import { useCompactLayout } from '@/shell/use-media-query'
 import { Field, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import type { ApiClient, ExplainQueryParams } from './domain/api'
 import { CoverageBanner } from './components/CoverageBanner'
@@ -218,8 +219,9 @@ function WorkloadFields({
     <div className="grid min-w-0 grid-cols-1 gap-2">
       {manual ? (
         <>
-          <Field label={label + '命名空间'}>
+          <Field label={label + '命名空间'} className="grid-cols-1">
             <AutoComplete
+              className="min-w-0 w-full"
               aria-label={label + '命名空间'}
               value={value.namespace}
               placeholder="选择或填写命名空间"
@@ -228,7 +230,7 @@ function WorkloadFields({
               allowClear
             />
           </Field>
-          <Field label={label + '类型'}>
+          <Field label={label + '类型'} className="grid-cols-1">
             <Select
               aria-label={label + '类型'}
               value={value.kind}
@@ -238,8 +240,9 @@ function WorkloadFields({
           </Field>
         </>
       ) : null}
-      <Field label={label + '工作负载'}>
+      <Field label={label + '工作负载'} className="grid-cols-1">
         <AutoComplete
+          className="min-w-0 w-full"
           aria-label={label + '工作负载名称'}
           value={value.name}
           placeholder="选择或填写名称"
@@ -268,21 +271,37 @@ function DiagnosisResult({
   onInspect: (policy: PolicyRef) => void
 }) {
   const { verdict, sourceEgress, destinationIngress, from, to, port, protocol } = result
+  const compact = useCompactLayout(620)
+  const verdictText = verdict === 'allowed' ? '允许' : verdict === 'denied' ? '拒绝' : '未知'
   const both = sourceEgress?.verdict === 'denied' && destinationIngress?.verdict === 'denied'
   const fix = (direction: 'ingress' | 'egress') => onAllow?.({ from, to, port, protocol }, direction)
   return (
     <div className="grid grid-cols-1 gap-3" data-testid="explain-result" aria-live="polite">
       <Alert
         showIcon
+        className={compact ? '!p-3' : undefined}
         type={verdict === 'allowed' ? 'success' : verdict === 'denied' ? 'error' : 'warning'}
         title={
-          <strong className="break-words">
-            {verdict === 'allowed' ? '允许' : verdict === 'denied' ? '拒绝' : '未知'} · {formatWorkload(result.from)} →{' '}
-            {formatWorkload(result.to)} · {result.protocol} {result.port}
-          </strong>
+          compact ? (
+            <strong>
+              {verdictText} · {protocol} {port}
+            </strong>
+          ) : (
+            <strong className="break-words">
+              {verdictText} · {formatWorkload(result.from)} → {formatWorkload(result.to)} · {result.protocol} {result.port}
+            </strong>
+          )
         }
         description={diagnosisSummary(result)}
       />
+      {compact && (
+        <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-2 text-xs [overflow-wrap:anywhere]">
+          <dt className="text-ink-weak">来源</dt>
+          <dd className="m-0">{formatWorkload(from)}</dd>
+          <dt className="text-ink-weak">目标</dt>
+          <dd className="m-0">{formatWorkload(to)}</dd>
+        </dl>
+      )}
       <div className="flex flex-wrap gap-2">
         <StatusBadge tone="info">仅依据可见的标准网络策略</StatusBadge>
         {result.confidence === 'partial' ? <StatusBadge tone="warning">结论仅供参考</StatusBadge> : null}

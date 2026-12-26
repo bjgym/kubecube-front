@@ -26,6 +26,18 @@ describe('connectivity topology', () => {
     }
   })
 
+  it('fits a single ellipsis and the identifying suffix in narrow node labels', () => {
+    const names = ['mesh-env-manager-node', 'mesh-env-manager-pods']
+    const nodes = names.map((name) => ({ workload: { namespace: 'mesh', kind: 'StatefulSet', name }, replicas: 1 }))
+    const graph = normalizeGraph({ nodes })
+    const width = 196
+    const { option } = buildTopology(graph, width, namespaceColors(graph), '')
+    const [series] = option.series as { data: { label: { formatter: () => string } }[] }[]
+    const labels = series.data.map((node) => node.label.formatter())
+    expect(labels).toEqual(['mesh-…node', 'mesh-…pods'])
+    for (const label of labels) expect((label.length - 1) * 7.3 + 14).toBeLessThanOrEqual(graphLayout(2, width).labelWidth)
+  })
+
   it('keeps nodes accessible above the link limit and draws only the focused paths', () => {
     const workloads = Array.from({ length: 24 }, (_, i) => ({ namespace: 'shop', kind: 'Deployment', name: 'worker-' + i }))
     const edges = workloads.flatMap((src) => workloads.filter((dst) => src !== dst).map((dst) => ({ src, dst, ports: [] })))
@@ -47,6 +59,22 @@ describe('connectivity topology', () => {
     expect(pages.at(-1)!.graph.edges).toHaveLength(6)
     expect(focusedPage(focused, focus, 6, 8).current).toBe(3)
     expect(focused.edges).toHaveLength(46)
+  })
+
+  it('collapses long cross-row links on a scrolling phone canvas without dropping search results', () => {
+    const peers = Array.from({ length: 28 }, (_, i) => ({ namespace: 'shop', kind: 'Deployment', name: 'app-' + i }))
+    const edges = peers.slice(1).flatMap((dst) => [
+      { src: peers[0], dst, ports: [] },
+      { src: dst, dst: peers[0], ports: [] },
+    ])
+    const graph = normalizeGraph({ nodes: peers.map((workload) => ({ workload, replicas: 1 })), edges })
+    const colors = namespaceColors(graph)
+    const phone = buildTopology(graph, 266, colors, '')
+    expect(phone.height).toBeGreaterThan(620)
+    expect(phone.dense).toBe(true)
+    expect(phone.option.series).toMatchObject([{ links: [] }])
+    expect(buildTopology(graph, 266, colors, '', true).option.series).toMatchObject([{ links: edges.map(() => expect.anything()) }])
+    expect(buildTopology(graph, 1060, colors, '').dense).toBe(false)
   })
 
   it('keeps namespace colours after filtering, and separates dense chart visibility from path data', () => {

@@ -162,7 +162,9 @@ export function ExposureView(
         <Table<ExposureRow>
           rowKey={(row) => formatWorkload(row.workload)}
           size="small"
-          pagination={{ pageSize: 15, hideOnSinglePage: true, showSizeChanger: false }}
+          className="[overflow-wrap:anywhere]"
+          tableLayout="fixed"
+          pagination={{ pageSize: 15, hideOnSinglePage: true, showSizeChanger: false, simple: compact }}
           dataSource={visible}
           columns={
             compact
@@ -170,7 +172,7 @@ export function ExposureView(
                   {
                     title: '工作负载与暴露方向',
                     render: (_, row) => (
-                      <div className="grid gap-2">
+                      <div className="grid min-w-0 grid-cols-1 gap-2">
                         {identity(row)}
                         <ExposureCell row={row} ingress compact />
                         <ExposureCell row={row} compact />
@@ -197,7 +199,7 @@ function ExposureCell({ row, ingress = false, compact }: { row: ExposureRow; ing
   const entries = ingress ? row.ingressExposure : row.egressExposure
   const uncertain = ingress ? row.ingressUnknown : row.egressUnknown
   return (
-    <div className="grid gap-1">
+    <div className="grid min-w-0 grid-cols-1 gap-1">
       <div className="flex flex-wrap items-center gap-2">
         {compact ? <strong>{ingress ? '入站' : '出站'}</strong> : null}
         {row.missing ? null : (

@@ -24,6 +24,7 @@ export function WorkloadsView({ items, namespaces, policies, loading, unavailabl
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState('')
   const compact = useCompactLayout(790)
+  const narrow = useCompactLayout(340)
   const groups = useMemo(() => groupWorkloads(items, namespaces), [items, namespaces])
   const rows = useMemo(() => {
     const byNamespace = new Map<string, PolicyListItem[]>()
@@ -69,21 +70,30 @@ export function WorkloadsView({ items, namespaces, policies, loading, unavailabl
       </span>
     )
   }
+  const details = (row: Row) => (
+    <Button type="link" size="small" onClick={() => setSelected(nodeId(row.workload))}>
+      查看策略
+    </Button>
+  )
   const identity = (row: Row) => (
     <div className="grid min-w-0 grid-cols-1 gap-1">
       <button
         type="button"
-        className="w-fit cursor-pointer border-0 bg-transparent p-0 text-left text-info"
+        className="w-fit max-w-full cursor-pointer border-0 bg-transparent p-0 text-left text-info"
         onClick={() => setSelected(nodeId(row.workload))}
       >
         <Endpoint name={row.workload.name} target />
       </button>
-      <span className="break-all text-xs text-ink-sub">
-        {row.workload.namespace} · {row.workload.kind} · {row.pods.length} 个 Pod
-      </span>
+      <div className="flex flex-wrap gap-x-2 text-xs text-ink-sub [overflow-wrap:anywhere]">
+        <span>{row.workload.namespace}</span>
+        <span>{row.workload.kind}</span>
+        <span>{row.pods.length} 个 Pod</span>
+      </div>
       {compact ? (
-        <div className="flex flex-wrap gap-2 text-xs">
-          入站 {status(row, 'ingress')} 出站 {status(row, 'egress')}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <span>入站 {status(row, 'ingress')}</span>
+          <span>出站 {status(row, 'egress')}</span>
+          <span className="ml-auto">{details(row)}</span>
         </div>
       ) : null}
     </div>
@@ -113,7 +123,12 @@ export function WorkloadsView({ items, namespaces, policies, loading, unavailabl
             return (
               <div key={policy.name} className="grid min-w-0 grid-cols-1 gap-2 border-t border-line-soft py-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button type="link" size="small" onClick={() => onInspect({ namespace: policy.namespace, name: policy.name })}>
+                  <Button
+                    type="link"
+                    size="small"
+                    className="!h-auto max-w-full !whitespace-normal !px-0 text-left [overflow-wrap:anywhere]"
+                    onClick={() => onInspect({ namespace: policy.namespace, name: policy.name })}
+                  >
                     {policy.name}
                   </Button>
                   <span className="text-xs text-ink-sub">
@@ -144,7 +159,7 @@ export function WorkloadsView({ items, namespaces, policies, loading, unavailabl
       )
     }
     return (
-      <section className="grid min-w-0 grid-cols-1 gap-3" data-testid="workload-detail">
+      <section className="grid min-w-0 grid-cols-1 gap-3 [overflow-wrap:anywhere]" data-testid="workload-detail">
         <div className="flex flex-wrap items-center gap-2">
           <Button icon={<ArrowLeft size={14} />} type="text" onClick={() => setSelected('')}>
             返回工作负载
@@ -166,16 +181,16 @@ export function WorkloadsView({ items, namespaces, policies, loading, unavailabl
           items={[
             {
               key: 'pods',
-              label: pods.length + ' 个 Pod · 标签与容器端口',
+              label: pods.length + (narrow ? ' 个 Pod · 标签与端口' : ' 个 Pod · 标签与容器端口'),
               children: pods.map((p) => (
                 <div className="mb-2 grid min-w-0 grid-cols-1 gap-1" key={p.name}>
                   <strong className="break-all">
                     {p.name}
                     {p.hostNetwork ? ' · 主机网络' : ''}
                   </strong>
-                  <div>
+                  <div className="flex min-w-0 flex-wrap gap-1">
                     {Object.entries(p.labels).map(([k, v]) => (
-                      <Tag key={k}>
+                      <Tag key={k} className="!me-0 max-w-full !whitespace-normal [overflow-wrap:anywhere]">
                         {k}={v}
                       </Tag>
                     ))}
@@ -204,7 +219,7 @@ export function WorkloadsView({ items, namespaces, policies, loading, unavailabl
           className="max-w-sm"
           prefix={<Search size={14} />}
           aria-label="搜索工作负载"
-          placeholder="工作负载、命名空间、Pod 或标签"
+          placeholder={narrow ? '搜索工作负载' : '工作负载、命名空间、Pod 或标签'}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
@@ -230,12 +245,9 @@ export function WorkloadsView({ items, namespaces, policies, loading, unavailabl
             {
               title: '操作',
               key: 'check',
+              hidden: compact,
               width: 92,
-              render: (_, r) => (
-                <Button type="link" size="small" onClick={() => setSelected(nodeId(r.workload))}>
-                  查看策略
-                </Button>
-              ),
+              render: (_, r) => details(r),
             },
           ]}
         />

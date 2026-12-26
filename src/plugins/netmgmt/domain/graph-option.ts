@@ -1,6 +1,7 @@
 // Keep graph geometry and node, edge and tooltip mapping testable without a canvas.
 import type { EChartsOption } from 'echarts'
 import { chartColor } from '@/domain/chart-tokens'
+import { fontFamily } from '@/shell/token-values'
 import { formatWorkload } from './format'
 import { nodeId, pathId, pathKind, pathSource, pathPorts, pathLabels, type NetworkPath } from './paths'
 import type { GraphResponse, WorkloadRef } from './types'
@@ -162,6 +163,9 @@ export function buildTopology(graph: GraphResponse, width: number, colors: Map<s
   const data = [...nodes, ...virtual]
   const center = data.length >= 5 && data.length <= 9 ? data.findIndex((item) => item.id === focus) : -1
   const layout = graphLayout(data.length - (center >= 0 ? 1 : 0), width)
+  // Budget for the ellipsis and the width of a 12px monospace glyph. Otherwise
+  // ECharts can truncate the suffix a second time on a narrow canvas.
+  const capacity = Math.max(2, Math.floor((layout.labelWidth - 14) / 7.3))
   if (center >= 0) {
     layout.points.splice(center, 0, {
       x: width / 2 - layout.inset,
@@ -172,7 +176,10 @@ export function buildTopology(graph: GraphResponse, width: number, colors: Map<s
   const paths = [...graph.edges, ...(graph.denied ?? [])]
   // Keep nodes interactive even when the full set of links exceeds the chart budget.
   const overLinkLimit = paths.length > 500
-  const dense = !focus && paths.length > Math.max(40, data.length * 4)
+  // A tall grid can have hundreds of lines spanning off-screen rows even when
+  // only one or two peers matched the search. Keep the full list below it.
+  const lineBudget = layout.height > 620 ? 40 : Math.max(40, data.length * 4)
+  const dense = !focus && paths.length > lineBudget
   const hideLinks = overLinkLimit || (dense && !showAll)
   const roam = !layout.compact && layout.height <= 620
   const edges = (hideLinks ? [] : paths).map((path) => {
@@ -215,10 +222,12 @@ export function buildTopology(graph: GraphResponse, width: number, colors: Map<s
         draggable: roam,
         data: data.map((node, i) => {
           const point = layout.points[i]
-          const capacity = Math.max(6, Math.floor((layout.labelWidth - 10) / 7))
+          if ('virtual' in node && layout.labelWidth < 150) {
+            return { ...node, ...point, label: { ...point.label, formatter: '发布入口' } }
+          }
           if (node.name.length <= capacity || 'virtual' in node) return { ...node, ...point }
           // Preserve the identifying suffix of workloads with a shared prefix.
-          const tail = Math.floor(capacity * 0.45)
+          const tail = Math.max(1, Math.floor(capacity * 0.45))
           const short = node.name.slice(0, capacity - tail) + '…' + node.name.slice(-tail)
           return { ...node, ...point, label: { ...point.label, formatter: () => short } }
         }),
@@ -236,6 +245,7 @@ export function buildTopology(graph: GraphResponse, width: number, colors: Map<s
           position: 'bottom',
           distance: 4,
           fontSize: 12,
+          fontFamily: fontFamily('font-num'),
           textBorderColor: 'var(--color-surface)',
           textBorderWidth: 4,
           color: 'var(--color-text)',
