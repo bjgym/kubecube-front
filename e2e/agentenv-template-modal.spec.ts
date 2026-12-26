@@ -110,6 +110,24 @@ test('env template modal keeps optional sections collapsed and saves multi-repos
     body: JSON.stringify(data),
   })
 
+  const secretQueries: Array<{ method: string; cluster: string | null; namespace: string | null; name: string | null }> = []
+  await page.route('**/api/v1/agentenv/v1/git-secrets?*', (route) => {
+    const request = route.request()
+    const params = new URL(request.url()).searchParams
+    const cluster = params.get('cluster'),
+      namespace = params.get('namespace'),
+      name = params.get('name')
+    secretQueries.push({ method: request.method(), cluster, namespace, name })
+    if (
+      cluster !== 'production-shanghai' ||
+      namespace !== 'online-shop' ||
+      request.method() !== 'GET' ||
+      (name !== null && name !== 'git-auth')
+    ) {
+      return route.fulfill(json({ code: 'FORBIDDEN', error: 'Secret metadata not authorized' }, 403))
+    }
+    return route.fulfill(json(name ? { name } : { names: ['git-auth', 'git-backend'] }))
+  })
   await page.route('**/api/v1/agentenv/v1/env-templates', (route) => {
     const request = route.request()
     if (request.method() === 'GET') {
@@ -203,6 +221,9 @@ test('env template modal keeps optional sections collapsed and saves multi-repos
   const gitPanel = collapsePanel(dialog, 'Git 仓库（可选）')
   const repoUrls = gitPanel.getByLabel('Git 仓库地址', { exact: true })
   await expect(repoUrls).toHaveCount(1)
+  await expect(gitPanel.getByLabel('Git 凭据 Secret', { exact: true })).toHaveValue('git-auth')
+  await expect(gitPanel.getByText(/当前目标为 production-shanghai\/online-shop/)).toBeVisible()
+  expect(secretQueries).toContainEqual({ method: 'GET', cluster: 'production-shanghai', namespace: 'online-shop', name: null })
   await expect(repoUrls.first()).toHaveValue('https://git.example/existing.git')
   await gitPanel.getByRole('button', { name: '添加 Git 仓库', exact: true }).click()
   await expect(repoUrls).toHaveCount(2)
@@ -213,6 +234,7 @@ test('env template modal keeps optional sections collapsed and saves multi-repos
   await dialog.getByRole('button', { name: '保存模板', exact: true }).click()
   await expect(gitPanel.getByText(/Git 仓库子目录重复/).first()).toBeVisible()
   expect(updateCount).toBe(0)
+  expect(secretQueries.filter((q) => q.name)).toEqual([])
   await expect(dialog).toBeVisible()
 
   await subdirs.nth(0).fill('frontend')
@@ -233,6 +255,9 @@ test('env template modal keeps optional sections collapsed and saves multi-repos
   await dialog.getByRole('button', { name: '保存模板', exact: true }).click()
   await expect(dialog).toBeHidden()
   await expect.poll(() => updateCount).toBe(1)
+  expect(secretQueries.filter((q) => q.name)).toEqual([
+    { method: 'GET', cluster: 'production-shanghai', namespace: 'online-shop', name: 'git-auth' },
+  ])
   expect(updateRequest).not.toBeNull()
   expect(updateRequest!.method).toBe('PUT')
   expect(updateRequest!.path).toBe('/api/v1/agentenv/v1/env-templates/7')
