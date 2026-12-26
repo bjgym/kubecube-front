@@ -101,7 +101,7 @@ export class RuntimePluginService extends Service {
   async uninstall(name: string): Promise<void> {
     const index = this.items.findIndex((entry) => entry.name === name)
     if (index < 0) return
-    await this.ctx.root.plugins.remove(name)
+    if (this.modules.has(name)) await this.ctx.root.plugins.remove(name)
     this.modules.delete(name)
     this.items.splice(index, 1)
     this.persist()
@@ -112,15 +112,19 @@ export class RuntimePluginService extends Service {
     const rootPlugins = this.ctx.root.plugins
     let changed = false
     for (const entry of [...this.items]) {
-      if (rootPlugins.isActive(entry.name)) continue
+      if (this.modules.has(entry.name)) continue
+      let registered = false
       try {
+        if (rootPlugins.has(entry.name)) throw new Error('已有同名插件，未覆盖 ' + entry.name)
         const loaded = await this.loader(entry.url)
         const plugin = extractPlugin(loaded)
         validatePlugin(plugin)
         if (plugin.name !== entry.name) {
           throw new Error(`插件格式不匹配：期望 name='${entry.name}'`)
         }
+        if (rootPlugins.has(entry.name)) throw new Error('已有同名插件，未覆盖 ' + entry.name)
         rootPlugins.declare([{ name: entry.name, label: entry.label, plugin }])
+        registered = true
         await rootPlugins.activate(entry.name)
         this.modules.set(entry.name, plugin)
         if (entry.error) {
@@ -130,7 +134,7 @@ export class RuntimePluginService extends Service {
       } catch (error) {
         const message = errorMessage(error)
         console.warn(`[runtimePlugins] restore failed for ${entry.url}:`, error)
-        await rootPlugins.remove(entry.name).catch(() => {})
+        if (registered) await rootPlugins.remove(entry.name).catch(() => {})
         if (entry.error !== message) {
           entry.error = message
           changed = true

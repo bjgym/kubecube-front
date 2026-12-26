@@ -36,3 +36,24 @@ it('keeps the previous plugin available if an update cannot be loaded, validated
   expect(plugins.has('sample')).toBe(false)
   expect(runtime.list()).toEqual([])
 })
+
+it.each([false, true])('keeps a conflicting built-in intact during restore and removal (active %s)', async (active) => {
+  localStorage.setItem(
+    'kubecube-cordis.runtime-plugins',
+    JSON.stringify([{ name: 'sample', label: 'old', url: '/old.js', installedAt: 10 }]),
+  )
+  const ctx = new Context()
+  const plugins = new PluginManagerService(ctx)
+  plugins.declare([{ name: 'sample', label: 'built-in', plugin: { name: 'sample', apply: vi.fn() } }])
+  if (active) await plugins.activate('sample')
+  const loader = vi.fn()
+  const runtime = new RuntimePluginService(ctx, loader)
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  await runtime.restoreAll()
+  expect(loader).not.toHaveBeenCalled()
+  expect(runtime.list()[0]?.error).toContain('同名')
+  await runtime.uninstall('sample')
+  expect(plugins.has('sample')).toBe(true)
+  expect(plugins.isActive('sample')).toBe(active)
+  expect(runtime.list()).toHaveLength(0)
+})
