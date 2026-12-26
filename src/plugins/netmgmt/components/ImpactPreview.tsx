@@ -1,6 +1,8 @@
 import { Alert, Collapse, Descriptions, Space, Table, Typography } from 'antd'
+import type { ReactNode } from 'react'
 import { StatusBadge } from '@/shell/components/feedback.tsx'
 import { Section } from '@/shell/components/primitives.tsx'
+import { useCompactLayout } from '@/shell/use-media-query'
 import { formatDigest, formatPorts, formatWorkload } from '../domain/format'
 import { nodeId } from '../domain/paths'
 import { externalPortLabel, interruptionCount, reviewedPath } from '../domain/write-state'
@@ -13,7 +15,56 @@ type Change = '移除' | '变化' | '新增'
 function category(kind: Change) {
   return <StatusBadge tone={kind === '移除' ? 'danger' : kind === '变化' ? 'warning' : 'info'}>{kind}</StatusBadge>
 }
-const pagination = { pageSize: 8, hideOnSinglePage: true, showSizeChanger: false }
+
+function ChangeTable<Row extends object>({
+  rows,
+  rowKey,
+  fields,
+  minWidth,
+}: {
+  rows: Row[]
+  rowKey: (row: Row) => string
+  fields: { title: string; width?: number; value: (row: Row) => ReactNode }[]
+  minWidth?: number
+}) {
+  // Leave space for the editor and preview panels around the 790px CIDR table.
+  const compact = useCompactLayout(900)
+  return (
+    <Table<Row>
+      rowKey={rowKey}
+      size="small"
+      pagination={{ pageSize: 8, hideOnSinglePage: true, showSizeChanger: false, simple: compact }}
+      dataSource={rows}
+      showHeader={!compact}
+      tableLayout={compact ? 'fixed' : undefined}
+      scroll={!compact && minWidth ? { x: minWidth } : undefined}
+      columns={
+        compact
+          ? [
+              {
+                key: 'details',
+                render: (_, row) => (
+                  <dl className="m-0 grid grid-cols-1 gap-2 [overflow-wrap:anywhere]">
+                    {fields.map(({ title, value }) => (
+                      <div key={title}>
+                        <dt className="text-xs text-ink-weak">{title}</dt>
+                        <dd className="m-0">{value(row)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                ),
+              },
+            ]
+          : fields.map(({ title, width, value }) => ({
+              key: title,
+              title,
+              width,
+              render: (_, row) => <span className="[overflow-wrap:anywhere]">{value(row)}</span>,
+            }))
+      }
+    />
+  )
+}
 
 export function ImpactPreview({
   preview,
@@ -29,6 +80,7 @@ export function ImpactPreview({
   seed?: DiagnosisSeed
 }) {
   const { impact } = preview
+  const compactAudit = useCompactLayout(620)
   const pairs = (kind: Change, rows: ConnectionChange[]) => rows.map((row) => ({ ...row, kind }))
   const relevance = (row: ConnectionChange) => {
     if (!seed?.from || !seed.to) return 0
@@ -110,18 +162,15 @@ export function ImpactPreview({
       ) : null}
       {connections.length ? (
         <Section title="工作负载间的访问变化">
-          <Table
+          <ChangeTable
             rowKey={(row) => JSON.stringify([row.src, row.dst])}
-            size="small"
-            pagination={pagination}
-            scroll={{ x: 660 }}
-            dataSource={connections}
-            columns={[
+            minWidth={660}
+            rows={connections}
+            fields={[
               {
                 title: '访问变化',
-                key: 'change',
                 width: 116,
-                render: (_, row) =>
+                value: (row) =>
                   row.kind === '变化' ? (
                     '端口变化'
                   ) : (
@@ -130,43 +179,38 @@ export function ImpactPreview({
                     </StatusBadge>
                   ),
               },
-              { title: '来源', key: 'src', render: (_, row) => formatWorkload(row.src) },
-              { title: '目标', key: 'dst', render: (_, row) => formatWorkload(row.dst) },
-              { title: '变更前允许', key: 'before', render: (_, row) => formatPorts(row.before) },
-              { title: '变更后允许', key: 'after', render: (_, row) => formatPorts(row.after) },
+              { title: '来源', value: (row) => formatWorkload(row.src) },
+              { title: '目标', value: (row) => formatWorkload(row.dst) },
+              { title: '变更前允许', value: (row) => formatPorts(row.before) },
+              { title: '变更后允许', value: (row) => formatPorts(row.after) },
             ]}
           />
         </Section>
       ) : null}
       {impact.intraWorkload.length ? (
         <Section title="同一工作负载的副本间变化">
-          <Table
+          <ChangeTable
             rowKey={(row) => formatWorkload(row.workload)}
-            size="small"
-            pagination={pagination}
-            dataSource={impact.intraWorkload}
-            columns={[
-              { title: '工作负载', key: 'workload', render: (_, row) => formatWorkload(row.workload) },
-              { title: '变更前允许', key: 'before', render: (_, row) => formatPorts(row.before) },
-              { title: '变更后允许', key: 'after', render: (_, row) => formatPorts(row.after) },
+            rows={impact.intraWorkload}
+            fields={[
+              { title: '工作负载', value: (row) => formatWorkload(row.workload) },
+              { title: '变更前允许', value: (row) => formatPorts(row.before) },
+              { title: '变更后允许', value: (row) => formatPorts(row.after) },
             ]}
           />
         </Section>
       ) : null}
       {externalRows.length ? (
         <Section title="外部网段变化">
-          <Table
+          <ChangeTable
             rowKey={(row) => JSON.stringify([row.kind, row.workload, row.direction, row.protocol, row.cidrs])}
-            size="small"
-            pagination={pagination}
-            scroll={{ x: 790 }}
-            dataSource={externalRows}
-            columns={[
-              { title: '变化', key: 'change', width: 80, render: (_, row) => category(row.kind) },
+            minWidth={790}
+            rows={externalRows}
+            fields={[
+              { title: '变化', width: 80, value: (row) => category(row.kind) },
               {
                 title: '工作负载',
-                key: 'workload',
-                render: (_, row) => (
+                value: (row) => (
                   <>
                     {formatWorkload(row.workload)} {row.hostNetwork ? <StatusBadge tone="warning">主机网络</StatusBadge> : null}
                   </>
@@ -174,19 +218,18 @@ export function ImpactPreview({
               },
               {
                 title: '方向',
-                dataIndex: 'direction',
                 width: 70,
-                render: (value: string) =>
-                  ['from', 'ingress'].includes(value.toLowerCase())
+                value: ({ direction }) =>
+                  ['from', 'ingress'].includes(direction.toLowerCase())
                     ? '入站'
-                    : ['to', 'egress'].includes(value.toLowerCase())
+                    : ['to', 'egress'].includes(direction.toLowerCase())
                       ? '出站'
-                      : value,
+                      : direction,
               },
-              { title: '网段', key: 'cidrs', render: (_, row) => row.cidrs.join('、') || '—' },
-              { title: '协议', dataIndex: 'protocol', width: 70, render: (value: string) => (value === '*' ? '全部' : value) },
-              { title: '变更前允许端口', key: 'before', render: (_, row) => externalPortLabel(row.beforePorts) },
-              { title: '变更后允许端口', key: 'after', render: (_, row) => externalPortLabel(row.afterPorts) },
+              { title: '网段', value: (row) => row.cidrs.join('、') || '—' },
+              { title: '协议', width: 70, value: ({ protocol }) => (protocol === '*' ? '全部' : protocol) },
+              { title: '变更前允许端口', value: (row) => externalPortLabel(row.beforePorts) },
+              { title: '变更后允许端口', value: (row) => externalPortLabel(row.afterPorts) },
             ]}
           />
         </Section>
@@ -236,13 +279,14 @@ export function ImpactPreview({
             key: 'audit',
             label: '变更前后对象与审计摘要',
             children: (
-              <div className="grid gap-2">
+              <div className="grid min-w-0 grid-cols-1 gap-2 [overflow-wrap:anywhere]">
                 {preview.targetObject ? <JsonBlock title="变更前对象" value={preview.targetObject} /> : null}
                 {preview.commitObject ? <JsonBlock title="预计提交对象" value={preview.commitObject} /> : null}
                 <Descriptions
                   bordered
                   size="small"
-                  column={{ xs: 1, md: 2 }}
+                  column={compactAudit ? 1 : { xs: 1, md: 2 }}
+                  layout={compactAudit ? 'vertical' : 'horizontal'}
                   items={digestRows
                     .filter((row) => row.value)
                     .map((row) => ({
