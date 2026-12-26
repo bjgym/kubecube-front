@@ -1,11 +1,12 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Input, Modal, Select, Space, Table, Typography, message } from 'antd'
+import { Alert, Button, Input, Modal, Select, Table, Typography, message } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { Download, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
 import { auditApi } from '@/api/observability'
 import { PageHeader } from '@/shell/components/PageHeader'
+import { useCompactLayout } from '@/shell/use-media-query'
 import { StatusBadge } from '@/shell/components/feedback.tsx'
 import { Field, Panel, PanelBody, PanelToolbar, SectionTitle } from '@/shell/components/primitives.tsx'
 import { formatDate } from '@/utils/format'
@@ -169,6 +170,7 @@ export function auditLinkFilters(search: string) {
   return { filters, custom, ascending: get('sortAsc') === 'true' }
 }
 function AuditSearch({ search }: { search: string }) {
+  const compact = useCompactLayout(1042)
   const [{ filters, custom, ascending }] = useState(() => auditLinkFilters(search))
   const [userName, setUserName] = useState(filters.userName)
   const [resourceName, setResourceName] = useState(filters.resourceName)
@@ -195,14 +197,15 @@ function AuditSearch({ search }: { search: string }) {
     formatDate(new Date(bounds.startTime! * 1000).toISOString(), true) +
     ' 至 ' +
     formatDate(new Date(bounds.endTime! * 1000).toISOString(), true)
-  const details = [
+  const appliedFields = [
     '账号 ' + (applied.userName || '全部'),
     '资源 ' + (applied.resourceName || '全部'),
     '操作 ' + (applied.eventName || '全部'),
     '状态 ' + (applied.status === 'success' ? '成功' : applied.status === 'failed' ? '失败' : applied.status || '全部'),
     '审计请求 ID ' + (applied.eventRequestId || '全部'),
     ...extraKeys.filter((k) => applied.extra?.[k]?.trim()).map((k) => EXTRA_FILTERS[k] + ' ' + applied.extra![k]),
-  ].join(' · ')
+  ]
+  const details = appliedFields.join(' · ')
   const query = useQuery({
     queryKey: ['audit-list', applied, page, pageSize, sortAsc, bounds],
     queryFn: async () => normalizeAudit(await auditApi.list({ ...appliedParams, page, size: pageSize, ...auditSort(sortAsc) })),
@@ -281,8 +284,51 @@ function AuditSearch({ search }: { search: string }) {
     setSortAsc(false)
     setPage(1)
   }
+  const requestLink = ({ id, raw }: AuditRow) =>
+    value(raw, 'RequestId', 'requestId', 'id') ? (
+      <div className="flex min-w-0 flex-wrap items-center gap-1">
+        <Typography.Text className="min-w-0 break-all" code copyable>
+          {id}
+        </Typography.Text>
+        <Button
+          type="link"
+          size="small"
+          onClick={() => {
+            setRequestId(id)
+            setApplied({ ...draft, eventRequestId: id })
+            setPage(1)
+            setBounds(windowFor(rangeKey))
+          }}
+        >
+          追踪请求
+        </Button>
+      </div>
+    ) : (
+      '—'
+    )
+  const statusBadge = (row: AuditRow) => <StatusBadge status={row.status}>{row.statusLabel}</StatusBadge>
+  const compactColumns: TableColumnsType<AuditRow> = [
+    {
+      title: '操作与来源',
+      key: 'event',
+      render: (_, row) => (
+        <div className="grid grid-cols-1 gap-1 [overflow-wrap:anywhere]">
+          <div className="flex flex-wrap items-center gap-2">
+            <strong>{row.action}</strong>
+            {row.method && <span className="text-xs text-ink-weak">{row.method}</span>}
+            {statusBadge(row)}
+          </div>
+          <span className="text-xs text-ink-weak">{formatDate(row.timestamp, true)}</span>
+          <span>账号 {row.user}</span>
+          <span>来源 IP {row.sourceIp}</span>
+          <span>资源 {row.resource}</span>
+          <div>请求 ID {requestLink(row)}</div>
+        </div>
+      ),
+    },
+  ]
   const columns: TableColumnsType<AuditRow> = [
-    { title: '账号', dataIndex: 'user', key: 'user', width: 140, fixed: 'left' },
+    { title: '账号', dataIndex: 'user', key: 'user', width: 140 },
     { title: '时间', dataIndex: 'timestamp', key: 'timestamp', width: 178, render: (timestamp: string) => formatDate(timestamp, true) },
     { title: '来源 IP', dataIndex: 'sourceIp', key: 'sourceIp', width: 140 },
     {
@@ -301,35 +347,14 @@ function AuditSearch({ search }: { search: string }) {
       title: '状态',
       key: 'status',
       width: 120,
-      render: (_value, row) => <StatusBadge status={row.status === 'success' ? 'success' : row.status}>{row.statusLabel}</StatusBadge>,
+      render: (_value, row) => statusBadge(row),
     },
     {
       title: '请求 ID',
       dataIndex: 'id',
       key: 'id',
       minWidth: 190,
-      render: (id: string, row) =>
-        value(row.raw, 'RequestId', 'requestId', 'id') ? (
-          <Space wrap>
-            <Typography.Text code copyable>
-              {id}
-            </Typography.Text>
-            <Button
-              type="link"
-              size="small"
-              onClick={() => {
-                setRequestId(id)
-                setApplied({ ...draft, eventRequestId: id })
-                setPage(1)
-                setBounds(windowFor(rangeKey))
-              }}
-            >
-              追踪请求
-            </Button>
-          </Space>
-        ) : (
-          '—'
-        ),
+      render: (_, row) => requestLink(row),
     },
   ]
 
@@ -374,7 +399,7 @@ function AuditSearch({ search }: { search: string }) {
       ) : null}
       <Panel className="mb-4">
         <PanelBody>
-          <div className="grid gap-3 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
             <Field label="账号">
               <Input value={userName} onChange={(event) => setUserName(event.target.value)} placeholder="操作用户账号" />
             </Field>
@@ -421,10 +446,11 @@ function AuditSearch({ search }: { search: string }) {
                 onChange={setRangeKey}
               />
             </Field>
-            <Space wrap align="end">
+            <div className="col-span-full flex flex-wrap items-center gap-2">
               <Button icon={<Search size={14} />} type="primary" onClick={submit}>
                 查询
               </Button>
+              <Button onClick={reset}>重置</Button>
               <Button
                 onClick={() => {
                   setSortAsc((v) => !v)
@@ -433,12 +459,11 @@ function AuditSearch({ search }: { search: string }) {
               >
                 {sortAsc ? '切换为最新优先' : '切换为最早优先'}
               </Button>
-              <Button onClick={reset}>重置</Button>
-            </Space>
+            </div>
           </div>
-          <details open={Object.keys(applied.extra ?? {}).length > 0}>
+          <details className="my-3" open={Object.keys(applied.extra ?? {}).length > 0}>
             <summary className="cursor-pointer">助手与来源筛选</summary>
-            <div className="grid gap-3 xl:grid-cols-3">
+            <div className="mt-2 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
               {extraKeys.map((k) => (
                 <Field key={k} label={EXTRA_FILTERS[k]}>
                   <Input
@@ -451,10 +476,18 @@ function AuditSearch({ search }: { search: string }) {
             </div>
           </details>
           {dirty && <Alert type="warning" message="筛选有待应用的修改。请点击查询后再导出。" />}
-          <p>已应用 · {details}</p>
-          <p>
-            {windowText} · {sortAsc ? '当前最早优先' : '当前最新优先'}
-          </p>
+          <div className="mt-3 grid grid-cols-1 gap-1 text-xs leading-5 text-ink-weak [overflow-wrap:anywhere]">
+            <div className="flex flex-wrap gap-x-3">
+              <strong className="text-ink">已应用</strong>
+              {appliedFields.map((field) => (
+                <span key={field}>{field}</span>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-x-3">
+              <span className="text-balance">{windowText}</span>
+              <span>{sortAsc ? '当前最早优先' : '当前最新优先'}</span>
+            </div>
+          </div>
         </PanelBody>
       </Panel>
       {(!query.isError || query.data) && (
@@ -466,10 +499,14 @@ function AuditSearch({ search }: { search: string }) {
           <Table
             rowKey="id"
             loading={query.isLoading}
-            columns={columns}
+            columns={compact ? compactColumns : columns}
+            tableLayout={compact ? 'fixed' : undefined}
+            className="[overflow-wrap:anywhere]"
             dataSource={query.data?.items || []}
-            scroll={{ x: 1120 }}
+            scroll={compact ? undefined : { x: 1040 }}
             pagination={{
+              simple: compact,
+              hideOnSinglePage: compact && (query.data?.total ?? 0) <= 10,
               current: page,
               pageSize,
               total: query.data?.total ?? 0,

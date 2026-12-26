@@ -105,7 +105,7 @@ function SeverityTags({ rule, compact = false }: { rule: KubeResource; compact?:
           className="max-w-full !whitespace-normal [overflow-wrap:anywhere]"
           color={toneTagColor(severity === 'critical' ? 'danger' : severity === 'warning' ? 'warning' : 'info')}
         >
-          {statusLabel(severity)}
+          {severity === 'none' ? '无级别' : statusLabel(severity)}
         </Tag>
       ))}
     </div>

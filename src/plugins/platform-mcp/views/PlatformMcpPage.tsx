@@ -10,6 +10,7 @@ import { PageHeader } from '@/shell/components/PageHeader'
 import { EmptyState, ErrorState, StatusBadge, type Tone } from '@/shell/components/feedback'
 import { Panel, PanelToolbar, SectionTitle } from '@/shell/components/primitives'
 import { useFeatureState } from '@/shell/feature-service'
+import { useCompactLayout } from '@/shell/use-media-query'
 import { PlatformMcpApi } from '../domain/api'
 import { grantStatus, type PlatformGrantStatus } from '../domain/assistant'
 import type { PlatformMcpCapability, PlatformMcpCreatedGrant, PlatformMcpGrant, PlatformMcpGrantInput } from '../domain/types'
@@ -38,6 +39,21 @@ const grantStatusMeta: Record<PlatformGrantStatus, { label: string; tone: Tone }
   revoked: { label: '已吊销', tone: 'danger' },
 }
 
+function grantTools(row: PlatformMcpGrant) {
+  return (
+    <details>
+      <summary className="cursor-pointer">{toolsLabel(row)}</summary>
+      <Typography.Text copyable>{row.id}</Typography.Text>
+      <div className="break-all">{row.tools?.join('、') || '全部可授权能力'}</div>
+    </details>
+  )
+}
+
+function grantBadge(row: PlatformMcpGrant) {
+  const meta = grantStatusMeta[grantStatus(row)]
+  return <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>
+}
+
 const grantColumns: TableColumnsType<PlatformMcpGrant> = [
   {
     title: '客户端',
@@ -53,23 +69,40 @@ const grantColumns: TableColumnsType<PlatformMcpGrant> = [
   {
     title: '授权能力',
     key: 'tools',
-    render: (_value, row) => (
-      <details>
-        <summary>{toolsLabel(row)}</summary>
-        <Typography.Text copyable>{row.id}</Typography.Text>
-        <div className="break-all">{row.tools?.join('、') || '全部可授权能力'}</div>
-      </details>
-    ),
+    render: (_value, row) => grantTools(row),
   },
   { title: '创建时间', dataIndex: 'createdAt', key: 'createdAt', render: (value: string) => formatDate(value) },
   { title: '有效期至', dataIndex: 'expiresAt', key: 'expiresAt', render: (value: string) => formatDate(value) },
   {
     title: '状态',
     key: 'status',
-    render: (_value, row) => {
-      const meta = grantStatusMeta[grantStatus(row)]
-      return <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>
-    },
+    render: (_value, row) => grantBadge(row),
+  },
+]
+
+function accessBadge(row: PlatformMcpCapability) {
+  return <StatusBadge tone={row.readOnly ? 'info' : 'warning'}>{row.readOnly ? '只读' : '可写'}</StatusBadge>
+}
+
+function grantability(row: PlatformMcpCapability) {
+  if (row.assistantOnly) return <StatusBadge tone="neutral">仅助手</StatusBadge>
+  return row.grantable ? <StatusBadge tone="success">可授权</StatusBadge> : <StatusBadge tone="neutral">不可授权</StatusBadge>
+}
+
+const compactCapabilities: TableColumnsType<PlatformMcpCapability> = [
+  {
+    title: '能力与外部授权',
+    key: 'capability',
+    render: (_, row) => (
+      <div className="grid grid-cols-1 gap-1 [overflow-wrap:anywhere]">
+        <strong>{row.title || row.name}</strong>
+        {row.title && row.title !== row.name ? <code className="text-xs text-ink-weak">{row.name}</code> : null}
+        <div className="flex flex-wrap gap-1.5">
+          {accessBadge(row)}
+          {grantability(row)}
+        </div>
+      </div>
+    ),
   },
 ]
 
@@ -88,24 +121,18 @@ const capabilityColumns: TableColumnsType<PlatformMcpCapability> = [
   {
     title: '类型',
     key: 'type',
-    render: (_value, row) => <StatusBadge tone={row.readOnly ? 'info' : 'warning'}>{row.readOnly ? '只读' : '可写'}</StatusBadge>,
+    render: (_value, row) => accessBadge(row),
   },
   {
     title: '外部授权',
     key: 'grantable',
-    render: (_value, row) =>
-      row.assistantOnly ? (
-        <StatusBadge tone="neutral">仅助手</StatusBadge>
-      ) : row.grantable ? (
-        <StatusBadge tone="success">可授权</StatusBadge>
-      ) : (
-        <StatusBadge tone="neutral">不可授权</StatusBadge>
-      ),
+    render: (_value, row) => grantability(row),
   },
 ]
 
 export function PlatformMcpPage({ ctx, api }: { ctx: Context; api?: PlatformMcpApi }) {
   const client = useMemo(() => api ?? new PlatformMcpApi(), [api])
+  const compact = useCompactLayout(860)
   const auth = useAuthState()
   const features = useFeatureState()
   const queryClient = useQueryClient()
@@ -184,25 +211,43 @@ export function PlatformMcpPage({ ctx, api }: { ctx: Context; api?: PlatformMcpA
     })
   }
 
+  const revoke = (row: PlatformMcpGrant) =>
+    grantStatus(row) === 'active' ? (
+      <Button type="link" danger size="small" onClick={() => confirmRevoke(row)}>
+        吊销
+      </Button>
+    ) : null
+  const compactGrants: TableColumnsType<PlatformMcpGrant> = [
+    {
+      title: '客户端与授权',
+      key: 'grant',
+      render: (_, row) => (
+        <div className="grid grid-cols-1 gap-1.5 [overflow-wrap:anywhere]">
+          <div className="flex flex-wrap items-center gap-2">
+            <strong>{row.client}</strong>
+            {grantBadge(row)}
+            {revoke(row)}
+          </div>
+          {row.description ? <span className="text-xs text-ink-weak">{row.description}</span> : null}
+          {grantTools(row)}
+          <span className="text-xs text-ink-weak">创建时间 · {formatDate(row.createdAt)}</span>
+          <span className="text-xs text-ink-weak">有效期至 · {formatDate(row.expiresAt)}</span>
+        </div>
+      ),
+    },
+  ]
   const columns: TableColumnsType<PlatformMcpGrant> = [
     ...grantColumns,
     {
       title: '操作',
       key: 'actions',
       width: 96,
-      render: (_value, row) =>
-        grantStatus(row) === 'active' ? (
-          <Button type="link" danger size="small" onClick={() => confirmRevoke(row)}>
-            吊销
-          </Button>
-        ) : (
-          <span className="text-xs text-ink-weak">—</span>
-        ),
+      render: (_value, row) => revoke(row) ?? <span className="text-xs text-ink-weak">—</span>,
     },
   ]
 
   return (
-    <div data-test="platform-mcp-page">
+    <div data-test="platform-mcp-page" className="[overflow-wrap:anywhere]">
       <PageHeader
         breadcrumbs={['个人中心', 'MCP 接入']}
         title="平台 MCP 授权"
@@ -220,7 +265,7 @@ export function PlatformMcpPage({ ctx, api }: { ctx: Context; api?: PlatformMcpA
       />
 
       <Alert
-        className="mb-4"
+        className="!mb-4"
         type="info"
         showIcon
         title="平台 MCP 与资源 MCP 相互隔离"
@@ -272,10 +317,11 @@ export function PlatformMcpPage({ ctx, api }: { ctx: Context; api?: PlatformMcpA
         <Table
           rowKey="id"
           loading={grantsQuery.isLoading}
-          columns={columns}
+          columns={compact ? compactGrants : columns}
+          tableLayout={compact ? 'fixed' : undefined}
           dataSource={grants}
-          scroll={{ x: 840 }}
-          pagination={{ pageSize: 10, hideOnSinglePage: true }}
+          scroll={compact ? undefined : { x: 840 }}
+          pagination={{ pageSize: 10, hideOnSinglePage: true, simple: compact }}
           locale={{
             emptyText: (
               <EmptyState text="暂无平台 MCP 授权" hint="创建授权后，外部客户端可使用一次性令牌调用平台 MCP。资源会话令牌不在此处管理。" />
@@ -301,10 +347,11 @@ export function PlatformMcpPage({ ctx, api }: { ctx: Context; api?: PlatformMcpA
           <Table
             rowKey="name"
             loading={capabilitiesQuery.isLoading}
-            columns={capabilityColumns}
+            columns={compact ? compactCapabilities : capabilityColumns}
+            tableLayout={compact ? 'fixed' : undefined}
             dataSource={capabilities}
-            scroll={{ x: 720 }}
-            pagination={{ pageSize: 10, hideOnSinglePage: true }}
+            scroll={compact ? undefined : { x: 720 }}
+            pagination={{ pageSize: 10, hideOnSinglePage: true, simple: compact }}
             locale={{
               emptyText: (
                 <EmptyState text="暂无可用平台能力" hint="平台 MCP 服务声明工具后会在这里出现；助手专用工具只展示给控制台助手。" />

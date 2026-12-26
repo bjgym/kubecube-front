@@ -15,6 +15,22 @@ test('narrow resource pages keep namespace actions and container details readabl
   await expect(more).toBeInViewport()
   await more.click()
   await expect(page.getByRole('menuitem', { name: '元信息', exact: true })).toBeEnabled()
+  await page.keyboard.press('Escape')
+  for (const width of [1280, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect(managed.getByRole('button', { name: '元信息', exact: true })).toBeVisible()
+    await expect(managed).toContainText('CPU')
+    await expect(managed).toContainText('online-business')
+    await expect(managed.getByRole('button', { name: '生产集群 · 上海', exact: true })).toBeVisible()
+    await expect
+      .poll(() =>
+        managed.evaluate((row) => {
+          const table = row.closest('table')!
+          return table.scrollWidth <= table.parentElement!.clientWidth + 1
+        }),
+      )
+      .toBe(true)
+  }
 
   await page.setViewportSize({ width: 320, height: 720 })
   await page.goto(`/control/pods/shop-web-00-x7d9f/info?${scope}`)

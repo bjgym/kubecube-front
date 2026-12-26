@@ -663,6 +663,7 @@ export function ResourceGroupsView({
   const selectedCluster = Form.useWatch('cluster', form) || scope.cluster
   const listingAll = agentListsAllNamespaces(scope)
   const compact = useCompactLayout(850)
+  const narrow = useCompactLayout(340)
 
   const groups = useQuery({
     queryKey: agentGroupsQueryKey(scope),
@@ -805,16 +806,17 @@ export function ResourceGroupsView({
             </>
           }
         />
-        <div className="mb-2 flex flex-wrap gap-2">
+        <div className="flex min-w-0 items-center gap-2 px-4 py-3">
           <Input
             allowClear
-            className="!max-w-xs"
+            className="min-w-0 !max-w-xs"
             aria-label="筛选资源组或空间"
-            placeholder="组名、显示名或命名空间"
+            placeholder={narrow ? '搜索' : '组名、显示名或命名空间'}
             value={filters.keyword}
             onChange={(event) => setFilters({ ...filters, keyword: event.target.value, page: 1 })}
           />
           <Button
+            className="shrink-0"
             aria-pressed={filters.pending}
             type={filters.pending ? 'primary' : 'default'}
             onClick={() => setFilters({ ...filters, pending: !filters.pending, page: 1 })}
@@ -831,6 +833,7 @@ export function ResourceGroupsView({
           pagination={{
             current: filters.page,
             pageSize: 20,
+            simple: compact,
             hideOnSinglePage: true,
             showSizeChanger: false,
             onChange: (page) => setFilters({ ...filters, page }),

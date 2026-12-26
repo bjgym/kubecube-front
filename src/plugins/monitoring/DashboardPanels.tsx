@@ -396,7 +396,7 @@ function DashTable({ panel, values, compact }: { panel: DynamicPanel; values: Re
       dataSource={panel.tableRows.map((cells, key) => ({ key, cells }))}
       pagination={{ pageSize: 8, hideOnSinglePage: true, simple: compact, showSizeChanger: false }}
       showHeader={!compact}
-      scroll={compact ? undefined : { x: 'max-content' }}
+      className="[overflow-wrap:anywhere]"
       tableLayout={compact ? 'fixed' : undefined}
       columns={
         compact
@@ -404,10 +404,13 @@ function DashTable({ panel, values, compact }: { panel: DynamicPanel; values: Re
               {
                 key: 'values',
                 render: (_, { cells }) => (
-                  <dl className="m-0 grid gap-2">
+                  <dl className="@container m-0 grid grid-cols-1 gap-2">
                     {panel.tableColumns.map((column) => (
-                      <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2" key={column}>
-                        <dt className="text-ink-weak">{tableColumnLabel(panel, column)}</dt>
+                      <div
+                        className="grid grid-cols-1 gap-0.5 @min-[216px]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @min-[216px]:gap-2"
+                        key={column}
+                      >
+                        <dt className="text-balance text-ink-weak">{tableColumnLabel(panel, column)}</dt>
                         <dd className="m-0">{cell(column, cells)}</dd>
                       </div>
                     ))}

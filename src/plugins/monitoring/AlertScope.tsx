@@ -95,7 +95,7 @@ export function AlertScope({
 export function AlertListFailure({ title, description, onRetry }: { title: string; description: string; onRetry: () => void }) {
   return (
     <ErrorState
-      className="text-left [overflow-wrap:anywhere] max-sm:[&_.ant-alert]:flex-wrap max-sm:[&_.ant-alert]:gap-y-2 max-sm:[&_.ant-alert-actions]:basis-full max-sm:[&_.ant-alert-actions]:!ms-0 max-sm:[&_.ant-alert-actions]:text-right"
+      className="text-left [overflow-wrap:anywhere] max-sm:[&_.ant-alert]:flex-wrap max-sm:[&_.ant-alert]:gap-y-2 max-sm:[&_.ant-alert]:!p-3 max-sm:[&_.ant-alert-actions]:basis-full max-sm:[&_.ant-alert-actions]:!ms-0 max-sm:[&_.ant-alert-actions]:text-right"
       title={title}
       description={description}
       onRetry={onRetry}

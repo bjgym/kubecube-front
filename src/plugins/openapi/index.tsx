@@ -1,4 +1,5 @@
 import { useAuthState } from '@/shell/auth-service'
+import { useCompactLayout } from '@/shell/use-media-query'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Modal, Space, Table, Tag, Tooltip, Typography, message } from 'antd'
@@ -48,6 +49,7 @@ function formatDate(value: string): string {
 }
 
 export function OpenApiPage() {
+  const compact = useCompactLayout(780)
   const account = useAuthState().user?.AccountId
   const queryClient = useQueryClient()
   const keysQuery = useQuery({ queryKey: ['openapi-keys'], queryFn: userApi.keys })
@@ -110,6 +112,33 @@ export function OpenApiPage() {
     })
   }
 
+  const secretState = (row: AccessKey) =>
+    row.secretKey ? <Tag>仅创建时展示</Tag> : <Tooltip title="列表响应未返回 secretKey">不可见</Tooltip>
+  const remove = (row: AccessKey) => (
+    <Button type="link" danger size="small" onClick={() => confirmDelete(row)}>
+      删除
+    </Button>
+  )
+  const compactColumns: TableColumnsType<AccessKey> = [
+    {
+      title: '密钥与使用情况',
+      key: 'key',
+      render: (_, row) => (
+        <div className="grid grid-cols-1 gap-1.5 [overflow-wrap:anywhere]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <strong>{row.displayName}</strong>
+            {remove(row)}
+          </div>
+          <div>
+            AccessKey <Typography.Text copyable>{row.accessKey}</Typography.Text>
+          </div>
+          <div>SecretKey {secretState(row)}</div>
+          <span className="text-xs text-ink-weak">创建时间 {formatDate(row.createdAt)}</span>
+          <span className="text-xs text-ink-weak">最近使用 {formatDate(row.lastUsedAt)}</span>
+        </div>
+      ),
+    },
+  ]
   const columns: TableColumnsType<AccessKey> = [
     {
       title: '名称',
@@ -131,7 +160,7 @@ export function OpenApiPage() {
     {
       title: 'SecretKey',
       key: 'secretKey',
-      render: (_value, row) => (row.secretKey ? <Tag>仅创建时展示</Tag> : <Tooltip title="列表响应未返回 secretKey">不可见</Tooltip>),
+      render: (_value, row) => secretState(row),
     },
     { title: '创建时间', dataIndex: 'createdAt', key: 'createdAt', render: formatDate },
     { title: '最近使用', dataIndex: 'lastUsedAt', key: 'lastUsedAt', render: formatDate },
@@ -139,11 +168,7 @@ export function OpenApiPage() {
       title: '操作',
       key: 'actions',
       width: 96,
-      render: (_value, row) => (
-        <Button type="link" danger size="small" onClick={() => confirmDelete(row)}>
-          删除
-        </Button>
-      ),
+      render: (_value, row) => remove(row),
     },
   ]
 
@@ -163,7 +188,7 @@ export function OpenApiPage() {
           </Button>
         }
       />
-      <Alert className="mb-4" type="warning" showIcon message="请勿在代码仓库、日志或聊天工具中泄露密钥。" />
+      <Alert className="!mb-4 text-balance" type="warning" showIcon message="请勿在代码仓库、日志或聊天工具中泄露密钥。" />
       {keysQuery.isError && keysQuery.data ? (
         <div className="mb-4">
           <ErrorState
@@ -188,10 +213,12 @@ export function OpenApiPage() {
         <Table
           rowKey="accessKey"
           loading={keysQuery.isLoading}
-          columns={columns}
+          columns={compact ? compactColumns : columns}
+          tableLayout={compact ? 'fixed' : undefined}
+          showHeader={!compact || rows.length > 0}
           dataSource={rows}
-          scroll={{ x: 760 }}
-          pagination={{ pageSize: 10, hideOnSinglePage: true }}
+          scroll={compact ? undefined : { x: 760 }}
+          pagination={{ pageSize: 10, hideOnSinglePage: true, simple: compact }}
           locale={{
             emptyText: failedWithoutData ? (
               <ErrorState

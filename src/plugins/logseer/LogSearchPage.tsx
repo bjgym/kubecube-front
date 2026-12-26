@@ -229,9 +229,6 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
   const result = searchQuery.data
   const canExport = !!result?.items.length && !result.unrecognized && !searchQuery.isFetching && !searchQuery.isError
   const fromService = !!bucketsFromResponse(result?.raw).length
-  const selectedText = result
-    ? [result.expression, ...result.filters.map((row) => row.key + '=' + row.value)].filter(Boolean).join(' · ')
-    : ''
   const timestamp = (ms: number) => formatDate(new Date(ms).toISOString(), true)
   const criteria = (q: SavedLogQuery) => JSON.stringify([q.mode, q.keyword, q.level, q.task, q.pod, q.container, q.path, q.from, q.to])
   const dirty = !!submitted && criteria(submitted.query) !== criteria(draft())
@@ -548,12 +545,15 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
                 action={<Button onClick={() => void taskQuery.refetch()}>重试任务</Button>}
               />
             )}
-            <Typography.Text type="secondary">
-              查询预览 · {searchText(mode, keyword) || '全部关键词'} ·{' '}
-              {logFilters(draft(), scope.cluster, scope.namespace)
-                .map((row) => row.key + '=' + row.value)
-                .join(' · ')}
-            </Typography.Text>
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-ink-weak [overflow-wrap:anywhere]">
+              <span>查询预览</span>
+              <span>{searchText(mode, keyword) || '全部关键词'}</span>
+              {logFilters(draft(), scope.cluster, scope.namespace).map((row) => (
+                <span key={row.key}>
+                  {row.key}={row.value}
+                </span>
+              ))}
+            </div>
             <div className="grid grid-cols-1 gap-3 @min-[330px]:grid-cols-2 @min-[720px]:grid-cols-4">
               <Field label="日志级别">
                 <Select
@@ -690,9 +690,13 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
           end={
             <>
               {result && !result.unrecognized && (
-                <Typography.Text type="secondary">
-                  全量命中 {result.total} 条 · 当前页 {result.items.length} 条 · 最多可浏览 {reachableTotal(result.total, logPage.size)} 条
-                </Typography.Text>
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-ink-weak">
+                  <span>全量命中 {result.total} 条</span>
+                  {result.total > 0 && <span>当前页 {result.items.length} 条</span>}
+                  {reachableTotal(result.total, logPage.size) < result.total && (
+                    <span>最多可浏览 {reachableTotal(result.total, logPage.size)} 条</span>
+                  )}
+                </div>
               )}
               {compact && searchQuery.data?.total ? (
                 <Select
@@ -708,10 +712,21 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
         />
         {result && !result.unrecognized && (
           <PanelBody>
-            <p className="break-all">已应用 · {selectedText}</p>
-            <p>
-              时间范围 {timestamp(result.range.from)} 至 {timestamp(result.range.to)} · 检索成功于 {timestamp(searchQuery.dataUpdatedAt)}
-            </p>
+            <div className="flex flex-wrap gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
+              <strong>已应用</strong>
+              {result.expression && <span>{result.expression}</span>}
+              {result.filters.map((row) => (
+                <span key={row.key}>
+                  {row.key}={row.value}
+                </span>
+              ))}
+            </div>
+            <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs leading-5 text-ink-weak">
+              <span className="text-balance">
+                时间范围 {timestamp(result.range.from)} 至 {timestamp(result.range.to)}
+              </span>
+              <span>检索成功于 {timestamp(searchQuery.dataUpdatedAt)}</span>
+            </div>
           </PanelBody>
         )}
         <Table

@@ -167,7 +167,8 @@ async function loadSpaceQuota(row: SpaceRow): Promise<KubeResource | undefined> 
 export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   const queryClient = useQueryClient()
   const scope = useScopeState()
-  const compact = useCompactLayout(760)
+  const compact = useCompactLayout(850)
+  const grouped = useCompactLayout(1350)
   // Adoption and release are platform-administrator operations on the backend;
   // the page states that up front rather than letting a manager fill in a dialog
   // and read the refusal afterwards.
@@ -633,15 +634,18 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   // the list, disabled, so the operator can see it exists without selecting it.
   const clusterFilterOptions = [{ value: ALL_CLUSTERS, label: '全部集群' }, ...clusterOptions]
 
-  const clusterLink = (row: SpaceRow) => {
+  const clusterLabel = (row: SpaceRow) => {
     const cluster = clusters.find((item) => item.clusterName === row.cluster)
+    return cluster ? clusterTitle(cluster) : row.clusterDisplayName || row.cluster
+  }
+  const clusterLink = (row: SpaceRow) => {
     return (
       <Button
         type="link"
         className="!h-auto max-w-full !whitespace-normal !p-0 text-left [overflow-wrap:anywhere]"
         onClick={() => void ctx.router.navigate(`/platform/cluster/${encodeURIComponent(row.cluster)}/info${ctx.router.search}`)}
       >
-        {cluster ? clusterTitle(cluster) : row.clusterDisplayName || row.cluster}
+        {clusterLabel(row)}
       </Button>
     )
   }
@@ -686,10 +690,9 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   }
   const columns: TableColumnsType<SpaceRow> = [
     {
-      title: '空间',
+      title: grouped && !compact ? '空间 / 集群' : '空间',
       key: 'namespace',
-      minWidth: compact ? undefined : 180,
-      fixed: compact ? undefined : 'left',
+      minWidth: grouped ? undefined : 180,
       render: (_value, row) =>
         compact ? (
           <div className="grid min-w-0 gap-1 [overflow-wrap:anywhere]">
@@ -709,6 +712,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
         ) : (
           <span>
             <strong className="block">{row.namespace}</strong>
+            {grouped && <span className="block">{clusterLink(row)}</span>}
             <Typography.Text type="secondary">{formatDate(row.creationTimestamp)}</Typography.Text>
           </span>
         ),
@@ -720,17 +724,27 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
       render: (_value, row) => (
         <span>
           {clusterLink(row)}
-          <Typography.Text type="secondary" className="block">
-            {row.cluster}
-          </Typography.Text>
+          {clusterLabel(row) !== row.cluster && (
+            <Typography.Text type="secondary" className="block">
+              {row.cluster}
+            </Typography.Text>
+          )}
         </span>
       ),
     },
     {
-      title: '层级',
+      title: grouped ? '层级 / 纳管' : '层级',
       key: 'level',
-      width: 110,
-      render: (_value, row) => levelTag(row),
+      width: grouped ? 128 : 110,
+      render: (_value, row) =>
+        grouped ? (
+          <div className="flex flex-wrap items-center gap-1">
+            {(!row.unmanaged || structural(row)) && levelTag(row)}
+            {!structural(row) && management(row)}
+          </div>
+        ) : (
+          levelTag(row)
+        ),
     },
     {
       title: '纳管状态',
@@ -738,7 +752,20 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
       width: 110,
       render: (_value, row) => management(row),
     },
-    { title: '租户', key: 'tenant', width: 140, dataIndex: 'tenant', render: (_value, row) => row.tenant || '—' },
+    {
+      title: grouped ? '租户 / 项目' : '租户',
+      key: 'tenant',
+      width: grouped ? undefined : 140,
+      render: (_value, row) =>
+        grouped ? (
+          <div>
+            <div>{row.tenant || '—'}</div>
+            {row.project && <span className="text-ink-weak">{row.project}</span>}
+          </div>
+        ) : (
+          row.tenant || '—'
+        ),
+    },
     { title: '项目', key: 'project', width: 140, dataIndex: 'project', render: (_value, row) => row.project || '—' },
     {
       title: '状态',
@@ -749,14 +776,13 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
     {
       title: '配额（已用 / 上限）',
       key: 'quota',
-      minWidth: 230,
+      minWidth: grouped ? undefined : 230,
       render: (_value, row) => quota(row),
     },
     {
       title: '操作',
       key: 'actions',
-      width: compact ? 64 : 150,
-      fixed: compact ? undefined : 'right',
+      width: compact ? 64 : grouped ? 128 : 150,
       render: (_value, row) => {
         const states = spaceActionStates(row, { platformAdmin, namespaceGrain: rowIsNamespaceGrain(row) })
         const metadataState = states.find((state) => state.action === 'metadata')
@@ -805,7 +831,10 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
     },
   ]
 
-  const visibleColumns = compact ? columns.filter((column) => column.key === 'namespace' || column.key === 'actions') : columns
+  const visibleColumns = columns.filter(({ key }) => {
+    if (compact) return key === 'namespace' || key === 'actions'
+    return !grouped || (key !== 'cluster' && key !== 'unmanaged' && key !== 'project')
+  })
   const adoptionReason = activeRestricted ? NAMESPACE_GRAIN_SPACE_HINT : platformAdmin ? '' : adoptionIsAdministratorOnly
 
   return (
@@ -958,7 +987,8 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
           loading={spacesQuery.isLoading || quotasQuery.isLoading}
           columns={visibleColumns}
           dataSource={spaces}
-          scroll={compact ? undefined : { x: 1330 }}
+          className="[overflow-wrap:anywhere]"
+          tableLayout={grouped ? 'fixed' : undefined}
           pagination={{ simple: compact, pageSize: PAGE_SIZE, hideOnSinglePage: true }}
           locale={{
             emptyText: spacesQuery.isError ? (
@@ -988,7 +1018,8 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
                 rowKey="key"
                 columns={visibleColumns.filter((column) => column.key !== 'actions')}
                 dataSource={structuralRows}
-                scroll={compact ? undefined : { x: 1080 }}
+                className="[overflow-wrap:anywhere]"
+                tableLayout={grouped ? 'fixed' : undefined}
                 size="small"
                 pagination={false}
               />

@@ -113,7 +113,7 @@ describe('logconfig adapter', () => {
     expect(dto).not.toHaveProperty('path')
   })
 
-  it('converts shared pagination to limit/offset and preserves the legacy sort field', async () => {
+  it('maps shared pagination and sorting to Logseer DTO fields', async () => {
     await listLogConfigs(context, {
       pageNum: 3,
       pageSize: 20,
@@ -126,10 +126,12 @@ describe('logconfig adapter', () => {
       namespace: context.namespace,
       limit: 20,
       offset: 40,
-      sortby: 'metadata.creationTimestamp',
+      sortby: 'createTime',
       asc: false,
       filterby: 'name',
       filtervalue: 'web',
     })
+    await listLogConfigs(context, { sortName: 'metadata.name', sortOrder: 'asc' })
+    expect(mocks.configs).toHaveBeenLastCalledWith(expect.objectContaining({ sortby: 'name', asc: true }))
   })
 })

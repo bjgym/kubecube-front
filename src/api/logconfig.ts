@@ -101,7 +101,9 @@ export async function listLogConfigs(context: ResourceContext, params: Partial<P
   const pageNum = Math.max(1, Number(params.pageNum) || 1)
   const selector = params.selector || ''
   const filtervalue = selector.match(/metadata\.name~(.+)/)?.[1] || ''
-  const sortby = params.sortName
+  // Logseer sorts its DTO fields, before the response is normalized as a Kubernetes resource.
+  const sortby =
+    params.sortName === 'metadata.creationTimestamp' ? 'createTime' : params.sortName === 'metadata.name' ? 'name' : params.sortName
   const response = (await logseerApi.configs({
     cluster: context.cluster,
     namespace: context.namespace || '',

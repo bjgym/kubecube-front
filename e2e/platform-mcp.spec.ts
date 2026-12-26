@@ -24,6 +24,17 @@ async function login(page: Page, next: string) {
   await expect(page).not.toHaveURL(/\/login/, { timeout: 20_000 })
 }
 
+test('narrow OpenAPI rows keep the masked key state and last use in view', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 812 })
+  await login(page, '/settings/openapi')
+  const row = page.locator('main tr[data-row-key]').first()
+  await expect(row.getByRole('cell')).toHaveCount(1)
+  await expect(row).toContainText('AccessKey')
+  await expect(row).toContainText('最近使用')
+  await expect(row).toContainText(/仅创建时展示|不可见/)
+  expect(await row.locator('td').evaluate((cell) => cell.scrollWidth - cell.clientWidth)).toBeLessThanOrEqual(1)
+})
+
 interface GrantFixture {
   id: string
   owner: string
@@ -155,6 +166,21 @@ test('the personal centre manages platform grants and revokes them without touch
   await expect(page.getByRole('row').filter({ hasText: 'ci-runner' }).first()).toContainText('已吊销')
   await expect(page.getByRole('row').filter({ hasText: 'navigate' }).first()).toContainText('仅助手')
   await expect(page.getByRole('row').filter({ hasText: '查询集群' }).first()).toContainText('可授权')
+
+  const desktop = page.viewportSize()!
+  await page.setViewportSize({ width: 320, height: 812 })
+  const client = pageRoot.getByRole('row').filter({ hasText: 'Claude Code' }).first()
+  const capability = pageRoot.getByRole('row').filter({ hasText: '查询集群' }).first()
+  await expect(client.getByRole('cell')).toHaveCount(1)
+  await expect(client.getByRole('button', { name: /^吊\s*销$/ })).toBeVisible()
+  await expect(capability.getByRole('cell')).toHaveCount(1)
+  await expect(capability).toContainText('list_clusters')
+  await expect(capability).toContainText('只读')
+  await expect(capability).toContainText('可授权')
+  for (const row of [client, capability]) {
+    expect(await row.locator('td').evaluate((cell) => cell.scrollWidth - cell.clientWidth)).toBeLessThanOrEqual(1)
+  }
+  await page.setViewportSize(desktop)
 
   await expect(page.locator('[data-test="platform-mcp-manual-agentenv"]')).toBeVisible()
   await expect(page.locator('[data-test="platform-mcp-resource-groups"]')).toBeVisible()

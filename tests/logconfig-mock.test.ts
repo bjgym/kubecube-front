@@ -39,7 +39,7 @@ describe('Logseer mock contract', () => {
     expect(created).not.toHaveProperty('metadata')
 
     const list = await call<{ items: LogConfigDto[]; total: number }>('GET', '/api/v2/logseer/extends/logconfigs', {
-      params: { cluster, namespace, limit: 10, offset: 0, sortby: 'metadata.name', asc: true, filterby: 'name', filtervalue: 'contract' },
+      params: { cluster, namespace, limit: 10, offset: 0, sortby: 'name', asc: true, filterby: 'name', filtervalue: 'contract' },
     })
     expect(list.total).toBe(1)
     expect(list.items[0]?.inputs?.[0]?.multiline).toEqual({ active: true, pattern: '^\\[', match: 'after' })
