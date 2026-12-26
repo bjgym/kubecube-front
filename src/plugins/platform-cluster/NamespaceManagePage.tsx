@@ -36,7 +36,7 @@ import { useScopeState } from '@/shell/scope-service'
 import type { ClusterInfo, KubeResource } from '@/types/api'
 import { formatDate } from '@/utils/format'
 import { record, userFacingError } from '../shared'
-import { namespaceDefinition } from './definitions'
+import { clusterPodDefinition, namespaceDefinition } from './definitions'
 import {
   PROTECTED_SPACE_LABELS,
   SPACE_QUOTA_FIELDS,
@@ -204,6 +204,9 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   const [metadataRow, setMetadataRow] = useState<SpaceRow>()
   const [metadataOpen, setMetadataOpen] = useState(false)
   const [metadataDocument, setMetadataDocument] = useState<KubeResource>()
+  const [undo, setUndo] = useState<() => void>()
+  const duplicate = (items: MetaEntry[], entry: MetaEntry) =>
+    !entry.key.trim() || items.filter((v) => v.key.trim() === entry.key.trim()).length > 1
   const [labels, setLabels] = useState<MetaEntry[]>([])
   const [annotations, setAnnotations] = useState<MetaEntry[]>([])
 
@@ -289,6 +292,18 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   // adoptable namespaces belong to that cluster, not to the one the table is
   // filtered to.
   const formCluster = Form.useWatch('cluster', spaceForm)
+  const spaceName = Form.useWatch('namespace', spaceForm)
+  const existingPods = useQuery({
+    queryKey: ['adoption-pods', formCluster, spaceName],
+    enabled: Boolean(spaceOpen && formMode === 'onboard' && formCluster && spaceName),
+    queryFn: () =>
+      resourceApi.list(
+        { ...clusterPodDefinition, namespaced: true },
+        { cluster: formCluster, namespace: spaceName },
+        { pageNum: 1, pageSize: 1 },
+        { silent: true },
+      ),
+  })
   // Adoption picks a namespace that already exists and nobody owns. The backend
   // only reports unowned ones to a platform administrator, which is why this
   // dialog is reachable from that role alone; a manager sees the button refused
@@ -296,8 +311,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   const adoptableQuery = useQuery({
     queryKey: ['adoptable-namespaces', formCluster],
     queryFn: () => clusterApi.subnamespaces({ cluster: formCluster, pageNum: 1, pageSize: 10000 }),
-    enabled: formMode === 'onboard' && !spacePinned && Boolean(formCluster),
-    placeholderData: keepPreviousData,
+    enabled: spaceOpen && formMode === 'onboard' && !spacePinned && Boolean(formCluster),
   })
   const adoptable = (adoptableQuery.data?.items || [])
     .map(spaceRow)
@@ -340,8 +354,6 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   }
 
   const openSpace = (mode: 'create' | 'onboard', row?: SpaceRow) => {
-    const firstTenant = nameOf(tenants[0])
-    const projectForTenant = projects.filter((project) => projectTenant(project) === firstTenant)[0]
     spaceForm.resetFields()
     spaceForm.setFieldsValue({
       mode,
@@ -350,12 +362,8 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
       // so the form starts on a whole-cluster target.
       cluster: row?.cluster || (activeCluster && !activeRestricted ? activeCluster : '') || defaultFormCluster,
       namespace: row?.namespace || '',
-      // An unmanaged namespace has no tenant yet — that is what adoption decides —
-      // so the dialog starts on the first tenant as a convenience the operator is
-      // expected to change, exactly as the create dialog does. A row that does
-      // name one keeps it.
-      tenant: row?.tenant || firstTenant,
-      project: row?.project || nameOf(projectForTenant),
+      tenant: row?.tenant || '',
+      project: row?.project || '',
       ...emptySpaceQuota(),
       requestsCpu: 1,
       limitsCpu: 2,
@@ -390,6 +398,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   }
 
   const openMetadata = async (row: SpaceRow) => {
+    setUndo(undefined)
     setMetadataRow(row)
     setMetadataDocument(undefined)
     setLabels([])
@@ -416,6 +425,16 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
   const saveSpaceMutation = useMutation({
     mutationFn: async (values: SpaceForm) => {
       const project = projects.find((item) => nameOf(item) === values.project)
+      if (!project || projectTenant(project) !== values.tenant || !tenants.some((t) => nameOf(t) === values.tenant))
+        throw new Error('请重新选择所属租户和项目')
+      if (
+        values.mode === 'onboard' &&
+        !spacePinned &&
+        (!adoptableQuery.isSuccess ||
+          adoptableQuery.isFetching ||
+          !adoptable.some((r) => r.namespace === values.namespace && r.cluster === values.cluster))
+      )
+        throw new Error('请重新读取候选空间并核对目标')
       const payload: Record<string, unknown> = {
         cluster: values.cluster,
         space: {
@@ -571,6 +590,9 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
     value: nameOf(tenant),
     label: displayName(tenant),
   }))
+  const priorQuota = quotaRow ? spaceQuotaOf(quotaRow, quotas) : undefined
+  const priorValues = spaceQuotaFormFromHard(record(priorQuota?.spec).hard)
+  const usage = spaceQuotaFormFromHard(record(priorQuota?.status).used)
   const selectedTenant = Form.useWatch('tenant', spaceForm)
   const selectedProject = Form.useWatch('project', spaceForm)
   const tenantProjects = projects.filter((project) => projectTenant(project) === selectedTenant)
@@ -927,6 +949,15 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
         width="min(780px, 95vw)"
         okText={formMode === 'onboard' ? '确认纳管' : '创建空间'}
         cancelText="取消"
+        okButtonProps={{
+          disabled:
+            !selectedTenant ||
+            !selectedProject ||
+            !formCluster ||
+            tenantsQuery.isError ||
+            projectsQuery.isError ||
+            (formMode === 'onboard' && !spacePinned && !adoptableQuery.isSuccess),
+        }}
         confirmLoading={saveSpaceMutation.isPending}
         destroyOnHidden
         onCancel={() => setSpaceOpen(false)}
@@ -940,6 +971,20 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
             message="纳管后，空间内已有资源将纳入所选项目的权限与配额管理；删除项目时该空间也可能被一并删除。"
           />
         ) : null}
+        {formMode === 'onboard' && spaceName && (
+          <p>
+            当前空间 Pod 数 ·{' '}
+            {existingPods.isFetching
+              ? '读取中'
+              : existingPods.isError
+                ? '未知，需单独核对'
+                : (existingPods.data?.total ?? (existingPods.data?.items.length ? '至少 1' : '0'))}
+            。还需核对其他资源。
+          </p>
+        )}
+        {formMode === 'onboard' && !spacePinned && adoptableQuery.isError && (
+          <Alert type="error" message="读取待纳管空间失败" action={<Button onClick={() => void adoptableQuery.refetch()}>重试</Button>} />
+        )}
         {spaceError ? <Alert className="mb-4" type="error" showIcon message={spaceError} /> : null}
         <Form form={spaceForm} layout="vertical" onFinish={(values) => saveSpaceMutation.mutate({ ...values, mode: formMode })}>
           <Form.Item name="mode" hidden>
@@ -947,7 +992,15 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
           </Form.Item>
           <FieldGrid>
             <Form.Item name="cluster" label="集群" rules={[{ required: true, message: '请选择集群' }]}>
-              <Select showSearch disabled={spacePinned} options={formClusterOptions} popupMatchSelectWidth={false} />
+              <Select
+                onChange={() => {
+                  if (formMode === 'onboard') spaceForm.setFieldValue('namespace', '')
+                }}
+                showSearch
+                disabled={spacePinned}
+                options={formClusterOptions}
+                popupMatchSelectWidth={false}
+              />
             </Form.Item>
             <Form.Item
               name="namespace"
@@ -1019,6 +1072,19 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
               </FieldGrid>
             ) : null}
           </Section>
+          <Form.Item shouldUpdate noStyle>
+            {() => (
+              <p>
+                提交至 {formCluster || '待选集群'} / {spaceName || '待选空间'} · {selectedTenant || '待选租户'} /{' '}
+                {selectedProject || '待选项目'} ·{' '}
+                {limited
+                  ? Object.entries(spaceQuotaHard(spaceForm.getFieldsValue(), 'create'))
+                      .map(([key, value]) => key + ' ' + value)
+                      .join('，') || '未设置限制'
+                  : '不设配额'}
+              </p>
+            )}
+          </Form.Item>
           {selectedProject ? (
             <Typography.Text type="secondary">
               项目命名空间：{projectNamespace(projects.find((item) => nameOf(item) === selectedProject))}
@@ -1029,7 +1095,7 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
 
       <Modal
         open={quotaOpen}
-        title="编辑空间"
+        title="调整配额"
         width="min(720px, 95vw)"
         okText="保存"
         cancelText="取消"
@@ -1074,9 +1140,29 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
             </p>
             {quotaSaveError ? <Alert className="mb-4" type="error" showIcon message={quotaSaveError} /> : null}
             <Form form={quotaForm} layout="vertical" onFinish={(values) => saveQuotaMutation.mutate(values)}>
+              <Form.Item shouldUpdate noStyle>
+                {() => {
+                  const releasing = SPACE_QUOTA_FIELDS.filter((e) => priorValues[e.field] > 0 && !quotaForm.getFieldValue(e.field)).map(
+                    (e) => e.label,
+                  )
+                  return releasing.length ? <Alert type="warning" message={'将解除限制 · ' + releasing.join('、')} /> : null
+                }}
+              </Form.Item>
               <FieldGrid>
                 {SPACE_QUOTA_FIELDS.map((entry) => (
-                  <Form.Item key={entry.field} name={entry.field} label={entry.label}>
+                  <Form.Item
+                    key={entry.field}
+                    name={entry.field}
+                    label={entry.label}
+                    rules={[
+                      {
+                        validator: (_, n) =>
+                          n > 0 && n < usage[entry.field]
+                            ? Promise.reject(new Error('低于当前用量 ' + usage[entry.field]))
+                            : Promise.resolve(),
+                      },
+                    ]}
+                  >
                     <InputNumber min={0} precision={entry.precision} className="w-full" />
                   </Form.Item>
                 ))}
@@ -1120,6 +1206,16 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
             <span className="ml-auto text-ink-weak">集群：{metadataRow.cluster}</span>
           </div>
         ) : null}
+        {undo && (
+          <Button
+            onClick={() => {
+              undo()
+              setUndo(undefined)
+            }}
+          >
+            撤销上次删除
+          </Button>
+        )}
         {metadataError ? <Alert className="mb-4" type="error" showIcon message={metadataError} /> : null}
         <Spin spinning={!metadataDocument} tip="正在读取空间元信息">
           <Section
@@ -1133,6 +1229,9 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
             {labels.map((entry, index) => (
               <RowGrid key={`label-${index}`}>
                 <Input
+                  status={duplicate(labels, entry) ? 'error' : undefined}
+                  aria-invalid={duplicate(labels, entry)}
+                  title={duplicate(labels, entry) ? '键为空或重复' : undefined}
                   value={entry.key}
                   placeholder="键"
                   disabled={PROTECTED_SPACE_LABELS.has(entry.key)}
@@ -1153,7 +1252,10 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
                   aria-label="删除标签"
                   icon={<Minus size={14} />}
                   disabled={PROTECTED_SPACE_LABELS.has(entry.key)}
-                  onClick={() => setLabels(labels.filter((_item, itemIndex) => itemIndex !== index))}
+                  onClick={() => {
+                    setUndo(() => () => setLabels((prev) => [...prev.slice(0, index), entry, ...prev.slice(index)]))
+                    setLabels(labels.filter((_item, i) => i !== index))
+                  }}
                 />
               </RowGrid>
             ))}
@@ -1174,6 +1276,9 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
             {annotations.map((entry, index) => (
               <RowGrid key={`annotation-${index}`}>
                 <Input
+                  status={duplicate(annotations, entry) ? 'error' : undefined}
+                  aria-invalid={duplicate(annotations, entry)}
+                  title={duplicate(annotations, entry) ? '键为空或重复' : undefined}
                   value={entry.key}
                   placeholder="键"
                   onChange={(event) =>
@@ -1196,7 +1301,10 @@ export function NamespaceManagePage({ ctx }: { ctx: Context }) {
                   danger
                   aria-label="删除注解"
                   icon={<Minus size={14} />}
-                  onClick={() => setAnnotations(annotations.filter((_item, itemIndex) => itemIndex !== index))}
+                  onClick={() => {
+                    setUndo(() => () => setAnnotations((prev) => [...prev.slice(0, index), entry, ...prev.slice(index)]))
+                    setAnnotations(annotations.filter((_item, i) => i !== index))
+                  }}
                 />
               </RowGrid>
             ))}

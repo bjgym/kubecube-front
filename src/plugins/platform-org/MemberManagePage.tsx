@@ -1,3 +1,4 @@
+import { replaceGrant } from '@/domain/governance'
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Form, Input, Modal, Select, Space, Table, Tag, Typography, message } from 'antd'
@@ -177,6 +178,9 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
     },
   })
 
+  const [revokedRole, setRevokedRole] = useState(false)
+  const grantUser = Form.useWatch('user', addForm)
+  const grantRole = Form.useWatch('role', addForm)
   const changeRoleMutation = useMutation({
     mutationFn: async (values: { user: string; role: string; previousRole: string }) => {
       const member = editingMember
@@ -188,21 +192,28 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
       // The backend has no verb that rewrites a binding's role, so a role change
       // is a revoke followed by a grant. Revoking first also means a failed
       // grant leaves the narrower state, never two roles at once.
-      await deleteBinding(member)
-      await userApi.createBinding(
-        bindingFor(
-          values.user,
-          values.role,
-          memberScope === 'tenant' ? scopeName : projectTenant(currentProject!),
-          selectedProjectName,
-          member.namespace,
-        ),
+      if (member.scopeName !== scopeName || member.namespace !== namespace) throw new Error('成员范围已变化，请关闭后重新选择')
+      await replaceGrant(
+        revokedRole,
+        () => deleteBinding(member),
+        () =>
+          userApi.createBinding(
+            bindingFor(
+              values.user,
+              values.role,
+              memberScope === 'tenant' ? scopeName : projectTenant(currentProject!),
+              selectedProjectName,
+              member.namespace,
+            ),
+          ),
+        () => setRevokedRole(true),
+        invalidateMembers,
       )
     },
     onSuccess: async () => {
       void message.success('成员角色已修改')
+      setRevokedRole(false)
       setEditingMember(undefined)
-      await invalidateMembers()
     },
   })
 
@@ -380,7 +391,13 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
         />
       ) : null}
       {rolesQuery.isError ? (
-        <Alert className="mb-3" type="warning" showIcon message="角色选项加载失败，保留已有选项；成员列表不受影响。" />
+        <Alert
+          className="mb-3"
+          type="warning"
+          showIcon
+          action={<Button onClick={() => void rolesQuery.refetch()}>重试角色列表</Button>}
+          message="角色选项加载失败，请重试后授权。"
+        />
       ) : null}
       <Panel>
         <PanelBody>
@@ -464,6 +481,7 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
         confirmLoading={addMemberMutation.isPending}
         destroyOnHidden
         onCancel={() => setMemberOpen(false)}
+        okButtonProps={{ disabled: rolesQuery.isError || usersQuery.isError || bindingsQuery.isError }}
         onOk={() => addForm.submit()}
       >
         <Form form={addForm} layout="vertical" onFinish={(values) => addMemberMutation.mutate(values)}>
@@ -481,17 +499,26 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
               options={roleOptions.map((role) => ({ label: role, value: role }))}
             />
           </Form.Item>
+          <Typography.Paragraph>
+            将向 {grantUser || '待选账号'} 授予 {scopeLabel} {scopeName} 的 {grantRole || '待选角色'}
+          </Typography.Paragraph>
         </Form>
       </Modal>
 
       <Modal
         open={Boolean(editingMember)}
         title="修改成员角色"
-        okText="确认修改"
+        okText={revokedRole ? '仅重试新授权' : '确认修改'}
+        okButtonProps={{ disabled: rolesQuery.isError || bindingsQuery.isError }}
         cancelText="取消"
         confirmLoading={changeRoleMutation.isPending}
         destroyOnHidden
-        onCancel={() => setEditingMember(undefined)}
+        onCancel={() => {
+          if (!changeRoleMutation.isPending) {
+            setRevokedRole(false)
+            setEditingMember(undefined)
+          }
+        }}
         onOk={() => editRoleForm.submit()}
       >
         <Form
@@ -511,7 +538,15 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
           <Form.Item label="授权范围">
             <Input value={`${scopeLabel} / ${editingMember?.scopeName || ''}`} disabled />
           </Form.Item>
-          <Form.Item label="当前角色">
+          {revokedRole && changeRoleMutation.isError && (
+            <Alert
+              type="error"
+              showIcon
+              message="原角色已撤销，新角色未确认授予"
+              description={'已请求重新读取成员。核对后可仅重试新授权。' + userFacingError(changeRoleMutation.error)}
+            />
+          )}
+          <Form.Item label={revokedRole ? '已撤销角色' : '当前角色'}>
             <Input value={editingMember?.role || ''} disabled />
           </Form.Item>
           <Form.Item

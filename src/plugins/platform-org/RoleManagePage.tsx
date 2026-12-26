@@ -1,3 +1,4 @@
+import { allBindings } from '@/domain/governance'
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Checkbox, Form, Input, Modal, Segmented, Space, Table, Tag, Typography, message } from 'antd'
@@ -92,12 +93,24 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
   // The RoleBindings the platform materialized, so the page can name who holds a
   // role instead of only counting them.
   const scope = useScopeState()
-  const control = scope.clusters.find((cluster) => !cluster.isMemberCluster)?.clusterName || scope.clusters[0]?.clusterName || ''
+  const control = scope.clusters.find((cluster) => !cluster.isMemberCluster)?.clusterName || ''
   const bindingsQuery = useQuery({
     queryKey: ['role-bindings', control],
-    queryFn: () => resourceApi.list(roleBindingDefinition, { cluster: control }, { pageNum: 1, pageSize: 1000 }, { silent: true }),
+    queryFn: () =>
+      allBindings((pageNum) =>
+        resourceApi.list(roleBindingDefinition, { cluster: control }, { pageNum, pageSize: 1000 }, { silent: true }),
+      ),
     enabled: Boolean(control),
   })
+  const verified = !!control && bindingsQuery.isSuccess && !bindingsQuery.isFetching
+  const [nextStep, setNextStep] = useState<{ go: () => void; saveOnly?: boolean }>()
+  const adminQuery = useQuery({
+    queryKey: ['role-detail', currentIdentity + '-admin'],
+    queryFn: () => userApi.roleItems(currentIdentity + '-admin'),
+    enabled: createOpen,
+  })
+  const template = adminQuery.data ? parseDetail(adminQuery.data).items : undefined
+  const copyAdmin = Form.useWatch('mode', createForm) === 'inherit'
   const bindings = bindingsQuery.data?.items || []
   const rolesQuery = useQuery({
     queryKey: ['roles', currentIdentity],
@@ -155,9 +168,20 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
     },
   })
 
+  const review = (go: () => void) => {
+    if (hasDraft) setNextStep({ go })
+    else go()
+  }
+  const changes = Object.entries(draftItems).flatMap(([key, permissions]) => {
+    const before = detail?.items[key]
+    return (['read', 'write'] as const)
+      .filter((k) => (before === k || before === 'all') !== permissions[k])
+      .map((k) => (permissions[k] ? '增加 ' : '撤销 ') + key + ' ' + (k === 'read' ? '读' : '写'))
+  })
   const createMutation = useMutation({
     mutationFn: async (values: { name: string; mode: 'empty' | 'inherit' }) => {
-      const items = values.mode === 'inherit' ? parseDetail(await userApi.roleItems(`${currentIdentity}-admin`)).items : {}
+      const items = values.mode === 'inherit' ? template : {}
+      if (!items) throw new Error('尚未读取管理员权限')
       await userApi.saveRoleItems(values.name, { scope: currentIdentity, items })
     },
     onSuccess: async (_result, values) => {
@@ -237,7 +261,16 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
         title="角色管理"
         description="按平台、租户和项目层级维护角色与权限。"
         actions={
-          <Button type="primary" icon={<Plus size={14} />} onClick={() => setCreateOpen(true)}>
+          <Button
+            type="primary"
+            icon={<Plus size={14} />}
+            onClick={() =>
+              review(() => {
+                setDraft({ role: '', items: {} })
+                setCreateOpen(true)
+              })
+            }
+          >
             新建角色
           </Button>
         }
@@ -256,26 +289,47 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
           }
         />
       ) : null}
+      {!verified && (
+        <Alert
+          type="warning"
+          showIcon
+          message="角色绑定尚未完整核实，不能删除角色"
+          action={
+            <Button onClick={() => void bindingsQuery.refetch()} disabled={!control}>
+              重试
+            </Button>
+          }
+        />
+      )}
       <Segmented
         className="mb-4"
         value={currentIdentity}
         options={identities}
-        onChange={(value) => {
-          setSelected('')
-          setDraft({ role: '', items: {} })
-          void ctx.router.navigate(`/platform/role/${String(value)}${ctx.router.search}`)
-        }}
+        onChange={(value) =>
+          review(() => {
+            setSelected('')
+            setDraft({ role: '', items: {} })
+            void ctx.router.navigate(`/platform/role/${String(value)}${ctx.router.search}`)
+          })
+        }
       />
       <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
         <Panel>
           <PanelToolbar
-            start={<Input.Search allowClear placeholder="搜索角色" value={keyword} onChange={(event) => setKeyword(event.target.value)} />}
+            start={
+              <Input.Search
+                allowClear
+                placeholder="搜索角色"
+                value={keyword}
+                onChange={(event) => review(() => setKeyword(event.target.value))}
+              />
+            }
             end={<Button icon={<RefreshCw size={14} />} loading={rolesQuery.isFetching} onClick={() => void rolesQuery.refetch()} />}
           />
           <div className="max-h-[620px] overflow-auto p-2">
             {visibleRoles.length ? (
               visibleRoles.map((role) => {
-                const active = roleName(role) === selected
+                const active = roleName(role) === effectiveSelected
                 return (
                   <button
                     key={roleName(role)}
@@ -283,10 +337,13 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                     className={`flex w-full items-start justify-between gap-3 rounded-md px-3 py-3 text-left ${
                       active ? 'bg-brand-soft' : 'hover:bg-hover'
                     }`}
-                    onClick={() => {
-                      setSelected(roleName(role))
-                      setDraft({ role: '', items: {} })
-                    }}
+                    onClick={() =>
+                      !active &&
+                      review(() => {
+                        setSelected(roleName(role))
+                        setDraft({ role: '', items: {} })
+                      })
+                    }
                   >
                     <span className="min-w-0">
                       <strong className="block">{String(record(role.spec).displayName || roleName(role))}</strong>
@@ -310,7 +367,11 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                     <SectionTitle>{String(record(selectedRole.spec).displayName || roleName(selectedRole))}</SectionTitle>
                     <Space size={6}>
                       <Typography.Text type="secondary">
-                        {roleBuiltIn(selectedRole, detail) ? '内置角色只读' : subjectSummary(selectedSubjects)}
+                        {roleBuiltIn(selectedRole, detail)
+                          ? '内置角色只读'
+                          : verified
+                            ? subjectSummary(selectedSubjects)
+                            : '绑定情况待核实'}
                       </Typography.Text>
                       {hasDraft ? <Tag color={toneTagColor('warning')}>未保存</Tag> : null}
                     </Space>
@@ -322,7 +383,7 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                       <Button
                         danger
                         icon={<Trash2 size={14} />}
-                        disabled={!detail || selectedSubjects.length > 0}
+                        disabled={!detail || !verified || hasDraft || selectedSubjects.length > 0}
                         loading={deleteMutation.isPending}
                         onClick={() => {
                           Modal.confirm({
@@ -331,7 +392,12 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                             okText: '确认删除',
                             okButtonProps: { danger: true },
                             cancelText: '取消',
-                            onOk: () => deleteMutation.mutateAsync(roleName(selectedRole)),
+                            onOk: async () => {
+                              const fresh = await bindingsQuery.refetch()
+                              if (!fresh.isSuccess || subjectsOfRole(fresh.data.items, roleName(selectedRole)).length)
+                                throw new Error('无法确认没有绑定，请重新核查')
+                              await deleteMutation.mutateAsync(roleName(selectedRole))
+                            },
                           })
                         }}
                       >
@@ -342,15 +408,7 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                       type="primary"
                       disabled={!detail || roleBuiltIn(selectedRole, detail) || !hasDraft}
                       loading={saveMutation.isPending}
-                      onClick={() => {
-                        if (!detail) return
-                        saveMutation.mutate({
-                          roleName: roleName(selectedRole),
-                          identity: currentIdentity,
-                          detail,
-                          draft: draftItems,
-                        })
-                      }}
+                      onClick={() => setNextStep({ go: () => {}, saveOnly: true })}
                     >
                       保存权限
                     </Button>
@@ -395,6 +453,46 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
       </div>
 
       <Modal
+        title={'核对权限变更 · ' + effectiveSelected}
+        open={!!nextStep}
+        confirmLoading={saveMutation.isPending}
+        okText={nextStep?.saveOnly ? '保存权限' : '保存并切换'}
+        cancelText="继续编辑"
+        onCancel={() => {
+          if (!saveMutation.isPending) setNextStep(undefined)
+        }}
+        okButtonProps={{ disabled: !detail || !verified || catalogueQuery.isError || roleBuiltIn(selectedRole, detail) }}
+        onOk={() => {
+          if (detail && nextStep)
+            saveMutation.mutate(
+              { roleName: effectiveSelected, identity: currentIdentity, detail, draft: draftItems },
+              {
+                onSuccess: () => {
+                  nextStep.go()
+                  setNextStep(undefined)
+                },
+              },
+            )
+        }}
+      >
+        <p>{changes.join('、') || '权限无变化'}</p>
+        <p>受影响主体 · {verified ? subjectSummary(selectedSubjects) : '绑定情况待核实'}</p>
+        {!nextStep?.saveOnly && (
+          <Button
+            danger
+            disabled={saveMutation.isPending}
+            onClick={() => {
+              setDraft({ role: '', items: {} })
+              nextStep?.go()
+              setNextStep(undefined)
+            }}
+          >
+            丢弃并切换
+          </Button>
+        )}
+      </Modal>
+      <Modal
+        okButtonProps={{ disabled: copyAdmin && (!template || adminQuery.isError || adminQuery.isFetching) }}
         open={createOpen}
         title="新建角色"
         okText="创建角色"
@@ -419,10 +517,22 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
             <Segmented
               options={[
                 { label: '空权限', value: 'empty' },
-                { label: `继承 ${currentIdentity}-admin`, value: 'inherit' },
+                { label: `复制 ${currentIdentity}-admin 当前权限`, value: 'inherit' },
               ]}
             />
           </Form.Item>
+          <details>
+            <summary>管理员权限清单（{template ? Object.keys(template).length : '待加载'} 项），复制后不会自动同步</summary>
+            {template ? (
+              Object.entries(template).map(([k, v]) => (
+                <div key={k}>
+                  {k} · {v === 'all' ? '读写' : v === 'read' ? '读' : '写'}
+                </div>
+              ))
+            ) : (
+              <Button onClick={() => void adminQuery.refetch()}>重新读取</Button>
+            )}
+          </details>
         </Form>
       </Modal>
     </div>

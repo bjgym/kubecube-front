@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Form, Input, InputNumber, Select, Space, Steps, Typography, message } from 'antd'
 import { Check, ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react'
+import { scopeStep } from '@/domain/governance'
 import { useEffect, useMemo, useState } from 'react'
 import { userApi } from '@/api/auth'
 import { clusterApi, namespaceApi } from '@/api/cluster'
@@ -44,16 +45,10 @@ function projectTenant(project: KubeResource): string {
 export function QuickStartPage({ ctx }: { ctx: Context }) {
   const queryClient = useQueryClient()
   const [active, setActive] = useState(0)
-  const [completed, setCompleted] = useState<Record<StepKey, boolean>>({
-    tenant: false,
-    tenantQuota: false,
-    project: false,
-    namespaceQuota: false,
-    member: false,
-  })
-  const [selectedTenant, setSelectedTenant] = useState(ctx.scope.tenant)
-  const [selectedProject, setSelectedProject] = useState(ctx.scope.project)
-  const [selectedCluster, setSelectedCluster] = useState(ctx.scope.cluster)
+  const [completed, setCompleted] = useState<Record<string, boolean>>({})
+  const [selectedTenant, setSelectedTenant] = useState('')
+  const [selectedProject, setSelectedProject] = useState('')
+  const [selectedCluster, setSelectedCluster] = useState('')
   const [tenantForm] = Form.useForm<{ name: string; displayName: string }>()
   const [tenantQuotaForm] = Form.useForm<TenantQuotaForm>()
   const [projectForm] = Form.useForm<{ tenant: string; name: string; displayName: string; description?: string }>()
@@ -80,12 +75,20 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
   const projects = projectsQuery.data?.items || []
   const users = usersQuery.data?.items || []
   const roles = rolesQuery.data?.items || []
-  const selectedTenantName = selectedTenant || resourceName(tenants[0])
+  const selectedTenantName = tenants.some((t) => resourceName(t) === selectedTenant) ? selectedTenant : ''
   const projectsInTenant = projects.filter((project) => projectTenant(project) === selectedTenantName)
-  const selectedProjectName = selectedProject || resourceName(projectsInTenant[0])
+  const selectedProjectName = projectsInTenant.some((p) => resourceName(p) === selectedProject) ? selectedProject : ''
   const memberClusters = clusters.filter((cluster) => cluster.isMemberCluster)
   const selectableMemberClusters = memberClusters.filter((cluster) => !clusterTargetUnavailable(cluster))
-  const currentCluster = selectedCluster || selectableMemberClusters[0]?.clusterName || ''
+  const currentCluster = selectableMemberClusters.some((c) => c.clusterName === selectedCluster) ? selectedCluster : ''
+  const pickTenant = (next: string) => {
+    setSelectedTenant(next)
+    setSelectedProject('')
+    projectForm.setFieldValue('tenant', next)
+    tenantQuotaForm.resetFields()
+    memberForm.resetFields()
+  }
+  const targetKey = (key: StepKey, t = selectedTenantName, p = selectedProjectName, c = currentCluster) => scopeStep(key, t, p, c)
   const steps = useMemo(
     () => [
       { key: 'tenant' as const, title: '创建租户', description: '建立组织与资源边界' },
@@ -106,8 +109,8 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
     ])
   }
 
-  const complete = (key: StepKey, text: string) => {
-    setCompleted((value) => ({ ...value, [key]: true }))
+  const complete = (key: StepKey, text: string, target = targetKey(key)) => {
+    setCompleted((value) => ({ ...value, [target]: true }))
     void message.success(text)
   }
 
@@ -119,8 +122,9 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
         metadata: { name: values.name.trim() },
         spec: { displayName: values.displayName.trim() },
       })
-      setSelectedTenant(values.name.trim())
-      complete('tenant', '租户创建成功')
+      pickTenant(values.name.trim())
+      complete('tenant', '租户创建成功', targetKey('tenant', values.name.trim()))
+      setActive(1)
       tenantForm.resetFields()
       await refresh()
     } catch (error) {
@@ -130,6 +134,8 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
 
   const saveTenantQuota = async (values: TenantQuotaForm) => {
     try {
+      if (!selectedTenantName || !currentCluster || !quotaQuery.isSuccess || quotaQuery.isFetching)
+        throw new Error('请先成功读取当前目标配额')
       const name = tenantQuotaHelmName(currentCluster, selectedTenantName)
       // The patch lands on the object the form was opened on, not on the five
       // keys this form happens to show: a merge patch replaces `hard` whole, so
@@ -170,7 +176,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
       })
       setSelectedTenant(values.tenant)
       setSelectedProject(values.name.trim())
-      complete('project', '项目创建成功')
+      complete('project', '项目创建成功', targetKey('project', values.tenant, values.name.trim()))
       projectForm.resetFields()
       await refresh()
     } catch (error) {
@@ -187,7 +193,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
       return
     }
     try {
-      const project = projects.find((item) => resourceName(item) === selectedProjectName)
+      const project = projectsInTenant.find((item) => resourceName(item) === selectedProjectName)
       if (!project) throw new Error('请先选择项目')
       const quotaName = `${values.cluster}.${selectedTenantName}.${selectedProjectName}.${values.namespace.trim()}`
       await namespaceApi.createQuota({
@@ -218,7 +224,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
 
   const bindMember = async (values: { user: string; role: string }) => {
     try {
-      const project = projects.find((item) => resourceName(item) === selectedProjectName)
+      const project = projectsInTenant.find((item) => resourceName(item) === selectedProjectName)
       if (!project) throw new Error('请先选择项目')
       const namespace = String(record(project.spec).namespace || `kubecube-project-${selectedProjectName}`)
       await userApi.createBinding({
@@ -273,18 +279,44 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
             current={active}
             items={steps.map((step) => ({
               title: step.title,
-              description: completed[step.key] ? '已完成' : step.description,
-              status: completed[step.key] ? 'finish' : undefined,
+              description: completed[targetKey(step.key)] ? '已完成' : step.description,
+              status: completed[targetKey(step.key)] ? 'finish' : undefined,
             }))}
-            onChange={setActive}
+            onChange={(next) => {
+              if (next > 0 && !selectedTenantName) {
+                void message.warning('请先创建或明确选择租户')
+                return
+              }
+              setActive(next)
+            }}
           />
         </PanelBody>
       </Panel>
       <Panel className="mt-4">
         <PanelBody>
+          <Alert
+            className="mb-3"
+            type="info"
+            showIcon
+            message={[
+              '租户 ' + (selectedTenantName || '未选择'),
+              '集群 ' + (currentCluster || '未选择'),
+              '项目 ' + (selectedProjectName || '未选择'),
+            ].join(' · ')}
+          />
           <Section title={current.title} description={current.description}>
             {current.key === 'tenant' ? (
               <Form form={tenantForm} layout="vertical" className="max-w-[680px]" onFinish={(values) => void createTenant(values)}>
+                <Form.Item label="使用已有租户">
+                  <Select
+                    showSearch
+                    allowClear
+                    value={selectedTenantName || undefined}
+                    placeholder="明确选择要继续配置的租户"
+                    options={tenants.map((t) => ({ label: displayName(t) + ' / ' + resourceName(t), value: resourceName(t) }))}
+                    onChange={(t) => pickTenant(t || '')}
+                  />
+                </Form.Item>
                 <Form.Item name="displayName" label="租户名称" rules={[{ required: true, message: '请输入租户名称' }]}>
                   <Input maxLength={63} placeholder="例如：数字零售事业部" />
                 </Form.Item>
@@ -299,7 +331,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                   <Input maxLength={63} placeholder="例如：digital-retail" />
                 </Form.Item>
                 <Button type="primary" htmlType="submit" disabled={!control}>
-                  创建租户
+                  创建租户并继续
                 </Button>
               </Form>
             ) : null}
@@ -309,18 +341,23 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                 <Space wrap className="mb-4">
                   <Select
                     showSearch
-                    value={selectedTenantName}
+                    value={selectedTenantName || undefined}
+                    placeholder="选择租户"
                     options={tenants.map((tenant) => ({ label: displayName(tenant), value: resourceName(tenant) }))}
-                    onChange={setSelectedTenant}
+                    onChange={pickTenant}
                   />
                   <Select
                     showSearch
-                    value={currentCluster}
+                    value={currentCluster || undefined}
                     placeholder="选择成员集群"
                     options={memberClusters.map((cluster) =>
                       clusterTargetOption(cluster, cluster.clusterDisplayName || cluster.clusterName),
                     )}
-                    onChange={setSelectedCluster}
+                    onChange={(value) => {
+                      setSelectedCluster(value)
+                      namespaceForm.setFieldValue('cluster', value)
+                      tenantQuotaForm.resetFields()
+                    }}
                     popupMatchSelectWidth={false}
                   />
                 </Space>
@@ -344,7 +381,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                     type="primary"
                     htmlType="submit"
                     loading={quotaQuery.isFetching}
-                    disabled={!selectedTenantName || !currentCluster || quotaQuery.isLoading}
+                    disabled={!selectedTenantName || !currentCluster || !quotaQuery.isSuccess || quotaQuery.isFetching}
                   >
                     保存租户配额
                   </Button>
@@ -356,9 +393,18 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
             ) : null}
 
             {current.key === 'project' ? (
-              <Form form={projectForm} layout="vertical" onFinish={(values) => void createProject(values)}>
+              <Form
+                form={projectForm}
+                initialValues={{ tenant: selectedTenantName }}
+                layout="vertical"
+                onFinish={(values) => void createProject(values)}
+              >
                 <Form.Item name="tenant" label="所属租户" rules={[{ required: true, message: '请选择租户' }]}>
-                  <Select showSearch options={tenants.map((tenant) => ({ label: displayName(tenant), value: resourceName(tenant) }))} />
+                  <Select
+                    showSearch
+                    onChange={pickTenant}
+                    options={tenants.map((tenant) => ({ label: displayName(tenant), value: resourceName(tenant) }))}
+                  />
                 </Form.Item>
                 <FieldGrid>
                   <Form.Item name="displayName" label="项目名称" rules={[{ required: true, message: '请输入项目名称' }]}>
@@ -385,7 +431,12 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
             ) : null}
 
             {current.key === 'namespaceQuota' ? (
-              <Form form={namespaceForm} layout="vertical" onFinish={(values) => void createNamespace(values)}>
+              <Form
+                form={namespaceForm}
+                initialValues={{ cluster: currentCluster || undefined }}
+                layout="vertical"
+                onFinish={(values) => void createNamespace(values)}
+              >
                 <FieldGrid>
                   <Form.Item name="cluster" label="目标集群" rules={[{ required: true, message: '请选择目标集群' }]}>
                     <Select
@@ -393,7 +444,11 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                       options={memberClusters.map((cluster) =>
                         clusterTargetOption(cluster, cluster.clusterDisplayName || cluster.clusterName),
                       )}
-                      onChange={setSelectedCluster}
+                      onChange={(value) => {
+                        setSelectedCluster(value)
+                        namespaceForm.setFieldValue('cluster', value)
+                        tenantQuotaForm.resetFields()
+                      }}
                       popupMatchSelectWidth={false}
                     />
                   </Form.Item>
@@ -422,12 +477,14 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                 </FieldGrid>
                 <Space className="mb-4" wrap>
                   <Select
-                    value={selectedTenantName}
+                    value={selectedTenantName || undefined}
+                    placeholder="选择租户"
                     options={tenants.map((tenant) => ({ label: displayName(tenant), value: resourceName(tenant) }))}
-                    onChange={setSelectedTenant}
+                    onChange={pickTenant}
                   />
                   <Select
-                    value={selectedProjectName}
+                    value={selectedProjectName || undefined}
+                    placeholder="选择项目"
                     options={projectsInTenant.map((project) => ({ label: displayName(project), value: resourceName(project) }))}
                     onChange={setSelectedProject}
                   />
@@ -446,12 +503,14 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
               <Form form={memberForm} layout="vertical" onFinish={(values) => void bindMember(values)}>
                 <Space wrap className="mb-4">
                   <Select
-                    value={selectedTenantName}
+                    value={selectedTenantName || undefined}
+                    placeholder="选择租户"
                     options={tenants.map((tenant) => ({ label: displayName(tenant), value: resourceName(tenant) }))}
-                    onChange={setSelectedTenant}
+                    onChange={pickTenant}
                   />
                   <Select
-                    value={selectedProjectName}
+                    value={selectedProjectName || undefined}
+                    placeholder="选择项目"
                     options={projectsInTenant.map((project) => ({ label: displayName(project), value: resourceName(project) }))}
                     onChange={setSelectedProject}
                   />
@@ -476,9 +535,13 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
         <Button icon={<ChevronLeft size={14} />} disabled={active === 0} onClick={() => setActive((value) => Math.max(0, value - 1))}>
           上一步
         </Button>
-        <Typography.Text type="secondary">可点击步骤切换。</Typography.Text>
+        <Typography.Text type="secondary">选定租户后可点击步骤切换。</Typography.Text>
         {active < steps.length - 1 ? (
-          <Button type="primary" onClick={() => setActive((value) => Math.min(steps.length - 1, value + 1))}>
+          <Button
+            type="primary"
+            disabled={active === 0 && !selectedTenantName}
+            onClick={() => setActive((value) => Math.min(steps.length - 1, value + 1))}
+          >
             下一步 <ChevronRight size={14} />
           </Button>
         ) : (

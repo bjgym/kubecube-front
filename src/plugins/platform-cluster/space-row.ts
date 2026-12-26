@@ -99,7 +99,7 @@ export interface SpaceActionState {
 export const SPACE_ACTION_LABELS: Record<SpaceAction, string> = {
   onboard: '纳管',
   offboard: '取消纳管',
-  edit: '编辑',
+  edit: '调整配额',
   metadata: '元信息',
   delete: '删除',
 }

@@ -417,7 +417,7 @@ test('space management lands on a cluster and drives the row menu', async ({ pag
   await managed.getByRole('button', { name: 'online-shop 更多操作', exact: true }).click()
   const menu = page.locator('.ant-dropdown:visible')
   await expect(menu.getByRole('menuitem', { name: '取消纳管', exact: true })).toBeEnabled()
-  await expect(menu.getByRole('menuitem', { name: '编辑', exact: true })).toBeEnabled()
+  await expect(menu.getByRole('menuitem', { name: '调整配额', exact: true })).toBeEnabled()
   // 纳管 is present but refused, and says why.
   const onboardItem = menu.getByRole('menuitem', { name: '纳管', exact: true })
   await expect(onboardItem).toHaveAttribute('aria-disabled', 'true')
@@ -434,7 +434,7 @@ test('space management lands on a cluster and drives the row menu', async ({ pag
   await unmanaged.getByRole('button', { name: 'legacy-import 更多操作', exact: true }).click()
   const unmanagedMenu = page.locator('.ant-dropdown:visible')
   await expect(unmanagedMenu.getByRole('menuitem', { name: '纳管', exact: true })).toBeEnabled()
-  for (const action of ['取消纳管', '编辑', '删除']) {
+  for (const action of ['取消纳管', '调整配额', '删除']) {
     const item = unmanagedMenu.getByRole('menuitem', { name: action, exact: true })
     await expect(item).toHaveAttribute('aria-disabled', 'true')
   }
@@ -445,12 +445,12 @@ test('space management lands on a cluster and drives the row menu', async ({ pag
   await page.keyboard.press('Escape')
   await expect(page.locator('.ant-dropdown:visible')).toHaveCount(0)
 
-  // 编辑 is where the resource configuration lives now, and it can give a space
+  // 调整配额 is where the resource configuration lives now, and it can give a space
   // a quota or take one away.
   await managed.getByRole('button', { name: 'online-shop 更多操作', exact: true }).click()
-  await page.locator('.ant-dropdown:visible').getByRole('menuitem', { name: '编辑', exact: true }).click()
+  await page.locator('.ant-dropdown:visible').getByRole('menuitem', { name: '调整配额', exact: true }).click()
   const editDialog = page.getByRole('dialog')
-  await expect(editDialog).toContainText('编辑空间')
+  await expect(editDialog).toContainText('调整配额')
   // It opens on the quota the fixture wrote: 8 cores of CPU request.
   await expect(editDialog.locator('.ant-input-number-input').first()).toHaveAttribute('aria-valuenow', '8')
   await editDialog.locator('.ant-input-number-input').first().fill('9')
@@ -461,7 +461,7 @@ test('space management lands on a cluster and drives the row menu', async ({ pag
   // Taking the quota away is the other state the dialog offers, and it says what
   // happens to the data — nothing.
   await managed.getByRole('button', { name: 'online-shop 更多操作', exact: true }).click()
-  await page.locator('.ant-dropdown:visible').getByRole('menuitem', { name: '编辑', exact: true }).click()
+  await page.locator('.ant-dropdown:visible').getByRole('menuitem', { name: '调整配额', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('正在编辑已存在的 ResourceQuota')
   await page.getByRole('dialog').getByRole('switch').click()
   await expect(page.getByRole('dialog')).toContainText('保存后将删除该空间的 ResourceQuota，空间内的资源与数据不受影响。')

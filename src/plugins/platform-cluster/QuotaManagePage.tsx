@@ -1,3 +1,4 @@
+import { quotaSummaryText } from '@/domain/governance'
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Form, Input, InputNumber, Modal, Select, Space, Table, Typography, message } from 'antd'
@@ -68,7 +69,7 @@ function hardValues(form: QuotaForm): Record<string, string> {
 
 function quotaSummary(quota?: KubeResource): string {
   const hard = record(record(quota?.spec).hard)
-  return `CPU ${hard['requests.cpu'] || '0'} / ${hard['limits.cpu'] || '0'} · 内存 ${hard['requests.memory'] || '0'} / ${hard['limits.memory'] || '0'}`
+  return quota ? quotaSummaryText(hard) : '未设置配额'
 }
 
 export function QuotaManagePage({ ctx }: { ctx: Context }) {
@@ -138,7 +139,7 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
   })
   const edit = (row: QuotaRow) => {
     setEditing(row)
-    const hard = { ...record(record(row.quota?.spec).hard), ...record(record(row.quota?.status).hard) }
+    const hard = record(record(row.quota?.spec).hard)
     form.setFieldsValue({
       // A quantity the console cannot read stays empty rather than becoming a
       // zero limit the next save would write back.
@@ -307,6 +308,15 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
         onCancel={() => setOpen(false)}
         onOk={() => form.submit()}
       >
+        {editing?.quota && (
+          <div className="mb-3">
+            <div>期望值 · {quotaSummary(editing.quota)}</div>
+            <div>
+              控制器生效值 · {record(editing.quota.status).hard ? quotaSummaryText(record(record(editing.quota.status).hard)) : '尚未上报'}
+            </div>
+            <Typography.Text type="secondary">表单以期望值为准。生效值不同表示仍待同步，请在保存后刷新核对。</Typography.Text>
+          </div>
+        )}
         {editing ? (
           <Typography.Paragraph>
             {editing.tenantName} · {editing.clusterName}
