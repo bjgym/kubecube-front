@@ -3,7 +3,7 @@ import { Alert, Button, Form, Input, Modal, Popconfirm, Select, Space, Switch, T
 import { PackagePlus, RefreshCw, Rocket, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
-import { errorMessage, environmentListRequest } from '../domain/helpers'
+import { errorMessage } from '../domain/helpers'
 import { describeKit, matchesKit } from '../domain/kits'
 import { middlewareKindLabel, shareScopeLabel } from '../domain/labels'
 import type { MiddlewareInstance, MiddlewareTemplate, UpdateInstanceSharingPayload } from '../domain/types'
@@ -43,36 +43,48 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
     gcTime: 0,
   })
   const statusData = status.data ? { status: status.data, connection: status.data.connection } : null
-  const request = environmentListRequest(context.scope, {
-    platformAdmin: context.platformAdmin,
-    includeAllNamespaces: true,
-    omitTenancyWhenAllNamespaces: true,
-  })
   const usage = useQuery({
-    queryKey: ['agentenv', 'environments', request.filter],
-    queryFn: ({ signal }) => context.api.listEnvironments(request.filter, { signal }),
-    enabled: Boolean(impact) && request.enabled,
+    queryKey: ['agentenv', 'middleware-usage', context.scope.cluster, impact?.id],
+    queryFn: ({ signal }) => context.api.getMiddlewareUsage(impact!.id, { signal }),
+    enabled: Boolean(impact),
+    retry: false,
   })
   function showImpact(row: MiddlewareInstance) {
-    const deps = usage.data?.items?.filter((env) => env.id === row.owner_env_id || env.bindings?.some((b) => b.instance_id === row.id))
+    const data = usage.data
     return (
-      <div>
-        {row.cluster} / {row.namespace} · #{row.id} · {row.shareable ? '共享实例' : '私有实例'}
-        <br />
-        访问可能中断，卸载可能清除独占数据。可见依赖{' '}
-        {usage.isFetching
-          ? '正在查询'
-          : !request.enabled || usage.error
-            ? '无法读取，请先核对'
-            : deps?.map((e) => (
+      <div className="grid max-w-xs gap-1 [overflow-wrap:anywhere]">
+        <span>
+          {row.cluster} / {row.namespace} · #{row.id} · {row.shareable ? '共享实例' : '私有实例'}
+        </span>
+        <span>访问可能中断，卸载可能清除独占数据。</span>
+        {usage.error ? (
+          <>
+            <span>依赖读取失败 · {errorMessage(usage.error)}</span>
+            <Button size="small" onClick={() => void usage.refetch()}>
+              重试
+            </Button>
+          </>
+        ) : usage.isFetching || !data ? (
+          '正在读取绑定…'
+        ) : (
+          <>
+            <span>{data.total ? '正在使用，共 ' + data.total + ' 个绑定，请先解绑再卸载' : '当前无环境绑定'}</span>
+            {data.items.map((e) => {
+              const params = new URLSearchParams({ cluster: e.cluster, namespace: e.namespace, envId: e.id })
+              if (e.tenant) params.set('tenant', e.tenant)
+              if (e.project) params.set('project', e.project)
+              return (
                 <a
-                  key={e.id}
-                  href={`/control/agentenv/environments?cluster=${encodeURIComponent(e.cluster)}&namespace=${encodeURIComponent(e.namespace)}&envId=${encodeURIComponent(e.id)}`}
+                  key={e.id + '/' + e.alias}
+                  href={'/control/' + (e.mode === 'app_baseline' ? 'baseline' : 'agentenv') + '/environments?' + params.toString()}
                 >
-                  {e.name} ({e.id}){' '}
+                  {e.name} ({e.id}) · {e.alias}
                 </a>
-              ))}
-        {!deps?.length && !usage.isFetching && !usage.error && request.enabled ? '未发现，其他空间请另行核对' : ''}
+              )
+            })}
+            {data.total > data.items.length && <span>另有 {data.total - data.items.length} 个不可见绑定，请联系管理员。</span>}
+          </>
+        )}
       </div>
     )
   }
@@ -396,6 +408,7 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
                       title={`重新部署 ${row.name}？`}
                       description={showImpact(row)}
                       onOpenChange={(open) => setImpact(open ? row : undefined)}
+                      okButtonProps={{ disabled: impact?.id !== row.id || !usage.data || usage.isFetching || usage.isError }}
                       okText="重新部署"
                       cancelText="取消"
                       onConfirm={() => reconcile.mutate(row.id)}
@@ -408,6 +421,7 @@ function MiddlewareView({ context, tab, onDeployed }: { context: AgentEnvContext
                       title={`卸载实例 ${row.name}？`}
                       description={showImpact(row)}
                       onOpenChange={(open) => setImpact(open ? row : undefined)}
+                      okButtonProps={{ disabled: impact?.id !== row.id || usage.data?.total !== 0 || usage.isFetching || usage.isError }}
                       okText="卸载"
                       cancelText="取消"
                       onConfirm={() => remove.mutate(row.id)}

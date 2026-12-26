@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { vi, expect, it, afterEach } from 'vitest'
 import { RunsView } from '../views/RunsView'
 import { LLMConfigView } from './LLMConfigView'
+import { MiddlewareInstancesView } from './MiddlewareView'
 import { MaskedPrivateKey } from '../components/AccessGuide'
 import { AgentEnvApi } from '../domain/api'
 import { effectiveExpiry, providerAvailable, wireAllowed, runActive } from '../domain/targets'
@@ -36,13 +37,11 @@ function mount(selected: string, items: unknown[], ready = false) {
 it('loads cross-environment usage before deleting a provider and blocks referenced keys', async () => {
   const api = {
     listEnvironments: vi.fn().mockResolvedValue({ items: [] }),
-    listLLMProviders: vi
-      .fn()
-      .mockResolvedValue({
-        items: [
-          { id: 9, name: 'my-provider', scope: 'platform', enabled: true, protocol: 'openai', wire_api: 'openai-chat', allowed_models: [] },
-        ],
-      }),
+    listLLMProviders: vi.fn().mockResolvedValue({
+      items: [
+        { id: 9, name: 'my-provider', scope: 'platform', enabled: true, protocol: 'openai', wire_api: 'openai-chat', allowed_models: [] },
+      ],
+    }),
     getLLMProviderUsage: vi.fn().mockResolvedValue({ templates: 3, keys: 6, active_keys: 4 }),
     deleteLLMProvider: vi.fn(),
   }
@@ -113,4 +112,32 @@ it('scopes credentials and tool catalogue requests', async () => {
     '/api/v1/agentenv/v1/credentials?tenant=beta',
     '/api/v1/agentenv/v1/mcp-gateway/tools?scope_type=ci',
   ])
+})
+
+it('routes visible app bindings to the matching environment and blocks uninstall while in use', async () => {
+  const api = {
+    listMiddlewareInstances: vi
+      .fn()
+      .mockResolvedValue({
+        items: [{ id: 12, name: 'cache', cluster: 'a', namespace: 'n', spec: {}, status: 'running', shareable: true, resource_refs: [] }],
+      }),
+    getMiddlewareUsage: vi
+      .fn()
+      .mockResolvedValue({
+        total: 2,
+        items: [{ id: 'app1', name: 'consumer', alias: 'cache', cluster: 'a', namespace: 'n', mode: 'app_baseline' }],
+      }),
+    deleteMiddlewareInstance: vi.fn(),
+  }
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MiddlewareInstancesView context={{ api: api as unknown as AgentEnvApi, scope }} />
+    </QueryClientProvider>,
+  )
+  fireEvent.click(await screen.findByRole('button', { name: /卸\s*载/ }))
+  const link = await screen.findByRole('link', { name: /consumer/ })
+  expect(link.getAttribute('href')).toContain('/control/baseline/environments?cluster=a&namespace=n&envId=app1')
+  await screen.findByText(/另有 1 个不可见绑定/)
+  expect((screen.getAllByRole('button', { name: /^卸\s*载$/ }).at(-1) as HTMLButtonElement).disabled).toBe(true)
+  expect(api.deleteMiddlewareInstance).not.toHaveBeenCalled()
 })

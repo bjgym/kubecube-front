@@ -148,7 +148,8 @@ function environmentTimeParts(value?: string): [string, string] {
 export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
   const queryClient = useQueryClient()
   const [createOpen, setCreateOpen] = useState(false)
-  const [detailEnvId, setDetailEnvId] = useState('')
+  const [explicitDetail, setDetailEnvId] = useState<string>()
+  const requestedDetail = new URLSearchParams(window.location.search).get('envId')
   const [dialogError, setDialogError] = useState('')
   const [createForm] = Form.useForm<CreateAppEnvironmentForm>()
   const selectedAppId = Form.useWatch('app_id', createForm)
@@ -179,6 +180,8 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
       return items.some((item) => item.status === 'provisioning' || item.status === 'running') ? 5000 : false
     },
   })
+  const linkedDetail = environments.data?.items.find((item) => item.id === requestedDetail)?.id
+  const detailEnvId = explicitDetail ?? linkedDetail ?? ''
   const selectedApp = useMemo(
     () => applications.data?.items.find((item) => item.id === selectedAppId),
     [applications.data?.items, selectedAppId],
@@ -321,6 +324,9 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
       {!context.scope.cluster ? (
         <Alert type="warning" showIcon title="请先选择集群" description="应用环境需要目标集群与命名空间才能编排和访问。" />
       ) : null}
+      {requestedDetail && explicitDetail === undefined && environments.data && !linkedDetail && (
+        <Alert type="warning" title="所选应用环境不在当前列表，请核对工作空间。" />
+      )}
       {environments.error ? <Alert type="error" showIcon title="应用环境加载失败" description={errorMessage(environments.error)} /> : null}
       <StateBlock
         loading={environments.isLoading}

@@ -462,6 +462,15 @@ export class AgentEnvApi {
     return this.request('GET', `/v1/middleware/instances/${id}/status`, undefined, options)
   }
 
+  getMiddlewareUsage(
+    id: number,
+    options?: RequestOptions,
+  ): Promise<
+    ListEnvelope<Pick<EnvironmentInstance, 'id' | 'name' | 'namespace' | 'cluster' | 'tenant' | 'project' | 'mode'> & { alias: string }>
+  > {
+    return this.request('GET', `/v1/middleware/instances/${id}/usage`, undefined, options)
+  }
+
   deleteMiddlewareInstance(id: number): Promise<void> {
     return this.request('DELETE', `/v1/middleware/instances/${id}`)
   }
