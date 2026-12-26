@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Dropdown, Input, Modal, Popconfirm, Segmented, Table, Tag, Tooltip, Typography, message } from 'antd'
+import { Alert, Button, Dropdown, Input, Modal, Popconfirm, Segmented, Select, Table, Tag, Tooltip, Typography, message } from 'antd'
 import type { MenuProps } from 'antd'
 import { Copy, Eye, KeyRound, MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw, ScrollText, ShieldCheck, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
@@ -7,6 +7,7 @@ import type { AgentApi } from '@/api/agent'
 import { useAuthState } from '@/shell/auth-service'
 import { EmptyState, LoadingState, StatusBadge, type Tone } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
+import { useCompactLayout } from '@/shell/use-media-query'
 import type { AgentSessionUnified } from '@/types/agent-session-unified'
 import {
   SESSION_APPROVAL_ACTION_LABELS,
@@ -65,6 +66,7 @@ export function SessionsManagementView({
   const manager = isAgentManager(auth.identities)
   const restricted = Boolean((scope as AgentScope & { restricted?: boolean }).restricted)
   const [selectedTab, setTab] = useState<SessionTab>()
+  const narrow = useCompactLayout(340)
   const targetUID = new URLSearchParams(window.location.search).get('sessionUID')
   const [search, setSearch] = useState(() => new URLSearchParams(window.location.search).get('session') || '')
   const [wizard, setWizard] = useState<{ mode: SessionWizardMode; source?: AgentSessionUnified } | null>(null)
@@ -403,12 +405,13 @@ export function SessionsManagementView({
             </div>
           }
           end={
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <Input
                 allowClear
                 size="small"
-                className="!w-56 max-w-full"
-                placeholder="搜索会话名称、所有者或范围"
+                className="!w-56 min-w-0 max-w-full"
+                aria-label="搜索会话名称、所有者或范围"
+                placeholder={narrow ? '会话名称、所有者或范围' : '搜索会话名称、所有者或范围'}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 data-test="session-search"
@@ -435,7 +438,16 @@ export function SessionsManagementView({
           }
         />
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft px-3 py-2">
-          <div className="max-w-full overflow-x-auto">
+          {narrow ? (
+            <Select
+              aria-label="会话列表"
+              className="w-full"
+              value={tab}
+              options={tabOptions}
+              onChange={(value) => setTab(value as SessionTab)}
+              data-test="session-tabs"
+            />
+          ) : (
             <Segmented
               size="small"
               value={tab}
@@ -443,7 +455,7 @@ export function SessionsManagementView({
               onChange={(value) => setTab(value as SessionTab)}
               data-test="session-tabs"
             />
-          </div>
+          )}
           <Typography.Text type="secondary" className="text-xs">
             {manager ? '管理员可查看并处理可见会话；编辑、克隆与重建仍仅限会话所有者。' : '这里只显示你的会话与回收站；他人会话不可见。'}
           </Typography.Text>

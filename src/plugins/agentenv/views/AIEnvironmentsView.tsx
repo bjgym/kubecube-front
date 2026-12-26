@@ -161,7 +161,7 @@ export function AIEnvironmentsView({
     // named. Acting on it would be acting on a group the operator did not open,
     // so the page refuses instead of using whatever UID came back.
     return (
-      <section className="grid min-w-0 gap-3" data-testid="agentenv-ai-environments-view">
+      <section className="grid min-w-0 grid-cols-1 gap-3" data-testid="agentenv-ai-environments-view">
         <ViewHeader title="AI 工作环境" description="为资源组（应用）准备 AI 工作环境。" />
         <ErrorState
           title="无法打开该应用的 AI 工作环境"
@@ -184,7 +184,7 @@ export function AIEnvironmentsView({
   }
 
   return (
-    <section className="grid min-w-0 gap-3" data-testid="agentenv-ai-environments-view">
+    <section className="grid min-w-0 grid-cols-1 gap-3" data-testid="agentenv-ai-environments-view">
       <ViewHeader
         title={groupLink && linkedGroup ? `AI 工作环境 · ${linkedGroup.spec.displayName || linkedGroup.metadata.name}` : 'AI 工作环境'}
         description={
@@ -193,7 +193,7 @@ export function AIEnvironmentsView({
             : '为资源组（应用）准备 AI 工作环境。你只需要选择 AI 能做什么以及用多久，其余由平台准备。'
         }
         actions={
-          <>
+          <div className="flex flex-wrap items-center justify-end gap-2">
             {groupLink && onOpenGroup ? (
               <Button icon={<ArrowLeft size={14} />} onClick={() => onOpenGroup(groupLink)}>
                 返回应用详情
@@ -214,7 +214,7 @@ export function AIEnvironmentsView({
             >
               新建 AI 工作环境
             </Button>
-          </>
+          </div>
         }
       />
       <Alert

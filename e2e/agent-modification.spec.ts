@@ -47,6 +47,33 @@ test('narrow agent policies and permission filters stay readable and actionable'
   await filter.click()
   await page.locator('.ant-select-dropdown:visible').getByText('已取消', { exact: true }).click()
   await expect(page.locator('[data-test="agent-approvals"] .ant-select').first()).toContainText('已取消')
+  const search = page.getByRole('textbox', { name: '按编号、空间或 UID 查找' })
+  await search.fill('no-such-approval')
+  const pending = page.getByRole('button', { name: '待我处理' })
+  await expect(page.getByText('没有匹配的权限申请')).toBeVisible()
+  await expect(page.locator('[data-test="agent-approvals"] .ant-table-content')).toHaveCount(0)
+  expect(Math.abs((await search.boundingBox())!.y - (await pending.boundingBox())!.y)).toBeLessThan(10)
+  for (const name of ['变更单', '修改申请']) {
+    await page.locator('[data-test="agent-approvals"] .ant-segmented-item').getByText(name, { exact: true }).click()
+    await search.fill('no-such-approval')
+    await expect(page.getByText('没有匹配的' + name)).toBeVisible()
+    await expect(page.locator('[data-test="agent-approvals"] .ant-table-content')).toHaveCount(0)
+  }
+})
+
+test('narrow session list exposes every scope including the recycle bin', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 })
+  await login(page, `/control/agent/sessions?${scope}`)
+  const sessions = page.locator('[data-test="session-tabs"]')
+  await sessions.getByRole('combobox', { name: '会话列表' }).click()
+  await page
+    .locator('.ant-select-dropdown:visible')
+    .getByText(/^回收站/)
+    .click()
+  await expect(sessions).toContainText('回收站')
+  const search = page.locator('[data-test="session-search"]')
+  const bounds = await search.boundingBox()
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(304)
 })
 
 function rowOf(page: Page, name: string) {

@@ -1,7 +1,7 @@
 import { matchRequest } from '@/domain/approval-search'
 import { modificationReviewLinks } from '@/domain/agent-permission-impact'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Collapse, Descriptions, Input, Modal, Select, Space, Spin, Table, Tag, Tooltip, Typography, message } from 'antd'
+import { Alert, Button, Collapse, Descriptions, Input, Modal, Select, Space, Spin, Tag, Tooltip, Typography, message } from 'antd'
 import { CheckCircle2, Eye, FileCode2, RefreshCw, ShieldCheck, XCircle } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
@@ -22,6 +22,7 @@ import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import type { AgentList, AgentModificationRequestView, AgentModificationTechnical, AgentObjectRef } from '@/types/agent'
 import { formatDate } from '@/utils/format'
 import { userFacingError } from '../../shared'
+import { ApprovalTable } from './ApprovalTable'
 
 const POLL_INTERVAL_MS = 5_000
 const ACTIVE_PHASES = new Set(['PendingUser', 'PendingAuthority', 'Executing'])
@@ -773,22 +774,15 @@ export function ModificationRequestsView({
       <Panel>
         <PanelToolbar
           start={
-            <Space wrap>
-              <Button aria-pressed={mine} type={mine ? 'primary' : 'default'} onClick={() => setMine(!mine)}>
-                待我处理
-              </Button>
-              <Input allowClear placeholder="按编号、空间或 UID 查找" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
-              <Select
-                aria-label="按阶段筛选修改申请"
-                className="w-44"
-                value={phase}
-                onChange={setPhase}
-                options={PHASE_FILTERS.map((value) => ({
-                  value,
-                  label: value ? MODIFICATION_PHASE_LABELS[value] || value : '全部阶段',
-                }))}
-              />
-            </Space>
+            <Select
+              aria-label="按阶段筛选修改申请"
+              value={phase}
+              onChange={setPhase}
+              options={PHASE_FILTERS.map((value) => ({
+                value,
+                label: value ? MODIFICATION_PHASE_LABELS[value] || value : '全部阶段',
+              }))}
+            />
           }
           end={
             <Button
@@ -803,19 +797,20 @@ export function ModificationRequestsView({
             </Button>
           }
         />
-        <Table<AgentModificationRequestView>
+        <ApprovalTable<AgentModificationRequestView>
+          keyword={keyword}
+          onKeywordChange={setKeyword}
+          mine={mine}
+          onMineChange={setMine}
           rowKey={(view) => view.request.metadata.uid || `${view.request.metadata.namespace}/${view.request.metadata.name}`}
           loading={requests.isLoading}
           dataSource={visibleRows}
-          pagination={false}
-          size="small"
           scroll={{ x: 980 }}
-          locale={{
-            emptyText:
-              mine || keyword || phase
-                ? '没有匹配的修改申请'
-                : '暂无与你相关的修改申请；AI 在会话中提交修改工具调用后会出现在这里，命中会话默认审批的申请会自动执行并显示在这里。',
-          }}
+          emptyText={
+            mine || keyword || phase
+              ? '没有匹配的修改申请'
+              : '暂无与你相关的修改申请；AI 在会话中提交修改工具调用后会出现在这里，命中会话默认审批的申请会自动执行并显示在这里。'
+          }
           columns={[
             {
               title: '申请与目标',

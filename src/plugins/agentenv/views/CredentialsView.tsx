@@ -449,7 +449,7 @@ export function CredentialsView({
   if (!context.scope.cluster) return <Alert type="info" showIcon title="选择集群后管理模型与 MCP 凭据。" />
 
   return (
-    <section className="grid min-w-0 gap-3" data-testid="agentenv-credentials-view">
+    <section className="grid min-w-0 grid-cols-1 gap-3 [overflow-wrap:anywhere]" data-testid="agentenv-credentials-view">
       <Tabs
         activeKey={section}
         onChange={(key) => setSection(key as typeof section)}
@@ -853,7 +853,7 @@ export function CredentialsView({
         </Panel>
       ) : null}
 
-      <div className="grid gap-3">
+      <div className="grid min-w-0 grid-cols-1 gap-3">
         {section === 'mcp' ? (
           <Panel>
             <PanelBody>

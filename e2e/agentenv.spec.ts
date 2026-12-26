@@ -55,7 +55,7 @@ function expectScope(page: Page) {
 }
 
 test('narrow agent environment pages keep table actions and selectors reachable', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 320, height: 844 })
   await page.route('**/api/v1/agentenv/v1/env-templates', (route) =>
     route.fulfill({ json: { items: [{ id: 1, name: 'builtin-agent-runtime', runtime_image: 'runtime:test' }], total: 1 } }),
   )
@@ -63,13 +63,14 @@ test('narrow agent environment pages keep table actions and selectors reachable'
   const row = page.getByRole('row').filter({ hasText: 'builtin-agent-runtime' })
   const name = row.getByRole('cell').first()
   const actions = row.getByRole('cell').last()
+  await expect(page.getByText('左右滑动查看更多列')).toBeVisible()
   await expect(name).toBeInViewport({ ratio: 1 })
   await expect(actions).not.toBeInViewport()
   await actions.scrollIntoViewIfNeeded()
   await expect(actions).toBeInViewport({ ratio: 1 })
   await expect(name).not.toBeInViewport()
 
-  for (const slug of ['tool-source', 'middleware-templates', 'llm', 'runs']) {
+  for (const slug of ['ai-environments', 'tool-source', 'middleware-templates', 'llm', 'runs', 'credentials']) {
     await page.goto(`/control/agentenv/${slug}?${scope}`)
     const view = page.getByTestId(`agentenv-${slug}-view`)
     await expect(view).toBeVisible()

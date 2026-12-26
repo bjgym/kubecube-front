@@ -1,7 +1,7 @@
 import { agentRequestFromSearch } from '@/domain/agent-navigation'
 import { matchRequest, queueDelay, sameRequest, type RequestTarget } from '@/domain/approval-search'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Descriptions, Input, Select, Modal, Popconfirm, Space, Table, Typography, message } from 'antd'
+import { Alert, Button, Descriptions, Input, Select, Modal, Popconfirm, Space, Typography, message } from 'antd'
 import { Rocket, RefreshCw, XCircle } from 'lucide-react'
 import { useRef, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
@@ -11,6 +11,7 @@ import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import type { AgentChangeRequest, AgentReceipt } from '@/types/agent'
 import { userFacingError } from '../../shared'
 import { formatDate } from '@/utils/format'
+import { ApprovalTable } from './ApprovalTable'
 
 /**
  * The change-request phase words and their tones, one per phase the API returns.
@@ -218,11 +219,19 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
         <Alert type="error" showIcon title="变更单列表加载失败" description={userFacingError(changes.error)} className="mb-3" />
       ) : null}
       <Panel>
+        <div className="px-4 pt-3">
+          <Typography.Text type="secondary">
+            沙箱里验证过的变更不会由平台自动应用。达到审批人数后，可经外部通道执行，再回来确认已落地。发起会话不计入审批人数。
+          </Typography.Text>
+        </div>
         <PanelToolbar
           start={
-            <Typography.Text type="secondary">
-              沙箱里验证过的变更不会由平台自动应用：达到该变更单要求的审批人数后，可经外部通道执行，再回来确认已落地；发起会话不计入审批人数。
-            </Typography.Text>
+            <Select
+              aria-label="变更单阶段"
+              value={phaseFilter}
+              onChange={setPhaseFilter}
+              options={[{ value: '', label: '全部阶段' }, ...Object.entries(phaseLabel).map(([value, label]) => ({ value, label }))]}
+            />
           }
           end={
             <Button icon={<RefreshCw size={14} />} onClick={() => void changes.refetch()} loading={changes.isFetching}>
@@ -233,19 +242,11 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
         {focused && changes.isSuccess && !detail && (
           <Alert type="warning" message="未找到指定变更单，可能已过期或无权查看" closable onClose={() => setFocused(null)} />
         )}
-        <Space className="mb-2" wrap>
-          <Button aria-pressed={mine} type={mine ? 'primary' : 'default'} onClick={() => setMine(!mine)}>
-            待我处理
-          </Button>
-          <Input allowClear placeholder="按编号、空间或 UID 查找" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
-          <Select
-            aria-label="变更单阶段"
-            value={phaseFilter}
-            onChange={setPhaseFilter}
-            options={[{ value: '', label: '全部阶段' }, ...Object.entries(phaseLabel).map(([value, label]) => ({ value, label }))]}
-          />
-        </Space>
-        <Table<AgentChangeRequest>
+        <ApprovalTable<AgentChangeRequest>
+          keyword={keyword}
+          onKeywordChange={setKeyword}
+          mine={mine}
+          onMineChange={setMine}
           rowKey={(change) => change.metadata.uid || change.metadata.name}
           loading={changes.isLoading}
           dataSource={changes.data?.items.filter(
@@ -254,9 +255,7 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
               matchRequest(c.metadata, keyword) &&
               (!phaseFilter || (c.status?.phase || 'Pending') === phaseFilter),
           )}
-          pagination={false}
-          size="small"
-          locale={{ emptyText: mine ? '未找到服务器确认可由我审批的变更单' : '暂无变更单' }}
+          emptyText={mine ? '未找到服务器确认可由我审批的变更单' : keyword || phaseFilter ? '没有匹配的变更单' : '暂无变更单'}
           scroll={{ x: 960 }}
           columns={[
             {

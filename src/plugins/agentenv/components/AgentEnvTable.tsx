@@ -1,4 +1,5 @@
 import { Table, Modal, Typography, type TableProps } from 'antd'
+import { MoveHorizontal } from 'lucide-react'
 import { useState } from 'react'
 import { useCompactLayout } from '@/shell/use-media-query'
 
@@ -48,10 +49,18 @@ function ellipsisColumns<RecordType>(
 export function AgentEnvTable<RecordType>({ className, columns, tableLayout = 'fixed', ...props }: TableProps<RecordType>) {
   const [detail, setDetail] = useState('')
   const compact = useCompactLayout(720)
+  const scrollWidth = props.scroll?.x
+  const widerThanPanel = useCompactLayout(typeof scrollWidth === 'number' ? scrollWidth : 0)
   // On narrow panels sticky columns at opposite ends can cover the entire scroll area.
   const visibleColumns = compact ? columns?.map((column) => ({ ...column, fixed: undefined })) : columns
   return (
     <>
+      {compact && widerThanPanel && Boolean(props.dataSource?.length) && (
+        <div className="flex items-center gap-1 px-2 py-1 text-xs text-ink-weak">
+          <MoveHorizontal size={14} aria-hidden />
+          左右滑动查看更多列
+        </div>
+      )}
       <Table<RecordType>
         {...props}
         className={['agentenv-table', className].filter(Boolean).join(' ')}

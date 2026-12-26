@@ -1,7 +1,7 @@
 import { agentRequestFromSearch } from '@/domain/agent-navigation'
 import { matchRequest, queueDelay } from '@/domain/approval-search'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Descriptions, Input, Modal, Segmented, Select, Space, Spin, Table, Tag, Typography, message } from 'antd'
+import { Alert, Button, Descriptions, Input, Modal, Segmented, Select, Space, Spin, Tag, Typography, message } from 'antd'
 import { CheckCircle2, Eye, RefreshCw, ShieldCheck, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
@@ -14,6 +14,7 @@ import { useCompactLayout } from '@/shell/use-media-query'
 import { userFacingError } from '../../shared'
 import { formatDate } from '@/utils/format'
 import { ResolvedPreview } from './PermissionPreview'
+import { ApprovalTable } from './ApprovalTable'
 
 /** The request phases and the tone each one reads in. */
 const phaseTone: Record<string, Tone> = {
@@ -262,6 +263,9 @@ export function RequestsView({ api, search = '' }: { api: AgentApi; search?: str
   // permissions: rows that came back decidable are the ones they may act on.
   const decidable = rows.filter((row) => row.decidable).length
   const readOnly = rows.length - decidable
+  const visibleRows = rows.filter(
+    (view) => matchRequest(view.request.metadata, keyword) && (!mine || (view.decidable && view.request.status?.phase === 'Pending')),
+  )
 
   return (
     <div>
@@ -328,21 +332,15 @@ export function RequestsView({ api, search = '' }: { api: AgentApi; search?: str
             </Button>
           }
         />
-        <Space wrap className="mb-2">
-          <Input allowClear placeholder="按编号、空间或 UID 查找" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
-          <Button type={mine ? 'primary' : 'default'} onClick={() => setMine(!mine)}>
-            待我处理
-          </Button>
-        </Space>
-        <Table<AgentPermissionRequestView>
+        <ApprovalTable<AgentPermissionRequestView>
+          keyword={keyword}
+          onKeywordChange={setKeyword}
+          mine={mine}
+          onMineChange={setMine}
           rowKey={(view) => view.request.metadata.uid || view.request.metadata.name}
           loading={requests.isLoading}
-          dataSource={rows.filter(
-            (v) => matchRequest(v.request.metadata, keyword) && (!mine || (v.decidable && v.request.status?.phase === 'Pending')),
-          )}
-          pagination={false}
-          size="small"
-          locale={{ emptyText: '暂无与当前身份相关的申请' }}
+          dataSource={visibleRows}
+          emptyText={mine || keyword || phase ? '没有匹配的权限申请' : '暂无与当前身份相关的申请'}
           scroll={{ x: 920 }}
           columns={[
             {
