@@ -63,10 +63,12 @@ export function AlertScope({
       {context}
       <span className="max-sm:block">
         <span className="max-sm:hidden"> · </span>命名空间 {namespace}
-        <span>（{platform ? '平台固定空间' : fallback ? '项目空间不可用，已回退到当前空间，仅在此空间读写' : '项目共享空间'}）</span>
-        <Tooltip title={alertNamespaceHint(namespace, platform, fallback)} trigger={['hover', 'focus', 'click']}>
-          <Button type="text" size="small" aria-label="告警范围说明" icon={<Info size={14} />} />
-        </Tooltip>
+        <span className={fallback ? undefined : 'whitespace-nowrap'}>
+          （{platform ? '平台固定空间' : fallback ? '项目空间不可用，已回退到当前空间，仅在此空间读写' : '项目共享空间'}）
+          <Tooltip title={alertNamespaceHint(namespace, platform, fallback)} trigger={['hover', 'focus', 'click']}>
+            <Button type="text" size="small" aria-label="告警范围说明" icon={<Info size={14} />} />
+          </Tooltip>
+        </span>
       </span>
     </span>
   )
@@ -87,6 +89,18 @@ export function AlertScope({
   const refreshing = !platform && scope.loading
   const key = [platform ? 'platform' : `${scope.tenant}/${scope.project}`, cluster, namespace].join('/')
   return <Fragment key={key}>{children({ cluster, namespace, context, description, refreshing, clusterSelector })}</Fragment>
+}
+
+// Ant's empty table cell centres all text, and the retry action crowds out the error on phones.
+export function AlertListFailure({ title, description, onRetry }: { title: string; description: string; onRetry: () => void }) {
+  return (
+    <ErrorState
+      className="text-left [overflow-wrap:anywhere] max-sm:[&_.ant-alert]:flex-wrap max-sm:[&_.ant-alert]:gap-y-2 max-sm:[&_.ant-alert-actions]:basis-full max-sm:[&_.ant-alert-actions]:!ms-0 max-sm:[&_.ant-alert-actions]:text-right"
+      title={title}
+      description={description}
+      onRetry={onRetry}
+    />
+  )
 }
 
 export function CompactAlertRow({

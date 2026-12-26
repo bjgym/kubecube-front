@@ -6,8 +6,9 @@ import { monitorApi } from '@/api/observability'
 import { clusterTargetOption } from '@/domain/cluster-target'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { EmptyState, ErrorState, LoadingState } from '@/shell/components/feedback.tsx'
-import { Panel, PanelBody, PanelToolbar, Section } from '@/shell/components/primitives.tsx'
+import { Panel, PanelBody } from '@/shell/components/primitives.tsx'
 import { useScopeState } from '@/shell/scope-service'
+import { useCompactLayout } from '@/shell/use-media-query'
 import type { KubeResource } from '@/types/api'
 import { record, userFacingError } from '../shared'
 import type { PrometheusContext } from '@/domain/dashboard/prometheus'
@@ -25,6 +26,7 @@ async function loadComponentDashboards(cluster: string): Promise<KubeResource[]>
 
 export function ComponentMonitorPage() {
   const scope = useScopeState()
+  const compact = useCompactLayout(760)
   const queryClient = useQueryClient()
   const platformControlCluster = scope.clusters.find((item) => !item.isMemberCluster)?.clusterName || ''
   const [cluster, setCluster] = useState(platformControlCluster)
@@ -75,7 +77,8 @@ export function ComponentMonitorPage() {
         actions={
           <>
             <Select
-              className="min-w-[190px]"
+              className="w-[190px] max-w-full"
+              aria-label="选择管控集群"
               value={targetCluster || undefined}
               placeholder="选择管控集群"
               options={clusters.map((item) => clusterTargetOption(item, item.clusterDisplayName || item.clusterName))}
@@ -98,59 +101,56 @@ export function ComponentMonitorPage() {
         </div>
       ) : null}
       <Panel className="mb-4">
-        <PanelToolbar
-          start={
-            <div className="w-[min(320px,48vw)]">
-              <Input
-                prefix={<Search size={14} />}
-                placeholder="搜索组件"
-                value={keyword}
-                onChange={(event) => setKeyword(event.target.value)}
-              />
+        <PanelBody>
+          <div className={compact ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-[minmax(0,320px)_minmax(0,1fr)_auto] items-center gap-3'}>
+            <Input
+              prefix={<Search size={14} />}
+              placeholder="搜索组件"
+              value={keyword}
+              onChange={(event) => setKeyword(event.target.value)}
+            />
+            <Select
+              className="w-full min-w-0"
+              aria-label="选择组件 Dashboard"
+              disabled={!filtered.length}
+              value={active?.metadata.name}
+              placeholder="选择组件 Dashboard"
+              options={filtered.map((dashboard) => ({
+                label: String(record(dashboard.spec).title || dashboard.metadata.name),
+                value: dashboard.metadata.name,
+              }))}
+              onChange={setSelected}
+            />
+            <Typography.Text type="secondary">{filtered.length} 个 Dashboard</Typography.Text>
+          </div>
+          {active ? (
+            <div className="mt-2 text-xs text-ink-weak [overflow-wrap:anywhere]">
+              {String(record(active.spec).description || '当前看板')} · {active.metadata.name}
             </div>
-          }
-          end={
-            <>
-              <Select
-                className="min-w-[240px]"
-                disabled={!filtered.length}
-                value={active?.metadata.name}
-                placeholder="选择组件 Dashboard"
-                options={filtered.map((dashboard) => ({
-                  label: String(record(dashboard.spec).title || dashboard.metadata.name),
-                  value: dashboard.metadata.name,
-                }))}
-                onChange={setSelected}
-              />
-              <Typography.Text type="secondary">{filtered.length} 个 Dashboard</Typography.Text>
-            </>
-          }
-        />
+          ) : null}
+        </PanelBody>
       </Panel>
       {active ? (
-        <>
-          <DashboardOverview dashboard={active} />
-          <DashboardPanels
-            key={targetCluster + '/' + active.metadata.name}
-            componentSource={{ dashboard: active, retry: () => void dashboardsQuery.refetch() }}
-            contextKind="component"
-            cluster={targetCluster}
-            namespace="kubecube-monitoring"
-            component={active.metadata.name}
-            rangeMinutes={60}
-            refreshMs={60_000}
-            contextValues={{
-              tenant: '',
-              project: '',
-              cluster: targetCluster,
-              namespace: 'kubecube-monitoring',
-              instance: active.metadata.name,
-              workload: '',
-              node: '',
-            }}
-            fallback={<BuiltInDashboard context={context} rangeMinutes={60} refreshMs={60000} />}
-          />
-        </>
+        <DashboardPanels
+          key={targetCluster + '/' + active.metadata.name}
+          componentSource={{ dashboard: active, retry: () => void dashboardsQuery.refetch() }}
+          contextKind="component"
+          cluster={targetCluster}
+          namespace="kubecube-monitoring"
+          component={active.metadata.name}
+          rangeMinutes={60}
+          refreshMs={60_000}
+          contextValues={{
+            tenant: '',
+            project: '',
+            cluster: targetCluster,
+            namespace: 'kubecube-monitoring',
+            instance: active.metadata.name,
+            workload: '',
+            node: '',
+          }}
+          fallback={<BuiltInDashboard context={context} rangeMinutes={60} refreshMs={60000} />}
+        />
       ) : (
         <Panel>
           <PanelBody className="grid min-h-[260px] place-items-center">
@@ -163,22 +163,5 @@ export function ComponentMonitorPage() {
         </Panel>
       )}
     </div>
-  )
-}
-
-function DashboardOverview({ dashboard }: { dashboard: KubeResource }) {
-  return (
-    <Panel className="mb-4">
-      <PanelBody>
-        {/* The dashboard's own title and description are one block, so they are
-            the section heading and its supporting line rather than two headings. */}
-        <Section
-          title={String(record(dashboard.spec).title || dashboard.metadata.name)}
-          description={`${String(record(dashboard.spec).description || 'KubeCube 组件监控 Dashboard')} · ${dashboard.metadata.name}`}
-        >
-          {null}
-        </Section>
-      </PanelBody>
-    </Panel>
   )
 }

@@ -66,16 +66,19 @@ export function BuiltInDashboard({
           const target = results[i]!
           const formatted = formatMetric(instantValue(target.data), metric.unit)
           return (
-            <div key={metric.key} className="min-w-0">
-              <Metric
-                label={metric.label}
-                value={formatted.value}
-                suffix={formatted.unit}
-                caption={metric.caption}
-                loading={target.isLoading}
-              />
-              <TargetStatus target={target} label={metric.label} />
-            </div>
+            <Metric
+              key={metric.key}
+              label={metric.label}
+              value={formatted.value}
+              suffix={formatted.unit}
+              caption={
+                <>
+                  {metric.caption}
+                  <TargetStatus target={target} label={metric.label} showLabel={false} />
+                </>
+              }
+              loading={target.isLoading}
+            />
           )
         })}
       </MetricGroup>
@@ -159,7 +162,11 @@ export function DashboardPage() {
       <PageHeader
         breadcrumbs={['资源控制台', '可观测性']}
         title="资源监控"
-        description={`${scope.namespace || (scope.allNamespaces ? '全部空间' : '当前空间')} · ${scope.cluster || '未选择集群'}，查看资源用量与趋势。`}
+        description={
+          <span className="block text-balance">
+            {scope.namespace || (scope.allNamespaces ? '全部空间' : '当前空间')} · {scope.cluster || '未选择集群'}，查看资源用量与趋势。
+          </span>
+        }
         actions={
           <Button icon={<RefreshCw size={14} />} loading={refreshing} disabled={!ready} onClick={() => void refresh()}>
             立即刷新

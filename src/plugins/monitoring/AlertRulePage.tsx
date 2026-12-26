@@ -24,7 +24,7 @@ import {
   type EditableRule,
   type RuleKeyValue,
 } from '@/domain/prometheus-rule'
-import { AlertScope, AlertDeleteDialog, CompactAlertRow, type AlertTarget } from './AlertScope'
+import { AlertScope, AlertDeleteDialog, AlertListFailure, CompactAlertRow, type AlertTarget } from './AlertScope'
 import { record, userFacingError } from '../shared'
 
 export const prometheusRuleDefinition: ResourceDefinition = {
@@ -94,10 +94,12 @@ function severities(resource: KubeResource): string[] {
   ]
 }
 
-function SeverityTags({ rule }: { rule: KubeResource }) {
+function SeverityTags({ rule, compact = false }: { rule: KubeResource; compact?: boolean }) {
+  const levels = severities(rule)
+  if (!levels.length) return compact ? null : <span className="text-ink-weak">—</span>
   return (
     <div className="flex min-w-0 flex-wrap gap-1">
-      {severities(rule).map((severity) => (
+      {levels.map((severity) => (
         <Tag
           key={severity}
           className="max-w-full !whitespace-normal [overflow-wrap:anywhere]"
@@ -151,7 +153,7 @@ function AlertRuleList({ ctx, platform, target }: { ctx: Context; platform: bool
           render: (_value, rule) => (
             <CompactAlertRow name={rule.metadata.name} disabled={refreshing} onEdit={() => edit(rule)} onDelete={() => setDeleting(rule)}>
               <div className="flex flex-wrap items-center gap-2">
-                <SeverityTags rule={rule} />
+                <SeverityTags rule={rule} compact />
                 <span>
                   {groups(rule).length} 个规则组 · {ruleCount(rule)} 条规则
                 </span>
@@ -180,8 +182,8 @@ function AlertRuleList({ ctx, platform, target }: { ctx: Context; platform: bool
         },
         { title: '规则组', key: 'groups', width: 80, render: (_value, rule) => groups(rule).length },
         { title: '规则数量', key: 'rules', width: 92, render: (_value, rule) => ruleCount(rule) },
-        { title: '告警级别', key: 'severity', render: (_value, rule) => <SeverityTags rule={rule} /> },
-        { title: '集群', key: 'cluster', className: '[overflow-wrap:anywhere]', render: () => targetCluster },
+        { title: '告警级别', key: 'severity', width: '17%', render: (_value, rule) => <SeverityTags rule={rule} /> },
+        { title: '集群', key: 'cluster', width: '17%', className: '[overflow-wrap:anywhere]', render: () => targetCluster },
         {
           title: '操作',
           key: 'actions',
@@ -249,9 +251,11 @@ function AlertRuleList({ ctx, platform, target }: { ctx: Context; platform: bool
             </div>
           }
           end={
-            <Typography.Text type="secondary">
-              {rules.length} 个规则资源 · {rules.reduce((sum, rule) => sum + ruleCount(rule), 0)} 条规则
-            </Typography.Text>
+            failedWithoutData ? null : (
+              <Typography.Text type="secondary">
+                {rules.length} 个规则资源 · {rules.reduce((sum, rule) => sum + ruleCount(rule), 0)} 条规则
+              </Typography.Text>
+            )
           }
         />
         <Table
@@ -264,7 +268,7 @@ function AlertRuleList({ ctx, platform, target }: { ctx: Context; platform: bool
           pagination={{ pageSize: 10, hideOnSinglePage: true, simple: compact, showSizeChanger: false }}
           locale={{
             emptyText: failedWithoutData ? (
-              <ErrorState
+              <AlertListFailure
                 title="告警规则加载失败"
                 description={
                   record(rulesQuery.error).status === 403

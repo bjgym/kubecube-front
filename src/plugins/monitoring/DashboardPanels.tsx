@@ -1,7 +1,9 @@
-import { Alert, Button, Segmented, Select, Space, Statistic, Table, Typography } from 'antd'
+import { Alert, Button, Segmented, Select, Statistic, Table, Typography } from 'antd'
+import { Check, Minus } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
 import { monitorApi } from '@/api/observability'
+import { formatDate } from '@/utils/format'
 import { EmptyState, LoadingState } from '@/shell/components/feedback.tsx'
 import { TargetStatus, usePromTargets, type TargetResult } from './MonitoringTarget'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
@@ -17,6 +19,7 @@ import {
   seriesLabelValues,
   labelValues,
   visibleRows,
+  type DashboardTarget,
   type DynamicPanel,
   type DynamicRow,
 } from '@/domain/dashboard/parser'
@@ -93,6 +96,7 @@ export function DashboardPanels({
   componentSource?: { dashboard: unknown; retry: () => void }
 }) {
   const resource = dashboardResourceName({ contextKind, workload, component })
+  const compact = useCompactLayout(640)
   const definition = useQuery({
     queryKey: ['dashboard-definition', cluster, resource],
     queryFn: () => monitorApi.dashboard(cluster, resource),
@@ -101,11 +105,6 @@ export function DashboardPanels({
     staleTime: 5 * 60_000,
   })
   const spec = dashboardSpec(componentSource?.dashboard ?? definition.data)
-  const retryDefinition = (
-    <Button loading={definition.isFetching} onClick={() => (componentSource ? componentSource.retry() : void definition.refetch())}>
-      重试加载定义
-    </Button>
-  )
   const variables = useMemo(() => (spec ? parseVariables(spec) : []), [spec])
 
   // Variable options come from the same `label_values` request the CR declares.
@@ -164,7 +163,7 @@ export function DashboardPanels({
         return {
           ...panel,
           stats: panel.targets.map((target, index) => ({
-            name: target.legend || target.name,
+            name: targetLabel(target, index),
             value: instantValue(responses[index]),
           })),
         }
@@ -183,34 +182,52 @@ export function DashboardPanels({
   }))
 
   if (definition.isLoading) return <LoadingState text="正在加载 Dashboard 定义" minHeight={200} />
-  if (definition.isError) {
+  if (definition.isError || !spec || !hasDashboardRows(rows)) {
+    const reason = definition.isError ? 'failed' : !spec ? 'missing' : 'empty'
     return (
       <>
-        <Alert
-          className="mb-4"
-          type="warning"
-          showIcon
-          message={fallbackNotice('failed', String((definition.error as Error)?.message || ''))}
-          action={retryDefinition}
-        />
+        <div className="mb-4">
+          <Alert
+            type={definition.isError ? 'warning' : 'info'}
+            showIcon
+            className={compact ? '!flex-wrap gap-y-2 [overflow-wrap:anywhere]' : '[overflow-wrap:anywhere]'}
+            classNames={{ actions: compact ? 'basis-full !ms-0 text-right' : undefined }}
+            title={fallbackNotice(reason, definition.error?.message)}
+            action={
+              <Button
+                loading={definition.isFetching}
+                onClick={() => (componentSource ? componentSource.retry() : void definition.refetch())}
+              >
+                重试加载定义
+              </Button>
+            }
+          />
+        </div>
         {fallback}
       </>
     )
   }
-  if (!spec)
-    return (
-      <>
-        <Alert className="mb-4" type="info" showIcon message={fallbackNotice('missing')} action={retryDefinition} />
-        {fallback}
-      </>
-    )
-  if (!hasDashboardRows(rows))
-    return (
-      <>
-        <Alert className="mb-4" type="info" showIcon message={fallbackNotice('empty')} action={retryDefinition} />
-        {fallback}
-      </>
-    )
+
+  const panels = rows.flatMap((row) => row.panels)
+  const switches = (
+    <div className="flex flex-wrap gap-2">
+      {panels.map((panel) => {
+        const visible = hiddenPanels[panel.id] !== false
+        return (
+          <Button
+            key={panel.id}
+            className="max-w-full !h-auto !whitespace-normal [overflow-wrap:anywhere]"
+            size="small"
+            icon={visible ? <Check size={14} className="text-info" /> : <Minus size={14} className="text-ink-weak" />}
+            aria-pressed={visible}
+            onClick={() => setHiddenPanels((current) => ({ ...current, [panel.id]: current[panel.id] === false }))}
+          >
+            {panel.title}
+          </Button>
+        )
+      })}
+    </div>
+  )
 
   return (
     <>
@@ -225,14 +242,17 @@ export function DashboardPanels({
       {variables.length ? (
         <Panel className="mb-4">
           <PanelBody>
-            <div className="flex flex-wrap gap-3">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-3">
               {variables.map((variable) => {
                 const options = buildVariableOptions(variableQuery.data?.[variable.name] || variable.options || [], variable.includeAll)
                 return (
-                  <div key={variable.name} className="flex min-w-0 flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
+                  <div
+                    key={variable.name}
+                    className="grid min-w-0 grid-cols-[fit-content(40%)_minmax(0,1fr)] items-center gap-2 [overflow-wrap:anywhere]"
+                  >
                     <Typography.Text type="secondary">{variable.label || variable.name}</Typography.Text>
                     <Select
-                      className="w-40 max-w-full"
+                      className="w-full min-w-0"
                       aria-label={variable.label || variable.name}
                       value={values[variable.name]}
                       disabled={!options.length}
@@ -247,29 +267,52 @@ export function DashboardPanels({
           </PanelBody>
         </Panel>
       ) : null}
-      <div className="mb-3 flex flex-wrap gap-2">
-        {rows
-          .flatMap((row) => row.panels)
-          .map((panel) => {
-            const visible = hiddenPanels[panel.id] !== false
-            return (
-              <Button
-                key={panel.id}
-                className="max-w-full !h-auto !whitespace-normal [overflow-wrap:anywhere]"
-                size="small"
-                type={visible ? 'primary' : 'default'}
-                aria-pressed={visible}
-                onClick={() => setHiddenPanels((current) => ({ ...current, [panel.id]: current[panel.id] === false ? true : false }))}
-              >
-                {panel.title}
-              </Button>
-            )
-          })}
+      <div className="mb-3">
+        {panels.length > 6 ? (
+          <details>
+            <summary className="cursor-pointer text-ink-weak">
+              选择面板 · 已显示 {panels.filter((panel) => hiddenPanels[panel.id] !== false).length} / {panels.length}
+            </summary>
+            <div className="mt-2">{switches}</div>
+          </details>
+        ) : (
+          switches
+        )}
       </div>
       {rendered.map((row, rowIndex) => (
         <RowPanels key={row.name + '-' + rowIndex} name={row.name} panels={row.panels} values={values} byPanel={byPanel} />
       ))}
     </>
+  )
+}
+
+// Query status describes the entire target. Template variables are resolved only on each individual series.
+function targetLabel(target: DashboardTarget, index: number) {
+  const label = target.legend || target.name
+  return label.includes('{{') ? `序列 ${index + 1}` : label
+}
+
+function PanelStatus({ panel, results }: { panel: DynamicPanel; results: TargetResult[] }) {
+  const first = results[0]
+  if (!first) return null
+  const statuses = results.map((result, index) => (
+    <TargetStatus key={index} target={result} label={panel.targets[index] ? targetLabel(panel.targets[index], index) : panel.title} />
+  ))
+  // Once the entire panel is ready, keep individual completion times available without repeating them above the chart.
+  if (!results.every((result) => result.isSuccess)) return <div className="mb-2">{statuses}</div>
+  if (results.length === 1) {
+    return (
+      <div className="mb-2">
+        <TargetStatus target={first} label={panel.title} showLabel={false} />
+      </div>
+    )
+  }
+  const latest = Math.max(...results.map((result) => result.dataUpdatedAt))
+  return (
+    <details className="mb-2">
+      <summary className="cursor-pointer text-xs text-ink-weak">上次成功 {formatDate(new Date(latest).toISOString(), true)}</summary>
+      <div className="mt-1">{statuses}</div>
+    </details>
   )
 }
 
@@ -295,12 +338,10 @@ function RowPanels({
             className="min-w-0"
             style={{ gridColumn: compact ? '1 / -1' : `span ${Math.min(12, Math.round(panelSpan(panel) / 2))}` }}
           >
-            <Panel>
+            <Panel className="h-full [overflow-wrap:anywhere]">
               <PanelBody>
                 <Section title={panel.title}>
-                  {byPanel.get(panel.id)?.map((result, i) => (
-                    <TargetStatus key={i} target={result} label={panel.targets[i]?.legend || panel.targets[i]?.name || panel.title} />
-                  ))}
+                  <PanelStatus panel={panel} results={byPanel.get(panel.id) ?? []} />
                   {byPanel.get(panel.id)?.every((result) => !result.dataUpdatedAt) ? null : panel.type === 'graph' ? (
                     panel.state.series.length ? (
                       <EChart
@@ -322,29 +363,7 @@ function RowPanels({
                       <EmptyState text="暂无监控数据" minHeight={220} />
                     )
                   ) : panel.type === 'table' ? (
-                    <Table
-                      size="small"
-                      rowKey={(_row, index) => String(index)}
-                      dataSource={panel.tableRows}
-                      pagination={{ pageSize: 8, hideOnSinglePage: true }}
-                      columns={panel.tableColumns.map((column) => ({
-                        title: tableColumnLabel(panel, column),
-                        dataIndex: column,
-                        key: column,
-                        render: (_value: unknown, row: Record<string, unknown>) => {
-                          const text = tableCell(panel, column, row)
-                          const href = tableLink(panel, column, row, values)
-                          return href ? (
-                            <a href={href} target="_blank" rel="noreferrer">
-                              {text}
-                            </a>
-                          ) : (
-                            text
-                          )
-                        },
-                      }))}
-                      locale={{ emptyText: '暂无数据' }}
-                    />
+                    <DashTable panel={panel} values={values} compact={compact} />
                   ) : (
                     <DashStats panel={panel} values={values} />
                   )}
@@ -358,16 +377,65 @@ function RowPanels({
   )
 }
 
+function DashTable({ panel, values, compact }: { panel: DynamicPanel; values: Record<string, string>; compact: boolean }) {
+  if (compact && !panel.tableRows.length) return <EmptyState text="暂无监控数据" minHeight={120} />
+  const cell = (column: string, row: Record<string, unknown>) => {
+    const text = tableCell(panel, column, row)
+    const href = tableLink(panel, column, row, values)
+    return href ? (
+      <a href={href} target="_blank" rel="noreferrer">
+        {text}
+      </a>
+    ) : (
+      text
+    )
+  }
+  return (
+    <Table<{ key: number; cells: Record<string, unknown> }>
+      size="small"
+      dataSource={panel.tableRows.map((cells, key) => ({ key, cells }))}
+      pagination={{ pageSize: 8, hideOnSinglePage: true, simple: compact, showSizeChanger: false }}
+      showHeader={!compact}
+      scroll={compact ? undefined : { x: 'max-content' }}
+      tableLayout={compact ? 'fixed' : undefined}
+      columns={
+        compact
+          ? [
+              {
+                key: 'values',
+                render: (_, { cells }) => (
+                  <dl className="m-0 grid gap-2">
+                    {panel.tableColumns.map((column) => (
+                      <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2" key={column}>
+                        <dt className="text-ink-weak">{tableColumnLabel(panel, column)}</dt>
+                        <dd className="m-0">{cell(column, cells)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                ),
+              },
+            ]
+          : panel.tableColumns.map((column) => ({
+              title: tableColumnLabel(panel, column),
+              key: column,
+              render: (_, { cells }) => cell(column, cells),
+            }))
+      }
+      locale={{ emptyText: '暂无数据' }}
+    />
+  )
+}
+
 function DashStats({ panel, values }: { panel: DynamicPanel; values: Record<string, string> }) {
   if (!panel.stats.length) return <EmptyState text="暂无监控数据" minHeight={120} />
   return (
-    <Space wrap>
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-3">
       {panel.stats.map((stat) => {
         const href = stat.value === null ? '' : statLink(panel, stat.value, values)
         const formatted = formatMetric(stat.value, panel.unit)
         const body = (
           <Statistic
-            title={panel.stats.length === 1 && stat.name === panel.title ? undefined : stat.name}
+            title={panel.stats.length === 1 && (stat.name === panel.title || !panel.targets[0]?.legend) ? undefined : stat.name}
             value={stat.value === null ? '无数据' : formatted.value}
             suffix={stat.value === null ? undefined : formatted.unit}
           />
@@ -380,7 +448,7 @@ function DashStats({ panel, values }: { panel: DynamicPanel; values: Record<stri
           <div key={stat.name}>{body}</div>
         )
       })}
-    </Space>
+    </div>
   )
 }
 

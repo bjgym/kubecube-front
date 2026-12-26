@@ -25,7 +25,7 @@ import {
   receiverProblem,
 } from '@/domain/alertmanager'
 import { alertmanagerConfigDefinition } from './AlertRulePage'
-import { AlertScope, AlertDeleteDialog, CompactAlertRow, type AlertTarget } from './AlertScope'
+import { AlertScope, AlertDeleteDialog, AlertListFailure, CompactAlertRow, type AlertTarget } from './AlertScope'
 import { SavedChannelTest } from './SavedChannelTest'
 import { record, userFacingError } from '../shared'
 
@@ -353,12 +353,14 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
             </div>
           }
           end={
-            <>
-              <Bell size={14} />
-              <Typography.Text type="secondary">
-                {configs.length} 个{resourceLabel}
-              </Typography.Text>
-            </>
+            failedWithoutData ? null : (
+              <>
+                <Bell size={14} />
+                <Typography.Text type="secondary">
+                  {configs.length} 个{resourceLabel}
+                </Typography.Text>
+              </>
+            )
           }
         />
         <Table
@@ -371,7 +373,7 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
           pagination={{ pageSize: 10, hideOnSinglePage: true, simple: compact, showSizeChanger: false }}
           locale={{
             emptyText: failedWithoutData ? (
-              <ErrorState
+              <AlertListFailure
                 title={`${resourceLabel}加载失败`}
                 description={
                   record(configsQuery.error).status === 403

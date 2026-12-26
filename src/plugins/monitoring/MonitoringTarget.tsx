@@ -35,12 +35,13 @@ export function usePromTargets(prefix: string[], targets: Target[], rangeMinutes
   })
 }
 export type TargetResult = ReturnType<typeof usePromTargets>[number]
-export function TargetStatus({ target, label }: { target: TargetResult; label: string }) {
+export function TargetStatus({ target, label, showLabel = true }: { target: TargetResult; label: string; showLabel?: boolean }) {
   return (
     <>
       {target.isError ? (
         <Alert
-          className="mb-2"
+          className="!my-2 !flex-wrap gap-y-2 [overflow-wrap:anywhere]"
+          classNames={{ actions: 'basis-full !ms-0 text-right' }}
           type="warning"
           showIcon
           message={label + ' 加载失败'}
@@ -52,8 +53,8 @@ export function TargetStatus({ target, label }: { target: TargetResult; label: s
           }
         />
       ) : null}
-      <Typography.Text className="block" type="secondary">
-        {label} ·{' '}
+      <Typography.Text className="block !text-xs [overflow-wrap:anywhere]" type="secondary">
+        {showLabel ? label + ' · ' : ''}
         {target.dataUpdatedAt
           ? '上次成功 ' + formatDate(new Date(target.dataUpdatedAt).toISOString(), true)
           : target.isPending
