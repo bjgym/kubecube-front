@@ -130,7 +130,9 @@ export function PlatformAssistant({
     try {
       const args = { ...intent.arguments }
       if (intent.tool === 'list_namespaces' && !args.cluster && ctx.scope?.cluster) args.cluster = ctx.scope.cluster
+      const account = ctx.auth?.user?.AccountId
       const outcome = await client.callTool(intent.tool, args)
+      if (account !== ctx.auth?.user?.AccountId) return
       const summary = describeToolOutcome(outcome)
       const confirmation = outcome.ok ? confirmationOf(outcome.result) : null
       let navigationText = ''
@@ -142,7 +144,8 @@ export function PlatformAssistant({
       const prefill = outcome.navigation?.prefill ?? confirmation?.prefill
       if (outcome.ok && target) {
         opened = await ctx.router.navigate(target.path)
-        if (opened && prefill) stageDraft(ctx.auth?.user?.AccountId || '', target.path, confirmation?.action || intent.tool, prefill)
+        if (opened && account && account === ctx.auth?.user?.AccountId && (prefill || confirmation))
+          stageDraft(account, target.path, confirmation?.action || intent.tool, prefill || {})
         navigationText = opened
           ? `已自动打开${target.label ? `「${target.label}」` : ` ${target.path}`}。`
           : `页面跳转未完成：${target.path}（可能有未保存的修改）。`

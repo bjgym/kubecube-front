@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useCallback, useState, type ReactNode } from 'react'
+import { PlatformDraftNotice } from '@/domain/console-draft'
 import { ContentWidthContext } from './use-media-query.ts'
 import { contributionKey } from './ui-service.ts'
 import { useSlot } from './slot.tsx'
@@ -67,7 +68,10 @@ export function PageShell({
           <div className="shell-scopebar-inner">{scopeBar}</div>
         </div>
       )}
-      <PageContent>{children}</PageContent>
+      <PageContent>
+        <PlatformDraftNotice />
+        {children}
+      </PageContent>
     </div>
   )
 }
