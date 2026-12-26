@@ -1,3 +1,4 @@
+import { ToolArgumentsDialog } from './ToolArgumentsDialog'
 import type { Context } from '@deepseek-ai/cordis'
 import { Alert, Button, Collapse, Drawer, Input, Modal, Space, Typography } from 'antd'
 import { ArrowRight, Bot, RefreshCw } from 'lucide-react'
@@ -23,6 +24,9 @@ interface AssistantMessage {
   text: string
   tone?: 'info' | 'success' | 'error'
   detail?: string
+  path?: string
+  filters?: string
+  prefill?: Record<string, unknown>
 }
 
 const quickPrompts = ['查看集群', '查看租户', '查看项目', '查看命名空间', '查看资源组', '查看资源会话', '查看权限申请']
@@ -64,6 +68,7 @@ export function PlatformAssistant({
   const [open, setOpen] = useState(false)
   const [messages, setMessages] = useState<AssistantMessage[]>([welcome])
   const [input, setInput] = useState('')
+  const [selectedTool, setSelectedTool] = useState<PlatformMcpTool>()
   const [sending, setSending] = useState(false)
   const [tools, setTools] = useState<PlatformMcpTool[]>([])
   const [toolsLoading, setToolsLoading] = useState(false)
@@ -122,23 +127,38 @@ export function PlatformAssistant({
 
   const invokeTool = async (intent: Extract<AssistantIntent, { kind: 'tool' }>) => {
     try {
-      const outcome = await client.callTool(intent.tool, intent.arguments)
+      const args = { ...intent.arguments }
+      if (intent.tool === 'list_namespaces' && !args.cluster && ctx.scope?.cluster) args.cluster = ctx.scope.cluster
+      const outcome = await client.callTool(intent.tool, args)
       const summary = describeToolOutcome(outcome)
       const confirmation = outcome.ok ? confirmationOf(outcome.result) : null
       let navigationText = ''
+      let opened = false
       // A prepare_* tool answers the form to open instead of performing the
       // write. The navigation metadata normally carries that path; when only the
       // structured confirmation is present, open its consolePath explicitly.
       const target = outcome.navigation ?? (confirmation ? { path: confirmation.consolePath, label: confirmation.summary } : null)
+      const prefill = outcome.navigation?.prefill ?? confirmation?.prefill
       if (outcome.ok && target) {
-        const opened = await ctx.router.navigate(target.path)
+        opened = await ctx.router.navigate(target.path)
         navigationText = opened
           ? `已自动打开${target.label ? `「${target.label}」` : ` ${target.path}`}。`
           : `页面跳转未完成：${target.path}（可能有未保存的修改）。`
       }
       append({
         role: 'assistant',
-        text: [summary, navigationText].filter(Boolean).join(' '),
+        text: [
+          !outcome.ok ? '当前账号 ' + (ctx.auth?.user?.AccountId || '未识别') + ' · 平台 RBAC 实时校验' : '',
+          args.cluster ? '查询集群 · ' + String(args.cluster) : '',
+          summary,
+          navigationText,
+          confirmation ? (opened ? '表单入口已打开，待补全和人工提交。' : '草稿待核对，尚未提交。') : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+        path: target?.path,
+        prefill,
+        filters: /permission|audit/.test(intent.tool) ? JSON.stringify(args) : undefined,
         tone: outcome.ok ? (target || confirmation ? 'success' : 'info') : 'error',
         detail: formatToolOutcomeDetail(outcome),
       })
@@ -148,45 +168,55 @@ export function PlatformAssistant({
   }
 
   const confirmDangerous = (intent: Extract<AssistantIntent, { kind: 'tool' }>, tool: PlatformMcpTool) => {
-    Modal.confirm({
-      title: '确认执行平台操作',
-      content: (
-        <div className="grid gap-2">
-          <Typography.Text>
-            工具：{toolLabel(tool, intent.tool)}（{intent.tool}）
-          </Typography.Text>
-          {tool.description ? <Typography.Text type="secondary">{tool.description}</Typography.Text> : null}
-          <Typography.Text>参数</Typography.Text>
-          <pre className="max-h-[180px] overflow-auto rounded-sm bg-lane p-2 font-mono text-xs">
-            {JSON.stringify(intent.arguments, null, 2)}
-          </pre>
-          <Typography.Text type="secondary">该工具没有声明为只读；平台仍会按当前用户的实时 RBAC 进行授权。确认后才会调用。</Typography.Text>
-        </div>
-      ),
-      okText: '确认执行',
-      cancelText: '取消',
-      okButtonProps: { danger: true },
-      onOk: async () => {
-        setSending(true)
-        try {
-          await invokeTool(intent)
-        } finally {
-          setSending(false)
-        }
-      },
-      onCancel: () => append({ role: 'assistant', text: `已取消调用 ${intent.tool}。`, tone: 'info' }),
+    return new Promise<boolean>((resolve) => {
+      Modal.confirm({
+        title: '确认执行平台操作',
+        content: (
+          <div className="grid gap-2">
+            <Typography.Text>
+              工具：{toolLabel(tool, intent.tool)}（{intent.tool}）
+            </Typography.Text>
+            {tool.description ? <Typography.Text type="secondary">{tool.description}</Typography.Text> : null}
+            <Typography.Text>参数</Typography.Text>
+            <pre className="max-h-[180px] overflow-auto rounded-sm bg-lane p-2 font-mono text-xs">
+              {JSON.stringify(intent.arguments, null, 2)}
+            </pre>
+            <Typography.Text type="secondary">
+              该工具没有声明为只读；平台仍会按当前用户的实时 RBAC 进行授权。确认后才会调用。
+            </Typography.Text>
+          </div>
+        ),
+        okText: '确认执行',
+        cancelText: '取消',
+        okButtonProps: { danger: true },
+        onOk: () => {
+          resolve(true)
+        },
+        onCancel: () => {
+          resolve(false)
+        },
+      })
     })
   }
 
   const sendMessage = async (raw: string) => {
     const text = raw.trim()
-    if (!text || sending) return
+    if (!text || sending || toolsLoading || !tools.length) return
     setMessages((current) => [...current, { id: nextMessageId(), role: 'user', text }])
     setSending(true)
     try {
       const history: AssistantHistoryMessage[] = messages.map((message) => ({ role: message.role, text: message.text }))
-      const intents = await planner({ message: text, tools, history })
-      for (const intent of intents) {
+      let source = planner === planPlatformAssistant ? '本地规划' : '自定义规划'
+      const intents = await planner({
+        message: text,
+        tools,
+        history,
+        onSource: (value) => {
+          source = value
+        },
+      })
+      append({ role: 'assistant', text: '本轮 · ' + source + ' · ' + intents.length + ' 步' })
+      for (const [index, intent] of intents.entries()) {
         if (intent.kind === 'message') {
           append({ role: 'assistant', text: intent.text, tone: 'info' })
           continue
@@ -197,9 +227,14 @@ export function PlatformAssistant({
           continue
         }
         if (toolNeedsConfirmation(tool)) {
-          setSending(false)
-          confirmDangerous(intent, tool)
-          return
+          append({
+            role: 'assistant',
+            text: '第 ' + (index + 1) + ' 步待确认 · ' + intent.tool + '，后续 ' + (intents.length - index - 1) + ' 步尚未执行',
+          })
+          if (!(await confirmDangerous(intent, tool))) {
+            append({ role: 'assistant', text: '已取消调用 ' + intent.tool + '。后续 ' + (intents.length - index - 1) + ' 步未执行。' })
+            return
+          }
         }
         await invokeTool(intent)
       }
@@ -211,6 +246,7 @@ export function PlatformAssistant({
   }
 
   const submitComposer = () => {
+    if (sending || toolsLoading || !tools.length || !input.trim()) return
     const text = input
     setInput('')
     void sendMessage(text)
@@ -273,6 +309,7 @@ export function PlatformAssistant({
               />
             </div>
           ) : null}
+          {toolsLoading ? <Typography.Text role="status">正在加载平台工具…</Typography.Text> : null}
           {toolsError ? (
             <Alert
               type="warning"
@@ -301,6 +338,21 @@ export function PlatformAssistant({
               ) : (
                 <div key={message.id} className="grid max-w-[94%] gap-1.5">
                   <div className={`rounded-md border px-3 py-2 text-sm ${bubbleTone(message.tone)}`}>{message.text}</div>
+                  {message.path ? (
+                    <Space wrap>
+                      <Button size="small" onClick={() => void ctx.router.navigate(message.path!)}>
+                        打开目标页
+                      </Button>
+                      <Typography.Text copyable>{message.path}</Typography.Text>
+                    </Space>
+                  ) : null}
+                  {message.prefill ? (
+                    <div>
+                      待确认草稿 · 其余字段请在表单中填写
+                      <Typography.Paragraph copyable>{JSON.stringify(message.prefill)}</Typography.Paragraph>
+                    </div>
+                  ) : null}
+                  {message.filters ? <Typography.Text copyable>筛选条件 {message.filters}</Typography.Text> : null}
                   {message.detail ? (
                     <details className="rounded-md border border-line-soft bg-surface p-2">
                       <summary className="cursor-pointer text-xs text-ink-weak">查看工具返回</summary>
@@ -316,7 +368,12 @@ export function PlatformAssistant({
 
           <Space wrap>
             {quickPrompts.map((prompt) => (
-              <Button key={prompt} size="small" disabled={toolsLoading || !tools.length} onClick={() => void sendMessage(prompt)}>
+              <Button
+                key={prompt}
+                size="small"
+                disabled={sending || toolsLoading || !tools.length}
+                onClick={() => void sendMessage(prompt)}
+              >
                 {prompt}
               </Button>
             ))}
@@ -330,7 +387,7 @@ export function PlatformAssistant({
               autoSize={{ minRows: 2, maxRows: 4 }}
               aria-label="平台助手输入"
               onPressEnter={(event) => {
-                if (!event.shiftKey) {
+                if (!event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault()
                   submitComposer()
                 }
@@ -342,7 +399,7 @@ export function PlatformAssistant({
                 type="primary"
                 icon={<ArrowRight size={14} />}
                 loading={sending}
-                disabled={!input.trim() || toolsLoading}
+                disabled={!input.trim() || toolsLoading || !tools.length}
                 onClick={submitComposer}
               >
                 发送
@@ -350,16 +407,29 @@ export function PlatformAssistant({
             </div>
           </div>
 
+          {selectedTool ? (
+            <ToolArgumentsDialog
+              tool={selectedTool}
+              onClose={() => setSelectedTool(undefined)}
+              onSubmit={(args) => {
+                const tool = selectedTool
+                setSelectedTool(undefined)
+                void sendMessage('/tool ' + tool.name + ' ' + JSON.stringify(args))
+              }}
+            />
+          ) : null}
           <Collapse
             size="small"
             items={[
               {
                 key: 'tools',
                 label: `可用平台工具（${tools.length}）`,
-                children: tools.length ? (
+                children: toolsLoading ? (
+                  '正在加载平台工具…'
+                ) : tools.length ? (
                   <Space wrap>
                     {tools.map((tool) => (
-                      <Button key={tool.name} size="small" onClick={() => void sendMessage(`/tool ${tool.name} {}`)}>
+                      <Button key={tool.name} size="small" disabled={sending || toolsLoading} onClick={() => setSelectedTool(tool)}>
                         {toolLabel(tool, tool.name)}
                       </Button>
                     ))}

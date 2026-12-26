@@ -9,6 +9,7 @@ export interface AssistantHistoryMessage {
 }
 
 export interface AssistantPlannerInput {
+  onSource?: (value: string) => void
   message: string
   tools: PlatformMcpTool[]
   history: AssistantHistoryMessage[]
@@ -112,7 +113,10 @@ export const planPlatformAssistant: (input: AssistantPlannerInput) => AssistantI
 
   const subject = text.replace(/\b(?:tenant|cluster|namespace|group|phase)\s*[=:]\s*["']?[^\s"'，,;；]+/gi, ' ')
   const lower = subject.toLowerCase()
-  const rule = rules.find((candidate) => candidate.test(subject, lower))
+  const matches = rules.filter((candidate) => names.has(candidate.tool) && candidate.test(subject, lower))
+  if (matches.length > 1)
+    return [{ kind: 'message', text: '识别到多个查询目标，请在工具目录分别核对范围：' + matches.map((m) => m.tool).join('、') }]
+  const rule = matches[0]
   if (rule && names.has(rule.tool)) {
     return [{ kind: 'tool', tool: rule.tool, arguments: rule.args(text) }]
   }
@@ -169,7 +173,7 @@ export function describeToolOutcome(outcome: PlatformMcpToolOutcome): string {
     return `当前平台用户：${result.user}${typeof result.mode === 'string' ? `（${result.mode}）` : ''}。`
   }
   if (typeof result.path === 'string') {
-    return `已打开 ${typeof result.label === 'string' && result.label ? result.label : result.path}。`
+    return `目标页面 · ${typeof result.label === 'string' && result.label ? result.label : result.path}。`
   }
   if (typeof outcome.result === 'string') return outcome.result
   return '平台工具已返回结果。'

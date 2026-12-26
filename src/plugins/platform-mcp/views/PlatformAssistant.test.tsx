@@ -180,4 +180,45 @@ describe('PlatformAssistant', () => {
     await waitFor(() => expect(screen.getByText('当前为本地规划模式')).toBeTruthy())
     expect(screen.getByText(/未配置可用的平台 LLM/)).toBeTruthy()
   })
+  it('preserves the new draft while a previous plan is pending', async () => {
+    const { client } = fakeClient()
+    let finish: () => void = () => {}
+    const waiting = new Promise<[]>((resolve) => {
+      finish = () => resolve([])
+    })
+    render(<PlatformAssistant ctx={fakeContext().ctx} client={client} planner={() => waiting} />)
+    fireEvent.click(screen.getByRole('button', { name: '打开 KubeCube 助手' }))
+    const submit = await screen.findByRole('button', { name: '查看集群' })
+    await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(submit)
+    const input = screen.getByLabelText('平台助手输入') as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: 'second' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter', keyCode: 13 })
+    expect(input.value).toBe('second')
+    await act(async () => finish())
+  })
+  it.each([true, false])('resumes the plan only after a positive answer (%s)', async (approval) => {
+    const confirm = vi.spyOn(Modal, 'confirm').mockReturnValue({ destroy: vi.fn(), update: vi.fn() })
+    const { client, callTool } = fakeClient()
+    render(
+      <PlatformAssistant
+        ctx={fakeContext().ctx}
+        client={client}
+        planner={() => ['list_clusters', 'update_user', 'list_clusters'].map((tool) => ({ kind: 'tool' as const, tool, arguments: {} }))}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '打开 KubeCube 助手' }))
+    const submit = await screen.findByRole('button', { name: '查看集群' })
+    await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(submit)
+    await waitFor(() => expect(confirm).toHaveBeenCalled())
+    expect(callTool).toHaveBeenCalledTimes(1)
+    const config = confirm.mock.calls[0][0]
+    await act(async () => {
+      if (approval) await config.onOk?.()
+      else await config.onCancel?.()
+    })
+    expect(callTool).toHaveBeenCalledTimes(approval ? 3 : 1)
+    if (!approval) expect(await screen.findByText(/已取消调用.*后续 1 步未执行/)).toBeTruthy()
+  })
 })

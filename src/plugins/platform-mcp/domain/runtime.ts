@@ -126,6 +126,7 @@ export function createAssistantPlanner(options: {
         pageContext: options.pageContext?.(),
       })
     } catch {
+      input.onSource?.('运行时不可用，已回退到本地规划')
       return fallback(input)
     }
     const declared = new Set(input.tools.map((tool) => tool.name))
@@ -154,7 +155,11 @@ export function createAssistantPlanner(options: {
       out.push({ kind: 'message', text: plan.text })
     }
     out.push(...intents)
-    if (!out.length) return fallback(input)
+    if (!out.length) {
+      input.onSource?.('本地规划')
+      return fallback(input)
+    }
+    input.onSource?.(plan.mode === 'llm' ? '平台模型' : '本地规划')
     return out
   }
 }
