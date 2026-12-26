@@ -339,7 +339,7 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
   return (
     <div
       className={position ? 'plugin-console-anchor' : undefined}
-      style={position && { left: `clamp(8px, ${position.left}px, 100vw - 56px)`, top: `clamp(48px, ${position.top}px, 100dvh - 56px)` }}
+      style={position && { left: `clamp(72px, ${position.left}px, 100vw - 56px)`, top: `clamp(48px, ${position.top}px, 100dvh - 56px)` }}
       data-testid="plugin-console"
     >
       <Popover

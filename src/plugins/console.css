@@ -20,6 +20,10 @@
   touch-action: none;
 }
 
+body:has(.ant-modal-wrap:not([style*='display: none']), .ant-drawer-open) .plugin-console-fab {
+  visibility: hidden;
+}
+
 .plugin-console-fab:hover {
   background: var(--color-hover);
   box-shadow: var(--shadow-hover);

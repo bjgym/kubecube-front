@@ -292,8 +292,7 @@ test('workloads list, create, detail, YAML editor, YAML composer and CRD pages',
 
   await page.goto(`/control/deployments/list?${scope}`)
   const cloud = page.locator('.shell-sidebar').getByRole('button', { name: '云环境', exact: true })
-  await expect(cloud).toHaveAttribute('aria-expanded', 'false')
-  await cloud.click()
+  await expect(cloud).toHaveAttribute('aria-expanded', 'true')
   await page.locator('.shell-sidebar').getByRole('button', { name: 'YAML 编排', exact: true }).click()
   await expect(page.getByRole('dialog').filter({ hasText: 'YAML 编排' })).toBeVisible()
   await expect(page.getByText('目标集群：production-shanghai', { exact: false })).toBeVisible()
@@ -552,6 +551,10 @@ test('the header adoption entry offers the namespaces nobody owns', async ({ pag
 
   await dialog.getByRole('button', { name: '确认纳管', exact: true }).click()
   await expect(page.getByText('空间已纳管', { exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: '进入空间' })).toHaveAttribute(
+    'href',
+    '/control/deployments/list?tenant=digital-retail&project=online-business&cluster=production-shanghai&namespace=legacy-import',
+  )
 
   // The row that was unmanaged is a space now: it carries the project and offers
   // the release rather than a second adoption.
@@ -696,6 +699,10 @@ test('workspace and control rails keep their own menu groups and collapse indepe
   const workspaceLabels = ['基准环境', '智能体环境', '智能体申请中心']
 
   await expect(cloud).toBeVisible()
+  await expect(cloud).toHaveAttribute('aria-expanded', 'true')
+  await expect(sidebar.getByRole('button', { name: 'Deployments', exact: true })).toHaveAttribute('aria-current', 'page')
+  await expect(sidebar.getByText('无状态应用', { exact: true })).toBeVisible()
+  await cloud.click()
   await expect(cloud).toHaveAttribute('aria-expanded', 'false')
   for (const label of workspaceLabels) {
     await expect(sidebar.getByRole('button', { name: label, exact: true })).toHaveCount(0)
@@ -838,6 +845,10 @@ test('mobile workspace remains inside the viewport and exposes the four scope le
   await page.goto(`/control/deployments/list?${scope}`)
   await page.getByRole('button', { name: '当前工作空间', exact: true }).click()
   const controlDrawer = page.getByRole('dialog')
+  const identity = controlDrawer.locator('[data-test="scope-identity"]')
+  for (const value of ['digital-retail', 'online-business', 'production-shanghai', 'online-shop'])
+    await expect(identity).toContainText(value)
+  await expect(page.locator('.plugin-console-fab')).toBeHidden()
   await expect(controlDrawer.locator('.scope-drawer-field').filter({ hasText: '租户' })).toBeVisible()
   await expect(controlDrawer.locator('.scope-drawer-field').filter({ hasText: '项目' })).toBeVisible()
   await expect(controlDrawer.locator('.scope-drawer-field').filter({ hasText: '集群' })).toBeVisible()

@@ -2,6 +2,7 @@ import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { message, Avatar, Drawer, Dropdown, Segmented, Select, Tag, Tooltip } from 'antd'
 import { Monitor, Moon, RefreshCw, Sun, UserRound, X } from 'lucide-react'
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { scopeChangePath, type ScopeField } from '@/router/scope-transition'
 import { compactNavigation, useMediaQuery } from '@/shell/use-media-query'
 import { useAuthState } from '@/shell/auth-service.ts'
 import { useT } from '@/shell/i18n/react.tsx'
@@ -206,7 +207,10 @@ function ScopeFields({
     if (field === 'cluster') void ctx.scope.setCluster(value)
     if (field === 'namespace') void ctx.scope.setNamespace(value)
   }
+  const currentPath = ctx.router.path
+  const route = { path: currentPath, params: ctx.router.resolve(currentPath)?.params }
   const field = (
+    key: ScopeField,
     label: ReactNode,
     value: string,
     options: Array<{ label: ReactNode; value: string; disabled?: boolean; title?: string }>,
@@ -221,7 +225,12 @@ function ScopeFields({
         placeholder={typeof label === 'string' ? label : ''}
         loading={scope.loading}
         disabled={disabled || scope.loading}
-        options={options}
+        options={options.map((item) => {
+          const path = scopeChangePath(key, route)
+          if (item.value === value || path === currentPath) return item
+          const next = path === '/namespace' ? (ctx.i18n.locale === 'en' ? 'Workspace overview' : '空间总览') : path
+          return { ...item, title: [item.title, (ctx.i18n.locale === 'en' ? 'Go to ' : '切换后前往 ') + next].filter(Boolean).join(' · ') }
+        })}
         onChange={onChange}
         showSearch
         optionFilterProp="label"
@@ -233,6 +242,7 @@ function ScopeFields({
   return (
     <>
       {field(
+        'tenant',
         t('header.scope_tenant'),
         scope.tenant,
         scope.tenants.map((item) => ({ label: resourceLabel(item), value: item.metadata.name })),
@@ -240,6 +250,7 @@ function ScopeFields({
         (value) => set('tenant', value),
       )}
       {field(
+        'project',
         t('header.scope_project'),
         scope.project,
         scope.projects.map((item) => ({ label: resourceLabel(item), value: item.metadata.name })),
@@ -249,6 +260,7 @@ function ScopeFields({
       {tenantProjectOnly ? null : (
         <>
           {field(
+            'cluster',
             t('header.scope_cluster'),
             scope.cluster,
             scope.clusters.map((item) => clusterTargetOption(item, `${clusterLabel(item)}${clusterIsRestricted(item) ? '（受限）' : ''}`)),
@@ -256,6 +268,7 @@ function ScopeFields({
             (value) => set('cluster', value),
           )}
           {field(
+            'namespace',
             t('header.scope_namespace'),
             scope.allNamespaces ? ALL_NAMESPACES : scope.namespace,
             [
@@ -322,12 +335,30 @@ function ScopeBar({ ctx }: { ctx: Context }) {
       <Drawer
         title={t('header.scope')}
         placement="bottom"
-        size={tenantProjectOnly ? 'min(300px, 90dvh)' : 'min(468px, 90dvh)'}
+        size={tenantProjectOnly ? 'min(395px, 90dvh)' : 'min(620px, 90dvh)'}
         open={mobile && drawerOpen}
         onClose={() => setDrawerOpen(false)}
         closable={{ placement: 'end' }}
         closeIcon={<X size={18} />}
       >
+        <div className="mb-3 break-all text-xs text-ink-sub" data-test="scope-identity">
+          <div>
+            {t('header.scope_tenant')} · {currentTenant ? resourceLabel(currentTenant) : ''} ({scope.tenant || '—'})
+          </div>
+          <div>
+            {t('header.scope_project')} · {currentProject ? resourceLabel(currentProject) : ''} ({scope.project || '—'})
+          </div>
+          {!tenantProjectOnly && (
+            <>
+              <div>
+                {t('header.scope_cluster')} · {clusterText} ({scope.cluster || '—'})
+              </div>
+              <div>
+                {t('header.scope_namespace')} · {namespaceText}
+              </div>
+            </>
+          )}
+        </div>
         <div className="scope-drawer-fields">
           <ScopeFields ctx={ctx} scope={scope} drawer tenantProjectOnly={tenantProjectOnly} />
         </div>

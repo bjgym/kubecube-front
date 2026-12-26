@@ -75,7 +75,7 @@ export function NavGroup({
 }) {
   const [choice, setChoice] = useState<{ route: string; open: boolean }>()
   const open =
-    navProps.area === 'platform' && navProps.containsActive
+    (navProps.area === 'platform' || navProps.area === 'control') && navProps.containsActive
       ? choice?.route === navProps.current
         ? choice.open
         : true
