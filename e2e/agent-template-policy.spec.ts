@@ -30,6 +30,7 @@ async function chooseTag(page: Page, dialog: Locator, field: string, value: stri
   await select.locator('input').first().fill(value)
   await page.keyboard.press('Enter')
   await expect(select).toContainText(value)
+  await expect(select.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false')
 }
 
 test('a resource group carries and edits a template policy', async ({ page }) => {

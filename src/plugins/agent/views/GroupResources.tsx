@@ -30,6 +30,7 @@ import { SectionTitle } from '@/shell/components/primitives'
 import { useCompactLayout } from '@/shell/use-media-query'
 import { userFacingError } from '../../shared'
 import { useAgentAccess } from '../use-access'
+import { GroupTagSelect } from './GroupTagSelect'
 import './group-resources.css'
 
 function MemberSource({ row }: { row: AgentMemberTreeRow }) {
@@ -433,7 +434,6 @@ function ResourcePicker({
   const namespace = group.metadata.namespace || ''
   const defaultKind = initial.kind || (restricted ? 'Deployment' : MEMBER_KINDS[0])
   const [declaring, setDeclaring] = useState(false)
-  const [optionsOpen, setOptionsOpen] = useState(false)
   const [manual, setManual] = useState(Boolean(initial.kind || initial.name))
   const [form, setForm] = useState({
     apiVersion: initial.apiVersion || MEMBER_API_VERSION_BY_KIND[defaultKind] || MEMBER_API_VERSIONS[0],
@@ -467,8 +467,6 @@ function ResourcePicker({
         : '没有找到可添加的资源，可手动录入。'
 
   const chooseObjects = (values: string[]) => {
-    // A multi-select popup would otherwise cover the compact dialog's submit button.
-    setOptionsOpen(false)
     const names = [...new Set(values.map((value) => value.trim()).filter(Boolean))]
     // Do not change the type of an already typed name when adding another candidate.
     const typed = names.some((value) => !byKey.has(value))
@@ -581,22 +579,15 @@ function ResourcePicker({
             </Typography.Text>
           }
         >
-          <Select
-            mode="tags"
+          <GroupTagSelect
             aria-label="搜索可添加的资源"
-            open={optionsOpen}
-            onOpenChange={setOptionsOpen}
             value={form.names}
             options={candidateOptions}
             onChange={chooseObjects}
-            tokenSeparators={[',', '，', '\n']}
             allowClear
             loading={candidatesQuery.isLoading}
             className="w-full"
             showSearch={{
-              onSearch: (value) => {
-                if (value) setOptionsOpen(true)
-              },
               filterOption: (input, option) => {
                 const candidate = byKey.get(String(option?.value || ''))
                 return candidate ? memberCandidateMatches(candidate, input) : true
