@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/http'
 import type { AgentEnvApi } from '@/plugins/agentenv/domain/api'
@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   getAIEnvironmentOptions: vi.fn(),
   createAIEnvironment: vi.fn(),
   listAIEnvironmentTasks: vi.fn(),
+  getAIEnvironmentTask: vi.fn(),
   stopAIEnvironment: vi.fn(),
   retryAIEnvironment: vi.fn(),
   renewAIEnvironment: vi.fn(),
@@ -30,9 +31,32 @@ const options = {
   maxTTLSeconds: 604800,
   unlimitedAllowed: true,
   defaultTemplateId: 7,
+  models: [
+    { provider_id: 42, provider_name: '团队接入', model: 'chat-v1' },
+    { provider_id: 42, provider_name: '团队接入', model: 'code-v2' },
+    { provider_id: 41, provider_name: '平台接入', model: 'chat-v1' },
+  ],
   templates: [
-    { id: 9, name: 'browser-tools', runtime_image: 'runtime:browser', default_ttl_minutes: 240, browser_enabled: true },
-    { id: 7, name: 'builtin-agent-runtime', runtime_image: 'runtime:test', default_ttl_minutes: 120, browser_enabled: false },
+    {
+      id: 9,
+      name: 'browser-tools',
+      runtime_image: 'runtime:browser',
+      default_ttl_minutes: 240,
+      browser_enabled: true,
+      llm_provider_id: 42,
+      llm_model: 'code-v2',
+      model_hint: '来自运行时模板',
+    },
+    {
+      id: 7,
+      name: 'builtin-agent-runtime',
+      runtime_image: 'runtime:test',
+      default_ttl_minutes: 120,
+      browser_enabled: false,
+      llm_provider_id: 41,
+      llm_model: 'chat-v1',
+      model_hint: '来自平台配置',
+    },
   ],
 }
 const environment = {
@@ -41,6 +65,8 @@ const environment = {
   name: 'ai-dev',
   template_id: 7,
   template_name: 'builtin-agent-runtime',
+  llm_provider_id: 41,
+  llm_model: 'chat-v1',
   environment_id: 'runtime-1',
   owner_user: 'alice',
   state: 'ready',
@@ -90,6 +116,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.resetAllMocks()
 })
 
@@ -97,11 +124,20 @@ describe('AI working environments in the agent environment console', () => {
   it('lists multiple independent records in the current namespace without querying resource groups', async () => {
     api.listAIEnvironments.mockResolvedValue([
       environment,
-      { ...environment, id: 'ai-2', name: 'ai-docs', environment_id: undefined, state: 'stopped' },
+      {
+        ...environment,
+        id: 'ai-2',
+        name: 'ai-docs',
+        environment_id: undefined,
+        state: 'stopped',
+        llm_provider_id: undefined,
+        llm_model: undefined,
+      },
     ])
     renderView()
     expect(await screen.findByText('ai-dev')).toBeTruthy()
     expect(screen.getByText('ai-docs')).toBeTruthy()
+    expect(screen.getByText('chat-v1')).toBeTruthy()
     expect(screen.getAllByRole('button', { name: '打开 AI 工作台' })).toHaveLength(1)
     expect(api.listAIEnvironments).toHaveBeenCalledWith(workspace, expect.anything())
     expect(groups.listResourceGroups).not.toHaveBeenCalled()
@@ -114,6 +150,8 @@ describe('AI working environments in the agent environment console', () => {
     renderView()
     const dialog = await openCreateDialog()
     await waitFor(() => expect(selectField('template').textContent).toContain('builtin-agent-runtime'))
+    expect(selectField('model').textContent).toContain('chat-v1 · 平台接入')
+    expect(dialog.getByText('来自平台配置')).toBeTruthy()
     expect(selectField('ttl').textContent).toContain('2 小时')
     expect(api.getAIEnvironmentOptions).toHaveBeenCalledWith(workspace, expect.anything())
     expect(dialog.queryByText(/资源组|目标应用|只读分析|试用副本/)).toBeNull()
@@ -124,7 +162,14 @@ describe('AI working environments in the agent environment console', () => {
     fireEvent.change(input, { target: { value: ' ai-dev ' } })
     fireEvent.click(submit)
     await waitFor(() =>
-      expect(api.createAIEnvironment).toHaveBeenCalledWith({ ...workspace, name: 'ai-dev', templateId: 7, ttlSeconds: 7200 }),
+      expect(api.createAIEnvironment).toHaveBeenCalledWith({
+        ...workspace,
+        name: 'ai-dev',
+        templateId: 7,
+        ttlSeconds: 7200,
+        llmProviderId: 41,
+        llmModel: 'chat-v1',
+      }),
     )
     expect(await screen.findByText('ai-dev')).toBeTruthy()
     expect(groups.listResourceGroups).not.toHaveBeenCalled()
@@ -136,7 +181,11 @@ describe('AI working environments in the agent environment console', () => {
     renderView()
     const dialog = await openCreateDialog()
     await waitFor(() => expect(selectField('template').textContent).toContain('builtin-agent-runtime'))
+    await choose('model', 'chat-v1 · 团队接入')
+    expect(dialog.getByText('手动选择')).toBeTruthy()
     await choose('template', 'browser-tools')
+    expect(selectField('model').textContent).toContain('code-v2 · 团队接入')
+    expect(dialog.getByText('来自运行时模板')).toBeTruthy()
     await waitFor(() => expect(selectField('ttl').textContent).toContain('4 小时'))
     await choose('ttl', '8 小时')
     await choose('template', 'builtin-agent-runtime')
@@ -145,7 +194,14 @@ describe('AI working environments in the agent environment console', () => {
     fireEvent.change(dialog.getByRole('textbox', { name: '环境名称' }), { target: { value: 'browser-dev' } })
     fireEvent.click(dialog.getByRole('button', { name: /创\s*建/ }))
     await waitFor(() =>
-      expect(api.createAIEnvironment).toHaveBeenCalledWith({ ...workspace, name: 'browser-dev', templateId: 9, ttlSeconds: 28800 }),
+      expect(api.createAIEnvironment).toHaveBeenCalledWith({
+        ...workspace,
+        name: 'browser-dev',
+        templateId: 9,
+        ttlSeconds: 28800,
+        llmProviderId: 42,
+        llmModel: 'code-v2',
+      }),
     )
   })
 
@@ -159,10 +215,56 @@ describe('AI working environments in the agent environment console', () => {
     expect(api.getAIEnvironmentOptions).toHaveBeenCalledWith({ ...workspace, namespace: 'team-b' }, expect.anything())
     await choose('template', 'browser-tools')
     expect(selectField('template').textContent).toContain('browser-tools')
+    await choose('model', 'chat-v1 · 团队接入')
     await choose('namespace', 'team-a')
     await waitFor(() => expect(selectField('template').textContent).toContain('builtin-agent-runtime'))
+    expect(selectField('model').textContent).toContain('chat-v1 · 平台接入')
     expect(api.getAIEnvironmentOptions).toHaveBeenLastCalledWith({ ...workspace, namespace: 'team-a' }, expect.anything())
     expect(selectField('ttl').textContent).toContain('2 小时')
+  })
+
+  it('requires a manual provider and model when the template default is unavailable', async () => {
+    api.getAIEnvironmentOptions.mockResolvedValue({
+      ...options,
+      templates: options.templates.map((template) => ({
+        ...template,
+        llm_provider_id: undefined,
+        llm_model: undefined,
+        model_required: true,
+        model_hint: '模板指定的模型不可用，请重新选择。',
+      })),
+    })
+    api.createAIEnvironment.mockResolvedValue(environment)
+    renderView()
+    const dialog = await openCreateDialog()
+    expect(await dialog.findByText('模板指定的模型不可用，请重新选择。')).toBeTruthy()
+    fireEvent.change(dialog.getByRole('textbox', { name: '环境名称' }), { target: { value: 'manual-model' } })
+    const submit = dialog.getByRole('button', { name: /创\s*建/ })
+    expect(submit.hasAttribute('disabled')).toBe(true)
+    await choose('model', 'chat-v1 · 团队接入')
+    expect(dialog.getByText('手动选择')).toBeTruthy()
+    expect(dialog.queryByText('模板指定的模型不可用，请重新选择。')).toBeNull()
+    fireEvent.click(submit)
+    await waitFor(() =>
+      expect(api.createAIEnvironment).toHaveBeenCalledWith({
+        ...workspace,
+        name: 'manual-model',
+        templateId: 7,
+        ttlSeconds: 7200,
+        llmProviderId: 42,
+        llmModel: 'chat-v1',
+      }),
+    )
+  })
+
+  it('blocks creation when the workspace has no available models, even with a template default', async () => {
+    api.getAIEnvironmentOptions.mockResolvedValue({ ...options, models: [] })
+    renderView()
+    const dialog = await openCreateDialog()
+    expect(await dialog.findByText('当前空间暂无可用模型')).toBeTruthy()
+    fireEvent.change(dialog.getByRole('textbox', { name: '环境名称' }), { target: { value: 'without-model' } })
+    expect(dialog.getByRole('button', { name: /创\s*建/ }).hasAttribute('disabled')).toBe(true)
+    expect(api.createAIEnvironment).not.toHaveBeenCalled()
   })
 
   it('shows a workspace denial once without reporting a lifetime error or retrying the request', async () => {
@@ -212,6 +314,55 @@ describe('AI working environments in the agent environment console', () => {
     renderView({ restricted: true })
     expect(screen.getByRole('button', { name: '新建 AI 工作环境' }).hasAttribute('disabled')).toBe(true)
     expect((await screen.findByRole('button', { name: '重新启动' })).hasAttribute('disabled')).toBe(true)
+  })
+
+  it('follows the newest live task on reopen, retries a failed detail request and stops polling after completion', async () => {
+    const live = { id: 'run-2', created_at: environment.created_at, prompt_or_command: '查看工具版本', status: 'running' }
+    const done = { ...live, status: 'passed', log_summary: '版本检查完成' }
+    api.listAIEnvironmentTasks.mockResolvedValue([live])
+    api.getAIEnvironmentTask
+      .mockRejectedValueOnce(new Error('暂时无法获取最新任务状态'))
+      .mockResolvedValueOnce({ ...live, log_summary: '正在检查版本' })
+      .mockResolvedValue(done)
+    renderView()
+    const open = await screen.findByRole('button', { name: '打开 AI 工作台' })
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    fireEvent.click(open)
+    const dialog = within(await screen.findByRole('dialog', { name: 'AI 工作台' }))
+    const warning = within((await dialog.findByText('任务状态读取失败')).closest('[role="alert"]') as HTMLElement)
+    expect(warning.getByText('暂时无法获取最新任务状态')).toBeTruthy()
+    expect(api.getAIEnvironmentTask).toHaveBeenCalledWith('ai-1', 'run-2', expect.anything())
+    expect(api.getAIEnvironmentTask).toHaveBeenCalledTimes(1)
+    fireEvent.click(warning.getByRole('button', { name: /重\s*试/ }))
+    expect(await dialog.findByText('正在检查版本')).toBeTruthy()
+    expect(dialog.queryByText('任务状态读取失败')).toBeNull()
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    expect(await dialog.findByText('版本检查完成')).toBeTruthy()
+    expect(dialog.getByText(/run-2 · 已完成/)).toBeTruthy()
+    await act(() => vi.advanceTimersByTimeAsync(12_000))
+    expect(api.getAIEnvironmentTask).toHaveBeenCalledTimes(3)
+    expect(api.listAIEnvironmentTasks).toHaveBeenCalledTimes(1)
+  })
+
+  it('automatically retries an initial detail failure and never fetches completed history in a loop', async () => {
+    const live = { id: 'run-2', created_at: environment.created_at, prompt_or_command: '查看目录', status: 'queued' }
+    const completed = { ...live, id: 'run-3', status: 'passed', log_summary: '历史结果' }
+    api.listAIEnvironmentTasks.mockResolvedValue([completed, live, { ...live, id: 'run-1', status: 'running' }])
+    api.getAIEnvironmentTask.mockRejectedValueOnce(new Error('连接中断')).mockResolvedValue(live)
+    renderView()
+    const open = await screen.findByRole('button', { name: '打开 AI 工作台' })
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    fireEvent.click(open)
+    const dialog = within(await screen.findByRole('dialog', { name: 'AI 工作台' }))
+    expect(await dialog.findByText('连接中断')).toBeTruthy()
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+    await waitFor(() => expect(dialog.queryByText('连接中断')).toBeNull())
+    expect(api.getAIEnvironmentTask).toHaveBeenCalledTimes(2)
+    expect(api.getAIEnvironmentTask).toHaveBeenLastCalledWith('ai-1', 'run-2', expect.anything())
+    await choose('task', 'run-3')
+    expect(await dialog.findByText('历史结果')).toBeTruthy()
+    await act(() => vi.advanceTimersByTimeAsync(12_000))
+    expect(api.getAIEnvironmentTask).toHaveBeenCalledTimes(2)
   })
 
   it('opens workbench tasks by the stable AI environment ID and protects an existing prompt', async () => {

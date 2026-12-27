@@ -104,7 +104,7 @@ function EnvironmentList({ context, namespaces }: { context: AgentEnvContext; na
             size="small"
             dataSource={rows}
             pagination={false}
-            scroll={{ x: 1080 }}
+            scroll={{ x: 1260 }}
             columns={[
               {
                 title: '环境名称',
@@ -134,6 +134,7 @@ function EnvironmentList({ context, namespaces }: { context: AgentEnvContext; na
                   </div>
                 ),
               },
+              { title: '运行模型', dataIndex: 'llm_model', width: 180, render: (value) => value || '—' },
               { title: '所有者', dataIndex: 'owner_user', width: 120 },
               {
                 title: '到期时间',
