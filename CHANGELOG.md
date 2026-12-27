@@ -8,6 +8,8 @@
 
 ## Feature
 
+- 资源组 opens on the selected group's resources. Expand a resource to see what it brings into the group, or open 组规则 for access settings and integrations. The group menu lets authorized users edit the display name and description or delete an empty group after checking dependencies. Session records, including those needed for rebuilding ended sessions, block deletion.
+
 - AI 工作环境 under 智能体环境 lists independent environments by workspace and owner. Users can create several environments in one namespace and manage tasks, renewals, restarts and removal by environment ID. Deploy the matching agentenv API and database migration 0021 with this console. Stop any migrated environment marked 待清理 to revoke its previous session before restarting it.
 
 - Frontend v1.3.17-multi supports per-repository branch and commit overrides and collapsible runtime settings. The environment list shows the runtime Pod on hover and keeps reset actions behind the preview dialog.

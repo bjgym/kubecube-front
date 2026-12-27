@@ -11,7 +11,6 @@ import { useAuthState } from '@/shell/auth-service'
 import { useScopeState } from '@/shell/scope-service'
 import { NavGroup, NavItem } from '../shared'
 import type { NavMenuProps, PageProps } from '@/shell/ui-service'
-import { ResourceGroupDetailView } from './views/ResourceGroupDetailView'
 import {
   AGENT_APPROVALS_PATH,
   AGENT_GROUPS_PATH,
@@ -19,7 +18,6 @@ import {
   AGENT_POLICIES_PATH,
   AGENT_SESSIONS_PATH,
   agentGroupSessionsPath,
-  agentTabPath,
 } from './paths'
 
 export { AGENT_APPROVALS_PATH, AGENT_GROUPS_PATH, AGENT_PATH, AGENT_POLICIES_PATH, AGENT_SESSIONS_PATH } from './paths'
@@ -57,7 +55,15 @@ function useRouterLocation(ctx: Context): { path: string; query: string } {
 // current cluster so they can hide the surfaces grain does not have (manual
 // authorizations, permission requests and change approvals) and state the
 // limit themselves; the page itself is no longer refused.
-function AgentStandalonePage({ ctx, surface }: { ctx: Context; surface?: AgentTab }) {
+function AgentStandalonePage({
+  ctx,
+  surface,
+  selection,
+}: {
+  ctx: Context
+  surface?: AgentTab
+  selection?: { namespace: string; name: string }
+}) {
   const scope = useScopeState()
   const router = useRouterLocation(ctx)
   const currentCluster = scope.clusters.find((cluster) => cluster.clusterName === scope.cluster)
@@ -67,6 +73,7 @@ function AgentStandalonePage({ ctx, surface }: { ctx: Context; surface?: AgentTa
       api={agentApi}
       search={router.query}
       surface={surface}
+      selection={selection}
       restricted={clusterIsRestricted(currentCluster)}
       scopeReady={scope.initialized || Boolean(scope.error)}
       scope={{
@@ -103,7 +110,7 @@ function AgentNavItem({ navProps, tab }: { navProps: NavMenuProps; tab: AgentTab
   return <NavItem navProps={navProps} path={surface.path} label={surface.label} icon={surface.icon} />
 }
 
-/** The route wrapper: it owns the back navigation and the detail page's actions. */
+/** Keep old session links working and select the requested group in the workspace. */
 function ResourceGroupDetailRoute({ ctx, namespace, name }: { ctx: Context; namespace: string; name: string }) {
   const scope = useScopeState()
   const { query } = useRouterLocation(ctx)
@@ -112,7 +119,6 @@ function ResourceGroupDetailRoute({ ctx, namespace, name }: { ctx: Context; name
     if (legacySessions) void ctx.router.replace(agentGroupSessionsPath(query, namespace, name))
   }, [ctx, legacySessions, query, namespace, name])
   if (legacySessions) return null
-  const currentCluster = scope.clusters.find((cluster) => cluster.clusterName === scope.cluster)
   if (!scope.cluster || !namespace || !name) {
     return (
       <Alert
@@ -123,18 +129,7 @@ function ResourceGroupDetailRoute({ ctx, namespace, name }: { ctx: Context; name
       />
     )
   }
-  return (
-    <ResourceGroupDetailView
-      api={agentApi}
-      namespace={namespace}
-      name={name}
-      cluster={scope.cluster}
-      scopeNamespaces={scope.namespaces.map((namespace) => namespace.metadata.name)}
-      restricted={clusterIsRestricted(currentCluster)}
-      ctx={ctx}
-      onBack={() => void ctx.router.navigate(agentTabPath('groups', query, { focus: null }), { preserveQuery: false })}
-    />
-  )
+  return <AgentStandalonePage ctx={ctx} surface="groups" selection={{ namespace, name }} />
 }
 
 export const agentPlugin: Plugin.Object<void> = {
@@ -186,7 +181,7 @@ export const agentPlugin: Plugin.Object<void> = {
       path: '/control/agent/resource-groups/:namespace/:name',
       area: 'workspace',
       label: '资源组详情',
-      showScope: false,
+      showScope: true,
       policy: { feature: 'mcp' },
       component: (props: PageProps) => (
         <ResourceGroupDetailRoute ctx={ctx} namespace={props.params.namespace || ''} name={props.params.name || ''} />

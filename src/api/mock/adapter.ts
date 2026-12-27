@@ -550,6 +550,8 @@ function mockAccessDenied(verb: string, resource: string, subresource?: string):
     (verb === 'create' && full === 'resourcegroups/members' && denied('kubecube-mock-deny-member-declare')) ||
     (verb === 'delete' && full === 'resourcegroups/members' && denied('kubecube-mock-deny-member-release')) ||
     (verb === 'create' && full === 'resourcegroups' && denied('kubecube-mock-deny-group-create')) ||
+    (verb === 'patch' && full === 'resourcegroups' && denied('kubecube-mock-deny-group-patch')) ||
+    (verb === 'delete' && full === 'resourcegroups' && denied('kubecube-mock-deny-group-delete')) ||
     (verb === 'create' && full === 'agentsessions' && denied('kubecube-mock-deny-session-create')) ||
     (verb === 'create' && full === 'agentpermissions' && denied('kubecube-mock-deny-permission-create'))
   )
@@ -2432,6 +2434,14 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     }
     if (method === 'PATCH') {
       if (!source) fail(config, 404, `资源组 ${name} 不存在`, 'NotFound')
+      if (mockAccessDenied('patch', 'resourcegroups')) fail(config, 403, '没有编辑资源组的权限', 'Forbidden')
+      const metadata = record(data.metadata)
+      if (
+        (metadata.uid && metadata.uid !== source.metadata.uid) ||
+        (metadata.resourceVersion && metadata.resourceVersion !== source.metadata.resourceVersion)
+      ) {
+        fail(config, 409, '资源组已变化，请刷新后重试', 'Conflict')
+      }
       if (grain) {
         const patchSpec = record(data.spec)
         if (text(patchSpec.cluster) && text(patchSpec.cluster) !== grain.clusterName)
@@ -2462,6 +2472,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     }
     if (method === 'DELETE') {
       if (!source) fail(config, 404, `资源组 ${name} 不存在`, 'NotFound')
+      if (mockAccessDenied('delete', 'resourcegroups')) fail(config, 403, '没有删除资源组的权限', 'Forbidden')
       const index = resourceGroups.indexOf(source)
       if (index >= 0) resourceGroups.splice(index, 1)
       return response(config, null)
@@ -2563,6 +2574,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       name,
       namespace: ns,
       uid: `rg-${name}-${Date.now().toString(36)}`,
+      resourceVersion: '1',
       creationTimestamp: new Date().toISOString(),
     }
     createdGroup.spec = {

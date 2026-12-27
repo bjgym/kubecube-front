@@ -79,19 +79,29 @@ test('group detail previews a Helm release and confirms the binding with the rev
   await recordHelmBindingRequests(page)
 
   const policy = page.locator('[data-test="group-access-policy"]')
+  await expect(policy).toBeHidden()
+  await page.locator('[data-test="open-group-rules"]').click()
   await expect(policy).toBeVisible()
   await expect(policy.getByText('权限上限', { exact: true }).first()).toBeVisible()
   await expect(policy.getByText('默认读取', { exact: true }).first()).toBeVisible()
   await expect(policy.getByText('操作上限', { exact: true }).first()).toBeVisible()
   await expect(policy.getByText('关联的 Helm Release', { exact: true }).first()).toBeVisible()
 
-  // The basic read-policy entry still opens from the group detail.
+  // Legacy groups without an explicit read policy inherit three read classes.
+  await expect(policy.locator('[data-test="group-rule-read"]')).toContainText('基本信息、事件、日志（系统默认）')
   await policy.locator('[data-test="edit-group-read-policy"]').click()
   const readDialog = page.locator('.ant-modal').filter({ hasText: '编辑默认读取' })
   await expect(readDialog).toBeVisible()
+  await expect(readDialog.locator('[data-test="group-read-allow-members"]')).toBeChecked()
+  for (const content of ['basic', 'events', 'logs']) {
+    await expect(readDialog.locator(`[data-test="group-read-content-${content}"]`)).toBeChecked()
+  }
+  await expect(readDialog.locator('[data-test="group-read-content-yaml"]')).not.toBeChecked()
   await readDialog.getByRole('button', { name: /取\s*消/ }).click()
   await expect(readDialog).toBeHidden()
 
+  await expect(policy.locator('[data-test="bind-helm-release"]')).toBeHidden()
+  await policy.locator('[data-test="group-rule-helm"]').click()
   await policy.locator('[data-test="bind-helm-release"]').click()
   const dialog = page.locator('.ant-modal').filter({ hasText: '关联已有的 Helm Release' })
   await expect(dialog).toBeVisible()

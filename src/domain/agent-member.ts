@@ -16,16 +16,6 @@ import type { AgentMemberCandidate, AgentMemberRef, AgentMemberView } from '@/ty
 export const MEMBER_API_VERSIONS = ['app.kubecube.io/v1', 'apps/v1', 'v1', 'batch/v1', 'networking.k8s.io/v1'] as const
 export const MEMBER_KINDS = ['AgentEnvironment', 'Deployment', 'StatefulSet', 'ConfigMap', 'Service'] as const
 
-export const DECLARE_MEMBER_HINT =
-  '添加只会给已有的环境锚点、Kubernetes 资源或自定义资源打上本组标签，不会创建对象；一次可以添加多个成员。环境锚点下的运行时、服务、Secret 等资源会随锚点自动加入，任何成员的下级对象也会随上级自动纳入。一个对象最多属于一个资源组。'
-
-/** How the member table folds derived rows under the declared rows they came with. */
-export const MEMBER_LIST_DISPLAY_HINT = '默认只展示手动添加的成员；展开行可查看随其自动纳入的下级对象。'
-
-/** What "对象" means when the dialog asks for a name. */
-export const MEMBER_OBJECT_EXPLANATION =
-  '对象是集群里已经存在的命名空间资源：可以是环境锚点（AgentEnvironment，名称为环境 ID），也可以是 Deployment、StatefulSet、ConfigMap、Service 等 Kubernetes 资源，或集群已安装的自定义资源。可以从候选列表中搜索并选择多个，也可以选择资源类型与 API 版本后直接输入对象名称（多个可用逗号或换行分隔）；这里只建立成员归属关系，不会创建对象，也不会改动环境里的部署、服务或镜像。'
-
 /** The API version that belongs to each kind the dialog offers as a first choice. */
 export const MEMBER_API_VERSION_BY_KIND: Record<string, string> = {
   AgentEnvironment: 'app.kubecube.io/v1',
@@ -146,7 +136,7 @@ export function filterMemberRows<T extends Pick<AgentMemberView, 'kind' | 'name'
       row.name,
       row.environmentName || '',
       row.derivedFrom || '',
-      row.class === 'declared' ? '手动添加 手动' : '自动纳入 自动',
+      row.class === 'declared' ? '直接加入 手动添加' : '自动纳入',
     ]
       .join(' ')
       .toLowerCase()
@@ -288,9 +278,9 @@ export function canRelease(memberClass: 'declared' | 'derived', _kind?: string):
 /** The message a release asks before it proceeds. */
 export function releaseMessage(kind: string, name: string): string {
   if (kind === 'AgentEnvironment') {
-    return `移除后将去掉 ${kind}/${name} 的本组标签，只解除环境与资源组的绑定；环境及其资源不会被删除，解绑后该环境对 AI 暂不可见，之后可以重新绑定。确定继续吗？`
+    return `解除 ${kind}/${name} 与本组的绑定后，依赖本组的会话可能失去访问权限。环境及其资源不会被删除，之后可以重新绑定。`
   }
-  return `移除后将去掉 ${kind}/${name} 的本组标签，对象本身不会被删除，它的下级资源也不再随它进入本组。确定继续吗？`
+  return `移出 ${kind}/${name} 后，依赖本组的会话可能失去访问权限。对象本身不会被删除。`
 }
 
 /** The object name a member row shows; anchors carry their environment display name. */

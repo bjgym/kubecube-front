@@ -230,7 +230,7 @@ export function GroupSandboxNetwork({ api, group, cluster }: { api: AgentApi; gr
               完全隔离
             </Button>
             <Button size="small" onClick={() => preset('group')} data-test="sandbox-preset-group">
-              允许组内互通与 DNS
+              允许访问组所在命名空间与 DNS
             </Button>
             <Button size="small" danger onClick={() => preset('all')} data-test="sandbox-preset-all">
               允许全部出站

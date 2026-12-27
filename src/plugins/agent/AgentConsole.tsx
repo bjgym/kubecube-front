@@ -1,12 +1,10 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { useQuery } from '@tanstack/react-query'
 import { Alert, Typography } from 'antd'
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import type { AgentApi } from '@/api/agent'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
 import { LoadingState } from '@/shell/components/feedback.tsx'
 import { useAuthState } from '@/shell/auth-service'
-import type { ResourceGroup } from '@/types/agent'
 import {
   agentApprovalFromSearch,
   agentApprovalKindsFor,
@@ -22,8 +20,7 @@ import {
 } from '@/domain/agent-navigation'
 import { AgentGrainNotice, AgentGrainUnsupportedTabNotice } from './GrainNotice'
 import { agentConsolePath, agentGroupDetailPath, agentGroupSessionsPath, agentTabPath } from './paths'
-import { agentGroupsQueryKey, agentListsAllNamespaces, listGroupsForScope, type AgentScope } from './scope'
-import { AgentGuide } from './views/AgentGuide'
+import { agentListsAllNamespaces, type AgentScope } from './scope'
 import { ApprovalsView } from './views/ApprovalsView'
 import { ChangeApprovalPolicyView } from './views/ChangeApprovalPolicyView'
 import { ResourceGroupsView } from './views/ResourceGroupsView'
@@ -38,6 +35,7 @@ export function AgentConsole({
   scope,
   search = '',
   surface,
+  selection,
   restricted = false,
   scopeReady = true,
 }: {
@@ -48,6 +46,7 @@ export function AgentConsole({
   search?: string
   /** The surface the active sidebar entry names; the root page falls back to the query. */
   surface?: AgentTab
+  selection?: { namespace: string; name: string }
   /** The current cluster is a namespace-grain member: readonly sessions and groups only. */
   restricted?: boolean
   /**
@@ -81,7 +80,6 @@ export function AgentConsole({
   // The approval queue still waits for a workspace bookmark to finish loading.
   // Under 全部空间 the namespace is empty, so only scopeReady releases it.
   const workspaceReady = clusterReady && Boolean(scope.namespace)
-  const [createGroupOpen, setCreateGroupOpen] = useState(false)
   const navigate = (path: string) => void ctx.router.navigate(path, { preserveQuery: false })
   const rawParams = new URLSearchParams(search.replace(/^\?/, ''))
   const requestedTab = rawParams.get('tab')
@@ -102,19 +100,6 @@ export function AgentConsole({
     void ctx.router.replace(target, { preserveQuery: false })
   }, [ctx, legacyLink, requestedTab, legacyGroup, legacyNamespace, search])
 
-  const groups = useQuery({
-    queryKey: agentGroupsQueryKey(scope),
-    queryFn: () => listGroupsForScope(api, scope),
-    enabled: clusterReady && activeTab === 'groups' && !legacyLink && !grainUnsupportedTab,
-  })
-  const openDetail = (group: ResourceGroup, focus?: string) =>
-    navigate(
-      agentGroupDetailPath(
-        group.metadata.namespace || scope.namespace,
-        group.metadata.name,
-        agentSearchWith(search, { focus: focus || null, group: null, view: null, session: null, sessionUID: null }),
-      ),
-    )
   // A legacy /control/agent bookmark keeps its root path while its query
   // changes, so opening a record never remounts the surface that owns its
   // local action state. A sidebar surface keeps its own path.
@@ -123,6 +108,24 @@ export function AgentConsole({
   }
 
   if (legacyLink) return <LoadingState text={requestedTab === 'sessions' ? '正在打开会话管理' : '正在打开资源组'} />
+
+  if ((selection || activeTab === 'groups') && clusterReady && !grainUnsupportedTab) {
+    return (
+      <section className="min-w-0 [overflow-wrap:anywhere]" data-testid="agent-console">
+        {restricted ? <AgentGrainNotice /> : null}
+        <ResourceGroupsView
+          key={[scope.tenant, scope.project, scope.cluster, scope.namespace, allNamespaces, restricted].join('/')}
+          ctx={ctx}
+          api={api}
+          scope={scope}
+          search={search}
+          selection={selection}
+          showList={allowedTabs.includes('groups')}
+          restricted={restricted}
+        />
+      </section>
+    )
+  }
 
   const descriptions: Record<AgentTab, string> = {
     groups: '用资源组限定 AI 可读取的对象范围。',
@@ -156,7 +159,6 @@ export function AgentConsole({
                 {allNamespaces ? (
                   <>
                     <Typography.Text strong>全部空间</Typography.Text>
-                    {activeTab === 'groups' ? '。资源组会列出当前范围的全部空间；新建前请先选择空间。' : null}
                   </>
                 ) : scope.namespace ? (
                   <Typography.Text className="inline-block max-w-full" code>
@@ -209,27 +211,6 @@ export function AgentConsole({
               search={search}
               onNavigate={navigate}
             />
-          ) : null}
-          {clusterReady && activeTab === 'groups' ? (
-            <>
-              {manager ? (
-                <AgentGuide
-                  groups={groups.data?.items}
-                  restricted={restricted}
-                  createDisabled={!scope.namespace}
-                  onCreateGroup={() => setCreateGroupOpen(true)}
-                  onOpenGroup={(group) => openDetail(group, 'members')}
-                />
-              ) : null}
-              <ResourceGroupsView
-                api={api}
-                scope={scope}
-                restricted={restricted}
-                onOpenDetail={openDetail}
-                createOpen={createGroupOpen}
-                onCreateOpenChange={setCreateGroupOpen}
-              />
-            </>
           ) : null}
           {!restricted && activeTab === 'approvals' && (!workspaceRequested || scopeReady || workspaceReady) ? (
             <ApprovalsView

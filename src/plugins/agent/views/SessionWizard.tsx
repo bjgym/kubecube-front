@@ -908,7 +908,7 @@ export function SessionWizard({
                       '/' +
                       encodeURIComponent(draft.groupName) +
                       '?' +
-                      new URLSearchParams({ cluster: groupCluster, namespace: groupNamespace })
+                      new URLSearchParams({ cluster: groupCluster, namespace: groupNamespace, focus: 'helm' })
                     }
                     onClick={() => setWaitingHelm(true)}
                   >

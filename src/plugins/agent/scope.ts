@@ -58,12 +58,15 @@ export function agentGroupsQueryKey(scope: AgentScope): unknown[] {
  * tenant or project manager who can read each of their spaces.
  */
 export async function listGroupsForScope(api: AgentApi, scope: AgentScope): Promise<AgentList<ResourceGroup>> {
-  if (!agentListsAllNamespaces(scope)) {
-    return api.listResourceGroups(scope.namespace, scope.cluster)
-  }
-  const pages = await Promise.all(scope.namespaces.map((namespace) => api.listResourceGroups(namespace, scope.cluster)))
-  return {
-    items: pages.flatMap((page) => page.items),
-    total: pages.reduce((total, page) => total + page.total, 0),
-  }
+  const namespaces = agentListsAllNamespaces(scope) ? scope.namespaces : [scope.namespace].filter(Boolean)
+  if (!scope.cluster || !namespaces.length) return { items: [], total: 0 }
+  // The pivot API can return groups for other clusters sharing this namespace.
+  const pages = await Promise.all(
+    namespaces.map(async (namespace) => {
+      const page = await api.listResourceGroups(namespace, scope.cluster)
+      return page.items.filter((group) => group.spec.cluster === scope.cluster && group.metadata.namespace === namespace)
+    }),
+  )
+  const items = pages.flat()
+  return { items, total: items.length }
 }

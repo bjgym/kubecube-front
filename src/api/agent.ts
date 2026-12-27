@@ -575,8 +575,10 @@ export const agentApi = {
   },
 
   // Authorizations.
-  async listAgentPermissions(namespace?: string): Promise<AgentList<AgentPermission>> {
-    return toAgentList<AgentPermission>(await request({ url: `${base}/agentpermissions`, params: namespace ? { namespace } : undefined }))
+  async listAgentPermissions(namespace?: string, options?: { silent?: boolean }): Promise<AgentList<AgentPermission>> {
+    return toAgentList<AgentPermission>(
+      await request({ url: `${base}/agentpermissions`, params: namespace ? { namespace } : undefined, silent: options?.silent }),
+    )
   },
   createAgentPermission: (input: AgentPermissionInput) =>
     request<AgentPermission>({

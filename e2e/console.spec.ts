@@ -1,5 +1,5 @@
 import { mkdir } from 'node:fs/promises'
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
 const pageErrors = new WeakMap<Page, string[]>()
 const scope = 'tenant=digital-retail&project=online-business&cluster=production-shanghai&namespace=online-shop'
@@ -32,10 +32,8 @@ async function login(page: Page, next = '/namespace') {
   await expect(page.url()).not.toContain('#')
 }
 
-async function expandAdvancedConfiguration(page: Page) {
-  // The group's advanced sections are folded behind an explicit toggle; AI
-  // working environments live on their own page under 智能体环境.
-  await page.getByRole('button', { name: '展开高级配置' }).click()
+async function openGroupRules(page: Page) {
+  await page.locator('[data-test="open-group-rules"]').click()
 }
 
 async function chooseScope(page: Page, label: string, option: string | RegExp) {
@@ -922,36 +920,33 @@ test('member management can change a role, disable the account and remove the me
 // could no longer declare a member or create a session. Each test walks one
 // flow against the mock adapter, which mirrors the platform's real refusals.
 
-test('the agent centre explains the setup flow before asking for its parts', async ({ page }) => {
+test('the resource workspace opens directly on resources and keeps setup and policy out of the list', async ({ page }) => {
   await login(page, `/control/agent/resource-groups?${scope}`)
-  const guide = page.locator('[data-test="agent-guide"]')
-  await expect(guide).toBeVisible()
-  await expect(guide.getByText('使用流程', { exact: true })).toBeVisible()
-  const action = guide.locator('[data-test="agent-guide-action"]')
-  await expect(action).toContainText('查看组成员')
-  await expect(guide.getByText('建资源组', { exact: true })).toBeVisible()
-  await expect(guide.getByText('添加成员', { exact: true })).toBeVisible()
-  await expect(guide.getByText('检查状态', { exact: true })).toBeVisible()
-  await expect(guide).not.toContainText('会话')
-  await action.click()
-  await expect(page).toHaveURL(/\/control\/agent\/resource-groups\/online-shop\/shop-web/)
-  expect(new URL(page.url()).searchParams.get('focus')).toBe('members')
+  await expect(page.locator('[data-test="group-shop-web"]')).toHaveAttribute('aria-current', 'true')
+  await expect(page.locator('[data-test="group-members"]')).toBeInViewport()
+  await expect(
+    page.locator('[data-test="agent-guide"], [data-test="permission-simulator"], [data-test="group-access-policy"]'),
+  ).toHaveCount(0)
   await expect(page.getByRole('heading', { name: '在线商城', exact: true })).toBeVisible()
-  await expect(page.locator('[data-test="group-members"]')).toBeVisible()
+  await expect(page.locator('[data-test="group-rule-summary"]')).toContainText('基本信息、事件、日志')
+  await page.getByLabel('筛选资源组或空间').fill('不存在')
+  await expect(page.getByText('没有匹配的资源组')).toBeVisible()
+  await expect(page.locator('[data-test="group-members"]')).toHaveCount(0)
+  await page.getByLabel('筛选资源组或空间').fill('在线')
+  await expect(page.locator('[data-test="group-shop-web"]')).toBeVisible()
+  await page.getByRole('button', { name: '仅未就绪' }).click()
+  await expect(page.locator('[data-test="group-shop-web"]')).toHaveCount(0)
 })
 
-test('an empty workspace starts its guide at creating the first resource group', async ({ page }) => {
+test('an empty workspace offers a short form for the first group', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('kubecube-mock-no-groups', '1'))
   await login(page, `/control/agent/resource-groups?${scope}`)
-  const guide = page.locator('[data-test="agent-guide"]')
-  await expect(guide).toBeVisible()
-  await expect(guide).toContainText('还没有资源组')
-  const action = guide.locator('[data-test="agent-guide-action"]')
-  await expect(action).toContainText('新建资源组')
-  await action.click()
+  await expect(page.getByText('当前范围还没有资源组')).toBeVisible()
+  await page.locator('[data-test="create-resource-group"]').click()
   const dialog = page.getByRole('dialog', { name: '新建资源组' })
-  await expect(dialog).toBeVisible()
-  await expect(dialog.getByText('资源组把要交给 AI 使用的对象圈在一起', { exact: true })).toBeVisible()
+  await expect(dialog.getByPlaceholder('如 shop-web')).toBeVisible()
+  await expect(dialog).toContainText('online-shop')
+  await expect(dialog.locator('[data-test="group-template-policy-fields"]')).toHaveCount(0)
   await dialog.getByRole('button', { name: /取\s*消/ }).click()
 })
 
@@ -965,29 +960,21 @@ test('agent group page names the declared members and the derived ones', async (
   await sidebar.getByRole('button', { name: '资源组', exact: true }).click()
   await expect(page).toHaveURL(/\/control\/agent\/resource-groups\?/)
 
-  const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
-  await expect(row).toContainText('手动 1')
-  await expect(row).toContainText('自动 8')
-  // The list status stays a compact phase indicator; condition prose lives on
-  // the group's detail page.
+  const row = page.locator('[data-test="group-shop-web"]')
+  await expect(row).toContainText('9 项资源')
   const phase = row.locator('.resource-group-status')
   await expect(phase).toHaveText('就绪')
   await expect(phase).toHaveAttribute('data-phase', 'Ready')
   await expect(phase).toHaveAttribute('data-tone', 'success')
-  await expect(phase.locator('.ant-tag')).toHaveCount(0)
   await expect(row).not.toContainText('可达清单')
-  const expand = row.getByRole('button', { name: '展开 shop-web 的成员', exact: true })
-  await expect(expand).toHaveAttribute('aria-expanded', 'false')
-  await expand.click()
-  await expect(row.getByRole('button', { name: '收起 shop-web 的成员', exact: true })).toHaveAttribute('aria-expanded', 'true')
-
   const list = page.locator('[data-test="member-list"]')
+  await expect(list).toContainText('直接加入 1 · 自动纳入 8')
   await expect(list).toBeVisible()
-  await expect(list.getByRole('button', { name: '添加成员', exact: true })).toBeInViewport()
+  await expect(list.getByRole('button', { name: '添加资源', exact: true })).toBeInViewport()
   await expect(list.locator('[data-test="member-search"]')).toBeInViewport()
   // The declared row is the environment anchor; every workload joins through
   // its owner chain and folds under it until someone expands the row.
-  await expect(list.locator('tr[data-row-key="AgentEnvironment/env-shop-web-prod"]')).toContainText('手动添加')
+  await expect(list.locator('tr[data-row-key="AgentEnvironment/env-shop-web-prod"]')).toContainText('下级 8 项')
   await expect(list.locator('tr[data-row-key="AgentEnvironment/env-shop-web-prod"]')).toContainText('在线商城生产环境')
   await expect(list.locator('tr[data-row-key="AgentEnvironment/env-shop-web-prod"]')).toContainText('env-shop-web-prod')
   await expect(list.getByRole('button', { name: /接入/ })).toHaveCount(0)
@@ -1009,8 +996,7 @@ test('agent group page names the declared members and the derived ones', async (
   )
   await expect(list.locator('tr[data-row-key="Deployment/shop-web"]')).toContainText('自动纳入')
   await expect(list.locator('tr[data-row-key="Deployment/shop-web"]')).toContainText('AgentEnvironment/env-shop-web-prod')
-  await expect(list.locator('tr[data-row-key="Deployment/shop-web"]')).toContainText('随上级')
-  await expect(list.locator('tr[data-row-key="Deployment/shop-web"]').getByRole('button', { name: '移除', exact: true })).toHaveCount(0)
+  await expect(list.locator('tr[data-row-key="Deployment/shop-web"]').getByRole('button', { name: '移出', exact: true })).toHaveCount(0)
   await expect(list.locator('tr[data-row-key^="ReplicaSet/"]').first()).toContainText('自动纳入')
   await expect(list.locator('tr[data-row-key^="ReplicaSet/"]').first()).toContainText('Deployment/shop-web')
   await expect(list.locator('tr').filter({ hasText: 'Pod' }).first()).toContainText('自动纳入')
@@ -1021,55 +1007,39 @@ test('agent group page names the declared members and the derived ones', async (
 test('a caller without member-addition permission sees why before the action', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('kubecube-mock-deny-member-declare', '1'))
   await login(page, `/control/agent/resource-groups?${scope}`)
-  const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
-  await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
 
   const list = page.locator('[data-test="member-list"]')
   await expect(list.getByText('没有添加成员的权限')).toBeVisible()
   await expect(list.getByText('resourcegroups/members')).toBeVisible()
-  await expect(list.getByRole('button', { name: '添加成员', exact: true })).toBeDisabled()
+  await expect(list.getByRole('button', { name: '添加资源', exact: true })).toBeDisabled()
   await screenshot(page, 'agent-member-permission-denied')
 })
 
-test('a resource group has a page of its own with its observed facts', async ({ page }) => {
+test('resource information and controller conditions remain available on demand', async ({ page }) => {
   await login(page, `/control/agent/resource-groups/online-shop/shop-web?${scope}`)
-  await expandAdvancedConfiguration(page)
-  const collapse = page.getByRole('button', { name: '收起高级配置' })
-  await expect(collapse).toBeInViewport()
-  await expect(collapse).toHaveAttribute('aria-expanded', 'true')
-  // The heading is the group's display name; the object name appears in the
-  // overview row, where it belongs.
-  await expect(page.getByRole('heading', { name: '在线商城', exact: true })).toBeVisible({ timeout: 60_000 })
-  // The overview states what the controller observed: a group without its UID
-  // cannot have members declared, and the page says so rather than offering a
-  // button that would be rejected.
-  await expect(page.getByText('组 UID', { exact: true })).toBeVisible()
-  await expect(page.getByText('默认会话模式', { exact: true })).toBeVisible()
-  // 「手动添加」is both an overview fact and the member-list source; the fact
-  // is the table's rowheader, which is the stable way to name it.
-  await expect(page.getByRole('rowheader', { name: '手动添加', exact: true })).toBeVisible()
-  // The member list is the same surface the list row expands into.
-  await expect(page.locator('[data-test="member-list"]')).toBeVisible()
-  await expect(page.locator('[data-test="member-list"] tr[data-row-key="AgentEnvironment/env-shop-web-prod"]')).toContainText('手动添加')
-  await expect(page.getByRole('heading', { name: 'AI 会话与接入', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: '在线商城', exact: true })).toBeVisible()
+  const resources = page.locator('[data-test="group-members"]')
+  await expect(resources).toBeInViewport()
+  await expect(resources.locator('tr[data-row-key="AgentEnvironment/env-shop-web-prod"]')).toContainText('在线商城生产环境')
   await expect(page.getByRole('button', { name: /定位会话|新建会话|接入 AI/ })).toHaveCount(0)
   await expect(page.locator('[data-member-access]')).toHaveCount(0)
-  await expect(page.locator('tr').filter({ hasText: 'sess-audit-readonly' })).toHaveCount(0)
+  await expect(page.getByText('组 UID', { exact: true })).toHaveCount(0)
+  await page.locator('[data-test="group-info"]').click()
+  const info = page.getByRole('dialog', { name: '资源组信息' })
+  for (const label of ['组 UID', '默认会话模式', '手动添加', '状态条件']) await expect(info.getByText(label, { exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await openGroupRules(page)
+  await expect(resources).toBeHidden()
+  await expect(page.locator('[data-test="group-rules"]')).toBeVisible()
+  await page.locator('[data-test="back-to-resources"]').click()
+  await expect(resources).toBeInViewport()
   await screenshot(page, 'agent-group-detail')
-  await collapse.click()
-  await expect(page.getByRole('button', { name: '展开高级配置' })).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.locator('[data-test="group-members"]')).toBeHidden()
-  await page.getByRole('button', { name: '定位组成员' }).click()
-  await expect(page.locator('[data-test="group-members"]')).toBeInViewport()
 })
 
 test('opening and reloading a resource group keeps its members separate from sessions', async ({ page }) => {
   await login(page, `/control/agent/resource-groups?${scope}`)
-  const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
-  // The whole row opens the group, not just the name link.
-  await row.getByText('production-shanghai', { exact: true }).click()
+  await page.locator('[data-test="group-shop-web"]').click()
   await expect(page).toHaveURL(/\/control\/agent\/resource-groups\/online-shop\/shop-web/)
-  await expandAdvancedConfiguration(page)
   await expect(page.getByRole('heading', { name: '在线商城', exact: true })).toBeVisible()
   await expect(page.locator('[data-test="group-members"]')).toBeVisible()
   await expect(page.locator('[data-test="create-session"]')).toHaveCount(0)
@@ -1077,7 +1047,6 @@ test('opening and reloading a resource group keeps its members separate from ses
   // The group page is URL state, so a reload stays on the same view.
   await page.reload()
   await expect(page.getByRole('heading', { name: '在线商城', exact: true })).toBeVisible()
-  await expandAdvancedConfiguration(page)
   await expect(page.locator('[data-test="group-members"]')).toBeVisible()
   await expect(page.locator('#agent-group-sessions')).toHaveCount(0)
 })
@@ -1160,8 +1129,8 @@ test('the agent centre lists every space when 全部空间 is selected', async (
   // 全部空间 is a readable scope for the group list. The old warning that
   // demanded a namespace hid rows that the per-namespace API can already read.
   await expect(page.getByText('请先选择集群', { exact: true })).toHaveCount(0)
-  await expect(page.getByText('资源组会列出当前范围的全部空间', { exact: false })).toBeVisible()
-  const groupRow = page.locator('tr').filter({ hasText: 'shop-web' }).first()
+  await expect(page.getByText('已显示全部空间的资源组', { exact: false })).toBeVisible()
+  const groupRow = page.locator('[data-test="group-shop-web"]')
   await expect(groupRow).toBeVisible()
   await expect(groupRow).toContainText('online-shop')
   await expect(page.getByRole('button', { name: '新建资源组', exact: true })).toBeDisabled()
@@ -1169,32 +1138,29 @@ test('the agent centre lists every space when 全部空间 is selected', async (
 
 test('adding a member refreshes the group row and its member list', async ({ page }) => {
   await login(page, `/control/agent/resource-groups?${scope}`)
-  const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
-  await expect(row).toContainText('手动 1')
-  await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
+  await expect(page.locator('[data-test="group-shop-web"]')).toContainText('9 项资源')
   const list = page.locator('[data-test="member-list"]')
-  await list.getByRole('button', { name: '添加成员', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: '添加成员' })
-  await expect(dialog.getByText('可以是环境锚点（AgentEnvironment', { exact: false })).toBeVisible()
+  await list.getByRole('button', { name: '添加资源', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '添加资源' })
+  await expect(dialog.getByText('下级资源将随上级自动纳入', { exact: false })).toBeVisible()
   const objectInput = dialog.locator('[data-test="declare-member-name"]')
   await objectInput.fill('env-order-preview')
   await objectInput.press('Enter')
-  await dialog.getByRole('button', { name: '添加成员', exact: true }).click()
+  await dialog.getByRole('button', { name: '添加到本组', exact: true }).click()
   await expect(page.getByText('已添加成员 AgentEnvironment/env-order-preview，控制器观测后状态会更新')).toBeVisible()
 
   // The mock applies the addition and writes the group's new counts; the
   // group list query must be refreshed too, not only the member list query.
-  await expect(page.locator('tr').filter({ hasText: 'shop-web' }).first()).toContainText('手动 2')
+  await expect(list).toContainText('直接加入 2')
+  await expect(page.locator('[data-test="group-shop-web"]')).toContainText('10 项资源')
   await expect(list.locator('tr[data-row-key="AgentEnvironment/env-order-preview"]')).toBeVisible()
 })
 
 test('the add-member dialog declares ordinary Kubernetes and custom resources', async ({ page }) => {
   await login(page, `/control/agent/resource-groups?${scope}`)
-  const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
-  await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
   const list = page.locator('[data-test="member-list"]')
-  await list.getByRole('button', { name: '添加成员', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: '添加成员' })
+  await list.getByRole('button', { name: '添加资源', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '添加资源' })
   const input = dialog.locator('[data-test="declare-member-name"]')
   const option = (label: string) =>
     page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: label }).first()
@@ -1208,36 +1174,27 @@ test('the add-member dialog declares ordinary Kubernetes and custom resources', 
   await input.fill('order-service')
   await option('Deployment / order-service').click()
 
-  await dialog.getByRole('button', { name: '添加成员', exact: true }).click()
+  await dialog.getByRole('button', { name: '添加到本组', exact: true }).click()
   await expect(page.getByText('已添加 2 个成员：LogConfig/shop-stdout、Deployment/order-service，控制器观测后状态会更新')).toBeVisible()
-  await expect(list.locator('tr[data-row-key="LogConfig/shop-stdout"]'))
-    .toContainText('LogConfig / shop-stdout')
-    .catch(async () => {
-      await expect(list.locator('tr[data-row-key="LogConfig/shop-stdout"]')).toContainText('LogConfig')
-    })
-  await expect(list.locator('tr[data-row-key="LogConfig/shop-stdout"]')).toContainText('手动添加')
+  const custom = list.locator('tr[data-row-key="LogConfig/shop-stdout"]')
+  await expect(custom).toContainText('LogConfig')
+  await expect(custom).toContainText('shop-stdout')
+  await expect(custom.getByRole('button', { name: '移出' })).toBeEnabled()
   await expect(list.locator('tr[data-row-key="Deployment/order-service"]')).toContainText('Deployment')
   await expect(list.locator('tr[data-row-key="Deployment/order-service"]')).toContainText('order-service')
 
   // A declared ordinary resource is releasable like an environment anchor.
-  await list.locator('tr[data-row-key="LogConfig/shop-stdout"]').getByRole('button', { name: '移除', exact: true }).click()
-  await page.getByRole('button', { name: '确认移除', exact: true }).click()
+  await list.locator('tr[data-row-key="LogConfig/shop-stdout"]').getByRole('button', { name: '移出', exact: true }).click()
+  await page.getByRole('button', { name: '确认移出', exact: true }).click()
   await expect(page.getByText('已移除成员 LogConfig/shop-stdout，控制器观测后状态会更新')).toBeVisible()
   await expect(list.locator('tr[data-row-key="LogConfig/shop-stdout"]')).toHaveCount(0)
 })
 
-async function closeMemberPicker(dialog: Locator) {
-  await dialog.locator('.ant-modal-title').click()
-  await expect(dialog.locator('[data-test="declare-member-name"]')).toHaveAttribute('aria-expanded', 'false')
-}
-
 test('the add-member dialog offers searchable namespace candidates and the member list filters', async ({ page }) => {
   await login(page, `/control/agent/resource-groups?${scope}`)
-  const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
-  await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
   const list = page.locator('[data-test="member-list"]')
-  await list.getByRole('button', { name: '添加成员', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: '添加成员' })
+  await list.getByRole('button', { name: '添加资源', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '添加资源' })
   await expect(dialog).toBeVisible()
   await expect(dialog.locator('[data-test="member-candidate-hint"]')).toContainText('可搜索或选择')
 
@@ -1253,10 +1210,9 @@ test('the add-member dialog offers searchable namespace candidates and the membe
   await expect(dialog.locator('[data-test="declare-member-select"]')).toContainText('在线商城金丝雀环境')
   await expect(dialog.locator('[data-test="declare-member-kind"]')).toContainText('AgentEnvironment')
   await expect(dialog.locator('[data-test="declare-member-api-version"]')).toContainText('app.kubecube.io/v1')
-  // The tags picker stays open for another selection. Blur it without toggling an option.
-  await closeMemberPicker(dialog)
+  await expect(objectInput).toHaveAttribute('aria-expanded', 'false')
 
-  await dialog.getByRole('button', { name: '添加成员', exact: true }).click()
+  await dialog.getByRole('button', { name: '添加到本组', exact: true }).click()
   await expect(page.getByText('已添加成员 AgentEnvironment/env-shop-web-canary，控制器观测后状态会更新')).toBeVisible()
   await expect(list.locator('tr[data-row-key="AgentEnvironment/env-shop-web-canary"]')).toBeVisible()
 
@@ -1268,16 +1224,14 @@ test('the add-member dialog offers searchable namespace candidates and the membe
   await search.fill('在线商城 生产')
   await expect(list.locator('tr[data-row-key="AgentEnvironment/env-shop-web-prod"]')).toBeVisible()
   await search.fill('无此成员')
-  await expect(list.getByText('没有匹配「无此成员」的成员')).toBeVisible()
+  await expect(list.getByText('没有匹配的资源')).toBeVisible()
 })
 
 test('the add-member dialog adds several anchors in one submission', async ({ page }) => {
   await login(page, `/control/agent/resource-groups?${scope}`)
-  const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
-  await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
   const list = page.locator('[data-test="member-list"]')
-  await list.getByRole('button', { name: '添加成员', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: '添加成员' })
+  await list.getByRole('button', { name: '添加资源', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '添加资源' })
   const input = dialog.locator('[data-test="declare-member-name"]')
   const option = (label: string) =>
     page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: label }).first()
@@ -1289,26 +1243,25 @@ test('the add-member dialog adds several anchors in one submission', async ({ pa
   const picker = dialog.locator('[data-test="declare-member-select"]')
   await expect(picker).toContainText('在线商城金丝雀环境')
   await expect(picker).toContainText('订单服务预览环境')
-  await closeMemberPicker(dialog)
+  await expect(input).toHaveAttribute('aria-expanded', 'false')
 
-  await dialog.getByRole('button', { name: '添加成员', exact: true }).click()
+  await dialog.getByRole('button', { name: '添加到本组', exact: true }).click()
   await expect(
     page.getByText('已添加 2 个成员：AgentEnvironment/env-shop-web-canary、AgentEnvironment/env-order-preview，控制器观测后状态会更新'),
   ).toBeVisible()
   // Both declarations refresh the group row and member list once after the
   // batch, not only the first member.
-  await expect(page.locator('tr').filter({ hasText: 'shop-web' }).first()).toContainText('手动 3')
+  await expect(list).toContainText('直接加入 3')
+  await expect(page.locator('[data-test="group-shop-web"]')).toContainText('11 项资源')
   await expect(list.locator('tr[data-row-key="AgentEnvironment/env-shop-web-canary"]')).toBeVisible()
   await expect(list.locator('tr[data-row-key="AgentEnvironment/env-order-preview"]')).toBeVisible()
 })
 
 test('a failed anchor in a multi-add stays selected for retry', async ({ page }) => {
   await login(page, `/control/agent/resource-groups?${scope}`)
-  const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
-  await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
   const list = page.locator('[data-test="member-list"]')
-  await list.getByRole('button', { name: '添加成员', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: '添加成员' })
+  await list.getByRole('button', { name: '添加资源', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '添加资源' })
   const input = dialog.locator('[data-test="declare-member-name"]')
 
   await input.fill('金丝雀')
@@ -1319,14 +1272,15 @@ test('a failed anchor in a multi-add stays selected for retry', async ({ page })
     .click()
   await input.fill('env-missing')
   await input.press('Enter')
-  await closeMemberPicker(dialog)
-  await dialog.getByRole('button', { name: '添加成员', exact: true }).click()
+  await expect(input).toHaveAttribute('aria-expanded', 'false')
+  await dialog.getByRole('button', { name: '添加到本组', exact: true }).click()
 
   await expect(page.getByText('已添加 1 个成员，1 个未添加，请修正后重试')).toBeVisible()
   await expect(dialog.getByText('AgentEnvironment/env-missing：环境锚点 env-missing 不存在')).toBeVisible()
   await expect(dialog.locator('[data-test="declare-member-select"]')).toContainText('env-missing')
   await expect(dialog.locator('[data-test="declare-member-select"]')).not.toContainText('env-shop-web-canary')
-  await expect(page.locator('tr').filter({ hasText: 'shop-web' }).first()).toContainText('手动 2')
+  await expect(list).toContainText('直接加入 2')
+  await expect(page.locator('[data-test="group-shop-web"]')).toContainText('10 项资源')
   await expect(list.locator('tr[data-row-key="AgentEnvironment/env-shop-web-canary"]')).toBeVisible()
 })
 
@@ -1346,11 +1300,9 @@ test('write actions pre-check the authorization the API enforces', async ({ page
   await groupDialog.getByRole('button', { name: /取\s*消/ }).click()
 
   // Member release is checked on the group and creation on the session page.
-  const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
-  await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
   const list = page.locator('[data-test="member-list"]')
   await expect(list.getByText('没有移除成员的权限')).toBeVisible()
-  await expect(list.getByRole('button', { name: '移除', exact: true }).first()).toBeDisabled()
+  await expect(list.getByRole('button', { name: '移出', exact: true }).first()).toBeDisabled()
 
   await page.goto(groupSessionsPath)
   await expect(page.getByText('没有新建会话的权限')).toBeVisible()
@@ -1491,14 +1443,10 @@ test('agent session actions remain reachable on a narrow screen', async ({ page 
 
 test('group default read and session extra grants stay with the objects they belong to', async ({ page }) => {
   await login(page, `/control/agent/resource-groups/online-shop/shop-web?${scope}`)
-  await expandAdvancedConfiguration(page)
-
-  // The member section owns both the default read scope (the baseline
-  // authorization) and the member list it applies to.
-  const members = page.locator('[data-test="group-members"]')
-  const defaultScope = members.locator('[data-test="group-default-read-scope"]')
+  await expect(page.locator('[data-test="group-members"] [data-test="member-list"]')).toBeVisible()
+  await openGroupRules(page)
+  const defaultScope = page.locator('[data-test="group-access-policy"] [data-test="group-default-read-scope"]')
   await expect(defaultScope).toContainText('组默认读取')
-  await expect(members.locator('[data-test="member-list"]')).toBeVisible()
   await expect(defaultScope).toContainText('已启用')
   await defaultScope.locator('[data-test="pause-group-default"]').click()
   await page
@@ -1513,6 +1461,16 @@ test('group default read and session extra grants stay with the objects they bel
     .filter({ hasText: '恢复组默认读取？' })
     .getByRole('button', { name: /恢\s*复/ })
     .click()
+  // Clearing the pause is immediate. Only the controller can re-activate
+  // the baseline, and the UI must wait for that phase before offering pause.
+  await expect(defaultScope).toContainText('随会话生效')
+  await expect(defaultScope.locator('[data-test="pause-group-default"]')).toHaveCount(0)
+  await page.evaluate(async () => {
+    const path = '/src/api/mock/fixtures.ts'
+    const { agentPermissions } = await import(/* @vite-ignore */ path)
+    const baseline = agentPermissions.find((item: { metadata: { name: string } }) => item.metadata.name === 'baseline-shop-web')
+    baseline.status.phase = 'Active'
+  })
   await expect(defaultScope).toContainText('已启用')
 
   // A session row owns its extra grants; the group baseline is not one of them.
@@ -1582,7 +1540,8 @@ test('session extra grant creation explains a missing permission before submit',
 
 test('authorization tasks cover operations, direct execution, preview and the group simulator', async ({ page }) => {
   await login(page, `/control/agent/resource-groups/online-shop/shop-web?${scope}`)
-  await expandAdvancedConfiguration(page)
+  await openGroupRules(page)
+  await page.locator('[data-test="rule-extra"]').click()
 
   // A group-scoped extra grant applies to every session of the group.
   const groupPanel = page.locator('[data-test="group-extra-permissions"]')
@@ -1602,6 +1561,7 @@ test('authorization tasks cover operations, direct execution, preview and the gr
   await secondGroupDialog.getByRole('button', { name: /取\s*消/ }).click()
 
   // The same labeled target matches a session grant, which is excluded here.
+  await page.locator('[data-test="rule-simulator"]').click()
   const simulator = page.locator('[data-test="permission-simulator"]')
   await expect(simulator.locator('[data-test="simulator-session"]')).toHaveCount(0)
   await expect(simulator.getByText('作用会话')).toHaveCount(0)
@@ -1645,7 +1605,8 @@ test('authorization tasks cover operations, direct execution, preview and the gr
 
   // Sandbox network presets write the group policy the controller reads.
   await page.goto(`/control/agent/resource-groups/online-shop/shop-web?${scope}`)
-  await expandAdvancedConfiguration(page)
+  await openGroupRules(page)
+  await page.locator('[data-test="rule-network"]').click()
   const networkPanel = page.locator('[data-test="group-sandbox-network"]')
   await networkPanel.getByRole('button', { name: '配置网络' }).click()
   const networkDialog = page.getByRole('dialog', { name: '配置沙箱网络 · shop-web' })
