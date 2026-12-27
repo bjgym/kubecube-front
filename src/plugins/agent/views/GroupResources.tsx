@@ -1,18 +1,17 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, Modal, Select, Table, Tooltip, Typography, message } from 'antd'
-import { ChevronRight, CornerDownRight, Plus, Search } from 'lucide-react'
+import { Alert, Button, Dropdown, Form, Input, Modal, Select, Space, Table, Tooltip, Typography, message } from 'antd'
+import { ChevronDown, ChevronRight, CornerDownRight, Plus, Search } from 'lucide-react'
 import type { AgentApi } from '@/api/agent'
 import type { AgentMemberRef, ResourceGroup } from '@/types/agent'
 import { useConsoleDraft, dismissDraft } from '@/domain/console-draft'
 import { memberReleaseDenied } from '@/domain/agent-access'
 import { canDeclareMember } from '@/domain/agent-group'
+import { buildGroupInventory, filterGroupInventory, type GroupInventoryRow } from '@/domain/agent-group-inventory'
 import {
-  buildMemberTree,
   canRelease,
   DECLARE_MEMBER_RESOURCE,
   DECLARE_MEMBER_SUBRESOURCE,
-  filterMemberRows,
   MEMBER_API_VERSIONS,
   MEMBER_API_VERSION_BY_KIND,
   MEMBER_KINDS,
@@ -23,17 +22,25 @@ import {
   memberObjectLabel,
   memberRefsFromSelection,
   releaseMessage,
-  type AgentMemberTreeRow,
 } from '@/domain/agent-member'
 import { ErrorState } from '@/shell/components/feedback'
 import { SectionTitle } from '@/shell/components/primitives'
 import { useCompactLayout } from '@/shell/use-media-query'
 import { userFacingError } from '../../shared'
 import { useAgentAccess } from '../use-access'
+import { policyPanelWritable } from './GroupAccessPolicy'
+import { HelmBindingDialog, UnbindRelease } from './HelmBindingDialog'
 import { GroupTagSelect } from './GroupTagSelect'
 import './group-resources.css'
 
-function MemberSource({ row }: { row: AgentMemberTreeRow }) {
+function MemberSource({ row }: { row: GroupInventoryRow }) {
+  if (row.class === 'helm-resource') {
+    const source = row.alsoMember === 'derived' ? '已自动纳入' : row.alsoMember ? '已直接加入' : '由 ' + row.releaseName + ' 管理'
+    return <span className="text-xs text-ink-weak [overflow-wrap:anywhere]">{source}</span>
+  }
+  if (row.class === 'helm') {
+    return row.children?.length ? <span className="text-xs text-ink-weak">关联 {row.children.length} 项</span> : null
+  }
   if (row.class === 'derived') {
     return (
       <span className="text-xs text-ink-weak [overflow-wrap:anywhere]">
@@ -51,7 +58,7 @@ function MemberObject({
   expanded,
   onToggle,
 }: {
-  row: AgentMemberTreeRow
+  row: GroupInventoryRow
   compact: boolean
   searching: boolean
   expanded: boolean
@@ -60,6 +67,11 @@ function MemberObject({
   const identity = (
     <span className="grid min-w-0 gap-0.5 [overflow-wrap:anywhere]">
       <span className="font-medium text-ink">{memberObjectLabel(row)}</span>
+      {row.binding ? (
+        <span className="text-2xs text-ink-weak">
+          {row.namespace} · Chart {row.binding.chartVersion || '—'} · 修订 {row.binding.revision ?? '—'}
+        </span>
+      ) : null}
       {row.environmentName && row.environmentName !== row.name ? (
         <span className="font-mono text-2xs text-ink-weak">{row.name}</span>
       ) : null}
@@ -74,7 +86,7 @@ function MemberObject({
   if (searching || !row.children?.length) {
     return (
       <div className="group-resource-name">
-        {row.class === 'derived' && !searching ? <CornerDownRight size={14} aria-hidden /> : null}
+        {(row.class === 'derived' || row.class === 'helm-resource') && !searching ? <CornerDownRight size={14} aria-hidden /> : null}
         {identity}
       </div>
     )
@@ -83,7 +95,7 @@ function MemberObject({
     <button
       type="button"
       className="group-resource-name"
-      aria-label={`${expanded ? '收起' : '展开'} ${memberCandidateKey(row)} 的自动纳入成员`}
+      aria-label={(expanded ? '收起 ' : '展开 ') + (row.binding ? row.name + ' 的关联资源' : memberCandidateKey(row) + ' 的自动纳入成员')}
       aria-expanded={expanded}
       onClick={onToggle}
     >
@@ -100,17 +112,21 @@ interface ResourceListProps {
   restricted?: boolean
   onChanged?: () => void
   addOnOpen?: boolean
+  helmOnOpen?: boolean
   onAddOpened?: () => void
 }
 
-export function MemberList({ api, group, cluster, restricted = false, onChanged, addOnOpen, onAddOpened }: ResourceListProps) {
+type Picker = Partial<AgentMemberRef> & { category?: 'kubernetes' | 'environment' }
+
+export function MemberList({ api, group, cluster, restricted = false, onChanged, addOnOpen, helmOnOpen, onAddOpened }: ResourceListProps) {
   const namespace = group.metadata.namespace || ''
   const groupCluster = cluster || group.spec.cluster || ''
   const queryClient = useQueryClient()
   const [memberQuery, setMemberQuery] = useState('')
   const [expandedMembers, setExpandedMembers] = useState<string[]>([])
   // Undefined until first use. Closing consumes the create-and-add request even if the URL has not changed yet.
-  const [picker, setPicker] = useState<Partial<AgentMemberRef> | null>()
+  const [picker, setPicker] = useState<Picker | null>()
+  const [bindOpen, setBindOpen] = useState(false)
   const compact = useCompactLayout(550)
   const members = useQuery({
     queryKey: ['agent', 'members', groupCluster, namespace, group.metadata.name, group.metadata.uid],
@@ -128,6 +144,16 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
   }
   const permission = useAgentAccess({ ...access, verb: 'create' })
   const releasePermission = useAgentAccess({ ...access, verb: 'delete' })
+  // A release association changes the group spec. Neither members verb authorizes it.
+  const patch = useAgentAccess({
+    cluster: groupCluster,
+    namespace,
+    resource: 'resourcegroups',
+    verb: 'patch',
+    enabled: !restricted && Boolean(groupCluster && namespace),
+  })
+  const canBind = policyPanelWritable({ restricted, access: patch.data, checking: patch.isLoading })
+  const helmDenied = restricted ? '受限工作空间仅支持查看关联' : patch.data === false ? '需要资源组编辑权限' : undefined
   const permissionDenied = permission.data === false
   const checkingPermission = membershipAllowed && permission.isLoading
   const preparedMember = useConsoleDraft('resource_group_member_declare', { namespace, group: group.metadata.name, cluster: groupCluster })
@@ -164,22 +190,18 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
     onChanged?.()
   }
 
-  const declared = members.data?.declared || []
-  const derived = members.data?.derived || []
-  const count = declared.length + derived.length
-  const tree = buildMemberTree(declared, derived)
-  // The API walks the namespace as the caller. Its visible inventory can be
-  // smaller than the controller's even when the request succeeds.
-  const summary = group.status?.members
-  const partial = members.isSuccess && (declared.length < (summary?.declared ?? 0) || derived.length < (summary?.derived ?? 0))
+  const inventory = buildGroupInventory(group, members.isSuccess ? members.data : undefined, restricted)
+  const { declared, derived, releases, partial } = inventory
+  const count = declared + derived + releases
   // Search all descendants, even those beneath collapsed parents. Keep the full tree for release confirmations.
   const searching = Boolean(memberQuery.trim())
-  const visibleRows: AgentMemberTreeRow[] = searching ? filterMemberRows([...tree, ...derived], memberQuery) : tree
+  const visibleRows = filterGroupInventory(inventory, memberQuery)
   const toggleChildren = (key: string) =>
     setExpandedMembers((keys) => (keys.includes(key) ? keys.filter((item) => item !== key) : [...keys, key]))
 
-  const confirmRelease = (row: AgentMemberTreeRow) => {
-    const children = tree.find((item) => memberCandidateKey(item) === memberCandidateKey(row))?.children || []
+  const confirmRelease = (row: GroupInventoryRow) => {
+    if (row.class !== 'declared' || releaseBlocked) return
+    const children = row.children || []
     Modal.confirm({
       title: `从「${group.spec.displayName || group.metadata.name}」移出资源`,
       content: (
@@ -218,9 +240,12 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <SectionTitle>组内资源</SectionTitle>
-          {members.isSuccess ? (
+          {members.isSuccess || releases ? (
             <span className="text-xs tabular-nums text-ink-weak">
-              直接加入 {declared.length} · 自动纳入 {derived.length}
+              {[
+                ...(members.isSuccess ? ['直接加入 ' + declared, '自动纳入 ' + derived] : []),
+                ...(releases ? ['Helm Release ' + releases] : []),
+              ].join(' · ')}
             </span>
           ) : null}
         </div>
@@ -233,23 +258,44 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
               placeholder="搜索名称或类型"
               value={memberQuery}
               onChange={(event) => setMemberQuery(event.target.value)}
-              className="min-w-0 !max-w-52"
+              className="min-w-0 !max-w-44"
               data-test="member-search"
             />
           ) : null}
-          <Button
-            type="primary"
-            className="shrink-0"
-            icon={<Plus size={14} />}
-            loading={checkingPermission}
-            disabled={blocked}
-            title={unavailableReason || undefined}
-            onClick={() => setPicker({})}
-          >
-            添加资源
-          </Button>
+          <Space.Compact className="shrink-0">
+            <Button
+              type="primary"
+              className="shrink-0"
+              icon={<Plus size={14} />}
+              loading={checkingPermission}
+              disabled={blocked}
+              title={unavailableReason || undefined}
+              onClick={() => setPicker({})}
+            >
+              添加资源
+            </Button>
+            {!restricted ? (
+              <Dropdown
+                trigger={['click']}
+                menu={{
+                  items: [
+                    { key: 'kubernetes', label: 'Kubernetes 资源', disabled: blocked, title: unavailableReason || undefined },
+                    { key: 'environment', label: '智能体环境', disabled: blocked, title: unavailableReason || undefined },
+                    { key: 'helm', label: <span data-test="bind-helm-release">Helm Release</span>, disabled: !canBind, title: helmDenied },
+                  ],
+                  onClick: ({ key }) => {
+                    if (key === 'helm' && canBind) setBindOpen(true)
+                    if (!blocked && (key === 'kubernetes' || key === 'environment')) setPicker({ category: key })
+                  },
+                }}
+              >
+                <Button type="primary" aria-label="选择添加类型" icon={<ChevronDown size={14} />} />
+              </Dropdown>
+            ) : null}
+          </Space.Compact>
         </div>
       </div>
+      {helmOnOpen && helmDenied ? <Alert className="mb-3" showIcon type="warning" title={helmDenied} /> : null}
       {preparedMember ? (
         <Alert
           className="mb-3"
@@ -326,9 +372,9 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
           仅显示当前账号可见的资源。数量与组状态不一致，可能仍在同步。
         </div>
       ) : null}
-      {members.isSuccess ? (
-        <Table<AgentMemberTreeRow>
-          rowKey={memberCandidateKey}
+      {members.isSuccess || releases ? (
+        <Table<GroupInventoryRow>
+          rowKey="key"
           dataSource={visibleRows}
           pagination={false}
           size="small"
@@ -337,11 +383,11 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
           locale={{ emptyText: searching ? '没有匹配的资源' : partial || count ? '暂无可见的直接资源' : '当前组还没有资源' }}
           columns={[
             {
-              title: searching || compact ? '资源' : '直接加入的资源',
+              title: '资源',
               key: 'object',
               width: compact ? undefined : '42%',
               render: (_, row) => {
-                const key = memberCandidateKey(row)
+                const key = row.key
                 return (
                   <MemberObject
                     row={row}
@@ -361,15 +407,15 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
               render: (_, row) => <span className="text-xs text-ink-weak [overflow-wrap:anywhere]">{row.kind}</span>,
             },
             {
-              title: '自动纳入',
+              title: '关联资源',
               key: 'source',
               hidden: compact,
               render: (_, row) => {
                 if (!row.children?.length || searching) return <MemberSource row={row} />
-                const key = memberCandidateKey(row)
+                const key = row.key
                 return (
                   <Button type="link" size="small" aria-expanded={expandedMembers.includes(key)} onClick={() => toggleChildren(key)}>
-                    下级 {row.children.length} 项
+                    {row.binding ? '关联' : '下级'} {row.children.length} 项
                   </Button>
                 )
               },
@@ -377,10 +423,19 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
             {
               title: '操作',
               key: 'actions',
-              width: 64,
+              width: releases ? 90 : 64,
               align: 'center',
               render: (_, row) =>
-                canRelease(row.class, row.kind) ? (
+                row.binding ? (
+                  <UnbindRelease
+                    api={api}
+                    group={group}
+                    cluster={groupCluster}
+                    binding={row.binding}
+                    disabled={!canBind}
+                    reason={helmDenied}
+                  />
+                ) : row.class !== 'helm-resource' && canRelease(row.class, row.kind) ? (
                   <Tooltip title={releaseBlockedReason || undefined}>
                     <Button type="link" danger size="small" disabled={releaseBlocked} onClick={() => confirmRelease(row)}>
                       移出
@@ -392,6 +447,18 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
         />
       ) : members.isLoading ? (
         <div className="py-6 text-center text-xs text-ink-weak">正在读取组内资源…</div>
+      ) : null}
+      {(bindOpen || helmOnOpen) && canBind ? (
+        <HelmBindingDialog
+          api={api}
+          group={group}
+          cluster={groupCluster}
+          onClose={() => {
+            setBindOpen(false)
+            if (helmOnOpen) onAddOpened?.()
+          }}
+          onBound={() => setMemberQuery('')}
+        />
       ) : null}
       {picker ? (
         <ResourcePicker
@@ -427,12 +494,15 @@ function ResourcePicker({
   cluster: string
   restricted: boolean
   blocked: boolean
-  initial: Partial<AgentMemberRef>
+  initial: Picker
   onClose: () => void
   onChanged: () => Promise<void>
 }) {
   const namespace = group.metadata.namespace || ''
-  const defaultKind = initial.kind || (restricted ? 'Deployment' : MEMBER_KINDS[0])
+  const onlyEnvironment = initial.category === 'environment'
+  const onlyKubernetes = restricted || initial.category === 'kubernetes'
+  const matchesCategory = (kind: string) => (kind === 'AgentEnvironment' ? !onlyKubernetes : !onlyEnvironment)
+  const defaultKind = initial.kind || (onlyKubernetes ? 'Deployment' : MEMBER_KINDS[0])
   const [declaring, setDeclaring] = useState(false)
   const [manual, setManual] = useState(Boolean(initial.kind || initial.name))
   const [form, setForm] = useState({
@@ -446,12 +516,10 @@ function ResourcePicker({
     queryFn: () => api.listMemberCandidates(namespace, group.metadata.name, cluster),
     enabled: !blocked,
   })
-  const candidateItems = (candidatesQuery.data?.candidates ?? []).filter(
-    (candidate) => !restricted || candidate.kind !== 'AgentEnvironment',
-  )
+  const candidateItems = (candidatesQuery.data?.candidates ?? []).filter((candidate) => matchesCategory(candidate.kind))
   const candidateOptions = memberCandidateOptions(candidateItems)
   const candidateKinds = Array.from(new Set<string>([...MEMBER_KINDS, ...candidateItems.map((candidate) => candidate.kind)])).filter(
-    (kind) => !restricted || kind !== 'AgentEnvironment',
+    matchesCategory,
   )
   const candidateApiVersions = Array.from(
     new Set<string>([...MEMBER_API_VERSIONS, ...candidateItems.map((candidate) => candidate.apiVersion)]),
@@ -553,7 +621,7 @@ function ResourcePicker({
   return (
     <Modal
       open
-      title="添加资源"
+      title={onlyEnvironment ? '添加智能体环境' : initial.category === 'kubernetes' ? '添加 Kubernetes 资源' : '添加资源'}
       okText="添加到本组"
       cancelText="取消"
       confirmLoading={declaring}

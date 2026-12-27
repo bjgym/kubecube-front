@@ -56,11 +56,11 @@ function RuleSection({ label, id, children }: { label: string; id: string; child
   )
 }
 
-function GroupRules({ api, record, cluster, restricted, scopeNamespaces, ctx, focus }: DetailProps) {
+function GroupRules({ api, record, cluster, restricted, scopeNamespaces, ctx }: DetailProps) {
   const target = { api, group: record, cluster }
   return (
     <div className="mt-4 min-w-0" data-test="group-rules">
-      <GroupAccessPolicy {...target} restricted={restricted} openHelm={focus === 'helm'} />
+      <GroupAccessPolicy {...target} restricted={restricted} />
       {!restricted ? (
         <>
           <RuleSection id="extra" label="全组额外授权">
@@ -107,7 +107,6 @@ function RuleSummary({ api, record, restricted }: DetailProps) {
       ) : null}
       {!restricted && permissions.isSuccess && grants.length ? <span>生效中额外授权 {grants.length} 条</span> : null}
       {!restricted && permissions.isError ? <span>授权状态读取失败</span> : null}
-      {!restricted && record.spec.helmBindings?.length ? <span>已关联 {record.spec.helmBindings.length} 个 Helm Release</span> : null}
     </div>
   )
 }
@@ -132,9 +131,16 @@ function GroupInfo({ record, restricted, onClose }: { record: ResourceGroup; res
             <StatusBadge tone={groupConditionHealthy(row) === false ? 'danger' : groupConditionHealthy(row) ? 'success' : 'neutral'}>
               {groupConditionStatusLabel(row)}
             </StatusBadge>
-            {groupConditionTypeLabel(row.type)} · {groupConditionReasonLabel(row.reason)}
+            {groupConditionTypeLabel(row.type)} ·{' '}
+            {row.reason === 'NoMembers' && record.spec.helmBindings?.length
+              ? '尚无直接成员（NoMembers）'
+              : groupConditionReasonLabel(row.reason)}
           </div>
-          <div className="mt-1 text-xs text-ink-weak">{groupConditionMessage(row)}</div>
+          <div className="mt-1 text-xs text-ink-weak">
+            {row.reason === 'NoMembers' && record.spec.helmBindings?.length
+              ? '当前仅关联了 Helm Release。控制器单独统计直接加入和自动纳入的资源。'
+              : groupConditionMessage(row)}
+          </div>
           {groupConditionDetail(row) ? <div className="text-xs">{groupConditionDetail(row)}</div> : null}
         </div>
       ))}
@@ -146,7 +152,7 @@ export function ResourceGroupDetailView(props: DetailProps) {
   const { record, api, cluster, restricted, focus, onChanged, onDeleted, clearFocus } = props
   const { name, namespace = '' } = record.metadata
   const [info, setInfo] = useState(focus === 'conditions')
-  const [showRules, setRules] = useState(focus === 'helm')
+  const [showRules, setRules] = useState(false)
   const status = groupStatus(record)
   const findings = groupConditions(record).filter((row) => groupConditionHealthy(row) === false && row.reason !== 'NoMembers')
   const details = findings.map(groupConditionDetail).filter(Boolean)
@@ -183,7 +189,6 @@ export function ResourceGroupDetailView(props: DetailProps) {
               data-test="back-to-resources"
               onClick={() => {
                 setRules(false)
-                if (focus === 'helm') clearFocus()
               }}
             >
               返回资源
@@ -222,6 +227,7 @@ export function ResourceGroupDetailView(props: DetailProps) {
               cluster={cluster}
               restricted={restricted}
               onChanged={onChanged}
+              helmOnOpen={focus === 'helm'}
               addOnOpen={focus === 'add'}
               onAddOpened={clearFocus}
             />

@@ -66,6 +66,7 @@ test('a namespace-grain workspace opens the readonly agent centre instead of a w
   const resources = page.locator('[data-test="member-list"]')
   await expect(resources).toContainText('直接加入 1')
   await expect(resources.locator('tr[data-row-key="Deployment/vendor-portal"]')).toBeVisible()
+  await expect(resources.getByRole('button', { name: '选择添加类型' })).toHaveCount(0)
   await expect(page.locator('[data-test="group-shop-web"]')).toHaveCount(0)
   await expect(page.locator('[data-test="group-access-policy"]')).toHaveCount(0)
 })

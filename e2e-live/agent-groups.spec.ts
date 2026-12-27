@@ -30,6 +30,8 @@ const groups = cube + '/resourcegroups'
 const cluster = '?cluster=' + controlCluster
 const maps = namespaceApi(controlCluster, workspace) + '/configmaps'
 const label = 'kubecube.io/resource-group'
+// Opt in with a disposable release owning one marked ConfigMap. The installer owns its teardown.
+const release = process.env.KUBECUBE_LIVE_GROUP_HELM_RELEASE
 
 async function read<T>(api: APIRequestContext, path: string): Promise<T> {
   const result = await api.get(path)
@@ -92,6 +94,10 @@ async function checkUnprivileged(
   for (const path of [group, group + '/members', group + '/members/candidates']) {
     expect((await guest.get(path + cluster)).status(), path).toBe(403)
   }
+  if (release) {
+    const preview = await guest.post(group + '/helm-bindings' + cluster, { data: { name: release } })
+    expect(preview.status()).toBe(403)
+  }
 }
 
 async function manage(page: Page, action: string) {
@@ -104,7 +110,8 @@ type Fixture = { metadata: { uid: string; labels?: Record<string, string> }; dat
 test('live group lifecycle, inherited members, permission rules and deletion guards', async ({ page, request, onCleanup }) => {
   test.setTimeout(360_000)
   page.setDefaultTimeout(30_000)
-  const name = 'rg-live-' + randomUUID().slice(0, 12)
+  const name = release || 'rg-live-' + randomUUID().slice(0, 12)
+  expect(name).toMatch(/^rg-live-[a-f0-9]{8}-[a-f0-9]{3}$/)
   const group = groups + '/' + workspace + '/' + name
   const api = page.request
   const current = () => read<ResourceGroup>(api, group + cluster)
@@ -140,9 +147,18 @@ test('live group lifecycle, inherited members, permission rules and deletion gua
   const deletion = page.getByRole('dialog', { name: '删除资源组 · ' + name })
   const confirm = deletion.getByRole('button', { name: '确认删除' })
   const row = (key: string) => list.locator('tr[data-row-key="ConfigMap/' + key + '"]')
+  const releaseRow = list.locator('tr[data-row-key="helm/' + controlCluster + '/' + workspace + '/' + name + '"]')
 
   await test.step('Create ' + name + ' in the selected workspace', async () => {
-    await createMap(parent)
+    if (release) {
+      const map = await read<Fixture>(api, maps + '/' + parent)
+      expect(map.data).toEqual({ marker: name })
+      expect(map.metadata.labels?.[label]).toBeUndefined()
+      expect(map.metadata.labels?.['app.kubernetes.io/managed-by']).toBe('Helm')
+      fixtures.set(parent, map.metadata.uid)
+    } else {
+      await createMap(parent)
+    }
     await createMap(child, parent)
     await createButton.click()
     const form = page.getByRole('dialog', { name: '新建资源组' })
@@ -156,7 +172,15 @@ test('live group lifecycle, inherited members, permission rules and deletion gua
     uid = (await response.json()).metadata.uid
     onCleanup(async () => {
       if (uid && (await api.get(group + cluster)).status() !== 404) {
-        expect((await current()).metadata.uid).toBe(uid)
+        const record = await current()
+        expect(record.metadata.uid).toBe(uid)
+        if (record.spec.helmBindings?.length) {
+          expect(record.spec.helmBindings).toMatchObject([{ name: release, cluster: controlCluster, namespace: workspace }])
+          const detached = await api.patch(group + cluster, {
+            data: { metadata: { uid, resourceVersion: record.metadata.resourceVersion }, spec: { helmBindings: [] } },
+          })
+          expect(detached.ok()).toBe(true)
+        }
         const map = await read<Fixture>(api, maps + '/' + parent)
         if (map.metadata.uid === fixtures.get(parent) && map.metadata.labels?.[label] === uid) {
           const result = await api.delete(group + '/members/ConfigMap/' + parent + cluster + '&apiVersion=v1')
@@ -207,9 +231,34 @@ test('live group lifecycle, inherited members, permission rules and deletion gua
     await test.step('Verify an unassigned account cannot access the group', () => checkUnprivileged(api, request, name, group, onCleanup))
   }
 
+  if (release) {
+    await test.step('Preview and associate the existing release without double counting its ConfigMap', async () => {
+      await list.getByRole('button', { name: '选择添加类型' }).click()
+      await page.getByRole('menuitem', { name: 'Helm Release' }).click()
+      const dialog = page.getByRole('dialog', { name: /关联已有的 Helm Release/ })
+      await dialog.locator('[data-test="helm-binding-name"]').fill(release)
+      await dialog.locator('[data-test="helm-binding-preview"]').click()
+      await expect(dialog.locator('.ant-table-tbody')).toContainText(parent)
+      expect((await current()).spec.helmBindings ?? []).toHaveLength(0)
+      await dialog.getByRole('button', { name: '确认关联' }).click()
+      await expect(dialog).toBeHidden()
+      await expect(releaseRow).toContainText('Helm Release')
+      await expect(list).toContainText('直接加入 1 · 自动纳入 1 · Helm Release 1')
+      await releaseRow.getByRole('button', { name: /展开.*关联资源/ }).click()
+      await expect(list).toContainText('已直接加入')
+      const search = list.locator('[data-test="member-search"]')
+      await search.fill(parent)
+      await expect(list.getByText(parent, { exact: true })).toHaveCount(1)
+      await search.clear()
+      expect((await members()).counts).toEqual({ declared: 1, derived: 1 })
+      expect((await current()).spec.helmBindings).toMatchObject([{ name: release, resources: [{ kind: 'ConfigMap', name: parent }] }])
+    })
+  }
+
   await test.step('Reject deletion with members and edit the group in place', async () => {
     await manage(page, '删除资源组')
     await expect(deletion).toContainText('2 项组内资源')
+    if (release) await expect(deletion).toContainText('1 个 Helm 关联')
     await expect(confirm).toBeDisabled()
     await deletion.getByRole('button', { name: /取\s*消/ }).click()
     await expect(deletion).toBeHidden()
@@ -294,6 +343,30 @@ test('live group lifecycle, inherited members, permission rules and deletion gua
         { timeout: 90_000, intervals: [1000, 3000, 5000] },
       )
       .toBe(true)
+    if (release) {
+      await test.step('A release alone prevents deletion. Unlinking it preserves the installation.', async () => {
+        await page.reload()
+        await expect(releaseRow).toBeVisible()
+        await expect(list).toContainText('直接加入 0 · 自动纳入 0 · Helm Release 1')
+        await expect(page.locator('[data-test="group-status"]')).not.toContainText('空组')
+        await manage(page, '删除资源组')
+        await expect(deletion).toContainText('1 个 Helm 关联')
+        await expect(confirm).toBeDisabled()
+        await deletion.getByRole('button', { name: /取\s*消/ }).click()
+        await expect(deletion).toBeHidden()
+        const binding = (await current()).spec.helmBindings?.[0]
+        expect(binding?.uid).toBeTruthy()
+        await releaseRow.getByRole('button', { name: '解除关联' }).click()
+        await page.getByRole('button', { name: '确认解除' }).click()
+        await expect(releaseRow).toHaveCount(0)
+        await expect(page.locator('[data-test="group-status"]')).toContainText('空组')
+        expect((await current()).spec.helmBindings ?? []).toHaveLength(0)
+        const preview = await api.post(group + '/helm-bindings' + cluster, { data: { name: release } })
+        expect(preview.status()).toBe(200)
+        expect((await preview.json()).binding).toMatchObject({ uid: binding?.uid, revision: binding?.revision })
+        expect((await read<Fixture>(api, maps + '/' + parent)).metadata.uid).toBe(fixtures.get(parent))
+      })
+    }
     await manage(page, '删除资源组')
     const input = deletion.getByLabel('输入资源组名称以确认')
     await input.fill(name.slice(1))

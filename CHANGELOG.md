@@ -16,7 +16,9 @@
 
 - Tenant and project sessions can use the AgentEnv gateway through `/mcp`. Select a personal, CI or fixed-environment scope and confirm the gateway tool list in the server preview. Gateway calls run directly after authorization. The existing AgentEnv endpoints remain available while users rebuild credentials as sessions.
 
-- 资源组 opens on the selected group's resources. Expand a resource to see what it brings into the group, or open 组规则 for access settings and integrations. The group menu lets authorized users edit the display name and description or delete an empty group after checking dependencies. Session records, including those needed for rebuilding ended sessions, block deletion.
+- 资源组 lists Helm releases alongside group members. Use 添加资源 to associate a release and expand its row to review the objects it manages. The console counts releases separately and shows each matching object once in search. 解除关联 keeps the release and its resources intact.
+
+- 资源组 opens on the selected group's resources. Expand a resource to see what it brings into the group, or open 组规则 for access settings. The group menu lets authorized users edit the display name and description or delete an empty group after checking dependencies. Session records, including those needed for rebuilding ended sessions, block deletion.
 
 - AI 工作环境 under 智能体环境 lists independent environments by workspace and owner. Users can create several environments in one namespace and manage tasks, renewals, restarts and removal by environment ID. Deploy the matching agentenv API and database migration 0021 with this console. Stop any migrated environment marked 待清理 to revoke its previous session before restarting it.
 

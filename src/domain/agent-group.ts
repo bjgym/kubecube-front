@@ -1,4 +1,5 @@
 import type { AgentCondition, ResourceGroup } from '@/types/agent'
+import { groupInventoryCounts } from './agent-group-inventory'
 import { sessionModeLabel } from './agent-session'
 import { templatePolicySummary } from './agent-template-policy'
 
@@ -75,6 +76,7 @@ export function groupOverview(group: ResourceGroup, restricted = false): GroupOv
   const status = group.status || {}
   const spec = group.spec || { cluster: '' }
   const statusMembers = status.members
+  const { declared, derived, releases } = groupInventoryCounts(group)
   return [
     { label: '资源组', value: `${group.metadata.namespace || '—'} / ${group.metadata.name}` },
     { label: '集群', value: spec.cluster || '—' },
@@ -83,8 +85,9 @@ export function groupOverview(group: ResourceGroup, restricted = false): GroupOv
     { label: '默认会话模式', value: groupModeLabel(spec.agent?.defaultMode, restricted) },
     { label: '会话最长有效期', value: spec.agent?.maxSessionTTL || '—' },
     { label: '模板策略', value: templatePolicySummary(spec.templatePolicy) },
-    { label: '手动添加', value: String(statusMembers?.declared ?? 0) },
-    { label: '自动纳入', value: String(statusMembers?.derived ?? 0) },
+    { label: '手动添加', value: String(declared) },
+    { label: '自动纳入', value: String(derived) },
+    ...(releases ? [{ label: 'Helm Release', value: String(releases) }] : []),
     { label: '标签丢失告警', value: String(statusMembers?.unlabelledWarnings ?? 0) },
   ]
 }
@@ -182,10 +185,10 @@ export function groupHasFailure(group: ResourceGroup): boolean {
   return groupConditions(group).some((condition) => condition.status === 'False' && /ready|active/i.test(condition.type))
 }
 
-/** Whether the controller reports no declared or derived member in the group yet. */
+/** A release association keeps the group non-empty even without labelled members. */
 export function groupIsEmpty(group: ResourceGroup): boolean {
-  const members = group.status?.members
-  return (members?.declared ?? 0) + (members?.derived ?? 0) === 0
+  const { declared, derived, releases } = groupInventoryCounts(group)
+  return !declared && !derived && !releases
 }
 
 type KnownGroupPhase = 'Pending' | 'Ready' | 'Degraded' | 'Failed'

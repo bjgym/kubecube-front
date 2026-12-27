@@ -7,8 +7,8 @@ import {
   groupReadSummary,
   policyPanelWritable,
   readPolicyFields,
-  withoutHelmBinding,
 } from './GroupAccessPolicy'
+import { withoutHelmBinding } from './HelmBindingDialog'
 import { baselineStatus } from './GroupDefaultScope'
 
 /**

@@ -7,8 +7,93 @@ import type { AgentHelmReleaseBinding, AgentTargetObject, ResourceGroup } from '
 import { Card } from '@/shell/components/primitives.tsx'
 import { userFacingError } from '../../shared'
 
+/** The bindings left after one release is disassociated. */
+export function withoutHelmBinding(
+  bindings: AgentHelmReleaseBinding[] | undefined,
+  removed: AgentHelmReleaseBinding,
+): AgentHelmReleaseBinding[] {
+  return (bindings || []).filter(
+    (entry) => !(entry.cluster === removed.cluster && entry.namespace === removed.namespace && entry.name === removed.name),
+  )
+}
+
 function bindingKey(binding: AgentHelmReleaseBinding): string {
   return `${binding.cluster}/${binding.namespace}/${binding.name}`
+}
+
+/** Only drop the reviewed association. Never release its objects or uninstall the chart. */
+export function UnbindRelease({
+  api,
+  group,
+  cluster,
+  binding,
+  disabled,
+  reason,
+}: {
+  api: AgentApi
+  group: ResourceGroup
+  cluster: string
+  binding: AgentHelmReleaseBinding
+  disabled: boolean
+  reason?: string
+}) {
+  const client = useQueryClient()
+  const [review, setReview] = useState<ResourceGroup>()
+  const remove = useMutation({
+    mutationFn: async (snapshot: ResourceGroup) => {
+      const { namespace, name, uid, resourceVersion } = snapshot.metadata
+      if (disabled || !namespace || uid !== group.metadata.uid) throw new Error('请重新确认资源组和编辑权限')
+      return api.patchResourceGroup(
+        namespace,
+        name,
+        {
+          metadata: { uid, resourceVersion },
+          spec: { helmBindings: withoutHelmBinding(snapshot.spec.helmBindings, binding) },
+        },
+        cluster,
+      )
+    },
+    onSuccess: () => {
+      setReview(undefined)
+      void message.success('已解除 Helm Release 关联')
+      void client.invalidateQueries({ queryKey: ['agent', 'group', cluster, group.metadata.namespace, group.metadata.name] })
+      void client.invalidateQueries({ queryKey: ['agent', 'groups'] })
+    },
+  })
+  return (
+    <>
+      <Button
+        type="link"
+        size="small"
+        danger
+        disabled={disabled}
+        title={reason}
+        data-test={'remove-helm-binding-' + binding.name}
+        onClick={() => {
+          remove.reset()
+          setReview(group)
+        }}
+      >
+        解除关联
+      </Button>
+      <Modal
+        open={Boolean(review)}
+        title="解除 Helm Release 关联"
+        okText="确认解除"
+        cancelText="取消"
+        okButtonProps={{ danger: true, disabled }}
+        confirmLoading={remove.isPending}
+        onOk={() => review && !disabled && !remove.isPending && remove.mutate(review)}
+        onCancel={() => !remove.isPending && setReview(undefined)}
+      >
+        <p className="[overflow-wrap:anywhere]">
+          解除 {binding.namespace}/{binding.name} 与资源组 {group.metadata.name} 的关联后，将无法再为它创建 Helm 管理会话。 Release
+          和已有组成员都会保留。
+        </p>
+        {remove.isError ? <Alert type="error" showIcon title="解除关联失败" description={userFacingError(remove.error)} /> : null}
+      </Modal>
+    </>
+  )
 }
 
 function resourceRowsOf(binding?: AgentHelmReleaseBinding): AgentTargetObject[] {
@@ -79,6 +164,7 @@ export function HelmBindingDialog({
   })
 
   const runPreview = () => {
+    if (previewBinding.isPending || confirmBinding.isPending) return
     const value = releaseName.trim()
     if (!value) {
       setError('请填写要关联的 Helm Release 名称')
@@ -115,13 +201,14 @@ export function HelmBindingDialog({
     >
       <Typography.Paragraph type="secondary" className="!mb-3 text-xs">
         只能关联资源组所在集群与命名空间内的 Release（{cluster || '—'} / {namespace || '—'}
-        ）。先预览它将带入的资源，确认后再写入关联；关联不会安装或升级 Release。
+        ）。先预览它管理的资源。关联不会安装或升级 Release，也不会改变已有资源的归属。
       </Typography.Paragraph>
       {error ? <Alert className="mb-3" type="error" showIcon title="Helm Release 关联未完成" description={error} /> : null}
       <Form layout="vertical">
         <Form.Item label="Release 名称" required extra="填写命名空间中已存在的 Helm Release 名称；预览会读取它当前的版本与资源。">
           <div className="flex flex-wrap items-center gap-2">
             <Input
+              disabled={pending}
               value={releaseName}
               placeholder="如 shop-web-release"
               onChange={(event) => {
@@ -132,7 +219,13 @@ export function HelmBindingDialog({
               className="min-w-56 flex-1"
               data-test="helm-binding-name"
             />
-            <Button icon={<Search size={14} />} loading={previewBinding.isPending} onClick={runPreview} data-test="helm-binding-preview">
+            <Button
+              icon={<Search size={14} />}
+              loading={previewBinding.isPending}
+              disabled={pending}
+              onClick={runPreview}
+              data-test="helm-binding-preview"
+            >
               预览
             </Button>
           </div>

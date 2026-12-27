@@ -171,6 +171,14 @@ and removes a resource group and two ConfigMaps. Set `KUBECUBE_LIVE_GROUP_USER=1
 also check access with a temporary local account. This requires permission to create
 and delete users. The test assigns no roles and removes the account during teardown.
 
+For the Helm overlap check, set `KUBECUBE_LIVE_GROUP_HELM_RELEASE` to a disposable
+release named `rg-live-xxxxxxxx-xxx` (lowercase hexadecimal digits). It must manage
+only one ConfigMap named `<release>-root` in the test namespace, with the Helm
+managed-by label, no group label and only `data.marker: <release>`. The test uses
+this ConfigMap as the parent, adds a child, checks both membership paths and
+removes the group association. The fixture owner retains the release and parent
+ConfigMap for teardown. Never use an application release for this test.
+
 ## Container image
 
 The bundle is built inside the image, so a local production build is not required:
