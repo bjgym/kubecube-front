@@ -11,7 +11,7 @@ import {
   wizardPlan,
 } from '@/plugins/netmgmt/domain/policy-wizard'
 import { interruptionCount, reviewedPath } from '@/plugins/netmgmt/domain/write-state'
-import type { PolicyListItem, WorkloadItem } from '@/plugins/netmgmt/domain/types'
+import type { ExternalCIDRChange, PolicyListItem, WorkloadItem } from '@/plugins/netmgmt/domain/types'
 
 function workload(name: string, namespace = 'shop', labels = { app: name } as Record<string, string>): WorkloadItem {
   return {
@@ -216,6 +216,37 @@ describe('preview interruption confirmation', () => {
       },
     })
     expect(interruptionCount(impact)).toBe(5)
+  })
+  describe('external CIDR protocol changes', () => {
+    const cidrs = ['192.0.2.0/24', '198.51.100.0/24']
+    const scope = { workload: cache.workload, direction: 'egress', hostNetwork: false, cidrs }
+    const tcpRemoved = { ...scope, protocol: 'TCP', beforePorts: [{ from: 3306, to: 3307 }], afterPorts: [] }
+    const allAdded = {
+      ...scope,
+      cidrs: [...cidrs].reverse(),
+      protocol: '*',
+      beforePorts: [],
+      afterPorts: [{ from: 0, to: 65535 }],
+    }
+    const count = (...changed: ExternalCIDRChange[]) => interruptionCount(normalizeImpactDiff({ externalCidrs: { changed } }))
+
+    it('allows TCP to expand to all protocols across rows for the same CIDR set in any order', () => {
+      expect(count(tcpRemoved, allAdded)).toBe(0)
+    })
+    it('counts one interruption when all protocols narrow to TCP 3306–3307', () => {
+      expect(
+        count(
+          { ...allAdded, beforePorts: allAdded.afterPorts, afterPorts: [] },
+          { ...tcpRemoved, beforePorts: [], afterPorts: tcpRemoved.beforePorts },
+        ),
+      ).toBe(1)
+    })
+    it.each([{ direction: 'ingress' }, { cidrs: ['192.0.2.0/24', '203.0.113.0/24'] }, { workload: web.workload }, { hostNetwork: true }])(
+      'keeps the TCP interruption when the wildcard applies to a different scope %o',
+      (override) => {
+        expect(count(tcpRemoved, { ...allAdded, ...override })).toBe(1)
+      },
+    )
   })
   it('only reports a selected path verdict when the matching workload pair is present in the diff', () => {
     const diff = normalizeImpactDiff({ changed: [{ ...pair, before: [tcp(6379)], after: [tcp(6380)] }] })

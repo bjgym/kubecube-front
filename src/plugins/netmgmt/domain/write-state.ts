@@ -9,6 +9,7 @@ import { nodeId } from './paths'
 import type {
   ConnectivityPorts,
   DiagnosisSeed,
+  ExternalCIDRChange,
   ImpactDiff,
   ImpactRequest,
   ImpactResponse,
@@ -49,13 +50,40 @@ function narrowed({ before, after }: { before?: ConnectivityPorts[]; after?: Con
   })
 }
 
+// The analyzer splits one peer across protocols. Compare both sides together
+// so replacing a TCP grant with all protocols is recognized as an expansion.
+export function externalChanges(rows: ExternalCIDRChange[]) {
+  type Group = Pick<ExternalCIDRChange, 'workload' | 'direction' | 'hostNetwork' | 'cidrs'> & {
+    key: string
+    before: ConnectivityPorts[]
+    after: ConnectivityPorts[]
+  }
+  const groups = new Map<string, Group>()
+  for (const { workload, direction, hostNetwork, cidrs, protocol, beforePorts, afterPorts } of rows) {
+    const key = JSON.stringify([nodeId(workload), direction, hostNetwork, [...cidrs].sort()])
+    let group = groups.get(key)
+    if (!group) {
+      group = { key, workload, direction, hostNetwork, cidrs, before: [], after: [] }
+      groups.set(key, group)
+    }
+    const grant = (ports: PortRange[]) => ({
+      protocol,
+      ports,
+      allPorts: ports.some(({ from, to }) => from === 0 && to === 65535),
+    })
+    if (beforePorts.length) group.before.push(grant(beforePorts))
+    if (afterPorts.length) group.after.push(grant(afterPorts))
+  }
+  return [...groups.values()]
+}
+
 export function interruptionCount(diff: ImpactDiff) {
   return (
     diff.removed.length +
     diff.changed.filter((change) => !change.before?.length || narrowed(change)).length +
     diff.intraWorkload.filter(narrowed).length +
-    diff.externalCidrs.removed.length +
-    diff.externalCidrs.changed.filter(({ beforePorts, afterPorts }) => !permits(beforePorts, afterPorts)).length
+    externalChanges(diff.externalCidrs.removed).length +
+    externalChanges(diff.externalCidrs.changed).filter(narrowed).length
   )
 }
 

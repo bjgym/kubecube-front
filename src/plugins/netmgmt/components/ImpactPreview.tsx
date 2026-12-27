@@ -5,7 +5,7 @@ import { Section } from '@/shell/components/primitives.tsx'
 import { useCompactLayout } from '@/shell/use-media-query'
 import { formatDigest, formatPorts, formatWorkload } from '../domain/format'
 import { nodeId } from '../domain/paths'
-import { externalPortLabel, interruptionCount, reviewedPath } from '../domain/write-state'
+import { externalChanges, externalPortLabel, interruptionCount, reviewedPath } from '../domain/write-state'
 import { PolicySummary } from './PolicyReader'
 import type { DiagnosisSeed, Operation, ConnectionChange, ExternalCIDRChange, ImpactResponse } from '../domain/types'
 import { CoverageBanner } from './CoverageBanner'
@@ -90,12 +90,14 @@ export function ImpactPreview({
   const connections = [...pairs('移除', impact.removed), ...pairs('变化', impact.changed), ...pairs('新增', impact.added)].sort(
     (a, b) => relevance(b) - relevance(a),
   )
-  const external = (kind: Change, rows: ExternalCIDRChange[]) => rows.map((row) => ({ ...row, kind }))
+  const external = (kind: Change, rows: ExternalCIDRChange[]) => externalChanges(rows).map((row) => ({ ...row, kind }))
   const externalRows = [
     ...external('移除', impact.externalCidrs.removed),
     ...external('变化', impact.externalCidrs.changed),
     ...external('新增', impact.externalCidrs.added),
   ]
+  const compareProtocols = externalRows.some(({ before, after }) => new Set([...before, ...after].map((p) => p.protocol)).size > 1)
+  type ExternalRow = (typeof externalRows)[number]
   const digestRows = [
     { label: '候选对象摘要', value: preview.candidateDigest },
     { label: '有效对象摘要', value: preview.effectiveCandidateDigest },
@@ -203,7 +205,7 @@ export function ImpactPreview({
       {externalRows.length ? (
         <Section title="外部网段变化">
           <ChangeTable
-            rowKey={(row) => JSON.stringify([row.kind, row.workload, row.direction, row.protocol, row.cidrs])}
+            rowKey={(row) => row.kind + row.key}
             minWidth={790}
             rows={externalRows}
             fields={[
@@ -227,9 +229,23 @@ export function ImpactPreview({
                       : direction,
               },
               { title: '网段', value: (row) => row.cidrs.join('、') || '—' },
-              { title: '协议', width: 70, value: ({ protocol }) => (protocol === '*' ? '全部' : protocol) },
-              { title: '变更前允许端口', value: (row) => externalPortLabel(row.beforePorts) },
-              { title: '变更后允许端口', value: (row) => externalPortLabel(row.afterPorts) },
+              ...(compareProtocols
+                ? [
+                    { title: '变更前允许', value: (row: ExternalRow) => formatPorts(row.before) },
+                    { title: '变更后允许', value: (row: ExternalRow) => formatPorts(row.after) },
+                  ]
+                : [
+                    {
+                      title: '协议',
+                      width: 70,
+                      value: ({ before, after }: ExternalRow) => {
+                        const protocol = (before[0] ?? after[0])?.protocol
+                        return protocol === '*' ? '全部' : protocol
+                      },
+                    },
+                    { title: '变更前允许端口', value: (row: ExternalRow) => externalPortLabel(row.before.flatMap((p) => p.ports ?? [])) },
+                    { title: '变更后允许端口', value: (row: ExternalRow) => externalPortLabel(row.after.flatMap((p) => p.ports ?? [])) },
+                  ]),
             ]}
           />
         </Section>
