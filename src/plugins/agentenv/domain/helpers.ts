@@ -8,6 +8,9 @@ import type {
   MiddlewarePreset,
 } from './types'
 
+export const dnsLabel = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/
+export const dnsHint = '请输入 1～63 个小写英文字母、数字或短横线，首尾不能是短横线'
+
 export interface EnvironmentListOptions {
   platformAdmin?: boolean
   /** List across namespaces; only a platform administrator can use this. */

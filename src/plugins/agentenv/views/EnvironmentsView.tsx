@@ -25,7 +25,16 @@ import { SessionWizard } from '@/plugins/agent/views/SessionWizard'
 import type { ResourceGroup } from '@/types/agent'
 import type { AgentEnvContext } from '../domain/context'
 import { environmentSelection, migrationWizardScope } from '../domain/session-migration'
-import { buildGitConfig, environmentListRequest, errorMessage, gitRepos, isSafeGitSubdir, llmProviderRouteLabel } from '../domain/helpers'
+import {
+  buildGitConfig,
+  dnsHint,
+  dnsLabel,
+  environmentListRequest,
+  errorMessage,
+  gitRepos,
+  isSafeGitSubdir,
+  llmProviderRouteLabel,
+} from '../domain/helpers'
 import { bootstrapFailure, middlewareModeLabel, networkModeLabel } from '../domain/labels'
 import { environmentToolchainState, environmentToolchainUpdatedAt, toolchainStateLabel } from '../domain/toolchain'
 import type { EnvironmentGitConfig, EnvironmentGitRepo, EnvironmentInstance, EnvironmentVariable, MiddlewarePreset } from '../domain/types'
@@ -71,9 +80,6 @@ function resourceGroupUID(group: ResourceGroup): string {
 function resourceGroupOptionLabel(group: ResourceGroup): string {
   return `${group.metadata.name} · ${group.metadata.namespace || '—'}`
 }
-
-const dnsLabel = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/
-const dnsHint = '请输入 1～63 个小写英文字母、数字或短横线，首尾不能是短横线'
 
 /** The namespaces an independent environment may name as its source namespace. */
 function namespaceOptions(context: AgentEnvContext): string[] {
@@ -185,6 +191,8 @@ export function EnvironmentsView({
   const environments = useQuery({
     queryKey: ['agentenv', 'environments', environmentsRequest.filter],
     queryFn: ({ signal }) => context.api.listEnvironments(environmentsRequest.filter, { signal }),
+    // AI workspaces can create or retire runtimes while this page is closed.
+    staleTime: 0,
     refetchInterval: ({ state }) =>
       state.data?.items.some((env) => ['pending', 'provisioning', 'seeding', 'resetting'].includes(env.status)) ? 5000 : false,
     enabled: environmentsRequest.enabled && !namespaceRequired,
@@ -530,7 +538,7 @@ export function EnvironmentsView({
           type="warning"
           showIcon
           title="受限工作空间不支持创建运行时环境"
-          description="命名空间粒度成员不运行环境锚点（AgentEnvironment），环境及其资源只能在集群粒度工作空间创建；只读 AI 工作环境不受此限制。"
+          description="命名空间粒度成员不运行环境锚点（AgentEnvironment），环境及其资源只能在集群粒度工作空间创建。"
         />
       ) : null}
       {recent && recent.row.cluster === context.scope.cluster && (

@@ -506,7 +506,7 @@ export function CredentialsView({
           type="warning"
           showIcon
           title="旧版环境与网关凭据只保留现状，不提供升级"
-          description="旧凭据不会自动获得更大授权，也没有原地升级入口。请在对应行点击「重建为会话」，通过四步向导以最小权限创建新的资源 MCP 会话；新会话由所有者重新确认资源范围、能力与审批，旧令牌保持原范围直至吊销或过期。旧 AI 工作环境仍用于人工管理环境；控制台助手与个人授权由平台 MCP 管理（/mcp/platform），资源访问统一使用会话的 /mcp。"
+          description="旧凭据不会自动获得更大授权，也没有原地升级入口。请在对应行点击「重建为会话」，通过四步向导以最小权限创建新的资源 MCP 会话。新会话由所有者重新确认资源范围、能力与审批，旧令牌保持原范围直至吊销或过期。控制台助手与个人授权由平台 MCP 管理（/mcp/platform），资源访问统一使用会话的 /mcp。"
           data-test="legacy-credentials-notice"
         />
       ) : null}

@@ -6,6 +6,8 @@
 
 ## Feature
 
+- AI 工作环境 under 智能体环境 lists independent environments by workspace and owner. Users can create several environments in one namespace and manage tasks, renewals, restarts and removal by environment ID. Deploy the matching agentenv API and database migration 0021 with this console. Stop any migrated environment marked 待清理 to revoke its previous session before restarting it.
+
 - Frontend v1.3.17-multi supports per-repository branch and commit overrides and collapsible runtime settings. The environment list shows the runtime Pod on hover and keeps reset actions behind the preview dialog.
 
 - Network management opens on the policy inventory. The workload view, directional diagnosis and guided policy editor use the workload inventory, policy specs and endpoint assessments in the matching netmgmt service. Deploy the service first and check that the workload list resolves Pod labels before using the wizard.
@@ -29,7 +31,6 @@
 - make every resource-group row in 智能体申请中心 open the group's detail page, not only its name link; the member expand button still expands the group's member list in place without navigating.
 - move 智能体申请中心's 资源组, 审批 and 策略 from an in-page tab control into a 工作空间 sidebar submenu at `/control/agent/resource-groups`, `/control/agent/approvals` and `/control/agent/policies`: the three entries share the page's existing identity and namespace-grain rules (策略 is manager-only, grain keeps 资源组), and old `/control/agent?tab=...` bookmarks plus the legacy session, permission, change-request and request paths still land on the surface they name.
 - move 智能体环境, 基准环境 and 智能体申请中心 out of 资源控制台 into the 工作空间 rail: their sidebar groups and pages belong to the workspace area, the workspace icon stays active on their `/control/*` URLs, and the resource console keeps the workload, monitoring, logging, network and other control menus.
-- move AI working environments out of the resource-group page into a dedicated page under 智能体环境 at `/control/agentenv/ai-environments`: it lists the resource groups in scope with their environment state, selects the target resource group when creating, and offers 只读分析 or 试用副本试改 with a lifetime. Each row shows preparing/ready/failed/stopped states and the plain-language failure reason, retries, stops, renews or removes the environment, and opens an AI workbench that runs plain-language tasks inside the prepared environment. The page talks to the agentenv `ai-environments` API, hides every template, token, MCP and namespace detail, and only appears when the agentenv feature is enabled; the resource-group page keeps its advanced sections (members, sessions, authorization, sandbox network and conditions) behind an explicit 高级配置 toggle.
 - present the session mode whose API value is `readonly` as 读取与申请 in full
   workspaces, with the hint that it reads objects, events and logs, can submit
   permission requests or change requests, and cannot write directly. The
@@ -42,7 +43,7 @@
 - extend the session create dialog with a 默认审批策略 section: inherit from 不继承 or any of the caller's own sessions in the group (including recycle-bin/terminal records), copy the chosen policy as an editable draft, or clear it to submit an explicit `{}`. Owners gain `克隆会话` on any owned session (source preselected, source mode/client/sandbox TTL prefilled and editable, `${name}-new` or the next free suffix, policy copied, old record kept) and `重建会话` on owned terminal sessions (same name locked while mode/client/sandbox TTL stay editable, replacement warning, `recreate: true` plus an explicit inherited or cleared policy, new UID while old requests, grants and audit records stay); normal create keeps its automatic onboarding flow.
 - when a resource group has a ready agent environment, the session's 接入 AI dialog now also shows the environment MCP endpoint and writes it into every generated client config as the `kubecube-agentenv` server, using the same session token (no second credential); the dialog also offers a curl check for that endpoint
 - mark the current sandbox-network policy with a labelled, bold summary row on the resource-group page so the active egress configuration is visible at a glance
-- keep the AI working environment's lifetime choices at 2, 4, 8 and 24 hours and add 不限制, and show that choice instead of a far-future expiry date. The card reads the platform's 24-hour ceiling and still honours a group's shorter maxSessionTTL for the bounded choices; the sandbox session dialog now offers 24 hours too
+- The sandbox session dialog also offers 24 hours.
 - rebuild the console with Cordis, React 19, Ant Design 6, TanStack Query 5, Tailwind CSS 4 and the History API while preserving the existing KubeCube API, session, route and workspace-context contracts
 - unify responsive application navigation, workspace selection, resource lists and details, forms, monitoring, logs, YAML editing and browser terminals under one design system
 - add backend-independent UI preview data and unit coverage for Kubernetes API paths, YAML processing, scope query inheritance and readable resource status

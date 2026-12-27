@@ -2,12 +2,18 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Input, Modal, Select, Spin, Tag, Typography, message } from 'antd'
 import { Play } from 'lucide-react'
 import { useState } from 'react'
-import { getAIEnvironmentTask, listAIEnvironmentTasks, startAIEnvironmentTask, type AIEnvironmentTask } from '@/api/agent-environment'
+import {
+  getAIEnvironmentTask,
+  listAIEnvironmentTasks,
+  startAIEnvironmentTask,
+  type AIEnvironmentRecord,
+  type AIEnvironmentTask,
+} from '@/api/agent-environment'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage } from '../domain/helpers'
 import { ToolchainStatusPanel } from './ToolchainStatusPanel'
 
-const quickTasks = ['检查应用是否正常', '找出最近的报错', '修改配置并验证']
+const quickTasks = ['检查开发工具', '查看当前目录']
 
 const runStatusLabel: Record<string, string> = {
   queued: '排队中',
@@ -31,62 +37,55 @@ function isLive(run?: AIEnvironmentTask | null): boolean {
   return run?.status === 'queued' || run?.status === 'running'
 }
 
-/**
- * The platform-hosted AI workbench. The person states a task in plain
- * language; the platform runs the prepared agent CLI inside the group's
- * environment, where both MCP surfaces are already connected.
- */
 export function AIEnvironmentWorkbench({
   context,
-  groupUID,
-  environmentId,
-  sandbox = false,
-  open,
+  record,
   onClose,
 }: {
   context: AgentEnvContext
-  groupUID: string
-  environmentId?: string
-  sandbox?: boolean
-  open: boolean
+  record: AIEnvironmentRecord
   onClose: () => void
 }) {
   const queryClient = useQueryClient()
   const [prompt, setPrompt] = useState('')
   const [activeRunId, setActiveRunId] = useState('')
 
+  // The AI environment ID survives renewal, while the runtime and its tasks change.
+  const tasksKey = ['agentenv', 'ai-environment-tasks', record.id, record.environment_id]
   const tasks = useQuery({
-    queryKey: ['agent', 'ai-environment-tasks', groupUID],
-    queryFn: ({ signal }) => listAIEnvironmentTasks(groupUID, signal),
-    enabled: open && Boolean(groupUID),
+    queryKey: tasksKey,
+    queryFn: ({ signal }) => listAIEnvironmentTasks(record.id, signal),
+    staleTime: 0,
     refetchInterval: (query) => (query.state.data?.some((run) => isLive(run)) ? 2000 : false),
   })
   const activeRun = useQuery({
-    queryKey: ['agent', 'ai-environment-task', groupUID, activeRunId],
-    queryFn: ({ signal }) => getAIEnvironmentTask(groupUID, activeRunId, signal),
-    enabled: open && Boolean(activeRunId),
+    queryKey: [...tasksKey, activeRunId],
+    queryFn: ({ signal }) => getAIEnvironmentTask(record.id, activeRunId, signal),
+    enabled: Boolean(activeRunId),
     refetchInterval: (query) => (isLive(query.state.data) ? 2000 : false),
   })
   const latest = activeRunId ? (activeRun.data ?? tasks.data?.find((task) => task.id === activeRunId)) : tasks.data?.[0]
 
   const start = useMutation({
-    mutationFn: () => startAIEnvironmentTask(groupUID, prompt.trim()),
+    mutationFn: () => startAIEnvironmentTask(record.id, prompt.trim()),
     onSuccess: (run) => {
       setActiveRunId(run.id)
       setPrompt('')
-      void queryClient.invalidateQueries({ queryKey: ['agent', 'ai-environment-tasks', groupUID] })
+      void queryClient.invalidateQueries({ queryKey: tasksKey, exact: true })
     },
     onError: (error) => void message.error(errorMessage(error)),
   })
 
   return (
-    <Modal open={open} title="AI 工作台" onCancel={onClose} footer={null} width={760} destroyOnHidden>
+    <Modal open title="AI 工作台" onCancel={onClose} footer={null} width={760}>
       <div className="flex flex-col gap-4">
-        <Typography.Text type="secondary">{sandbox ? '仅在隔离的试用副本中修改。' : '当前授权为只读分析。'}</Typography.Text>
-        {environmentId ? <ToolchainStatusPanel context={context} envId={environmentId} /> : null}
+        <Typography.Text type="secondary">
+          {record.cluster} / {record.namespace} / {record.name}
+        </Typography.Text>
+        {record.environment_id ? <ToolchainStatusPanel context={context} envId={record.environment_id} /> : null}
         <div>
           <div className="mb-2 flex flex-wrap gap-2">
-            {quickTasks.slice(0, sandbox ? 3 : 2).map((task) => (
+            {quickTasks.map((task) => (
               <Button
                 key={task}
                 size="small"
@@ -113,7 +112,7 @@ export function AIEnvironmentWorkbench({
             value={prompt}
             onChange={(event) => setPrompt(event.target.value)}
             rows={3}
-            placeholder="例如：看看这个应用最近有没有报错，并说明原因"
+            placeholder="例如：检查当前环境中可用的开发工具和版本"
             disabled={start.isPending}
           />
           <div className="mt-2 flex justify-end">

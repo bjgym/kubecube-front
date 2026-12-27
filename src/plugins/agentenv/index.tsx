@@ -33,12 +33,7 @@ function isAgentEnvView(value: string | undefined): value is AgentEnvView {
   return agentEnvViews.some((item) => item.view === value)
 }
 
-/**
- * The router's current location.
- *
- * A deep link from a resource group's page changes only the page query, not the
- * route, so the view has to subscribe to be re-rendered with the new group.
- */
+/** A runtime selection can change the query without changing the route. */
 function useRouterLocation(ctx: Context): { path: string; query: string } {
   return useSyncExternalStore(
     (listener) => ctx.router.subscribe(listener),
@@ -69,16 +64,6 @@ export function AgentEnvStandalonePage({ ctx, view }: { ctx: Context; view?: str
       api={api}
       activeView={view}
       search={router.query}
-      onOpenGroup={(link) => {
-        // Back to the group's own page, keeping the workspace scope it was
-        // opened in; only the group's location is written into the path.
-        const query = new URLSearchParams(router.query.replace(/^\?/, ''))
-        for (const key of ['groupCluster', 'groupNamespace', 'groupName']) query.delete(key)
-        const kept = query.toString()
-        void ctx.router.navigate(
-          `/control/agent/resource-groups/${encodeURIComponent(link.namespace)}/${encodeURIComponent(link.name)}${kept ? `?${kept}` : ''}`,
-        )
-      }}
       onNavigate={(nextView, envId) => {
         const query = new URLSearchParams(router.query)
         if (envId) query.set('envId', envId)

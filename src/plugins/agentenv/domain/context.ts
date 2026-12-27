@@ -21,7 +21,7 @@ export interface AgentEnvContext {
   scope: AgentEnvScope
   platformAdmin?: boolean
   tenantAdmin?: boolean
-  /** A namespace-grain workspace: only readonly AI environments are available. */
+  /** A namespace-grain workspace cannot create runtime environments. */
   restricted?: boolean
   /** Signed-in account used as the owner of a migrated resource session. */
   currentUser?: string

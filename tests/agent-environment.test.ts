@@ -1,29 +1,40 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  AI_ENVIRONMENT_PRESET_LABEL,
+  createAIEnvironment,
+  getAIEnvironmentOptions,
+  listAIEnvironments,
+  startAIEnvironmentTask,
+  stopAIEnvironment,
+} from '@/api/agent-environment'
+import { request } from '@/api/http'
+import {
   AI_ENVIRONMENT_STATE_LABEL,
   aiEnvironmentQueryKey,
   aiEnvironmentTtlChoices,
   AI_ENVIRONMENT_TTL_OPTIONS,
-  agentEnvGroupLink,
-  agentEnvGroupLinkQuery,
-  linkedGroupUID,
   UNLIMITED_TTL_SECONDS,
 } from '@/domain/agent-environment'
 
+vi.mock('@/api/http', () => ({ request: vi.fn() }))
+
+afterEach(() => {
+  vi.resetAllMocks()
+})
+
 describe('AI working environment lifetime choices', () => {
-  it('offers 2, 4, 8, 24 hours and no limit inside the platform ceiling', () => {
-    expect(AI_ENVIRONMENT_TTL_OPTIONS.map((choice) => choice.label)).toEqual(['2 小时', '4 小时', '8 小时', '24 小时', '不限制'])
-    expect(aiEnvironmentTtlChoices(24 * 3600, true)).toEqual([
+  it('offers the supported durations up to seven days plus unlimited when allowed', () => {
+    expect(AI_ENVIRONMENT_TTL_OPTIONS.map((choice) => choice.label)).toEqual(['2 小时', '4 小时', '8 小时', '24 小时', '7 天', '不限制'])
+    expect(aiEnvironmentTtlChoices(7 * 24 * 3600, true)).toEqual([
       { seconds: 2 * 3600, label: '2 小时' },
       { seconds: 4 * 3600, label: '4 小时' },
       { seconds: 8 * 3600, label: '8 小时' },
       { seconds: 24 * 3600, label: '24 小时' },
+      { seconds: 7 * 24 * 3600, label: '7 天' },
       { seconds: UNLIMITED_TTL_SECONDS, label: '不限制' },
     ])
   })
 
-  it('drops bounded choices above a group cap and hides no limit when the group sets that cap', () => {
+  it('respects the service limit and the caller’s permission for unlimited lifetimes', () => {
     expect(aiEnvironmentTtlChoices(8 * 3600, false)).toEqual([
       { seconds: 2 * 3600, label: '2 小时' },
       { seconds: 4 * 3600, label: '4 小时' },
@@ -31,11 +42,11 @@ describe('AI working environment lifetime choices', () => {
     ])
   })
 
-  it('falls back to the group cap when it is below the shortest standard choice', () => {
+  it('falls back to the service limit below the shortest standard choice', () => {
     expect(aiEnvironmentTtlChoices(30 * 60, false)).toEqual([{ seconds: 30 * 60, label: '30 分钟' }])
   })
 
-  it('labels environment states and presets and shares one query key per group', () => {
+  it('labels environment states', () => {
     expect(AI_ENVIRONMENT_STATE_LABEL).toEqual({
       preparing: '准备中',
       ready: '可用',
@@ -43,55 +54,37 @@ describe('AI working environment lifetime choices', () => {
       stopped: '已停用',
       cleanup_pending: '待清理',
     })
-    expect(AI_ENVIRONMENT_PRESET_LABEL).toEqual({ analyze: '只读分析', sandbox: '试用副本试改' })
-    expect(aiEnvironmentQueryKey('group-uid-1')).toEqual(['agent', 'ai-environment', 'group-uid-1'])
   })
 })
 
-describe('resource group deep link', () => {
-  it('reads the group location the detail page writes and accepts no UID', () => {
-    const link = { cluster: 'pivot-cluster', namespace: 'agentenv-workloads', name: 'ae-ai-verify' }
-    const search = `?${agentEnvGroupLinkQuery(link)}`
-    expect(agentEnvGroupLink(search)).toEqual(link)
-    // The query carries only the location, so a UID cannot arrive from a URL.
-    expect(search).not.toContain('uid')
-    expect(agentEnvGroupLink(`${search}&uid=forged`)).toEqual(link)
+describe('independent AI working environment API', () => {
+  const scope = { cluster: 'pivot-cluster', namespace: 'agentenv-workloads' }
+  const base = '/api/v1/agentenv/v1/ai-environments'
+  const send = vi.mocked(request)
+
+  it('keys the list and queries options by workspace alone', async () => {
+    expect(aiEnvironmentQueryKey(scope.cluster, scope.namespace)).toEqual(['agentenv', 'ai-environments', scope.cluster, scope.namespace])
+    send.mockResolvedValueOnce({ items: [{ id: 'ai-1' }, { id: 'ai-2' }] })
+    expect(await listAIEnvironments(scope)).toEqual([{ id: 'ai-1' }, { id: 'ai-2' }])
+    await getAIEnvironmentOptions(scope)
+    expect(send).toHaveBeenNthCalledWith(1, expect.objectContaining({ url: base, params: scope }))
+    expect(send).toHaveBeenNthCalledWith(2, expect.objectContaining({ url: base + '/options', params: scope }))
   })
 
-  it('falls back to the workspace cluster when the link names none', () => {
-    expect(agentEnvGroupLink('?groupNamespace=ns&groupName=group', 'pivot-cluster')).toEqual({
-      cluster: 'pivot-cluster',
-      namespace: 'ns',
-      name: 'group',
-    })
-  })
-
-  it('ignores a partial link instead of widening the request', () => {
-    expect(agentEnvGroupLink('')).toBeNull()
-    expect(agentEnvGroupLink('?groupNamespace=ns')).toBeNull()
-    expect(agentEnvGroupLink('?groupName=group')).toBeNull()
-    expect(agentEnvGroupLink('?groupNamespace=ns&groupName=group')).toBeNull()
-  })
-})
-
-describe('deep link identity comes from the server', () => {
-  const link = { cluster: 'pivot-cluster', namespace: 'agentenv-workloads', name: 'ae-ai-verify' }
-
-  it('uses the UID the server answered for the linked group', () => {
-    expect(linkedGroupUID(link, { metadata: { uid: 'uid-real', namespace: 'agentenv-workloads', name: 'ae-ai-verify' } })).toBe('uid-real')
-  })
-
-  it('accepts the status UID when the object has no metadata UID yet', () => {
-    expect(
-      linkedGroupUID(link, { metadata: { namespace: 'agentenv-workloads', name: 'ae-ai-verify' }, status: { groupUID: 'uid-status' } }),
-    ).toBe('uid-status')
-  })
-
-  it('refuses an answer for another group, so a link cannot act on the wrong one', () => {
-    expect(linkedGroupUID(link, { metadata: { uid: 'uid-real', namespace: 'other-space', name: 'ae-ai-verify' } })).toBe('')
-    expect(linkedGroupUID(link, { metadata: { uid: 'uid-real', namespace: 'agentenv-workloads', name: 'another-group' } })).toBe('')
-    expect(linkedGroupUID(link, { metadata: { namespace: 'agentenv-workloads', name: 'ae-ai-verify' } })).toBe('')
-    expect(linkedGroupUID(null, { metadata: { uid: 'uid-real' } })).toBe('')
-    expect(linkedGroupUID(link, null)).toBe('')
+  it('creates with just the workspace, name and lifetime, then operates on the returned ID', async () => {
+    const environment = { id: 'ai-1', name: 'tools', environment_id: 'runtime-1' }
+    send.mockResolvedValue({ environment })
+    const created = await createAIEnvironment({ ...scope, name: 'tools', ttlSeconds: 7200 })
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: base,
+        method: 'POST',
+        data: { ...scope, name: 'tools', ttl_seconds: 7200 },
+      }),
+    )
+    await startAIEnvironmentTask(created.id, '检查开发工具')
+    await stopAIEnvironment(created.id)
+    expect(send).toHaveBeenNthCalledWith(2, expect.objectContaining({ url: base + '/ai-1/tasks', data: { prompt: '检查开发工具' } }))
+    expect(send).toHaveBeenNthCalledWith(3, expect.objectContaining({ url: base + '/ai-1/stop', method: 'POST' }))
   })
 })

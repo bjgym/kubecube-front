@@ -35,7 +35,6 @@ export function AgentEnvConsole({
   activeView,
   onNavigate,
   search = '',
-  onOpenGroup,
 }: {
   api: AgentEnvApi
   scope: AgentEnvScope
@@ -45,10 +44,8 @@ export function AgentEnvConsole({
   currentUser?: string
   activeView: AgentEnvView
   onNavigate: (view: AgentEnvView, envId?: string) => void
-  /** The page query, so a deep link from a resource group can be read here and not in the router. */
+  /** The current page query, including the selected runtime if present. */
   search?: string
-  /** Opens the resource group a deep link came from, on the group's own page. */
-  onOpenGroup?: (link: { cluster: string; namespace: string; name: string }) => void
 }) {
   const selectedEnvId = new URLSearchParams(search).get('envId') || ''
   const setSelectedEnvId = (envId: string) => onNavigate(activeView, envId)
@@ -77,7 +74,7 @@ export function AgentEnvConsole({
             onOpenRuns={(envId) => onNavigate('runs', envId)}
           />
         ) : null}
-        {activeView === 'ai-environments' ? <AIEnvironmentsView context={context} search={search} onOpenGroup={onOpenGroup} /> : null}
+        {activeView === 'ai-environments' ? <AIEnvironmentsView context={context} /> : null}
         {activeView === 'templates' ? <EnvTemplatesView context={context} /> : null}
         {activeView === 'tool-source' ? <ToolSourceView context={context} /> : null}
         {activeView === 'middleware-templates' ? (
