@@ -77,13 +77,13 @@ function modificationRequest(overrides: {
 
 function ownerPendingView(name = 'mr-owner'): AgentModificationRequestView {
   return {
-    request: modificationRequest({ name, phase: 'PendingUser' }),
+    request: modificationRequest({ name, phase: 'PendingUser', required: 1 }),
     access: 'decide',
     decidable: true,
     tenant: 'digital-retail',
     project: 'test001',
-    remainingApprovals: 2,
-    willExecute: false,
+    remainingApprovals: 1,
+    willExecute: true,
     actions: ['consent', 'reject', 'cancel'],
     canCancel: true,
   }
@@ -244,20 +244,28 @@ function createModificationApi(initialViews: AgentModificationRequestView[]) {
     }),
     getModificationRequest: vi.fn(async (namespace: string, name: string) => structuredClone(find(namespace, name))),
     getModificationRequestTechnical: vi.fn(async () => technical()),
-    consentModificationRequest: vi.fn(async (namespace: string, name: string, decision: 'approve' | 'reject', _reason?: string) => {
-      const view = find(namespace, name)
-      if (view.request.status?.phase !== 'PendingUser') throw new ApiError('phase changed', 409)
-      if (decision === 'reject') {
-        const rejected = rejectedView(name)
-        rejected.request.spec = view.request.spec
-        views.splice(views.indexOf(view), 1, rejected)
-        return structuredClone(rejected)
-      }
-      const approved = authorityPendingView(name)
-      approved.request.spec = view.request.spec
-      views.splice(views.indexOf(view), 1, approved)
-      return structuredClone(approved)
-    }),
+    consentModificationRequest: vi.fn(
+      async (namespace: string, name: string, decision: 'approve' | 'reject', _reason?: string, options?: { escalate: true }) => {
+        const view = find(namespace, name)
+        if (view.request.status?.phase !== 'PendingUser') throw new ApiError('phase changed', 409)
+        if (decision === 'reject') {
+          const rejected = rejectedView(name)
+          rejected.request.spec = view.request.spec
+          views.splice(views.indexOf(view), 1, rejected)
+          return structuredClone(rejected)
+        }
+        const approved = options?.escalate ? authorityPendingView(name) : appliedView(name)
+        if (options?.escalate) {
+          approved.actions = ['cancel']
+          approved.willExecute = false
+          approved.decidable = false
+          approved.request.status = { ...approved.request.status, escalation: { reason: 'OwnerRequested', at } }
+        }
+        approved.request.spec = view.request.spec
+        views.splice(views.indexOf(view), 1, approved)
+        return structuredClone(approved)
+      },
+    ),
     approveModificationRequest: vi.fn(async (namespace: string, name: string) => {
       const view = find(namespace, name)
       if (view.request.status?.phase !== 'PendingAuthority') throw new ApiError('phase changed', 409)
@@ -337,14 +345,14 @@ afterEach(() => {
 })
 
 describe('modification request queue', () => {
-  it('renders the primary typed change and server actions, then records owner consent', async () => {
+  it('executes immediately when the owner consents with live operation access', async () => {
     const api = createModificationApi([ownerPendingView()])
     render(withClient(queryClient(), <Harness api={api as unknown as AgentApi} />))
 
     expect(await screen.findByText('将 test-gym/Deployment web 的副本数从 1 调整为 2')).toBeTruthy()
     expect(document.body.textContent).toContain('spec.replicas：1 → 2')
     expect(screen.getByText('待所有者同意')).toBeTruthy()
-    expect(screen.getByText('审批 0 / 2')).toBeTruthy()
+    expect(screen.getByText('审批 0 / 1')).toBeTruthy()
     expect(document.querySelector('[data-test="consent-modification-mr-owner"]')).toBeTruthy()
     expect(document.querySelector('[data-test="approve-modification-mr-owner"]')).toBeNull()
 
@@ -352,12 +360,34 @@ describe('modification request queue', () => {
     const dialog = await screen.findByRole('dialog')
     expect(dialog.textContent).toContain('确认所有者同意')
     expect(dialog.textContent).toContain('test-gym/Deployment web')
-    expect(dialog.textContent).toContain('不会执行 Kubernetes 写入')
+    expect(dialog.textContent).toContain('立即以你的身份对目标执行一次')
     expect(api.consentModificationRequest).not.toHaveBeenCalled()
 
-    fireEvent.click(within(dialog).getByRole('button', { name: '确认同意' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认同意并执行' }))
     await waitFor(() => expect(api.consentModificationRequest).toHaveBeenCalledWith('test-gym', 'mr-owner', 'approve'))
-    await waitFor(() => expect(document.querySelector('[data-test="approve-modification-mr-owner"]')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('已执行一次')).toBeTruthy())
+    expect(api.approveModificationRequest).not.toHaveBeenCalled()
+  })
+
+  it('requires the owner to choose escalation when the permission is missing', async () => {
+    const view = ownerPendingView()
+    view.actions = ['escalate', 'reject', 'cancel']
+    view.willExecute = false
+    const api = createModificationApi([view])
+    render(withClient(queryClient(), <Harness api={api as unknown as AgentApi} />))
+
+    await screen.findByText('待所有者同意')
+    expect(document.querySelector('[data-test="consent-modification-mr-owner"]')).toBeNull()
+    fireEvent.click(button('escalate-modification-mr-owner'))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).toContain('转交时不会修改资源')
+    expect(api.consentModificationRequest).not.toHaveBeenCalled()
+    fireEvent.click(button('confirm-modification-escalate'))
+    await waitFor(() =>
+      expect(api.consentModificationRequest).toHaveBeenCalledWith('test-gym', 'mr-owner', 'approve', undefined, { escalate: true }),
+    )
+    await waitFor(() => expect(document.querySelector('[data-test="escalate-modification-mr-owner"]')).toBeNull())
+    expect(api.approveModificationRequest).not.toHaveBeenCalled()
     expect(screen.getAllByText('待管理员审批').length).toBeGreaterThan(0)
   })
 

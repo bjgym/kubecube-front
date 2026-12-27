@@ -3,6 +3,7 @@ import { http, request } from '@/api/http'
 import { agentApi, sessionPreviewOf, toAgentList } from '@/api/agent'
 import { canAccessResource } from '@/api/auth'
 import { mockAdapter } from '@/api/mock/adapter'
+import { agentPermissionRequests } from '@/api/mock/fixtures'
 
 const originalAdapter = http.defaults.adapter
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -420,11 +421,45 @@ describe('agent API contract', () => {
     expect(row?.access).toBe('decide')
     expect(row?.decidable).toBe(true)
     expect(row?.tenant).toBeTruthy()
+    expect(row?.decisionAction).toBe('approve')
+    expect(row?.escalated).toBe(false)
 
     const detail = await agentApi.getPermissionRequest('online-shop', 'pr-3d91c4a0b7f18e22')
     expect(detail.request.status?.phase).toBe('Pending')
     expect(detail.request.status?.requiredApprovers).toBe(1)
     expect(detail.decidable).toBe(true)
+  })
+
+  it('shares a private read request with a reviewer only after the owner explicitly asks', async () => {
+    const name = 'pr-3d91c4a0b7f18e22'
+    const original = agentPermissionRequests[0]
+    agentPermissionRequests[0] = structuredClone(original)
+    try {
+      window.localStorage.setItem('kubecube-mock-role', 'reviewer')
+      expect((await agentApi.listPermissionRequests()).total).toBe(0)
+      await expect(agentApi.getPermissionRequest('online-shop', name)).rejects.toMatchObject({ status: 403 })
+      await expect(agentApi.resolvePermissionRequest('online-shop', name)).rejects.toMatchObject({ status: 403 })
+
+      window.localStorage.setItem('kubecube-mock-role', 'user')
+      expect((await agentApi.getPermissionRequest('online-shop', name)).decisionAction).toBe('escalate')
+      await expect(agentApi.approvePermissionRequest('online-shop', name)).rejects.toMatchObject({ status: 409 })
+      await agentApi.approvePermissionRequest('online-shop', name, { escalate: true })
+      expect(await agentApi.getPermissionRequest('online-shop', name)).toMatchObject({
+        escalated: true,
+        decisionAction: 'none',
+        decidable: false,
+      })
+
+      window.localStorage.setItem('kubecube-mock-role', 'reviewer')
+      expect(await agentApi.getPermissionRequest('online-shop', name)).toMatchObject({ decisionAction: 'review', decidable: true })
+      await agentApi.approvePermissionRequest('online-shop', name)
+      expect((await agentApi.getPermissionRequest('online-shop', name)).request.status?.approvals).toEqual([
+        { user: 'demo-reviewer', at: expect.any(String) },
+      ])
+    } finally {
+      window.localStorage.removeItem('kubecube-mock-role')
+      agentPermissionRequests[0] = original
+    }
   })
 
   it('records an approval on the ledger and answers a 202 receipt', async () => {

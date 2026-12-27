@@ -703,6 +703,9 @@ export interface AgentPermissionRequestView {
   request: AgentPermissionRequest
   access: AgentRequestAccess
   decidable: boolean
+  /** The server checks the owner's current read access before offering an action. */
+  decisionAction: 'approve' | 'escalate' | 'review' | 'none'
+  escalated: boolean
   tenant?: string
   why?: string
 }

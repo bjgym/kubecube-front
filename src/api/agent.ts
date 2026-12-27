@@ -668,15 +668,7 @@ export const agentApi = {
   },
 
   // Permission requests.
-  /**
-   * The requests this caller has a relation to.
-   *
-   * It takes no namespace: the backend asks "what may this caller decide?" and
-   * answers with a per-row verdict, so a platform administrator who can see a
-   * tenant's queue without deciding it is a normal answer rather than a 403 that
-   * refuses the whole page. `namespace` stays available as a narrowing filter for
-   * a console that already knows where it is looking.
-   */
+  /** Only the owner's records and explicitly forwarded requests the caller may review. */
   async listPermissionRequests(params: { namespace?: string; phase?: string } = {}): Promise<AgentList<AgentPermissionRequestView>> {
     return toAgentList<AgentPermissionRequestView>(
       await request({
@@ -699,11 +691,11 @@ export const agentApi = {
     })
     return permissionPreviewOf(recordOf(payload))
   },
-  approvePermissionRequest: (namespace: string, name: string) =>
+  approvePermissionRequest: (namespace: string, name: string, options?: { escalate: true }) =>
     request<AgentReceipt>({
       url: `${base}/permissionrequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/approve`,
       method: 'POST',
-      data: {},
+      data: options?.escalate ? { escalate: true } : {},
     }),
   rejectPermissionRequest: (namespace: string, name: string, message?: string) =>
     request<AgentReceipt>({
@@ -768,11 +760,17 @@ export const agentApi = {
       url: `${base}/modificationrequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/technical`,
       silent: true,
     }),
-  consentModificationRequest: (namespace: string, name: string, decision: 'approve' | 'reject', message?: string) =>
+  consentModificationRequest: (
+    namespace: string,
+    name: string,
+    decision: 'approve' | 'reject',
+    message?: string,
+    options?: { escalate: true },
+  ) =>
     request<AgentModificationRequestView>({
       url: `${base}/modificationrequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/consent`,
       method: 'POST',
-      data: message ? { decision, message } : { decision },
+      data: { decision, ...(message ? { message } : {}), ...(decision === 'approve' && options?.escalate ? { escalate: true } : {}) },
       silent: true,
     }),
   approveModificationRequest: (namespace: string, name: string) =>

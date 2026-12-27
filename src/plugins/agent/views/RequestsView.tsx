@@ -2,10 +2,16 @@ import { agentRequestFromSearch } from '@/domain/agent-navigation'
 import { matchRequest, queueDelay } from '@/domain/approval-search'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Descriptions, Input, Modal, Segmented, Select, Space, Spin, Tag, Typography, message } from 'antd'
-import { CheckCircle2, Eye, RefreshCw, ShieldCheck, XCircle } from 'lucide-react'
+import { CheckCircle2, Eye, RefreshCw, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
-import type { AgentPermissionRequest, AgentPermissionRequestView, AgentPermissionResolved } from '@/types/agent'
+import type {
+  AgentPermissionRequest,
+  AgentPermissionRequestView,
+  AgentPermissionResolved,
+  AgentPermissionTarget,
+  AgentTargetObject,
+} from '@/types/agent'
 import { ApiError } from '@/api/http'
 import type { Tone } from '@/shell/components/feedback.tsx'
 import { StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
@@ -42,7 +48,47 @@ const phaseOptions: { value: PhaseFilter; label: string }[] = [
   { value: 'Expired', label: '已过期' },
   { value: 'Cancelled', label: '已取消' },
 ]
-type Decision = 'approve' | 'reject'
+type Decision = 'approve' | 'escalate' | 'review' | 'reject'
+
+function isPending(view: AgentPermissionRequestView) {
+  return (view.request.status?.phase || 'Pending') === 'Pending'
+}
+
+function approvalAction(view?: AgentPermissionRequestView | null) {
+  if (!view?.decidable || !isPending(view)) return null
+  const action = view.decisionAction
+  return action === 'approve' || action === 'escalate' || action === 'review' ? action : null
+}
+
+function decisionLabel(decision: Decision) {
+  if (decision === 'escalate') return '向管理员申请'
+  return decision === 'reject' ? '驳回' : '同意'
+}
+
+function requestedScope(target: AgentPermissionTarget = {}) {
+  const objects = (items?: AgentTargetObject[]) =>
+    items?.map((item) => [item.apiVersion, item.namespace, item.kind, item.name, item.uid].filter(Boolean).join(' / ')).join('、')
+  const pairs = (filters?: Record<string, string>) =>
+    Object.entries(filters || {})
+      .map(([key, value]) => `${key}=${value}`)
+      .join('、')
+  const lines = [
+    ['资源类型', target.kinds?.join('、')],
+    ['对象', objects(target.objects)],
+    ['标签', pairs(target.matchLabels)],
+    ['注解', pairs(target.matchAnnotations)],
+    ['排除类型', target.excludeKinds?.join('、')],
+    ['排除对象', objects(target.excludeObjects)],
+  ].filter(([, value]) => value)
+  return lines.length
+    ? lines.map(([label, value]) => (
+        <div key={label} className="break-all">
+          <span className="mr-2 text-ink-weak">{label}</span>
+          {value}
+        </div>
+      ))
+    : '未指定对象或筛选条件'
+}
 
 interface RequestIdentity {
   namespace: string
@@ -65,6 +111,7 @@ function RequestDetail({
   onRetryPreview: () => void
 }) {
   const request: AgentPermissionRequest = view.request
+  const action = approvalAction(view)
   return (
     <div data-test="permission-request-detail">
       <Typography.Paragraph>{request.spec.reason || '（未填写原因）'}</Typography.Paragraph>
@@ -74,7 +121,9 @@ function RequestDetail({
         bordered
         items={[
           { key: 'session', label: '发起会话', children: request.spec.sessionRef?.name || '—' },
+          { key: 'owner', label: '会话所有者', children: request.status?.requester || '—' },
           { key: 'namespaces', label: '申请命名空间', children: (request.spec.namespaces || []).join('、') || '—' },
+          { key: 'target', label: '申请范围', children: requestedScope(request.spec.target) },
           {
             key: 'tools',
             label: '申请工具',
@@ -86,9 +135,6 @@ function RequestDetail({
             label: '审批进度',
             children: `${request.status?.approvals?.length || 0} / ${request.status?.requiredApprovers ?? 1}`,
           },
-          // The tenant is what turns "I cannot decide this" into "this belongs
-          // to somebody who can": an administrator who sees a stuck request
-          // needs the name to route it.
           { key: 'tenant', label: '所属租户', children: view.tenant || '—' },
           {
             key: 'access',
@@ -97,42 +143,55 @@ function RequestDetail({
           },
         ]}
       />
-      {!view.decidable && view.why ? (
+      {view.escalated && !view.decidable && isPending(view) ? (
+        <Alert type="info" showIcon className="mt-3" title="已向管理员申请" description="请等待目标范围的审批人处理。" />
+      ) : !view.decidable && view.why ? (
         <Alert type="info" showIcon className="mt-3" title="我不能审批这条申请" description={view.why} />
       ) : null}
-      <Section title="范围预览" className="mt-4">
-        {previewLoading ? (
-          <Space data-test="permission-request-preview-loading">
-            <Spin size="small" />
-            <Typography.Text type="secondary">正在加载范围预览，请稍候…</Typography.Text>
-          </Space>
-        ) : previewFailed ? (
-          <Alert
-            type="error"
-            showIcon
-            title="范围预览加载失败"
-            description={
-              <Space orientation="vertical" size="small">
-                <Typography.Text>{previewError ? userFacingError(previewError) : '未获取到授权范围，请重试。'}</Typography.Text>
-                <Typography.Text type="secondary">无法确认授权范围时不能同意申请，请重试或先驳回。</Typography.Text>
-                <Button size="small" data-test="retry-request-preview" onClick={onRetryPreview}>
-                  重试
-                </Button>
-              </Space>
-            }
-          />
-        ) : resolved ? (
-          <ResolvedPreview resolved={resolved} />
-        ) : null}
-      </Section>
-      {view.decidable ? (
+      {action === 'escalate' ? (
+        <Alert
+          type="warning"
+          showIcon
+          className="mt-3"
+          title="你缺少部分读取权限"
+          description="这条申请目前仅你可见。确认后，目标范围的审批人将看到申请原因、读取范围和有效期。你也可以驳回申请。"
+        />
+      ) : null}
+      {action === 'review' ? (
         <Alert
           type="info"
           showIcon
           className="mt-3"
-          title="审批回答 202"
-          description="同意或驳回只是写入台账；所需的第二位审批人（prod 双人）通过后，控制器才把申请推进到 Approved 并签发授权。"
+          title="会话所有者已请求协助"
+          description="请先核对所有者的实际读取权限。如有缺失，请先在权限管理中处理，再回来审批。系统会重新校验所有者的权限。你也可以直接驳回。"
         />
+      ) : null}
+      {action === 'approve' || action === 'review' ? (
+        <Section title="范围预览" className="mt-4">
+          {previewLoading ? (
+            <Space data-test="permission-request-preview-loading">
+              <Spin size="small" />
+              <Typography.Text type="secondary">正在加载范围预览，请稍候…</Typography.Text>
+            </Space>
+          ) : previewFailed ? (
+            <Alert
+              type="error"
+              showIcon
+              title="范围预览加载失败"
+              description={
+                <Space orientation="vertical" size="small">
+                  <Typography.Text>{previewError ? userFacingError(previewError) : '未获取到授权范围，请重试。'}</Typography.Text>
+                  <Typography.Text type="secondary">无法确认授权范围时不能同意申请，请重试或先驳回。</Typography.Text>
+                  <Button size="small" data-test="retry-request-preview" onClick={onRetryPreview}>
+                    重试
+                  </Button>
+                </Space>
+              }
+            />
+          ) : resolved ? (
+            <ResolvedPreview resolved={resolved} />
+          ) : null}
+        </Section>
       ) : null}
     </div>
   )
@@ -140,17 +199,18 @@ function RequestDetail({
 
 /** AccessTag is the row's verdict, rendered so nobody has to guess it. */
 function AccessTag({ view }: { view: AgentPermissionRequestView }) {
-  if (view.decidable) {
+  const action = approvalAction(view)
+  if (action) {
     return (
       <Tag color={toneTagColor('success')} icon={<CheckCircle2 size={12} />}>
-        可审批
+        {action === 'escalate' ? '待确认转交' : action === 'review' ? '已转交给我' : '可审批'}
       </Tag>
     )
   }
-  if (view.access === 'readonly') {
+  if (view.access !== 'none') {
     return (
       <Tag color={toneTagColor('info')} icon={<Eye size={12} />}>
-        只读可见
+        {view.escalated && isPending(view) ? '已转交管理员' : '只读可见'}
       </Tag>
     )
   }
@@ -175,7 +235,7 @@ export function RequestsView({ api, search = '' }: { api: AgentApi; search?: str
     refetchInterval: (q) =>
       queueDelay(
         q.state.status === 'error',
-        !!q.state.data?.items.some((row) => row.request.status?.phase === 'Pending'),
+        !!q.state.data?.items.some(isPending),
         q.state.dataUpdateCount + q.state.errorUpdateCount,
         !q.state.data?.items.length,
       ),
@@ -187,7 +247,10 @@ export function RequestsView({ api, search = '' }: { api: AgentApi; search?: str
       null)
     : null
   const detailMissing = Boolean(detailKey && requests.data && !detail)
-  const canDecideDetail = Boolean(detail?.decidable && detail.request.status?.phase === 'Pending')
+  const action = approvalAction(detail)
+  const canDecideDetail = Boolean(action)
+  // A refresh must never change an open approval into consent to disclose the request.
+  const currentDecision = decision === 'reject' || action === decision ? decision : null
 
   const openDetail = (view: AgentPermissionRequestView, nextDecision: Decision | null = null) => {
     setDetailKey({ namespace: view.request.metadata.namespace || '', name: view.request.metadata.name })
@@ -213,20 +276,26 @@ export function RequestsView({ api, search = '' }: { api: AgentApi; search?: str
       detail?.request.metadata.resourceVersion,
     ],
     queryFn: () => api.resolvePermissionRequest(detail!.request.metadata.namespace || '', detail!.request.metadata.name),
-    enabled: Boolean(detail),
+    enabled: action === 'approve' || action === 'review',
     retry: false,
   })
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['agent', 'permission-requests'] })
 
   const approve = useMutation({
-    mutationFn: (request: AgentPermissionRequest) => api.approvePermissionRequest(request.metadata.namespace || '', request.metadata.name),
-    onSuccess: (receipt) => {
-      void message.success(`已受理：${receipt.phase || '已记录'}${receipt.nextAction === 'await' ? '（等待其他审批人）' : ''}`)
+    mutationFn: ({ request, escalate }: { request: AgentPermissionRequest; escalate: boolean }) =>
+      escalate
+        ? api.approvePermissionRequest(request.metadata.namespace || '', request.metadata.name, { escalate: true })
+        : api.approvePermissionRequest(request.metadata.namespace || '', request.metadata.name),
+    onSuccess: (_, { escalate }) => {
+      void message.success(escalate ? '已向管理员申请，等待处理' : '已记录同意，授权以申请状态为准')
       invalidate()
       closeDetail()
     },
-    onError: (error) => void message.error(userFacingError(error)),
+    onError: (error) => {
+      void message.error(userFacingError(error))
+      invalidate()
+    },
   })
 
   const reject = useMutation({
@@ -244,10 +313,10 @@ export function RequestsView({ api, search = '' }: { api: AgentApi; search?: str
   const previewReady = Boolean(detail && preview.data && !preview.isError && !preview.isFetching)
 
   const submitDecision = () => {
-    if (!detail || !decision || !canDecideDetail || decisionPending) return
-    if (decision === 'approve') {
-      if (!previewReady) return
-      approve.mutate(detail.request)
+    if (!detail || !currentDecision || !canDecideDetail || decisionPending) return
+    if (currentDecision !== 'reject') {
+      if (currentDecision !== 'escalate' && !previewReady) return
+      approve.mutate({ request: detail.request, escalate: currentDecision === 'escalate' })
       return
     }
     const reason = rejectReason.trim()
@@ -258,14 +327,7 @@ export function RequestsView({ api, search = '' }: { api: AgentApi; search?: str
     reject.mutate({ request: detail.request, reason })
   }
 
-  // The list is already filtered by the backend, so what the banner says is a
-  // statement about the caller's own standing rather than a guess about
-  // permissions: rows that came back decidable are the ones they may act on.
-  const decidable = rows.filter((row) => row.decidable).length
-  const readOnly = rows.length - decidable
-  const visibleRows = rows.filter(
-    (view) => matchRequest(view.request.metadata, keyword) && (!mine || (view.decidable && view.request.status?.phase === 'Pending')),
-  )
+  const visibleRows = rows.filter((view) => matchRequest(view.request.metadata, keyword) && (!mine || approvalAction(view)))
 
   return (
     <div>
@@ -278,44 +340,12 @@ export function RequestsView({ api, search = '' }: { api: AgentApi; search?: str
             type="info"
             showIcon
             title="当前身份无权查看申请队列"
-            description="权限申请的审批落在租户或项目级：请切换到对应租户的工作空间，或以该租户的管理员或审批人身份登录后再查看。"
+            description="请确认当前登录的账号。你可以查看自己会话的申请和有权处理的转交申请。"
             className="mb-3"
           />
         ) : (
           <Alert type="error" showIcon title="申请列表加载失败" description={userFacingError(requests.error)} className="mb-3" />
         )
-      ) : null}
-      {readOnly > 0 && decidable === 0 ? (
-        // A platform administrator's view: every row is real and none is theirs
-        // to decide. The reason travels with the row, so the banner repeats it
-        // rather than inventing one.
-        <Alert
-          type="info"
-          showIcon
-          className="mb-3"
-          title="这些申请可查看，但审批权在所属租户"
-          description={
-            <>
-              审批权按「能否授予该范围」派生：你只能审批自己可授予的范围内的申请。下列申请分属其它租户，请把申请编号发给该租户的管理员或审批人。
-              {rows[0]?.tenant ? (
-                <>
-                  {' '}
-                  例如这条属于 <Typography.Text code>{rows[0].tenant}</Typography.Text>。
-                </>
-              ) : null}
-            </>
-          }
-        />
-      ) : null}
-      {decidable > 0 ? (
-        <Alert
-          type="success"
-          showIcon
-          icon={<ShieldCheck size={14} />}
-          className="mb-3"
-          title={`其中 ${decidable} 条申请落在你可授予的范围内`}
-          description="同意或驳回会写入审批台账；达到所需审批人数后由控制器签发授权。"
-        />
       ) : null}
       <Panel>
         <PanelToolbar
@@ -389,54 +419,53 @@ export function RequestsView({ api, search = '' }: { api: AgentApi; search?: str
             {
               title: '操作',
               key: 'actions',
-              width: 180,
-              render: (_, view) => (
-                <Space>
-                  <Button
-                    size="small"
-                    type="link"
-                    data-test={`open-permission-request-${view.request.metadata.name}`}
-                    onClick={() => openDetail(view)}
-                  >
-                    详情
-                  </Button>
-                  {/* The buttons exist only where the backend said "decide": a
-                      read-only row is the platform administrator watching a
-                      tenant's queue, and a button there would be a promise the
-                      API refuses. */}
-                  {view.decidable && view.request.status?.phase === 'Pending' ? (
-                    <>
-                      <Button
-                        size="small"
-                        type="link"
-                        icon={<CheckCircle2 size={13} />}
-                        data-test={`approve-request-${view.request.metadata.name}`}
-                        disabled={decisionPending}
-                        onClick={() => openDetail(view, 'approve')}
-                      >
-                        同意
-                      </Button>
-                      <Button
-                        size="small"
-                        type="link"
-                        danger
-                        icon={<XCircle size={13} />}
-                        data-test={`reject-request-${view.request.metadata.name}`}
-                        disabled={decisionPending}
-                        onClick={() => openDetail(view, 'reject')}
-                      >
-                        驳回
-                      </Button>
-                    </>
-                  ) : null}
-                </Space>
-              ),
+              width: 216,
+              render: (_, view) => {
+                const available = approvalAction(view)
+                return (
+                  <Space size={0} wrap>
+                    <Button
+                      size="small"
+                      type="link"
+                      data-test={`open-permission-request-${view.request.metadata.name}`}
+                      onClick={() => openDetail(view)}
+                    >
+                      详情
+                    </Button>
+                    {available ? (
+                      <>
+                        <Button
+                          size="small"
+                          type="link"
+                          icon={<CheckCircle2 size={13} />}
+                          data-test={`${available}-request-${view.request.metadata.name}`}
+                          disabled={decisionPending}
+                          onClick={() => openDetail(view, available)}
+                        >
+                          {decisionLabel(available)}
+                        </Button>
+                        <Button
+                          size="small"
+                          type="link"
+                          danger
+                          icon={<XCircle size={13} />}
+                          data-test={`reject-request-${view.request.metadata.name}`}
+                          disabled={decisionPending}
+                          onClick={() => openDetail(view, 'reject')}
+                        >
+                          驳回
+                        </Button>
+                      </>
+                    ) : null}
+                  </Space>
+                )
+              },
             },
           ]}
         />
       </Panel>
       <Modal
-        title={`${decision && canDecideDetail ? (decision === 'approve' ? '确认同意' : '确认驳回') : ''}权限申请 · ${detail?.request.metadata.name || detailKey?.name || ''}`}
+        title={`权限申请 · ${detail?.request.metadata.name || detailKey?.name || ''}`}
         open={Boolean(detailKey)}
         onCancel={closeDetail}
         closable={!decisionPending}
@@ -444,21 +473,24 @@ export function RequestsView({ api, search = '' }: { api: AgentApi; search?: str
         keyboard={!decisionPending}
         width={640}
         footer={
-          canDecideDetail ? (
-            decision ? (
+          action ? (
+            currentDecision ? (
               <Space>
                 <Button disabled={decisionPending} onClick={() => setDecision(null)}>
                   返回
                 </Button>
                 <Button
                   type="primary"
-                  danger={decision === 'reject'}
-                  data-test={`confirm-${decision}-request`}
-                  loading={decision === 'approve' ? approve.isPending : reject.isPending}
-                  disabled={decisionPending || (decision === 'approve' ? !previewReady : !rejectReason.trim())}
+                  danger={currentDecision === 'reject'}
+                  data-test={`confirm-${currentDecision}-request`}
+                  loading={currentDecision === 'reject' ? reject.isPending : approve.isPending}
+                  disabled={
+                    decisionPending ||
+                    (currentDecision === 'reject' ? !rejectReason.trim() : currentDecision !== 'escalate' && !previewReady)
+                  }
                   onClick={submitDecision}
                 >
-                  {decision === 'approve' ? '确认同意' : '确认驳回'}
+                  确认{decisionLabel(currentDecision)}
                 </Button>
               </Space>
             ) : (
@@ -466,8 +498,8 @@ export function RequestsView({ api, search = '' }: { api: AgentApi; search?: str
                 <Button danger data-test="reject-in-detail" disabled={decisionPending} onClick={() => setDecision('reject')}>
                   驳回
                 </Button>
-                <Button type="primary" data-test="approve-in-detail" disabled={decisionPending} onClick={() => setDecision('approve')}>
-                  同意
+                <Button type="primary" data-test={`${action}-in-detail`} disabled={decisionPending} onClick={() => setDecision(action)}>
+                  {decisionLabel(action)}
                 </Button>
               </Space>
             )
@@ -489,21 +521,29 @@ export function RequestsView({ api, search = '' }: { api: AgentApi; search?: str
               previewError={preview.error}
               onRetryPreview={() => void preview.refetch()}
             />
-            {decision && canDecideDetail ? (
+            {currentDecision && canDecideDetail ? (
               <div data-test="request-decision-confirmation">
                 <Alert
-                  type={decision === 'approve' ? 'info' : 'warning'}
+                  type={currentDecision === 'reject' || currentDecision === 'escalate' ? 'warning' : 'info'}
                   showIcon
                   className="mt-4"
-                  title={`确认${decision === 'approve' ? '同意' : '驳回'}申请 ${detail.request.metadata.name}？`}
+                  title={
+                    currentDecision === 'escalate'
+                      ? '确认向管理员申请读取权限？'
+                      : `确认${decisionLabel(currentDecision)}申请 ${detail.request.metadata.name}？`
+                  }
                   description={
                     <>
-                      命名空间：<Typography.Text code>{detail.request.metadata.namespace || '—'}</Typography.Text>。
-                      {decision === 'approve' ? '请核对对象与范围预览后再确认。' : '该决定会连同驳回理由写入审批台账。'}
+                      申请范围位于 <Typography.Text code>{detail.request.spec.namespaces?.join('、') || '—'}</Typography.Text>。
+                      {currentDecision === 'escalate'
+                        ? '转交只会提交申请，AI 仍未获得读取权限。'
+                        : currentDecision === 'reject'
+                          ? '该决定会连同驳回理由写入审批台账。'
+                          : '同意后仅本次会话可以在有效期内读取上述范围。'}
                     </>
                   }
                 />
-                {decision === 'reject' ? (
+                {currentDecision === 'reject' ? (
                   <div className="mt-3">
                     <label htmlFor="permission-request-reject-reason">
                       <Typography.Text strong>驳回理由（必填）</Typography.Text>

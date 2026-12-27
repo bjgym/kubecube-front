@@ -63,6 +63,7 @@ function isSessionPolicyRef(ref: AgentObjectRef | undefined, sessionRef: AgentOb
 }
 
 function actionButtonLabel(action: ModificationViewAction, willExecute: boolean): string {
+  if (action === 'escalate') return '向管理员申请'
   if (action === 'consent') return willExecute ? '同意并执行' : '同意'
   if (action === 'approve') return willExecute ? '批准并执行' : '批准'
   if (action === 'reject') return '拒绝'
@@ -70,6 +71,7 @@ function actionButtonLabel(action: ModificationViewAction, willExecute: boolean)
 }
 
 function confirmButtonLabel(action: ModificationViewAction, willExecute: boolean): string {
+  if (action === 'escalate') return '确认向管理员申请'
   if (action === 'consent') return willExecute ? '确认同意并执行' : '确认同意'
   if (action === 'approve') return willExecute ? '确认批准并执行' : '确认批准'
   if (action === 'reject') return '确认拒绝'
@@ -77,6 +79,7 @@ function confirmButtonLabel(action: ModificationViewAction, willExecute: boolean
 }
 
 function confirmTitle(action: ModificationViewAction, willExecute: boolean): string {
+  if (action === 'escalate') return '确认转交这次修改申请'
   if (action === 'consent') return willExecute ? '确认所有者同意并立即执行' : '确认所有者同意'
   if (action === 'approve') return willExecute ? '确认最终审批并立即执行' : '确认记录审批'
   if (action === 'reject') return '确认拒绝修改申请'
@@ -84,11 +87,14 @@ function confirmTitle(action: ModificationViewAction, willExecute: boolean): str
 }
 
 function confirmDescription(action: ModificationViewAction, view: AgentModificationRequestView): string {
+  if (action === 'escalate') {
+    return '你没有本次修改所需的权限。确认后，有权处理的目标范围管理员将看到申请原因、目标和修改内容。转交时不会修改资源，管理员批准后才会执行一次。'
+  }
   if (action === 'consent' || action === 'approve') {
     if (view.willExecute) {
-      return '确认后会记录你的决定，并立即以你的身份对目标执行一次已绑定的 Kubernetes 写入；平台不会自动重试。Kubernetes 接受写入只表示已执行，不代表工作负载已完成滚动或就绪。'
+      return '确认后会记录你的决定，并立即以你的身份对目标执行一次已绑定的 Kubernetes 写入。平台不会自动重试。写入成功后，工作负载可能仍在滚动更新。'
     }
-    return '本次只记录你的决定，不会执行 Kubernetes 写入；目标范围的管理员达到所需审批人数后，由最后一位审批人立即执行一次。'
+    return '本次只记录你的决定，不会执行 Kubernetes 写入。请留意申请状态。'
   }
   if (action === 'reject') {
     return view.request.status?.phase === 'PendingUser'
@@ -185,7 +191,7 @@ function executionTitle(outcome: string | undefined): string {
 
 function ApprovalsLedger({ view }: { view: AgentModificationRequestView }) {
   const approvals = view.request.status?.approvals || []
-  if (!approvals.length) return <Typography.Text type="secondary">尚无管理员审批记录</Typography.Text>
+  if (!approvals.length) return <Typography.Text type="secondary">尚无审批记录</Typography.Text>
   return (
     <div className="flex flex-col gap-1">
       {approvals.map((approval, index) => (
@@ -340,11 +346,16 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
           {
             key: 'quorum',
             label: '审批进度',
-            children: `所有者同意：${
-              status.consent
-                ? `${status.consent.user}（${status.consent.decision === 'approve' ? '同意' : '拒绝'}，${formatDate(status.consent.at)}）`
-                : '未记录'
-            }；管理员审批 ${approvals.length} / ${required}，还差 ${view.remainingApprovals} 位`,
+            children: (
+              <>
+                {status.consent
+                  ? `${status.consent.user}（${status.consent.decision === 'reject' ? '已拒绝' : status.escalation?.reason === 'OwnerRequested' ? '已转交' : '已同意'}，${formatDate(status.consent.at)}）`
+                  : '会话所有者尚未确认'}
+                <div>
+                  审批 {approvals.length} / {required}
+                </div>
+              </>
+            ),
           },
         ]),
     {
@@ -360,11 +371,11 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
             children: '无需人工审批：默认审批通过，无所有者同意与管理员审批记录。',
           },
         ]
-      : [{ key: 'approvals', label: '管理员审批台账', children: <ApprovalsLedger view={view} /> }]),
+      : [{ key: 'approvals', label: '审批记录', children: <ApprovalsLedger view={view} /> }]),
     {
       key: 'escalation',
-      label: '升级记录',
-      children: status.escalation ? `${status.escalation.reason} · ${formatDate(status.escalation.at)}` : '—',
+      label: '转交记录',
+      children: status.escalation ? `${modificationReasonLabel(status.escalation.reason)} · ${formatDate(status.escalation.at)}` : '—',
     },
     {
       key: 'policies',
@@ -434,6 +445,15 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
           }
         />
       ) : null}
+      {view.actions?.includes('escalate') ? (
+        <Alert
+          className="mt-3"
+          type="warning"
+          showIcon
+          title="你没有本次修改所需的权限"
+          description="当前只有你能查看申请。你可以拒绝，也可以确认转交给有权处理的管理员。"
+        />
+      ) : null}
       {!defaultApproval && !view.decidable && view.why ? (
         <Alert className="mt-3" type="info" showIcon title="当前身份在该申请上的权限" description={modificationReasonLabel(view.why)} />
       ) : null}
@@ -497,8 +517,8 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
 /**
  * The modification request queue.
  *
- * One queue serves session owners, target-scope authorities and read-only
- * platform administrators. Every button, counter and reason comes from the
+ * The owner controls disclosure to target-scope authorities. Every button,
+ * counter and reason comes from the
  * server-derived row; the console does not re-derive authority. A detail URL
  * (`?request=namespace/name`) is stable across reloads and refreshes.
  */
@@ -574,6 +594,7 @@ export function ModificationRequestsView({
     const namespace = view.request.metadata.namespace || ''
     const name = view.request.metadata.name
     const currentPhase = view.request.status?.phase
+    if (chosen === 'escalate') return api.consentModificationRequest(namespace, name, 'approve', undefined, { escalate: true })
     if (chosen === 'consent') return api.consentModificationRequest(namespace, name, 'approve')
     if (chosen === 'approve') return api.approveModificationRequest(namespace, name)
     if (chosen === 'reject') {
@@ -624,7 +645,11 @@ export function ModificationRequestsView({
       } else if (phaseNow === 'Unknown') {
         void message.warning('执行结果未知：平台不会自动重试，请人工核对目标状态')
       } else if (phaseNow === 'PendingAuthority') {
-        void message.success(`已记录，还需 ${updated.remainingApprovals} 位管理员审批`)
+        void message.success(
+          updated.request.status?.escalation?.reason === 'OwnerRequested'
+            ? '已向管理员申请，等待处理'
+            : `已记录，还需 ${updated.remainingApprovals} 位管理员审批`,
+        )
       } else if (phaseNow === 'Rejected') {
         void message.success('已拒绝该修改申请')
       } else if (phaseNow === 'Cancelled') {
@@ -734,11 +759,13 @@ export function ModificationRequestsView({
           {actionButtonLabel('approve', Boolean(detail.willExecute))}
         </Button>
       ) : null}
-      {detailActions.includes('consent') ? (
-        <Button type="primary" data-test="consent-modification-in-detail" onClick={() => beginAction('consent')}>
-          {actionButtonLabel('consent', Boolean(detail.willExecute))}
-        </Button>
-      ) : null}
+      {detailActions
+        .filter((item) => item === 'consent' || item === 'escalate')
+        .map((item) => (
+          <Button key={item} type="primary" data-test={`${item}-modification-in-detail`} onClick={() => beginAction(item)}>
+            {actionButtonLabel(item, Boolean(detail.willExecute))}
+          </Button>
+        ))}
     </Space>
   ) : (
     <Button disabled={decide.isPending} onClick={closeDetail}>
@@ -755,7 +782,7 @@ export function ModificationRequestsView({
             type="info"
             showIcon
             title="当前身份无权查看修改申请队列"
-            description="修改申请只对申请的所有者、目标范围的治理管理员和平台只读管理员可见；请确认登录身份或会话所属账号。"
+            description="请确认当前登录的账号。修改申请默认仅会话所有者可见，转交后有权处理的管理员才能查看。"
           />
         ) : (
           <Alert className="mb-3" type="error" showIcon title="修改申请列表加载失败" description={userFacingError(requests.error)} />
@@ -768,7 +795,7 @@ export function ModificationRequestsView({
           showIcon
           icon={<ShieldCheck size={14} />}
           title="以下修改申请当前只读"
-          description="审批权属于会话所有者或目标范围的治理管理员；每行给出当前身份只读的原因。达到所需人数后，由最后一位审批人立即执行一次绑定写入。"
+          description="可打开详情核对处理进度和执行结果。"
         />
       ) : null}
       <Panel>
@@ -894,7 +921,7 @@ export function ModificationRequestsView({
             {
               title: '操作',
               key: 'actions',
-              width: 230,
+              width: 250,
               render: (_, view) => {
                 const rowActions = view.request.status?.defaultApproval ? [] : modificationViewActions(view.actions)
                 return (
@@ -907,28 +934,20 @@ export function ModificationRequestsView({
                     >
                       详情
                     </Button>
-                    {rowActions.includes('consent') ? (
-                      <Button
-                        size="small"
-                        type="link"
-                        data-test={`consent-modification-${view.request.metadata.name}`}
-                        disabled={decide.isPending}
-                        onClick={() => openDetail(view, 'consent')}
-                      >
-                        {actionButtonLabel('consent', Boolean(view.willExecute))}
-                      </Button>
-                    ) : null}
-                    {rowActions.includes('approve') ? (
-                      <Button
-                        size="small"
-                        type="link"
-                        data-test={`approve-modification-${view.request.metadata.name}`}
-                        disabled={decide.isPending}
-                        onClick={() => openDetail(view, 'approve')}
-                      >
-                        {actionButtonLabel('approve', Boolean(view.willExecute))}
-                      </Button>
-                    ) : null}
+                    {rowActions
+                      .filter((item) => item === 'consent' || item === 'escalate' || item === 'approve')
+                      .map((item) => (
+                        <Button
+                          key={item}
+                          size="small"
+                          type="link"
+                          data-test={`${item}-modification-${view.request.metadata.name}`}
+                          disabled={decide.isPending}
+                          onClick={() => openDetail(view, item)}
+                        >
+                          {actionButtonLabel(item, Boolean(view.willExecute))}
+                        </Button>
+                      ))}
                     {rowActions.includes('reject') ? (
                       <Button
                         size="small"
@@ -978,7 +997,7 @@ export function ModificationRequestsView({
               <div data-test="modification-action-confirmation">
                 <Alert
                   className="mt-4"
-                  type={action === 'reject' || action === 'cancel' ? 'warning' : 'info'}
+                  type={action === 'reject' || action === 'cancel' || action === 'escalate' ? 'warning' : 'info'}
                   showIcon
                   title={confirmTitle(action, Boolean(detail.willExecute))}
                   description={confirmDescription(action, detail)}

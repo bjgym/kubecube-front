@@ -41,6 +41,8 @@ function makeView({
     },
     access: access ?? (decidable ? 'decide' : 'readonly'),
     decidable,
+    decisionAction: decidable ? 'approve' : 'none',
+    escalated: false,
     tenant: 'tenant-a',
   }
 }
@@ -79,7 +81,7 @@ function byData(value: string): HTMLElement {
   return element
 }
 
-function decisionButton(decision: 'approve' | 'reject'): HTMLButtonElement {
+function decisionButton(decision: 'approve' | 'reject' | 'escalate' | 'review'): HTMLButtonElement {
   return byData(`confirm-${decision}-request`) as HTMLButtonElement
 }
 
@@ -146,6 +148,77 @@ describe('permission request usability', () => {
       approval.resolve({ phase: 'Pending', nextAction: 'await' })
       await Promise.resolve()
     })
+  })
+
+  it('only discloses a read request after explicit consent and never fetches a preview while access is missing', async () => {
+    const api = createApi()
+    const view = makeView()
+    view.decisionAction = 'escalate'
+    view.request.status = { approvals: [] }
+    view.request.spec.target = { objects: [{ namespace: 'team-a', kind: 'Pod', name: 'pod-a' }] }
+    api.listPermissionRequests.mockResolvedValue({ items: [view], total: 1 })
+    renderRequests(api)
+
+    expect(await screen.findByText('待确认转交')).toBeTruthy()
+    expect(document.querySelector('[data-test="approve-request-request-a"]')).toBeNull()
+    fireEvent.click(byData('escalate-request-request-a'))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).toContain('team-a / Pod / pod-a')
+    expect(dialog.textContent).toContain('这条申请目前仅你可见')
+    expect(api.resolvePermissionRequest).not.toHaveBeenCalled()
+    expect(api.approvePermissionRequest).not.toHaveBeenCalled()
+
+    fireEvent.click(decisionButton('escalate'))
+    await waitFor(() => expect(api.approvePermissionRequest).toHaveBeenCalledWith('team-a', 'request-a', { escalate: true }))
+    expect(api.approvePermissionRequest).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the owner a single pending notice after forwarding, without fetching object details', async () => {
+    const api = createApi()
+    const view = { ...makeView({ decidable: false }), escalated: true, why: 'the owner requested a review by an administrator' }
+    api.listPermissionRequests.mockResolvedValue({ items: [view], total: 1 })
+    renderRequests(api)
+    await screen.findByText('已转交管理员')
+    fireEvent.click(byData('open-permission-request-request-a'))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).toContain('已向管理员申请')
+    expect(dialog.textContent).not.toContain(view.why)
+    expect(api.resolvePermissionRequest).not.toHaveBeenCalled()
+  })
+
+  it('does not turn an open approval into a disclosure if access changes during refresh', async () => {
+    const api = createApi()
+    api.listPermissionRequests
+      .mockResolvedValueOnce({ items: [makeView()], total: 1 })
+      .mockResolvedValue({ items: [{ ...makeView(), decisionAction: 'escalate' }], total: 1 })
+    renderRequests(api)
+    await screen.findByText('request-a')
+    fireEvent.click(byData('approve-request-request-a'))
+    await waitFor(() => expect(decisionButton('approve').disabled).toBe(false))
+    await act(async () => {
+      await clients[0].invalidateQueries({ queryKey: ['agent', 'permission-requests'] })
+    })
+    await screen.findByText('你缺少部分读取权限')
+    expect(document.querySelector('[data-test="confirm-approve-request"]')).toBeNull()
+    expect(document.querySelector('[data-test="confirm-escalate-request"]')).toBeNull()
+    expect(api.approvePermissionRequest).not.toHaveBeenCalled()
+  })
+
+  it('explains the underlying access check to reviewers while keeping rejection available', async () => {
+    const api = createApi()
+    api.listPermissionRequests.mockResolvedValue({ items: [{ ...makeView(), decisionAction: 'review', escalated: true }], total: 1 })
+    api.resolvePermissionRequest.mockRejectedValue(new Error('拒绝访问'))
+    renderRequests(api)
+    await screen.findByText('request-a')
+    fireEvent.click(byData('open-permission-request-request-a'))
+    const dialog = await screen.findByRole('dialog')
+    await screen.findByText('范围预览加载失败')
+    expect(dialog.textContent).toContain('系统会重新校验所有者的权限')
+    fireEvent.click(byData('reject-in-detail'))
+    fireEvent.change(within(dialog).getByLabelText('驳回理由'), { target: { value: '缺少权限' } })
+    fireEvent.click(decisionButton('reject'))
+    await waitFor(() => expect(api.rejectPermissionRequest).toHaveBeenCalledWith('team-a', 'request-a', '缺少权限'))
+    expect(api.approvePermissionRequest).not.toHaveBeenCalled()
   })
 
   it('maps an open detail to the latest namespace/name row and reports disappearance', async () => {

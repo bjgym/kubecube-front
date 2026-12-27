@@ -111,7 +111,7 @@ test('the modification queue shows read-only rows, opens a detail and reloads a 
   await expect(ownerRow).toContainText('将 shop-staging/Deployment shop-web 的副本数从 6 调整为 8')
   await expect(ownerRow).toContainText('spec.replicas：6 → 8')
   await expect(ownerRow).toContainText('待所有者同意')
-  await expect(ownerRow).toContainText('审批 0 / 2')
+  await expect(ownerRow).toContainText('审批 0 / 1')
   await expect(ownerRow.locator(`[data-test="consent-modification-${ownerPending}"]`)).toBeVisible()
   await expect(ownerRow.locator(`[data-test="reject-modification-${ownerPending}"]`)).toBeVisible()
   await expect(ownerRow.locator(`[data-test="cancel-modification-${ownerPending}"]`)).toBeVisible()
@@ -119,18 +119,12 @@ test('the modification queue shows read-only rows, opens a detail and reloads a 
   // Pending authority: one approval remains and the final approval executes.
   const authorityRow = rowOf(page, authorityPending)
   await expect(authorityRow).toContainText('待管理员审批')
-  await expect(authorityRow).toContainText('审批 1 / 2')
+  await expect(authorityRow).toContainText('审批 0 / 1')
   await expect(authorityRow).toContainText('最终审批即执行')
   await expect(authorityRow.locator(`[data-test="approve-modification-${authorityPending}"]`)).toContainText('批准并执行')
 
-  // Another tenant's request is visible but read-only and states why; the
-  // executing row offers no action.
-  const foreignRow = rowOf(page, foreignPending)
-  await expect(foreignRow).toContainText('只读可见')
-  await expect(foreignRow).toContainText('平台管理员')
-  for (const action of ['consent', 'approve', 'reject', 'cancel']) {
-    await expect(foreignRow.locator(`[data-test="${action}-modification-${foreignPending}"]`)).toHaveCount(0)
-  }
+  // Other tenants' unshared requests must be absent, including for administrators.
+  await expect(rowOf(page, foreignPending)).toHaveCount(0)
   const executingRow = rowOf(page, executing)
   await expect(executingRow).toContainText('执行中')
   await expect(executingRow.locator(`[data-test="cancel-modification-${executing}"]`)).toHaveCount(0)
@@ -173,7 +167,7 @@ test('the modification queue shows read-only rows, opens a detail and reloads a 
   await expect.poll(() => requestParam(page)).toBeNull()
 })
 
-test('the owner consents and the final authority approval executes the single write', async ({ page }) => {
+test('the authorized owner approves an operation once without disclosing it to administrators', async ({ page }) => {
   await login(page, `/control/agent?tab=approvals&approval=modification&${scope}`)
   const row = rowOf(page, ownerPending)
   await expect(row).toBeVisible()
@@ -183,44 +177,65 @@ test('the owner consents and the final authority approval executes the single wr
   const dialog = page.getByRole('dialog')
   const confirmation = dialog.locator('[data-test="modification-action-confirmation"]')
   await expect(confirmation).toContainText('确认所有者同意')
-  await expect(confirmation).toContainText('本次只记录你的决定，不会执行 Kubernetes 写入')
+  await expect(confirmation).toContainText('立即以你的身份对目标执行一次')
   await expect(confirmation).toContainText(ownerPending)
   const confirmConsent = dialog.locator('[data-test="confirm-modification-consent"]')
   await expect(confirmConsent).toContainText('确认同意')
   await confirmConsent.click()
 
-  await expect(page.getByText(/已记录，还需 1 位管理员审批/)).toBeVisible()
-  // The modal and row both move to PendingAuthority with one approval left.
-  await expect(dialog.locator('[data-test="modification-request-detail"]')).toContainText('待管理员审批')
-  await expect(dialog.locator('[data-test="modification-request-detail"]')).toContainText('最终审批即执行')
-  await expect(dialog.locator('[data-test="modification-request-detail"]')).toContainText('审批进度')
-  await expect(dialog.locator('[data-test="approve-modification-in-detail"]')).toContainText('批准并执行')
-  await expect(row).toContainText('待管理员审批')
-  await expect(row).toContainText('审批 1 / 2')
-
-  // The final approval warns that it writes immediately, then executes once.
-  await dialog.locator('[data-test="approve-modification-in-detail"]').click()
-  await expect(confirmation).toContainText('确认最终审批并立即执行')
-  await expect(confirmation).toContainText('立即以你的身份对目标执行一次已绑定的 Kubernetes 写入')
-  const confirmApprove = dialog.locator('[data-test="confirm-modification-approve"]')
-  await expect(confirmApprove).toContainText('确认批准并执行')
-  await confirmApprove.click()
-
-  await expect(page.getByText(/已执行：live-tenant-admin 的写入已被 Kubernetes 接受/)).toBeVisible()
+  await expect(page.getByText(/已执行：admin 的写入已被 Kubernetes 接受/)).toBeVisible()
   const detail = dialog.locator('[data-test="modification-request-detail"]')
   await expect(detail).toContainText('已执行一次')
-  await expect(detail).toContainText('live-tenant-admin')
-  await expect(detail).toContainText('审批 2 / 2')
+  await expect(detail).toContainText('admin')
+  await expect(detail).toContainText('审批 1 / 1')
   await expect(dialog.locator('[data-test="approve-modification-in-detail"]')).toHaveCount(0)
   await expect(dialog.locator('[data-test="confirm-modification-approve"]')).toHaveCount(0)
 
   await closeDialog(dialog)
   const appliedRow = rowOf(page, ownerPending)
   await expect(appliedRow).toContainText('已执行')
-  await expect(appliedRow).toContainText('审批 2 / 2')
+  await expect(appliedRow).toContainText('审批 1 / 1')
   await expect(appliedRow.locator(`[data-test="consent-modification-${ownerPending}"]`)).toHaveCount(0)
   await expect(appliedRow.locator(`[data-test="approve-modification-${ownerPending}"]`)).toHaveCount(0)
   await expect(appliedRow.locator(`[data-test="cancel-modification-${ownerPending}"]`)).toHaveCount(0)
+})
+
+test('an owner lacking permission can choose to forward a read or one-time write', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('kubecube-mock-role', 'user'))
+  await login(page, `/control/agent/approvals?approval=permission&${scope}`)
+  const permission = rowOf(page, 'pr-3d91c4a0b7f18e22')
+  await permission.getByRole('button', { name: '向管理员申请' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('这条申请目前仅你可见')
+  await expect(dialog).toContainText('shop-staging')
+  await expect(dialog).toContainText('app=shop-web')
+  await expect(dialog.locator('[data-test="resolved-preview"]')).toHaveCount(0)
+  await dialog.locator('[data-test="confirm-escalate-request"]').click()
+  await expect(permission).toContainText('已转交管理员')
+  await expect(dialog).toHaveCount(0)
+
+  await page.locator('[data-test="agent-approvals"] .ant-segmented-item').getByText('修改申请', { exact: true }).click()
+  const row = rowOf(page, ownerPending)
+  await row.locator(`[data-test="escalate-modification-${ownerPending}"]`).click()
+  await expect(dialog).toContainText('转交时不会修改资源')
+  await dialog.locator('[data-test="confirm-modification-escalate"]').click()
+  await expect(dialog).toContainText('待管理员审批')
+  await expect(row).toContainText('审批 0 / 1')
+  await expect(dialog.locator('[data-test="approve-modification-in-detail"]')).toHaveCount(0)
+  await expect(dialog.locator('[data-test="cancel-modification-in-detail"]')).toBeVisible()
+})
+
+test('a target administrator confirms a forwarded operation before executing it once', async ({ page }) => {
+  await login(page, `/control/agent?tab=approvals&approval=modification&${scope}`)
+  const row = rowOf(page, authorityPending)
+  await row.locator(`[data-test="approve-modification-${authorityPending}"]`).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('会话所有者确认向管理员申请')
+  await expect(dialog).toContainText('立即以你的身份对目标执行一次')
+  await dialog.locator('[data-test="confirm-modification-approve"]').click()
+  await expect(dialog).toContainText('已执行一次')
+  await expect(row).toContainText('审批 1 / 1')
+  await expect(dialog.locator('[data-test="approve-modification-in-detail"]')).toHaveCount(0)
 })
 
 test('a default-approved request shows its policy, owner and no human action', async ({ page }) => {

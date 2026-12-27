@@ -37,7 +37,7 @@ describe('agent tabs by identity', () => {
     // role cannot read.
     expect(agentTabFromSearch('?tab=groups', reviewer)).toBe('approvals')
     expect(agentTabFromSearch('?tab=policies', reviewer)).toBe('approvals')
-    expect(agentApprovalKindsFor(reviewer)).toEqual(['permission'])
+    expect(agentApprovalKindsFor(reviewer)).toEqual(['permission', 'modification'])
   })
 
   it('gives an ordinary session owner sessions, groups and approvals but never administrator policies', () => {
@@ -50,12 +50,13 @@ describe('agent tabs by identity', () => {
     expect(agentTabFromSearch('?tab=groups', owner)).toBe('groups')
     expect(agentTabFromSearch('?tab=policies', owner)).toBe('sessions')
     expect(agentTabFromSearch('?tab=approvals&approval=policy', owner)).toBe('approvals')
-    expect(agentApprovalKindsFor(owner)).toEqual(['modification'])
+    expect(agentApprovalKindsFor(owner)).toEqual(['modification', 'permission'])
     expect(agentApprovalFromSearch('', owner)).toBe('modification')
     expect(agentApprovalFromSearch('?tab=approvals&approval=modification', owner)).toBe('modification')
     expect(agentApprovalFromSearch('?tab=approvals&approval=policy', owner)).toBe('modification')
-    // Queues reserved to managers and reviewers are not reachable by a plain owner.
-    expect(agentApprovalFromSearch('?tab=approvals&approval=permission', owner)).toBe('modification')
+    expect(agentApprovalFromSearch('?tab=approvals&approval=permission', owner)).toBe('permission')
+    expect(agentApprovalFromSearch('?tab=requests', owner)).toBe('permission')
+    // Only managers can open change requests.
     expect(agentApprovalFromSearch('?tab=approvals&approval=change', owner)).toBe('modification')
     expect(agentApprovalFromSearch('?tab=changes', owner)).toBe('modification')
   })
@@ -145,9 +146,9 @@ describe('approval queue selection', () => {
   it('never opens the change queue for a reviewer-only account', () => {
     expect(agentApprovalFromSearch('?tab=approvals&approval=change', reviewer)).toBe('permission')
     expect(agentApprovalFromSearch('?tab=changes', reviewer)).toBe('permission')
-    expect(agentApprovalKindsFor(reviewer)).toEqual(['permission'])
-    // A reviewer holds no modification decision role, so those panes are not offered.
-    expect(agentApprovalFromSearch('?tab=approvals&approval=modification', reviewer)).toBe('permission')
+    expect(agentApprovalKindsFor(reviewer)).toEqual(['permission', 'modification'])
+    // A reviewer binding elsewhere does not remove access to one's own requests.
+    expect(agentApprovalFromSearch('?tab=approvals&approval=modification', reviewer)).toBe('modification')
     expect(agentApprovalFromSearch('?tab=approvals&approval=policy', reviewer)).toBe('permission')
   })
 })

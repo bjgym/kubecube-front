@@ -20,6 +20,7 @@ export const MODIFICATION_TOOL_OPTIONS: ReadonlyArray<{ value: string; label: st
 ]
 
 export function modificationToolLabel(tool: string | undefined): string {
+  if (tool === 'request_create_deployment') return '创建 Deployment'
   return MODIFICATION_TOOL_OPTIONS.find((option) => option.value === tool)?.label || tool || '修改工作负载'
 }
 
@@ -185,12 +186,12 @@ export function modificationDefaultApprovedMemberError(
  * The console never maps a role to a button; it reads these names and renders
  * only the buttons the server says this caller may use now.
  */
-export type ModificationViewAction = 'consent' | 'approve' | 'reject' | 'cancel'
+export type ModificationViewAction = 'consent' | 'escalate' | 'approve' | 'reject' | 'cancel'
 
 export function modificationViewActions(actions: string[] | undefined): ModificationViewAction[] {
   return (actions || []).filter(
     (action): action is ModificationViewAction =>
-      action === 'consent' || action === 'approve' || action === 'reject' || action === 'cancel',
+      action === 'consent' || action === 'escalate' || action === 'approve' || action === 'reject' || action === 'cancel',
   )
 }
 
@@ -203,6 +204,7 @@ export function modificationViewActions(actions: string[] | undefined): Modifica
  * unchanged, so the console never invents or rewrites a decision's reason.
  */
 const MODIFICATION_REASON_ZH: Record<string, string> = {
+  OwnerRequested: '会话所有者确认向管理员申请',
   "waiting for the session owner's consent": '等待会话所有者同意',
   'you have already approved this request; waiting for other approvers': '你已审批该申请，等待其他审批人',
   'you do not hold the live modification RBAC for this exact operation': '你当前不具备该精确操作所需的实时成员集群 RBAC',
