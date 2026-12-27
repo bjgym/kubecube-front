@@ -15,6 +15,14 @@ import {
 } from '../domain/coverage'
 import type { Admission, Capabilities, Coverage } from '../domain/types'
 
+function severityBadge(severity: string) {
+  return <StatusBadge tone={severity === 'info' ? 'info' : 'danger'}>{severity}</StatusBadge>
+}
+
+function capabilityBadge(state: string) {
+  return <StatusBadge tone={state === 'allowed' ? 'success' : state === 'denied' ? 'danger' : 'warning'}>{state}</StatusBadge>
+}
+
 export function CoverageBanner({
   coverage,
   admission,
@@ -206,15 +214,26 @@ function CoverageDetailsDialog({
             size="small"
             pagination={false}
             dataSource={coverage.engineWarnings}
-            columns={[
-              { title: '代码', dataIndex: 'code' },
-              {
-                title: '级别',
-                dataIndex: 'severity',
-                width: 120,
-                render: (severity: string) => <StatusBadge tone={severity === 'info' ? 'info' : 'danger'}>{severity}</StatusBadge>,
-              },
-            ]}
+            tableLayout={compact ? 'fixed' : undefined}
+            columns={
+              compact
+                ? [
+                    {
+                      key: 'warning',
+                      title: '代码与级别',
+                      render: (_, item) => (
+                        <div className="grid grid-cols-1 justify-items-start gap-1 [overflow-wrap:anywhere]">
+                          <strong>{item.code}</strong>
+                          {severityBadge(item.severity)}
+                        </div>
+                      ),
+                    },
+                  ]
+                : [
+                    { title: '代码', dataIndex: 'code' },
+                    { title: '级别', dataIndex: 'severity', width: 120, render: severityBadge },
+                  ]
+            }
           />
         </Section>
         {capabilities ? (
@@ -224,19 +243,32 @@ function CoverageDetailsDialog({
               size="small"
               pagination={false}
               dataSource={capabilities.checks}
-              columns={[
-                { title: '资源', dataIndex: 'resource' },
-                { title: '动作', dataIndex: 'verb', width: 90 },
-                {
-                  title: '结果',
-                  dataIndex: 'state',
-                  width: 90,
-                  render: (state: string) => (
-                    <StatusBadge tone={state === 'allowed' ? 'success' : state === 'denied' ? 'danger' : 'warning'}>{state}</StatusBadge>
-                  ),
-                },
-                { title: '说明', dataIndex: 'detail' },
-              ]}
+              tableLayout={compact ? 'fixed' : undefined}
+              columns={
+                compact
+                  ? [
+                      {
+                        key: 'check',
+                        title: '资源、动作与结果',
+                        render: (_, item) => (
+                          <div className="grid grid-cols-1 gap-1 [overflow-wrap:anywhere]">
+                            <strong>{item.resource}</strong>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span>{item.verb}</span>
+                              {capabilityBadge(item.state)}
+                            </div>
+                            {item.detail && <span className="text-xs text-ink-weak">{item.detail}</span>}
+                          </div>
+                        ),
+                      },
+                    ]
+                  : [
+                      { title: '资源', dataIndex: 'resource' },
+                      { title: '动作', dataIndex: 'verb', width: 90 },
+                      { title: '结果', dataIndex: 'state', width: 90, render: capabilityBadge },
+                      { title: '说明', dataIndex: 'detail' },
+                    ]
+              }
             />
           </Section>
         ) : null}
