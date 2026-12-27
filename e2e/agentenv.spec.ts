@@ -123,17 +123,25 @@ test('AI working environments run independently under 智能体环境', async ({
     await expect(dialog).toContainText('online-shop')
     await expect(dialog).toContainText('运行时模板')
     await expect(dialog).toContainText('builtin-agent-runtime')
+    await expect(dialog).toContainText('chat-v1 · 平台接入')
+    await expect(dialog).toContainText('来自平台配置')
     await expect(dialog).toContainText('2 小时')
     if (template === 'browser-tools') {
       await dialog.getByRole('combobox', { name: '运行时模板' }).click()
       await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({ hasText: template }).click()
       await expect(dialog).toContainText('4 小时')
+      await expect(dialog).toContainText('code-v2 · 团队接入')
+      await expect(dialog).toContainText('来自运行时模板')
+      await dialog.getByRole('combobox', { name: '运行模型' }).click()
+      await page.locator('.ant-select-dropdown:visible').getByText('code-v2-mini · 团队接入', { exact: true }).click()
+      await expect(dialog).toContainText('手动选择')
     }
     await dialog.getByRole('textbox', { name: '环境名称' }).fill(name)
     await dialog.getByRole('button', { name: /创\s*建/ }).click()
     await expect(dialog).toBeHidden()
     await expect(view.getByRole('row').filter({ hasText: name })).toContainText('可用')
     await expect(view.getByRole('row').filter({ hasText: name })).toContainText(template)
+    await expect(view.getByRole('row').filter({ hasText: name })).toContainText(template === 'browser-tools' ? 'code-v2-mini' : 'chat-v1')
   }
 
   await row.getByRole('button', { name: '打开 AI 工作台', exact: true }).click()
@@ -151,6 +159,7 @@ test('AI working environments run independently under 智能体环境', async ({
   await expect(renew).toBeHidden()
   await expect(row).toContainText('可用')
   await expect(row).toContainText('browser-tools')
+  await expect(row).toContainText('code-v2-mini')
 
   await row.getByRole('button', { name: /停\s*用/ }).click()
   const stop = page.getByRole('dialog', { name: /停用 AI 工作环境/ })
@@ -162,6 +171,7 @@ test('AI working environments run independently under 智能体环境', async ({
   await row.getByRole('button', { name: '重新启动', exact: true }).click()
   await expect(row).toContainText('可用')
   await expect(row).toContainText('browser-tools')
+  await expect(row).toContainText('code-v2-mini')
   await row.getByRole('button', { name: /移\s*除/ }).click()
   const remove = page.getByRole('dialog').filter({ hasText: '移除 AI 工作环境' })
   await expect(remove).toContainText('ai-dev')

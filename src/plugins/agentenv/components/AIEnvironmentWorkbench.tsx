@@ -56,15 +56,24 @@ export function AIEnvironmentWorkbench({
     queryKey: tasksKey,
     queryFn: ({ signal }) => listAIEnvironmentTasks(record.id, signal),
     staleTime: 0,
-    refetchInterval: (query) => (query.state.data?.some((run) => isLive(run)) ? 2000 : false),
   })
+  // History is newest first. Only the detail endpoint refreshes live output from the runtime.
+  const selected = activeRunId ? tasks.data?.find((run) => run.id === activeRunId) : (tasks.data?.find(isLive) ?? tasks.data?.[0])
+  const runId = activeRunId || selected?.id || ''
   const activeRun = useQuery({
-    queryKey: [...tasksKey, activeRunId],
-    queryFn: ({ signal }) => getAIEnvironmentTask(record.id, activeRunId, signal),
-    enabled: Boolean(activeRunId),
-    refetchInterval: (query) => (isLive(query.state.data) ? 2000 : false),
+    queryKey: [...tasksKey, runId],
+    queryFn: async ({ signal }) => {
+      const run = await getAIEnvironmentTask(record.id, runId, signal)
+      if (!signal.aborted && !isLive(run)) {
+        queryClient.setQueryData<AIEnvironmentTask[]>(tasksKey, (rows) => rows?.map((row) => (row.id === run.id ? run : row)))
+      }
+      return run
+    },
+    enabled: Boolean(runId) && (!selected || isLive(selected)),
+    retry: false,
+    refetchInterval: ({ state }) => (state.status === 'error' ? 5000 : isLive(state.data) ? 2000 : false),
   })
-  const latest = activeRunId ? (activeRun.data ?? tasks.data?.find((task) => task.id === activeRunId)) : tasks.data?.[0]
+  const latest = selected && !isLive(selected) ? selected : (activeRun.data ?? selected)
 
   const start = useMutation({
     mutationFn: () => startAIEnvironmentTask(record.id, prompt.trim()),
@@ -129,6 +138,7 @@ export function AIEnvironmentWorkbench({
         </div>
         {Boolean(tasks.data?.length) && (
           <Select
+            id="ai-environment-task"
             aria-label="任务历史"
             value={latest?.id || activeRunId || undefined}
             onChange={setActiveRunId}
@@ -139,7 +149,19 @@ export function AIEnvironmentWorkbench({
           />
         )}
         {tasks.isError ? <Alert type="warning" showIcon title="任务记录加载失败" description={errorMessage(tasks.error)} /> : null}
-        {activeRun.isError ? <Alert type="warning" showIcon title="任务状态读取失败" description={errorMessage(activeRun.error)} /> : null}
+        {activeRun.isError && (!selected || isLive(selected)) ? (
+          <Alert
+            type="warning"
+            showIcon
+            title="任务状态读取失败"
+            description={errorMessage(activeRun.error)}
+            action={
+              <Button size="small" loading={activeRun.isFetching} onClick={() => void activeRun.refetch()}>
+                重试
+              </Button>
+            }
+          />
+        ) : null}
         {latest ? (
           <div className="rounded-lg border border-line-soft p-3">
             <div className="mb-2 flex flex-wrap items-center gap-2">

@@ -11,6 +11,7 @@ export function AIEnvironmentDialog({ cluster, namespaces, onClose }: { cluster:
   const [namespace, setNamespace] = useState(namespaces.length === 1 ? namespaces[0] : '')
   const [name, setName] = useState('')
   const [templateId, setTemplateId] = useState<number>()
+  const [modelKey, setModelKey] = useState<string>()
   const [duration, setDuration] = useState<number>()
   const options = useQuery({
     queryKey: ['agentenv', 'ai-environment-options', cluster, namespace],
@@ -24,6 +25,20 @@ export function AIEnvironmentDialog({ cluster, namespaces, onClose }: { cluster:
   const data = options.isSuccess ? options.data : undefined
   const templates = data?.templates ?? []
   const template = templates.find((item) => item.id === (templateId ?? data?.defaultTemplateId) && !item.disabled_reason)
+  // Different providers can expose the same model name.
+  const models = (data?.models ?? []).map((item) => ({
+    ...item,
+    value: `${item.provider_id}:${item.model}`,
+    label: `${item.model} · ${item.provider_name}`,
+  }))
+  const model =
+    template &&
+    models.find((item) =>
+      modelKey
+        ? item.value === modelKey
+        : !template.model_required && item.provider_id === template.llm_provider_id && item.model === template.llm_model,
+    )
+  const modelHint = model && modelKey ? '手动选择' : template?.model_hint || (model ? '使用默认模型' : '请选择当前空间可用的模型。')
   const choices = data ? aiEnvironmentTtlChoices(data.maxTTLSeconds, data.unlimitedAllowed === true) : []
   const defaultDuration =
     data && template ? Math.min(template.default_ttl_minutes * 60 || data.defaultTTLSeconds, data.maxTTLSeconds) : undefined
@@ -35,7 +50,7 @@ export function AIEnvironmentDialog({ cluster, namespaces, onClose }: { cluster:
   }
   const ttlSeconds = choices.find((choice) => choice.seconds === (duration ?? defaultDuration))?.seconds
   const validName = dnsLabel.test(name.trim())
-  const canCreate = validName && namespaces.includes(namespace) && template && ttlSeconds && !options.isFetching
+  const canCreate = validName && namespaces.includes(namespace) && template && model && ttlSeconds && !options.isFetching
   const create = useMutation({
     mutationFn: (input: Parameters<typeof createAIEnvironment>[0]) => createAIEnvironment(input),
     onSuccess: () => {
@@ -46,7 +61,16 @@ export function AIEnvironmentDialog({ cluster, namespaces, onClose }: { cluster:
     onError: (error) => void message.error(errorMessage(error)),
   })
   const submit = () => {
-    if (canCreate && !create.isPending) create.mutate({ cluster, namespace, name: name.trim(), templateId: template.id, ttlSeconds })
+    if (!canCreate || create.isPending) return
+    create.mutate({
+      cluster,
+      namespace,
+      name: name.trim(),
+      templateId: template.id,
+      llmProviderId: model.provider_id,
+      llmModel: model.model,
+      ttlSeconds,
+    })
   }
 
   return (
@@ -98,6 +122,7 @@ export function AIEnvironmentDialog({ cluster, namespaces, onClose }: { cluster:
               onChange={(value) => {
                 setNamespace(value)
                 setTemplateId(undefined)
+                setModelKey(undefined)
                 setDuration(undefined)
               }}
             />
@@ -155,9 +180,33 @@ export function AIEnvironmentDialog({ cluster, namespaces, onClose }: { cluster:
               label: item.disabled_reason ? `${item.name}（${item.disabled_reason}）` : item.name,
               disabled: Boolean(item.disabled_reason),
             }))}
-            onChange={setTemplateId}
+            onChange={(value) => {
+              setTemplateId(value)
+              setModelKey(undefined)
+            }}
           />
         </Form.Item>
+        <Form.Item label="运行模型" htmlFor="ai-environment-model" required extra={template && models.length ? modelHint : undefined}>
+          <Select
+            id="ai-environment-model"
+            aria-label="运行模型"
+            placeholder={template ? '请选择运行模型' : '请先选择运行时模板'}
+            value={model?.value}
+            showSearch={{ optionFilterProp: 'label' }}
+            disabled={!template || !models.length || create.isPending}
+            options={models}
+            onChange={setModelKey}
+          />
+        </Form.Item>
+        {data && !models.length && templates.some((item) => !item.disabled_reason) ? (
+          <Alert
+            type="warning"
+            showIcon
+            className="mb-4"
+            title="当前空间暂无可用模型"
+            description="请联系管理员在「LLM配置」中为当前空间启用模型。"
+          />
+        ) : null}
         <Form.Item
           label="有效期"
           htmlFor="ai-environment-ttl"

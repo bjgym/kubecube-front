@@ -7,6 +7,8 @@ export interface AIEnvironmentRecord {
   name: string
   template_id?: number
   template_name?: string
+  llm_provider_id?: number
+  llm_model?: string
   cluster: string
   namespace: string
   /** Lifetime in seconds; -1 means the environment has no practical time limit. */
@@ -29,6 +31,10 @@ export interface AIRuntimeTemplate {
   default_ttl_minutes: number
   browser_enabled: boolean
   disabled_reason?: string
+  llm_provider_id?: number
+  llm_model?: string
+  model_hint?: string
+  model_required?: boolean
 }
 
 export interface AIEnvironmentOptions {
@@ -37,6 +43,7 @@ export interface AIEnvironmentOptions {
   unlimitedAllowed?: boolean
   defaultTemplateId?: number
   templates: AIRuntimeTemplate[]
+  models: Array<{ provider_id: number; provider_name: string; model: string }>
 }
 
 export interface AIEnvironmentScope {
@@ -100,7 +107,7 @@ export function getAIEnvironmentOptions(scope: AIEnvironmentScope, signal?: Abor
 }
 
 export async function createAIEnvironment(
-  input: AIEnvironmentScope & { name: string; templateId: number; ttlSeconds: number },
+  input: AIEnvironmentScope & { name: string; templateId: number; llmProviderId: number; llmModel: string; ttlSeconds: number },
 ): Promise<AIEnvironmentRecord> {
   const answer = await aiRequest<{ environment: AIEnvironmentRecord }>({
     url: base,
@@ -110,6 +117,8 @@ export async function createAIEnvironment(
       namespace: input.namespace,
       name: input.name,
       template_id: input.templateId,
+      llm_provider_id: input.llmProviderId,
+      llm_model: input.llmModel,
       ttl_seconds: input.ttlSeconds,
     },
   })

@@ -71,8 +71,18 @@ describe('independent AI working environment API', () => {
       maxTTLSeconds: 604800,
       unlimitedAllowed: false,
       defaultTemplateId: 7,
+      models: [{ provider_id: 41, provider_name: '平台模型', model: 'chat-v1' }],
       templates: [
-        { id: 7, name: 'builtin-agent-runtime', runtime_image: 'runtime:test', default_ttl_minutes: 120, browser_enabled: false },
+        {
+          id: 7,
+          name: 'builtin-agent-runtime',
+          runtime_image: 'runtime:test',
+          default_ttl_minutes: 120,
+          browser_enabled: false,
+          llm_provider_id: 41,
+          llm_model: 'chat-v1',
+          model_hint: '平台默认模型',
+        },
       ],
     }
     send.mockResolvedValueOnce(options)
@@ -81,16 +91,31 @@ describe('independent AI working environment API', () => {
     expect(send).toHaveBeenNthCalledWith(2, expect.objectContaining({ url: base + '/options', params: scope }))
   })
 
-  it('sends the selected runtime template without any group fields and operates on the returned ID', async () => {
-    const environment = { id: 'ai-1', name: 'tools', environment_id: 'runtime-1', template_id: 9, template_name: 'browser-tools' }
+  it('sends the runtime template and model without any group fields and operates on the returned ID', async () => {
+    const environment = {
+      id: 'ai-1',
+      name: 'tools',
+      environment_id: 'runtime-1',
+      template_id: 9,
+      template_name: 'browser-tools',
+      llm_provider_id: 42,
+      llm_model: 'code-v2',
+    }
     send.mockResolvedValue({ environment })
-    const created = await createAIEnvironment({ ...scope, name: 'tools', templateId: 9, ttlSeconds: 7200 })
+    const created = await createAIEnvironment({
+      ...scope,
+      name: 'tools',
+      templateId: 9,
+      ttlSeconds: 7200,
+      llmProviderId: 42,
+      llmModel: 'code-v2',
+    })
     expect(created).toEqual(environment)
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({
         url: base,
         method: 'POST',
-        data: { ...scope, name: 'tools', template_id: 9, ttl_seconds: 7200 },
+        data: { ...scope, name: 'tools', template_id: 9, ttl_seconds: 7200, llm_provider_id: 42, llm_model: 'code-v2' },
       }),
     )
     await startAIEnvironmentTask(created.id, '检查开发工具')
