@@ -107,12 +107,13 @@ function aiEnvironmentOptions() {
 
 function aiEnvironmentLifetime(config: MockConfig, requested: unknown) {
   const options = aiEnvironmentOptions()
-  const ttl = requested === undefined || requested === 0 ? options.defaultTTLSeconds : Number(requested)
+  const ttl = requested === undefined || requested === 0 ? options.defaultTTLSeconds : requested
   if (ttl === -1 && !options.unlimitedAllowed) fail(config, 403, '只有平台管理员可以选择不限制有效期')
-  if (ttl !== -1 && (!Number.isInteger(ttl) || ttl < 1 || ttl > options.maxTTLSeconds)) fail(config, 400, 'AI 工作环境有效期无效')
+  if (typeof ttl !== 'number' || (ttl !== -1 && (!Number.isInteger(ttl) || ttl < 1 || ttl > options.maxTTLSeconds)))
+    fail(config, 400, 'AI 工作环境有效期无效')
   return {
     ttl_seconds: ttl,
-    expires_at: new Date(Date.now() + (ttl === -1 ? 100 * 365 * 24 * 3600 : ttl) * 1000).toISOString(),
+    expires_at: new Date(Date.now() + (ttl === -1 ? 100 * 365 * 24 * 60 : Math.ceil(ttl / 60)) * 60_000).toISOString(),
   }
 }
 
@@ -1995,6 +1996,8 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       return response(config, aiEnvironmentOptions())
     }
     if (method === 'POST') {
+      if (Object.keys(data).some((key) => !['cluster', 'namespace', 'name', 'ttl_seconds'].includes(key)))
+        fail(config, 400, '请提供集群、空间、环境名称和有效时长')
       const name = text(data.name).trim()
       if (!/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/.test(name)) fail(config, 400, 'AI 工作环境名称无效')
       const now = new Date().toISOString()
@@ -2067,11 +2070,14 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     if (method === 'POST' && ['stop', 'retry', 'renew'].includes(action)) {
       if (action === 'stop') {
         current.state = 'stopped'
+        current.environment_id = undefined
+        current.expires_at = undefined
+        mockAIEnvironmentTasks.delete(id)
       } else {
         if (action === 'retry' && current.state !== 'failed' && current.state !== 'stopped')
           fail(config, 409, '仅可重新启动已停用或失败的 AI 工作环境')
         if (action === 'renew' && current.state !== 'ready') fail(config, 409, '仅可续期可用的 AI 工作环境')
-        const ttl = action === 'renew' ? (data.ttl_seconds ?? current.ttl_seconds) : current.ttl_seconds
+        const ttl = action === 'renew' && data.ttl_seconds !== 0 ? (data.ttl_seconds ?? current.ttl_seconds) : current.ttl_seconds
         Object.assign(current, aiEnvironmentLifetime(config, ttl))
         current.environment_id = `mock-runtime-${++mockAIRuntimeSeq}`
         current.state = 'ready'
