@@ -5,6 +5,8 @@ export type AIEnvironmentState = 'preparing' | 'ready' | 'failed' | 'cleanup_pen
 export interface AIEnvironmentRecord {
   id: string
   name: string
+  template_id?: number
+  template_name?: string
   cluster: string
   namespace: string
   /** Lifetime in seconds; -1 means the environment has no practical time limit. */
@@ -19,10 +21,22 @@ export interface AIEnvironmentRecord {
   updated_at: string
 }
 
+export interface AIRuntimeTemplate {
+  id: number
+  name: string
+  description?: string
+  runtime_image: string
+  default_ttl_minutes: number
+  browser_enabled: boolean
+  disabled_reason?: string
+}
+
 export interface AIEnvironmentOptions {
   defaultTTLSeconds: number
   maxTTLSeconds: number
   unlimitedAllowed?: boolean
+  defaultTemplateId?: number
+  templates: AIRuntimeTemplate[]
 }
 
 export interface AIEnvironmentScope {
@@ -85,7 +99,9 @@ export function getAIEnvironmentOptions(scope: AIEnvironmentScope, signal?: Abor
   })
 }
 
-export async function createAIEnvironment(input: AIEnvironmentScope & { name: string; ttlSeconds: number }): Promise<AIEnvironmentRecord> {
+export async function createAIEnvironment(
+  input: AIEnvironmentScope & { name: string; templateId: number; ttlSeconds: number },
+): Promise<AIEnvironmentRecord> {
   const answer = await aiRequest<{ environment: AIEnvironmentRecord }>({
     url: base,
     method: 'POST',
@@ -93,6 +109,7 @@ export async function createAIEnvironment(input: AIEnvironmentScope & { name: st
       cluster: input.cluster,
       namespace: input.namespace,
       name: input.name,
+      template_id: input.templateId,
       ttl_seconds: input.ttlSeconds,
     },
   })

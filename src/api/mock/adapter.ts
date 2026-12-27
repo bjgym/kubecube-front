@@ -49,7 +49,7 @@ import type {
   AgentSessionUnifiedSpec,
 } from '@/types/agent-session-unified'
 import type { KubeResource, ListResponse } from '@/types/api'
-import type { AIEnvironmentRecord, AIEnvironmentTask } from '@/api/agent-environment'
+import type { AIEnvironmentOptions, AIEnvironmentRecord, AIEnvironmentTask } from '@/api/agent-environment'
 import { sessionModificationApprovalIsEmpty } from '@/domain/agent-modification'
 
 type MockConfig = Parameters<AxiosAdapter>[0]
@@ -101,8 +101,31 @@ let mockAIEnvironmentSeq = 0
 let mockAIRuntimeSeq = 0
 let mockAIEnvironmentTaskSeq = 0
 
-function aiEnvironmentOptions() {
-  return { defaultTTLSeconds: 7200, maxTTLSeconds: 7 * 24 * 3600, unlimitedAllowed: mockPlatformAdmin() }
+function aiEnvironmentOptions(): AIEnvironmentOptions {
+  return {
+    defaultTTLSeconds: 7200,
+    maxTTLSeconds: 7 * 24 * 3600,
+    unlimitedAllowed: mockPlatformAdmin(),
+    defaultTemplateId: 7,
+    templates: [
+      {
+        id: 7,
+        name: 'builtin-agent-runtime',
+        description: '内置开发工具和智能体命令行。',
+        runtime_image: 'runtime:ubuntu',
+        default_ttl_minutes: 120,
+        browser_enabled: false,
+      },
+      {
+        id: 9,
+        name: 'browser-tools',
+        description: '包含浏览器，适合页面检查和自动化测试。',
+        runtime_image: 'runtime:browser',
+        default_ttl_minutes: 240,
+        browser_enabled: true,
+      },
+    ],
+  }
 }
 
 function aiEnvironmentLifetime(config: MockConfig, requested: unknown) {
@@ -1996,8 +2019,11 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       return response(config, aiEnvironmentOptions())
     }
     if (method === 'POST') {
-      if (Object.keys(data).some((key) => !['cluster', 'namespace', 'name', 'ttl_seconds'].includes(key)))
-        fail(config, 400, '请提供集群、空间、环境名称和有效时长')
+      if (Object.keys(data).some((key) => !['cluster', 'namespace', 'name', 'template_id', 'ttl_seconds'].includes(key)))
+        fail(config, 400, '请提供集群、空间、环境名称、运行时模板和有效时长')
+      const options = aiEnvironmentOptions()
+      const template = options.templates.find((item) => item.id === (data.template_id ?? options.defaultTemplateId))
+      if (!template || template.disabled_reason) fail(config, 400, template?.disabled_reason || '运行时模板不可用，请重新选择')
       const name = text(data.name).trim()
       if (!/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/.test(name)) fail(config, 400, 'AI 工作环境名称无效')
       const now = new Date().toISOString()
@@ -2006,7 +2032,9 @@ export const mockAdapter: AxiosAdapter = async (config) => {
         cluster,
         namespace,
         name,
-        ...aiEnvironmentLifetime(config, data.ttl_seconds),
+        template_id: template.id,
+        template_name: template.name,
+        ...aiEnvironmentLifetime(config, data.ttl_seconds ?? template.default_ttl_minutes * 60),
         environment_id: `mock-runtime-${++mockAIRuntimeSeq}`,
         owner_user: 'admin',
         last_operator: 'admin',

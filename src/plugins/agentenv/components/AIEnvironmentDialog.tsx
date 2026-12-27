@@ -2,27 +2,42 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Form, Input, Modal, Select, message } from 'antd'
 import { useState } from 'react'
 import { createAIEnvironment, getAIEnvironmentOptions } from '@/api/agent-environment'
+import { ApiError } from '@/api/http'
 import { aiEnvironmentQueryKey, aiEnvironmentTtlChoices } from '@/domain/agent-environment'
 import { dnsHint, dnsLabel, errorMessage } from '../domain/helpers'
 
 export function AIEnvironmentDialog({ cluster, namespaces, onClose }: { cluster: string; namespaces: string[]; onClose: () => void }) {
   const queryClient = useQueryClient()
-  const [namespace, setNamespace] = useState(namespaces[0] || '')
+  const [namespace, setNamespace] = useState(namespaces.length === 1 ? namespaces[0] : '')
   const [name, setName] = useState('')
+  const [templateId, setTemplateId] = useState<number>()
   const [duration, setDuration] = useState<number>()
   const options = useQuery({
     queryKey: ['agentenv', 'ai-environment-options', cluster, namespace],
     queryFn: ({ signal }) => getAIEnvironmentOptions({ cluster, namespace }, signal),
     enabled: Boolean(cluster && namespace),
-    staleTime: 30_000,
+    retry: false,
+    refetchOnWindowFocus: false,
   })
-  const choices = options.data ? aiEnvironmentTtlChoices(options.data.maxTTLSeconds, options.data.unlimitedAllowed === true) : []
-  const ttlSeconds =
-    choices.find((choice) => choice.seconds === (duration ?? options.data?.defaultTTLSeconds))?.seconds ?? choices[0]?.seconds
+  const cause = options.error?.cause
+  const denied = cause instanceof ApiError && cause.status === 403
+  const data = options.isSuccess ? options.data : undefined
+  const templates = data?.templates ?? []
+  const template = templates.find((item) => item.id === (templateId ?? data?.defaultTemplateId) && !item.disabled_reason)
+  const choices = data ? aiEnvironmentTtlChoices(data.maxTTLSeconds, data.unlimitedAllowed === true) : []
+  const defaultDuration =
+    data && template ? Math.min(template.default_ttl_minutes * 60 || data.defaultTTLSeconds, data.maxTTLSeconds) : undefined
+  // A template may define a lifetime outside the standard presets.
+  for (const seconds of [defaultDuration, duration]) {
+    if (data && seconds && seconds > 0 && seconds <= data.maxTTLSeconds && !choices.some((item) => item.seconds === seconds)) {
+      choices.unshift({ seconds, label: `${seconds / 60} 分钟` })
+    }
+  }
+  const ttlSeconds = choices.find((choice) => choice.seconds === (duration ?? defaultDuration))?.seconds
   const validName = dnsLabel.test(name.trim())
-  const canCreate = validName && namespaces.includes(namespace) && Boolean(ttlSeconds) && !options.isError
+  const canCreate = validName && namespaces.includes(namespace) && template && ttlSeconds && !options.isFetching
   const create = useMutation({
-    mutationFn: () => createAIEnvironment({ cluster, namespace, name: name.trim(), ttlSeconds }),
+    mutationFn: (input: Parameters<typeof createAIEnvironment>[0]) => createAIEnvironment(input),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: aiEnvironmentQueryKey(cluster, namespace) })
       void message.success('正在准备 AI 工作环境')
@@ -31,7 +46,7 @@ export function AIEnvironmentDialog({ cluster, namespaces, onClose }: { cluster:
     onError: (error) => void message.error(errorMessage(error)),
   })
   const submit = () => {
-    if (canCreate && !create.isPending) create.mutate()
+    if (canCreate && !create.isPending) create.mutate({ cluster, namespace, name: name.trim(), templateId: template.id, ttlSeconds })
   }
 
   return (
@@ -77,35 +92,23 @@ export function AIEnvironmentDialog({ cluster, namespaces, onClose }: { cluster:
           <Form.Item label="命名空间" htmlFor="ai-environment-namespace" required>
             <Select
               id="ai-environment-namespace"
-              value={namespace}
+              value={namespace || undefined}
+              placeholder="请选择命名空间"
               options={namespaces.map((value) => ({ value, label: value }))}
               onChange={(value) => {
                 setNamespace(value)
+                setTemplateId(undefined)
                 setDuration(undefined)
               }}
             />
           </Form.Item>
         ) : null}
-        <Form.Item
-          label="有效期"
-          htmlFor="ai-environment-ttl"
-          required
-          extra={ttlSeconds > 0 ? '到期后自动停用并回收运行环境。' : undefined}
-        >
-          <Select
-            id="ai-environment-ttl"
-            value={ttlSeconds}
-            loading={options.isLoading}
-            disabled={options.isLoading || options.isError || create.isPending}
-            options={choices.map((choice) => ({ value: choice.seconds, label: choice.label }))}
-            onChange={setDuration}
-          />
-        </Form.Item>
         {options.isError ? (
           <Alert
             type="error"
             showIcon
-            title="无法读取有效期选项"
+            className="mb-4"
+            title={denied ? '当前空间无法创建 AI 工作环境' : '无法加载创建选项'}
             description={errorMessage(options.error)}
             action={
               <Button size="small" loading={options.isFetching} onClick={() => void options.refetch()}>
@@ -113,7 +116,64 @@ export function AIEnvironmentDialog({ cluster, namespaces, onClose }: { cluster:
               </Button>
             }
           />
+        ) : data && !templates.some((item) => !item.disabled_reason) ? (
+          <Alert
+            type="warning"
+            showIcon
+            className="mb-4"
+            title="暂无可用的运行时模板"
+            description={
+              templates.length
+                ? [...new Set(templates.map((item) => item.disabled_reason))].join('。')
+                : '请联系管理员为当前空间配置运行时模板。'
+            }
+          />
         ) : null}
+        <Form.Item
+          label="运行时模板"
+          htmlFor="ai-environment-template"
+          required
+          extra={
+            template ? (
+              <div className="mt-1 flex flex-col gap-1 break-all text-xs text-ink-weak">
+                {template.description ? <div>{template.description}</div> : null}
+                <div>镜像 {template.runtime_image}</div>
+                {template.browser_enabled ? <div>已启用浏览器</div> : null}
+              </div>
+            ) : undefined
+          }
+        >
+          <Select
+            id="ai-environment-template"
+            aria-label="运行时模板"
+            placeholder={namespace ? '请选择运行时模板' : '请先选择命名空间'}
+            value={template?.id}
+            loading={options.isFetching}
+            disabled={!templates.length || create.isPending}
+            options={templates.map((item) => ({
+              value: item.id,
+              label: item.disabled_reason ? `${item.name}（${item.disabled_reason}）` : item.name,
+              disabled: Boolean(item.disabled_reason),
+            }))}
+            onChange={setTemplateId}
+          />
+        </Form.Item>
+        <Form.Item
+          label="有效期"
+          htmlFor="ai-environment-ttl"
+          required
+          extra={ttlSeconds && ttlSeconds > 0 ? '到期后自动停用并回收运行环境。' : undefined}
+        >
+          <Select
+            id="ai-environment-ttl"
+            value={ttlSeconds}
+            loading={options.isLoading}
+            placeholder="请先选择运行时模板"
+            disabled={!template || create.isPending}
+            options={choices.map((choice) => ({ value: choice.seconds, label: choice.label }))}
+            onChange={setDuration}
+          />
+        </Form.Item>
       </Form>
     </Modal>
   )

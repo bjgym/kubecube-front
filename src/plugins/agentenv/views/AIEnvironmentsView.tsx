@@ -114,7 +114,9 @@ function EnvironmentList({ context, namespaces }: { context: AgentEnvContext; na
                 render: (_value, row) => (
                   <div>
                     <Typography.Text strong>{row.name}</Typography.Text>
-                    <div className="truncate text-xs text-ink-weak">{row.id}</div>
+                    <div className="truncate text-xs text-ink-weak" title={row.template_name || row.id}>
+                      {row.template_name || row.id}
+                    </div>
                   </div>
                 ),
               },

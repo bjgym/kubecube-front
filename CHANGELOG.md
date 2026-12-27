@@ -2,6 +2,8 @@
 
 ## Fix
 
+- Users can choose a runtime template when creating an AI working environment. The dialog waits for a workspace selection and explains denied access. Install the matching AgentEnv API and migration 0028 first. Check that the template name remains visible after restarting an environment.
+
 - Frontend v1.3.8-multi keeps the runtime template list open and refreshes it when the workspace tenant changes.
 
 ## Feature

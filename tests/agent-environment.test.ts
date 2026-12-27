@@ -66,20 +66,31 @@ describe('independent AI working environment API', () => {
     expect(aiEnvironmentQueryKey(scope.cluster, scope.namespace)).toEqual(['agentenv', 'ai-environments', scope.cluster, scope.namespace])
     send.mockResolvedValueOnce({ items: [{ id: 'ai-1' }, { id: 'ai-2' }] })
     expect(await listAIEnvironments(scope)).toEqual([{ id: 'ai-1' }, { id: 'ai-2' }])
-    await getAIEnvironmentOptions(scope)
+    const options = {
+      defaultTTLSeconds: 7200,
+      maxTTLSeconds: 604800,
+      unlimitedAllowed: false,
+      defaultTemplateId: 7,
+      templates: [
+        { id: 7, name: 'builtin-agent-runtime', runtime_image: 'runtime:test', default_ttl_minutes: 120, browser_enabled: false },
+      ],
+    }
+    send.mockResolvedValueOnce(options)
+    expect(await getAIEnvironmentOptions(scope)).toEqual(options)
     expect(send).toHaveBeenNthCalledWith(1, expect.objectContaining({ url: base, params: scope }))
     expect(send).toHaveBeenNthCalledWith(2, expect.objectContaining({ url: base + '/options', params: scope }))
   })
 
-  it('creates with just the workspace, name and lifetime, then operates on the returned ID', async () => {
-    const environment = { id: 'ai-1', name: 'tools', environment_id: 'runtime-1' }
+  it('sends the selected runtime template without any group fields and operates on the returned ID', async () => {
+    const environment = { id: 'ai-1', name: 'tools', environment_id: 'runtime-1', template_id: 9, template_name: 'browser-tools' }
     send.mockResolvedValue({ environment })
-    const created = await createAIEnvironment({ ...scope, name: 'tools', ttlSeconds: 7200 })
+    const created = await createAIEnvironment({ ...scope, name: 'tools', templateId: 9, ttlSeconds: 7200 })
+    expect(created).toEqual(environment)
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({
         url: base,
         method: 'POST',
-        data: { ...scope, name: 'tools', ttl_seconds: 7200 },
+        data: { ...scope, name: 'tools', template_id: 9, ttl_seconds: 7200 },
       }),
     )
     await startAIEnvironmentTask(created.id, '检查开发工具')
