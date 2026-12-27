@@ -1189,14 +1189,14 @@ export const agentPermissionRequests: AgentPermissionRequest[] = [
     kind: 'PermissionRequest',
     metadata: { name: 'pr-3d91c4a0b7f18e22', namespace: agentNamespace, uid: 'pr-3d91c4a0-uid', creationTimestamp: created(2) },
     spec: {
-      sessionRef: { namespace: agentNamespace, name: 'sess-sandbox-deploy', uid: 'sess-sandbox-deploy-uid' },
+      sessionRef: { namespace: agentNamespace, name: 'sess-audit-readonly', uid: 'sess-audit-readonly-uid' },
       namespaces: ['shop-staging'],
       target: { kinds: ['apps/v1/Deployment', 'v1/ConfigMap'], matchLabels: { app: 'shop-web' } },
       tools: ['get_resource', 'get_logs'],
       reason: '需要读取预发环境 shop-web 的发布状态，以核对回滚影响面。',
       ttl: '1h',
     },
-    status: { phase: 'Pending', requester: 'ai-assistant', approvals: [], requiredApprovers: 1 },
+    status: { phase: 'Pending', requester: 'admin', approvals: [], requiredApprovers: 1 },
     resolved: {
       objects: 6,
       namespaces: 1,
@@ -1239,17 +1239,9 @@ export const agentChangeRequests: AgentChangeRequest[] = [
 
 // ---- Modification requests, their read-only snapshots and administrator guardrails ----
 //
-// A modification request is a content-bound human decision: the session owner
-// consents first, then a target-scope authority approves. The final approval
-// performs the one member write. The mock adapter derives every row's actions,
-// quorum and execution flag the way the backend does, so the console never
-// computes authority from roles or counters.
-//
-// The default mock account is `admin` with platform/tenant/project identities.
-// The mock stands in as the authority for the demo tenant `digital-retail` and
-// its project `online-business`; the `data-ai` row stays read-only. `admin` is
-// also the owner of the digital-retail requests, so the owner consent step and
-// the authority approval step are both reachable from the default mock role.
+// The owner can approve a single operation with live access. Only requests
+// explicitly forwarded by a different owner are shown to authorized reviewers.
+// The data-ai request is outside the demo tenant's scope.
 // The embedded policy seeded on `sess-audit-readonly` belongs to `admin`, and
 // one request is already in `Executing` from that standing approval: it skips
 // consent and approvals and carries `status.defaultApproval` instead. The
@@ -1445,23 +1437,19 @@ const dataPipelineTarget = (resourceVersion: string) =>
  * The modification request fixtures.
  *
  * One row per phase and relationship the queue must render:
- *  - `mr-1e03053fe0a7d467` PendingUser, prod quorum 2: the owner consent demo.
- *  - `mr-44c31f6d0b3bd3e7` PendingAuthority, 1/2 approvals: the final approval
- *    that executes the one bound write.
+ *  - `mr-1e03053fe0a7d467` PendingUser: direct consent or explicit escalation.
+ *  - `mr-44c31f6d0b3bd3e7` PendingAuthority: a different owner requested help.
  *  - `mr-78b7422ed86243ca` Executing: the attempt is claimed and read-only.
  *  - `mr-cee380011f3d94b6` Applied, `mr-ee5d46ef2b278e5d` Rejected by policy,
  *    `mr-999a778509ed6914` TimedOut, `mr-118bad670d532242` Cancelled,
  *    `mr-501c2f253bd64534` Failed and `mr-cb31f3aa60a3d9ef` Unknown: terminals.
- *  - `mr-fe68749c59a417b0` PendingAuthority in `data-ai`: visible read-only to
- *    the platform administrator because it is another tenant's request.
+ *  - `mr-fe68749c59a417b0` PendingAuthority in `data-ai`: private to another tenant.
  *  - `mr-6f1c2a8d9e4b7f30` Executing from the session default approval policy:
  *    no consent or approvals and no human action; the owner executes once.
  */
 export const agentModificationRequests: AgentModificationRequest[] = [
   {
-    // Owner consent pending: prod quorum 2. The owner's consent counts as the
-    // first approval (once the owner holds live target RBAC), leaving one
-    // authority approval — the final one — before the single write executes.
+    // The session owner can execute or explicitly ask for assistance, depending on live RBAC.
     apiVersion: 'app.kubecube.io/v1',
     kind: 'ModificationRequest',
     metadata: {
@@ -1491,7 +1479,7 @@ export const agentModificationRequests: AgentModificationRequest[] = [
       phase: 'PendingUser',
       owner: 'admin',
       environment: 'prod',
-      requiredAuthorityApprovers: 2,
+      requiredAuthorityApprovers: 1,
       decisionDeadline: minutesFromNow(9),
       approvals: [],
       policies: onlineBusinessPolicies,
@@ -1499,8 +1487,7 @@ export const agentModificationRequests: AgentModificationRequest[] = [
     },
   },
   {
-    // Authority approval pending: owner consent is recorded and counted as the
-    // first of two approvals, so the next authority approval executes.
+    // A different owner has explicitly requested a decision from the target administrator.
     apiVersion: 'app.kubecube.io/v1',
     kind: 'ModificationRequest',
     metadata: {
@@ -1540,25 +1527,19 @@ export const agentModificationRequests: AgentModificationRequest[] = [
     },
     status: {
       phase: 'PendingAuthority',
-      owner: 'admin',
+      owner: 'operator',
       environment: 'prod',
-      requiredAuthorityApprovers: 2,
+      requiredAuthorityApprovers: 1,
       decisionDeadline: minutesFromNow(8),
       consent: {
-        user: 'admin',
+        user: 'operator',
         decision: 'approve',
         at: minutesAgo(1),
         digest: 'sha256:c15b249fac0b031176b821f6f25da1d25dc8b3f13c8dcd8379aa2da7a935d0d4',
       },
-      approvals: [
-        {
-          user: 'admin',
-          at: minutesAgo(1),
-          digest: 'sha256:c15b249fac0b031176b821f6f25da1d25dc8b3f13c8dcd8379aa2da7a935d0d4',
-        },
-      ],
-      escalation: { reason: 'QuorumNotMet', at: minutesAgo(1) },
-      message: '所有者已同意并计入 1/2 位审批；还需 1 位管理员审批，最后一位审批人将立即执行一次绑定写入。',
+      approvals: [],
+      escalation: { reason: 'OwnerRequested', at: minutesAgo(1) },
+      message: '会话所有者已向目标范围管理员申请，等待审批。',
       policies: onlineBusinessPolicies,
       observedGeneration: 1,
     },

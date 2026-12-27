@@ -18,6 +18,8 @@
 
 - AI 工作环境 under 智能体环境 lists independent environments by workspace and owner. Users can create several environments in one namespace and manage tasks, renewals, restarts and removal by environment ID. Deploy the matching agentenv API and database migration 0021 with this console. Stop any migrated environment marked 待清理 to revoke its previous session before restarting it.
 
+- AI read and one-time modification requests are private to the session owner until they explicitly ask an authorized reviewer for help. Deploy with the matching Cube API that returns `decisionAction` for reads and `escalate` in modification actions. Verify that an owner can decide in scope and another account sees only requests forwarded to it.
+
 - Frontend v1.3.17-multi supports per-repository branch and commit overrides and collapsible runtime settings. The environment list shows the runtime Pod on hover and keeps reset actions behind the preview dialog.
 
 - Network management opens on the policy inventory. The workload view, directional diagnosis and guided policy editor use the workload inventory, policy specs and endpoint assessments in the matching netmgmt service. Deploy the service first and check that the workload list resolves Pod labels before using the wizard.

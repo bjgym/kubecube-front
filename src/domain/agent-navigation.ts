@@ -5,11 +5,8 @@ export type AgentTab = 'sessions' | 'groups' | 'approvals' | 'policies'
 /**
  * The queues inside 审批.
  *
- * Permission and change queues belong to reviewers and managers. Modification
- * requests are open to every session owner; a reviewer has no modification
- * decision role, so a reviewer-only account never receives the modification
- * pane. A session's embedded policy and administrator guardrails are not
- * approval panes.
+ * Session owners can act on their own read and modification requests. Only managers
+ * also see change requests. Dedicated reviewers handle forwarded reads.
  */
 export type AgentApprovalKind = 'permission' | 'change' | 'modification'
 
@@ -40,9 +37,8 @@ export function isAgentManager(identities: RoleIdentities | undefined): boolean 
 /**
  * The tabs this identity may open. A manager administers groups, approvals and
  * administrator guardrail policies. An ordinary account still owns sessions,
- * so it reaches its groups and modification queue; its per-session default
- * approval policy is embedded on the session row rather than in a top-level tab. A
- * reviewer-only account sees its permission queue.
+ * so it reaches its groups and both personal queues. A reviewer-only account
+ * lands on the permission queue and may also own sessions in another scope.
  */
 export function agentTabsFor(identities: RoleIdentities | undefined, options: AgentTabOptions = {}): AgentTab[] {
   if (options.restricted) return identities?.reviewer && !isAgentManager(identities) ? ['groups'] : GRAIN_TABS
@@ -111,19 +107,20 @@ export function agentGrainUnsupportedTab(search: string): 'approvals' | 'policie
 /** The approval panes this identity may open, in display order. */
 export function agentApprovalKindsFor(identities: RoleIdentities | undefined): AgentApprovalKind[] {
   if (isAgentManager(identities)) return ['permission', 'change', 'modification']
-  if (identities?.reviewer) return ['permission']
-  return ['modification']
+  if (identities?.reviewer) return ['permission', 'modification']
+  return ['modification', 'permission']
 }
 
 /** Which approval pane is open inside 审批. */
 export function agentApprovalFromSearch(search: string, identities: RoleIdentities | undefined): AgentApprovalKind {
   const kinds = agentApprovalKindsFor(identities)
-  const fallback: AgentApprovalKind = kinds.includes('permission') ? 'permission' : 'modification'
+  const fallback = kinds[0]
   const params = new URLSearchParams(search.replace(/^\?/, ''))
   const requested = params.get('approval')
   if (requested === 'change' || params.get('tab') === 'changes') {
     return kinds.includes('change') ? 'change' : fallback
   }
+  if (params.get('tab') === 'requests') return 'permission'
   if (requested === 'permission' || requested === 'modification') {
     if (kinds.includes(requested)) return requested
   }

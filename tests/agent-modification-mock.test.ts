@@ -99,15 +99,15 @@ function failureOf(promise: Promise<unknown>): Promise<unknown> {
 describe('modification request mock', () => {
   it('derives a view per phase and keeps terminal rows read-only', async () => {
     const items = await listAll()
-    expect(items).toHaveLength(11)
+    expect(items).toHaveLength(10)
 
     const ownerPending = viewOf(items, ownerPendingName)
     expect(ownerPending).toMatchObject({
       access: 'decide',
       decidable: true,
       canCancel: true,
-      remainingApprovals: 2,
-      willExecute: false,
+      remainingApprovals: 1,
+      willExecute: true,
       tenant: 'digital-retail',
       project: 'online-business',
     })
@@ -134,8 +134,9 @@ describe('modification request mock', () => {
       willExecute: true,
     })
     expect(authorityPending.actions).toEqual(['approve', 'reject', 'cancel'])
-    expect(authorityPending.request.status?.consent).toMatchObject({ user: 'admin', decision: 'approve' })
-    expect(authorityPending.request.status?.approvals).toHaveLength(1)
+    expect(authorityPending.request.status?.consent).toMatchObject({ user: 'operator', decision: 'approve' })
+    expect(authorityPending.request.status?.approvals).toHaveLength(0)
+    expect(authorityPending.request.status?.escalation?.reason).toBe('OwnerRequested')
 
     const executing = viewOf(items, executingName)
     expect(executing).toMatchObject({
@@ -215,67 +216,33 @@ describe('modification request mock', () => {
     ])
     expect(defaultApproved.why).toContain('默认审批')
 
-    // Another tenant's pending request is visible to the platform administrator
-    // but carries no action and explains why.
-    const foreign = viewOf(items, foreignPendingName)
-    expect(foreign).toMatchObject({
-      access: 'readonly',
-      decidable: false,
-      canCancel: false,
-      tenant: 'data-ai',
-      project: 'data-ai',
-      remainingApprovals: 1,
-      actions: [],
-    })
-    expect(foreign.why).toContain('平台管理员')
-    expect(foreign.why).toContain('data-ai')
-    expect(foreign.request.metadata.namespace).toBe(foreignNamespace)
+    expect(items.map((item) => item.request.metadata.name)).not.toContain(foreignPendingName)
   })
 
   it('filters the queue by namespace and phase and serves the same view on detail', async () => {
     const byPhase = await agentApi.listModificationRequests({ phase: 'PendingAuthority' })
-    expect(byPhase.items.map((entry) => entry.request.metadata.name).sort()).toEqual([foreignPendingName, authorityPendingName].sort())
+    expect(byPhase.items.map((entry) => entry.request.metadata.name)).toEqual([authorityPendingName])
     expect((await agentApi.listModificationRequests({ phase: 'PendingUser' })).total).toBe(1)
     expect((await agentApi.listModificationRequests({ phase: 'Rejected' })).items.map((entry) => entry.request.metadata.name)).toEqual([
       rejectedByPolicyName,
     ])
     expect((await agentApi.listModificationRequests({ namespace })).total).toBe(10)
-    expect(
-      (await agentApi.listModificationRequests({ namespace: foreignNamespace })).items.map((entry) => entry.request.metadata.name),
-    ).toEqual([foreignPendingName])
+    expect((await agentApi.listModificationRequests({ namespace: foreignNamespace })).items).toEqual([])
 
     const detail = await agentApi.getModificationRequest(namespace, ownerPendingName)
     expect(detail.request.metadata.name).toBe(ownerPendingName)
     expect(detail.actions).toEqual(['consent', 'reject', 'cancel'])
-    const foreignDetail = await agentApi.getModificationRequest(foreignNamespace, foreignPendingName)
-    expect(foreignDetail.decidable).toBe(false)
+    await expect(agentApi.getModificationRequest(foreignNamespace, foreignPendingName)).rejects.toMatchObject({ status: 403 })
     await expect(agentApi.getModificationRequest(namespace, 'mr-missing')).rejects.toMatchObject({ status: 404 })
   })
 
-  it('lets the owner consent, then lets the final authority approval execute once', async () => {
+  it('executes a single bound write as the authorized owner without any escalation', async () => {
     const before = await agentApi.getModificationRequest(namespace, ownerPendingName)
-    expect(before.willExecute).toBe(false)
-
-    const consented = await agentApi.consentModificationRequest(namespace, ownerPendingName, 'approve')
-    expect(consented).toMatchObject({
-      access: 'decide',
-      decidable: true,
-      canCancel: true,
-      remainingApprovals: 1,
-      willExecute: true,
-    })
-    expect(consented.actions).toEqual(['approve', 'reject', 'cancel'])
-    expect(consented.request.status?.phase).toBe('PendingAuthority')
-    expect(consented.request.status?.consent).toMatchObject({ user: 'admin', decision: 'approve' })
-    expect(consented.request.status?.approvals).toHaveLength(1)
-    expect(consented.request.status?.approvals?.[0]?.user).toBe('admin')
-    expect(consented.request.status?.approvals?.[0]?.digest).toBe(before.request.spec.requestDigest)
-    expect(consented.request.status?.escalation?.reason).toBe('QuorumNotMet')
-    expect(consented.request.status?.message).toContain('还需 1 位')
-    // The queue observes the transition too, not only the mutation response.
-    expect(viewOf(await listAll(), ownerPendingName).request.status?.phase).toBe('PendingAuthority')
-
-    const applied = await agentApi.approveModificationRequest(namespace, ownerPendingName)
+    expect(before.willExecute).toBe(true)
+    await expect(
+      agentApi.consentModificationRequest(namespace, ownerPendingName, 'approve', undefined, { escalate: true }),
+    ).rejects.toMatchObject({ status: 409 })
+    const applied = await agentApi.consentModificationRequest(namespace, ownerPendingName, 'approve')
     expect(applied).toMatchObject({
       access: 'readonly',
       decidable: false,
@@ -285,9 +252,11 @@ describe('modification request mock', () => {
       actions: [],
     })
     expect(applied.request.status?.phase).toBe('Applied')
-    expect(applied.request.status?.approvals?.map((approval) => approval.user)).toEqual(['admin', 'live-tenant-admin'])
+    expect(applied.request.status?.escalation).toBeUndefined()
+    expect(applied.request.status?.consent).toMatchObject({ user: 'admin', decision: 'approve' })
+    expect(applied.request.status?.approvals?.map((approval) => approval.user)).toEqual(['admin'])
     expect(applied.request.status?.execution).toMatchObject({
-      executor: 'live-tenant-admin',
+      executor: 'admin',
       outcome: 'Applied',
     })
     expect(applied.request.status?.execution?.attemptUID).toBeTruthy()
@@ -304,12 +273,28 @@ describe('modification request mock', () => {
     await expect(agentApi.cancelModificationRequest(namespace, ownerPendingName)).rejects.toMatchObject({ status: 409 })
   })
 
-  it('executes directly from a PendingAuthority row when the caller is already counted', async () => {
-    // The seeded authority row already carries the owner's counted approval.
+  it('keeps a pending request private until explicit forwarding, then lets a different administrator execute', async () => {
+    window.localStorage.setItem('kubecube-mock-role', 'tenant')
+    expect((await listAll()).map((item) => item.request.metadata.name)).not.toContain(ownerPendingName)
+    await expect(agentApi.getModificationRequest(namespace, ownerPendingName)).rejects.toMatchObject({ status: 403 })
+    await expect(agentApi.getModificationRequestTechnical(namespace, ownerPendingName)).rejects.toMatchObject({ status: 403 })
+    window.localStorage.setItem('kubecube-mock-role', 'user')
+    await expect(agentApi.consentModificationRequest(namespace, ownerPendingName, 'approve')).rejects.toMatchObject({ status: 409 })
+    const forwarded = await agentApi.consentModificationRequest(namespace, ownerPendingName, 'approve', undefined, { escalate: true })
+    expect(forwarded.request.status).toMatchObject({ phase: 'PendingAuthority', approvals: [], escalation: { reason: 'OwnerRequested' } })
+    expect(forwarded.actions).toEqual(['cancel'])
+    await expect(agentApi.approveModificationRequest(namespace, ownerPendingName)).rejects.toMatchObject({ status: 403 })
+    window.localStorage.setItem('kubecube-mock-role', 'tenant')
+    const applied = await agentApi.approveModificationRequest(namespace, ownerPendingName)
+    expect(applied.request.status?.execution).toMatchObject({ outcome: 'Applied', executor: 'demo-tenant' })
+    await expect(agentApi.approveModificationRequest(namespace, ownerPendingName)).rejects.toMatchObject({ status: 409 })
+  })
+
+  it('executes only a forwarded request as the target administrator', async () => {
     const applied = await agentApi.approveModificationRequest(namespace, authorityPendingName)
     expect(applied.request.status?.phase).toBe('Applied')
-    expect(applied.request.status?.approvals?.map((approval) => approval.user)).toEqual(['admin', 'live-tenant-admin'])
-    expect(applied.request.status?.execution).toMatchObject({ outcome: 'Applied', executor: 'live-tenant-admin' })
+    expect(applied.request.status?.approvals?.map((approval) => approval.user)).toEqual(['admin'])
+    expect(applied.request.status?.execution).toMatchObject({ outcome: 'Applied', executor: 'admin' })
     expect(applied.remainingApprovals).toBe(0)
     expect(applied.actions).toEqual([])
   })
@@ -334,8 +319,8 @@ describe('modification request mock', () => {
     const rejected = await agentApi.rejectModificationRequest(namespace, authorityPendingName, '容量不足')
     expect(rejected.request.status?.phase).toBe('Rejected')
     expect(rejected.request.status?.message).toBe('容量不足')
-    expect(rejected.request.status?.consent).toMatchObject({ user: 'admin', decision: 'approve' })
-    expect(rejected.request.status?.approvals).toHaveLength(1)
+    expect(rejected.request.status?.consent).toMatchObject({ user: 'operator', decision: 'approve' })
+    expect(rejected.request.status?.approvals).toHaveLength(0)
     expect(rejected).toMatchObject({ access: 'readonly', decidable: false, remainingApprovals: 0, actions: [] })
   })
 
@@ -349,7 +334,7 @@ describe('modification request mock', () => {
 
     const authorityCancelled = await agentApi.cancelModificationRequest(namespace, authorityPendingName)
     expect(authorityCancelled.request.status?.phase).toBe('Cancelled')
-    expect(authorityCancelled.request.status?.approvals).toHaveLength(1)
+    expect(authorityCancelled.request.status?.approvals).toHaveLength(0)
 
     for (const name of [appliedName, rejectedByPolicyName, timedOutName, failedName, unknownName, executingName, defaultApprovedName]) {
       await expect(agentApi.cancelModificationRequest(namespace, name)).rejects.toMatchObject({ status: 409 })
@@ -390,34 +375,24 @@ describe('modification request mock', () => {
       }
     }
 
-    // The platform administrator is read-only on another tenant's request.
+    // An unrelated administrator cannot read or act on another tenant's request.
     await expect(agentApi.approveModificationRequest(foreignNamespace, foreignPendingName)).rejects.toMatchObject({
       status: 403,
     })
     await expect(agentApi.rejectModificationRequest(foreignNamespace, foreignPendingName)).rejects.toMatchObject({ status: 403 })
     await expect(agentApi.cancelModificationRequest(foreignNamespace, foreignPendingName)).rejects.toMatchObject({ status: 403 })
     await expect(agentApi.consentModificationRequest(foreignNamespace, foreignPendingName, 'approve')).rejects.toMatchObject({
-      status: 409,
+      status: 403,
     })
   })
 
   it('scopes views and guardrail management by the mock role override while the owner edits the embedded policy', async () => {
     window.localStorage.setItem('kubecube-mock-role', 'user')
     const ownerOnly = await listAll()
-    // The user owns the digital-retail rows but holds no authority: the foreign
-    // row is absent and the pending authority row is read-only with a cancel.
+    // An ordinary owner sees their own requests only.
     expect(ownerOnly.map((entry) => entry.request.metadata.name)).not.toContain(foreignPendingName)
-    const pendingAuthority = viewOf(ownerOnly, authorityPendingName)
-    expect(pendingAuthority).toMatchObject({
-      access: 'readonly',
-      decidable: false,
-      canCancel: true,
-      remainingApprovals: 1,
-      willExecute: false,
-      actions: ['cancel'],
-    })
-    expect(pendingAuthority.why).toContain('等待目标范围管理员')
-    expect(viewOf(ownerOnly, ownerPendingName).actions).toEqual(['consent', 'reject', 'cancel'])
+    expect(ownerOnly.map((entry) => entry.request.metadata.name)).not.toContain(authorityPendingName)
+    expect(viewOf(ownerOnly, ownerPendingName).actions).toEqual(['escalate', 'reject', 'cancel'])
     await expect(agentApi.approveModificationRequest(namespace, authorityPendingName)).rejects.toMatchObject({ status: 403 })
     await expect(agentApi.getModificationRequest(foreignNamespace, foreignPendingName)).rejects.toMatchObject({ status: 403 })
     await expect(agentApi.getModificationRequestTechnical(foreignNamespace, foreignPendingName)).rejects.toMatchObject({ status: 403 })
@@ -509,9 +484,7 @@ describe('modification request mock', () => {
     expect(restartTechnical.snapshot.before).not.toContain('kubecube.io/modification-request')
     expect(restartTechnical.snapshot.diff).toContain(`+        kubecube.io/modification-request: ${executingName}`)
 
-    const foreignTechnical = await agentApi.getModificationRequestTechnical(foreignNamespace, foreignPendingName)
-    expect(foreignTechnical.requestId).toBe(foreignPendingName)
-    expect(foreignTechnical.snapshot.before).toContain('namespace: data-platform')
+    await expect(agentApi.getModificationRequestTechnical(foreignNamespace, foreignPendingName)).rejects.toMatchObject({ status: 403 })
 
     await expect(agentApi.getModificationRequestTechnical(namespace, 'mr-missing')).rejects.toMatchObject({ status: 404 })
   })
@@ -958,7 +931,7 @@ describe('embedded session modification approval mock', () => {
 
     // Old requests and grants remain; only the session record was replaced.
     const requests = await agentApi.listModificationRequests()
-    expect(requests.total).toBe(11)
+    expect(requests.total).toBe(10)
     expect(requests.items.find((view) => view.request.metadata.name === defaultApprovedName)?.request.spec.sessionRef).toEqual(sessionRef)
     const grants = await agentApi.listAgentPermissions('online-shop')
     expect(grants.items.some((grant) => grant.spec.sessionRef?.uid === 'sess-sandbox-deploy-uid')).toBe(true)

@@ -1319,18 +1319,19 @@ test('a reviewer-only account lands on its permission request queue without a wo
   await login(page, '/control/agent?cluster=production-shanghai')
   await expect(page.getByTestId('agent-console')).toBeVisible()
 
-  // The reviewer role carries only the permission-request queue; the group and
-  // session surfaces would be refused reads, so they are not offered at all.
+  // A reviewer can still own requests. Opening the queues needs no workspace.
   const sidebar = page.locator('.shell-sidebar')
   await sidebar.getByRole('button', { name: '智能体申请中心', exact: true }).click()
   await expect(sidebar.getByRole('button', { name: '审批', exact: true })).toBeVisible()
   await expect(sidebar.getByRole('button', { name: '资源组', exact: true })).toHaveCount(0)
   await expect(sidebar.getByRole('button', { name: '策略', exact: true })).toHaveCount(0)
-  await expect(page.getByText('这里处理 AI 的权限申请', { exact: true })).toBeVisible()
+  await expect(page.getByText('处理我的申请和转交给我的权限申请', { exact: true })).toBeVisible()
+  await expect(page.locator('.ant-segmented-item', { hasText: '修改申请' })).toBeVisible()
+  await expect(page.locator('.ant-segmented-item', { hasText: '变更单' })).toHaveCount(0)
   await expect(page.getByText('请先选择集群', { exact: true })).toHaveCount(0)
-  const requestRow = page.locator('tr').filter({ hasText: 'pr-3d91c4a0b7f18e22' }).first()
-  await expect(requestRow).toBeVisible()
-  await expect(requestRow).toContainText('待审批')
+  // A reviewer sees only requests the owner has explicitly forwarded.
+  await expect(page.getByText('暂无与当前身份相关的申请')).toBeVisible()
+  await expect(page.getByText('pr-3d91c4a0b7f18e22')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '新建资源组', exact: true })).toHaveCount(0)
 })
 

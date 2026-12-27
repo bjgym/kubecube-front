@@ -37,6 +37,8 @@ import type {
   AgentModificationRequest,
   AgentModificationRequestView,
   AgentModificationTarget,
+  AgentPermissionRequest,
+  AgentPermissionRequestView,
   AgentSession,
   AgentSessionModificationApproval,
   AgentTool,
@@ -667,13 +669,10 @@ const mockSandboxNetworkPolicies = new Map<string, ObjectRecord>()
 // those here the way the backend does, so no page re-derives authority or
 // quorum from roles or counters.
 //
-// The seeded requests belong to the demo tenant digital-retail / project
-// online-business and are owned by `admin`, the single mock account. The
-// default mock role stands in as that tenant's authority, which is what lets
-// the owner-consent and final-approval steps both be exercised from one
-// browser session. The `tenant` and `project` role overrides keep authority to
-// their own scope, `user` is owner-only, and the data-ai request stays
-// read-only to the platform administrator because it belongs to another tenant.
+// The default account owns the demo requests and has permission to carry out
+// their operations. The user override removes that permission. Reviewer and
+// scoped administrator overrides model different people who see only
+// explicitly forwarded requests within their scope.
 
 type MockModificationRole = 'platform' | 'tenant' | 'project' | 'user' | 'reviewer'
 
@@ -687,7 +686,6 @@ const MODIFICATION_REQUEST_TOOLS: readonly AgentTool[] = [
   'request_delete_workload',
 ]
 const MODIFICATION_TERMINAL_PHASES = ['Applied', 'Rejected', 'TimedOut', 'Cancelled', 'Failed', 'Unknown']
-const MODIFICATION_AUTHORITY_ALIASES = ['live-tenant-admin', 'tenant-ops-admin', 'platform-approver']
 const MODIFICATION_POLICY_SCOPE_TEXT: Record<AgentModificationPolicySpec['scope'], string> = {
   tenant: '租户',
   project: '项目',
@@ -720,6 +718,29 @@ function mockModificationRole(): MockModificationRole {
 /** The account the mock signs in as; the suite logs in as `admin`. */
 function mockModificationUser(): string {
   return 'admin'
+}
+function requestActor(role: MockModificationRole): string {
+  return role === 'user' || role === 'platform' ? mockModificationUser() : `demo-${role}`
+}
+
+const forwardedReads = new WeakSet<AgentPermissionRequest>()
+
+function permissionViewOf(request: AgentPermissionRequest): AgentPermissionRequestView | null {
+  const role = mockModificationRole()
+  const owner = request.status?.requester === requestActor(role)
+  const escalated = forwardedReads.has(request)
+  if (!owner && !escalated) return null
+  const pending = request.status?.phase === 'Pending' && !request.status.approvals?.length
+  const decisionAction = !pending ? 'none' : !owner ? 'review' : escalated ? 'none' : role === 'user' ? 'escalate' : 'approve'
+  const decidable = decisionAction !== 'none'
+  return {
+    request: clone(request),
+    tenant: 'online-shop-tenant',
+    access: decidable ? 'decide' : 'readonly',
+    escalated,
+    decisionAction,
+    decidable,
+  }
 }
 
 /** The tenant/project a target namespace belongs to, read from the seeded namespace labels. */
@@ -755,14 +776,13 @@ function modificationGoverns(role: MockModificationRole, scope: { tenant: string
 function modificationRelationshipOf(
   request: AgentModificationRequest,
   role = mockModificationRole(),
-  caller = mockModificationUser(),
-): { scope: { tenant: string; project: string }; isOwner: boolean; isPlatform: boolean; governs: boolean; related: boolean } {
+  caller = requestActor(role),
+): { scope: { tenant: string; project: string }; isOwner: boolean; governs: boolean; related: boolean } {
   const scope = modificationScopeOf(request.spec.target)
   const owner = request.status?.owner || ''
   const isOwner = owner !== '' && owner === caller
-  const isPlatform = role === 'platform'
-  const governs = modificationGoverns(role, scope)
-  return { scope, isOwner, isPlatform, governs, related: isOwner || isPlatform || governs }
+  const governs = !isOwner && request.status?.escalation?.reason === 'OwnerRequested' && modificationGoverns(role, scope)
+  return { scope, isOwner, governs, related: isOwner || governs }
 }
 
 function modificationReadonlyWhy(phase: string, message?: string): string {
@@ -795,7 +815,7 @@ function modificationReadonlyWhy(phase: string, message?: string): string {
 function modificationViewOf(
   request: AgentModificationRequest,
   role = mockModificationRole(),
-  caller = mockModificationUser(),
+  caller = requestActor(role),
 ): { view: AgentModificationRequestView; visible: boolean } {
   const relation = modificationRelationshipOf(request, role, caller)
   const status = request.status || {}
@@ -843,20 +863,11 @@ function modificationViewOf(
     return { view, visible: true }
   }
   if (phase === 'PendingUser') {
-    if (relation.isOwner) {
-      // The owner's consent counts as the first approval once it is recorded,
-      // mirroring the backend's owner-eligibility path. For a quorum of one,
-      // that consent would itself execute; prod requests use two.
-      view.access = 'decide'
-      view.decidable = true
-      view.actions = ['consent', 'reject']
-      view.canCancel = true
-      view.willExecute = remaining <= 1
-    } else if (relation.isPlatform && !relation.governs) {
-      view.why = `平台管理员对租户 ${relation.scope.tenant || '目标范围'} 的修改申请仅可只读查看；需由会话所有者同意后，再由目标范围管理员审批。`
-    } else {
-      view.why = '等待会话所有者同意；所有者同意后由目标范围管理员审批。'
-    }
+    view.access = 'decide'
+    view.decidable = true
+    view.actions = [role === 'user' ? 'escalate' : 'consent', 'reject']
+    view.canCancel = true
+    view.willExecute = role !== 'user'
   } else if (phase === 'PendingAuthority') {
     if (relation.governs) {
       view.access = 'decide'
@@ -868,10 +879,6 @@ function modificationViewOf(
       // An owner keeps the withdrawal action while an authority decides.
       view.why = '等待目标范围管理员完成审批；作为会话所有者仍可取消申请。'
       view.canCancel = true
-    } else if (relation.isPlatform) {
-      view.why = `平台管理员对租户 ${relation.scope.tenant || '目标范围'} 的修改申请仅可只读查看；需由会话所有者或目标范围管理员决定。`
-    } else {
-      view.why = '当前身份不是该申请的所有者或目标范围管理员，仅可只读查看。'
     }
   } else {
     view.why = `申请当前处于 ${phase} 阶段，仅可只读查看。`
@@ -3470,20 +3477,10 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     const ns = text(params.namespace)
     const phase = text(params.phase)
     rejectGrainUnsupported(config, 'permission requests and approvals', text(params.cluster), ns)
-    // The list answers one view per request, not the bare object: the backend
-    // derives "may this caller decide it?" from the scope a caller can grant, and
-    // the console must read that verdict rather than re-deriving it. The mock
-    // stands in for a tenant administrator, so every row in this namespace is
-    // theirs to decide; the platform administrator's read-only view is what the
-    // live acceptance run in the chart exercises.
     const items = agentPermissionRequests
       .filter((request) => (!ns || request.metadata.namespace === ns) && (!phase || request.status?.phase === phase))
-      .map((request) => ({
-        request: clone(request),
-        access: 'decide',
-        decidable: true,
-        tenant: 'online-shop-tenant',
-      }))
+      .map(permissionViewOf)
+      .filter((view) => view !== null)
     return response(config, { items, total: items.length })
   }
   const permissionRequestMatch = path.match(/^\/api\/v1\/cube\/permissionrequests\/([^/]+)\/([^/]+)(?:\/(approve|reject|resolved))?$/)
@@ -3494,13 +3491,20 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     rejectGrainUnsupported(config, 'permission requests and approvals', text(params.cluster), ns)
     const request = agentPermissionRequests.find((entry) => entry.metadata.namespace === ns && entry.metadata.name === name)
     if (!request) fail(config, 404, `权限申请 ${name} 不存在`, 'NotFound')
+    const view = permissionViewOf(request)
+    if (!view) fail(config, 403, '当前身份无权查看该权限申请。', 'Forbidden')
     if (action === 'approve') {
       if (method !== 'POST') fail(config, 405, '审批仅支持 POST')
-      if (request.status?.phase !== 'Pending') fail(config, 409, `申请已处于 ${request.status?.phase} 阶段`)
-      // The ledger records the second distinct approver; the requester never counts.
+      if (!view.decidable || (view.decisionAction === 'escalate') !== (data.escalate === true))
+        fail(config, 409, '申请状态或操作权限已变化，请刷新后重新确认。')
+      if (view.decisionAction === 'escalate') {
+        forwardedReads.add(request)
+        return agentReceipt(name, 'PermissionRequest', 'Pending', '会话所有者已向管理员申请')
+      }
+      const caller = requestActor(mockModificationRole())
       const approvals = [...(request.status?.approvals || [])]
-      if (approvals.some((approval) => approval.user === 'admin')) fail(config, 409, '同一审批人不能重复审批')
-      approvals.push({ user: 'admin', at: new Date().toISOString() })
+      if (approvals.some((approval) => approval.user === caller)) fail(config, 409, '同一审批人不能重复审批')
+      approvals.push({ user: caller, at: new Date().toISOString() })
       const message = `已记录 ${approvals.length}/${request.status?.requiredApprovers || 1} 个审批，等待控制器推进`
       // The endpoint writes the ledger and nothing else; the phase stays Pending.
       request.status = { ...request.status, approvals, message }
@@ -3508,23 +3512,17 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     }
     if (action === 'reject') {
       if (method !== 'POST') fail(config, 405, '审批仅支持 POST')
-      if (request.status?.phase !== 'Pending') fail(config, 409, `申请已处于 ${request.status?.phase} 阶段`)
+      if (!view.decidable) fail(config, 409, '暂时无法驳回该申请。')
       request.status = { ...request.status, phase: 'Rejected', message: text(data.message) || '审批人驳回' }
       return agentReceipt(name, 'PermissionRequest', 'Rejected')
     }
     if (path.endsWith('/resolved') && method === 'GET') {
+      if (view.decisionAction === 'escalate') fail(config, 403, '缺少预览权限。', 'Forbidden')
       const resolved = agentPermissionRequestResolved[name]
       if (!resolved) fail(config, 404, `权限申请 ${name} 没有可解析的范围预览`, 'NotFound')
       return response(config, clone(resolved))
     }
-    if (method === 'GET') {
-      return response(config, {
-        request: clone(request),
-        access: 'decide',
-        decidable: true,
-        tenant: 'online-shop-tenant',
-      })
-    }
+    if (method === 'GET') return response(config, view)
     fail(config, 501, `本地 mock 不支持权限申请 ${method} 操作`)
   }
   if (path === '/api/v1/cube/changerequests' && method === 'GET') {
@@ -3583,15 +3581,13 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     fail(config, 501, `本地 mock 不支持变更单 ${method} 操作`)
   }
 
-  // Modification requests: owner consent, then target-scope authority approval;
-  // the final approval performs the one bound member write. Every answer is a
-  // server-derived view and mutations change the seeded record in place.
+  // The owner may consent to a write or explicitly ask a target authority to decide.
   if (path === '/api/v1/cube/modificationrequests' && method === 'GET') {
     const ns = text(params.namespace)
     const phase = text(params.phase)
     rejectGrainUnsupported(config, 'modification requests and approvals', text(params.cluster), ns)
     const role = mockModificationRole()
-    const caller = mockModificationUser()
+    const caller = requestActor(role)
     const items = agentModificationRequests
       .filter((request) => (!ns || request.metadata.namespace === ns) && (!phase || (request.status?.phase || 'PendingUser') === phase))
       .map((request) => modificationViewOf(request, role, caller))
@@ -3739,7 +3735,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     if (index < 0) fail(config, 404, `修改申请 ${name} 不存在`, 'NotFound')
     const request = agentModificationRequests[index]
     const role = mockModificationRole()
-    const caller = mockModificationUser()
+    const caller = requestActor(role)
     const currentView = () => modificationViewOf(request, role, caller)
     const respondWithView = () => {
       const { view, visible } = currentView()
@@ -3762,6 +3758,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       return response(config, clone(view))
     }
     if (method !== 'POST') fail(config, 405, '修改申请操作仅支持 POST')
+    if (!currentView().visible) fail(config, 403, '当前身份无权处理该申请。', 'Forbidden')
     if (request.status?.defaultApproval) {
       fail(config, 409, '该修改申请已由会话默认审批策略通过，无需人工同意、审批、拒绝或取消。')
     }
@@ -3794,21 +3791,19 @@ export const mockAdapter: AxiosAdapter = async (config) => {
           consent,
           message: messageText || '会话所有者拒绝了该修改申请。',
         }
-      } else {
-        const approvals: AgentApprovalRecord[] = [...(status.approvals || []), { user: caller, at: now, digest }]
-        if (approvals.length >= required) {
-          request.status = { ...status, consent }
-          completeModificationExecution(request, caller, approvals, now)
-        } else {
-          request.status = {
-            ...status,
-            phase: 'PendingAuthority',
-            consent,
-            approvals,
-            escalation: { reason: 'QuorumNotMet', at: now },
-            message: `所有者已同意并计入 ${approvals.length}/${required} 位审批；还需 ${required - approvals.length} 位管理员审批，最后一位审批人将立即执行一次绑定写入。`,
-          }
+      } else if ((role === 'user') !== (data.escalate === true)) {
+        fail(config, 409, '操作权限已变化，请刷新后重新确认。')
+      } else if (data.escalate === true) {
+        request.status = {
+          ...status,
+          phase: 'PendingAuthority',
+          consent,
+          escalation: { reason: 'OwnerRequested', at: now },
+          message: '会话所有者已向目标范围管理员申请，等待审批。',
         }
+      } else {
+        request.status = { ...status, consent }
+        completeModificationExecution(request, caller, [{ user: caller, at: now, digest }], now)
       }
       return respondWithView()
     }
@@ -3818,28 +3813,12 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       if (phase !== 'PendingAuthority') fail(config, 409, `申请当前处于 ${phase} 阶段，不能审批。`)
       if (!status.consent || status.consent.decision !== 'approve') fail(config, 409, '会话所有者尚未同意；管理员不能审批。')
       const relation = modificationRelationshipOf(request, role, caller)
-      if (!relation.governs) {
-        const message =
-          relation.isPlatform && relation.scope.tenant
-            ? `平台管理员对租户 ${relation.scope.tenant} 的修改申请仅可只读查看，不能审批。`
-            : '当前身份不是该申请的目标范围管理员，不能审批。'
-        fail(config, 403, message, 'Forbidden')
-      }
-      const approvals: AgentApprovalRecord[] = [...(status.approvals || [])]
-      let approver = caller
-      if (approvals.some((approval) => approval.user === caller)) {
-        // The mock signs in as one account, which may be both the owner and the
-        // target authority. The owner's recorded consent already counts as one
-        // approval, so let this click stand in for the remaining distinct
-        // authority: record it under a deterministic authority name so the
-        // ledger shows two approvers and the write runs as that authority.
-        // The live E2E proves distinctness with two real accounts.
-        approver = MODIFICATION_AUTHORITY_ALIASES.find((alias) => !approvals.some((approval) => approval.user === alias)) || ''
-        if (!approver) fail(config, 409, '该申请已记录足够的审批人，不能重复审批。')
-      }
-      approvals.push({ user: approver, at: now, digest })
+      if (!relation.governs) fail(config, 403, '当前身份无权审批该修改。', 'Forbidden')
+      const approvals = [...(status.approvals || [])]
+      if (approvals.some((approval) => approval.user === caller)) fail(config, 409, '不能重复审批。')
+      approvals.push({ user: caller, at: now, digest })
       if (approvals.length >= required) {
-        completeModificationExecution(request, approver, approvals, now)
+        completeModificationExecution(request, caller, approvals, now)
       } else {
         request.status = {
           ...status,
@@ -3868,13 +3847,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
           message: messageText || '会话所有者拒绝了该修改申请。',
         }
       } else if (phase === 'PendingAuthority') {
-        if (!relation.governs) {
-          const message =
-            relation.isPlatform && relation.scope.tenant
-              ? `平台管理员对租户 ${relation.scope.tenant} 的修改申请仅可只读查看，不能拒绝。`
-              : '只有目标范围管理员可以拒绝该修改申请。'
-          fail(config, 403, message, 'Forbidden')
-        }
+        if (!relation.governs) fail(config, 403, '只有目标范围管理员可以拒绝该申请。', 'Forbidden')
         request.status = {
           ...status,
           phase: 'Rejected',
