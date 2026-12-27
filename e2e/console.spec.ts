@@ -549,7 +549,7 @@ test('the header adoption entry offers the namespaces nobody owns', async ({ pag
   await chooseTarget('关联项目', '线上业务')
 
   await dialog.getByRole('button', { name: '确认纳管', exact: true }).click()
-  await expect(page.getByText('空间已纳管', { exact: true })).toBeVisible()
+  await expect(page.locator('.ant-message').getByText('空间已纳管', { exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: '进入空间' })).toHaveAttribute(
     'href',
     '/control/deployments/list?tenant=digital-retail&project=online-business&cluster=production-shanghai&namespace=legacy-import',
