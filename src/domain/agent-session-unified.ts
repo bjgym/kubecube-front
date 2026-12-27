@@ -1056,6 +1056,13 @@ export function sessionSelectionText(session: AgentSessionUnified): string {
   return '继承作用域内全部资源'
 }
 
+export function sessionApprovalRuleSummary(approval?: AgentSessionApproval): string {
+  const summary: string[] = []
+  if (approval?.kindRules?.length) summary.push(`类型规则 ${approval.kindRules.length} 条`)
+  if (approval?.resourceRules?.length) summary.push(`具体资源规则 ${approval.resourceRules.length} 条`)
+  return summary.join(' · ')
+}
+
 export function sessionScenarioText(session: AgentSessionUnified): string {
   const capabilities = session.spec.capabilities || []
   if (capabilities.includes('helm')) return 'Helm 管理'

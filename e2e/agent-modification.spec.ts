@@ -600,6 +600,12 @@ test('platform policy keeps only change-approval counts and is managed from the 
   await sidebar.getByRole('button', { name: '策略', exact: true }).click()
   await expect(policy).toBeVisible()
   await expect(policy.locator('[data-test="change-approval-count-prod"] input')).toHaveValue('3')
+  const reset = policy.locator('[data-test="reset-change-approval-policy"]')
+  await expect(reset).toBeDisabled()
+  await prodCount.fill('4')
+  await reset.click()
+  await expect(prodCount).toHaveValue('3')
+  await expect(reset).toBeDisabled()
 })
 test('the approval centre exposes permission, modification and change queues with seeded requests', async ({ page }) => {
   await login(page, `/control/agent/approvals?${scope}`)

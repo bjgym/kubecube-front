@@ -41,12 +41,15 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
   const policy = useMemo(() => policies.data?.items.find((item) => item.metadata.name === 'platform'), [policies.data])
   const counts = editedCounts ?? changeApprovalCountsOf(policy?.spec)
 
+  const resetToSaved = () => {
+    setEditedCounts(null)
+    setSaveError('')
+  }
   const countsError = changeApprovalCountsProblem(counts)
   const save = useMutation({
     mutationFn: () => api.updateChangeApprovalPolicy('platform', changeApprovalSpecFromCounts(counts)),
     onSuccess: () => {
-      setSaveError('')
-      setEditedCounts(null)
+      resetToSaved()
       void message.success('平台变更单审批人数已保存，仅影响之后的变更单')
       void queryClient.invalidateQueries({ queryKey: ['agent', 'change-approval-policies'] })
     },
@@ -112,6 +115,15 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
           }
           end={
             <div className="flex flex-wrap items-center gap-2">
+              {canEdit && (
+                <Button
+                  data-test="reset-change-approval-policy"
+                  disabled={!editedCounts || save.isPending || !policies.isSuccess || policies.isFetching}
+                  onClick={resetToSaved}
+                >
+                  恢复为当前生效值
+                </Button>
+              )}
               <Button icon={<RefreshCw size={14} />} loading={policies.isFetching} onClick={() => void policies.refetch()}>
                 刷新
               </Button>
@@ -175,7 +187,7 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
                     max={MAX_CHANGE_APPROVERS}
                     precision={0}
                     value={counts[row.value as AgentDeploymentEnvironment]}
-                    disabled={!canEdit || !policies.isSuccess || policies.isFetching}
+                    disabled={!canEdit || save.isPending || !policies.isSuccess || policies.isFetching}
                     aria-label={`${row.label}所需审批人数`}
                     onChange={(value) => {
                       const next = typeof value === 'number' && Number.isFinite(value) ? value : 0

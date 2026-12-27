@@ -15,6 +15,7 @@ import {
   SESSION_CAPABILITY_LABELS,
   SESSION_SCOPE_LEVEL_LABELS,
   isSessionPhaseTerminal,
+  sessionApprovalRuleSummary,
   sessionOwnerOf,
   sessionScenarioText,
   sessionScopeText,
@@ -550,16 +551,20 @@ export function SessionsManagementView({
                 title: '使用场景 / 能力',
                 key: 'scenario',
                 width: 190,
-                render: (_, session) => (
-                  <div>
-                    <div>{sessionScenarioText(session)}</div>
-                    <div className="mt-1 flex flex-wrap gap-1">
-                      {(session.spec.capabilities || []).map((capability) => (
-                        <Tag key={capability}>{SESSION_CAPABILITY_LABELS[capability] || capability}</Tag>
-                      ))}
+                render: (_, session) => {
+                  const summary = sessionApprovalRuleSummary(session.spec.approval)
+                  return (
+                    <div>
+                      <div>{sessionScenarioText(session)}</div>
+                      {summary && <div className="mt-1 text-xs text-ink-weak">{summary}</div>}
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {(session.spec.capabilities || []).map((capability) => (
+                          <Tag key={capability}>{SESSION_CAPABILITY_LABELS[capability] || capability}</Tag>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                ),
+                  )
+                },
               },
               {
                 title: '有效期',

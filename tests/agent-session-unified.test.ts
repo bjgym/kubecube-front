@@ -22,6 +22,7 @@ import {
   removeResourceRule,
   resourceRuleKey,
   resourcesForDraft,
+  sessionApprovalRuleSummary,
   sessionScenarioText,
   setApprovalDefault,
   setKindRuleAction,
@@ -43,6 +44,20 @@ const envTarget = {
   namespace: 'online-shop',
   uid: 'env-uid',
 }
+
+describe('session approval rule summary', () => {
+  it('counts rule entries without implying an approval decision', () => {
+    expect(sessionApprovalRuleSummary()).toBe('')
+    expect(sessionApprovalRuleSummary({ defaultAction: 'Manual', kindRules: [], resourceRules: [] })).toBe('')
+    const kindRules = [{ kind: 'Deployment', action: 'Deny' as const }]
+    const resourceRules = [{ uid: 'web', action: 'Manual' as const }]
+    expect(sessionApprovalRuleSummary({ kindRules })).toBe('类型规则 1 条')
+    expect(sessionApprovalRuleSummary({ resourceRules })).toBe('具体资源规则 1 条')
+    expect(sessionApprovalRuleSummary({ kindRules: [...kindRules, { kind: 'Service', action: 'Auto' }], resourceRules })).toBe(
+      '类型规则 2 条 · 具体资源规则 1 条',
+    )
+  })
+})
 
 describe('three-level session quick configurations', () => {
   it('offers tenant and project only the inspection, troubleshooting, change and custom presets', () => {

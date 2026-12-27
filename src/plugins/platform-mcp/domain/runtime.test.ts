@@ -25,7 +25,7 @@ describe('AssistantRuntime', () => {
     const answer = await runtime.plan({
       message: '查看集群',
       tools,
-      pageContext: { route: '/control/clusters' },
+      pageContext: { route: '/control/clusters?token=private-value#extra', cluster: 'pivot' },
       history: [{ role: 'user', text: '你好' }],
     })
     expect(answer.mode).toBe('llm')
@@ -37,7 +37,7 @@ describe('AssistantRuntime', () => {
       { name: 'list_resource_groups', title: undefined, description: undefined, inputSchema: undefined },
       { name: 'update_user', title: undefined, description: undefined, inputSchema: undefined },
     ])
-    expect(sent.pageContext).toEqual({ route: '/control/clusters' })
+    expect(sent.pageContext).toEqual({ route: '/control/clusters', cluster: 'pivot' })
     expect(JSON.stringify(sent)).not.toContain('Authorization')
   })
 

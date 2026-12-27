@@ -418,6 +418,7 @@ test('the everyday operations quick configuration distinguishes auto, manual and
   await expect(created).toContainText('日常运维')
 
   const spec = await mockSessionSpec(page, 'e2e-group-operate')
+  await expect(created).toContainText(`类型规则 ${spec.approval?.kindRules?.length} 条`)
   expect(spec.approval?.defaultAction).toBe('Manual')
   expect(spec.approval?.kindRules).toEqual(
     expect.arrayContaining([

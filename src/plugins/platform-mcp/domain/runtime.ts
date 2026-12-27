@@ -87,7 +87,10 @@ export class AssistantRuntime implements AssistantRuntimeLike {
           description: tool.description,
           inputSchema: tool.inputSchema,
         })),
-        pageContext: input.pageContext,
+        pageContext: input.pageContext && {
+          ...input.pageContext,
+          route: input.pageContext.route?.split(/[?#]/, 1)[0],
+        },
       },
     })
     return {
