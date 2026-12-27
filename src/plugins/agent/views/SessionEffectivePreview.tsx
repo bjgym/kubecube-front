@@ -2,6 +2,7 @@ import { Alert, Button, Tag, Typography } from 'antd'
 import { LoadingState, StatusBadge } from '@/shell/components/feedback.tsx'
 import type { AgentSessionPreview } from '@/types/agent-session-unified'
 import { previewGroups } from '@/domain/agent-session-unified'
+import { GatewaySummary } from './SessionGateway'
 
 /**
  * Renders the server-generated effective permission preview.
@@ -41,7 +42,7 @@ export function SessionEffectivePreview({
     )
   }
   const groups = previewGroups(preview)
-  if (!groups.length) {
+  if (!groups.length && !preview?.agentEnvGateway) {
     return (
       <Typography.Text type="secondary" data-test="session-preview-empty">
         {preview?.truncated && <Tag color="warning">结果已截断，请缩小范围</Tag>}尚无生效权限预览结果，请确认配置。
@@ -62,6 +63,7 @@ export function SessionEffectivePreview({
           {preview.truncated ? <Tag color="warning">结果已截断</Tag> : null}
         </div>
       ) : null}
+      {preview?.agentEnvGateway && <GatewaySummary gateway={preview.agentEnvGateway} />}
       {groups.map((group) => (
         <section
           key={group.outcome}

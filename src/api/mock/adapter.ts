@@ -1352,6 +1352,15 @@ function mockPreviewOutcome(action: string): string {
  */
 function unifiedSessionPreviewOf(rawSpec: unknown): ObjectRecord {
   const spec = record(rawSpec)
+  if (spec.agentEnvGateway) {
+    return {
+      resources: [],
+      scope: clone(spec.scope),
+      ttl: spec.ttl,
+      tools: clone(spec.tools),
+      agentEnvGateway: clone(spec.agentEnvGateway),
+    }
+  }
   const approval = record(spec.approval)
   const defaultAction = text(approval.defaultAction) || 'Manual'
   const items: ObjectRecord[] = []

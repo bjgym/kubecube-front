@@ -2,6 +2,7 @@ import type { AgentHelmReleaseBinding, AgentTargetObject, AgentTool } from '@/ty
 import type {
   AgentChangeApprovalPolicySpec,
   AgentDeploymentEnvironment,
+  AgentEnvGateway,
   AgentEnvironmentCapability,
   AgentSessionApproval,
   AgentSessionApprovalAction,
@@ -355,7 +356,28 @@ function denyDeleteRules(kinds: readonly string[]): AgentSessionKindRule[] {
   return kinds.map((kind) => ({ kind, operations: ['delete'], action: 'Deny' as const }))
 }
 
-export type AgentQuickConfigId = 'inspect' | 'troubleshoot' | 'change' | 'operate' | 'sandbox' | 'environment' | 'helm' | 'custom'
+export type AgentQuickConfigId =
+  'inspect' | 'troubleshoot' | 'change' | 'operate' | 'sandbox' | 'environment' | 'gateway' | 'helm' | 'custom'
+
+export const GATEWAY_SCOPE_LABELS: Record<AgentEnvGateway['scope'], string> = {
+  user: '个人',
+  ci: 'CI 流水线',
+  env: '固定环境',
+}
+
+export type AgentAccessMigration =
+  | { kind: 'gateway'; gateway: AgentEnvGateway }
+  | { kind: 'environment'; tools: AgentTool[]; environmentCapabilities: AgentEnvironmentCapability[] }
+
+export function gatewayPreviewMatches(requested: AgentEnvGateway, preview?: AgentEnvGateway): boolean {
+  return Boolean(
+    preview &&
+    requested.scope === preview.scope &&
+    requested.environmentID === preview.environmentID &&
+    requested.tools.length === preview.tools.length &&
+    requested.tools.every((tool) => preview.tools.includes(tool)),
+  )
+}
 
 export interface AgentQuickConfigDefinition {
   id: AgentQuickConfigId
@@ -455,6 +477,17 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
     target: 'environment',
   },
   {
+    id: 'gateway',
+    label: '智能体环境网关',
+    description: '按工具授权环境、工程、应用和流水线操作。授权通过后直接执行，不逐次审批。',
+    levels: ['Tenant', 'Project'],
+    selectionMode: 'All',
+    capabilities: ['environment'],
+    environmentCapabilities: [],
+    tools: ['list_permissions'],
+    approval: { defaultAction: 'Auto' },
+  },
+  {
     id: 'helm',
     label: 'Helm 管理',
     description: '查询与渲染所选 Release；升级、回滚与卸载按变更单审批；安装默认不可用。',
@@ -498,6 +531,7 @@ export function quickConfigsForSessionLevel(session: AgentSessionUnified): Agent
 }
 
 export interface SessionWizardDraft {
+  agentEnvGateway?: AgentEnvGateway
   name: string
   level: AgentSessionScopeLevel
   tenant: string
@@ -527,6 +561,7 @@ export interface SessionWizardDraft {
 }
 
 export interface SessionWizardSeed {
+  agentEnvGateway?: AgentEnvGateway
   name?: string
   level?: AgentSessionScopeLevel
   tenant?: string
@@ -548,6 +583,7 @@ export function applyQuickConfig(draft: SessionWizardDraft, id: AgentQuickConfig
   const next: SessionWizardDraft = {
     ...draft,
     quickConfig: config.id,
+    agentEnvGateway: config.id === 'gateway' ? { scope: 'user', tools: [] } : undefined,
     selectionMode: config.selectionMode,
     selectionResources: [],
     capabilities: [...config.capabilities],
@@ -609,6 +645,9 @@ export function emptySessionWizardDraft(seed: SessionWizardSeed = {}): SessionWi
     sandboxTtl: seed.sandboxTtl || '',
   }
   const withQuick = applyQuickConfig(base, quickConfig, true)
+  if (quickConfig === 'gateway' && seed.agentEnvGateway) {
+    withQuick.agentEnvGateway = { ...seed.agentEnvGateway, tools: [...seed.agentEnvGateway.tools] }
+  }
   const hasExplicitSeed = Boolean(seed.selectionResources?.length || seed.environmentTargets?.length)
   if (hasExplicitSeed) {
     return {
@@ -624,6 +663,7 @@ export function emptySessionWizardDraft(seed: SessionWizardSeed = {}): SessionWi
 
 function inferQuickConfig(session: AgentSessionUnified): AgentQuickConfigId {
   const spec = session.spec
+  if (spec.agentEnvGateway) return 'gateway'
   const capabilities = spec.capabilities || []
   const tools = new Set(spec.tools || [])
   if (capabilities.includes('helm')) return 'helm'
@@ -674,6 +714,7 @@ export function draftFromSession(session: AgentSessionUnified): SessionWizardDra
     capabilities: [...(session.spec.capabilities || ['kubernetes'])],
     environmentCapabilities: [...(session.spec.environmentCapabilities || [])],
     tools: [...(session.spec.tools || [])],
+    agentEnvGateway: session.spec.agentEnvGateway && { ...session.spec.agentEnvGateway, tools: [...session.spec.agentEnvGateway.tools] },
     approvalDefault: session.spec.approval?.defaultAction || 'Manual',
     kindRules: (session.spec.approval?.kindRules || []).map((rule) => ({
       ...rule,
@@ -903,6 +944,7 @@ export function buildUnifiedSpec(draft: SessionWizardDraft, user: string): Agent
     scope: scopeForDraft(draft),
     selection,
     capabilities: draft.capabilities.filter((c) => sandboxEnabled || c !== 'sandbox'),
+    ...(draft.agentEnvGateway ? { agentEnvGateway: { ...draft.agentEnvGateway, tools: [...draft.agentEnvGateway.tools] } } : {}),
     ...(draft.environmentCapabilities.length ? { environmentCapabilities: [...draft.environmentCapabilities] } : {}),
     tools: draft.tools.filter((t) => sandboxEnabled || AGENT_TOOL_CAPABILITY[t] !== 'sandbox'),
     approval,
@@ -914,7 +956,7 @@ export function buildUnifiedSpec(draft: SessionWizardDraft, user: string): Agent
 
 export function buildClonedUnifiedSpec(draft: SessionWizardDraft, user: string, source: AgentSessionUnified): AgentSessionUnifiedSpec {
   const spec = buildUnifiedSpec(draft, user)
-  if (source.spec.modificationApproval) {
+  if (source.spec.modificationApproval && !draft.agentEnvGateway) {
     spec.modificationApproval = source.spec.modificationApproval
   }
   return spec
@@ -960,6 +1002,12 @@ export function wizardStepProblem(draft: SessionWizardDraft, step: number): stri
     return null
   }
   if (step === 2) {
+    if (draft.quickConfig === 'gateway') {
+      const gateway = draft.agentEnvGateway
+      if (!draft.groupCluster.trim()) return '请先选择目标集群'
+      if (gateway?.scope === 'env' && !gateway.environmentID?.trim()) return '请填写固定环境 ID'
+      if (!gateway?.tools.length) return '请至少选择一个网关工具'
+    }
     const explicitResources = resourcesForDraft(draft)
     if (draft.selectionMode === 'Explicit') {
       if (!explicitResources.length) {
@@ -1045,6 +1093,9 @@ export function sessionScopeText(session: AgentSessionUnified): string {
 }
 
 export function sessionSelectionText(session: AgentSessionUnified): string {
+  const gateway = session.spec.agentEnvGateway
+  if (gateway)
+    return [GATEWAY_SCOPE_LABELS[gateway.scope], gateway.environmentID, `${gateway.tools.length} 个工具`].filter(Boolean).join(' · ')
   const selection = session.spec.selection
   const mode = selection?.mode || 'All'
   if (mode === 'Explicit') {
@@ -1064,6 +1115,7 @@ export function sessionApprovalRuleSummary(approval?: AgentSessionApproval): str
 }
 
 export function sessionScenarioText(session: AgentSessionUnified): string {
+  if (session.spec.agentEnvGateway) return '智能体环境网关'
   const capabilities = session.spec.capabilities || []
   if (capabilities.includes('helm')) return 'Helm 管理'
   if (capabilities.includes('environment') && session.spec.selection?.mode === 'Explicit') return '环境开发'

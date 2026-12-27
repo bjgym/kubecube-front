@@ -35,6 +35,8 @@ import { agentGroupsQueryKey, listGroupsForScope, type AgentScope } from '../sco
 import { SessionsView } from './SessionsView'
 import { SessionEffectivePreview } from './SessionEffectivePreview'
 import { SessionWizard, type SessionWizardMode } from './SessionWizard'
+import { AgentEnvApi } from '../../agentenv/domain/api'
+import { GatewaySummary } from './SessionGateway'
 
 type SessionTab = 'mine' | 'managed' | 'trash'
 
@@ -87,6 +89,7 @@ export function SessionsManagementView({
   const showAll = () =>
     onNavigate(agentTabPath('sessions', search, { group: null, session: null, sessionUID: null, focus: null, view: null }))
   const openGroup = (ns: string, name: string, groupCluster = cluster) => onNavigate(agentGroupSessionsPath(search, ns, name, groupCluster))
+  const gatewayApi = useMemo(() => new AgentEnvApi('/api/v1/agentenv', { onUnauthorized: () => ctx.auth.handleUnauthorized() }), [ctx])
 
   return (
     <div className="pb-20 xl:pr-20" data-test="agent-sessions-management">
@@ -136,6 +139,7 @@ export function SessionsManagementView({
       ) : (
         <UnifiedSessionsView
           api={api}
+          gatewayApi={gatewayApi}
           scope={scope}
           searchParams={params}
           filterGroup={groupName ? { name: groupName, namespace } : undefined}
@@ -150,6 +154,7 @@ export function SessionsManagementView({
 
 function UnifiedSessionsView({
   api,
+  gatewayApi,
   scope,
   searchParams,
   filterGroup,
@@ -158,6 +163,7 @@ function UnifiedSessionsView({
   onOpenGroup,
 }: {
   api: AgentApi
+  gatewayApi: AgentEnvApi
   scope: AgentScope
   searchParams: URLSearchParams
   filterGroup?: { namespace: string; name: string }
@@ -334,7 +340,7 @@ function UnifiedSessionsView({
       </Button>
     )
     const extraActions: MenuProps['items'] = [
-      ...(owner
+      ...(owner && !session.spec.agentEnvGateway
         ? [
             {
               key: 'edit',
@@ -685,6 +691,8 @@ function UnifiedSessionsView({
       {wizard ? (
         <SessionWizard
           api={api}
+          gatewayApi={gatewayApi}
+          gatewayRoles={auth.identities}
           scope={scope}
           group={group}
           mode={wizard.mode}
@@ -770,6 +778,14 @@ function SessionEffectivePermissionsDialog({
 }
 
 function SessionApprovalPolicyDialog({ session, onClose }: { session: AgentSessionUnified; onClose: () => void }) {
+  if (session.spec.agentEnvGateway) {
+    return (
+      <Modal open title={`审批策略 · ${session.metadata.name}`} onCancel={onClose} footer={null}>
+        <GatewaySummary gateway={session.spec.agentEnvGateway} />
+        <Typography.Text type="secondary">如需修改网关权限，请克隆为新会话并在验证后吊销旧会话。</Typography.Text>
+      </Modal>
+    )
+  }
   const approval = session.spec.approval
   const kindRules = approval?.kindRules || []
   const resourceRules = approval?.resourceRules || []

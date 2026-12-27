@@ -1,0 +1,219 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { sessionPreviewOf, type AgentApi } from '@/api/agent'
+import {
+  applyQuickConfig,
+  buildUnifiedSpec,
+  draftFromSession,
+  emptySessionWizardDraft,
+  gatewayPreviewMatches,
+  sessionScenarioText,
+  wizardStepProblem,
+} from '@/domain/agent-session-unified'
+import { SessionWizard } from '@/plugins/agent/views/SessionWizard'
+import { environmentSelection, migrateEnvironmentAccess, migrateGatewayAccess } from '@/plugins/agentenv/domain/session-migration'
+import type { ResourceGroup } from '@/types/agent'
+import type { EnvironmentInstance, MCPGatewayToken } from '@/plugins/agentenv/domain/types'
+import type { AgentEnvGateway, AgentSessionUnifiedSpec } from '@/types/agent-session-unified'
+
+afterEach(cleanup)
+
+const project = { name: 'shop', uid: 'shop-uid' }
+const scope = {
+  cluster: 'dev',
+  namespace: 'shop-dev',
+  tenant: 'team',
+  project: 'shop',
+  allNamespaces: false,
+  clusters: [{ label: 'dev', value: 'dev' }],
+  namespaces: ['shop-dev'],
+  projects: [project],
+  tenants: [{ name: 'team', uid: 'tenant-uid' }],
+}
+const env = { id: 'work', group_uid: 'group' } as EnvironmentInstance
+
+it('keeps gateway names separate from resource tools through create, clone and preset changes', () => {
+  const gateway: AgentEnvGateway = { scope: 'ci', tools: ['env_create', 'pipeline_run_cancel', 'app_env_rebuild'] }
+  const draft = emptySessionWizardDraft({
+    name: 'worker',
+    level: 'Project',
+    cluster: 'dev',
+    project: project.name,
+    projectUID: project.uid,
+    quickConfig: 'gateway',
+    agentEnvGateway: gateway,
+  })
+  const spec = buildUnifiedSpec(draft, 'alice')
+  expect(spec).toMatchObject({
+    scope: { kind: 'Project', ref: { ...project, cluster: 'dev' } },
+    tools: ['list_permissions'],
+    capabilities: ['environment'],
+    selection: { mode: 'All' },
+    approval: { defaultAction: 'Auto', kindRules: [], resourceRules: [] },
+    agentEnvGateway: gateway,
+  })
+  expect(spec.environmentCapabilities).toBeUndefined()
+  const session = { metadata: { name: 'worker' }, spec }
+  expect(sessionScenarioText(session)).toContain('网关')
+  const copied = draftFromSession(session)
+  expect(copied.quickConfig).toBe('gateway')
+  expect(buildUnifiedSpec(copied, 'alice')).toEqual(spec)
+  expect(buildUnifiedSpec(applyQuickConfig(copied, 'inspect'), 'alice')).not.toHaveProperty('agentEnvGateway')
+  expect(wizardStepProblem({ ...draft, groupCluster: '' }, 2)).toContain('集群')
+  expect(wizardStepProblem({ ...draft, agentEnvGateway: { scope: 'env', tools: ['file_read'] } }, 2)).toContain('环境 ID')
+  expect(wizardStepProblem({ ...draft, agentEnvGateway: { scope: 'user', tools: [] } }, 2)).toContain('工具')
+})
+
+it('preserves fixed targets and exact grants without converting a read tool to the entire tool family', () => {
+  const allowed = ['process_list', 'browser_snapshot']
+  expect(migrateEnvironmentAccess(env, allowed)).toEqual({
+    kind: 'environment',
+    tools: allowed,
+    environmentCapabilities: ['process', 'browser'],
+  })
+  const unbound = { ...env, group_uid: '' }
+  expect(migrateEnvironmentAccess(unbound, allowed)).toEqual({
+    kind: 'gateway',
+    gateway: { scope: 'env', environmentID: 'work', tools: allowed },
+  })
+  const full = migrateEnvironmentAccess(unbound, [])
+  expect(full.kind === 'gateway' && full.gateway.tools).toHaveLength(22)
+  expect(migrateEnvironmentAccess(unbound, ['removed_tool'])).toEqual({
+    kind: 'gateway',
+    gateway: { scope: 'env', environmentID: 'work', tools: ['removed_tool'] },
+  })
+  const token = { scope_type: 'env', env_id: 'work', allowed_tools: ['app_env_get', 'file_read'] } as MCPGatewayToken
+  const migrated = migrateGatewayAccess(token)
+  expect(migrated).toEqual({ kind: 'gateway', gateway: { scope: 'env', environmentID: 'work', tools: token.allowed_tools } })
+  expect(migrateGatewayAccess({ ...token, scope_type: 'user', allowed_tools: [] })).toEqual({
+    kind: 'gateway',
+    gateway: { scope: 'user', tools: [] },
+  })
+})
+
+it('reads both preview response layouts and rejects a missing or expanded gateway grant', () => {
+  const gateway: AgentEnvGateway = { scope: 'env', environmentID: 'work', tools: ['file_read', 'middleware_list'] }
+  for (const payload of [{ agentEnvGateway: gateway }, { session: { agentEnvGateway: gateway } }])
+    expect(sessionPreviewOf(payload).agentEnvGateway).toEqual(gateway)
+  expect(gatewayPreviewMatches(gateway, undefined)).toBe(false)
+  expect(gatewayPreviewMatches(gateway, { ...gateway, environmentID: 'another' })).toBe(false)
+  expect(gatewayPreviewMatches(gateway, { ...gateway, tools: [...gateway.tools, 'file_write'] })).toBe(false)
+  expect(gatewayPreviewMatches(gateway, { ...gateway, tools: [...gateway.tools].reverse() })).toBe(true)
+})
+
+it('binds a single-environment migration to the current member UID and only its original tool names', async () => {
+  const instance = { ...env, namespace: scope.namespace }
+  const target = environmentSelection(instance)
+  const group = { metadata: { name: 'store', namespace: scope.namespace, uid: 'group' }, spec: { cluster: scope.cluster } } as ResourceGroup
+  const previewAgentSession = vi.fn().mockResolvedValue({ items: [] })
+  const listMembers = vi.fn().mockResolvedValue({ declared: target })
+  const listPermissionOptions = vi.fn().mockResolvedValue({ objects: [{ ...target[0], uid: 'live-uid' }] })
+  const api = { previewAgentSession, listMembers, listPermissionOptions } as unknown as AgentApi
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SessionWizard
+        scope={scope}
+        api={api}
+        group={group}
+        currentUser="alice"
+        migration={migrateEnvironmentAccess(instance, ['process_list'])}
+        initialSelection={target}
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  )
+  fireEvent.change(screen.getByPlaceholderText('如 web-daily-ops'), { target: { value: 'migrated' } })
+  const next = () => screen.getByText('下一步').closest('button')!
+  fireEvent.click(next())
+  await waitFor(() => expect(next().disabled).toBe(false))
+  fireEvent.click(next())
+  await waitFor(() => expect(next().disabled).toBe(false))
+  fireEvent.click(next())
+  await waitFor(() =>
+    expect(previewAgentSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        selection: { mode: 'Explicit', resources: [{ ...target[0], uid: 'live-uid' }] },
+        tools: ['process_list'],
+        environmentCapabilities: ['process'],
+      }),
+      expect.objectContaining({ cluster: scope.cluster, namespace: scope.namespace }),
+    ),
+  )
+}, 15000)
+
+it('previews and submits exactly the selected gateway tools, keeping a migrated PAT restricted', async () => {
+  const gateway: AgentEnvGateway = { scope: 'user', tools: ['project_get', 'pipeline_run_logs'] }
+  const gatewayApi = { listGatewayTools: vi.fn().mockResolvedValue({ items: [...gateway.tools, 'project_delete'] }) }
+  const previewAgentSession = vi.fn(async (spec: AgentSessionUnifiedSpec) => ({ items: [], agentEnvGateway: spec.agentEnvGateway }))
+  const createAgentSession = vi.fn().mockResolvedValue({ metadata: { name: 'migrated' } })
+  const api = { previewAgentSession, createAgentSession } as unknown as AgentApi
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SessionWizard
+        scope={scope}
+        api={api}
+        gatewayApi={gatewayApi}
+        currentUser="alice"
+        initialLevel="Project"
+        migration={{ kind: 'gateway', gateway }}
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  )
+  fireEvent.change(screen.getByPlaceholderText('如 web-daily-ops'), { target: { value: 'migrated' } })
+  const next = () => fireEvent.click(screen.getByText('下一步'))
+  next()
+  next()
+  const all = await screen.findByText(/选中当前全部工具/)
+  await waitFor(() => expect(all.closest('button')?.disabled).toBe(false))
+  fireEvent.click(all)
+  expect(gatewayApi.listGatewayTools).toHaveBeenCalledWith('user', expect.anything())
+  next()
+  const submit = await screen.findByText('创建会话')
+  await waitFor(() => expect(submit.closest('button')?.disabled).toBe(false))
+  fireEvent.click(submit)
+  await waitFor(() => expect(createAgentSession).toHaveBeenCalledOnce())
+  const sent = createAgentSession.mock.calls[0]![0].spec
+  expect(sent).toEqual(previewAgentSession.mock.calls[0]![0])
+  expect(sent.agentEnvGateway).toEqual(gateway)
+  expect(sent.tools).toEqual(['list_permissions'])
+}, 15000)
+
+it('switches a new personal session to a fixed environment, resets grants and blocks an incomplete preview', async () => {
+  const gatewayApi = {
+    listGatewayTools: vi.fn(async (kind: string) => ({ items: kind === 'env' ? ['app_env_get'] : ['env_list'], total: 1 })),
+  }
+  const previewAgentSession = vi.fn().mockResolvedValue({ items: [] })
+  const api = { previewAgentSession } as unknown as AgentApi
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SessionWizard scope={scope} api={api} gatewayApi={gatewayApi} currentUser="alice" initialLevel="Tenant" onClose={vi.fn()} />
+    </QueryClientProvider>,
+  )
+  fireEvent.change(screen.getByPlaceholderText('如 web-daily-ops'), { target: { value: 'new-session' } })
+  const next = () => fireEvent.click(screen.getByText('下一步'))
+  next()
+  fireEvent.click(screen.getByText('智能体环境网关'))
+  next()
+  const selectRead = async () => {
+    const button = screen.getByText('仅选全部只读工具')
+    await waitFor(() => expect(button.closest('button')?.disabled).toBe(false))
+    fireEvent.click(button)
+  }
+  await selectRead()
+  expect((screen.getByRole('radio', { name: 'CI 流水线' }) as HTMLInputElement).disabled).toBe(true)
+  fireEvent.click(screen.getByText('固定环境'))
+  fireEvent.change(screen.getByLabelText('固定环境 ID'), { target: { value: 'work' } })
+  expect(screen.getByText('下一步').closest('button')?.disabled).toBe(true)
+  await selectRead()
+  next()
+  await screen.findByText(/服务端预览未确认相同的网关范围/)
+  expect(previewAgentSession).toHaveBeenCalledWith(
+    expect.objectContaining({
+      agentEnvGateway: { scope: 'env', environmentID: 'work', tools: ['app_env_get'] },
+    }),
+    expect.objectContaining({ cluster: 'dev' }),
+  )
+  expect(screen.getByText('创建会话').closest('button')?.disabled).toBe(true)
+}, 15000)

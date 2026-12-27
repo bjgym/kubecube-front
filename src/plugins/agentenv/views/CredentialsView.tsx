@@ -6,7 +6,13 @@ import { agentApi } from '@/api/agent'
 import { userApi } from '@/api/auth'
 import { SessionWizard } from '@/plugins/agent/views/SessionWizard'
 import type { AgentEnvContext } from '../domain/context'
-import { environmentSelection, migrationWizardScope } from '../domain/session-migration'
+import {
+  environmentSelection,
+  migrateEnvironmentAccess,
+  migrateGatewayAccess,
+  migrationWizardScope,
+  singleEnvironmentTools as mcpTools,
+} from '../domain/session-migration'
 import { errorMessage } from '../domain/helpers'
 import { credentialScopeLabel, integrationCredentialTypeLabel, registryModeLabel } from '../domain/labels'
 import type {
@@ -82,31 +88,6 @@ export const mcpReadTools = [
   'browser_console',
   'browser_network',
   'middleware_status',
-]
-
-const mcpTools = [
-  'env_describe',
-  'env_endpoints',
-  'env_reset',
-  'shell_exec',
-  'process_start',
-  'process_list',
-  'process_stop',
-  'service_logs',
-  'file_list',
-  'file_read',
-  'file_write',
-  'browser_navigate',
-  'browser_click',
-  'browser_type',
-  'browser_snapshot',
-  'browser_screenshot',
-  'browser_console',
-  'browser_network',
-  'browser_eval',
-  'middleware_status',
-  'middleware_query',
-  'middleware_reset_seed',
 ]
 
 const gatewayTools = [
@@ -193,7 +174,7 @@ export function CredentialsView({
   } | null>(null)
   const [issuedGatewayToken, setIssuedGatewayToken] = useState<MCPGatewayToken | null>(null)
   const [migrationTarget, setMigrationTarget] = useState<
-    { kind: 'environment'; envId: string; source: string } | { kind: 'gateway'; token: MCPGatewayToken } | null
+    { kind: 'environment'; envId: string; source: string; tools: string[] } | { kind: 'gateway'; token: MCPGatewayToken } | null
   >(null)
   const [dialogError, setDialogError] = useState('')
   const [integrationForm] = Form.useForm<IntegrationCredentialForm>()
@@ -263,6 +244,14 @@ export function CredentialsView({
       : migrationTarget?.kind === 'gateway' && migrationTarget.token.scope_type === 'env'
         ? environments.data?.items.find((item) => item.id === migrationTarget.token.env_id)
         : undefined
+  const migration =
+    migrationTarget?.kind === 'gateway'
+      ? migrateGatewayAccess(migrationTarget.token)
+      : migrationTarget && migrationEnv
+        ? migrateEnvironmentAccess(migrationEnv, migrationTarget.tools)
+        : undefined
+  const migrationTenant = (migrationTarget?.kind === 'gateway' && migrationTarget.token.tenant) || migrationEnv?.tenant || undefined
+  const migrationProject = (migrationTarget?.kind === 'gateway' && migrationTarget.token.project) || migrationEnv?.project || undefined
   const migrationGroup = useQuery({
     queryKey: ['agentenv', 'credentials', 'migration-group', migrationEnv?.cluster, migrationEnv?.namespace, migrationEnv?.group_uid],
     queryFn: async () => {
@@ -270,7 +259,7 @@ export function CredentialsView({
       const page = await agentApi.listResourceGroups(migrationEnv.namespace, migrationEnv.cluster)
       return page.items.find((group) => (group.metadata.uid || group.status?.groupUID) === migrationEnv.group_uid) || null
     },
-    enabled: Boolean(migrationTarget && migrationEnv?.group_uid && migrationEnv.namespace && migrationEnv.cluster),
+    enabled: Boolean(migration?.kind === 'environment' && migrationEnv?.group_uid && migrationEnv.namespace && migrationEnv.cluster),
     retry: false,
   })
 
@@ -815,8 +804,14 @@ export function CredentialsView({
                               size="small"
                               icon={<KeyRound size={13} />}
                               data-test={`migrate-gateway-token-${row.id}`}
-                              disabled={!canMigrate}
-                              title={canMigrate ? undefined : '当前工作空间未找到该环境，无法预填迁移向导'}
+                              disabled={!canMigrate || row.allowed_tools === undefined}
+                              title={
+                                row.allowed_tools === undefined
+                                  ? '未读取到原凭据的工具权限'
+                                  : canMigrate
+                                    ? undefined
+                                    : '当前工作空间未找到该环境，无法预填迁移向导'
+                              }
                               onClick={() => setMigrationTarget({ kind: 'gateway', token: row })}
                             >
                               重建为会话
@@ -923,10 +918,21 @@ export function CredentialsView({
                                 size="small"
                                 icon={<KeyRound size={13} />}
                                 data-test={`migrate-mcp-session-${row.id}`}
-                                disabled={!canMigrate}
-                                title={canMigrate ? undefined : '当前工作空间未找到该环境，无法预填迁移向导'}
+                                disabled={!canMigrate || row.allowed_tools === undefined}
+                                title={
+                                  row.allowed_tools === undefined
+                                    ? '未读取到原凭据的工具权限'
+                                    : canMigrate
+                                      ? undefined
+                                      : '当前工作空间未找到该环境，无法预填迁移向导'
+                                }
                                 onClick={() =>
-                                  setMigrationTarget({ kind: 'environment', envId: row.env_id || selectedEnvId, source: row.id })
+                                  setMigrationTarget({
+                                    kind: 'environment',
+                                    envId: row.env_id || selectedEnvId,
+                                    source: row.id,
+                                    tools: row.allowed_tools || [],
+                                  })
                                 }
                               >
                                 重建为会话
@@ -1253,22 +1259,31 @@ export function CredentialsView({
           onClose={() => setIssuedMcp(null)}
         />
       ) : null}
-      {migrationTarget ? (
+      {migrationTarget && migration && migration.kind === 'environment' && !migrationGroup.data ? (
+        <Modal open title="重建为会话" footer={null} onCancel={() => setMigrationTarget(null)}>
+          {migrationGroup.isFetching ? (
+            '正在核对环境所属资源组…'
+          ) : (
+            <Alert
+              type="error"
+              title="当前范围内无法确认环境所属资源组"
+              description={migrationGroup.error ? errorMessage(migrationGroup.error) : '请检查环境绑定和资源组访问权限。'}
+              action={<Button onClick={() => void migrationGroup.refetch()}>重试</Button>}
+            />
+          )}
+        </Modal>
+      ) : migrationTarget && migration ? (
         <SessionWizard
           api={agentApi}
+          gatewayApi={context.api}
+          gatewayRoles={context}
+          migration={migration}
           scope={migrationWizardScope(context, migrationEnv)}
-          group={migrationGroup.data || undefined}
-          initialQuickConfig={migrationTarget.kind === 'gateway' && migrationTarget.token.scope_type !== 'env' ? 'inspect' : 'environment'}
-          initialSelection={migrationEnv ? environmentSelection(migrationEnv) : undefined}
-          initialLevel={
-            migrationTarget.kind === 'gateway' && migrationTarget.token.scope_type !== 'env'
-              ? migrationTarget.token.project
-                ? 'Project'
-                : 'Tenant'
-              : 'ResourceGroup'
-          }
-          initialTenant={migrationTarget.kind === 'gateway' ? migrationTarget.token.tenant || context.scope.tenant : context.scope.tenant}
-          initialProject={migrationTarget.kind === 'gateway' ? migrationTarget.token.project || '' : context.scope.project}
+          group={migration.kind === 'environment' ? migrationGroup.data || undefined : undefined}
+          initialSelection={migration.kind === 'environment' && migrationEnv ? environmentSelection(migrationEnv) : undefined}
+          initialLevel={migration.kind === 'environment' ? 'ResourceGroup' : migrationProject ? 'Project' : 'Tenant'}
+          initialTenant={migrationTenant}
+          initialProject={migrationProject}
           currentUser={context.currentUser || ''}
           onClose={() => setMigrationTarget(null)}
           onCreated={() => {

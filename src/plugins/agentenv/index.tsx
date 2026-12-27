@@ -72,6 +72,7 @@ export function AgentEnvStandalonePage({ ctx, view }: { ctx: Context; view?: str
       }}
       platformAdmin={Boolean(auth.identities.platformAdmin)}
       tenantAdmin={Boolean(auth.identities.tenantAdmin)}
+      projectAdmin={Boolean(auth.identities.projectAdmin)}
       restricted={clusterIsRestricted(currentCluster)}
       currentUser={auth.user?.AccountId || ''}
       scope={{

@@ -23,6 +23,7 @@ import {
   draftFromSession,
   emptySessionWizardDraft,
   enrichWizardDraft,
+  gatewayPreviewMatches,
   helmTargetSelectionResources,
   quickConfigsForLevel,
   removeResourceRule,
@@ -33,6 +34,7 @@ import {
   setKindRuleAction,
   wizardStepProblem,
   type AgentQuickConfigId,
+  type AgentAccessMigration,
   type ApprovalRow,
   type SessionWizardDraft,
 } from '@/domain/agent-session-unified'
@@ -40,6 +42,8 @@ import { SESSION_TTL_OPTIONS, suggestCloneSessionName } from '@/domain/agent-ses
 import type { AgentScope } from '../scope'
 import { userFacingError } from '../../shared'
 import { SessionEffectivePreview } from './SessionEffectivePreview'
+import { SessionGateway } from './SessionGateway'
+import type { AgentEnvApi } from '../../agentenv/domain/api'
 
 export type SessionWizardMode = 'create' | 'edit' | 'clone' | 'rebuild'
 
@@ -86,6 +90,9 @@ function targetFromMember(member: AgentMemberView, fallbackNamespace: string): A
  */
 export function SessionWizard({
   api,
+  gatewayApi,
+  gatewayRoles,
+  migration,
   scope,
   group,
   mode = 'create',
@@ -102,6 +109,9 @@ export function SessionWizard({
   onUpdated,
 }: {
   api: AgentApi
+  gatewayApi?: Pick<AgentEnvApi, 'listGatewayTools'>
+  gatewayRoles?: { platformAdmin?: boolean; tenantAdmin?: boolean; projectAdmin?: boolean }
+  migration?: AgentAccessMigration
   scope: AgentScope & { restricted?: boolean }
   group?: ResourceGroup
   mode?: SessionWizardMode
@@ -142,7 +152,7 @@ export function SessionWizard({
     const level = initialLevel || 'ResourceGroup'
     const tenant = initialTenant || scope.tenant || ''
     const project = initialProject || scope.project || ''
-    return emptySessionWizardDraft({
+    const initial = emptySessionWizardDraft({
       name: '',
       level: level === 'Tenant' || level === 'Project' ? level : 'ResourceGroup',
       tenant,
@@ -159,9 +169,15 @@ export function SessionWizard({
         : { name: '', namespace: scopeNamespace, uid: '', cluster: scopeCluster },
       cluster: scopeCluster,
       ttl: '2h',
-      quickConfig: restricted ? 'inspect' : initialQuickConfig || 'inspect',
+      quickConfig: restricted ? 'inspect' : migration?.kind || initialQuickConfig || 'inspect',
+      agentEnvGateway: migration?.kind === 'gateway' ? migration.gateway : undefined,
       selectionResources: initialSelection,
     })
+    if (!restricted && migration?.kind === 'environment') {
+      initial.tools = [...migration.tools]
+      initial.environmentCapabilities = [...migration.environmentCapabilities]
+    }
+    return initial
   })
 
   const levelOptions = useMemo(() => SESSION_SCOPE_LEVELS.filter((level) => !restricted || level.value === 'ResourceGroup'), [restricted])
@@ -383,6 +399,18 @@ export function SessionWizard({
     retry: false,
   })
   const approvalTableRows = useMemo(() => approvalRows(effectiveDraft), [effectiveDraft])
+  const gateway = draft.agentEnvGateway
+  const canManageGateway = Boolean(
+    gatewayRoles?.platformAdmin ||
+    (gatewayRoles?.tenantAdmin && (draft.tenant === scope.tenant || (draft.level === 'Project' && draft.project === scope.project))) ||
+    (gatewayRoles?.projectAdmin && draft.level === 'Project' && draft.project === scope.project),
+  )
+  const gatewayCatalogue = useQuery({
+    queryKey: ['agentenv', 'gateway-tools', gateway?.scope, currentUser],
+    queryFn: ({ signal }) => gatewayApi!.listGatewayTools(gateway!.scope, { signal }),
+    enabled: Boolean(gatewayApi && gateway && step >= 2),
+    retry: false,
+  })
 
   const updateDraft = (updater: (current: SessionWizardDraft) => SessionWizardDraft) => {
     setSubmitError('')
@@ -540,6 +568,17 @@ export function SessionWizard({
   }
 
   const checkStep = (i: number) => {
+    if (migration && restricted) return '受限工作空间不支持重建环境凭据'
+    if (i === 0 && migration && draft.level === 'Project' && initialTenant && initialTenant !== scope.tenant)
+      return '请先将工作空间切换到原凭据所属租户，再重建项目会话'
+    if (i === 2 && gateway) {
+      if (gateway.scope === 'ci' && !canManageGateway) return 'CI 会话需要管理员权限'
+      if (!gatewayCatalogue.data?.items.length || gatewayCatalogue.isError) return '请先获取可用网关工具目录'
+      if (gateway.tools.some((tool) => !gatewayCatalogue.data.items.includes(tool))) return '白名单含当前目录不支持的工具，请先移除这些工具'
+    }
+    if (i === 3 && gateway && previewQuery.isSuccess && !gatewayPreviewMatches(gateway, previewQuery.data.agentEnvGateway))
+      return '服务端预览未确认相同的网关范围和工具白名单，请核对版本和授权后重试'
+    if (i === 2 && migration?.kind === 'environment' && !draft.tools.length) return '原凭据中没有受支持的环境工具'
     if (
       (i === 0 && draft.ttl && durationSeconds(draft.ttl) > maxSeconds) ||
       (i === 2 && draft.sandboxEnabled && draft.sandboxTtl && durationSeconds(draft.sandboxTtl) > maxSeconds)
@@ -664,6 +703,18 @@ export function SessionWizard({
     >
       <div className="grid gap-4">
         <Steps size="small" current={step} items={STEPS} data-test="wizard-steps" />
+        {migration && (
+          <Alert
+            type="info"
+            showIcon
+            title="重建为会话会保留原凭据。请核对授权范围，连接新会话并验证后再吊销原凭据。"
+            description={
+              migration.kind === 'environment'
+                ? '固定使用原环境及以下工具：' + migration.tools.join('、')
+                : '网关工具限定在原凭据范围内，按当前集群和所选租户或项目授权。'
+            }
+          />
+        )}
         {restricted ? (
           <Alert
             type="info"
@@ -691,7 +742,7 @@ export function SessionWizard({
                 <Segmented
                   block
                   value={draft.level}
-                  disabled={mode === 'edit' || restricted}
+                  disabled={mode === 'edit' || restricted || Boolean(migration)}
                   options={levelOptions.map((level) => ({ value: level.value, label: level.label }))}
                   onChange={(value) => chooseLevel(String(value))}
                   data-test="wizard-level"
@@ -706,7 +757,9 @@ export function SessionWizard({
                   className="mt-1 w-full"
                   aria-label="所属租户"
                   value={draft.tenant || undefined}
-                  disabled={mode === 'edit' || draft.level === 'Project' || draft.level === 'ResourceGroup'}
+                  disabled={
+                    mode === 'edit' || Boolean(migration && initialTenant) || draft.level === 'Project' || draft.level === 'ResourceGroup'
+                  }
                   placeholder="选择租户"
                   options={(scope.tenants || []).map((tenant) => ({
                     value: tenant.name,
@@ -722,7 +775,9 @@ export function SessionWizard({
                   className="mt-1 w-full"
                   aria-label="所属项目"
                   value={draft.project || undefined}
-                  disabled={mode === 'edit' || draft.level === 'Tenant' || draft.level === 'ResourceGroup'}
+                  disabled={
+                    mode === 'edit' || Boolean(migration && initialProject) || draft.level === 'Tenant' || draft.level === 'ResourceGroup'
+                  }
                   placeholder="选择项目"
                   options={(scope.projects || []).map((project) => ({
                     value: project.name,
@@ -812,49 +867,56 @@ export function SessionWizard({
               快捷配置只负责填入资源范围、工具能力与初始审批规则；提交前仍可在下一步调整，最终生效权限以第四步的服务端预览为准。
             </Typography.Text>
             <div className="grid gap-2 sm:grid-cols-2" data-test="wizard-quick-configs">
-              {quickConfigsForLevel(draft.level).map((config) => {
-                const selected = draft.quickConfig === config.id
-                return (
-                  <button
-                    key={config.id}
-                    type="button"
-                    className={`rounded-md border p-3 text-left transition ${
-                      selected ? 'border-primary bg-primary/5' : 'border-line-soft hover:border-primary'
-                    }`}
-                    data-test={`wizard-quick-${config.id}`}
-                    aria-pressed={selected}
-                    onClick={() => {
-                      if (selected) return
-                      const change = () => updateDraft((c) => applyQuickConfig(c, config.id))
-                      if (
-                        draft.selectionMode !== 'All' ||
-                        draft.resourceRules.length ||
-                        draft.environmentTargets.length ||
-                        draft.helmTargets.length ||
-                        draft.quickConfig === 'custom'
-                      ) {
-                        Modal.confirm({
-                          title: '切换快捷配置？',
-                          content: '将替换工具清单、审批规则和目标选择，包括 ' + draft.resourceRules.length + ' 项对象例外。',
-                          okText: '切换',
-                          cancelText: '保留',
-                          onOk: change,
-                        })
-                      } else change()
-                    }}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <Typography.Text strong>{config.label}</Typography.Text>
-                      {selected ? <Tag color="processing">已选择</Tag> : null}
-                    </div>
-                    <div className="mt-1 text-xs text-ink-weak">{config.description}</div>
-                    <details onClick={(event) => event.stopPropagation()}>
-                      <summary>工具清单（{config.tools.length}）</summary>
-                      <span className="break-all">{config.tools.join('、')}</span>
-                    </details>
-                  </button>
+              {quickConfigsForLevel(draft.level)
+                .filter(
+                  (config) => (!migration || migration.kind === config.id) && (config.id !== 'gateway' || (gatewayApi && mode !== 'edit')),
                 )
-              })}
+                .map((config) => {
+                  const selected = draft.quickConfig === config.id
+                  return (
+                    <button
+                      key={config.id}
+                      type="button"
+                      className={`rounded-md border p-3 text-left transition ${
+                        selected ? 'border-primary bg-primary/5' : 'border-line-soft hover:border-primary'
+                      }`}
+                      data-test={`wizard-quick-${config.id}`}
+                      aria-pressed={selected}
+                      onClick={() => {
+                        if (selected) return
+                        const change = () => updateDraft((c) => applyQuickConfig(c, config.id))
+                        if (
+                          draft.selectionMode !== 'All' ||
+                          draft.resourceRules.length ||
+                          draft.environmentTargets.length ||
+                          draft.helmTargets.length ||
+                          draft.quickConfig === 'custom' ||
+                          gateway?.tools.length
+                        ) {
+                          Modal.confirm({
+                            title: '切换快捷配置？',
+                            content: '将替换工具清单、审批规则和目标选择，包括 ' + draft.resourceRules.length + ' 项对象例外。',
+                            okText: '切换',
+                            cancelText: '保留',
+                            onOk: change,
+                          })
+                        } else change()
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <Typography.Text strong>{config.label}</Typography.Text>
+                        {selected ? <Tag color="processing">已选择</Tag> : null}
+                      </div>
+                      <div className="mt-1 text-xs text-ink-weak">{config.description}</div>
+                      {config.id !== 'gateway' && !migration && (
+                        <details onClick={(event) => event.stopPropagation()}>
+                          <summary>工具清单（{config.tools.length}）</summary>
+                          <span className="break-all">{config.tools.join('、')}</span>
+                        </details>
+                      )}
+                    </button>
+                  )
+                })}
             </div>
             {selectedQuickConfig?.target === 'environment' ? (
               <div className="rounded-md border border-line-soft p-3" data-test="wizard-environment-targets">
@@ -878,6 +940,7 @@ export function SessionWizard({
                     mode="multiple"
                     allowClear
                     aria-label="选择环境"
+                    disabled={Boolean(migration)}
                     placeholder="选择要开放给会话的环境"
                     value={selectedEnvironmentNames}
                     options={environmentChoices.map((choice) => ({ value: choice.value, label: choice.label }))}
@@ -960,7 +1023,19 @@ export function SessionWizard({
             ) : null}
           </div>
         ) : null}
-        {step === 2 ? (
+        {step === 2 && gateway && (
+          <SessionGateway
+            gateway={gateway}
+            catalogue={gatewayCatalogue.data?.items || []}
+            loading={gatewayCatalogue.isFetching}
+            error={gatewayCatalogue.error ? userFacingError(gatewayCatalogue.error) : undefined}
+            onRetry={() => void gatewayCatalogue.refetch()}
+            canManage={canManageGateway}
+            migration={migration?.kind === 'gateway' ? migration.gateway : undefined}
+            onChange={(agentEnvGateway) => updateDraft((current) => ({ ...current, agentEnvGateway }))}
+          />
+        )}
+        {step === 2 && !gateway ? (
           <div className="grid gap-4" data-test="wizard-step-config">
             <div>
               {draft.selectionMode === 'Dynamic' && (
@@ -1195,7 +1270,7 @@ export function SessionWizard({
                       <span key={option.value} data-test={`wizard-env-cap-${option.value}`}>
                         <Checkbox
                           checked={draft.environmentCapabilities.includes(option.value)}
-                          disabled={Boolean(restricted)}
+                          disabled={Boolean(restricted || migration)}
                           onChange={(event) =>
                             updateDraft((current) => setEnvironmentCapability(current, option.value, event.target.checked))
                           }
@@ -1364,13 +1439,15 @@ export function SessionWizard({
                 <div>
                   <Typography.Text type="secondary">资源范围：</Typography.Text>
                   <Typography.Text>
-                    {draft.selectionMode === 'Explicit'
-                      ? explicitResources.length
-                        ? explicitResources.map(resourceLabel).join('、')
-                        : '仅指定资源（空）'
-                      : draft.selectionMode === 'Dynamic'
-                        ? '动态匹配 ' + JSON.stringify(draft.dynamicSelection)
-                        : SESSION_SELECTION_MODE_LABELS.All}
+                    {gateway
+                      ? `集群 ${groupCluster} · ${gateway.scope === 'env' ? '固定环境 ' + gateway.environmentID : '所选作用域内获授权的资源'}`
+                      : draft.selectionMode === 'Explicit'
+                        ? explicitResources.length
+                          ? explicitResources.map(resourceLabel).join('、')
+                          : '仅指定资源（空）'
+                        : draft.selectionMode === 'Dynamic'
+                          ? '动态匹配 ' + JSON.stringify(draft.dynamicSelection)
+                          : SESSION_SELECTION_MODE_LABELS.All}
                   </Typography.Text>
                 </div>
                 <div>

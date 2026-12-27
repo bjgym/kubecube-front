@@ -107,6 +107,13 @@ export interface AgentSessionUnifiedSandbox {
   quotaCap?: Record<string, string>
 }
 
+/** Gateway names are scoped by AgentEnv. They are never resource-tool grants. */
+export interface AgentEnvGateway {
+  scope: 'user' | 'ci' | 'env'
+  environmentID?: string
+  tools: string[]
+}
+
 export interface AgentSessionUnifiedSpec {
   owner: { user: string; client?: string }
   scope?: AgentSessionScope
@@ -116,6 +123,7 @@ export interface AgentSessionUnifiedSpec {
   selection?: AgentSessionSelection
   capabilities?: AgentSessionCapability[]
   environmentCapabilities?: AgentEnvironmentCapability[]
+  agentEnvGateway?: AgentEnvGateway
   tools?: AgentTool[]
   approval?: AgentSessionApproval
   sandbox?: AgentSessionUnifiedSandbox
@@ -193,6 +201,7 @@ export interface AgentSessionPreviewItem {
  */
 export interface AgentSessionPreview {
   items: AgentSessionPreviewItem[]
+  agentEnvGateway?: AgentEnvGateway
   ttl?: string
   scope?: string
   tools?: AgentTool[]

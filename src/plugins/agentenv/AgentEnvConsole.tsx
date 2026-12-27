@@ -30,6 +30,7 @@ export function AgentEnvConsole({
   scope,
   platformAdmin = false,
   tenantAdmin = false,
+  projectAdmin = false,
   restricted = false,
   currentUser = '',
   activeView,
@@ -40,6 +41,7 @@ export function AgentEnvConsole({
   scope: AgentEnvScope
   platformAdmin?: boolean
   tenantAdmin?: boolean
+  projectAdmin?: boolean
   restricted?: boolean
   currentUser?: string
   activeView: AgentEnvView
@@ -49,7 +51,7 @@ export function AgentEnvConsole({
 }) {
   const selectedEnvId = new URLSearchParams(search).get('envId') || ''
   const setSelectedEnvId = (envId: string) => onNavigate(activeView, envId)
-  const context: AgentEnvContextValue = { api, scope, platformAdmin, tenantAdmin, restricted, currentUser }
+  const context: AgentEnvContextValue = { api, scope, platformAdmin, tenantAdmin, projectAdmin, restricted, currentUser }
 
   return (
     <AgentEnvContextStore.Provider value={context}>

@@ -60,9 +60,9 @@ describe('session approval rule summary', () => {
 })
 
 describe('three-level session quick configurations', () => {
-  it('offers tenant and project only the inspection, troubleshooting, change and custom presets', () => {
+  it('offers the gateway preset only at tenant and project scope', () => {
     for (const level of ['Tenant', 'Project'] as const) {
-      expect(quickConfigsForLevel(level).map((config) => config.id)).toEqual(['inspect', 'troubleshoot', 'change', 'custom'])
+      expect(quickConfigsForLevel(level).map((config) => config.id)).toEqual(['inspect', 'troubleshoot', 'change', 'gateway', 'custom'])
     }
     expect(quickConfigsForLevel('ResourceGroup').map((config) => config.id)).toEqual([
       'inspect',
@@ -74,7 +74,7 @@ describe('three-level session quick configurations', () => {
       'helm',
       'custom',
     ])
-    expect(SESSION_QUICK_CONFIGS).toHaveLength(8)
+    expect(SESSION_QUICK_CONFIGS).toHaveLength(9)
   })
 
   it('keeps an environment preset on the selected environments and environment capabilities only', () => {

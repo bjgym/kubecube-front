@@ -238,6 +238,7 @@ function normalizePreviewItems(rawItems: unknown[]): AgentSessionPreviewItem[] {
  */
 export function sessionPreviewOf(payload: unknown): AgentSessionPreview {
   const data = recordOf(payload)
+  const gateway = recordOf(data.agentEnvGateway ?? recordOf(data.session).agentEnvGateway)
   const items = Array.isArray(payload)
     ? normalizePreviewItems(payload)
     : Array.isArray(data.items)
@@ -248,6 +249,17 @@ export function sessionPreviewOf(payload: unknown): AgentSessionPreview {
   const scope = previewScopeText(data.scope) || previewScopeText(recordOf(data.session).scope)
   return {
     items,
+    ...((gateway.scope === 'user' || gateway.scope === 'ci' || gateway.scope === 'env') &&
+    Array.isArray(gateway.tools) &&
+    gateway.tools.every((tool) => typeof tool === 'string')
+      ? {
+          agentEnvGateway: {
+            scope: gateway.scope,
+            tools: gateway.tools,
+            ...(previewText(gateway.environmentID) ? { environmentID: previewText(gateway.environmentID) } : {}),
+          },
+        }
+      : {}),
     ...(ttl ? { ttl } : {}),
     ...(scope ? { scope } : {}),
     ...(tools?.length ? { tools: tools as AgentSessionPreview['tools'] } : {}),
