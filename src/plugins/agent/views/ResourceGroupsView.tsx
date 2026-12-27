@@ -5,6 +5,7 @@ import { ChevronRight, Filter, Layers, Plus, RefreshCw, Search } from 'lucide-re
 import { useContext, useEffect, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import type { ResourceGroup } from '@/types/agent'
+import { groupInventoryCounts } from '@/domain/agent-group-inventory'
 import { groupStatus, groupTitle } from '@/domain/agent-group'
 import { agentSearchWith } from '@/domain/agent-navigation'
 import { useConsoleDraft, dismissDraft } from '@/domain/console-draft'
@@ -254,6 +255,7 @@ export function ResourceGroupsView({
                   {matches.map((item) => {
                     const status = groupStatus(item)
                     const members = item.status?.members
+                    const { declared, derived, releases } = groupInventoryCounts(item)
                     const active = groupKey(item) === currentKey
                     const title = groupTitle(item)
                     return (
@@ -280,8 +282,17 @@ export function ResourceGroupsView({
                             </span>
                             {members?.unlabelledWarnings ? (
                               <span className="text-warning">{members.unlabelledWarnings} 项标签丢失</span>
-                            ) : members ? (
-                              <span>{(members.declared ?? 0) + (members.derived ?? 0)} 项资源</span>
+                            ) : null}
+                            {members || releases ? (
+                              <span className="text-2xs tabular-nums">
+                                {declared + derived || !releases ? declared + derived + ' 项资源' : ''}
+                                {releases ? (
+                                  <>
+                                    {declared + derived ? ' · ' : ''}
+                                    <span className="whitespace-nowrap">{releases} 个 Release</span>
+                                  </>
+                                ) : null}
+                              </span>
                             ) : null}
                           </span>
                         </span>

@@ -81,6 +81,16 @@ describe('group overview', () => {
     expect(groupIsEmpty(group({ status: { phase: 'Ready', members: { declared: 0, derived: 2, unlabelledWarnings: 0 } } }))).toBe(false)
   })
 
+  it('keeps a group with only a Helm association non-empty without claiming Kubernetes members', () => {
+    const record = group({
+      status: { phase: 'Pending', members: { declared: 0, derived: 0 } },
+      spec: { cluster: 'pivot-cluster', helmBindings: [{ cluster: 'pivot-cluster', namespace: 'online-shop', name: 'shop' }] },
+    })
+    expect(groupIsEmpty(record)).toBe(false)
+    expect(groupStatus(record).phase).toBe('Pending')
+    expect(groupOverview(record)).toContainEqual({ label: 'Helm Release', value: '1' })
+  })
+
   it('normalizes one status model for the list and detail header', () => {
     expect(groupStatus(group())).toEqual({ phase: 'Ready', label: '就绪', tone: 'success' })
     expect(groupStatus(group({ status: { phase: 'Pending', members: { declared: 0, derived: 0 } } }))).toEqual({

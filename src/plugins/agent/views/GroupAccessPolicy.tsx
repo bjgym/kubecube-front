@@ -1,9 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Checkbox, Form, Modal, Select, Switch, Table, Typography, message } from 'antd'
-import { ChevronRight, Link2, Pencil, Trash2 } from 'lucide-react'
+import { ChevronRight, Pencil, Trash2 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import type { AgentApi } from '@/api/agent'
-import type { AgentEnvironmentPolicy, AgentHelmReleaseBinding, AgentOperationLimit, AgentReadPolicy, ResourceGroup } from '@/types/agent'
+import type { AgentEnvironmentPolicy, AgentOperationLimit, AgentReadPolicy, ResourceGroup } from '@/types/agent'
 import {
   ENVIRONMENT_CAPABILITY_OPTIONS,
   SESSION_APPROVAL_ACTION_LABELS,
@@ -14,7 +14,6 @@ import { Panel, PanelToolbar, SectionTitle } from '@/shell/components/primitives
 import { userFacingError } from '../../shared'
 import { useAgentAccess } from '../use-access'
 import { GroupDefaultScope } from './GroupDefaultScope'
-import { HelmBindingDialog } from './HelmBindingDialog'
 
 type ReadContent = 'basic' | 'events' | 'logs' | 'yaml'
 const DEFAULT_READ_CONTENTS: ReadContent[] = ['basic', 'events', 'logs']
@@ -156,16 +155,6 @@ export function cleanEnvironmentPolicy(input?: AgentEnvironmentPolicy | null): {
   return { policy, problem: null }
 }
 
-/** The bindings left after one release is disassociated. */
-export function withoutHelmBinding(
-  bindings: AgentHelmReleaseBinding[] | undefined,
-  removed: AgentHelmReleaseBinding,
-): AgentHelmReleaseBinding[] {
-  return (bindings || []).filter(
-    (entry) => !(entry.cluster === removed.cluster && entry.namespace === removed.namespace && entry.name === removed.name),
-  )
-}
-
 /**
  * Whether the policy panel may be written.
  *
@@ -187,7 +176,7 @@ function Rule({
   open,
   children,
 }: {
-  id: 'read' | 'operations' | 'environment' | 'helm'
+  id: 'read' | 'operations' | 'environment'
   title: string
   summary: string
   open?: boolean
@@ -211,20 +200,18 @@ function Rule({
   )
 }
 
-/** Group read defaults, operation and environment limits, and release bindings. */
+/** Group read defaults, operation limits and environment limits. */
 export function GroupAccessPolicy({
   api,
   group,
   cluster,
   restricted = false,
-  openHelm = false,
 }: {
   api: AgentApi
   group: ResourceGroup
   cluster: string
   /** A namespace-grain workspace: no sandbox, no member-side write webhook. */
   restricted?: boolean
-  openHelm?: boolean
 }) {
   const queryClient = useQueryClient()
   const namespace = group.metadata.namespace || ''
@@ -233,7 +220,6 @@ export function GroupAccessPolicy({
   const [readOpen, setReadOpen] = useState(false)
   const [limitsOpen, setLimitsOpen] = useState(false)
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false)
-  const [bindOpen, setBindOpen] = useState(false)
   const [readForm] = Form.useForm<{ allowMembers: boolean; contents: ReadContent[] }>()
   const readDisabled = Form.useWatch('allowMembers', readForm) === false
   const [limitsForm] = Form.useForm<{ limits: AgentOperationLimit[] }>()
@@ -266,16 +252,12 @@ export function GroupAccessPolicy({
       setCapabilitiesOpen(false)
       setError('')
     },
-    onError: (err, patch) => {
-      if ('helmBindings' in patch) void message.error(userFacingError(err))
-      else setError(userFacingError(err))
-    },
+    onError: (err) => setError(userFacingError(err)),
   })
 
   const readPolicy = group.spec.readPolicy || {}
   const operationLimits = group.spec.operationLimits || []
   const environmentPolicy: AgentEnvironmentPolicy = group.spec.environmentPolicy || {}
-  const helmBindings = group.spec.helmBindings || []
 
   const editRead = () => {
     setError('')
@@ -367,10 +349,6 @@ export function GroupAccessPolicy({
     })
   }
 
-  const removeBinding = (binding: AgentHelmReleaseBinding) => {
-    save.mutate({ helmBindings: withoutHelmBinding(helmBindings, binding) })
-  }
-
   const readOnlyText = restricted
     ? '受限工作空间只支持查看资源组规则。'
     : denied
@@ -391,7 +369,7 @@ export function GroupAccessPolicy({
       {readOnlyText ? <Alert className="mb-3" type="info" showIcon title={readOnlyText} /> : null}
       <Panel className="mb-4" data-test="group-access-policy">
         <PanelToolbar start={<SectionTitle>权限上限</SectionTitle>} end={saving ? '正在保存…' : null} />
-        <Rule id="read" title="默认读取" summary={groupReadSummary(group)} open={!openHelm}>
+        <Rule id="read" title="默认读取" summary={groupReadSummary(group)} open>
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-ink-weak">读取策略适用于组成员，额外授权单独生效。</span>
             <Button {...editProps} icon={<Pencil size={13} />} onClick={editRead} data-test="edit-group-read-policy">
@@ -441,74 +419,6 @@ export function GroupAccessPolicy({
             </div>
           </Rule>
         ) : null}
-        <Rule
-          id="helm"
-          title="关联的 Helm Release"
-          summary={helmBindings.length ? `已关联 ${helmBindings.length} 个` : '未关联'}
-          open={openHelm}
-        >
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-            <span className="text-xs text-ink-weak">关联当前命名空间的 Release，供 Helm 管理会话选择。</span>
-            <Button {...editProps} icon={<Link2 size={13} />} onClick={() => setBindOpen(true)} data-test="bind-helm-release">
-              关联已有 Release
-            </Button>
-          </div>
-          {helmBindings.length > 0 ? (
-            <Table<AgentHelmReleaseBinding>
-              size="small"
-              pagination={false}
-              rowKey={(binding) => `${binding.cluster}/${binding.namespace}/${binding.name}`}
-              dataSource={helmBindings}
-              columns={[
-                {
-                  title: 'Release',
-                  key: 'name',
-                  render: (_, binding) => (
-                    <div className="grid gap-1 [overflow-wrap:anywhere]">
-                      <span>{binding.name}</span>
-                      <span className="text-xs text-ink-weak">{binding.namespace}</span>
-                    </div>
-                  ),
-                },
-                {
-                  title: '版本 / 修订',
-                  key: 'version',
-                  render: (_, binding) => (
-                    <span className="[overflow-wrap:anywhere]">
-                      {binding.chartVersion || '—'} / {binding.revision ?? '—'}
-                    </span>
-                  ),
-                },
-                {
-                  title: '操作',
-                  key: 'actions',
-                  width: 80,
-                  render: (_, binding) => (
-                    <Button
-                      {...editProps}
-                      type="link"
-                      danger
-                      icon={<Trash2 size={13} />}
-                      data-test={`remove-helm-binding-${binding.name}`}
-                      onClick={() =>
-                        Modal.confirm({
-                          title: '移除 Helm Release 关联',
-                          content: `将 ${binding.namespace}/${binding.name} 从资源组 ${name} 移除后，无法再为它创建 Helm 管理会话。Release 本身会保留。`,
-                          okText: '确认移除',
-                          okButtonProps: { danger: true },
-                          cancelText: '取消',
-                          onOk: () => removeBinding(binding),
-                        })
-                      }
-                    >
-                      移除
-                    </Button>
-                  ),
-                },
-              ]}
-            />
-          ) : null}
-        </Rule>
       </Panel>
 
       {readOpen ? (
@@ -646,10 +556,6 @@ export function GroupAccessPolicy({
             </Form.Item>
           </Form>
         </Modal>
-      ) : null}
-
-      {bindOpen ? (
-        <HelmBindingDialog api={api} group={group} cluster={cluster} onClose={() => setBindOpen(false)} onBound={invalidate} />
       ) : null}
     </>
   )
