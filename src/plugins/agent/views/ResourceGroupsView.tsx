@@ -44,6 +44,73 @@ import './resource-groups.css'
 
 const environmentLabel: Record<string, string> = { prod: '生产', staging: '预发', dev: '开发' }
 
+function memberKey(row: AgentMemberTreeRow) {
+  return `${row.kind}/${row.name}`
+}
+
+function MemberSource({ row }: { row: AgentMemberTreeRow }) {
+  return (
+    <Tag color={row.class === 'declared' ? toneTagColor('info') : 'default'} className="!mr-0 !px-1.5 text-2xs">
+      {row.class === 'declared' ? '手动添加' : '自动纳入'}
+    </Tag>
+  )
+}
+
+function MemberObject({
+  row,
+  compact,
+  nested,
+  expanded,
+  onToggle,
+  action,
+}: {
+  row: AgentMemberTreeRow
+  compact: boolean
+  nested: boolean
+  expanded: boolean
+  onToggle: () => void
+  action?: React.ReactNode
+}) {
+  const kind = <span className="member-kind">{row.kind}</span>
+  const identity = (
+    <span className="member-identity flex min-w-0 items-center gap-2 [overflow-wrap:anywhere]">
+      {compact ? null : kind}
+      <span className="grid min-w-0 gap-0.5">
+        <span className="font-medium text-ink">{memberObjectLabel(row)}</span>
+        {row.environmentName && row.environmentName !== row.name ? (
+          <span className="font-mono text-2xs text-ink-weak">{row.name}</span>
+        ) : null}
+      </span>
+    </span>
+  )
+  return (
+    <div className={cn(nested && (compact ? 'pl-4' : 'pl-12'))}>
+      {row.children?.length ? (
+        <button
+          type="button"
+          className="member-toggle"
+          aria-label={`${expanded ? '收起' : '展开'} ${memberKey(row)} 的自动纳入成员`}
+          aria-expanded={expanded}
+          onClick={onToggle}
+        >
+          <ChevronRight size={16} aria-hidden />
+          {identity}
+        </button>
+      ) : (
+        identity
+      )}
+      {compact ? (
+        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+          {kind}
+          <MemberSource row={row} />
+          {action ? <span className="ml-auto">{action}</span> : null}
+          {row.derivedFrom ? <span className="member-owner">上级：{row.derivedFrom}</span> : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 /**
  * The member list one expanded row carries.
  *
@@ -88,6 +155,8 @@ export function MemberList({
   })
   const [formError, setFormError] = useState('')
   const [memberQuery, setMemberQuery] = useState('')
+  const [expandedMembers, setExpandedMembers] = useState<string[]>([])
+  const compact = useCompactLayout(820)
   const members = useQuery({
     queryKey: ['agent', 'members', groupCluster, namespace, group.metadata.name],
     queryFn: () => api.listMembers(namespace, group.metadata.name, groupCluster),
@@ -272,6 +341,37 @@ export function MemberList({
   // derived rows fold under the manual member whose scope reached them.
   const visibleRows: AgentMemberTreeRow[] = memberQuery.trim() ? filterMemberRows(rows, memberQuery) : buildMemberTree(declared, derived)
 
+  const renderMemberAction = (row: AgentMemberTreeRow) => {
+    // Only declared members can be removed. Derived members follow their owner.
+    if (!canRelease(row.class, row.kind)) return null
+    return (
+      <Tooltip title={releaseBlockedReason || undefined}>
+        <Button
+          type="link"
+          size="small"
+          danger
+          disabled={releaseBlocked}
+          onClick={() =>
+            Modal.confirm({
+              title: '移除成员',
+              content:
+                releaseMessage(row.kind, row.name) +
+                ' 关联下级 ' +
+                (buildMemberTree(declared, derived).find((item) => item.kind === row.kind && item.name === row.name)?.children?.length ??
+                  0) +
+                ' 项，请核对自动纳入范围。',
+              okText: '确认移除',
+              okButtonProps: { danger: true },
+              onOk: () => release(row.kind, row.name, row.apiVersion),
+            })
+          }
+        >
+          移除
+        </Button>
+      </Tooltip>
+    )
+  }
+
   return (
     <div className={cn('member-list', className)} data-test="member-list">
       {preparedMember ? (
@@ -393,64 +493,45 @@ export function MemberList({
       ) : (
         <Table
           className="member-table"
-          rowKey={(row) => `${row.kind}/${row.name}`}
+          rowKey={memberKey}
           dataSource={visibleRows}
           pagination={false}
           size="small"
-          scroll={{ x: 760 }}
-          expandable={{
-            defaultExpandAllRows: false,
-            expandRowByClick: false,
-            expandIcon: ({ expanded, onExpand, record }) =>
-              record.children?.length ? (
-                <Button
-                  type="text"
-                  size="small"
-                  className="resource-group-expand-button"
-                  icon={<ChevronRight size={15} strokeWidth={1.8} />}
-                  aria-label={`${expanded ? '收起' : '展开'} ${record.kind}/${record.name} 的自动纳入成员`}
-                  aria-expanded={expanded}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    onExpand(record, event)
-                  }}
-                />
-              ) : null,
-          }}
+          tableLayout="fixed"
+          expandable={{ showExpandColumn: false, expandedRowKeys: expandedMembers }}
           locale={memberQuery.trim() ? { emptyText: `没有匹配「${memberQuery.trim()}」的成员` } : undefined}
           columns={[
             {
               title: '对象',
               key: 'object',
-              width: 300,
-              ellipsis: true,
-              render: (_, row) => (
-                <span className="flex min-w-0 items-center gap-2">
-                  <span className="member-kind">{row.kind}</span>
-                  <span className="truncate font-medium text-ink" title={row.name}>
-                    {memberObjectLabel(row)}
-                  </span>
-                  {row.environmentName && row.environmentName !== row.name ? (
-                    <span className="truncate font-mono text-2xs text-ink-weak" title={row.name}>
-                      {row.name}
-                    </span>
-                  ) : null}
-                </span>
-              ),
+              width: compact ? undefined : '46%',
+              render: (_, row) => {
+                const key = memberKey(row)
+                return (
+                  <MemberObject
+                    row={row}
+                    compact={compact}
+                    action={compact ? renderMemberAction(row) : null}
+                    nested={row.class === 'derived' && !memberQuery.trim()}
+                    expanded={expandedMembers.includes(key)}
+                    onToggle={() =>
+                      setExpandedMembers((keys) => (keys.includes(key) ? keys.filter((item) => item !== key) : [...keys, key]))
+                    }
+                  />
+                )
+              },
             },
             {
               title: '来源',
               key: 'class',
-              width: 104,
-              render: (_, row) => (
-                <Tag color={row.class === 'declared' ? toneTagColor('info') : 'default'} className="!mr-0 !px-1.5 text-2xs">
-                  {row.class === 'declared' ? '手动添加' : '自动纳入'}
-                </Tag>
-              ),
+              hidden: compact,
+              width: 96,
+              render: (_, row) => <MemberSource row={row} />,
             },
             {
               title: '纳入原因',
               key: 'why',
+              hidden: compact,
               render: (_, row) =>
                 row.class === 'declared' ? (
                   <span className="text-xs text-ink-weak">手动加入：给它打上了本组标签</span>
@@ -463,44 +544,14 @@ export function MemberList({
             {
               title: '操作',
               key: 'actions',
-              width: 130,
-              render: (_, row) => (
-                <div className="flex flex-wrap items-center gap-1">
-                  {canRelease(row.class, row.kind) ? (
-                    <Tooltip title={releaseBlockedReason || undefined}>
-                      <Button
-                        type="link"
-                        size="small"
-                        danger
-                        disabled={releaseBlocked}
-                        onClick={() =>
-                          Modal.confirm({
-                            title: '移除成员',
-                            content:
-                              releaseMessage(row.kind, row.name) +
-                              ' 关联下级 ' +
-                              (buildMemberTree(declared, derived).find((item) => item.kind === row.kind && item.name === row.name)?.children
-                                ?.length ?? 0) +
-                              ' 项，请核对自动纳入范围。',
-                            okText: '确认移除',
-                            okButtonProps: { danger: true },
-                            onOk: () => release(row.kind, row.name, row.apiVersion),
-                          })
-                        }
-                      >
-                        移除
-                      </Button>
-                    </Tooltip>
-                  ) : (
-                    // A derived member is in the group because its owner is; the
-                    // owner chain would put it back on the next reconcile. Only
-                    // declared members are ever manually added or removed.
-                    <Typography.Text type="secondary" className="text-xs">
-                      随上级
-                    </Typography.Text>
-                  )}
-                </div>
-              ),
+              hidden: compact,
+              width: 72,
+              render: (_, row) =>
+                renderMemberAction(row) ?? (
+                  <Typography.Text type="secondary" className="text-xs">
+                    随上级
+                  </Typography.Text>
+                ),
             },
           ]}
         />

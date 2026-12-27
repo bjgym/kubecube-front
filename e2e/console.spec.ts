@@ -994,7 +994,15 @@ test('agent group page names the declared members and the derived ones', async (
   await expect(list.locator('tr[data-row-key="Deployment/shop-web"]')).toHaveCount(0)
   const fold = list.getByRole('button', { name: '展开 AgentEnvironment/env-shop-web-prod 的自动纳入成员', exact: true })
   await expect(fold).toHaveAttribute('aria-expanded', 'false')
-  await fold.click()
+  const arrow = await fold.locator('svg').boundingBox()
+  const kindLabel = list.getByText('AgentEnvironment', { exact: true })
+  const kind = await kindLabel.boundingBox()
+  expect(Math.abs(arrow!.y + arrow!.height / 2 - (kind!.y + kind!.height / 2))).toBeLessThan(2)
+  expect(kind!.height).toBeLessThan(await kindLabel.evaluate((label) => 2 * parseFloat(getComputedStyle(label).lineHeight)))
+  for (const text of ['在线商城生产环境', 'env-shop-web-prod']) {
+    expect(await list.getByText(text, { exact: true }).evaluate((label) => label.scrollWidth <= label.clientWidth)).toBe(true)
+  }
+  await fold.press('Enter')
   await expect(list.getByRole('button', { name: '收起 AgentEnvironment/env-shop-web-prod 的自动纳入成员', exact: true })).toHaveAttribute(
     'aria-expanded',
     'true',
@@ -1026,6 +1034,9 @@ test('a caller without member-addition permission sees why before the action', a
 test('a resource group has a page of its own with its observed facts', async ({ page }) => {
   await login(page, `/control/agent/resource-groups/online-shop/shop-web?${scope}`)
   await expandAdvancedConfiguration(page)
+  const collapse = page.getByRole('button', { name: '收起高级配置' })
+  await expect(collapse).toBeInViewport()
+  await expect(collapse).toHaveAttribute('aria-expanded', 'true')
   // The heading is the group's display name; the object name appears in the
   // overview row, where it belongs.
   await expect(page.getByRole('heading', { name: '在线商城', exact: true })).toBeVisible({ timeout: 60_000 })
@@ -1045,6 +1056,11 @@ test('a resource group has a page of its own with its observed facts', async ({ 
   await expect(page.locator('[data-member-access]')).toHaveCount(0)
   await expect(page.locator('tr').filter({ hasText: 'sess-audit-readonly' })).toHaveCount(0)
   await screenshot(page, 'agent-group-detail')
+  await collapse.click()
+  await expect(page.getByRole('button', { name: '展开高级配置' })).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.locator('[data-test="group-members"]')).toBeHidden()
+  await page.getByRole('button', { name: '定位组成员' }).click()
+  await expect(page.locator('[data-test="group-members"]')).toBeInViewport()
 })
 
 test('opening and reloading a resource group keeps its members separate from sessions', async ({ page }) => {
