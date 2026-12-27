@@ -952,6 +952,7 @@ export interface CreateEnvironmentPayload {
   ttl_minutes?: int
   git_branch?: string
   git_commit?: string
+  git_config?: EnvironmentGitConfig
   use_own_llm_key?: boolean
   llm_provider_id?: number
   llm_model?: string

@@ -2,6 +2,7 @@ import type { AgentEnvScope } from './context'
 import type { MiddlewareInstance, EnvironmentSQLScript } from './types'
 export function sharedReason(item: MiddlewareInstance | undefined, scope: AgentEnvScope) {
   if (!item) return '实例不存在或无权访问'
+  if (item.owner_env_id) return '环境专用实例'
   if (!item.shareable) return '私有实例'
   if (item.status !== 'running') return '实例未运行'
   if (item.cluster !== scope.cluster) return '不在当前集群'
@@ -18,6 +19,12 @@ export function sharedOptions(items: MiddlewareInstance[], scope: AgentEnvScope)
       disabled: Boolean(reason),
     }
   })
+}
+export function sharedPresetOptions(items: MiddlewareInstance[], scope: AgentEnvScope) {
+  return sharedOptions(
+    items.filter((item) => !item.owner_env_id && item.shareable && item.status !== 'deleted'),
+    scope,
+  )
 }
 export function validateSQL(items: EnvironmentSQLScript[], aliases: string[]) {
   if (!Array.isArray(items)) throw new Error('初始化 SQL 必须是数组')

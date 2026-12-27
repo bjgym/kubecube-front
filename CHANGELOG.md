@@ -6,6 +6,8 @@
 
 ## Feature
 
+- Frontend v1.3.17-multi supports per-repository branch and commit overrides and collapsible runtime settings. The environment list shows the runtime Pod on hover and keeps reset actions behind the preview dialog.
+
 - Network management opens on the policy inventory. The workload view, directional diagnosis and guided policy editor use the workload inventory, policy specs and endpoint assessments in the matching netmgmt service. Deploy the service first and check that the workload list resolves Pod labels before using the wizard.
 - Review changes to existing allowances, acknowledge possible interruptions and recheck the original connection after submission. The editor preserves existing owner references during updates.
 - Cluster Detail and network management share a searchable NetworkPolicy inventory with rule summaries and matching Pods. Operators can diagnose a path, preview a change and repeat the same diagnosis after submission. Creating a policy requires an explicit namespace.

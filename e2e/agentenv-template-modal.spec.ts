@@ -110,6 +110,9 @@ test('env template modal keeps optional sections collapsed and saves multi-repos
     body: JSON.stringify(data),
   })
 
+  await page.route('**/api/v1/agentenv/v1/middleware/templates', (route) =>
+    route.fulfill(json({ items: [{ id: 1, name: 'mysql', type: 'mysql' }], total: 1 })),
+  )
   const secretQueries: Array<{ method: string; cluster: string | null; namespace: string | null; name: string | null }> = []
   await page.route('**/api/v1/agentenv/v1/git-secrets?*', (route) => {
     const request = route.request()
@@ -175,6 +178,7 @@ test('env template modal keeps optional sections collapsed and saves multi-repos
     'Git 仓库（可选）',
     '内置 shell 脚本（可选）',
     '实例环境变量（可选）',
+    '中间件预设（可选）',
   ]
   for (const label of collapsedLabels) {
     const header = collapseHeader(dialog, label)
@@ -217,6 +221,13 @@ test('env template modal keeps optional sections collapsed and saves multi-repos
   await expect(envPanel.getByLabel('显示名称', { exact: true }).nth(0)).toHaveValue('Multica Server URL')
   await expect(envPanel.getByLabel('变量名', { exact: true }).nth(1)).toHaveValue('MULTICA_TOKEN')
   await expect(envPanel.getByLabel('显示名称', { exact: true }).nth(1)).toHaveValue('Multica Token')
+
+  await collapseHeader(dialog, '中间件预设（可选）').click()
+  await expect(collapseHeader(dialog, '中间件预设（可选）')).toHaveAttribute('aria-expanded', 'true')
+  const middlewarePanel = collapsePanel(dialog, '中间件预设（可选）')
+  await middlewarePanel.getByRole('button', { name: '添加中间件预设', exact: true }).click()
+  await expect(middlewarePanel.getByLabel('Alias', { exact: true })).toBeVisible()
+  await expect(middlewarePanel.getByLabel('Alias', { exact: true })).toHaveValue('mysql')
 
   const gitPanel = collapsePanel(dialog, 'Git 仓库（可选）')
   const repoUrls = gitPanel.getByLabel('Git 仓库地址', { exact: true })

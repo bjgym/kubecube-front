@@ -94,6 +94,7 @@ it('only submits enabled runtime groups, even after switching groups', async () 
   fireEvent.change(await screen.findByLabelText('环境名称'), { target: { value: 'mesh-only' } })
   fireEvent.mouseDown(screen.getByLabelText('环境模板'))
   fireEvent.click(await screen.findByText(/legacy-template \(/))
+  fireEvent.click(screen.getByRole('button', { name: '环境变量（可选）' }))
   const multica = await screen.findByRole('checkbox', { name: 'Multica' })
   fireEvent.click(multica)
   fireEvent.change(await screen.findByLabelText('Multica URL'), { target: { value: 'https://old.test' } })
@@ -158,4 +159,541 @@ it('creates an editable copy without changing the source template or carrying it
   expect(api.updateEnvTemplate).not.toHaveBeenCalled()
   expect(source.agent_cli_config.builtin).toBe(true)
   expect(source.name).toBe('legacy-template')
+})
+
+it('only lists shareable non-deleted standalone middleware instances in template shared presets', async () => {
+  const empty = vi.fn().mockResolvedValue({ items: [], total: 0 })
+  const instances = [
+    {
+      id: 7,
+      name: 'redis-hand',
+      cluster: 'member-1',
+      namespace: 'space-a',
+      template_id: 2,
+      spec: {},
+      status: 'running',
+      resource_refs: [],
+      shareable: false,
+      share_scope: 'tenant',
+      created_at: '2026-12-05T00:00:00Z',
+      updated_at: '2026-12-05T00:00:00Z',
+    },
+    {
+      id: 8,
+      name: 'redis-shared',
+      cluster: 'member-1',
+      namespace: 'space-a',
+      template_id: 2,
+      spec: {},
+      status: 'running',
+      resource_refs: [],
+      shareable: true,
+      share_scope: 'tenant',
+      created_at: '2026-12-05T00:00:00Z',
+      updated_at: '2026-12-05T00:00:00Z',
+    },
+  ]
+  const api = {
+    listEnvTemplates: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+    listMiddlewareInstances: vi.fn().mockResolvedValue({ items: instances, total: instances.length }),
+    listMiddlewareTemplates: empty,
+    listLLMProviders: empty,
+  } as unknown as AgentEnvApi
+
+  render(withQueryClient(<EnvTemplatesView context={{ api, scope }} />))
+  fireEvent.click(await screen.findByRole('button', { name: '新建环境模板' }))
+  fireEvent.click(screen.getByRole('button', { name: '中间件预设（可选）' }))
+  fireEvent.click(screen.getByRole('button', { name: '添加中间件预设' }))
+  fireEvent.mouseDown(screen.getByLabelText('模式'))
+  fireEvent.click(await screen.findByText('共享挂载（shared_attached）'))
+  fireEvent.mouseDown(await screen.findByLabelText('共享实例'))
+
+  expect(await screen.findByText(/redis-shared/)).toBeTruthy()
+  expect(screen.queryByText(/redis-hand/)).toBeNull()
+})
+
+it('keeps environment variables collapsed below the initial middleware panel and opens on click', async () => {
+  const empty = vi.fn().mockResolvedValue({ items: [], total: 0 })
+  const api = {
+    listEnvironments: empty,
+    listEnvTemplates: vi.fn().mockResolvedValue({ items: [template], total: 1 }),
+    listMiddlewareInstances: empty,
+    listMiddlewareTemplates: empty,
+    listLLMProviders: empty,
+    listIntegrationCredentials: empty,
+  } as unknown as AgentEnvApi
+
+  render(
+    withQueryClient(
+      <EnvironmentsView
+        context={{ api, scope }}
+        selectedEnvId=""
+        onSelectEnvironment={vi.fn()}
+        onOpenCredentials={vi.fn()}
+        onOpenRuns={vi.fn()}
+      />,
+    ),
+  )
+  fireEvent.click(screen.getByRole('button', { name: /新建环境/ }))
+  await screen.findByLabelText('环境名称')
+
+  const middlewareHeader = screen.getByRole('button', { name: '初始动态中间件（可选）' })
+  const envHeader = screen.getByRole('button', { name: '环境变量（可选）' })
+  expect(middlewareHeader.compareDocumentPosition(envHeader) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(envHeader.getAttribute('aria-expanded')).toBe('false')
+
+  const envVariables = screen.getByTestId('agentenv-env-variables')
+  const envItem = envVariables.closest('.ant-collapse-item')
+  expect(envItem).not.toBeNull()
+  expect(envItem?.classList.contains('ant-collapse-item-active')).toBe(false)
+
+  fireEvent.click(envHeader)
+  await waitFor(() => expect(envHeader.getAttribute('aria-expanded')).toBe('true'))
+  expect(envItem?.classList.contains('ant-collapse-item-active')).toBe(true)
+  expect(envVariables.closest('.ant-collapse-item')).toBe(envItem)
+})
+
+it('renders the compact template summary above the collapsible panels', async () => {
+  const empty = vi.fn().mockResolvedValue({ items: [], total: 0 })
+  const summaryTemplate = {
+    ...template,
+    middleware_presets: [{ alias: 'mysql', mode: 'dedicated' }],
+    network_policy_spec: { mode: 'strict_no_egress' },
+    git_config: { repo_url: 'https://git.example/app', branch: 'main', subdir: 'app' },
+    toolchain: { enabled: true, tools: { node: '22', go: '1.24' } },
+  }
+  const api = {
+    listEnvironments: empty,
+    listEnvTemplates: vi.fn().mockResolvedValue({ items: [summaryTemplate], total: 1 }),
+    listMiddlewareInstances: empty,
+    listMiddlewareTemplates: empty,
+    listLLMProviders: empty,
+    listIntegrationCredentials: empty,
+  } as unknown as AgentEnvApi
+
+  render(
+    withQueryClient(
+      <EnvironmentsView
+        context={{ api, scope }}
+        selectedEnvId=""
+        onSelectEnvironment={vi.fn()}
+        onOpenCredentials={vi.fn()}
+        onOpenRuns={vi.fn()}
+      />,
+    ),
+  )
+  fireEvent.click(screen.getByRole('button', { name: /新建环境/ }))
+  fireEvent.change(await screen.findByLabelText('环境名称'), { target: { value: 'summary-runtime' } })
+  fireEvent.mouseDown(screen.getByLabelText('环境模板'))
+  fireEvent.click(await screen.findByText(/legacy-template \(/))
+
+  const summary = await screen.findByTestId('agentenv-create-template-summary')
+  expect(summary.textContent).toContain('模板绑定中间件')
+  expect(summary.textContent).toContain('mysql')
+  expect(summary.textContent).toContain('网络策略')
+  expect(summary.textContent).toContain('预设 Git 仓库')
+  expect(summary.textContent).toContain('https://git.example/app')
+  expect(summary.textContent).toContain('开发工具链')
+  expect(summary.textContent).toContain('node@22')
+  expect(summary.className).toContain('rounded-lg')
+  expect(summary.className).toContain('mb-3')
+
+  const panelHeaders = [
+    screen.getByRole('button', { name: 'Git 覆盖（可选）' }),
+    screen.getByRole('button', { name: '模型接入（可选）' }),
+    screen.getByRole('button', { name: '初始动态中间件（可选）' }),
+    screen.getByRole('button', { name: '环境变量（可选）' }),
+  ]
+  expect(summary.compareDocumentPosition(panelHeaders[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  for (let index = 1; index < panelHeaders.length; index += 1) {
+    expect(panelHeaders[index - 1]!.compareDocumentPosition(panelHeaders[index]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  }
+})
+
+it('submits multi-repository git_config from the runtime create modal', async () => {
+  const empty = vi.fn().mockResolvedValue({ items: [], total: 0 })
+  const api = {
+    listEnvironments: empty,
+    listEnvTemplates: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+    listMiddlewareInstances: empty,
+    listMiddlewareTemplates: empty,
+    listLLMProviders: empty,
+    listIntegrationCredentials: empty,
+    createEnvironment: vi.fn().mockResolvedValue({}),
+  } as unknown as AgentEnvApi
+
+  render(
+    withQueryClient(
+      <EnvironmentsView
+        context={{ api, scope }}
+        selectedEnvId=""
+        onSelectEnvironment={vi.fn()}
+        onOpenCredentials={vi.fn()}
+        onOpenRuns={vi.fn()}
+      />,
+    ),
+  )
+  fireEvent.click(screen.getByRole('button', { name: /新建环境/ }))
+  fireEvent.change(await screen.findByLabelText('环境名称'), { target: { value: 'multi-repo' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Git 覆盖（可选）' }))
+  fireEvent.click(screen.getByRole('button', { name: '添加 Git 仓库' }))
+  fireEvent.click(screen.getByRole('button', { name: '添加 Git 仓库' }))
+  await waitFor(() => expect(screen.getAllByLabelText('Git 仓库地址')).toHaveLength(2))
+
+  const repoUrls = screen.getAllByLabelText('Git 仓库地址')
+  const branches = screen.getAllByLabelText('分支')
+  const commits = screen.getAllByLabelText('Commit')
+  const subdirs = screen.getAllByLabelText('子目录')
+  const authSecrets = screen.getAllByLabelText('Git 凭据 Secret')
+  fireEvent.change(repoUrls[0]!, { target: { value: 'https://git.example/frontend' } })
+  fireEvent.change(branches[0]!, { target: { value: 'feature/ui' } })
+  fireEvent.change(commits[0]!, { target: { value: '1111111' } })
+  fireEvent.change(subdirs[0]!, { target: { value: 'frontend' } })
+  fireEvent.change(authSecrets[0]!, { target: { value: 'git-auth' } })
+  fireEvent.change(repoUrls[1]!, { target: { value: 'https://git.example/backend' } })
+  fireEvent.change(branches[1]!, { target: { value: 'main' } })
+  fireEvent.change(commits[1]!, { target: { value: '2222222' } })
+  fireEvent.change(subdirs[1]!, { target: { value: 'backend' } })
+
+  fireEvent.click(screen.getByRole('button', { name: '创建并编排' }))
+  await waitFor(() => expect(api.createEnvironment).toHaveBeenCalledTimes(1))
+  const payload = vi.mocked(api.createEnvironment).mock.calls[0]![0]
+  expect(payload.git_config).toEqual({
+    repo_url: 'https://git.example/frontend',
+    branch: 'feature/ui',
+    commit: '1111111',
+    auth_secret_name: 'git-auth',
+    subdir: 'frontend',
+    repos: [
+      {
+        repo_url: 'https://git.example/frontend',
+        branch: 'feature/ui',
+        commit: '1111111',
+        auth_secret_name: 'git-auth',
+        subdir: 'frontend',
+      },
+      {
+        repo_url: 'https://git.example/backend',
+        branch: 'main',
+        commit: '2222222',
+        subdir: 'backend',
+      },
+    ],
+  })
+  expect(payload).not.toHaveProperty('git_branch')
+  expect(payload).not.toHaveProperty('git_commit')
+})
+
+it('shows a template-without-git notice and no add/remove controls for a preset template', async () => {
+  const empty = vi.fn().mockResolvedValue({ items: [], total: 0 })
+  const noGitTemplate = {
+    ...template,
+    id: 21,
+    name: 'mesh-agent-runtime',
+    env_schema: [],
+    git_config: {},
+  }
+  const api = {
+    listEnvironments: empty,
+    listEnvTemplates: vi.fn().mockResolvedValue({ items: [noGitTemplate], total: 1 }),
+    listMiddlewareInstances: empty,
+    listMiddlewareTemplates: empty,
+    listLLMProviders: empty,
+    listIntegrationCredentials: empty,
+  } as unknown as AgentEnvApi
+
+  render(
+    withQueryClient(
+      <EnvironmentsView
+        context={{ api, scope }}
+        selectedEnvId=""
+        onSelectEnvironment={vi.fn()}
+        onOpenCredentials={vi.fn()}
+        onOpenRuns={vi.fn()}
+      />,
+    ),
+  )
+  fireEvent.click(screen.getByRole('button', { name: /新建环境/ }))
+  await screen.findByLabelText('环境名称')
+  fireEvent.mouseDown(screen.getByLabelText('环境模板'))
+  fireEvent.click(await screen.findByText(/mesh-agent-runtime \(/))
+  fireEvent.click(screen.getByRole('button', { name: 'Git 覆盖（可选）' }))
+  const notice = await screen.findByTestId('agentenv-git-template-empty')
+  expect(notice.textContent).toContain('当前环境模板未配置 Git 仓库')
+  expect(notice.textContent).toContain('不预设模板（空白动态环境）')
+  expect(screen.queryByRole('button', { name: /添加 Git 仓库/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: '移除仓库' })).toBeNull()
+})
+
+it('renders fixed branch/commit override cards for preset template repos and submits merged git_config', async () => {
+  const empty = vi.fn().mockResolvedValue({ items: [], total: 0 })
+  const twoRepoTemplate = {
+    ...template,
+    id: 22,
+    name: 'mesh-multi-repo',
+    env_schema: [],
+    git_config: {
+      repo_url: 'https://git.example/svc-a',
+      branch: 'main',
+      repos: [
+        { repo_url: 'https://git.example/svc-a', branch: 'main', subdir: 'svc-a' },
+        { repo_url: 'https://git.example/svc-b', branch: 'develop', commit: 'aaaaaaa', subdir: 'svc-b', auth_secret_name: 'git-auth' },
+      ],
+    },
+  }
+  const api = {
+    listEnvironments: empty,
+    listEnvTemplates: vi.fn().mockResolvedValue({ items: [twoRepoTemplate], total: 1 }),
+    listMiddlewareInstances: empty,
+    listMiddlewareTemplates: empty,
+    listLLMProviders: empty,
+    listIntegrationCredentials: empty,
+    createEnvironment: vi.fn().mockResolvedValue({}),
+  } as unknown as AgentEnvApi
+
+  render(
+    withQueryClient(
+      <EnvironmentsView
+        context={{ api, scope }}
+        selectedEnvId=""
+        onSelectEnvironment={vi.fn()}
+        onOpenCredentials={vi.fn()}
+        onOpenRuns={vi.fn()}
+      />,
+    ),
+  )
+  fireEvent.click(screen.getByRole('button', { name: /新建环境/ }))
+  fireEvent.change(await screen.findByLabelText('环境名称'), { target: { value: 'multi-repo-runtime' } })
+  fireEvent.mouseDown(screen.getByLabelText('环境模板'))
+  fireEvent.click(await screen.findByText(/mesh-multi-repo \(/))
+  fireEvent.click(screen.getByRole('button', { name: 'Git 覆盖（可选）' }))
+
+  const cards = await screen.findAllByTestId('agentenv-git-template-repo')
+  expect(cards).toHaveLength(2)
+  expect(cards[0]!.textContent).toContain('https://git.example/svc-a')
+  expect(cards[0]!.textContent).toContain('子目录：svc-a')
+  expect(cards[1]!.textContent).toContain('https://git.example/svc-b')
+  expect(cards[1]!.textContent).toContain('子目录：svc-b')
+  expect(cards[1]!.textContent).toContain('Git 凭据 Secret：git-auth')
+  expect(screen.queryByRole('button', { name: /添加 Git 仓库/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: '移除仓库' })).toBeNull()
+  expect(screen.queryByLabelText('Git 仓库地址')).toBeNull()
+  expect(screen.queryByLabelText('子目录')).toBeNull()
+  expect(screen.queryByLabelText('Git 凭据 Secret')).toBeNull()
+
+  const branches = screen.getAllByLabelText('分支') as HTMLInputElement[]
+  const commits = screen.getAllByLabelText('Commit') as HTMLInputElement[]
+  expect(branches).toHaveLength(2)
+  expect(commits).toHaveLength(2)
+  expect(branches[0]!.placeholder).toBe('main')
+  expect(branches[1]!.placeholder).toBe('develop')
+  expect(commits[1]!.placeholder).toBe('aaaaaaa')
+  fireEvent.change(branches[0]!, { target: { value: 'feature/a' } })
+  fireEvent.change(commits[0]!, { target: { value: '1111111' } })
+  fireEvent.change(branches[1]!, { target: { value: 'hotfix/b' } })
+  fireEvent.change(commits[1]!, { target: { value: '2222222' } })
+
+  fireEvent.click(screen.getByRole('button', { name: '创建并编排' }))
+  await waitFor(() => expect(api.createEnvironment).toHaveBeenCalledTimes(1))
+  const payload = vi.mocked(api.createEnvironment).mock.calls[0]![0]
+  expect(payload.git_config).toEqual({
+    repo_url: 'https://git.example/svc-a',
+    branch: 'feature/a',
+    commit: '1111111',
+    subdir: 'svc-a',
+    repos: [
+      { repo_url: 'https://git.example/svc-a', branch: 'feature/a', commit: '1111111', subdir: 'svc-a' },
+      {
+        repo_url: 'https://git.example/svc-b',
+        branch: 'hotfix/b',
+        commit: '2222222',
+        subdir: 'svc-b',
+        auth_secret_name: 'git-auth',
+      },
+    ],
+  })
+})
+
+it('omits git_config for preset template repos when no branch or commit override is entered', async () => {
+  const empty = vi.fn().mockResolvedValue({ items: [], total: 0 })
+  const twoRepoTemplate = {
+    ...template,
+    id: 23,
+    name: 'mesh-preset-only',
+    env_schema: [],
+    git_config: {
+      repo_url: 'https://git.example/svc-a',
+      branch: 'main',
+      repos: [
+        { repo_url: 'https://git.example/svc-a', branch: 'main', subdir: 'svc-a' },
+        { repo_url: 'https://git.example/svc-b', branch: 'develop', subdir: 'svc-b' },
+      ],
+    },
+  }
+  const api = {
+    listEnvironments: empty,
+    listEnvTemplates: vi.fn().mockResolvedValue({ items: [twoRepoTemplate], total: 1 }),
+    listMiddlewareInstances: empty,
+    listMiddlewareTemplates: empty,
+    listLLMProviders: empty,
+    listIntegrationCredentials: empty,
+    createEnvironment: vi.fn().mockResolvedValue({}),
+  } as unknown as AgentEnvApi
+
+  render(
+    withQueryClient(
+      <EnvironmentsView
+        context={{ api, scope }}
+        selectedEnvId=""
+        onSelectEnvironment={vi.fn()}
+        onOpenCredentials={vi.fn()}
+        onOpenRuns={vi.fn()}
+      />,
+    ),
+  )
+  fireEvent.click(screen.getByRole('button', { name: /新建环境/ }))
+  fireEvent.change(await screen.findByLabelText('环境名称'), { target: { value: 'preset-only' } })
+  fireEvent.mouseDown(screen.getByLabelText('环境模板'))
+  fireEvent.click(await screen.findByText(/mesh-preset-only \(/))
+  await screen.findAllByTestId('agentenv-git-template-repo')
+  fireEvent.click(screen.getByRole('button', { name: 'Git 覆盖（可选）' }))
+  fireEvent.click(screen.getByRole('button', { name: '创建并编排' }))
+  await waitFor(() => expect(api.createEnvironment).toHaveBeenCalledTimes(1))
+  const payload = vi.mocked(api.createEnvironment).mock.calls[0]![0]
+  expect(payload).not.toHaveProperty('git_config')
+})
+
+it('keeps the repository editor when switching from a preset template back to no template', async () => {
+  const empty = vi.fn().mockResolvedValue({ items: [], total: 0 })
+  const templateWithRepos = {
+    ...template,
+    id: 24,
+    name: 'mesh-switch',
+    env_schema: [],
+    git_config: {
+      repo_url: 'https://git.example/mono',
+      branch: 'main',
+      repos: [
+        { repo_url: 'https://git.example/mono', branch: 'main', subdir: 'frontend' },
+        { repo_url: 'https://git.example/mono', branch: 'dev', subdir: 'backend' },
+      ],
+    },
+  }
+  const api = {
+    listEnvironments: empty,
+    listEnvTemplates: vi.fn().mockResolvedValue({ items: [templateWithRepos], total: 1 }),
+    listMiddlewareInstances: empty,
+    listMiddlewareTemplates: empty,
+    listLLMProviders: empty,
+    listIntegrationCredentials: empty,
+  } as unknown as AgentEnvApi
+
+  render(
+    withQueryClient(
+      <EnvironmentsView
+        context={{ api, scope }}
+        selectedEnvId=""
+        onSelectEnvironment={vi.fn()}
+        onOpenCredentials={vi.fn()}
+        onOpenRuns={vi.fn()}
+      />,
+    ),
+  )
+  fireEvent.click(screen.getByRole('button', { name: /新建环境/ }))
+  await screen.findByLabelText('环境名称')
+  fireEvent.mouseDown(screen.getByLabelText('环境模板'))
+  fireEvent.click(await screen.findByText(/mesh-switch \(/))
+  await screen.findAllByTestId('agentenv-git-template-repo')
+  fireEvent.mouseDown(screen.getByLabelText('环境模板'))
+  fireEvent.click(await screen.findByText('不预设模板（空白动态环境）'))
+  await waitFor(() => expect(screen.queryAllByTestId('agentenv-git-template-repo')).toHaveLength(0))
+  fireEvent.click(screen.getByRole('button', { name: 'Git 覆盖（可选）' }))
+  const addButton = await screen.findByRole('button', { name: /添加 Git 仓库/ })
+  fireEvent.click(addButton)
+  await waitFor(() => expect(screen.getAllByLabelText('Git 仓库地址')).toHaveLength(1))
+  expect(screen.getByRole('button', { name: '移除仓库' })).toBeTruthy()
+})
+
+it('renders the environments table with a narrower environment column and 1100px scroll width', async () => {
+  const empty = vi.fn().mockResolvedValue({ items: [], total: 0 })
+  const environment = {
+    id: 'env-table',
+    name: 'mesh-runtime',
+    namespace: 'space-a',
+    isolation_mode: 'space_shared',
+    status: 'running',
+    expires_at: '2026-12-05T05:00:00Z',
+  }
+  const api = {
+    listEnvironments: vi.fn().mockResolvedValue({ items: [environment], total: 1 }),
+    listEnvTemplates: empty,
+    listMiddlewareInstances: empty,
+    listMiddlewareTemplates: empty,
+    listLLMProviders: empty,
+    listIntegrationCredentials: empty,
+  } as unknown as AgentEnvApi
+
+  const { container } = render(
+    withQueryClient(
+      <EnvironmentsView
+        context={{ api, scope }}
+        selectedEnvId=""
+        onSelectEnvironment={vi.fn()}
+        onOpenCredentials={vi.fn()}
+        onOpenRuns={vi.fn()}
+      />,
+    ),
+  )
+  await screen.findByText('mesh-runtime')
+  const header = screen.getByRole('columnheader', { name: '环境' })
+  const colWidths = Array.from(container.querySelectorAll('.ant-table col')).map((col) =>
+    Number.parseFloat(col.getAttribute('style')?.match(/width:\s*([\d.]+)px/)?.[1] ?? '0'),
+  )
+  expect(header).toBeTruthy()
+  expect(colWidths.some((width) => width > 0 && width <= 180)).toBe(true)
+  expect(colWidths).toContain(160)
+  const table = container.querySelector<HTMLTableElement>('.ant-table-content table')
+  expect(table).not.toBeNull()
+  expect(table!.style.width).toContain('1100')
+})
+
+it('opens a collapsed panel when validation fails on a hidden field', async () => {
+  const empty = vi.fn().mockResolvedValue({ items: [], total: 0 })
+  const requiredTemplate = {
+    ...template,
+    env_schema: [{ key: 'API_URL', label: 'API 地址', type: 'url', required: true }],
+  }
+  const api = {
+    listEnvironments: empty,
+    listEnvTemplates: vi.fn().mockResolvedValue({ items: [requiredTemplate], total: 1 }),
+    listMiddlewareInstances: empty,
+    listMiddlewareTemplates: empty,
+    listLLMProviders: empty,
+    listIntegrationCredentials: empty,
+    createEnvironment: vi.fn(),
+  } as unknown as AgentEnvApi
+
+  render(
+    withQueryClient(
+      <EnvironmentsView
+        context={{ api, scope }}
+        selectedEnvId=""
+        onSelectEnvironment={vi.fn()}
+        onOpenCredentials={vi.fn()}
+        onOpenRuns={vi.fn()}
+      />,
+    ),
+  )
+  fireEvent.click(screen.getByRole('button', { name: /新建环境/ }))
+  fireEvent.change(await screen.findByLabelText('环境名称'), { target: { value: 'required-env' } })
+  fireEvent.mouseDown(screen.getByLabelText('环境模板'))
+  fireEvent.click(await screen.findByText(/legacy-template \(/))
+  await screen.findByLabelText('API 地址')
+  const envHeader = screen.getByRole('button', { name: '环境变量（可选）' })
+  expect(envHeader.getAttribute('aria-expanded')).toBe('false')
+
+  fireEvent.click(screen.getByRole('button', { name: '创建并编排' }))
+  await screen.findByText('请填写API 地址')
+  await waitFor(() => expect(envHeader.getAttribute('aria-expanded')).toBe('true'))
+  expect(api.createEnvironment).not.toHaveBeenCalled()
 })

@@ -153,6 +153,53 @@ describe('AgentEnv unified runtime and toolchain UI', () => {
     expect(payload.toolchain).toEqual({ enabled: true, tools: { node: '22' } })
   })
 
+  it('renders every template toolchain state as a Tag with full-value hover tooltips', async () => {
+    const longName = 'template-with-a-very-long-name-for-hover-tooltip-verification'
+    const longImage = 'registry.example.internal/team/agentenv-runtime-with-a-very-long-image-name:v1.2.3'
+    const empty = vi.fn().mockResolvedValue({ items: [], total: 0 })
+    const templates: EnvironmentTemplate[] = [
+      { ...template, id: 1, name: longName, runtime_image: longImage },
+      { ...template, id: 2, name: 'disabled-template', toolchain: { enabled: false, tools: { node: '22' } } },
+      { ...template, id: 3, name: 'empty-tools-template', toolchain: { enabled: true, tools: {} } },
+      { ...template, id: 4, name: 'multi-tools-template', toolchain: { enabled: true, tools: { node: '22', python: '3.12' } } },
+    ]
+    const api = {
+      listEnvTemplates: vi.fn().mockResolvedValue({ items: templates, total: templates.length }),
+      listMiddlewareInstances: empty,
+      listMiddlewareTemplates: empty,
+      listLLMProviders: empty,
+      getRuntimeDefaults: vi.fn().mockResolvedValue({
+        runtime_image: 'registry.example/agentenv-runtime:unified',
+        toolchain: { enabled: true, tools: {} },
+      }),
+      listToolSourceTools: empty,
+    } as unknown as AgentEnvApi
+
+    render(withQueryClient(<EnvTemplatesView context={{ api, scope }} />))
+    await screen.findByText(longName)
+
+    for (const label of ['未配置', '已关闭', '未选择工具', 'node@22', 'python@3.12']) {
+      const tag = screen.getByText(label)
+      expect(tag.className).toContain('ant-tag')
+    }
+
+    const expectTooltip = async (text: string) => {
+      await waitFor(() => {
+        const tooltips = screen.queryAllByRole('tooltip')
+        expect(tooltips.some((tooltip) => tooltip.textContent?.includes(text))).toBe(true)
+      })
+    }
+
+    fireEvent.mouseEnter(screen.getByText(longName))
+    await expectTooltip(longName)
+    fireEvent.mouseEnter(screen.getByText(longImage))
+    await expectTooltip(longImage)
+    fireEvent.mouseEnter(screen.getByText('未配置'))
+    await expectTooltip('未配置')
+    fireEvent.mouseEnter(screen.getByText('node@22'))
+    await expectTooltip('node@22、python@3.12')
+  })
+
   it('guards the tool source view for platform administrators and manages settings and jobs', async () => {
     const adminApi = {
       listToolSourceTools: vi.fn().mockResolvedValue({
@@ -264,7 +311,7 @@ describe('AgentEnv unified runtime and toolchain UI', () => {
     await waitFor(() => expect(api.retryEnvironmentToolchain).toHaveBeenCalledWith('env-1'))
   })
 
-  it('keeps runtime and toolchain failures separate in the list and skips per-row requests', async () => {
+  it('omits the toolchain column from the environment list and exposes runtime identity on hover', async () => {
     const api = {
       listEnvironments: vi.fn().mockResolvedValue({
         items: [
@@ -272,9 +319,16 @@ describe('AgentEnv unified runtime and toolchain UI', () => {
             ...environment,
             id: 'env-degraded',
             name: 'degraded-env',
+            runtime_pod_name: 'degraded-env-pod',
+            expires_at: '2026-12-03T09:08:07',
             toolchain: { state: 'degraded', tools: [], updated_at: '2026-12-24T00:00:00Z' },
           },
-          { ...environment, id: 'env-pending', name: 'pending-query-env' },
+          {
+            ...environment,
+            id: 'env-pending',
+            name: 'pending-query-env',
+            expires_at: '2026-12-04T10:09:08',
+          },
         ],
         total: 2,
       }),
@@ -292,9 +346,40 @@ describe('AgentEnv unified runtime and toolchain UI', () => {
       ),
     )
     expect((await screen.findAllByText('运行中')).length).toBe(2)
-    expect(screen.getByText('工具链初始化异常')).toBeTruthy()
-    expect(screen.getByText('待查询')).toBeTruthy()
+    expect(screen.queryByRole('columnheader', { name: '工具链' })).toBeNull()
+    expect(screen.queryByText('工具链初始化异常')).toBeNull()
+    expect(screen.queryByText('待查询')).toBeNull()
+
+    const degradedCell = screen.getByText('degraded-env').closest('td')!
+    expect(degradedCell.getAttribute('title')).toBe('degraded-env-degraded-env-pod')
+    expect(degradedCell.textContent).toBe('degraded-env')
+    expect(within(degradedCell).queryByText('env-degraded')).toBeNull()
+    fireEvent.mouseEnter(degradedCell)
+    expect(degradedCell.getAttribute('title')).toBe('degraded-env-degraded-env-pod')
+    fireEvent.mouseEnter(within(degradedCell).getByRole('button'))
+    await waitFor(() => {
+      const tooltips = screen.queryAllByRole('tooltip')
+      expect(tooltips.some((tooltip) => tooltip.textContent?.includes('degraded-env-degraded-env-pod'))).toBe(true)
+    })
+
+    const pendingCell = screen.getByText('pending-query-env').closest('td')!
+    expect(pendingCell.getAttribute('title')).toBe('pending-query-env')
+    expect(pendingCell.textContent).toBe('pending-query-env')
+    expect(within(pendingCell).queryByText('env-pending')).toBeNull()
+
+    expect(screen.getByText('2026-12-03 09:08:07')).toBeTruthy()
+    expect(screen.getByText('2026-12-04 10:09:08')).toBeTruthy()
     expect(api.getEnvironmentToolchain).not.toHaveBeenCalled()
+
+    const row = degradedCell.closest('tr')!
+    const actionCell = within(row).getByRole('button', { name: /详\s*情/ }).closest('td')!
+    const actionSpace = actionCell.querySelector('.ant-space')
+    expect(actionSpace).not.toBeNull()
+    expect(actionSpace!.className).not.toContain('ant-space-wrap')
+    expect(within(actionCell).getAllByRole('button')).toHaveLength(6)
+
+    const table = screen.getByRole('table')
+    expect(Number.parseFloat(table.style.width)).toBeGreaterThanOrEqual(1100)
   })
 
   it('hides toolchain operations when the environment has no Runtime', async () => {

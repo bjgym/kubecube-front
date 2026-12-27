@@ -1,5 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, AutoComplete, Button, Checkbox, Collapse, Dropdown, Form, Input, InputNumber, Modal, Select, Tag, message } from 'antd'
+import {
+  Alert,
+  AutoComplete,
+  Button,
+  Checkbox,
+  Collapse,
+  Dropdown,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Select,
+  Space,
+  Tag,
+  Tooltip,
+  message,
+} from 'antd'
 import { Eye, KeyRound, MoreHorizontal, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { namespaceApi } from '@/api/cluster'
@@ -9,12 +25,12 @@ import { SessionWizard } from '@/plugins/agent/views/SessionWizard'
 import type { ResourceGroup } from '@/types/agent'
 import type { AgentEnvContext } from '../domain/context'
 import { environmentSelection, migrationWizardScope } from '../domain/session-migration'
-import { environmentListRequest, errorMessage, gitRepos, llmProviderRouteLabel } from '../domain/helpers'
+import { buildGitConfig, environmentListRequest, errorMessage, gitRepos, isSafeGitSubdir, llmProviderRouteLabel } from '../domain/helpers'
 import { bootstrapFailure, middlewareModeLabel, networkModeLabel } from '../domain/labels'
-import { environmentToolchainState, environmentToolchainUpdatedAt, toolchainStateLabel, toolchainTone } from '../domain/toolchain'
-import type { EnvironmentInstance, EnvironmentVariable, MiddlewarePreset } from '../domain/types'
+import { environmentToolchainState, environmentToolchainUpdatedAt, toolchainStateLabel } from '../domain/toolchain'
+import type { EnvironmentGitConfig, EnvironmentGitRepo, EnvironmentInstance, EnvironmentVariable, MiddlewarePreset } from '../domain/types'
 import { providerAvailable, effectiveExpiry } from '../domain/targets'
-import { sharedOptions, sharedReason } from '../domain/sharing'
+import { sharedPresetOptions, sharedReason } from '../domain/sharing'
 import { environmentInputs, presetChanges } from '../domain/creation'
 import { statusLabel } from '@/domain/status-label'
 import { formatDate } from '@/utils/format'
@@ -34,8 +50,7 @@ interface CreateEnvironmentForm {
   namespace: string
   isolation_mode: 'space_shared' | 'dedicated_ns'
   ttl_minutes: number
-  git_branch?: string
-  git_commit?: string
+  git_repos?: EnvironmentGitRepo[]
   use_own_llm_key?: boolean
   env_overrides?: string
   llm_provider_id?: number
@@ -67,6 +82,10 @@ function namespaceOptions(context: AgentEnvContext): string[] {
   return context.scope.namespace ? [context.scope.namespace] : []
 }
 
+function environmentHoverLabel(row: EnvironmentInstance): string {
+  return row.runtime_pod_name ? `${row.name}-${row.runtime_pod_name}` : row.name
+}
+
 export function EnvironmentsView({
   context,
   selectedEnvId,
@@ -91,6 +110,7 @@ export function EnvironmentsView({
   const [recent, setRecent] = useState<{ row: EnvironmentInstance; restored: boolean } | null>(null)
   const [includeDeleted, setIncludeDeleted] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
+  const [activeCollapseKeys, setActiveCollapseKeys] = useState<string[]>([])
   const [resetTarget, setResetTarget] = useState<EnvironmentInstance | null>(null)
   const [inspectTarget, setInspectTarget] = useState<EnvironmentInstance | null>(null)
   const [connectTarget, setConnectTarget] = useState<EnvironmentInstance | null>(null)
@@ -99,8 +119,6 @@ export function EnvironmentsView({
   const draft = Form.useWatch(
     (values: CreateEnvironmentForm) => ({
       ttl: values.ttl_minutes,
-      branch: values.git_branch,
-      commit: values.git_commit,
       own: values.use_own_llm_key,
       model: values.llm_model,
       max: values.llm_max_tokens,
@@ -239,6 +257,22 @@ export function EnvironmentsView({
         }
       }
       const template = templates.data?.items.find((item) => item.id === values.template_id)
+      const templateRepos = template ? gitRepos(template.git_config) : []
+      let gitConfig: EnvironmentGitConfig | undefined
+      if (template && templateRepos.length) {
+        const rows = values.git_repos ?? []
+        let overridden = false
+        const mergedRepos = templateRepos.map((repo, index) => {
+          const branch = rows[index]?.branch?.trim()
+          const commit = rows[index]?.commit?.trim()
+          if (branch || commit) overridden = true
+          return { ...repo, ...(branch ? { branch } : {}), ...(commit ? { commit } : {}) }
+        })
+        if (overridden) gitConfig = buildGitConfig(template.git_config, mergedRepos)
+      } else if (!template) {
+        const gitRows = values.git_repos ?? []
+        gitConfig = gitRows.some((row) => row?.repo_url?.trim()) ? buildGitConfig(undefined, gitRows) : undefined
+      }
       if (values.template_id && !template) throw new Error('模板已不可用，请重新选择')
       if (values.llm_provider_id && (!selectedProvider || !providerAvailable(selectedProvider, context.scope.tenant)))
         throw new Error('提供方已停用或不属于当前租户，请重新选择')
@@ -272,8 +306,7 @@ export function EnvironmentsView({
         tenant: context.scope.tenant || undefined,
         project: context.scope.project || undefined,
         ttl_minutes: values.ttl_minutes,
-        git_branch: selectedGitRepos.length ? values.git_branch?.trim() || undefined : undefined,
-        git_commit: selectedGitRepos.length ? values.git_commit?.trim() || undefined : undefined,
+        ...(gitConfig ? { git_config: gitConfig } : {}),
         use_own_llm_key: allowOwnKey && values.use_own_llm_key,
         llm_provider_id: values.llm_provider_id,
         llm_model: values.llm_model?.trim() || undefined,
@@ -378,7 +411,7 @@ export function EnvironmentsView({
   }
 
   const actions = (row: EnvironmentInstance) => (
-    <div className={compact ? 'flex flex-wrap items-center [&>button]:!h-10' : 'flex flex-wrap items-center'}>
+    <Space size={0} wrap={compact} className={compact ? '[&_button]:!h-10' : 'whitespace-nowrap'}>
       <Button type="link" size="small" autoInsertSpace={false} icon={!compact && <Eye size={13} />} onClick={() => setInspectTarget(row)}>
         详情
       </Button>
@@ -431,14 +464,27 @@ export function EnvironmentsView({
           >
             重置
           </Button>
+          {!narrow && (
+            <>
+              <Button type="link" size="small" onClick={() => onOpenCredentials(row.id)}>
+                凭据
+              </Button>
+              <Button type="link" size="small" onClick={() => onOpenRuns(row.id)}>
+                E2E
+              </Button>
+            </>
+          )}
           <Dropdown
             trigger={['click']}
             menu={{
               items: [
-                { key: 'credentials', label: '凭据', onClick: () => onOpenCredentials(row.id) },
+                ...(narrow
+                  ? [
+                      { key: 'credentials', label: '凭据', onClick: () => onOpenCredentials(row.id) },
+                      { key: 'runs', label: 'E2E', onClick: () => onOpenRuns(row.id) },
+                    ]
+                  : []),
                 ...(onOpenModels ? [{ key: 'llm', label: '模型', onClick: () => onOpenModels(row.id) }] : []),
-                { key: 'runs', label: 'E2E', onClick: () => onOpenRuns(row.id) },
-                { type: 'divider' },
                 {
                   key: 'destroy',
                   label: '销毁',
@@ -474,7 +520,7 @@ export function EnvironmentsView({
           </Dropdown>
         </>
       )}
-    </div>
+    </Space>
   )
   return (
     <section className="grid min-w-0 grid-cols-1 gap-3" data-testid="agentenv-environments-view">
@@ -549,7 +595,15 @@ export function EnvironmentsView({
           >
             刷新
           </Button>
-          <Button type="primary" icon={<Plus size={14} />} disabled={grainRestricted} onClick={() => setCreateOpen(true)}>
+          <Button
+            type="primary"
+            icon={<Plus size={14} />}
+            disabled={grainRestricted}
+            onClick={() => {
+              setActiveCollapseKeys([])
+              setCreateOpen(true)
+            }}
+          >
             新建环境
           </Button>
         </div>
@@ -569,28 +623,43 @@ export function EnvironmentsView({
           size="small"
           dataSource={filtered}
           pagination={{ simple: compact, pageSize: 20, hideOnSinglePage: true }}
+          scroll={compact ? undefined : { x: 1100 }}
           rowClassName={(row) => (row.id === selectedEnvId ? '[&>td]:bg-brand-soft' : '')}
           columns={[
             {
               title: '环境',
               key: 'name',
-              width: compact ? undefined : 200,
+              width: compact ? undefined : 160,
+              fixed: compact ? undefined : 'left',
               ellipsis: false,
+              onCell: (row) => ({ title: environmentHoverLabel(row) }),
               render: (_value, row) => (
-                <div className="grid grid-cols-1 justify-items-start gap-1.5 whitespace-normal [overflow-wrap:anywhere]">
-                  <button
-                    type="button"
-                    className="agentenv-link-button"
-                    onClick={() => setInspectTarget(row)}
-                    title={`${row.name} · ${row.id}`}
+                <div className="grid min-w-0 grid-cols-1 justify-items-start gap-1.5 whitespace-normal [overflow-wrap:anywhere]">
+                  <Tooltip
+                    title={
+                      <>
+                        {environmentHoverLabel(row)}
+                        <br />
+                        {row.id} · {row.tenant || '—'} · {row.project || '—'}
+                      </>
+                    }
                   >
-                    <strong className={compact ? '!whitespace-normal' : undefined}>{row.name}</strong>
-                    <span className={compact ? 'font-mono !whitespace-normal' : 'font-mono'}>{row.id}</span>
-                  </button>
-                  <span className="text-xs text-ink-weak">
-                    租户 {row.tenant || '—'} · 项目 {row.project || '—'}
-                  </span>
-                  {narrow && row.expires_at && <span className="text-xs text-ink-weak">过期时间 · {formatDate(row.expires_at)}</span>}
+                    <button
+                      type="button"
+                      className="agentenv-link-button max-w-full"
+                      onClick={() => setInspectTarget(row)}
+                      data-env-id={row.id}
+                    >
+                      <strong className={compact ? '!whitespace-normal' : undefined}>{row.name}</strong>
+                    </button>
+                  </Tooltip>
+                  {compact && <span className="font-mono text-xs text-ink-weak">{row.id}</span>}
+                  {(compact || allNamespaces) && (
+                    <span className="text-xs text-ink-weak">
+                      租户 {row.tenant || '—'} · 项目 {row.project || '—'}
+                    </span>
+                  )}
+                  {compact && row.expires_at && <span className="text-xs text-ink-weak">过期时间 · {formatDate(row.expires_at)}</span>}
                   {compact && (
                     <>
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -604,7 +673,7 @@ export function EnvironmentsView({
                 </div>
               ),
             },
-            { title: '命名空间', dataIndex: 'namespace', hidden: compact },
+            { title: '命名空间', dataIndex: 'namespace', width: 140, hidden: compact },
             {
               title: '隔离模式',
               dataIndex: 'isolation_mode',
@@ -619,28 +688,12 @@ export function EnvironmentsView({
               hidden: compact,
               render: (_value, row) => environmentStatus(row),
             },
-            {
-              title: '工具链',
-              key: 'toolchain',
-              width: 144,
-              hidden: narrow,
-              render: (_value, row) => {
-                const state = environmentToolchainState(row)
-                if (!state) return <Tag>待查询</Tag>
-                const updatedAt = environmentToolchainUpdatedAt(row)
-                return (
-                  <div className="grid gap-1 justify-items-start">
-                    <Tag color={toneTagColor(toolchainTone(state))}>{toolchainStateLabel(state)}</Tag>
-                    {updatedAt ? <span className="text-2xs text-ink-weak">{formatDate(updatedAt, true)}</span> : null}
-                  </div>
-                )
-              },
-            },
-            { title: '过期时间', dataIndex: 'expires_at', hidden: narrow, width: 146, render: (value: string) => formatDate(value) },
+            { title: '过期时间', dataIndex: 'expires_at', hidden: compact, width: 175, render: (value: string) => formatDate(value, true) },
             {
               title: '操作',
               key: 'actions',
-              width: 246,
+              width: narrow ? 274 : 415,
+              fixed: compact ? undefined : 'right',
               hidden: compact,
               render: (_value, row) => actions(row),
             },
@@ -688,8 +741,22 @@ export function EnvironmentsView({
             ttl_minutes: 10080,
             use_own_llm_key: false,
             replace_template_presets: false,
+            git_repos: [],
           }}
           onFinish={(values) => create.mutate(values)}
+          onFinishFailed={({ errorFields }) => {
+            setActiveCollapseKeys((current) => {
+              const keys = new Set(current)
+              for (const { name } of errorFields) {
+                const field = String(Array.isArray(name) ? name[0] : name)
+                if (field === 'git_repos') keys.add('git')
+                else if (field.startsWith('llm_')) keys.add('llm')
+                else if (field === 'middlewares' || field === 'replace_template_presets') keys.add('middlewares')
+                else if (field.startsWith('env_')) keys.add('env')
+              }
+              return [...keys]
+            })
+          }}
         >
           <div className="grid gap-3 md:grid-cols-2">
             <Form.Item
@@ -771,11 +838,14 @@ export function EnvironmentsView({
                 onChange={(templateId) => {
                   const apply = () => {
                     const template = templates.data?.items.find((item) => item.id === templateId)
-                    createForm.resetFields(['env_values', 'env_secret_sources', 'env_credential_refs'])
+                    createForm.resetFields(['env_values', 'env_secret_sources', 'env_credential_refs', 'git_repos'])
                     createForm.setFieldsValue({
                       template_id: templateId,
-                      git_branch: undefined,
-                      git_commit: undefined,
+                      git_repos: (template ? gitRepos(template.git_config) : []).map((repo) => ({
+                        repo_url: repo.repo_url,
+                        branch: '',
+                        commit: '',
+                      })),
                       use_own_llm_key: false,
                       ttl_minutes: template?.default_ttl_minutes || 10080,
                       env_groups: [
@@ -791,8 +861,7 @@ export function EnvironmentsView({
                     createForm.isFieldsTouched([
                       'ttl_minutes',
                       'use_own_llm_key',
-                      'git_branch',
-                      'git_commit',
+                      'git_repos',
                       'env_groups',
                       'env_values',
                       'env_secret_sources',
@@ -840,34 +909,153 @@ export function EnvironmentsView({
               </>
             )}
           </div>
-          {selectedGitRepos.map((repo, index) => (
-            <div className="mb-2 [overflow-wrap:anywhere]" key={index}>
-              {index === 0 ? 'Git 覆盖目标' : '继承模板'} · {repo.repo_url} · 目录 {repo.subdir || '工作区根目录'} · 分支{' '}
-              {(!index && draft?.branch?.trim()) || repo.branch || '默认'} · Commit{' '}
-              {(!index && draft?.commit?.trim()) || repo.commit || '分支最新'}
+          {selectedTemplate ? (
+            <div
+              className="mb-3 rounded-lg border border-line bg-surface-sunken px-3 py-2.5 text-xs"
+              data-testid="agentenv-create-template-summary"
+            >
+              <div className="grid gap-x-4 gap-y-1.5 sm:grid-cols-2">
+                <div className="flex min-w-0 items-baseline gap-1.5">
+                  <span className="shrink-0 text-ink-sub">模板绑定中间件</span>
+                  <span className="min-w-0 break-words text-ink">
+                    {selectedTemplate.middleware_presets.map((item) => `${item.alias}(${middlewareModeLabel(item.mode)})`).join('、') ||
+                      '无'}
+                  </span>
+                </div>
+                <div className="flex min-w-0 items-baseline gap-1.5">
+                  <span className="shrink-0 text-ink-sub">网络策略</span>
+                  <span className="min-w-0 break-words text-ink">{networkModeLabel(selectedTemplate.network_policy_spec.mode)}</span>
+                </div>
+                <div className="flex min-w-0 items-baseline gap-1.5">
+                  <span className="shrink-0 text-ink-sub">预设 Git 仓库</span>
+                  <span className="min-w-0 break-words text-ink">
+                    {selectedGitRepos.length > 1
+                      ? `${selectedGitRepos.length} 个仓库：${selectedGitRepos
+                          .map((repo) => `${repo.repo_url}${repo.subdir ? `（${repo.subdir}）` : ''}`)
+                          .join('、')}`
+                      : selectedGitRepos[0]?.repo_url || '未配置'}
+                  </span>
+                </div>
+                <div className="flex min-w-0 items-baseline gap-1.5">
+                  <span className="shrink-0 text-ink-sub">开发工具链</span>
+                  <span className="min-w-0 break-words text-ink">
+                    {selectedTemplate.toolchain?.enabled
+                      ? Object.entries(selectedTemplate.toolchain.tools ?? {})
+                          .map(([tool, version]) => `${tool}@${version}`)
+                          .join('、') || '未选择工具'
+                      : selectedTemplate.toolchain
+                        ? '已关闭'
+                        : '未配置'}
+                  </span>
+                </div>
+              </div>
             </div>
-          ))}
+          ) : null}
           <Collapse
             size="small"
             className="mb-3"
+            activeKey={activeCollapseKeys}
+            onChange={(keys) => setActiveCollapseKeys(Array.isArray(keys) ? keys : keys ? [keys] : [])}
             items={[
               {
                 key: 'git',
-                label: selectedGitRepos.length ? 'Git 覆盖（仅首个仓库）' : 'Git 覆盖（模板未配置仓库）',
-                collapsible: selectedGitRepos.length ? undefined : 'disabled',
-                children: (
-                  <div className="grid gap-3 md:grid-cols-2">
-                    <Form.Item name="git_branch" label="Git 分支">
-                      <Input placeholder={selectedGitRepos[0]?.branch || '使用模板分支'} />
-                    </Form.Item>
-                    <Form.Item name="git_commit" label="Git Commit">
-                      <Input placeholder="可选 Commit" />
-                    </Form.Item>
-                  </div>
+                forceRender: true,
+                label: 'Git 覆盖（可选）',
+                children: selectedTemplate ? (
+                  selectedGitRepos.length === 0 ? (
+                    <div className="text-xs text-ink-sub" data-testid="agentenv-git-template-empty">
+                      当前环境模板未配置 Git 仓库；如需自定义仓库，请在“环境模板”中选择“不预设模板（空白动态环境）”。
+                    </div>
+                  ) : (
+                    <div data-testid="agentenv-git-template-overrides">
+                      {selectedGitRepos.map((repo, index) => (
+                        <Card
+                          className="mb-2"
+                          tone="sunken"
+                          key={`${repo.repo_url}:${repo.subdir ?? ''}:${index}`}
+                          data-testid="agentenv-git-template-repo"
+                        >
+                          <div className="mb-2 grid gap-1 text-xs text-ink-sub">
+                            <div className="break-all text-ink">{repo.repo_url}</div>
+                            {repo.subdir ? <div>子目录：{repo.subdir}</div> : null}
+                            {repo.auth_secret_name ? <div>Git 凭据 Secret：{repo.auth_secret_name}</div> : null}
+                          </div>
+                          <div className="grid gap-3 md:grid-cols-2">
+                            <Form.Item name={['git_repos', index, 'branch']} label="分支">
+                              <Input placeholder={repo.branch || 'main'} />
+                            </Form.Item>
+                            <Form.Item name={['git_repos', index, 'commit']} label="Commit">
+                              <Input placeholder={repo.commit || '可选'} />
+                            </Form.Item>
+                          </div>
+                        </Card>
+                      ))}
+                    </div>
+                  )
+                ) : (
+                  <Form.List name="git_repos">
+                    {(fields, { add, remove }) => (
+                      <>
+                        {fields.map((field) => (
+                          <Card className="mb-2" tone="sunken" key={field.key}>
+                            <div className="grid gap-3 md:grid-cols-2">
+                              <Form.Item
+                                name={[field.name, 'repo_url']}
+                                label="Git 仓库地址"
+                                rules={[{ required: true, whitespace: true, message: '请输入 Git 仓库地址' }]}
+                              >
+                                <Input placeholder="https://..." />
+                              </Form.Item>
+                              <Form.Item name={[field.name, 'branch']} label="分支">
+                                <Input placeholder="main" />
+                              </Form.Item>
+                              <Form.Item name={[field.name, 'commit']} label="Commit">
+                                <Input placeholder="可选" />
+                              </Form.Item>
+                              <Form.Item
+                                name={[field.name, 'subdir']}
+                                label="子目录"
+                                rules={[
+                                  {
+                                    validator: async (_rule, value: string | undefined) => {
+                                      const current = value?.trim() ?? ''
+                                      const rows = (createForm.getFieldValue('git_repos') as EnvironmentGitRepo[] | undefined) ?? []
+                                      const multiple = rows.length > 1
+                                      if (multiple && !current) {
+                                        throw new Error('配置多个 Git 仓库时，每个仓库必须填写唯一的子目录')
+                                      }
+                                      if (current && !isSafeGitSubdir(current)) {
+                                        throw new Error(`Git 仓库子目录不合法：${current}`)
+                                      }
+                                      if (multiple && current && rows.filter((row) => (row?.subdir?.trim() ?? '') === current).length > 1) {
+                                        throw new Error(`Git 仓库子目录重复：${current}`)
+                                      }
+                                    },
+                                  },
+                                ]}
+                              >
+                                <Input placeholder="多仓库必填，例如 frontend" />
+                              </Form.Item>
+                              <Form.Item name={[field.name, 'auth_secret_name']} label="Git 凭据 Secret">
+                                <Input placeholder="可选 Secret 名称" />
+                              </Form.Item>
+                            </div>
+                            <Button danger size="small" onClick={() => remove(field.name)}>
+                              移除仓库
+                            </Button>
+                          </Card>
+                        ))}
+                        <Button size="small" icon={<Plus size={13} />} onClick={() => add({ repo_url: '', branch: 'main' })}>
+                          添加 Git 仓库
+                        </Button>
+                      </>
+                    )}
+                  </Form.List>
                 ),
               },
               {
                 key: 'llm',
+                forceRender: true,
                 label: '模型接入（可选）',
                 children: (
                   <div className="grid gap-3 md:grid-cols-2">
@@ -916,84 +1104,9 @@ export function EnvironmentsView({
                   </div>
                 ),
               },
-            ]}
-          />
-          {selectedTemplate ? (
-            <div className="mb-6" data-testid="agentenv-create-template-summary">
-              <Alert
-                type="info"
-                showIcon
-                title={`模板绑定中间件：${
-                  selectedTemplate.middleware_presets.map((item) => `${item.alias}(${middlewareModeLabel(item.mode)})`).join('、') || '无'
-                }`}
-                description={`模板网络策略 ${networkModeLabel(selectedTemplate.network_policy_spec.mode)}；Git ${
-                  selectedGitRepos.length > 1
-                    ? `${selectedGitRepos.length} 个仓库：${selectedGitRepos
-                        .map((repo) => `${repo.repo_url}${repo.subdir ? `（${repo.subdir}）` : ''}`)
-                        .join('、')}`
-                    : selectedGitRepos[0]?.repo_url || '未配置'
-                }；开发工具链 ${
-                  selectedTemplate.toolchain?.enabled
-                    ? Object.entries(selectedTemplate.toolchain.tools ?? {})
-                        .map(([tool, version]) => `${tool}@${version}`)
-                        .join('、') || '未选择工具'
-                    : selectedTemplate.toolchain
-                      ? '已关闭'
-                      : '未配置'
-                }。`}
-              />
-            </div>
-          ) : null}
-          <div data-testid="agentenv-env-variables">
-            <Section title="环境变量">
-              {(selectedTemplate?.env_schema ?? []).some((item) => !item.group) ? (
-                <Section className="mb-3" title="实例参数">
-                  {(selectedTemplate?.env_schema ?? []).filter((item) => !item.group).map(renderVariable)}
-                </Section>
-              ) : null}
-              {variableGroups.length > 0 && (
-                <Form.Item name="env_groups" label="启用参数组">
-                  <Checkbox.Group
-                    options={variableGroups.map((group) => ({
-                      value: group,
-                      label: group === 'multica' ? 'Multica' : group === 'mesh' ? 'Mesh' : group,
-                    }))}
-                  />
-                </Form.Item>
-              )}
-              {activeGroups.map((group) => {
-                const variables = (selectedTemplate?.env_schema ?? []).filter((item) => item.group === group)
-                return (
-                  <div className="mb-3" key={group} data-testid={`agentenv-env-group-${group}`}>
-                    {variables.map(renderVariable)}
-                  </div>
-                )
-              })}
-              <Form.Item
-                name="env_overrides"
-                label="附加环境变量"
-                extra="每行 KEY=VALUE，允许空值和包含等号的值。键不能重复或覆盖模板字段。"
-                rules={[
-                  {
-                    validator: async (_, value) => {
-                      environmentInputs(
-                        { env_overrides: value },
-                        (selectedTemplate?.env_schema ?? []).map((v) => ({ ...v, required: false })),
-                      )
-                    },
-                  },
-                ]}
-              >
-                <Input.TextArea rows={3} placeholder={'每行一条 KEY=VALUE，例如\nAPI_BASE_URL=http://example.local'} />
-              </Form.Item>
-            </Section>
-          </div>
-          <Collapse
-            size="small"
-            className="mt-3"
-            items={[
               {
                 key: 'middlewares',
+                forceRender: true,
                 label: '初始动态中间件（可选）',
                 children: (
                   <>
@@ -1044,7 +1157,7 @@ export function EnvironmentsView({
                                         label="共享实例"
                                         rules={[{ required: true, message: '请选择共享实例' }]}
                                       >
-                                        <Select options={sharedOptions(middlewareInstances.data?.items ?? [], context.scope)} />
+                                        <Select options={sharedPresetOptions(middlewareInstances.data?.items ?? [], context.scope)} />
                                       </Form.Item>
                                     ) : (
                                       <Form.Item
@@ -1087,6 +1200,57 @@ export function EnvironmentsView({
                   </>
                 ),
               },
+              {
+                key: 'env',
+                forceRender: true,
+                label: '环境变量（可选）',
+                children: (
+                  <div data-testid="agentenv-env-variables">
+                    <Section title="环境变量">
+                      {(selectedTemplate?.env_schema ?? []).some((item) => !item.group) ? (
+                        <Section className="mb-3" title="实例参数">
+                          {(selectedTemplate?.env_schema ?? []).filter((item) => !item.group).map(renderVariable)}
+                        </Section>
+                      ) : null}
+                      {variableGroups.length > 0 && (
+                        <Form.Item name="env_groups" label="启用参数组">
+                          <Checkbox.Group
+                            options={variableGroups.map((group) => ({
+                              value: group,
+                              label: group === 'multica' ? 'Multica' : group === 'mesh' ? 'Mesh' : group,
+                            }))}
+                          />
+                        </Form.Item>
+                      )}
+                      {activeGroups.map((group) => {
+                        const variables = (selectedTemplate?.env_schema ?? []).filter((item) => item.group === group)
+                        return (
+                          <div className="mb-3" key={group} data-testid={`agentenv-env-group-${group}`}>
+                            {variables.map(renderVariable)}
+                          </div>
+                        )
+                      })}
+                      <Form.Item
+                        name="env_overrides"
+                        label="附加环境变量"
+                        extra="每行 KEY=VALUE，允许空值和包含等号的值。键不能重复或覆盖模板字段。"
+                        rules={[
+                          {
+                            validator: async (_, value) => {
+                              environmentInputs(
+                                { env_overrides: value },
+                                (selectedTemplate?.env_schema ?? []).map((v) => ({ ...v, required: false })),
+                              )
+                            },
+                          },
+                        ]}
+                      >
+                        <Input.TextArea rows={3} placeholder={'每行一条 KEY=VALUE，例如\nAPI_BASE_URL=http://example.local'} />
+                      </Form.Item>
+                    </Section>
+                  </div>
+                ),
+              },
             ]}
           />
         </Form>
@@ -1123,8 +1287,11 @@ function isolationTag(row: EnvironmentInstance) {
 
 function environmentStatus(row: EnvironmentInstance) {
   const failure = bootstrapFailure(row)
+  const state = environmentToolchainState(row)
+  const updated = environmentToolchainUpdatedAt(row)
+  const toolchain = state ? [toolchainStateLabel(state), updated && formatDate(updated, true)].filter(Boolean).join(' · ') : '待查询'
   return (
-    <Tag title={failure} color={toneTagColor(environmentStatusTone(row.status))}>
+    <Tag title={[failure, '工具链 · ' + toolchain].filter(Boolean).join(' · ')} color={toneTagColor(environmentStatusTone(row.status))}>
       {failure ? '初始化失败' : statusLabel(row.status)}
     </Tag>
   )

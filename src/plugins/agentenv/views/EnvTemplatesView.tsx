@@ -14,6 +14,7 @@ import {
   Space,
   Switch,
   Tag,
+  Tooltip,
   message,
 } from 'antd'
 import { Copy, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
@@ -52,8 +53,8 @@ import type {
 import { StateBlock } from '../components/StateBlock'
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { toneTagColor } from '@/shell/components/feedback.tsx'
-import { Card, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
-import { sharedReason, sharedOptions, validateSQL } from '../domain/sharing'
+import { Card } from '@/shell/components/primitives.tsx'
+import { sharedReason, sharedPresetOptions, validateSQL } from '../domain/sharing'
 import { providerAvailable } from '../domain/targets'
 interface PresetForm extends MiddlewarePreset {
   spec_json?: string
@@ -90,7 +91,7 @@ interface TemplateFormValues {
   default_ttl_minutes: number
 }
 
-const FALLBACK_RUNTIME_IMAGE = 'docker-hub.gitee.work/gitee-test/agentenv-runtime-ubuntu:v0.1.3'
+const FALLBACK_RUNTIME_IMAGE = 'docker-hub.gitee.work/gitee-test/agentenv-runtime-ubuntu:v0.1.5'
 
 const defaultDynamicMiddlewarePolicy: DynamicMiddlewarePolicy = {
   enabled: true,
@@ -509,37 +510,70 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
               fixed: 'left',
               onHeaderCell: () => ({ style: { background: 'var(--color-surface)' } }),
               render: (value: string, row) => (
-                <div className="flex items-center gap-1">
-                  <span className="truncate" title={value}>
-                    {value}
-                  </span>
-                  {row.agent_cli_config?.builtin ? <Tag color={toneTagColor('info')}>预制</Tag> : null}
-                </div>
+                <Tooltip title={value}>
+                  <div className="flex min-w-0 items-center gap-1">
+                    <span className="min-w-0 truncate" title={value}>
+                      {value}
+                    </span>
+                    {row.agent_cli_config?.builtin ? (
+                      <Tag className="shrink-0" color={toneTagColor('info')}>
+                        预制
+                      </Tag>
+                    ) : null}
+                  </div>
+                </Tooltip>
               ),
             },
             {
               title: 'Runtime 镜像',
               dataIndex: 'runtime_image',
               minWidth: 160,
-              render: (value: string) => <span className="font-mono">{value}</span>,
+              render: (value: string) => (
+                <Tooltip title={value}>
+                  <span className="block truncate font-mono" title={value}>
+                    {value}
+                  </span>
+                </Tooltip>
+              ),
             },
             {
               title: '工具链',
               key: 'toolchain',
               minWidth: 170,
               render: (_value, row) => {
-                if (!row.toolchain) return <span className="text-ink-weak">未配置</span>
+                if (!row.toolchain) {
+                  return (
+                    <Tooltip title="未配置">
+                      <Tag>未配置</Tag>
+                    </Tooltip>
+                  )
+                }
                 const entries = toolchainEntries(row.toolchain)
-                if (!row.toolchain.enabled) return <Tag>已关闭</Tag>
-                if (!entries.length) return <Tag>未选择工具</Tag>
+                if (!row.toolchain.enabled) {
+                  return (
+                    <Tooltip title="已关闭">
+                      <Tag>已关闭</Tag>
+                    </Tooltip>
+                  )
+                }
+                if (!entries.length) {
+                  return (
+                    <Tooltip title="未选择工具">
+                      <Tag>未选择工具</Tag>
+                    </Tooltip>
+                  )
+                }
+                const label = entries.map(({ tool, version }) => `${tool}@${version}`).join('、')
                 return (
-                  <Space size={[4, 4]} wrap>
-                    {entries.map(({ tool, version }) => (
-                      <Tag key={tool}>
-                        {tool}@{version}
-                      </Tag>
-                    ))}
-                  </Space>
+                  <Tooltip title={label}>
+                    <div className="flex min-w-0 items-center gap-1 overflow-hidden" title={label}>
+                      {entries.map(({ tool, version }) => (
+                        <Tag key={tool} className="m-0 shrink-0">
+                          {tool}@{version}
+                        </Tag>
+                      ))}
+                    </div>
+                  </Tooltip>
                 )
               },
             },
@@ -1054,78 +1088,85 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
             ]}
           />
 
-          <Panel className="mb-3">
-            <PanelBody>
-              <Section title="中间件预设">
-                <Form.List name="middleware_presets">
-                  {(fields, { add, remove }) => (
-                    <>
-                      {fields.map((field) => (
-                        <Card className="mb-2" tone="sunken" key={field.key}>
-                          <div className="grid gap-3 md:grid-cols-2">
-                            <Form.Item name={[field.name, 'alias']} label="Alias" rules={[{ required: true, message: '请输入 Alias' }]}>
-                              <Input placeholder="mysql" />
-                            </Form.Item>
-                            <Form.Item name={[field.name, 'mode']} label="模式">
-                              <Select
-                                options={[
-                                  { value: 'dedicated', label: '独占（dedicated）' },
-                                  { value: 'shared_attached', label: '共享挂载（shared_attached）' },
-                                ]}
-                              />
-                            </Form.Item>
-                            <Form.Item noStyle shouldUpdate>
-                              {({ getFieldValue }) =>
-                                getFieldValue(['middleware_presets', field.name, 'mode']) === 'shared_attached' ? (
-                                  <Form.Item
-                                    name={[field.name, 'shared_instance_id']}
-                                    label="共享实例"
-                                    rules={[{ required: true, message: '请选择可用共享实例' }]}
-                                  >
-                                    <Select options={sharedOptions(instances.data?.items ?? [], context.scope)} />
-                                  </Form.Item>
-                                ) : (
-                                  <Form.Item
-                                    name={[field.name, 'template_name']}
-                                    label="模板名称"
-                                    rules={[{ required: true, message: '请选择模板' }]}
-                                  >
-                                    <Select
-                                      showSearch
-                                      loading={middlewareKits.isLoading}
-                                      options={middlewareKits.data?.items.map((item) => ({ value: item.name }))}
-                                    />
-                                  </Form.Item>
-                                )
-                              }
-                            </Form.Item>
-                            <Form.Item name={[field.name, 'reset_hook']} label="Reset Hook">
-                              <Input placeholder="可选" />
-                            </Form.Item>
-                          </div>
-                          {presetDraft?.[field.name]?.mode !== 'shared_attached' && (
-                            <Form.Item name={[field.name, 'spec_json']} label="Spec Override（JSON 对象）">
-                              <Input.TextArea rows={2} placeholder='{"node_port":0}' />
-                            </Form.Item>
-                          )}
-                          <Button danger size="small" onClick={() => remove(field.name)}>
-                            移除预设
-                          </Button>
-                        </Card>
-                      ))}
-                      <Button
-                        size="small"
-                        icon={<Plus size={13} />}
-                        onClick={() => add({ alias: 'mysql', mode: 'dedicated', template_name: 'mysql' })}
-                      >
-                        添加中间件预设
-                      </Button>
-                    </>
-                  )}
-                </Form.List>
-              </Section>
-            </PanelBody>
-          </Panel>
+          <Collapse
+            size="small"
+            className="mb-3"
+            items={[
+              {
+                key: 'middleware_presets',
+                forceRender: true,
+                label: '中间件预设（可选）',
+                children: (
+                  <Form.List name="middleware_presets">
+                    {(fields, { add, remove }) => (
+                      <>
+                        {fields.map((field) => (
+                          <Card className="mb-2" tone="sunken" key={field.key}>
+                            <div className="grid gap-3 md:grid-cols-2">
+                              <Form.Item name={[field.name, 'alias']} label="Alias" rules={[{ required: true, message: '请输入 Alias' }]}>
+                                <Input placeholder="mysql" />
+                              </Form.Item>
+                              <Form.Item name={[field.name, 'mode']} label="模式">
+                                <Select
+                                  options={[
+                                    { value: 'dedicated', label: '独占（dedicated）' },
+                                    { value: 'shared_attached', label: '共享挂载（shared_attached）' },
+                                  ]}
+                                />
+                              </Form.Item>
+                              <Form.Item noStyle shouldUpdate>
+                                {({ getFieldValue }) =>
+                                  getFieldValue(['middleware_presets', field.name, 'mode']) === 'shared_attached' ? (
+                                    <Form.Item
+                                      name={[field.name, 'shared_instance_id']}
+                                      label="共享实例"
+                                      rules={[{ required: true, message: '请选择可用共享实例' }]}
+                                    >
+                                      <Select options={sharedPresetOptions(instances.data?.items ?? [], context.scope)} />
+                                    </Form.Item>
+                                  ) : (
+                                    <Form.Item
+                                      name={[field.name, 'template_name']}
+                                      label="模板名称"
+                                      rules={[{ required: true, message: '请选择模板' }]}
+                                    >
+                                      <Select
+                                        showSearch
+                                        loading={middlewareKits.isLoading}
+                                        options={middlewareKits.data?.items.map((item) => ({ value: item.name }))}
+                                      />
+                                    </Form.Item>
+                                  )
+                                }
+                              </Form.Item>
+                              <Form.Item name={[field.name, 'reset_hook']} label="Reset Hook">
+                                <Input placeholder="可选" />
+                              </Form.Item>
+                            </div>
+                            {presetDraft?.[field.name]?.mode !== 'shared_attached' && (
+                              <Form.Item name={[field.name, 'spec_json']} label="Spec Override（JSON 对象）">
+                                <Input.TextArea rows={2} placeholder='{"node_port":0}' />
+                              </Form.Item>
+                            )}
+                            <Button danger size="small" onClick={() => remove(field.name)}>
+                              移除预设
+                            </Button>
+                          </Card>
+                        ))}
+                        <Button
+                          size="small"
+                          icon={<Plus size={13} />}
+                          onClick={() => add({ alias: 'mysql', mode: 'dedicated', template_name: 'mysql' })}
+                        >
+                          添加中间件预设
+                        </Button>
+                      </>
+                    )}
+                  </Form.List>
+                ),
+              },
+            ]}
+          />
 
           <Collapse
             size="small"

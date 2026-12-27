@@ -20,7 +20,7 @@ function ellipsisColumns<RecordType>(
         return {
           ...cellProps,
           tabIndex: cellProps?.tabIndex ?? 0,
-          title: '按 Enter 或点击查看并复制完整内容',
+          title: cellProps?.title ?? '按 Enter 或点击查看并复制完整内容',
           onKeyDown: (event) => {
             cellProps?.onKeyDown?.(event)
             if (!event.defaultPrevented && event.key === 'Enter' && event.target === event.currentTarget)
@@ -37,8 +37,8 @@ function ellipsisColumns<RecordType>(
           },
           onMouseEnter: (event) => {
             cellProps?.onMouseEnter?.(event)
-            const fullText = event.currentTarget.innerText.replace(/\s+/g, ' ').trim()
-            if (fullText) event.currentTarget.title = fullText
+            const fullText = (event.currentTarget.innerText || event.currentTarget.textContent || '').replace(/\s+/g, ' ').trim()
+            if (fullText && !cellProps?.title) event.currentTarget.title = fullText
           },
         }
       },
