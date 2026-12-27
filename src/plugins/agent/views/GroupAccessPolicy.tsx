@@ -581,7 +581,7 @@ export function GroupAccessPolicy({
                         rules={[{ required: true, message: '请选择操作' }]}
                       >
                         <Select
-                          showSearch
+                          showSearch={{ optionFilterProp: ['label', 'value'] }}
                           options={OPERATION_OPTIONS}
                           placeholder="选择操作"
                           data-test={`operation-limit-operation-${field.name}`}

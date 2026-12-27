@@ -87,6 +87,27 @@ test('editing group information preserves its members and linked Helm release, w
   await expect(dialog.getByRole('button', { name: '确认删除' })).toBeDisabled()
 })
 
+test('operation limits can be found by the displayed name and the API operation', async ({ page }) => {
+  await openGroups(page)
+  await page.locator('[data-test="open-group-rules"]').click()
+  await page.locator('[data-test="group-rule-operations"]').click()
+  await page.locator('[data-test="edit-group-operation-limits"]').click()
+  const dialog = page.getByRole('dialog', { name: /编辑操作上限/ })
+  await dialog.locator('[data-test="add-operation-limit"]').click()
+  const input = dialog.locator('[data-test="operation-limit-operation-0"] input')
+  const option = page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: /^重启$/ })
+  for (const query of ['restart', '重启']) {
+    await input.fill(query)
+    await expect(option).toBeVisible()
+  }
+  await option.click()
+  await dialog.getByRole('button', { name: /保\s*存/ }).click()
+  await page.getByRole('button', { name: '确认更新' }).click()
+  await expect(dialog).toBeHidden()
+  await page.locator('[data-test="back-to-resources"]').click()
+  await expect(page.locator('[data-test="group-rule-summary"]')).toContainText('禁止重启')
+})
+
 test('group write permissions are independent from membership rights', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('kubecube-mock-deny-group-patch', '1')
