@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Form, Input, Modal, Select, Table, Tag, Tooltip, Typography, message } from 'antd'
 import { ChevronRight, Plus, RefreshCw, Search } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import type { AgentMemberView, ResourceGroup } from '@/types/agent'
+import type { ResourceGroup } from '@/types/agent'
 import type { AgentApi } from '@/api/agent'
 import { namespaceApi } from '@/api/cluster'
 import { agentGroupsQueryKey, agentListsAllNamespaces, listGroupsForScope, type AgentScope } from '../scope'
@@ -62,7 +62,6 @@ export function MemberList({
   showHint = true,
   className,
   restricted = false,
-  onAccessResource,
 }: {
   api: AgentApi
   group: ResourceGroup
@@ -74,8 +73,6 @@ export function MemberList({
   className?: string
   /** A namespace-grain workspace runs no environment anchors; ordinary resources remain declarable. */
   restricted?: boolean
-  /** Open the session wizard prefilled to one member for single-resource AI access. */
-  onAccessResource?: (member: AgentMemberView) => void
 }) {
   const namespace = group.metadata.namespace || ''
   const groupCluster = cluster || group.spec.cluster || ''
@@ -469,21 +466,6 @@ export function MemberList({
               width: 130,
               render: (_, row) => (
                 <div className="flex flex-wrap items-center gap-1">
-                  {onAccessResource ? (
-                    <Button
-                      type="link"
-                      size="small"
-                      aria-label={'接入 AI · ' + row.kind + '/' + row.name}
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        onAccessResource(row)
-                      }}
-                      data-member-access={row.uid || row.kind + '/' + row.name}
-                      data-test={`member-access-${row.kind}-${row.name}`}
-                    >
-                      {showHint ? '进入详情并接入' : '接入 AI'}
-                    </Button>
-                  ) : null}
                   {canRelease(row.class, row.kind) ? (
                     <Tooltip title={releaseBlockedReason || undefined}>
                       <Button
@@ -648,7 +630,7 @@ export function ResourceGroupsView({
   scope: AgentScope
   /** A namespace-grain workspace fixes the cluster and the readonly default mode. */
   restricted?: boolean
-  onOpenDetail: (group: ResourceGroup, focus?: string) => void
+  onOpenDetail: (group: ResourceGroup) => void
   createOpen: boolean
   onCreateOpenChange: (open: boolean) => void
 }) {
@@ -785,7 +767,7 @@ export function ResourceGroupsView({
         <PanelToolbar
           start={
             <Typography.Text type="secondary">
-              {listingAll ? '当前显示全部空间的资源组，新建前请先选择空间。' : '点击资源组，管理成员、会话和 AI 接入。'}
+              {listingAll ? '当前显示全部空间的资源组，新建前请先选择空间。' : '点击资源组，查看状态并管理成员和权限。'}
             </Typography.Text>
           }
           end={
@@ -845,10 +827,6 @@ export function ResourceGroupsView({
             onClick: () => onOpenDetail(record),
           })}
           expandable={{
-            // The member list is the group's own fact, so the expand icon opens
-            // it beside the row for a quick look. The group's name opens the
-            // group's page, where members, sessions and AI onboarding sit
-            // together.
             expandedRowClassName: () => 'resource-group-members-row',
             expandedRowKeys: filters.rows,
             onExpandedRowsChange: (keys) => setFilters({ ...filters, rows: keys.map(String) }),
@@ -874,7 +852,6 @@ export function ResourceGroupsView({
                 cluster={record.spec.cluster || scope.cluster}
                 restricted={restricted}
                 className="member-list-expanded"
-                onAccessResource={(row) => onOpenDetail(record, 'member:' + (row.uid || row.kind + '/' + row.name))}
                 onChanged={() => setWatchUntil(Date.now() + 35_000)}
               />
             ),
@@ -982,7 +959,7 @@ export function ResourceGroupsView({
           title="资源组把要交给 AI 使用的对象圈在一起"
           description={
             restricted
-              ? `受限工作空间不运行环境锚点，不能绑定环境；创建组后可以添加普通 Kubernetes 或自定义资源，并创建只读会话。资源组将创建于受限工作空间 ${scope.cluster} / ${scope.namespace}。`
+              ? `受限工作空间不运行环境锚点，不能绑定环境；创建组后可以添加普通 Kubernetes 或自定义资源。资源组将创建于受限工作空间 ${scope.cluster} / ${scope.namespace}。`
               : `把要交给 AI 使用的环境锚点、Kubernetes 资源或自定义资源加入组；例如绑定在线商城的环境锚点，环境及其资源会随锚点纳入。资源组将创建于 ${selectedCluster} / ${scope.namespace}。`
           }
         />
@@ -1024,7 +1001,7 @@ export function ResourceGroupsView({
             <Input placeholder="如 在线商城" />
           </Form.Item>
           <Form.Item name="description" label="描述">
-            <Input.TextArea rows={2} placeholder="这个资源组供什么会话使用" />
+            <Input.TextArea rows={2} placeholder="说明资源组的用途" />
           </Form.Item>
           {restricted ? (
             <>

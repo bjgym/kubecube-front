@@ -5,6 +5,7 @@ import { Alert, Button, Collapse, Drawer, Input, Modal, Space, Typography } from
 import { ArrowRight, Bot, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import {
+  assistantTarget,
   confirmationOf,
   describeToolOutcome,
   formatToolOutcomeDetail,
@@ -140,7 +141,7 @@ export function PlatformAssistant({
       // A prepare_* tool answers the form to open instead of performing the
       // write. The navigation metadata normally carries that path; when only the
       // structured confirmation is present, open its consolePath explicitly.
-      const target = outcome.navigation ?? (confirmation ? { path: confirmation.consolePath, label: confirmation.summary } : null)
+      const target = assistantTarget(outcome.navigation, confirmation)
       const prefill = outcome.navigation?.prefill ?? confirmation?.prefill
       if (outcome.ok && target) {
         opened = await ctx.router.navigate(target.path)

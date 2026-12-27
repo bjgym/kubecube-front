@@ -1,6 +1,7 @@
+import type { Context } from '@deepseek-ai/cordis'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Typography } from 'antd'
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import { PageHeader } from '@/shell/components/PageHeader.tsx'
 import { LoadingState } from '@/shell/components/feedback.tsx'
@@ -20,7 +21,7 @@ import {
   type AgentTab,
 } from '@/domain/agent-navigation'
 import { AgentGrainNotice, AgentGrainUnsupportedTabNotice } from './GrainNotice'
-import { agentConsolePath, agentGroupDetailPath, agentTabPath } from './paths'
+import { agentConsolePath, agentGroupDetailPath, agentGroupSessionsPath, agentTabPath } from './paths'
 import { agentGroupsQueryKey, agentListsAllNamespaces, listGroupsForScope, type AgentScope } from './scope'
 import { AgentGuide } from './views/AgentGuide'
 import { ApprovalsView } from './views/ApprovalsView'
@@ -31,31 +32,22 @@ import { SessionsManagementView } from './views/SessionsManagementView'
 export type { AgentTab } from '@/domain/agent-navigation'
 export type { AgentScope } from './scope'
 
-/**
- * 智能体申请中心.
- *
- * Three sidebar entries tell one story: a resource group owns its members,
- * default read scope and sessions; approvals is where requests are decided;
- * policies holds the administrator guardrails. Extra authorizations and the
- * default-approval policy belong to the session object that holds them, so
- * they are managed from that session rather than from a top-level surface.
- */
 export function AgentConsole({
+  ctx,
   api,
   scope,
   search = '',
   surface,
-  onNavigate,
   restricted = false,
   scopeReady = true,
 }: {
+  ctx: Context
   api: AgentApi
   scope: AgentScope
   /** The current query string; approval and request selection are URL state. */
   search?: string
   /** The surface the active sidebar entry names; the root page falls back to the query. */
   surface?: AgentTab
-  onNavigate?: (path: string) => void
   /** The current cluster is a namespace-grain member: readonly sessions and groups only. */
   restricted?: boolean
   /**
@@ -77,56 +69,50 @@ export function AgentConsole({
   // A grain workspace has no authorization or approval queue. A bookmark that
   // still names one keeps its URL but opens an unsupported notice instead of
   // calling a read the backend would refuse.
-  const grainUnsupportedTab = restricted ? (surface ? (surface === 'groups' ? null : surface) : agentGrainUnsupportedTab(search)) : null
+  const grainUnsupportedTab = restricted
+    ? surface
+      ? surface === 'policies' || surface === 'approvals'
+        ? surface
+        : null
+      : agentGrainUnsupportedTab(search)
+    : null
   const clusterReady = Boolean(scope.cluster)
   const allNamespaces = agentListsAllNamespaces(scope)
   // The approval queue still waits for a workspace bookmark to finish loading.
   // Under 全部空间 the namespace is empty, so only scopeReady releases it.
   const workspaceReady = clusterReady && Boolean(scope.namespace)
   const [createGroupOpen, setCreateGroupOpen] = useState(false)
-  const navigate = useCallback(
-    (path: string) => {
-      if (onNavigate) {
-        onNavigate(path)
-        return
-      }
-      // A console rendered without a router (a component test, for instance) can
-      // still navigate through the browser's History API.
-      window.history.pushState({}, '', path)
-      window.dispatchEvent(new PopStateEvent('popstate'))
-    },
-    [onNavigate],
-  )
-
-  // The old sessions tab named its group in the query. Sessions now live on the
-  // group's own page, so an old bookmark opens that page instead of a dead tab.
+  const navigate = (path: string) => void ctx.router.navigate(path, { preserveQuery: false })
   const rawParams = new URLSearchParams(search.replace(/^\?/, ''))
   const requestedTab = rawParams.get('tab')
   const legacyGroup = agentGroupFromSearch(search)
   const workspaceRequested = Boolean(rawParams.get('cluster') || rawParams.get('namespace'))
-  const legacySessions =
+  // Old root bookmarks used the same group parameter for two different pages.
+  const legacyLink =
     !surface && !grainUnsupportedTab && Boolean(legacyGroup) && (!requestedTab || requestedTab === 'groups' || requestedTab === 'sessions')
   const legacyNamespace = rawParams.get('namespace') || scope.namespace
   useEffect(() => {
-    if (!legacySessions) return
-    if (legacyGroup && legacyNamespace) {
-      navigate(agentGroupDetailPath(legacyNamespace, legacyGroup, agentSearchWith(search, { tab: null, group: null })))
-    } else {
-      navigate(agentTabPath('groups', search, { group: null }))
-    }
-  }, [legacySessions, legacyGroup, legacyNamespace, search, navigate])
+    if (!legacyLink) return
+    const target =
+      requestedTab === 'sessions'
+        ? agentGroupSessionsPath(search, legacyNamespace, legacyGroup)
+        : legacyNamespace
+          ? agentGroupDetailPath(legacyNamespace, legacyGroup, agentSearchWith(search, { tab: null, group: null }))
+          : agentTabPath('groups', search, { group: null })
+    void ctx.router.replace(target, { preserveQuery: false })
+  }, [ctx, legacyLink, requestedTab, legacyGroup, legacyNamespace, search])
 
   const groups = useQuery({
     queryKey: agentGroupsQueryKey(scope),
     queryFn: () => listGroupsForScope(api, scope),
-    enabled: clusterReady && activeTab === 'groups' && !legacySessions && !grainUnsupportedTab,
+    enabled: clusterReady && activeTab === 'groups' && !legacyLink && !grainUnsupportedTab,
   })
   const openDetail = (group: ResourceGroup, focus?: string) =>
     navigate(
       agentGroupDetailPath(
         group.metadata.namespace || scope.namespace,
         group.metadata.name,
-        agentSearchWith(search, { focus: focus || null }),
+        agentSearchWith(search, { focus: focus || null, group: null, view: null, session: null, sessionUID: null }),
       ),
     )
   // A legacy /control/agent bookmark keeps its root path while its query
@@ -136,18 +122,20 @@ export function AgentConsole({
     navigate(surface ? agentTabPath(tab, search, updates) : agentConsolePath(search, { tab, ...updates }))
   }
 
-  if (legacySessions) return <LoadingState text="正在打开资源组" />
+  if (legacyLink) return <LoadingState text={requestedTab === 'sessions' ? '正在打开会话管理' : '正在打开资源组'} />
 
   const descriptions: Record<AgentTab, string> = {
     groups: '用资源组限定 AI 可读取的对象范围。',
     policies: '按部署环境配置变更单的审批人数。',
-    sessions: manager
-      ? '创建租户级、项目级或资源组级会话，配置权限并签发接入配置。'
-      : '创建并接入自己的会话，配置默认审批、资源类型规则与具体资源例外。',
+    sessions: restricted
+      ? '选择资源组，管理只读会话和 AI 接入配置。'
+      : manager
+        ? '创建租户级、项目级或资源组级会话，配置权限并签发接入配置。'
+        : '创建并接入自己的会话，配置默认审批、资源类型规则与具体资源例外。',
     approvals: reviewerOnly
       ? '查看并处理 AI 提交的权限申请。审批人账号不参与修改申请的审批。'
       : manager
-        ? '按类型查看申请。要调整默认审批方式，请前往资源组详情，在会话行选择「审批策略」。'
+        ? '按类型查看申请。要调整默认审批方式，请在「会话管理」中选择资源组，再选择会话的「审批策略」。'
         : '查看并处理自己的 AI 会话提交的修改申请。',
   }
 
@@ -157,7 +145,7 @@ export function AgentConsole({
         title="智能体申请中心"
         description={
           <>
-            {restricted ? '在资源组内创建只读会话，签发 AI 接入配置。' : descriptions[activeTab]}
+            {descriptions[activeTab]}
             {clusterReady ? (
               <span className="mt-1 block">
                 当前范围{' '}
@@ -168,7 +156,7 @@ export function AgentConsole({
                 {allNamespaces ? (
                   <>
                     <Typography.Text strong>全部空间</Typography.Text>
-                    。资源组会列出当前范围的全部空间；新建前请先选择空间。
+                    {activeTab === 'groups' ? '。资源组会列出当前范围的全部空间；新建前请先选择空间。' : null}
                   </>
                 ) : scope.namespace ? (
                   <Typography.Text className="inline-block max-w-full" code>
@@ -193,7 +181,7 @@ export function AgentConsole({
       {restricted && !grainUnsupportedTab ? <AgentGrainNotice /> : null}
       {grainUnsupportedTab ? (
         <AgentGrainUnsupportedTabNotice
-          tab={grainUnsupportedTab === 'sessions' ? 'sessions' : grainUnsupportedTab === 'policies' ? 'policies' : 'approvals'}
+          tab={grainUnsupportedTab}
           onBackToGroups={() => navigate(agentTabPath('groups', search, { approval: null, request: null }))}
         />
       ) : (
@@ -212,16 +200,13 @@ export function AgentConsole({
               }
             />
           ) : null}
-          {activeTab === 'sessions' ? (
+          {activeTab === 'sessions' && (!workspaceRequested || scopeReady) ? (
             <SessionsManagementView
               key={[rawParams.get('session'), rawParams.get('sessionUID')].join('/')}
               api={api}
+              ctx={ctx}
               scope={{ ...scope, restricted }}
-              filterGroup={
-                rawParams.get('group')
-                  ? { name: rawParams.get('group') || '', namespace: rawParams.get('namespace') || scope.namespace }
-                  : undefined
-              }
+              search={search}
               onNavigate={navigate}
             />
           ) : null}
@@ -233,7 +218,7 @@ export function AgentConsole({
                   restricted={restricted}
                   createDisabled={!scope.namespace}
                   onCreateGroup={() => setCreateGroupOpen(true)}
-                  onOpenGroup={(group) => openDetail(group, group.status?.phase === 'Ready' ? 'sessions' : 'members')}
+                  onOpenGroup={(group) => openDetail(group, 'members')}
                 />
               ) : null}
               <ResourceGroupsView

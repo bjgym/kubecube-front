@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 
 const pageErrors = new WeakMap<Page, string[]>()
 const scope = 'tenant=digital-retail&project=online-business&cluster=production-shanghai&namespace=online-shop'
+const groupSessionsPath = `/control/agent/sessions?view=group&group=shop-web&${scope}`
 
 test.beforeEach(async ({ page }) => {
   const errors: string[] = []
@@ -926,17 +927,17 @@ test('the agent centre explains the setup flow before asking for its parts', asy
   const guide = page.locator('[data-test="agent-guide"]')
   await expect(guide).toBeVisible()
   await expect(guide.getByText('使用流程', { exact: true })).toBeVisible()
-  // The fixture's group is ready, so the next action opens it to create a
-  // session and connect an AI client in one place.
   const action = guide.locator('[data-test="agent-guide-action"]')
-  await expect(action).toContainText('打开资源组，创建会话')
+  await expect(action).toContainText('查看组成员')
   await expect(guide.getByText('建资源组', { exact: true })).toBeVisible()
   await expect(guide.getByText('添加成员', { exact: true })).toBeVisible()
-  await expect(guide.getByText('建会话并接入 AI', { exact: true })).toBeVisible()
-  await expect(guide.getByText('按需授权与审批', { exact: true })).toBeVisible()
+  await expect(guide.getByText('检查状态', { exact: true })).toBeVisible()
+  await expect(guide).not.toContainText('会话')
   await action.click()
   await expect(page).toHaveURL(/\/control\/agent\/resource-groups\/online-shop\/shop-web/)
+  expect(new URL(page.url()).searchParams.get('focus')).toBe('members')
   await expect(page.getByRole('heading', { name: '在线商城', exact: true })).toBeVisible()
+  await expect(page.locator('[data-test="group-members"]')).toBeVisible()
 })
 
 test('an empty workspace starts its guide at creating the first resource group', async ({ page }) => {
@@ -989,6 +990,7 @@ test('agent group page names the declared members and the derived ones', async (
   await expect(list.locator('tr[data-row-key="AgentEnvironment/env-shop-web-prod"]')).toContainText('手动添加')
   await expect(list.locator('tr[data-row-key="AgentEnvironment/env-shop-web-prod"]')).toContainText('在线商城生产环境')
   await expect(list.locator('tr[data-row-key="AgentEnvironment/env-shop-web-prod"]')).toContainText('env-shop-web-prod')
+  await expect(list.getByRole('button', { name: /接入/ })).toHaveCount(0)
   await expect(list.locator('tr[data-row-key="Deployment/shop-web"]')).toHaveCount(0)
   const fold = list.getByRole('button', { name: '展开 AgentEnvironment/env-shop-web-prod 的自动纳入成员', exact: true })
   await expect(fold).toHaveAttribute('aria-expanded', 'false')
@@ -1038,14 +1040,14 @@ test('a resource group has a page of its own with its observed facts', async ({ 
   // The member list is the same surface the list row expands into.
   await expect(page.locator('[data-test="member-list"]')).toBeVisible()
   await expect(page.locator('[data-test="member-list"] tr[data-row-key="AgentEnvironment/env-shop-web-prod"]')).toContainText('手动添加')
-  // Members, sessions and the onboarding wizard share this page; a reader no
-  // longer has to know that sessions used to live under another top-level tab.
-  await expect(page.getByRole('heading', { name: 'AI 会话与接入', exact: true })).toBeVisible()
-  await expect(page.locator('tr').filter({ hasText: 'sess-audit-readonly' }).first()).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'AI 会话与接入', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /定位会话|新建会话|接入 AI/ })).toHaveCount(0)
+  await expect(page.locator('[data-member-access]')).toHaveCount(0)
+  await expect(page.locator('tr').filter({ hasText: 'sess-audit-readonly' })).toHaveCount(0)
   await screenshot(page, 'agent-group-detail')
 })
 
-test('a resource group opens from the list into a single workspace, and the old session link follows it', async ({ page }) => {
+test('opening and reloading a resource group keeps its members separate from sessions', async ({ page }) => {
   await login(page, `/control/agent/resource-groups?${scope}`)
   const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
   // The whole row opens the group, not just the name link.
@@ -1053,27 +1055,52 @@ test('a resource group opens from the list into a single workspace, and the old 
   await expect(page).toHaveURL(/\/control\/agent\/resource-groups\/online-shop\/shop-web/)
   await expandAdvancedConfiguration(page)
   await expect(page.getByRole('heading', { name: '在线商城', exact: true })).toBeVisible()
-  await expect(page.locator('tr').filter({ hasText: 'sess-audit-readonly' }).first()).toBeVisible()
-  await expect(page.getByRole('button', { name: '新建会话', exact: true })).toBeVisible()
+  await expect(page.locator('[data-test="group-members"]')).toBeVisible()
+  await expect(page.locator('[data-test="create-session"]')).toHaveCount(0)
 
   // The group page is URL state, so a reload stays on the same view.
   await page.reload()
   await expect(page.getByRole('heading', { name: '在线商城', exact: true })).toBeVisible()
   await expandAdvancedConfiguration(page)
-  await expect(page.locator('tr').filter({ hasText: 'sess-audit-readonly' }).first()).toBeVisible()
+  await expect(page.locator('[data-test="group-members"]')).toBeVisible()
+  await expect(page.locator('#agent-group-sessions')).toHaveCount(0)
+})
 
-  // Group-scoped session bookmarks still open the group's workspace.
-  await page.goto(`/control/agent?tab=sessions&group=shop-web&${scope}`)
-  await expect(page).toHaveURL(/\/control\/agent\/resource-groups\/online-shop\/shop-web/)
-  await expect(page.getByRole('heading', { name: '在线商城', exact: true })).toBeVisible()
-  await expandAdvancedConfiguration(page)
-  await expect(page.locator('tr').filter({ hasText: 'sess-audit-readonly' }).first()).toBeVisible()
+for (const bookmark of [
+  '/control/agent?tab=sessions&group=shop-web',
+  '/control/agent/resource-groups/online-shop/shop-web?focus=sessions',
+]) {
+  test(`legacy session bookmark ${bookmark} opens session management with the original group and scope`, async ({ page }) => {
+    await login(page, `${bookmark}&${scope}`)
+    await expect(page).toHaveURL(/\/control\/agent\/sessions\?/)
+    const params = new URL(page.url()).searchParams
+    for (const [key, value] of new URLSearchParams(scope)) expect(params.get(key)).toBe(value)
+    expect(params.get('group')).toBe('shop-web')
+    expect(params.get('view')).toBe('group')
+    expect(params.has('tab')).toBe(false)
+    expect(params.has('focus')).toBe(false)
+    await expect(page.locator('tr').filter({ hasText: 'sess-audit-readonly' }).first()).toBeVisible()
+    await expect(page.locator('[data-test="create-session"]')).toBeVisible()
+    await expect(page.locator('[data-test="group-members"]')).toHaveCount(0)
+  })
+}
 
-  await page.goto(`/control/agent/sessions?group=shop-web&${scope}`)
+test('the unified session list can clear a filter and switch to group actions without leaving sessions', async ({ page }) => {
+  await login(page, `/control/agent/sessions?group=shop-web&${scope}`)
   await expect(page).toHaveURL(/\/control\/agent\/sessions\?/)
   await expect(page.getByText('仅显示资源组 shop-web 的会话')).toBeVisible()
   await page.getByRole('button', { name: '查看全部会话' }).click()
   await expect(page).not.toHaveURL(/[?&]group=/)
+  const row = page.locator('tr[data-row-key]').filter({ hasText: 'sess-group-env-dev' })
+  await row.getByRole('button', { name: '管理组内会话' }).click()
+  await expect(page).toHaveURL(/\/control\/agent\/sessions\?.*group=shop-web/)
+  await expect(page.locator('[data-test="create-session"]')).toBeVisible()
+  await expect(page.locator('[data-test="open-session-wizard"]')).toHaveCount(0)
+  await page.getByRole('button', { name: '查看全部会话' }).click()
+  await expect(row).toBeVisible()
+  await expect(page.locator('[data-test="open-session-wizard"]')).toBeVisible()
+  await expect(page.locator('[data-test="create-session"]')).toHaveCount(0)
+  for (const [key, value] of new URLSearchParams(scope)) expect(new URL(page.url()).searchParams.get(key)).toBe(value)
 })
 
 test('the agent centre switches surfaces from the sidebar and keeps approval state in the URL', async ({ page }) => {
@@ -1302,18 +1329,16 @@ test('write actions pre-check the authorization the API enforces', async ({ page
   await expect(groupDialog.getByRole('button', { name: /创\s*建/ })).toBeDisabled()
   await groupDialog.getByRole('button', { name: /取\s*消/ }).click()
 
-  // Member release and session creation on the group.
+  // Member release is checked on the group and creation on the session page.
   const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
   await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
   const list = page.locator('[data-test="member-list"]')
   await expect(list.getByText('没有移除成员的权限')).toBeVisible()
   await expect(list.getByRole('button', { name: '移除', exact: true }).first()).toBeDisabled()
 
-  await row.getByRole('button', { name: 'shop-web', exact: true }).click()
-  await expandAdvancedConfiguration(page)
+  await page.goto(groupSessionsPath)
   await expect(page.getByText('没有新建会话的权限')).toBeVisible()
   await expect(page.getByRole('button', { name: '新建会话', exact: true })).toBeDisabled()
-  await page.getByRole('button', { name: '返回列表', exact: true }).click()
 })
 
 test('a reviewer-only account lands on its permission request queue without a workspace', async ({ page }) => {
@@ -1342,11 +1367,7 @@ test('a reviewer-only account lands on its permission request queue without a wo
 })
 
 test('agent session flow creates a session and reveals its token once', async ({ page }) => {
-  await login(page, `/control/agent/resource-groups?${scope}`)
-  // Exercise the group-scoped session creator in the group's advanced settings.
-  await page.getByRole('button', { name: 'shop-web', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '在线商城', exact: true })).toBeVisible()
-  await expandAdvancedConfiguration(page)
+  await login(page, groupSessionsPath)
   await expect(page.locator('tr').filter({ hasText: 'sess-audit-readonly' }).first()).toContainText('读取与申请')
 
   await page.getByRole('button', { name: '新建会话', exact: true }).click()
@@ -1381,15 +1402,15 @@ test('agent session flow creates a session and reveals its token once', async ({
   await reveal.getByRole('button', { name: '我已妥善保存', exact: true }).click()
   await expect(page.locator('.ant-modal').filter({ hasText: '接入 AI' })).toHaveCount(0)
   await expect(page.getByText(token)).toHaveCount(0)
-  await expect(page).toHaveURL(/\/control\/agent\/resource-groups\/online-shop\/shop-web/)
+  await expect(page).toHaveURL(/\/control\/agent\/sessions\?/)
+  expect(new URL(page.url()).searchParams.get('group')).toBe('shop-web')
 
   await screenshot(page, 'agent-sessions')
 })
 
 test('an expired or revoked session explains why it cannot connect', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('kubecube-mock-stale-sessions', '1'))
-  await login(page, `/control/agent/resource-groups/online-shop/shop-web?${scope}`)
-  await expandAdvancedConfiguration(page)
+  await login(page, groupSessionsPath)
   await expect(page.getByText('当前没有可接入的会话', { exact: true })).toBeVisible()
   // Records that can never connect again are folded into the recycle bin; the
   // active list does not look like it has rows that merely need more time.
@@ -1414,8 +1435,7 @@ test('an expired or revoked session explains why it cannot connect', async ({ pa
 })
 
 test('revoking a session moves its record to the recycle bin', async ({ page }) => {
-  await login(page, `/control/agent/resource-groups/online-shop/shop-web?${scope}`)
-  await expandAdvancedConfiguration(page)
+  await login(page, groupSessionsPath)
   await expect(page.locator('tr').filter({ hasText: 'sess-sandbox-deploy' }).first()).toBeVisible()
   const row = page.locator('tr').filter({ hasText: 'sess-sandbox-deploy' }).first()
   await row.getByRole('button', { name: '撤销', exact: true }).click()
@@ -1433,8 +1453,7 @@ test('revoking a session moves its record to the recycle bin', async ({ page }) 
 
 test('agent session actions remain reachable on a narrow screen', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await login(page, `/control/agent/resource-groups/online-shop/shop-web?${scope}`)
-  await expandAdvancedConfiguration(page)
+  await login(page, groupSessionsPath)
   const action = page.locator('[data-test="issue-token-sess-audit-readonly"]:visible')
   await expect(action).toHaveText('重新签发')
   await expect(action).toBeVisible()
@@ -1481,6 +1500,7 @@ test('group default read and session extra grants stay with the objects they bel
   await expect(defaultScope).toContainText('已启用')
 
   // A session row owns its extra grants; the group baseline is not one of them.
+  await page.goto(groupSessionsPath)
   const sessionRow = page.locator('tr').filter({ hasText: 'sess-sandbox-deploy' }).first()
   const permissionButton = sessionRow.getByRole('button', { name: /额外授权/ })
   await expect(permissionButton).toContainText('(3)')
@@ -1503,6 +1523,23 @@ test('group default read and session extra grants stay with the objects they bel
   const newRow = dialog.locator('tr').filter({ hasText: name }).first()
   await expect(newRow).toContainText('手动添加')
   await expect(newRow).toContainText('online-shop')
+
+  // The simulator inherits this session from the dialog, including its new grant.
+  const simulator = dialog.locator('[data-test="permission-simulator"]')
+  await expect(simulator).toHaveCount(0)
+  await dialog.getByRole('button', { name: '模拟会话权限' }).click()
+  await expect(simulator).toContainText('sess-sandbox-deploy')
+  await expect(simulator.locator('[data-test="simulator-session"]')).toHaveCount(0)
+  await simulator.locator('[data-test="simulator-name"]').fill('web')
+  await simulator.locator('[data-test="simulator-labels"]').fill('app=shop-web')
+  await simulator.locator('[data-test="run-simulator"]').click()
+  const result = simulator.locator('[data-test="simulator-result"]')
+  await expect(result).toContainText('允许')
+  await expect(result).toContainText('perm-shop-wide')
+  await expect(result).toContainText(name)
+  await dialog.getByRole('button', { name: '收起权限模拟' }).click()
+  await expect(simulator).toHaveCount(0)
+
   await newRow.getByRole('button', { name: '撤销', exact: true }).click()
   await page
     .getByRole('tooltip')
@@ -1517,8 +1554,7 @@ test('group default read and session extra grants stay with the objects they bel
 
 test('session extra grant creation explains a missing permission before submit', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('kubecube-mock-deny-permission-create', '1'))
-  await login(page, `/control/agent/resource-groups/online-shop/shop-web?${scope}`)
-  await expandAdvancedConfiguration(page)
+  await login(page, groupSessionsPath)
   const sessionRow = page.locator('tr').filter({ hasText: 'sess-sandbox-deploy' }).first()
   await sessionRow.getByRole('button', { name: /额外授权/ }).click()
   const dialog = page.getByRole('dialog', { name: '额外授权 · sess-sandbox-deploy' })
@@ -1549,17 +1585,20 @@ test('authorization tasks cover operations, direct execution, preview and the gr
   await yamlDialog.getByRole('button', { name: /取\s*消/ }).click()
   await secondGroupDialog.getByRole('button', { name: /取\s*消/ }).click()
 
-  // The simulator reads the loaded permissions and a member snapshot.
+  // The same labeled target matches a session grant, which is excluded here.
   const simulator = page.locator('[data-test="permission-simulator"]')
+  await expect(simulator.locator('[data-test="simulator-session"]')).toHaveCount(0)
+  await expect(simulator.getByText('作用会话')).toHaveCount(0)
   await simulator.locator('[data-test="simulator-name"]').fill('web')
+  await simulator.locator('[data-test="simulator-labels"]').fill('app=shop-web')
   await simulator.locator('[data-test="run-simulator"]').click()
   await expect(simulator.locator('[data-test="simulator-result"]')).toContainText('允许')
   await expect(simulator.locator('[data-test="simulator-result"]')).toContainText(groupName)
+  await expect(simulator.locator('[data-test="simulator-result"]')).not.toContainText('perm-shop-wide')
 
   // A session grant with a mutating task requires an explicit execution mode
   // and a second confirmation before it is created.
-  await page.goto(`/control/agent/resource-groups/online-shop/shop-web?${scope}`)
-  await expandAdvancedConfiguration(page)
+  await page.goto(groupSessionsPath)
   const sessionRow = page.locator('tr').filter({ hasText: 'sess-sandbox-deploy' }).first()
   await sessionRow.getByRole('button', { name: /额外授权/ }).click()
   const permissionsDialog = page.getByRole('dialog', { name: '额外授权 · sess-sandbox-deploy' })
@@ -1589,6 +1628,8 @@ test('authorization tasks cover operations, direct execution, preview and the gr
   await permissionsDialog.getByRole('button', { name: '关闭', exact: true }).click()
 
   // Sandbox network presets write the group policy the controller reads.
+  await page.goto(`/control/agent/resource-groups/online-shop/shop-web?${scope}`)
+  await expandAdvancedConfiguration(page)
   const networkPanel = page.locator('[data-test="group-sandbox-network"]')
   await networkPanel.getByRole('button', { name: '配置网络' }).click()
   const networkDialog = page.getByRole('dialog', { name: '配置沙箱网络 · shop-web' })

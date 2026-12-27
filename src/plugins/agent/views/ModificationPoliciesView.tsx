@@ -219,7 +219,7 @@ export function ModificationPoliciesView({
         type="info"
         showIcon
         title="管理员保护策略只收紧；会话默认审批在会话行配置"
-        description="这里管理租户、项目与平台的保护策略：可立即拒绝、缩短决策期限或限定允许的修改工具，默认处理与 15 分钟兜底不会被放宽，同一申请适用的多条保护策略取最严格组合。默认审批组员、允许工具与决策时限等会话级设置，请在资源组会话行的「审批策略」中按会话配置；管理员保护策略不能配置默认审批组员，其拒绝与工具限制始终优先于会话默认审批。"
+        description="这里管理租户、项目与平台的保护策略：可立即拒绝、缩短决策期限或限定允许的修改工具，默认处理与 15 分钟兜底不会被放宽，同一申请适用的多条保护策略取最严格组合。默认审批组员、允许工具与决策时限等会话级设置，请在「会话管理」中选择资源组，再点击对应会话的「审批策略」进行配置；管理员保护策略不能配置默认审批组员，其拒绝与工具限制始终优先于会话默认审批。"
       />
       {policies.isError ? (
         policies.error instanceof ApiError && policies.error.status === 403 ? (
@@ -228,7 +228,7 @@ export function ModificationPoliciesView({
             type="info"
             showIcon
             title="当前身份无权管理管理员保护策略"
-            description="租户、项目与平台保护策略分别由对应范围管理员管理；会话级默认审批请在资源组会话行的「审批策略」中配置。"
+            description="租户、项目与平台保护策略分别由对应范围管理员管理；会话级默认审批请在「会话管理」中选择资源组，再点击对应会话的「审批策略」进行配置。"
           />
         ) : (
           <Alert className="mb-3" type="error" showIcon title="管理员保护策略加载失败" description={userFacingError(policies.error)} />
@@ -241,7 +241,7 @@ export function ModificationPoliciesView({
           showIcon
           data-test="modification-policies-no-scope"
           title="当前身份没有可管理的管理员保护策略"
-          description="管理员保护策略由租户、项目与平台管理员按各自治理范围管理；会话级默认审批组员、允许工具与决策时限请在资源组会话行的「审批策略」中配置。"
+          description="管理员保护策略由租户、项目与平台管理员按各自治理范围管理；会话级默认审批组员、允许工具与决策时限请在「会话管理」中选择资源组，再点击对应会话的「审批策略」进行配置。"
         />
       ) : null}
       <Panel>

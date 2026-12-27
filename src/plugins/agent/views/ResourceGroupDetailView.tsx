@@ -10,9 +10,7 @@ import { ErrorState, LoadingState, StatusBadge } from '@/shell/components/feedba
 import { useFeatureState } from '@/shell/feature-service'
 import { agentEnvGroupLinkQuery } from '@/domain/agent-environment'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
-import type { AgentTargetObject, ResourceGroup } from '@/types/agent'
-import type { AgentQuickConfigId } from '@/domain/agent-session-unified'
-import { useAuthState } from '@/shell/auth-service'
+import type { ResourceGroup } from '@/types/agent'
 import { MEMBER_LIST_DISPLAY_HINT } from '@/domain/agent-member'
 
 /**
@@ -44,18 +42,7 @@ import { GroupSandboxNetwork } from './GroupSandboxNetwork'
 import { GroupTemplatePolicy } from './GroupTemplatePolicy'
 import { PermissionSimulator } from './PermissionSimulator'
 import { MemberList } from './ResourceGroupsView'
-import { SessionsView } from './SessionsView'
-import { SessionWizard } from './SessionWizard'
 
-/**
- * A resource group is the place where an AI gets its scope and its connection.
- *
- * The old five-tab centre kept the group's members on one surface and its
- * sessions on another, so "how do I use this group?" required knowing that
- * pressing a group's name jumped to a different tab with a preselected group.
- * This page now keeps the workflow together: what the group is, who is in it,
- * and the sessions that turn it into a working AI connection.
- */
 export function ResourceGroupDetailView({
   api,
   namespace,
@@ -73,13 +60,12 @@ export function ResourceGroupDetailView({
   cluster?: string
   /** Namespaces the workspace scope can currently reach; passed to the authorization pickers. */
   scopeNamespaces?: string[]
-  /** A namespace-grain workspace: readonly sessions are available, but it cannot host environment anchors. */
+  /** Namespace-grain workspaces cannot host environment anchors. */
   restricted?: boolean
   ctx?: Context
   onBack: () => void
 }) {
   const queryClient = useQueryClient()
-  const auth = useAuthState()
   const [watchUntil, setWatchUntil] = useState(0)
   const [focus, setFocus] = useState(() => new URLSearchParams(ctx?.router?.search || window.location.search).get('focus') || '')
   const [advancedOpen, setAdvancedOpen] = useState(Boolean(focus))
@@ -88,10 +74,6 @@ export function ResourceGroupDetailView({
     setFocus(target)
     window.requestAnimationFrame(() => document.getElementById('agent-group-' + target)?.scrollIntoView?.({ block: 'start' }))
   }
-  const [accessTarget, setAccessTarget] = useState<{
-    quickConfig: AgentQuickConfigId
-    selection: AgentTargetObject[]
-  } | null>(null)
   const routeCluster = cluster || ''
   const group = useQuery({
     queryKey: ['agent', 'group', routeCluster, namespace, name],
@@ -103,37 +85,19 @@ export function ResourceGroupDetailView({
   const groupCluster = record?.spec.cluster || routeCluster
   useEffect(() => {
     if (!advancedOpen || !record || !focus) return
-    const member = focus.startsWith('member:') ? focus.slice(7) : ''
-    const section = document.getElementById('agent-group-' + (member ? 'members' : focus))
-    section?.scrollIntoView?.({ block: 'start' })
-    if (!member || !section) return
-    const select = () => {
-      const button = Array.from(section.querySelectorAll<HTMLButtonElement>('[data-member-access]')).find(
-        (item) => item.dataset.memberAccess === member,
-      )
-      if (!button) return false
-      button.focus()
-      button.scrollIntoView?.({ block: 'center' })
-      return true
-    }
-    if (select()) return
-    const observer = new MutationObserver(() => {
-      if (select()) observer.disconnect()
-    })
-    observer.observe(section, { childList: true, subtree: true })
-    return () => observer.disconnect()
+    const target = focus.startsWith('member:') ? 'members' : focus
+    document.getElementById('agent-group-' + target)?.scrollIntoView?.({ block: 'start' })
   }, [advancedOpen, record, focus])
   const draftScope = { namespace, group: name, cluster: groupCluster }
   const memberDraft = useConsoleDraft('resource_group_member_declare', draftScope)
-  const sessionDraft = useConsoleDraft('agent_session_create', draftScope)
   useEffect(() => {
-    if (!memberDraft && !sessionDraft) return
+    if (!memberDraft) return
     const task = window.setTimeout(() => {
       setAdvancedOpen(true)
-      setFocus(memberDraft ? 'members' : 'sessions')
+      setFocus('members')
     }, 0)
     return () => window.clearTimeout(task)
-  }, [memberDraft, sessionDraft])
+  }, [memberDraft])
   const features = useFeatureState()
   // The AI working environment console is an optional component, and it is only
   // offered where the console can actually be opened: the agentenv feature must
@@ -146,10 +110,7 @@ export function ResourceGroupDetailView({
   const refresh = async () => {
     await Promise.all([
       group.refetch(),
-      // Members, sessions and authorizations are separate reads; refreshing the
-      // page refreshes every query it displays.
       queryClient.invalidateQueries({ queryKey: ['agent', 'members', groupCluster, namespace, name] }),
-      queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', groupCluster, namespace, name] }),
       queryClient.invalidateQueries({ queryKey: ['agent', 'permissions', namespace] }),
     ])
   }
@@ -160,11 +121,9 @@ export function ResourceGroupDetailView({
         breadcrumbs={['智能体申请中心', '资源组']}
         title={record?.spec.displayName || record?.metadata.name || name}
         description={
-          record
-            ? restricted
-              ? '受限工作空间不能绑定环境锚点，但可以添加普通 Kubernetes 或自定义资源；随后创建只读会话并接入 AI，读取范围由组默认授权决定。'
-              : '先把环境锚点、Kubernetes 资源或自定义资源加入资源组，再创建会话并接入 AI；额外读取范围在对应会话中追加。'
-            : '查看资源组的状态、成员、AI 会话与接入配置。'
+          restricted
+            ? '管理组成员和状态。受限工作空间支持 Kubernetes 资源和自定义资源，不能绑定环境锚点。'
+            : '管理组成员、权限上限和网络策略，查看资源组状态。'
         }
         actions={
           <>
@@ -253,27 +212,8 @@ export function ResourceGroupDetailView({
               ) : null}
             </PanelBody>
           </Panel>
-          <GroupAccessPolicy
-            api={api}
-            group={record}
-            cluster={groupCluster}
-            restricted={restricted}
-            onConnectHelm={(binding) =>
-              setAccessTarget({
-                quickConfig: 'helm',
-                selection: [
-                  {
-                    apiVersion: 'helm.sh/v3',
-                    kind: 'HelmRelease',
-                    name: binding.name,
-                    namespace: binding.namespace,
-                    ...(binding.uid ? { uid: binding.uid } : {}),
-                  },
-                ],
-              })
-            }
-          />
-          {advancedOpen || memberDraft || sessionDraft ? (
+          <GroupAccessPolicy api={api} group={record} cluster={groupCluster} restricted={restricted} />
+          {advancedOpen || memberDraft ? (
             <>
               {!restricted ? (
                 <GroupExtraPermissions api={api} group={record} cluster={groupCluster} scopeNamespaces={scopeNamespaces} ctx={ctx} />
@@ -296,37 +236,11 @@ export function ResourceGroupDetailView({
                         cluster={groupCluster}
                         restricted={restricted}
                         showHint={false}
-                        onAccessResource={(member) =>
-                          setAccessTarget({
-                            quickConfig:
-                              member.kind === 'AgentEnvironment' ? 'environment' : member.kind === 'HelmRelease' ? 'helm' : 'custom',
-                            selection: [
-                              {
-                                apiVersion: member.apiVersion,
-                                kind: member.kind,
-                                name: member.name,
-                                namespace: member.namespace || record.metadata.namespace || namespace,
-                                ...(member.uid ? { uid: member.uid } : {}),
-                              },
-                            ],
-                          })
-                        }
                         onChanged={() => setWatchUntil(Date.now() + 35_000)}
                       />
                     </Section>
                   </PanelBody>
                 </Panel>
-              </div>
-              <div id="agent-group-sessions" className="mb-4">
-                <SessionsView
-                  key={record.metadata.uid || `${groupCluster}/${record.metadata.name}`}
-                  api={api}
-                  group={record}
-                  cluster={groupCluster}
-                  scopeNamespaces={scopeNamespaces}
-                  restricted={restricted}
-                  ctx={ctx}
-                />
               </div>
               {groupConditions(record).length ? (
                 <div id="agent-group-conditions">
@@ -387,42 +301,12 @@ export function ResourceGroupDetailView({
           ) : null}
           <Panel className="mb-4">
             <PanelBody>
-              <Section
-                title="高级配置"
-                description="会话、组成员、授权、沙箱网络与状态条件，供技术人员使用；AI 工作环境在“智能体环境”中准备。"
-              >
+              <Section title="高级配置" description={restricted ? '查看组成员与状态条件。' : '管理组成员、授权和沙箱网络，查看状态条件。'}>
                 <Button onClick={() => reveal('members')}>定位组成员</Button>
-                <Button onClick={() => reveal('sessions')}>定位会话</Button>
                 <Button onClick={() => setAdvancedOpen((value) => !value)}>{advancedOpen ? '收起高级配置' : '展开高级配置'}</Button>
               </Section>
             </PanelBody>
           </Panel>
-          {accessTarget ? (
-            <SessionWizard
-              api={api}
-              scope={{
-                cluster: groupCluster,
-                namespace: record.metadata.namespace || namespace,
-                tenant: '',
-                project: '',
-                allNamespaces: false,
-                clusters: [{ value: groupCluster, label: groupCluster }],
-                namespaces: scopeNamespaces?.length ? scopeNamespaces : [record.metadata.namespace || namespace],
-                restricted,
-              }}
-              group={record}
-              initialQuickConfig={accessTarget.quickConfig}
-              initialSelection={accessTarget.selection}
-              currentUser={auth.user?.AccountId || ''}
-              onClose={() => setAccessTarget(null)}
-              onCreated={() => {
-                setAccessTarget(null)
-                setWatchUntil(Date.now() + 35_000)
-                void queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', groupCluster, namespace, name] })
-                void queryClient.invalidateQueries({ queryKey: ['agent', 'unified-sessions'] })
-              }}
-            />
-          ) : null}
         </>
       ) : null}
     </div>

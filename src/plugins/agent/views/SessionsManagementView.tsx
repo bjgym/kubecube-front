@@ -1,3 +1,4 @@
+import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Dropdown, Input, Modal, Popconfirm, Segmented, Select, Table, Tag, Tooltip, Typography, message } from 'antd'
 import type { MenuProps } from 'antd'
@@ -5,7 +6,7 @@ import { Copy, Eye, KeyRound, MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw
 import { useEffect, useMemo, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import { useAuthState } from '@/shell/auth-service'
-import { EmptyState, LoadingState, StatusBadge, type Tone } from '@/shell/components/feedback.tsx'
+import { EmptyState, ErrorState, LoadingState, StatusBadge, type Tone } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { useCompactLayout } from '@/shell/use-media-query'
 import type { AgentSessionUnified } from '@/types/agent-session-unified'
@@ -28,7 +29,10 @@ import { agentMcpEndpoint, agentResourceMcpClientConfigs } from '@/domain/agent-
 import { formatDate, fromNow } from '@/utils/format'
 import { McpOnboardingDialog } from '../../shared/McpOnboardingDialog'
 import { userFacingError } from '../../shared'
-import type { AgentScope } from '../scope'
+import type { ResourceGroup } from '@/types/agent'
+import { agentGroupSessionsPath, agentTabPath } from '../paths'
+import { agentGroupsQueryKey, listGroupsForScope, type AgentScope } from '../scope'
+import { SessionsView } from './SessionsView'
 import { SessionEffectivePreview } from './SessionEffectivePreview'
 import { SessionWizard, type SessionWizardMode } from './SessionWizard'
 
@@ -52,24 +56,123 @@ function sessionClusterOf(session: AgentSessionUnified, fallback?: string): stri
  */
 export function SessionsManagementView({
   api,
+  ctx,
   scope,
-  filterGroup,
+  search,
   onNavigate,
 }: {
   api: AgentApi
+  ctx: Context
   scope: AgentScope
-  filterGroup?: { namespace?: string; name: string }
-  onNavigate?: (path: string) => void
+  search: string
+  onNavigate: (path: string) => void
+}) {
+  const params = new URLSearchParams(search)
+  const groupName = params.get('group') || ''
+  const groupMode = scope.restricted || params.get('view') === 'group'
+  const { cluster, namespace } = scope
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const groups = useQuery({
+    queryKey: agentGroupsQueryKey(scope),
+    queryFn: () => listGroupsForScope(api, scope),
+    enabled: pickerOpen && !!cluster && (!!namespace || scope.allNamespaces),
+    retry: false,
+  })
+  const group = useQuery({
+    queryKey: ['agent', 'group', cluster, namespace, groupName],
+    queryFn: () => api.getResourceGroup(namespace, groupName, cluster),
+    enabled: Boolean(cluster && namespace && groupName),
+    retry: false,
+  })
+  const showAll = () =>
+    onNavigate(agentTabPath('sessions', search, { group: null, session: null, sessionUID: null, focus: null, view: null }))
+  const openGroup = (ns: string, name: string, groupCluster = cluster) => onNavigate(agentGroupSessionsPath(search, ns, name, groupCluster))
+
+  return (
+    <div className="pb-20 xl:pr-20" data-test="agent-sessions-management">
+      {cluster ? (
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <Select
+            aria-label="按资源组管理会话"
+            placeholder="按资源组管理会话"
+            className="w-72 max-w-full"
+            showSearch={{ optionFilterProp: 'label' }}
+            loading={groups.isFetching}
+            onOpenChange={setPickerOpen}
+            value={groupMode && groupName && namespace ? namespace + '/' + groupName : undefined}
+            options={groups.data?.items.map((item) => {
+              const value = (item.metadata.namespace || namespace) + '/' + item.metadata.name
+              return { value, label: item.spec.displayName ? item.spec.displayName + ' · ' + value : value, group: item }
+            })}
+            onChange={(_, option) => {
+              if (option && !Array.isArray(option)) {
+                const item = option.group
+                openGroup(item.metadata.namespace || namespace, item.metadata.name, item.spec.cluster)
+              }
+            }}
+            notFoundContent={groups.isError ? userFacingError(groups.error) : groups.isLoading ? '正在读取资源组' : '没有可选的资源组'}
+          />
+          {groupMode && !scope.restricted ? <Button onClick={showAll}>查看全部会话</Button> : null}
+        </div>
+      ) : null}
+      {groupMode ? (
+        !cluster || !namespace || !groupName ? (
+          <EmptyState text={cluster ? '请选择资源组以管理会话' : '请先选择集群'} />
+        ) : group.isError ? (
+          <ErrorState title="资源组加载失败" description={userFacingError(group.error)} onRetry={() => void group.refetch()} />
+        ) : group.data ? (
+          <SessionsView
+            key={[cluster, namespace, groupName, group.data.metadata.uid].join('/')}
+            api={api}
+            ctx={ctx}
+            group={group.data}
+            cluster={group.data.spec.cluster || cluster}
+            scopeNamespaces={scope.namespaces}
+            restricted={scope.restricted}
+          />
+        ) : (
+          <LoadingState text="正在加载资源组" />
+        )
+      ) : (
+        <UnifiedSessionsView
+          api={api}
+          scope={scope}
+          searchParams={params}
+          filterGroup={groupName ? { name: groupName, namespace } : undefined}
+          group={group.data}
+          onShowAll={showAll}
+          onOpenGroup={openGroup}
+        />
+      )}
+    </div>
+  )
+}
+
+function UnifiedSessionsView({
+  api,
+  scope,
+  searchParams,
+  filterGroup,
+  group,
+  onShowAll,
+  onOpenGroup,
+}: {
+  api: AgentApi
+  scope: AgentScope
+  searchParams: URLSearchParams
+  filterGroup?: { namespace: string; name: string }
+  group?: ResourceGroup
+  onShowAll: () => void
+  onOpenGroup: (namespace: string, name: string, cluster?: string) => void
 }) {
   const auth = useAuthState()
   const queryClient = useQueryClient()
   const currentUser = auth.user?.AccountId || ''
   const manager = isAgentManager(auth.identities)
-  const restricted = Boolean((scope as AgentScope & { restricted?: boolean }).restricted)
   const [selectedTab, setTab] = useState<SessionTab>()
   const narrow = useCompactLayout(340)
-  const targetUID = new URLSearchParams(window.location.search).get('sessionUID')
-  const [search, setSearch] = useState(() => new URLSearchParams(window.location.search).get('session') || '')
+  const targetUID = searchParams.get('sessionUID')
+  const [search, setSearch] = useState(() => searchParams.get('session') || '')
   const [wizard, setWizard] = useState<{ mode: SessionWizardMode; source?: AgentSessionUnified } | null>(null)
   const [previewSession, setPreviewSession] = useState<AgentSessionUnified | null>(null)
   const [policySession, setPolicySession] = useState<AgentSessionUnified | null>(null)
@@ -80,14 +183,9 @@ export function SessionsManagementView({
   const sessionsQuery = useQuery({
     queryKey: ['agent', 'unified-sessions'],
     queryFn: () => api.listAgentSessions(),
+    // The group view can change these sessions while this list is unmounted.
+    staleTime: 0,
     refetchInterval: waiting ? 2500 : false,
-    retry: false,
-  })
-  const filterGroupQuery = useQuery({
-    queryKey: ['agent', 'group', scope.cluster || '', filterGroup?.namespace || scope.namespace || '', filterGroup?.name || ''],
-    queryFn: () =>
-      api.getResourceGroup(filterGroup?.namespace || scope.namespace || '', filterGroup?.name || '', scope.cluster || undefined),
-    enabled: Boolean(filterGroup?.name && (filterGroup.namespace || scope.namespace)),
     retry: false,
   })
   const sessions = useMemo(() => sessionsQuery.data?.items ?? [], [sessionsQuery.data])
@@ -207,9 +305,7 @@ export function SessionsManagementView({
     const blocked = connectBlockedReason(session)
     const terminal = isSessionPhaseTerminal(phase)
     const owner = sessionOwnerOf(session) === currentUser
-    const canEdit = owner && !restricted
-    const canClone = owner && !restricted
-    const canRebuild = owner && terminal && !restricted
+    const canRebuild = owner && terminal
     const select = (
       <Button
         size="small"
@@ -238,7 +334,7 @@ export function SessionsManagementView({
       </Button>
     )
     const extraActions: MenuProps['items'] = [
-      ...(canEdit
+      ...(owner
         ? [
             {
               key: 'edit',
@@ -260,7 +356,7 @@ export function SessionsManagementView({
         label: <span data-test={`session-records-${session.metadata.name}`}>查看操作记录</span>,
         onClick: () => setRecordSession(session),
       },
-      ...(canClone
+      ...(owner
         ? [
             {
               key: 'clone',
@@ -335,13 +431,8 @@ export function SessionsManagementView({
     )
   }
 
-  const scopeForWizard = {
-    ...scope,
-    restricted,
-  }
-
   return (
-    <div className="pb-20 xl:pr-20" data-test="agent-sessions-management">
+    <>
       {sessionsQuery.isError ? (
         <Alert
           className="mb-3"
@@ -363,24 +454,20 @@ export function SessionsManagementView({
           showIcon
           title={`仅显示资源组 ${filterGroup.name} 的会话`}
           description={
-            filterGroupQuery.data?.spec.displayName
-              ? `${filterGroupQuery.data.spec.displayName}（${filterGroup.namespace || scope.namespace || ''}/${filterGroup.name}）`
-              : '从资源组详情进入时按资源组筛选；可直接新建该资源组的会话。'
+            group?.spec.displayName
+              ? `${group.spec.displayName}（${filterGroup.namespace || scope.namespace || ''}/${filterGroup.name}）`
+              : '当前列表已按资源组筛选。'
           }
           action={
-            onNavigate ? (
-              <Button
-                size="small"
-                onClick={() => {
-                  const query = new URLSearchParams(window.location.search)
-                  for (const key of ['group', 'session', 'sessionUID', 'focus', 'tab']) query.delete(key)
-                  setSearch('')
-                  onNavigate('/control/agent/sessions?' + query.toString())
-                }}
-              >
-                查看全部会话
-              </Button>
-            ) : undefined
+            <Button
+              size="small"
+              onClick={() => {
+                setSearch('')
+                onShowAll()
+              }}
+            >
+              查看全部会话
+            </Button>
           }
         />
       ) : null}
@@ -430,7 +517,6 @@ export function SessionsManagementView({
                 type="primary"
                 icon={<Plus size={14} />}
                 data-test="open-session-wizard"
-                disabled={restricted}
                 onClick={() => openWizard('create')}
               >
                 新建会话
@@ -514,28 +600,21 @@ export function SessionsManagementView({
                     <div>
                       {SESSION_SCOPE_LEVEL_LABELS[session.spec.scope?.kind || 'ResourceGroup']} ·{' '}
                       {session.spec.scope?.ref.name || session.spec.groupRef?.name || '—'}
-                      {onNavigate && (session.spec.scope?.kind === 'ResourceGroup' || (!session.spec.scope && session.spec.groupRef)) ? (
+                      {session.spec.scope?.kind === 'ResourceGroup' || (!session.spec.scope && session.spec.groupRef) ? (
                         <Button
                           size="small"
                           type="link"
                           onClick={() => {
                             const ref = session.spec.scope?.ref || session.spec.groupRef
                             if (ref?.name)
-                              onNavigate(
-                                '/control/agent/resource-groups/' +
-                                  encodeURIComponent(ref.namespace || session.metadata.namespace || '') +
-                                  '/' +
-                                  encodeURIComponent(ref.name) +
-                                  '?' +
-                                  new URLSearchParams({
-                                    cluster: sessionClusterOf(session, scope.cluster) || '',
-                                    namespace: ref.namespace || session.metadata.namespace || '',
-                                    focus: 'sessions',
-                                  }),
+                              onOpenGroup(
+                                ref.namespace || session.metadata.namespace || '',
+                                ref.name,
+                                sessionClusterOf(session, scope.cluster),
                               )
                           }}
                         >
-                          组内审批策略
+                          管理组内会话
                         </Button>
                       ) : null}
                       <div>
@@ -606,8 +685,8 @@ export function SessionsManagementView({
       {wizard ? (
         <SessionWizard
           api={api}
-          scope={scopeForWizard}
-          group={filterGroupQuery.data}
+          scope={scope}
+          group={group}
           mode={wizard.mode}
           sourceSession={wizard.source}
           existingNames={sessions.map((session) => session.metadata.name)}
@@ -645,16 +724,7 @@ export function SessionsManagementView({
           onClose={() => setRevealed(null)}
         />
       ) : null}
-      {restricted ? (
-        <Alert
-          className="mt-3"
-          type="info"
-          showIcon
-          title="受限工作空间仅支持资源组级只读会话"
-          description="可在资源组详情中创建只读会话；租户级、项目级会话与写能力在此工作空间不提供。"
-        />
-      ) : null}
-    </div>
+    </>
   )
 }
 

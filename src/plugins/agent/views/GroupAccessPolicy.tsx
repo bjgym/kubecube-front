@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Checkbox, Descriptions, Form, Modal, Select, Switch, Table, Tag, Typography, message } from 'antd'
-import { KeyRound, Link2, Pencil, Trash2 } from 'lucide-react'
+import { Link2, Pencil, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import type { AgentEnvironmentPolicy, AgentHelmReleaseBinding, AgentOperationLimit, AgentReadPolicy, ResourceGroup } from '@/types/agent'
@@ -176,15 +176,12 @@ export function GroupAccessPolicy({
   group,
   cluster,
   restricted = false,
-  onConnectHelm,
 }: {
   api: AgentApi
   group: ResourceGroup
   cluster: string
   /** A namespace-grain workspace: no sandbox, no member-side write webhook. */
   restricted?: boolean
-  /** Open the session wizard for one associated release. */
-  onConnectHelm?: (binding: AgentHelmReleaseBinding) => void
 }) {
   const queryClient = useQueryClient()
   const namespace = group.metadata.namespace || ''
@@ -537,43 +534,29 @@ export function GroupAccessPolicy({
                   {
                     title: '操作',
                     key: 'actions',
-                    width: 180,
+                    width: 100,
                     render: (_, binding) => (
-                      <div className="flex flex-wrap items-center gap-1">
-                        {onConnectHelm ? (
-                          <Button
-                            type="link"
-                            size="small"
-                            icon={<KeyRound size={13} />}
-                            data-test={`helm-binding-connect-${binding.name}`}
-                            aria-label={'接入 AI · Helm ' + binding.name}
-                            onClick={() => onConnectHelm(binding)}
-                          >
-                            接入 AI
-                          </Button>
-                        ) : null}
-                        <Button
-                          type="link"
-                          size="small"
-                          danger
-                          icon={<Trash2 size={13} />}
-                          disabled={!canWrite || saving}
-                          title={readOnly ? readOnlyText : undefined}
-                          data-test={`remove-helm-binding-${binding.name}`}
-                          onClick={() =>
-                            Modal.confirm({
-                              title: '移除 Helm Release 关联',
-                              content: `把 ${binding.namespace}/${binding.name} 从资源组 ${name} 中移除；Release 本身不会被卸载。`,
-                              okText: '确认移除',
-                              okButtonProps: { danger: true },
-                              cancelText: '取消',
-                              onOk: () => removeBinding(binding),
-                            })
-                          }
-                        >
-                          移除
-                        </Button>
-                      </div>
+                      <Button
+                        type="link"
+                        size="small"
+                        danger
+                        icon={<Trash2 size={13} />}
+                        disabled={!canWrite || saving}
+                        title={readOnly ? readOnlyText : undefined}
+                        data-test={`remove-helm-binding-${binding.name}`}
+                        onClick={() =>
+                          Modal.confirm({
+                            title: '移除 Helm Release 关联',
+                            content: `把 ${binding.namespace}/${binding.name} 从资源组 ${name} 中移除；Release 本身不会被卸载。`,
+                            okText: '确认移除',
+                            okButtonProps: { danger: true },
+                            cancelText: '取消',
+                            onOk: () => removeBinding(binding),
+                          })
+                        }
+                      >
+                        移除
+                      </Button>
                     ),
                   },
                 ]}

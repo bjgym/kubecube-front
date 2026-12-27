@@ -47,13 +47,13 @@ export function AgentGrainNotice({ cluster, namespace }: { cluster?: string; nam
  *
  * The notice replaces the view rather than sitting above it, so the URL never
  * triggers a permission or approval read the backend would refuse, and the
- * button gives the reader the one surface grain does offer.
+ * button gives the reader the group list.
  */
 export function AgentGrainUnsupportedTabNotice({
   tab = 'approvals',
   onBackToGroups,
 }: {
-  tab?: 'approvals' | 'policies' | 'sessions'
+  tab?: 'approvals' | 'policies'
   onBackToGroups: () => void
 }) {
   const policies = tab === 'policies'
@@ -62,20 +62,12 @@ export function AgentGrainUnsupportedTabNotice({
       type="info"
       showIcon
       data-test="agent-grain-unsupported-tab"
-      title={
-        tab === 'sessions'
-          ? '受限工作空间仅可从资源组创建只读会话'
-          : policies
-            ? '受限工作空间不支持管理员保护策略'
-            : '受限工作空间不支持权限申请与审批'
-      }
+      title={policies ? '受限工作空间不支持管理员保护策略' : '受限工作空间不支持权限申请与审批'}
       description={
         <>
-          {tab === 'sessions'
-            ? '请打开目标资源组，选择「新建只读会话」。如需管理其他类型的会话，请切换到完整集群工作空间。'
-            : policies
-              ? '当前工作空间不提供管理员保护策略或会话审批策略。只读会话的读取范围由资源组与组默认授权决定。'
-              : '当前工作空间不提供手动追加授权、权限申请、变更请求与审批。请切换到完整集群工作空间处理申请。'}
+          {policies
+            ? '当前工作空间不提供管理员保护策略或会话审批策略。只读会话的读取范围由资源组与组默认授权决定。'
+            : '当前工作空间不提供手动追加授权、权限申请、变更请求与审批。请切换到完整集群工作空间处理申请。'}
           <div className="mt-3">
             <Button icon={<ArrowLeft size={14} />} data-test="agent-grain-back-to-groups" onClick={onBackToGroups}>
               返回资源组

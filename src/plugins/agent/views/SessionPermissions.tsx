@@ -13,6 +13,7 @@ import { userFacingError } from '../../shared'
 import { useAgentPermissions, agentPermissionsQueryKey } from '../use-permissions'
 import { PermissionCreateDialog } from './PermissionEditor'
 import { PermissionPreviewDialog } from './PermissionPreview'
+import { PermissionSimulator } from './PermissionSimulator'
 
 const phaseTone: Record<string, Tone> = { Active: 'success', Pending: 'warning', Expired: 'neutral', Revoked: 'danger' }
 
@@ -80,6 +81,7 @@ export function SessionPermissionsDialog({
 }) {
   const queryClient = useQueryClient()
   const [createOpen, setCreateOpen] = useState(false)
+  const [simulatorOpen, setSimulatorOpen] = useState(false)
   const [previewPermission, setPreviewPermission] = useState<AgentPermission | null>(null)
   const namespace = session.metadata.namespace || group.metadata.namespace || ''
   const permissions = useAgentPermissions(api, namespace)
@@ -116,7 +118,10 @@ export function SessionPermissionsDialog({
       >
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <Typography.Text type="secondary">组默认范围之外、仅对当前会话生效的授权。全组额外授权在资源组页面管理。</Typography.Text>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="small" aria-expanded={simulatorOpen} onClick={() => setSimulatorOpen((open) => !open)}>
+              {simulatorOpen ? '收起权限模拟' : '模拟会话权限'}
+            </Button>
             <Button size="small" icon={<RefreshCw size={14} />} loading={permissions.isFetching} onClick={() => void permissions.refetch()}>
               刷新
             </Button>
@@ -131,6 +136,7 @@ export function SessionPermissionsDialog({
             </Button>
           </div>
         </div>
+        {simulatorOpen ? <PermissionSimulator api={api} group={group} cluster={cluster} session={session} /> : null}
         {permissions.isError ? (
           <Alert className="mb-3" type="error" showIcon title="额外授权加载失败" description={userFacingError(permissions.error)} />
         ) : null}

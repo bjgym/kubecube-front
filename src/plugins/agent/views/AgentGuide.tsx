@@ -6,12 +6,7 @@ import { Panel, PanelBody, SectionTitle } from '@/shell/components/primitives.ts
 import { useCompactLayout } from '@/shell/use-media-query'
 import { agentGuideState, agentGuideSteps } from '@/domain/agent-guide'
 
-/**
- * The first screen of the agent centre explains the whole flow before asking
- * the operator to know what a resource group, a session and an authorization
- * each are. The current step and its action come from the workspace's actual
- * groups, so the guide is not a static help card.
- */
+/** Guide resource group setup using the current workspace's observed group status. */
 export function AgentGuide({
   groups,
   onCreateGroup,
@@ -22,7 +17,7 @@ export function AgentGuide({
   groups: ResourceGroup[] | undefined
   onCreateGroup: () => void
   onOpenGroup: (group: ResourceGroup) => void
-  /** A namespace-grain workspace shows the three-step readonly flow, not approvals. */
+  /** Namespace-grain workspaces cannot bind environment anchors. */
   restricted?: boolean
   /** 全部空间 can list groups but cannot create one until a namespace is chosen. */
   createDisabled?: boolean
@@ -73,7 +68,7 @@ export function AgentGuide({
             orientation={compact ? 'vertical' : 'horizontal'}
             size="small"
             current={state.current}
-            items={steps.map((step) => ({ title: step.title, description: step.description }))}
+            items={steps.map((step) => ({ title: step.title, content: step.description }))}
           />
         ) : null}
       </PanelBody>

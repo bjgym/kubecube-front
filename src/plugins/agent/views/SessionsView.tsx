@@ -36,7 +36,7 @@ import { SessionPermissionsDialog } from './SessionPermissions'
  * while the colour comes from the shell's tone palette.
  */
 const phaseTone: Record<string, Tone> = { Ready: 'success', Pending: 'warning', Expired: 'neutral', Revoked: 'danger' }
-/** 会话：资源组下的 AI 会话记录，Ready 后才能签发一次性令牌。 */
+/** Group-level session actions, including read-only access in restricted workspaces. */
 export function SessionsView({
   api,
   group,
@@ -75,6 +75,8 @@ export function SessionsView({
   const sessions = useQuery({
     queryKey: ['agent', 'sessions', groupCluster, namespace, name],
     queryFn: () => api.listSessions(namespace, name, groupCluster),
+    // Refresh when switching back from the unified session list.
+    staleTime: 0,
     refetchInterval: () => (autoOnboard ? 1000 : false),
   })
   const sessionItems = sessions.data?.items ?? []
@@ -341,19 +343,6 @@ export function SessionsView({
           start={
             <div className="min-w-0">
               <SectionTitle>AI 会话与接入</SectionTitle>
-              {ctx && !restricted ? (
-                <Button
-                  type="link"
-                  size="small"
-                  onClick={() =>
-                    void ctx.router.navigate(
-                      '/control/agent/sessions?' + new URLSearchParams({ cluster: cluster || '', namespace, group: name }),
-                    )
-                  }
-                >
-                  查看组内会话与分级规则
-                </Button>
-              ) : null}
               <Typography.Text type="secondary">
                 {restricted
                   ? '一个只读会话对应一份 AI 接入配置：新建只读会话并等待就绪，再点「接入 AI」获取一次性令牌，按向导把 MCP 配置复制到 Claude Code 或 Codex。'

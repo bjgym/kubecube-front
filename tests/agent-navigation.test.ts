@@ -45,8 +45,7 @@ describe('agent tabs by identity', () => {
     expect(agentDefaultTab(owner)).toBe('sessions')
     expect(agentTabFromSearch('', owner)).toBe('sessions')
     expect(agentTabFromSearch('?tab=approvals', owner)).toBe('approvals')
-    // The owner reaches the session rows under 资源组 to configure the
-    // per-session default approval; the administrator policy tab stays closed.
+    // Owners configure their own sessions without opening administrator policies.
     expect(agentTabFromSearch('?tab=sessions', owner)).toBe('sessions')
     expect(agentTabFromSearch('?tab=groups', owner)).toBe('groups')
     expect(agentTabFromSearch('?tab=policies', owner)).toBe('sessions')
@@ -96,14 +95,16 @@ describe('agent tabs by identity', () => {
     expect(agentTabNeedsCluster('policies')).toBe(false)
   })
 
-  it('keeps only the group surface in a namespace-grain workspace', () => {
-    expect(agentTabsFor(platformAdmin, { restricted: true })).toEqual(['groups'])
+  it('keeps groups and read-only session management separate in a namespace-grain workspace', () => {
+    expect(agentTabsFor(platformAdmin, { restricted: true })).toEqual(['sessions', 'groups'])
+    expect(agentTabsFor(owner, { restricted: true })).toEqual(['sessions', 'groups'])
+    expect(agentTabsFor(reviewer, { restricted: true })).not.toContain('sessions')
     expect(agentDefaultTab(platformAdmin, { restricted: true })).toBe('groups')
     expect(agentTabFromSearch('?tab=permissions', platformAdmin, { restricted: true })).toBe('groups')
     expect(agentTabFromSearch('?tab=approvals', platformAdmin, { restricted: true })).toBe('groups')
     expect(agentTabFromSearch('?tab=policies', platformAdmin, { restricted: true })).toBe('groups')
-    // A session bookmark still lands on the group list, which grain has.
-    expect(agentTabFromSearch('?tab=sessions', platformAdmin, { restricted: true })).toBe('groups')
+    expect(agentTabFromSearch('?tab=sessions', platformAdmin, { restricted: true })).toBe('sessions')
+    expect(agentGrainUnsupportedTab('?tab=sessions')).toBeNull()
   })
 })
 

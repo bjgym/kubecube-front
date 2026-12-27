@@ -1,4 +1,5 @@
-import type { PlatformMcpGrant, PlatformMcpTool, PlatformMcpToolOutcome } from './types'
+import { agentGroupSessionsPath } from '@/plugins/agent/paths'
+import type { PlatformMcpGrant, PlatformMcpNavigation, PlatformMcpTool, PlatformMcpToolOutcome } from './types'
 
 export type AssistantIntent =
   { kind: 'message'; text: string } | { kind: 'tool'; tool: string; arguments: Record<string, unknown>; label?: string }
@@ -204,6 +205,21 @@ export function confirmationOf(result: unknown): PlatformConfirmation | null {
   if (typeof record.note === 'string' && record.note) confirmation.note = record.note
   if (isRecord(record.prefill)) confirmation.prefill = record.prefill
   return confirmation
+}
+
+export function assistantTarget(navigation: PlatformMcpNavigation | undefined, confirmation: PlatformConfirmation | null) {
+  const target = navigation ?? (confirmation ? { path: confirmation.consolePath, label: confirmation.summary } : null)
+  if (!target || (confirmation?.action !== 'agent_session_create' && confirmation?.action !== 'agent_session_revoke')) return target
+
+  // Older servers point session forms at group details. Resolve the destination
+  // before navigation so the draft and the link in the conversation agree.
+  const legacy = target.path.match(/^\/control\/agent\/resource-groups\/([^/?#]+)\/([^/?#]+)(\?.*)?$/)
+  if (!legacy) return target
+  const [, namespace, group, search = ''] = legacy
+  return {
+    ...target,
+    path: agentGroupSessionsPath(search, decodeURIComponent(namespace), decodeURIComponent(group)),
+  }
 }
 
 export function describeConfirmation(confirmation: PlatformConfirmation): string {

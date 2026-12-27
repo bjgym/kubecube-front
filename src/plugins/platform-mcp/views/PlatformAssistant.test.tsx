@@ -3,6 +3,7 @@ import { Modal } from 'antd'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { dismissDraft, matchingDraft } from '@/domain/console-draft'
 import type { PlatformMcpClient } from '../domain/client'
 import type { PlatformMcpTool } from '../domain/types'
 import { PlatformAssistant } from './PlatformAssistant'
@@ -33,14 +34,14 @@ function fakeClient() {
   return { client, callTool }
 }
 
-function fakeContext() {
+function fakeContext(account = '') {
   const navigate = vi.fn(async () => true)
-  const ctx = { router: { navigate } } as unknown as Context
+  const ctx = { router: { navigate }, auth: { user: { AccountId: account } } } as unknown as Context
   return { ctx, navigate }
 }
 
-async function openAssistant(client: PlatformMcpClient) {
-  render(<PlatformAssistant ctx={fakeContext().ctx} client={client} />)
+async function openAssistant(client: PlatformMcpClient, ctx = fakeContext().ctx) {
+  render(<PlatformAssistant ctx={ctx} client={client} />)
   fireEvent.click(screen.getByRole('button', { name: '打开 KubeCube 助手' }))
   await waitFor(() => expect(client.listTools).toHaveBeenCalled())
   await waitFor(() => expect((screen.getByRole('button', { name: '查看集群' }) as HTMLButtonElement).disabled).toBe(false))
@@ -152,6 +153,36 @@ describe('PlatformAssistant', () => {
     await waitFor(() => expect(callTool).toHaveBeenCalledWith('prepare_resource_group', { name: 'web' }))
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/control/agent/resource-groups'))
     await waitFor(() => expect(screen.getByText(/需要人工确认/)).toBeTruthy())
+  })
+
+  it('opens and stages a legacy session draft on the same standalone page as its action link', async () => {
+    const { client } = fakeClient()
+    const { ctx, navigate } = fakeContext('alice')
+    const tool = 'prepare_agent_session'
+    const path = '/control/agent/resource-groups/demo/web?cluster=remote&tenant=shop'
+    const scope = { namespace: 'demo', group: 'web', cluster: 'remote' }
+    const action = 'agent_session_create'
+    vi.mocked(client.listTools).mockResolvedValue([{ name: tool, annotations: { readOnlyHint: true } }])
+    vi.mocked(client.callTool).mockResolvedValue({
+      ok: true,
+      tool,
+      arguments: {},
+      navigation: { path },
+      result: { required: true, action, consolePath: path, prefill: { ...scope, session: 'staging' } },
+    })
+    const input = await openAssistant(client, ctx)
+    fireEvent.change(input, { target: { value: '/tool prepare_agent_session' } })
+    fireEvent.click(screen.getByRole('button', { name: /发\s*送/ }))
+
+    const link = await screen.findByRole('button', { name: '打开目标页' })
+    const destination = '/control/agent/sessions?cluster=remote&tenant=shop&view=group&namespace=demo&group=web'
+    expect(navigate).toHaveBeenCalledWith(destination)
+    const draft = matchingDraft('alice', '/control/agent/sessions', action, scope)
+    expect(draft?.fields.session).toBe('staging')
+    if (draft) dismissDraft(draft)
+    fireEvent.click(link)
+    expect(navigate).toHaveBeenNthCalledWith(2, destination)
+    expect(matchingDraft('alice', '/control/agent/sessions', action, scope)).toBeNull()
   })
 
   it('shows which planner mode the runtime reported', async () => {

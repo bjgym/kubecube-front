@@ -4,11 +4,11 @@ import { Play } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import { PERMISSION_OPERATIONS, OPERATION_LABELS } from '@/domain/agent-permission-draft'
-import { parseMatchLabels, sessionModeLabel } from '@/domain/agent-session'
+import { parseMatchLabels } from '@/domain/agent-session'
 import { simulatePermissions, type SimulationResult } from '@/domain/agent-permission-simulate'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { toneTagColor } from '@/shell/components/feedback.tsx'
-import type { ResourceGroup } from '@/types/agent'
+import type { AgentSession, ResourceGroup } from '@/types/agent'
 import { userFacingError } from '../../shared'
 import { useAgentPermissions } from '../use-permissions'
 
@@ -17,7 +17,17 @@ import { useAgentPermissions } from '../use-permissions'
  * decision lives on the platform; this panel makes a wide scope or an
  * overlapping deny visible without creating a sandbox session first.
  */
-export function PermissionSimulator({ api, group, cluster }: { api: AgentApi; group: ResourceGroup; cluster: string }) {
+export function PermissionSimulator({
+  api,
+  group,
+  cluster,
+  session,
+}: {
+  api: AgentApi
+  group: ResourceGroup
+  cluster: string
+  session?: AgentSession
+}) {
   const namespace = group.metadata.namespace || ''
   const permissions = useAgentPermissions(api, namespace)
   const members = useQuery({
@@ -25,12 +35,6 @@ export function PermissionSimulator({ api, group, cluster }: { api: AgentApi; gr
     queryFn: () => api.listMembers(namespace, group.metadata.name, cluster),
     enabled: Boolean(namespace),
   })
-  const sessions = useQuery({
-    queryKey: ['agent', 'sessions', cluster, namespace, group.metadata.name],
-    queryFn: () => api.listSessions(namespace, group.metadata.name, cluster),
-    enabled: Boolean(namespace),
-  })
-  const [sessionName, setSessionName] = useState('')
   const [operation, setOperation] = useState('get')
   const [targetNamespace, setTargetNamespace] = useState(namespace)
   const [apiVersion, setApiVersion] = useState('apps/v1')
@@ -40,7 +44,7 @@ export function PermissionSimulator({ api, group, cluster }: { api: AgentApi; gr
   const [labels, setLabels] = useState('')
   const [annotations, setAnnotations] = useState('')
   const inputKey = JSON.stringify([
-    sessionName,
+    session?.metadata.uid || session?.metadata.name,
     operation,
     targetNamespace,
     apiVersion,
@@ -51,18 +55,10 @@ export function PermissionSimulator({ api, group, cluster }: { api: AgentApi; gr
     annotations,
     permissions.dataUpdatedAt,
     members.dataUpdatedAt,
-    sessions.dataUpdatedAt,
     group.metadata.uid,
   ])
   const [snapshot, setSnapshot] = useState<{ key: string; outcome: SimulationResult }>()
-  const ready =
-    permissions.isSuccess &&
-    members.isSuccess &&
-    sessions.isSuccess &&
-    !permissions.isFetching &&
-    !members.isFetching &&
-    !sessions.isFetching &&
-    (!sessionName || sessions.data.items.some((s) => s.metadata.name === sessionName))
+  const ready = permissions.isSuccess && members.isSuccess && !permissions.isFetching && !members.isFetching
   const result = ready && snapshot?.key === inputKey ? snapshot.outcome : undefined
   const [problem, setProblem] = useState('')
 
@@ -80,7 +76,6 @@ export function PermissionSimulator({ api, group, cluster }: { api: AgentApi; gr
       return
     }
     setProblem('')
-    const session = sessions.data?.items.find((item) => item.metadata.name === sessionName)
     setSnapshot({
       key: inputKey,
       outcome: simulatePermissions({
@@ -107,24 +102,14 @@ export function PermissionSimulator({ api, group, cluster }: { api: AgentApi; gr
       <PanelBody>
         <Section
           title="权限模拟器"
-          description="输入一次具体操作，查看当前已加载的授权会如何判定。模拟仅供配置前检查；真正执行还会校验会话工具、实时组成员与成员集群 RBAC。"
+          description={
+            session
+              ? `模拟会话 ${session.metadata.name} 的操作，合并组默认读取、全组授权和本会话的额外授权。实际执行时还会校验会话工具、实时组成员与成员集群 RBAC。`
+              : '仅模拟组默认读取和全组授权。结果供配置时参考，实际执行时还会校验工具权限、实时组成员与成员集群 RBAC。'
+          }
         >
           <Form layout="vertical">
             <div className="grid gap-x-3 md:grid-cols-4">
-              <Form.Item label="作用会话">
-                <Select
-                  allowClear
-                  placeholder="全组（不含会话授权）"
-                  value={sessionName || undefined}
-                  loading={sessions.isLoading}
-                  options={(sessions.data?.items || []).map((session) => ({
-                    value: session.metadata.name,
-                    label: `${session.metadata.name} · ${sessionModeLabel(session.spec.mode)}`,
-                  }))}
-                  onChange={(value) => setSessionName(value || '')}
-                  data-test="simulator-session"
-                />
-              </Form.Item>
               <Form.Item label="操作">
                 <Select
                   value={operation}
@@ -181,8 +166,8 @@ export function PermissionSimulator({ api, group, cluster }: { api: AgentApi; gr
             >
               模拟
             </Button>
-            {permissions.isError || members.isError || sessions.isError ? (
-              <Typography.Text type="danger">{userFacingError(permissions.error || members.error || sessions.error)}</Typography.Text>
+            {permissions.isError || members.isError ? (
+              <Typography.Text type="danger">{userFacingError(permissions.error || members.error)}</Typography.Text>
             ) : null}
           </div>
           {problem ? <Alert className="mb-3" type="warning" showIcon title="请检查输入" description={problem} /> : null}

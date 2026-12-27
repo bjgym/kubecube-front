@@ -711,7 +711,9 @@ export function PermissionCreateDialog({
         </Form>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Typography.Text type="secondary" className="text-xs">
-            查看有效权限和模拟结果可在创建后到资源组的「权限模拟」中验证。
+            {scope === 'session'
+              ? '创建后可在「额外授权」中点击「模拟会话权限」，检查本次授权的影响。'
+              : '创建后可在资源组的「权限模拟器」中检查本次授权的影响。'}
           </Typography.Text>
           <Button size="small" onClick={openYaml} disabled={!ctx} data-test="permission-yaml-mode">
             YAML 模式

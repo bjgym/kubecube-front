@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  assistantTarget,
   confirmationOf,
   describeConfirmation,
   describeToolOutcome,
@@ -73,6 +74,17 @@ describe('platform assistant planner', () => {
 })
 
 describe('platform assistant result helpers', () => {
+  it('moves legacy session confirmations only, even when the tool returns no navigation', () => {
+    const consolePath = '/control/agent/resource-groups/demo/web?cluster=remote'
+    const confirmation = { required: true, action: 'agent_session_revoke', consolePath }
+    expect(assistantTarget(undefined, confirmation)?.path).toBe(
+      '/control/agent/sessions?cluster=remote&view=group&namespace=demo&group=web',
+    )
+    const current = { path: '/control/agent/sessions?session=existing' }
+    expect(assistantTarget(current, confirmation)).toEqual(current)
+    expect(assistantTarget(undefined, { ...confirmation, action: 'resource_group_member_declare' })?.path).toBe(consolePath)
+  })
+
   it('summarises list results without exposing a credential', () => {
     const text = describeToolOutcome({
       ok: true,

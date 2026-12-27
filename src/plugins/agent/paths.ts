@@ -24,6 +24,19 @@ export function agentGroupDetailPath(namespace: string, name: string, search: st
   return `${AGENT_PATH}/resource-groups/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}${search}`
 }
 
+/** Group-scoped actions use the sessions page and its namespace-scoped API. */
+export function agentGroupSessionsPath(search: string, namespace: string, group: string, cluster?: string): string {
+  return agentTabPath('sessions', search, {
+    view: 'group',
+    namespace,
+    group,
+    ...(cluster ? { cluster } : {}),
+    focus: null,
+    session: null,
+    sessionUID: null,
+  })
+}
+
 /** The agent centre's URL with the given query keys changed and the rest preserved. */
 export function agentConsolePath(search: string, updates: Record<string, string | null | undefined>): string {
   return `${AGENT_PATH}${agentSearchWith(search, updates)}`

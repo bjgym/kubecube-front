@@ -1,7 +1,7 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Alert } from 'antd'
 import { Boxes, ClipboardCheck, KeyRound, Shield, ShieldCheck } from 'lucide-react'
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { AgentConsole } from './AgentConsole'
 import { agentApi } from '@/api/agent'
 import { clusterIsRestricted } from '@/domain/cluster-grain'
@@ -12,7 +12,15 @@ import { useScopeState } from '@/shell/scope-service'
 import { NavGroup, NavItem } from '../shared'
 import type { NavMenuProps, PageProps } from '@/shell/ui-service'
 import { ResourceGroupDetailView } from './views/ResourceGroupDetailView'
-import { AGENT_APPROVALS_PATH, AGENT_GROUPS_PATH, AGENT_PATH, AGENT_POLICIES_PATH, AGENT_SESSIONS_PATH } from './paths'
+import {
+  AGENT_APPROVALS_PATH,
+  AGENT_GROUPS_PATH,
+  AGENT_PATH,
+  AGENT_POLICIES_PATH,
+  AGENT_SESSIONS_PATH,
+  agentGroupSessionsPath,
+  agentTabPath,
+} from './paths'
 
 export { AGENT_APPROVALS_PATH, AGENT_GROUPS_PATH, AGENT_PATH, AGENT_POLICIES_PATH, AGENT_SESSIONS_PATH } from './paths'
 
@@ -55,12 +63,12 @@ function AgentStandalonePage({ ctx, surface }: { ctx: Context; surface?: AgentTa
   const currentCluster = scope.clusters.find((cluster) => cluster.clusterName === scope.cluster)
   return (
     <AgentConsole
+      ctx={ctx}
       api={agentApi}
       search={router.query}
       surface={surface}
       restricted={clusterIsRestricted(currentCluster)}
       scopeReady={scope.initialized || Boolean(scope.error)}
-      onNavigate={(path) => void ctx.router.navigate(path)}
       scope={{
         cluster: scope.cluster,
         namespace: scope.namespace,
@@ -98,6 +106,12 @@ function AgentNavItem({ navProps, tab }: { navProps: NavMenuProps; tab: AgentTab
 /** The route wrapper: it owns the back navigation and the detail page's actions. */
 function ResourceGroupDetailRoute({ ctx, namespace, name }: { ctx: Context; namespace: string; name: string }) {
   const scope = useScopeState()
+  const { query } = useRouterLocation(ctx)
+  const legacySessions = new URLSearchParams(query).get('focus') === 'sessions'
+  useEffect(() => {
+    if (legacySessions) void ctx.router.replace(agentGroupSessionsPath(query, namespace, name))
+  }, [ctx, legacySessions, query, namespace, name])
+  if (legacySessions) return null
   const currentCluster = scope.clusters.find((cluster) => cluster.clusterName === scope.cluster)
   if (!scope.cluster || !namespace || !name) {
     return (
@@ -118,7 +132,7 @@ function ResourceGroupDetailRoute({ ctx, namespace, name }: { ctx: Context; name
       scopeNamespaces={scope.namespaces.map((namespace) => namespace.metadata.name)}
       restricted={clusterIsRestricted(currentCluster)}
       ctx={ctx}
-      onBack={() => void ctx.router.navigate(`${AGENT_GROUPS_PATH}${ctx.router.search}`)}
+      onBack={() => void ctx.router.navigate(agentTabPath('groups', query, { focus: null }), { preserveQuery: false })}
     />
   )
 }
@@ -157,10 +171,7 @@ export const agentPlugin: Plugin.Object<void> = {
       })
     })
 
-    // The five surfaces used to be five routes; the console now has three
-    // sidebar surfaces and a group page, so every old bookmark lands on the
-    // surface that owns its content: sessions and authorizations belong to a
-    // group/session, and the two request queues are the switches inside 审批.
+    // Old authorization and request bookmarks still open their owning surface.
     const legacyRoutes: Array<[string, string]> = [
       ['/control/agent/permissions', AGENT_GROUPS_PATH],
       ['/control/agent/change-requests', `${AGENT_APPROVALS_PATH}?approval=change`],
@@ -168,12 +179,7 @@ export const agentPlugin: Plugin.Object<void> = {
     ]
     for (const [path, target] of legacyRoutes) ctx.router.registerRedirect(path, target)
 
-    // The group detail path is a page again: a group is an object with its own
-    // environment, UID, default mode and TTL, not a row that opens a tab.
-    // Like the centre itself it is reachable by any signed-in account with the
-    // feature on: an ordinary session owner opens a group page to configure a
-    // per-session policy, while the server and the RBAC-gated views still decide
-    // what each identity may read and act on.
+    // The server checks access to the group and its members.
     ctx.ui.place('page', {
       id: 'agent-group-page',
       order: 92,

@@ -93,16 +93,9 @@ async function closeDialog(dialog: ReturnType<Page['getByRole']>) {
   await expect(dialog).toHaveCount(0)
 }
 
-async function expandAdvancedConfiguration(page: Page) {
-  await page.getByRole('button', { name: '展开高级配置' }).click()
-}
-
-async function openOwnedGroup(page: Page) {
-  // The agent centre now lands on 会话管理; the legacy group-scoped session
-  // table this suite exercises lives on the group detail page itself.
-  await login(page, `/control/agent/resource-groups/online-shop/shop-web?${scope}`)
-  await expect(page.getByRole('heading', { name: '在线商城', exact: true })).toBeVisible()
-  await expandAdvancedConfiguration(page)
+async function openGroupSessions(page: Page) {
+  await login(page, `/control/agent/sessions?view=group&group=shop-web&${scope}`)
+  await expect(page.getByRole('heading', { name: 'AI 会话与接入', exact: true })).toBeVisible()
 }
 
 test('the modification queue shows read-only rows, opens a detail and reloads a deep link with its technical snapshot', async ({
@@ -271,8 +264,7 @@ test('a default-approved request shows its policy, owner and no human action', a
 })
 
 test('a session owner configures per-session default-approved members from the session row', async ({ page }) => {
-  await login(page, `/control/agent/resource-groups/online-shop/shop-web?${scope}`)
-  await expandAdvancedConfiguration(page)
+  await openGroupSessions(page)
 
   const hint = page.locator('[data-test="session-policy-hint"]')
   await expect(hint).toBeVisible()
@@ -371,7 +363,7 @@ test('a session owner configures per-session default-approved members from the s
 })
 
 test('an owner clones a session with its embedded policy copied', async ({ page }) => {
-  await openOwnedGroup(page)
+  await openGroupSessions(page)
   const sourceRow = page.locator('tr').filter({ hasText: auditSession }).first()
   await expect(sourceRow).toContainText('默认审批 1 项')
   await sourceRow.locator(`[data-test="clone-session-${auditSession}"]`).click()
@@ -413,7 +405,7 @@ test('an owner clones a session with its embedded policy copied', async ({ page 
 })
 
 test('an owner configures an inherited policy while creating a session', async ({ page }) => {
-  await openOwnedGroup(page)
+  await openGroupSessions(page)
   await page.locator('[data-test="create-session"]').click()
   const dialog = page.getByRole('dialog', { name: /新建会话/ })
   await expect(dialog).toBeVisible()
@@ -457,7 +449,7 @@ test('an owner configures an inherited policy while creating a session', async (
 })
 
 test('an owner rebuilds a terminal session, first inheriting and then clearing its policy', async ({ page }) => {
-  await openOwnedGroup(page)
+  await openGroupSessions(page)
   const rowOfAudit = () => page.locator('tr').filter({ hasText: auditSession }).first()
   const revokeAudit = async () => {
     await rowOfAudit().getByRole('button', { name: '撤销', exact: true }).click()
@@ -516,7 +508,7 @@ test('an owner rebuilds a terminal session, first inheriting and then clearing i
   await expect(clearedRow.locator(`[data-test="session-policy-${auditSession}"]`)).toBeVisible()
 })
 
-test('an ordinary session owner reaches groups without the admin policy entry and manages only an owned session', async ({ page }) => {
+test('an ordinary owner manages an owned session from session management without the admin policy entry', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('kubecube-mock-role', 'user'))
   // The ordinary owner still reaches the modification queue from its own
   // surface; the root path now defaults to 会话管理.
@@ -530,13 +522,12 @@ test('an ordinary session owner reaches groups without the admin policy entry an
   // The ordinary owner still lands on its modification queue by default.
   await expect(page.locator('[data-test="agent-approvals"]')).toBeVisible()
 
-  // 资源组 gives the owner a path to their session rows so the per-session
-  // 审批策略 action is reachable without an administrator account.
-  await sidebar.getByRole('button', { name: '资源组', exact: true }).click()
-  await expect(page).toHaveURL(/\/control\/agent\/resource-groups\?/)
-  await page.locator('[data-test="group-shop-web"]').click()
-  await expect(page).toHaveURL(/\/control\/agent\/resource-groups\/online-shop\/shop-web/)
-  await expandAdvancedConfiguration(page)
+  await sidebar.getByRole('button', { name: '会话管理', exact: true }).click()
+  await expect(page).toHaveURL(/\/control\/agent\/sessions\?/)
+  await page.getByRole('combobox', { name: '按资源组管理会话' }).click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: 'shop-web' }).click()
+  await expect(page).toHaveURL(/[?&]group=shop-web(?:&|$)/)
+  expect(new URL(page.url()).searchParams.get('view')).toBe('group')
 
   const ownedRow = page.locator('tr').filter({ hasText: 'sess-audit-readonly' }).first()
   const nonOwnedRow = page.locator('tr').filter({ hasText: 'sess-sandbox-deploy' }).first()

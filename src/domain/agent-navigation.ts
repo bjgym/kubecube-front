@@ -1,15 +1,5 @@
 import type { RoleIdentities } from '@/types/api'
 
-/**
- * The agent centre's three primary surfaces, and which identity may open each.
- *
- * A group owns its members, its default read scope and its sessions; a
- * session's extra authorizations and its default-approval policy live with the
- * session. Approvals is the cross-cutting queue for requests. Policies holds
- * the administrator guardrails (tenant, project, platform); each session's
- * embedded policy is configured from its session row. The old tab values are still accepted
- * from bookmarks and map onto these surfaces.
- */
 export type AgentTab = 'sessions' | 'groups' | 'approvals' | 'policies'
 
 /**
@@ -29,12 +19,7 @@ export interface AgentTabOption {
 }
 
 export interface AgentTabOptions {
-  /**
-   * A namespace-grain workspace has no authorizations and no approvals: the
-   * only surface it opens is the resource group list. A reviewer-only account
-   * never reaches a grain workspace; when it does name one, the grain rule
-   * still keeps the tabs it cannot use off the page.
-   */
+  /** Namespace-grain workspaces support groups and read-only sessions. */
   restricted?: boolean
 }
 
@@ -46,7 +31,7 @@ export const AGENT_TAB_OPTIONS: readonly AgentTabOption[] = [
 ]
 
 const ALL_TABS: AgentTab[] = AGENT_TAB_OPTIONS.map((option) => option.value)
-const GRAIN_TABS: AgentTab[] = ['groups']
+const GRAIN_TABS: AgentTab[] = ['sessions', 'groups']
 
 export function isAgentManager(identities: RoleIdentities | undefined): boolean {
   return Boolean(identities?.platformAdmin || identities?.tenantAdmin || identities?.projectAdmin)
@@ -60,7 +45,7 @@ export function isAgentManager(identities: RoleIdentities | undefined): boolean 
  * reviewer-only account sees its permission queue.
  */
 export function agentTabsFor(identities: RoleIdentities | undefined, options: AgentTabOptions = {}): AgentTab[] {
-  if (options.restricted) return GRAIN_TABS
+  if (options.restricted) return identities?.reviewer && !isAgentManager(identities) ? ['groups'] : GRAIN_TABS
   if (!identities) return ALL_TABS
   if (isAgentManager(identities)) return ALL_TABS
   if (identities?.reviewer) return ['approvals']
@@ -78,7 +63,7 @@ export function agentDefaultTab(identities: RoleIdentities | undefined, options:
  * The active tab from `?tab=`, restricted to what the identity may open.
  *
  * Legacy values keep working: `permissions` now lives on the group and session
- * pages and maps to the group list, `sessions` maps there too, and `changes`
+ * pages and maps to the group list. `changes`
  * and `requests` are the two queues inside 审批. The removed policy pane's
  * bookmarks (`?tab=policies`, or 审批's old `approval=policy`) map to 策略 when
  * the identity may open it.
@@ -110,14 +95,12 @@ export function agentTabFromSearch(search: string, identities: RoleIdentities | 
  * `?tab=approvals` stays in old bookmarks, and the old request/change paths
  * redirect onto it. A removed policy bookmark names 策略. In a grain workspace
  * the console keeps the URL and states the limitation instead of calling an API
- * the backend refuses. The legacy authorization and session tabs belong to the
- * group list, which grain opens normally.
+ * the backend refuses.
  */
-export function agentGrainUnsupportedTab(search: string): AgentTab | null {
+export function agentGrainUnsupportedTab(search: string): 'approvals' | 'policies' | null {
   const params = new URLSearchParams(search.replace(/^\?/, ''))
   const requested = params.get('tab')
   const approval = params.get('approval')
-  if (requested === 'sessions' && !params.get('group')) return 'sessions'
   if (requested === 'policies' || requested === 'policy' || ((!requested || requested === 'approvals') && approval === 'policy')) {
     return 'policies'
   }
