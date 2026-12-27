@@ -1,4 +1,5 @@
 import type {
+  AgentChangeApprovalCounts,
   AgentModificationDefaultApprovedMember,
   AgentModificationPolicySpec,
   AgentModificationRequestStatus,
@@ -80,7 +81,14 @@ export function modificationPolicyScopeLabel(spec: AgentModificationPolicySpec |
  */
 export function sessionModificationApprovalIsEmpty(approval: AgentSessionModificationApproval | null | undefined): boolean {
   if (!approval) return true
-  if (approval.decisionTimeout?.trim() || approval.allowedTools?.length || approval.defaultApprovedMembers?.length) return false
+  if (
+    approval.decisionTimeout?.trim() ||
+    approval.allowedTools?.length ||
+    approval.autoApprovedKinds?.length ||
+    approval.defaultApprovedMembers?.length
+  ) {
+    return false
+  }
   return !approval.defaultAction || approval.defaultAction === 'Manual'
 }
 
@@ -95,6 +103,50 @@ export type ModificationDefaultApprovalKind = (typeof MODIFICATION_DEFAULT_APPRO
 
 export function isModificationDefaultApprovalKind(kind: string): kind is ModificationDefaultApprovalKind {
   return (MODIFICATION_DEFAULT_APPROVAL_KINDS as readonly string[]).includes(kind)
+}
+
+export const MODIFICATION_KIND_OPTIONS: ReadonlyArray<{
+  kind: ModificationDefaultApprovalKind
+  label: string
+  hint: string
+}> = [
+  { kind: 'Deployment', label: 'Deployment', hint: '无状态工作负载；支持扩容、换镜像、重启与删除' },
+  { kind: 'StatefulSet', label: 'StatefulSet', hint: '有状态工作负载；支持扩容、换镜像、重启与删除' },
+  { kind: 'DaemonSet', label: 'DaemonSet', hint: '节点守护工作负载；支持换镜像、重启与删除，不支持扩容' },
+]
+
+export function modificationKindLabel(kind: string | undefined): string {
+  return MODIFICATION_KIND_OPTIONS.find((option) => option.kind === kind)?.label || kind || '工作负载'
+}
+
+export const DEFAULT_CHANGE_APPROVAL_COUNTS: AgentChangeApprovalCounts = { dev: 0, staging: 1, prod: 2 }
+export const MAX_CHANGE_APPROVERS = 5
+
+export function changeApprovalCountError(counts: AgentChangeApprovalCounts): string {
+  for (const [key, label] of [
+    ['dev', '开发'],
+    ['staging', '预发'],
+    ['prod', '生产'],
+  ] as const) {
+    const value = counts[key]
+    if (!Number.isInteger(value) || value < 0 || value > MAX_CHANGE_APPROVERS) {
+      return `${label}环境审批人数需为 0–${MAX_CHANGE_APPROVERS} 的整数。`
+    }
+  }
+  return ''
+}
+
+export function normalizeChangeApprovalCounts(counts: Partial<AgentChangeApprovalCounts> | undefined): AgentChangeApprovalCounts {
+  const fallback = DEFAULT_CHANGE_APPROVAL_COUNTS
+  const value = (raw: unknown, defaultValue: number): number => {
+    const number = Number(raw)
+    return Number.isInteger(number) && number >= 0 && number <= MAX_CHANGE_APPROVERS ? number : defaultValue
+  }
+  return {
+    dev: value(counts?.dev, fallback.dev),
+    staging: value(counts?.staging, fallback.staging),
+    prod: value(counts?.prod, fallback.prod),
+  }
 }
 
 /**

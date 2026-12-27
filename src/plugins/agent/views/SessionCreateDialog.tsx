@@ -140,7 +140,11 @@ export function SessionCreateDialog({
   const nameLocked = mode === 'rebuild'
   const draftError = restricted ? '' : sessionPolicyDraftError(draft)
   const policyBlank =
-    draft.defaultAction === 'Manual' && !draft.decisionTimeout.trim() && draft.allowedTools.length === 0 && draft.members.length === 0
+    draft.defaultAction === 'Manual' &&
+    draft.autoApprovedKinds.length === 0 &&
+    !draft.decisionTimeout.trim() &&
+    draft.allowedTools.length === 0 &&
+    draft.members.length === 0
   const title =
     mode === 'rebuild'
       ? `重建会话 · ${sourceSession?.metadata.name || groupName}`
@@ -318,9 +322,9 @@ export function SessionCreateDialog({
           <div className="rounded-md border border-line-soft p-3" data-test="create-session-policy">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <Typography.Text strong>默认审批策略</Typography.Text>
+                <Typography.Text strong>审批策略</Typography.Text>
                 <div className="mt-1 text-xs text-ink-weak">
-                  策略保存在新会话上；命中默认审批的修改申请跳过所有者同意与管理员审批，以会话所有者身份执行一次绑定写入。管理员保护策略仍会收紧或拒绝。
+                  按资源类型决定修改申请是否需要审批，策略保存在新会话上；设为免审批的类型跳过所有者同意与管理员审批，以会话所有者身份执行一次绑定写入。具体资源的审批权限属于高级设置。
                 </div>
               </div>
               <Button

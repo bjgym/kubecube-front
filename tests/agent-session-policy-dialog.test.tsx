@@ -162,6 +162,12 @@ async function waitForDialogReady() {
   await waitFor(() => expect(selectRoot('session-policy-member-select').querySelector('input')?.disabled).toBe(false))
 }
 
+async function expandAdvanced(dialog: HTMLElement) {
+  if (dialog.querySelector('#session-policy-timeout')) return
+  fireEvent.click(within(dialog).getByText('高级设置'))
+  await waitFor(() => expect(dialog.querySelector('#session-policy-timeout')).toBeTruthy())
+}
+
 function selectOptionsText(): string[] {
   return Array.from(document.querySelectorAll('.ant-select-item-option-content')).map((node) => node.textContent || '')
 }
@@ -297,7 +303,7 @@ describe('session modification policy dialog', () => {
     if (!(existingRow instanceof HTMLElement)) throw new Error('missing existing member row')
     fireEvent.click(within(existingRow).getByRole('button', { name: /移\s*除/ }))
     await waitFor(() => expect(memberRows()).toHaveLength(0))
-    expect(screen.getByText(/尚未配置默认审批组员/)).toBeTruthy()
+    expect(screen.getByText(/未配置具体资源审批权限/)).toBeTruthy()
     fireEvent.change(document.querySelector('#session-policy-timeout')!, { target: { value: '  ' } })
 
     fireEvent.click(button('save-session-policy'))
@@ -311,7 +317,9 @@ describe('session modification policy dialog', () => {
   it('saves a new embedded policy when the session has none and leaves the new member UID for the backend', async () => {
     const api = policyApi()
     const { onClose } = renderDialog(api)
-    await waitForDialogReady()
+    const dialog = await screen.findByRole('dialog')
+    await expandAdvanced(dialog)
+    await waitFor(() => expect(selectRoot('session-policy-member-select').querySelector('input')?.disabled).toBe(false))
 
     expect(screen.getByText('尚未配置')).toBeTruthy()
     expect(document.querySelector('[data-test="clear-session-policy"]')).toBeNull()
@@ -345,6 +353,52 @@ describe('session modification policy dialog', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled())
   })
 
+  it('saves a resource-type auto approval without requiring concrete members', async () => {
+    const api = policyApi()
+    renderDialog(api)
+    const dialog = await screen.findByRole('dialog')
+    const kindControl = dialog.querySelector('[data-test="session-policy-kind-Deployment"]')
+    if (!(kindControl instanceof HTMLElement)) throw new Error('missing Deployment kind control')
+    fireEvent.click(within(kindControl).getByText('免审批'))
+    fireEvent.click(button('save-session-policy'))
+    await waitFor(() =>
+      expect(api.updateSessionModificationApproval).toHaveBeenCalledWith(
+        'online-shop',
+        'sess-audit-readonly',
+        { autoApprovedKinds: ['Deployment'] },
+        'production-shanghai',
+      ),
+    )
+  })
+
+  it('lets a Reject policy remove its existing resource-type switches before saving', async () => {
+    const api = policyApi()
+    renderDialog(api, sessionPolicy({ allowedTools: undefined, defaultApprovedMembers: undefined, autoApprovedKinds: ['Deployment'] }))
+    await waitForDialogReady()
+
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByText('立即拒绝', { exact: true }))
+    const error = await screen.findByText('当前配置无法保存')
+    expect(error.closest('.ant-alert')?.textContent).toContain('不能同时配置默认审批组员或免审批资源类型')
+    expect(button('save-session-policy').disabled).toBe(true)
+
+    const kindControl = dialog.querySelector('[data-test="session-policy-kind-Deployment"]')
+    if (!(kindControl instanceof HTMLElement)) throw new Error('missing Deployment kind control')
+    fireEvent.click(within(kindControl).getByText('需要审批'))
+    await waitFor(() => expect(screen.queryByText('当前配置无法保存')).toBeNull())
+    expect(button('save-session-policy').disabled).toBe(false)
+
+    fireEvent.click(button('save-session-policy'))
+    await waitFor(() =>
+      expect(api.updateSessionModificationApproval).toHaveBeenCalledWith(
+        'online-shop',
+        'sess-audit-readonly',
+        { defaultAction: 'Reject', decisionTimeout: '10m' },
+        'production-shanghai',
+      ),
+    )
+  })
+
   it('clears the existing embedded policy through an empty PUT after confirming the session', async () => {
     const api = policyApi()
     const { onClose } = renderDialog(api, sessionPolicy())
@@ -353,7 +407,7 @@ describe('session modification policy dialog', () => {
     fireEvent.click(button('clear-session-policy'))
     const confirmation = await screen.findByText('清除当前会话的审批策略？')
     expect(confirmation.closest('.ant-popover')?.textContent).toContain('online-shop/sess-audit-readonly')
-    expect(confirmation.closest('.ant-popover')?.textContent).toContain('管理员保护策略仍继续生效')
+    expect(confirmation.closest('.ant-popover')?.textContent).toContain('资源类型免审批')
     expect(api.updateSessionModificationApproval).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: '确认清除' }))
     await waitFor(() =>

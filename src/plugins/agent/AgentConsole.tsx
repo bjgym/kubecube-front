@@ -24,7 +24,7 @@ import { agentConsolePath, agentGroupDetailPath, agentTabPath } from './paths'
 import { agentGroupsQueryKey, agentListsAllNamespaces, listGroupsForScope, type AgentScope } from './scope'
 import { AgentGuide } from './views/AgentGuide'
 import { ApprovalsView } from './views/ApprovalsView'
-import { ModificationPoliciesView } from './views/ModificationPoliciesView'
+import { ChangeApprovalPolicyView } from './views/ChangeApprovalPolicyView'
 import { ResourceGroupsView } from './views/ResourceGroupsView'
 
 export type { AgentTab } from '@/domain/agent-navigation'
@@ -35,9 +35,10 @@ export type { AgentScope } from './scope'
  *
  * Three sidebar entries tell one story: a resource group owns its members,
  * default read scope and sessions; approvals is where requests are decided;
- * policies holds the administrator guardrails. Extra authorizations and the
- * default-approval policy belong to the session object that holds them, so
- * they are managed from that session rather than from a top-level surface.
+ * policies edits the platform change-order approval counts. Extra
+ * authorizations and the default-approval policy belong to the session object
+ * that holds them, so they are managed from that session rather than from a
+ * top-level surface.
  */
 export function AgentConsole({
   api,
@@ -140,10 +141,10 @@ export function AgentConsole({
             {restricted
               ? '把要交给 AI 读取的资源圈进资源组，为只读会话签发接入配置；受限工作空间不提供权限申请与审批。'
               : manager
-                ? '把要交给 AI 读取的资源圈进资源组，为会话签发接入配置；AI 的权限申请、变更单与修改申请在侧边栏「审批」中处理，默认审批组员与允许工具保存在各会话的「审批策略」中（新建、克隆或重建时可继承），管理员保护策略在侧边栏「策略」中管理。'
+                ? '把要交给 AI 读取的资源圈进资源组，为会话签发接入配置；AI 的权限申请、变更单与修改申请在侧边栏「审批」中处理。「策略」只配置平台级变更单审批人数；会话级修改申请按资源类型在会话的「审批策略」中配置，具体资源审批权限在高级设置中细化（新建、克隆或重建时可继承）。'
                 : reviewerOnly
                   ? '查看并处理 AI 提交的权限申请；审批人账号不参与修改申请的审批。'
-                  : '查看并处理你的 AI 会话提交的修改申请：所有者先同意，目标范围管理员完成最终审批，最后一位审批人立即执行一次绑定修改。默认审批组员、允许工具与决策时限可在资源组的会话行点击「审批策略」按会话配置，新建、克隆或重建会话时也可继承已有会话的策略。'}
+                  : '查看并处理你的 AI 会话提交的修改申请：所有者先同意，目标范围管理员完成最终审批，最后一位审批人立即执行一次绑定修改。会话的审批策略按资源类型决定是否免审批，具体资源的审批权限在高级设置中配置，可在资源组的会话行点击「审批策略」修改，新建、克隆或重建会话时也可继承。'}
             {clusterReady ? (
               <>
                 {' '}
@@ -233,9 +234,7 @@ export function AgentConsole({
               identities={auth.identities}
             />
           ) : null}
-          {!restricted && activeTab === 'policies' ? (
-            <ModificationPoliciesView api={api} identities={auth.identities} tenant={scope.tenant} project={scope.project} />
-          ) : null}
+          {!restricted && activeTab === 'policies' ? <ChangeApprovalPolicyView api={api} identities={auth.identities} /> : null}
         </>
       )}
     </section>

@@ -129,16 +129,34 @@ describe('agent API contract', () => {
     expect(candidates).toMatchObject({ group: 'shop-web', namespace: 'online-shop', cluster: 'production-shanghai' })
     expect(candidates.count).toBe(candidates.candidates.length)
     const keys = candidates.candidates.map((candidate) => `${candidate.kind}/${candidate.name}`)
-    expect(keys).toEqual(['AgentEnvironment/env-order-preview', 'AgentEnvironment/env-shop-web-canary'])
-    expect(candidates.candidates[1]).toMatchObject({
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        'AgentEnvironment/env-order-preview',
+        'AgentEnvironment/env-shop-web-canary',
+        'ConfigMap/shop-web-config',
+        'Deployment/order-service',
+        'LogConfig/shop-stdout',
+      ]),
+    )
+    expect(candidates.candidates.find((candidate) => candidate.name === 'env-shop-web-canary')).toMatchObject({
       apiVersion: 'app.kubecube.io/v1',
       kind: 'AgentEnvironment',
       name: 'env-shop-web-canary',
       environmentName: '在线商城金丝雀环境',
       templateName: 'builtin-agent-runtime',
     })
+    expect(candidates.candidates.find((candidate) => candidate.name === 'shop-web-config')).toMatchObject({
+      apiVersion: 'v1',
+      kind: 'ConfigMap',
+      name: 'shop-web-config',
+    })
+    // Current members and their derived objects, owned children, Secrets and
+    // the platform denylist are never offered.
     expect(keys).not.toContain('Deployment/shop-web')
     expect(keys).not.toContain('AgentEnvironment/env-shop-web-prod')
+    expect(keys).not.toContain('Secret/shop-registry')
+    expect(keys).not.toContain('PersistentVolumeClaim/postgresql-data')
+    expect(keys).not.toContain('Pod/shop-web-00-x7d9f')
     expect(candidates.candidates.every((candidate) => candidate.namespace === 'online-shop')).toBe(true)
 
     // The candidate read is gated by the declaration permission, like the write
@@ -473,12 +491,12 @@ describe('namespace-grain agent workspaces', () => {
     ).rejects.toMatchObject({ status: 400 })
   })
 
-  it('lists a grain group without manual members and refuses binding its anchors', async () => {
+  it('lists grain ordinary members and refuses binding its environment anchors', async () => {
     await expect(agentApi.listMembers(grainNamespace, 'vendor-portal')).rejects.toMatchObject({ status: 404 })
     const before = await agentApi.listMembers(grainNamespace, 'vendor-portal', grainCluster)
     expect(before.namespace).toBe(grainNamespace)
     expect(before.groupUID).toBeTruthy()
-    expect(before.declared).toEqual([])
+    expect(before.declared.map((member) => `${member.kind}/${member.name}`)).toEqual(['Deployment/vendor-portal'])
     expect(before.derived).toEqual([])
 
     await expect(
@@ -492,12 +510,33 @@ describe('namespace-grain agent workspaces', () => {
     await expect(
       agentApi.releaseMember(grainNamespace, 'vendor-portal', 'AgentEnvironment', 'env-vendor', 'app.kubecube.io/v1', grainCluster),
     ).rejects.toMatchObject({ status: 400 })
+
+    // Ordinary Kubernetes resources remain declarable in a grain workspace.
+    await agentApi.declareMember(
+      grainNamespace,
+      'vendor-portal',
+      { apiVersion: 'apps/v1', kind: 'Deployment', name: 'vendor-portal-api' },
+      grainCluster,
+    )
+    const declared = await agentApi.listMembers(grainNamespace, 'vendor-portal', grainCluster)
+    expect(declared.declared.map((member) => `${member.kind}/${member.name}`)).toEqual(
+      expect.arrayContaining(['Deployment/vendor-portal', 'Deployment/vendor-portal-api']),
+    )
+    await agentApi.releaseMember(grainNamespace, 'vendor-portal', 'Deployment', 'vendor-portal-api', 'apps/v1', grainCluster)
+    expect((await agentApi.listMembers(grainNamespace, 'vendor-portal', grainCluster)).declared.map((member) => member.name)).toEqual([
+      'vendor-portal',
+    ])
   })
 
-  it('refuses grain member candidates with the namespace-grain reason', async () => {
-    await expect(agentApi.listMemberCandidates(grainNamespace, 'vendor-portal', grainCluster)).rejects.toMatchObject({
-      status: 400,
-    })
+  it('offers ordinary namespace candidates in a grain workspace', async () => {
+    const candidates = await agentApi.listMemberCandidates(grainNamespace, 'vendor-portal', grainCluster)
+    const keys = candidates.candidates.map((candidate) => `${candidate.kind}/${candidate.name}`)
+    expect(keys).toEqual(
+      expect.arrayContaining(['ConfigMap/vendor-portal-config', 'Deployment/vendor-portal-api', 'Service/vendor-portal']),
+    )
+    expect(keys).not.toContain('Deployment/vendor-portal')
+    expect(keys).not.toContain('Secret/shop-registry')
+    expect(candidates.candidates.every((candidate) => candidate.kind !== 'AgentEnvironment')).toBe(true)
     await expect(agentApi.listMemberCandidates(grainNamespace, 'vendor-portal')).rejects.toMatchObject({ status: 404 })
   })
 

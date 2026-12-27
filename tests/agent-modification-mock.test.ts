@@ -760,6 +760,18 @@ describe('embedded session modification approval mock', () => {
       modificationApproval: { defaultAction: 'Reject' },
     })
     expect(reject.spec.modificationApproval).toEqual({ defaultAction: 'Reject' })
+
+    // A resource-type switch travels on the session and may target declared
+    // workloads of that kind, while an unlisted kind keeps the normal path.
+    const autoKind = await agentApi.createSession('online-shop', 'shop-web', {
+      name: 'sess-policy-auto-kind',
+      mode: 'readonly',
+      modificationApproval: { autoApprovedKinds: ['Deployment'] },
+    })
+    expect(autoKind.spec.modificationApproval).toEqual({ autoApprovedKinds: ['Deployment'] })
+    expect((await agentApi.getSession('online-shop', 'sess-policy-auto-kind')).spec.modificationApproval).toEqual({
+      autoApprovedKinds: ['Deployment'],
+    })
   })
 
   it('refuses invalid embedded policies on create without storing a session', async () => {
@@ -774,6 +786,19 @@ describe('embedded session modification approval mock', () => {
       { spec: { scope: 'session', owner: 'admin', sessionRef, defaultAction: 'Reject' }, status: 400, message: '不支持字段 scope' },
       { spec: { owner: 'admin', defaultAction: 'Reject' }, status: 400, message: '不支持字段 owner' },
       { spec: { defaultAction: 'Reject', defaultApprovedMembers: [member()] }, status: 400, message: '不能配置默认审批组员' },
+      { spec: { defaultAction: 'Reject', autoApprovedKinds: ['Deployment'] }, status: 400, message: '不能配置免审批资源类型' },
+      { spec: { autoApprovedKinds: ['Pod'] }, status: 400, message: '仅支持 Deployment、StatefulSet 与 DaemonSet' },
+      { spec: { autoApprovedKinds: ['Deployment', 'Deployment'] }, status: 400, message: '重复列出' },
+      {
+        spec: { allowedTools: ['request_scale_workload'], autoApprovedKinds: ['DaemonSet'] },
+        status: 400,
+        message: '没有可用工具',
+      },
+      {
+        spec: { autoApprovedKinds: ['Deployment'], defaultApprovedMembers: [member()] },
+        status: 400,
+        message: '已设为免审批',
+      },
       { spec: { defaultApprovedMembers: [member({ kind: 'ConfigMap' })] }, status: 400, message: '不受支持' },
       {
         spec: { defaultApprovedMembers: [member({ kind: 'DaemonSet', name: 'node-log-collector', tools: ['request_scale_workload'] })] },

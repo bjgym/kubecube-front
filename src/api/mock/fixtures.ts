@@ -919,25 +919,25 @@ export const resourceGroups: ResourceGroup[] = [
       agent: { defaultMode: 'readonly', maxSessionTTL: '2h' },
     },
     status: {
-      // A namespace-grain workspace cannot host environment anchors, so this
-      // group has no manual member and is not ready.
-      phase: 'Pending',
+      // A namespace-grain workspace cannot host environment anchors, but it can
+      // declare ordinary Kubernetes or custom resources; this group holds its
+      // Deployment and is ready.
+      phase: 'Ready',
       groupUID: vendorGroupUID,
       environment: 'prod',
-      members: { declared: 0, derived: 0, unlabelledWarnings: 0 },
+      members: { declared: 1, derived: 0, unlabelledWarnings: 0 },
       conditions: [
         {
           type: 'Ready',
-          status: 'False',
-          reason: 'NoMembers',
-          message:
-            'no environment anchor is bound to this group yet, so its members reach nothing: bind an environment anchor (a label on its AgentEnvironment) and the group becomes ready',
+          status: 'True',
+          reason: 'MembersDeclared',
+          message: "1 declared member(s) and their owner chains are the group's reach",
           lastTransitionTime: created(12),
         },
       ],
       observedGeneration: 1,
     },
-    members: [],
+    members: [{ apiVersion: 'apps/v1', kind: 'Deployment', name: 'vendor-portal' }],
   },
 ]
 

@@ -5,7 +5,6 @@ export function agentMcpEndpoint(origin: string): string {
   return new URL('/mcp', origin).toString()
 }
 
-/** The group-scoped agent environment MCP endpoint the same session token can use. */
 /**
  * Client files for a platform AgentSession token.
  */

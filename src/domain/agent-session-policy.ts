@@ -27,6 +27,7 @@ export interface SessionPolicyContext {
 /** The editable parts of one session's embedded modification policy. */
 export interface SessionModificationPolicyDraft {
   defaultAction: 'Manual' | 'Reject'
+  autoApprovedKinds: Array<'Deployment' | 'StatefulSet' | 'DaemonSet'>
   decisionTimeout: string
   allowedTools: AgentTool[]
   members: AgentModificationDefaultApprovedMember[]
@@ -49,6 +50,9 @@ export function sessionPolicyContextOf(session: AgentSession, cluster: string): 
 export function sessionPolicyDraftFrom(approval?: AgentSessionModificationApproval | null): SessionModificationPolicyDraft {
   return {
     defaultAction: approval?.defaultAction === 'Reject' ? 'Reject' : 'Manual',
+    autoApprovedKinds: (approval?.autoApprovedKinds || []).filter((kind): kind is 'Deployment' | 'StatefulSet' | 'DaemonSet' =>
+      isModificationDefaultApprovalKind(kind),
+    ),
     decisionTimeout: approval?.decisionTimeout || '',
     allowedTools: (approval?.allowedTools || []).filter((tool): tool is AgentTool => isModificationTool(tool)),
     members: (approval?.defaultApprovedMembers || []).map((member) => ({
@@ -75,6 +79,7 @@ export function sessionPolicyDraftFrom(approval?: AgentSessionModificationApprov
 export function sessionPolicySpecFromDraft(draft: SessionModificationPolicyDraft): AgentSessionModificationApproval {
   const spec: AgentSessionModificationApproval = {}
   if (draft.defaultAction === 'Reject') spec.defaultAction = 'Reject'
+  if (draft.autoApprovedKinds.length) spec.autoApprovedKinds = [...draft.autoApprovedKinds]
   const timeout = draft.decisionTimeout.trim()
   if (timeout) spec.decisionTimeout = timeout
   if (draft.allowedTools.length) spec.allowedTools = [...draft.allowedTools]
@@ -95,8 +100,21 @@ export function sessionPolicySpecFromDraft(draft: SessionModificationPolicyDraft
 export function sessionPolicyDraftError(draft: SessionModificationPolicyDraft): string {
   const timeoutError = modificationDecisionTimeoutError(draft.decisionTimeout)
   if (timeoutError) return timeoutError
-  if (draft.defaultAction === 'Reject' && draft.members.length > 0) {
-    return '默认处理为立即拒绝时不能同时配置默认审批组员；请移除已添加的组员，或将默认处理改回人工审批。'
+  if (draft.defaultAction === 'Reject' && (draft.members.length > 0 || draft.autoApprovedKinds.length > 0)) {
+    return '默认处理为立即拒绝时不能同时配置默认审批组员或免审批资源类型；请移除配置，或将默认处理改回人工审批。'
+  }
+  const allowed = new Set<AgentTool>(draft.allowedTools)
+  const autoKinds = new Set<string>()
+  for (const kind of draft.autoApprovedKinds) {
+    if (!isModificationDefaultApprovalKind(kind)) return `不支持的免审批资源类型「${kind}」。`
+    if (autoKinds.has(kind)) return `免审批资源类型 ${kind} 重复列出。`
+    autoKinds.add(kind)
+    const compatible = modificationToolsForKind(kind).some((tool) => (allowed.size ? allowed.has(tool) : true))
+    if (!compatible) return `${kind} 在当前允许的修改工具下没有可用工具，无法设为免审批；请调整允许的修改工具。`
+  }
+  const overlapping = draft.members.find((member) => autoKinds.has(member.kind))
+  if (overlapping) {
+    return `资源类型 ${overlapping.kind} 已设为免审批，不能再为具体资源 ${overlapping.kind}/${overlapping.name} 单独配置审批权限；请移除其中一项。`
   }
   if (draft.members.length > 32) return '默认审批组员最多配置 32 个。'
   const seen = new Set<string>()
@@ -122,7 +140,25 @@ export function sessionHasModificationApproval(session: AgentSession): boolean {
 
 /** The number of default-approved declared members on one session. */
 export function sessionDefaultApprovalCount(session: AgentSession): number {
-  return session.spec.modificationApproval?.defaultApprovedMembers?.length ?? 0
+  return (
+    (session.spec.modificationApproval?.autoApprovedKinds?.length ?? 0) +
+    (session.spec.modificationApproval?.defaultApprovedMembers?.length ?? 0)
+  )
+}
+
+export function sessionAutoApprovedKindCount(session: AgentSession): number {
+  return session.spec.modificationApproval?.autoApprovedKinds?.length ?? 0
+}
+
+/** The short session-row label for the configured policy, if any. */
+export function sessionPolicyTagLabel(session: AgentSession): string | null {
+  if (!sessionHasModificationApproval(session)) return null
+  const kinds = sessionAutoApprovedKindCount(session)
+  const members = sessionDefaultApprovalCount(session) - kinds
+  if (kinds && members) return `免审批 ${kinds} 类 · 指定资源 ${members} 项`
+  if (kinds) return `免审批 ${kinds} 类`
+  if (members) return `默认审批 ${members} 项`
+  return '审批策略已配置'
 }
 
 /**

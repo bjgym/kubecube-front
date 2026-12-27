@@ -119,7 +119,7 @@ export function SessionModificationPolicyDialog({
                 title="清除当前会话的审批策略？"
                 description={
                   <div>
-                    清除后本会话的默认审批组员、允许工具与决策时限全部失效，修改申请恢复人工审批流程；管理员保护策略仍继续生效。
+                    清除后本会话的资源类型免审批、具体资源审批权限、允许工具与决策时限全部失效，修改申请恢复人工审批流程。
                     <div className="mt-1 break-all">
                       会话：
                       <Typography.Text code>{`${context.namespace}/${context.name}`}</Typography.Text>
@@ -165,7 +165,7 @@ export function SessionModificationPolicyDialog({
           showIcon
           icon={<ShieldCheck size={14} />}
           title="审批策略随会话保存"
-          description="这里配置当前会话的默认审批策略，保存在该会话上。新建、克隆或重建会话时可继承已有会话的策略；命中默认审批的修改申请会跳过所有者同意与管理员审批，以会话所有者身份执行一次绑定写入，但仍校验组成员资格、目标 UID 与实时集群 RBAC；管理员保护策略中的立即拒绝、允许工具与更短期限始终优先。"
+          description="按资源类型配置修改申请是否需要审批：设为免审批的类型会跳过所有者同意与管理员审批，以会话所有者身份执行一次绑定写入，但仍校验已声明成员资格、目标 UID 与所有者实时 RBAC。具体资源、工具与时限属于高级设置；策略随会话保存，新建、克隆或重建会话时可继承。"
         />
         <div className="flex flex-wrap items-center gap-2 text-xs text-ink-weak">
           <span>
@@ -199,7 +199,7 @@ export function SessionModificationPolicyDialog({
           <Alert type="error" showIcon data-test="session-policy-save-error" title="保存或清除未完成" description={saveError} />
         ) : null}
         <div className="text-xs text-ink-weak">
-          保存会整体替换当前会话上的策略：移除的默认审批组员、清空的允许工具或决策时限都不会保留；全部清空后保存等同于清除策略。
+          保存会整体替换当前会话上的策略：移除的类型免审批、具体资源、工具或时限都不会保留；全部清空后保存等同于清除策略。
         </div>
       </div>
     </Modal>

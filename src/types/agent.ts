@@ -181,13 +181,15 @@ export interface AgentMemberList {
 }
 
 /**
- * One environment anchor in a group's namespace that a person could bind next.
+ * One namespaced object in a group's namespace that a person could declare
+ * next.
  *
  * The candidate list is a discovery aid, not stored membership: the picker
- * uses it to fill a declaration, and an anchor disappears from the list once
- * it is declared or reached through a declared member's owner chain. Only an
- * AgentEnvironment anchor is offered: environment resources join through the
- * anchor's ownerReference and cannot be declared on their own.
+ * uses it to fill a declaration, and an object disappears from the list once
+ * it is declared or reached through a declared member's owner chain. Any
+ * top-level namespaced Kubernetes or custom resource is eligible; an
+ * AgentEnvironment anchor carries the optional environment display and
+ * template names.
  */
 export interface AgentMemberCandidate extends AgentMemberRef {
   namespace?: string
@@ -318,6 +320,8 @@ export interface ResourceGroup {
  */
 export interface AgentSessionModificationApproval {
   defaultAction?: AgentModificationPolicyDefaultAction
+  /** Resource types whose matching modification requests skip human approval. */
+  autoApprovedKinds?: AgentModificationKind[]
   decisionTimeout?: string
   allowedTools?: AgentTool[]
   defaultApprovedMembers?: AgentModificationDefaultApprovedMember[]
@@ -590,6 +594,31 @@ export interface AgentModificationTechnical {
 
 export type AgentModificationPolicyScope = 'tenant' | 'project' | 'platform'
 export type AgentModificationPolicyDefaultAction = 'Manual' | 'Reject'
+export type AgentModificationKind = 'Deployment' | 'StatefulSet' | 'DaemonSet'
+
+/** Platform-level change-order approval counts per environment. */
+export interface AgentChangeApprovalCounts {
+  dev: number
+  staging: number
+  prod: number
+}
+
+export interface AgentChangeApprovalPolicySpec {
+  requiredApprovers: AgentChangeApprovalCounts
+}
+
+export interface AgentChangeApprovalPolicy {
+  apiVersion?: string
+  kind?: string
+  metadata: KubeMetadata
+  spec: AgentChangeApprovalPolicySpec
+}
+
+export interface AgentChangeApprovalPolicyView {
+  policy?: AgentChangeApprovalPolicy
+  effective: AgentChangeApprovalCounts
+  editable: boolean
+}
 
 /**
  * One declared group member a session owner pre-approves for selected

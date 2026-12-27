@@ -306,7 +306,7 @@ test('a session owner configures per-session default-approved members from the s
   await reopened.locator('[data-test="clear-session-policy"]').click()
   const clearConfirm = page.getByRole('tooltip').filter({ hasText: '清除当前会话的审批策略？' })
   await expect(clearConfirm).toContainText('online-shop/sess-audit-readonly')
-  await expect(clearConfirm).toContainText('管理员保护策略仍继续生效')
+  await expect(clearConfirm).toContainText('资源类型免审批')
   await clearConfirm.getByRole('button', { name: '确认清除' }).click()
   await expect(page.getByText('已清除会话审批策略，修改申请恢复人工审批流程')).toBeVisible()
   await expect(reopened).toHaveCount(0)
@@ -447,6 +447,7 @@ test('an owner rebuilds a terminal session, first inheriting and then clearing i
   await expect(clearedDialog.locator('#session-policy-timeout')).toHaveValue('10m')
   await clearedDialog.locator('[data-test="clear-create-session-policy"]').click()
   await expect(clearedDialog.locator('[data-test="session-policy-members"] tr[data-row-key]')).toHaveCount(0)
+  await clearedDialog.getByRole('button', { name: /高级设置/ }).click()
   await expect(clearedDialog.locator('#session-policy-timeout')).toHaveValue('')
   await expect(
     clearedDialog
@@ -494,8 +495,7 @@ test('an ordinary session owner reaches groups without the admin policy entry an
   await expect(policyDialog).toHaveCount(0)
 })
 
-test('administrator guardrails live in the policy entry, not in approvals, and support create, edit and delete', async ({ page }) => {
-  const tenant = `e2e-retail-${Date.now().toString(36)}`
+test('the platform policy entry configures change-order approval counts only', async ({ page }) => {
   await login(page, '/control/agent/policies')
 
   const sidebar = page.locator('.shell-sidebar')
@@ -505,24 +505,14 @@ test('administrator guardrails live in the policy entry, not in approvals, and s
   await expect(sidebar.getByRole('button', { name: '策略', exact: true })).toBeVisible()
   await expect(page.getByTestId('agent-tabs-desktop')).toHaveCount(0)
 
-  const policies = page.locator('[data-test="modification-policies"]')
+  const policies = page.locator('[data-test="change-approval-policy"]')
   await expect(policies).toBeVisible()
-  await expect(policies.getByText('管理员保护策略只收紧；会话默认审批在会话行配置')).toBeVisible()
-
-  // Seeded guardrails show the three levers; the session policy is not listed here.
-  const tenantRow = policies.locator('tr').filter({ hasText: 'digital-retail' })
-  await expect(tenantRow).toContainText('租户 · digital-retail')
-  await expect(tenantRow).toContainText('人工审批')
-  await expect(tenantRow).toContainText('12m')
-  await expect(tenantRow).toContainText('调整工作负载副本数')
-  await expect(tenantRow).toContainText('更换容器镜像')
-  await expect(tenantRow).toContainText('重启工作负载')
-  const rejectRow = policies.locator('tr').filter({ hasText: 'customer-growth' })
-  await expect(rejectRow).toContainText('立即拒绝')
-  await expect(rejectRow).toContainText('5m')
-  await expect(policies.locator('tr').filter({ hasText: 'map-platform-d032718b4345' })).toContainText('人工审批')
-  await expect(policies.locator('tr').filter({ hasText: 'map-session' })).toHaveCount(0)
-  await expect(policies.locator('tr').filter({ hasText: '会话 · sess-audit-readonly' })).toHaveCount(0)
+  await expect(policies.getByText('平台级只管理变更单审批')).toBeVisible()
+  // Defaults: dev 0, staging 1, prod 2.
+  await expect(policies.getByLabel('开发环境审批人数')).toHaveValue('0')
+  await expect(policies.getByLabel('预发环境审批人数')).toHaveValue('1')
+  const prod = policies.getByLabel('生产环境审批人数')
+  await expect(prod).toHaveValue('2')
 
   // 审批 handles requests only; the old policy pane is gone from it.
   await sidebar.getByRole('button', { name: '审批', exact: true }).click()
@@ -531,52 +521,15 @@ test('administrator guardrails live in the policy entry, not in approvals, and s
   await expect(approvals).toBeVisible()
   await expect(approvals.getByText('这里处理 AI 的权限、变更与修改申请', { exact: true })).toBeVisible()
   await expect(approvals.locator('.ant-segmented').first().locator('.ant-segmented-item')).toHaveCount(3)
-  await expect(approvals.locator('[data-test="modification-policies"]')).toHaveCount(0)
+  await expect(approvals.locator('[data-test="change-approval-policy"]')).toHaveCount(0)
   await expect(approvals.locator('.ant-segmented-item', { hasText: '修改策略' })).toHaveCount(0)
   await expect(page).not.toHaveURL(/approval=policy/)
 
   await sidebar.getByRole('button', { name: '策略', exact: true }).click()
   await expect(page).toHaveURL(/\/control\/agent\/policies/)
   await expect(policies).toBeVisible()
-
-  // Create a tenant guardrail. The seeded platform policy exists, so the editor
-  // switches scope instead of colliding with it.
-  await policies.locator('[data-test="create-modification-policy"]').click()
-  const editor = page.getByRole('dialog')
-  await expect(editor).toContainText('新建管理员保护策略')
-  await editor.locator('.ant-select').first().click()
-  const scopeOptions = page.locator('.ant-select-dropdown:visible .ant-select-item-option-content')
-  await scopeOptions.filter({ hasText: '租户策略' }).click()
-  await editor.locator('#modification-policy-identity').fill(tenant)
-  await editor.locator('#modification-policy-timeout').fill('9m')
-  await editor.locator('[data-test="save-modification-policy"]').click()
-  await expect(page.getByText(`已保存管理员保护策略（租户 · ${tenant}）`)).toBeVisible()
-
-  const createdRow = policies.locator('tr').filter({ hasText: tenant })
-  await expect(createdRow).toBeVisible()
-  await expect(createdRow).toContainText('租户 · ' + tenant)
-  await expect(createdRow).toContainText('人工审批')
-  await expect(createdRow).toContainText('9m')
-  await expect(createdRow).toContainText('不额外限制（全部申请工具）')
-
-  // Edit: switch to immediate rejection and shorten the window further.
-  await createdRow.locator('[data-test^="edit-modification-policy-"]').click()
-  const editDialog = page.getByRole('dialog')
-  await expect(editDialog).toContainText('编辑管理员保护策略')
-  await expect(editDialog.locator('#modification-policy-timeout')).toHaveValue('9m')
-  await editDialog.locator('.ant-segmented-item', { hasText: '立即拒绝' }).click()
-  await editDialog.locator('#modification-policy-timeout').fill('4m')
-  await editDialog.locator('[data-test="save-modification-policy"]').click()
-  await expect(page.getByText(`已保存管理员保护策略（租户 · ${tenant}）`)).toBeVisible()
-  await expect(createdRow).toContainText('立即拒绝')
-  await expect(createdRow).toContainText('4m')
-
-  // Delete only after the confirmation names the guardrail and its scope.
-  await createdRow.locator('[data-test^="delete-modification-policy-"]').click()
-  const confirmation = page.getByRole('tooltip').filter({ hasText: tenant })
-  await expect(confirmation).toContainText(`删除管理员保护策略 租户 · ${tenant}？`)
-  await expect(confirmation).toContainText('map-tenant-')
-  await confirmation.getByRole('button', { name: '确认删除' }).click()
-  await expect(page.getByText('已删除管理员保护策略')).toBeVisible()
-  await expect(policies.locator('tr').filter({ hasText: tenant })).toHaveCount(0)
+  await prod.fill('3')
+  await policies.locator('[data-test="save-change-approval-policy"]').click()
+  await expect(page.getByText('已保存平台变更单审批策略')).toBeVisible()
+  await expect(prod).toHaveValue('3')
 })

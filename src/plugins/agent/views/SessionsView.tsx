@@ -11,7 +11,7 @@ import { Panel, PanelToolbar, SectionTitle } from '@/shell/components/primitives
 import type { AgentSession, ResourceGroup } from '@/types/agent'
 import { sessionCreateDenied } from '@/domain/agent-access'
 import { sessionGrantsForSession } from '@/domain/agent-permission'
-import { canConfigureSessionPolicy, sessionDefaultApprovalCount, sessionHasModificationApproval } from '@/domain/agent-session-policy'
+import { canConfigureSessionPolicy, sessionPolicyTagLabel } from '@/domain/agent-session-policy'
 import {
   isSessionTerminal,
   sessionConnectBlockedReason,
@@ -249,11 +249,11 @@ export function SessionsView({
   /** A short count beside an owned session when its standing approval policy exists. */
   const sessionPolicyTag = (record: AgentSession) => {
     if (!canConfigureSessionPolicy(record, currentUser, restricted)) return null
-    if (!sessionHasModificationApproval(record)) return null
-    const count = sessionDefaultApprovalCount(record)
+    const label = sessionPolicyTagLabel(record)
+    if (!label) return null
     return (
       <Tag color={toneTagColor('info')} className="ml-1" data-test={`session-policy-tag-${record.metadata.name}`}>
-        {count > 0 ? `默认审批 ${count} 项` : '审批策略已配置'}
+        {label}
       </Tag>
     )
   }
@@ -321,7 +321,7 @@ export function SessionsView({
               </Typography.Text>
               {!restricted ? (
                 <div className="mt-1 text-xs text-ink-weak" data-test="session-policy-hint">
-                  每个会话的审批策略独立配置并保存在该会话上：可在会话行点击「审批策略」设置默认审批组员、允许工具和决策时限，或新建、克隆、重建会话时继承已有会话的策略。命中后跳过人工审批，以会话所有者身份执行一次；管理员保护策略仍会收紧或拒绝。只有会话所有者本人可以配置。
+                  每个会话的审批策略独立配置并保存在该会话上：可在会话行点击「审批策略」，按资源类型设置修改申请是否需要审批；具体资源的审批权限、允许工具与决策时限在高级设置中配置，新建、克隆、重建会话时可继承已有会话的策略。免审批类型命中后跳过人工审批，以会话所有者身份执行一次；只有会话所有者本人可以配置。
                 </div>
               ) : null}
             </div>

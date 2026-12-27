@@ -62,14 +62,22 @@ describe('member form', () => {
     expect(memberFromForm({ apiVersion: 'app.kubecube.io/v1', kind: 'AgentEnvironment', name: 'Env-Shop' })).toBeNull()
   })
 
-  it('offers only the environment anchor kind and its API version', () => {
-    expect(MEMBER_API_VERSIONS).toEqual(['app.kubecube.io/v1'])
-    expect(MEMBER_KINDS).toEqual(['AgentEnvironment'])
-    expect(MEMBER_API_VERSION_BY_KIND).toEqual({ AgentEnvironment: 'app.kubecube.io/v1' })
+  it('offers environment anchors and the usual Kubernetes resource kinds', () => {
+    expect(MEMBER_API_VERSIONS).toEqual(['app.kubecube.io/v1', 'apps/v1', 'v1', 'batch/v1', 'networking.k8s.io/v1'])
+    expect(MEMBER_KINDS).toEqual(['AgentEnvironment', 'Deployment', 'StatefulSet', 'ConfigMap', 'Service'])
+    expect(MEMBER_API_VERSION_BY_KIND).toEqual({
+      AgentEnvironment: 'app.kubecube.io/v1',
+      Deployment: 'apps/v1',
+      StatefulSet: 'apps/v1',
+      ConfigMap: 'v1',
+      Service: 'v1',
+    })
     expect(DECLARE_MEMBER_HINT).toContain('多个')
+    expect(DECLARE_MEMBER_HINT).toContain('Kubernetes 资源')
     expect(MEMBER_OBJECT_EXPLANATION).toContain('环境锚点')
+    expect(MEMBER_OBJECT_EXPLANATION).toContain('自定义资源')
     expect(MEMBER_OBJECT_EXPLANATION).toContain('多个')
-    expect(MEMBER_OBJECT_EXPLANATION).toContain('不会创建环境')
+    expect(MEMBER_OBJECT_EXPLANATION).toContain('不会创建对象')
   })
 })
 
@@ -92,21 +100,43 @@ describe('member selection', () => {
     expect(result.problems).toEqual(['Bad_Name：对象名称只能包含小写字母、数字、- 和 .，并以字母或数字开头结尾'])
   })
 
+  it('resolves ordinary Kubernetes and custom resource candidates in one batch', () => {
+    const mixed = [
+      anchor({ name: 'env-order-preview', environmentName: '订单预览环境' }),
+      { apiVersion: 'apps/v1', kind: 'Deployment', name: 'order-service', namespace: 'online-shop' },
+      { apiVersion: 'logging.kubecube.io/v1', kind: 'LogConfig', name: 'shop-stdout', namespace: 'online-shop' },
+      { apiVersion: 'v1', kind: 'ConfigMap', name: 'shop-web-config', namespace: 'online-shop' },
+    ]
+    const result = memberRefsFromSelection(
+      ['Deployment/order-service', 'LogConfig/shop-stdout', 'shop-web-config', 'env-order-preview'],
+      mixed,
+      { apiVersion: 'v1', kind: 'ConfigMap' },
+    )
+    expect(result.members).toEqual([
+      { apiVersion: 'apps/v1', kind: 'Deployment', name: 'order-service' },
+      { apiVersion: 'logging.kubecube.io/v1', kind: 'LogConfig', name: 'shop-stdout' },
+      { apiVersion: 'v1', kind: 'ConfigMap', name: 'shop-web-config' },
+      { apiVersion: 'v1', kind: 'ConfigMap', name: 'env-order-preview' },
+    ])
+    expect(result.problems).toEqual([])
+  })
+
   it('asks for at least one ID and a complete type when nothing resolvable is selected', () => {
     expect(memberRefsFromSelection([], candidates, { apiVersion: 'app.kubecube.io/v1', kind: 'AgentEnvironment' }).problems).toEqual([
-      '请选择或输入至少一个环境 ID',
+      '请选择或输入至少一个对象名称',
     ])
     expect(memberRefsFromSelection(['env-order-preview'], candidates, { apiVersion: '', kind: 'AgentEnvironment' }).problems).toEqual([
-      '请填写完整的 API 版本、资源类型与环境 ID',
+      '请填写完整的 API 版本、资源类型与对象名称',
     ])
   })
 })
 
 describe('member release', () => {
-  it('allows releasing only a declared environment anchor', () => {
+  it('allows releasing any declared member and never a derived one', () => {
     expect(canRelease('declared', 'AgentEnvironment')).toBe(true)
     expect(canRelease('derived', 'AgentEnvironment')).toBe(false)
-    expect(canRelease('declared', 'Deployment')).toBe(false)
+    expect(canRelease('declared', 'Deployment')).toBe(true)
+    expect(canRelease('derived', 'Deployment')).toBe(false)
   })
 
   it('says what releasing does and does not do', () => {
@@ -115,6 +145,10 @@ describe('member release', () => {
     expect(message).toContain('不会被删除')
     expect(message).toContain('对 AI 暂不可见')
     expect(message).toContain('重新绑定')
+
+    const ordinary = releaseMessage('Deployment', 'web')
+    expect(ordinary).toContain('Deployment/web')
+    expect(ordinary).toContain('对象本身不会被删除')
   })
 })
 
@@ -132,6 +166,9 @@ describe('member candidates', () => {
     expect(memberCandidateLabel(candidates[2]!)).toBe('环境锚点 / env-shop-web-prod')
     expect(memberCandidateByKey(candidates, 'AgentEnvironment/env-shop-web-canary')).toEqual(canary)
     expect(memberCandidateByKey(candidates, 'AgentEnvironment/missing')).toBeUndefined()
+    const widget = { apiVersion: 'example.com/v1', kind: 'Widget', name: 'cart', namespace: 'online-shop' }
+    expect(memberCandidateLabel(widget)).toBe('Widget / cart')
+    expect(memberCandidateKey(widget)).toBe('Widget/cart')
   })
 
   it('sorts anchors by name and keeps a kind outside the list after them', () => {
@@ -313,6 +350,6 @@ describe('member declaration permission', () => {
     expect(message).toContain('test-gym')
     expect(message).toContain(DECLARE_MEMBER_PERMISSION)
     expect(message).toContain('平台管理员')
-    expect(message).toContain('绑定环境锚点')
+    expect(message).toContain('添加资源组成员')
   })
 })

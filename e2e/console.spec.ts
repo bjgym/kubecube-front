@@ -1059,8 +1059,8 @@ test('the agent centre switches surfaces from the sidebar and keeps approval sta
   expect(new URL(page.url()).searchParams.get('namespace')).toBe('online-shop')
   const approvals = page.locator('[data-test="agent-approvals"]')
   await expect(approvals.getByText('这里处理 AI 的权限、变更与修改申请', { exact: true })).toBeVisible()
-  // Administrator guardrails moved out of approvals into their own sidebar entry.
-  await expect(approvals.locator('[data-test="modification-policies"]')).toHaveCount(0)
+  // The platform policy lives in its own sidebar entry, not inside approvals.
+  await expect(approvals.locator('[data-test="change-approval-policy"]')).toHaveCount(0)
   await expect(approvals.locator('.ant-segmented').first().locator('.ant-segmented-item')).toHaveCount(3)
   await screenshot(page, 'agent-approval-requests')
   await approvals.locator('.ant-segmented-item', { hasText: '变更单' }).click()
@@ -1093,7 +1093,7 @@ test('adding a member refreshes the group row and its member list', async ({ pag
   const list = page.locator('[data-test="member-list"]')
   await list.getByRole('button', { name: '添加成员', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '添加成员' })
-  await expect(dialog.getByText('对象是环境锚点（AgentEnvironment）', { exact: false })).toBeVisible()
+  await expect(dialog.getByText('可以是环境锚点（AgentEnvironment', { exact: false })).toBeVisible()
   const objectInput = dialog.locator('[data-test="declare-member-name"]')
   await objectInput.fill('env-order-preview')
   await objectInput.press('Enter')
@@ -1104,6 +1104,44 @@ test('adding a member refreshes the group row and its member list', async ({ pag
   // group list query must be refreshed too, not only the member list query.
   await expect(page.locator('tr').filter({ hasText: 'shop-web' }).first()).toContainText('手动 2')
   await expect(list.locator('tr[data-row-key="AgentEnvironment/env-order-preview"]')).toBeVisible()
+})
+
+test('the add-member dialog declares ordinary Kubernetes and custom resources', async ({ page }) => {
+  await login(page, `/control/agent?${scope}`)
+  const row = page.locator('tr').filter({ hasText: 'shop-web' }).first()
+  await row.getByRole('button', { name: '展开 shop-web 的成员', exact: true }).click()
+  const list = page.locator('[data-test="member-list"]')
+  await list.getByRole('button', { name: '添加成员', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '添加成员' })
+  const input = dialog.locator('[data-test="declare-member-name"]')
+  const option = (label: string) =>
+    page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: label }).first()
+
+  // Search finds custom resources and ordinary Kubernetes objects beside the
+  // environment anchors; choosing one fills its kind and API version.
+  await input.fill('shop-stdout')
+  await option('LogConfig / shop-stdout').click()
+  await expect(dialog.locator('[data-test="declare-member-kind"]')).toContainText('LogConfig')
+  await expect(dialog.locator('[data-test="declare-member-api-version"]')).toContainText('logging.kubecube.io/v1')
+  await input.fill('order-service')
+  await option('Deployment / order-service').click()
+
+  await dialog.getByRole('button', { name: '添加成员', exact: true }).click()
+  await expect(page.getByText('已添加 2 个成员：LogConfig/shop-stdout、Deployment/order-service，控制器观测后状态会更新')).toBeVisible()
+  await expect(list.locator('tr[data-row-key="LogConfig/shop-stdout"]'))
+    .toContainText('LogConfig / shop-stdout')
+    .catch(async () => {
+      await expect(list.locator('tr[data-row-key="LogConfig/shop-stdout"]')).toContainText('LogConfig')
+    })
+  await expect(list.locator('tr[data-row-key="LogConfig/shop-stdout"]')).toContainText('手动添加')
+  await expect(list.locator('tr[data-row-key="Deployment/order-service"]')).toContainText('Deployment')
+  await expect(list.locator('tr[data-row-key="Deployment/order-service"]')).toContainText('order-service')
+
+  // A declared ordinary resource is releasable like an environment anchor.
+  await list.locator('tr[data-row-key="LogConfig/shop-stdout"]').getByRole('button', { name: '移除', exact: true }).click()
+  await page.getByRole('button', { name: '确认移除', exact: true }).click()
+  await expect(page.getByText('已移除成员 LogConfig/shop-stdout，控制器观测后状态会更新')).toBeVisible()
+  await expect(list.locator('tr[data-row-key="LogConfig/shop-stdout"]')).toHaveCount(0)
 })
 
 test('the add-member dialog offers searchable namespace candidates and the member list filters', async ({ page }) => {

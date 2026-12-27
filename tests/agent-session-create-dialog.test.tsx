@@ -386,6 +386,8 @@ describe('session create dialog', () => {
     fireEvent.click(clear)
     await waitFor(() => expect(memberRows()).toHaveLength(0))
     expect(selectedText('session-policy-inherit')).toBe('不继承（不使用默认审批策略）')
+    fireEvent.click(within(dialog).getByText('高级设置'))
+    await waitFor(() => expect(document.querySelector('#session-policy-timeout')).toBeTruthy())
     expect((document.querySelector('#session-policy-timeout') as HTMLInputElement).value).toBe('')
 
     fireEvent.click(submitButton(dialog))

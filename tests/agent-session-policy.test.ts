@@ -10,6 +10,7 @@ import {
   sessionPolicyContextOf,
   sessionPolicyDraftError,
   sessionPolicyDraftFrom,
+  sessionPolicyTagLabel,
   sessionPolicySpecFromDraft,
   type SessionModificationPolicyDraft,
   type SessionPolicyContext,
@@ -21,6 +22,7 @@ const at = '2026-12-19T10:00:00Z'
 
 const embeddedApproval: AgentSessionModificationApproval = {
   defaultAction: 'Manual',
+  autoApprovedKinds: [],
   decisionTimeout: '10m',
   allowedTools: ['request_scale_workload', 'request_set_container_image'],
   defaultApprovedMembers: [
@@ -64,6 +66,7 @@ const deploymentMember: AgentModificationDefaultApprovedMember = {
 
 const draft = (overrides: Partial<SessionModificationPolicyDraft> = {}): SessionModificationPolicyDraft => ({
   defaultAction: 'Manual',
+  autoApprovedKinds: [],
   decisionTimeout: '',
   allowedTools: [],
   members: [],
@@ -106,6 +109,26 @@ describe('embedded session policy context and helpers', () => {
     expect(sessionModificationApprovalIsEmpty({ defaultApprovedMembers: [deploymentMember] })).toBe(false)
   })
 
+  it('labels type switches, concrete grants and advanced-only policies distinctly', () => {
+    const withApproval = (modificationApproval: AgentSessionModificationApproval): AgentSession => ({
+      ...session,
+      spec: { ...session.spec, modificationApproval },
+    })
+    expect(sessionPolicyTagLabel(withApproval({ autoApprovedKinds: ['Deployment'] }))).toBe('免审批 1 类')
+    expect(sessionPolicyTagLabel(withApproval({ defaultApprovedMembers: [deploymentMember] }))).toBe('默认审批 1 项')
+    expect(
+      sessionPolicyTagLabel(
+        withApproval({
+          autoApprovedKinds: ['Deployment'],
+          defaultApprovedMembers: [{ ...deploymentMember, kind: 'StatefulSet', name: 'shop-db' }],
+        }),
+      ),
+    ).toBe('免审批 1 类 · 指定资源 1 项')
+    expect(sessionPolicyTagLabel(withApproval({ decisionTimeout: '10m' }))).toBe('审批策略已配置')
+    expect(sessionPolicyTagLabel(withApproval({ allowedTools: ['request_scale_workload'] }))).toBe('审批策略已配置')
+    expect(sessionPolicyTagLabel({ ...session, spec: { ...session.spec, modificationApproval: undefined } })).toBeNull()
+  })
+
   it('lets only the session owner configure its embedded policy outside restricted grain', () => {
     expect(canConfigureSessionPolicy(session, 'admin')).toBe(true)
     expect(canConfigureSessionPolicy(session, 'ai-assistant')).toBe(false)
@@ -136,11 +159,18 @@ describe('session policy draft and embedded spec', () => {
   it('reads an embedded policy into editable state and defaults an absent one', () => {
     expect(sessionPolicyDraftFrom(embeddedApproval)).toEqual({
       defaultAction: 'Manual',
+      autoApprovedKinds: [],
       decisionTimeout: '10m',
       allowedTools: ['request_scale_workload', 'request_set_container_image'],
       members: embeddedApproval.defaultApprovedMembers,
     })
-    expect(sessionPolicyDraftFrom()).toEqual({ defaultAction: 'Manual', decisionTimeout: '', allowedTools: [], members: [] })
+    expect(sessionPolicyDraftFrom()).toEqual({
+      defaultAction: 'Manual',
+      autoApprovedKinds: [],
+      decisionTimeout: '',
+      allowedTools: [],
+      members: [],
+    })
     expect(sessionPolicyDraftFrom({ defaultAction: 'Reject' }).defaultAction).toBe('Reject')
   })
 
@@ -203,9 +233,31 @@ describe('session policy draft and embedded spec', () => {
     })
   })
 
+  it('includes resource-type auto approval in the draft spec and rejects incompatible combinations', () => {
+    expect(sessionPolicySpecFromDraft(draft({ autoApprovedKinds: ['Deployment'] }))).toEqual({
+      autoApprovedKinds: ['Deployment'],
+    })
+    expect(sessionPolicyDraftError(draft({ autoApprovedKinds: ['Deployment'] }))).toBe('')
+    expect(sessionPolicyDraftError(draft({ defaultAction: 'Reject', autoApprovedKinds: ['Deployment'] }))).toContain(
+      '不能同时配置默认审批组员或免审批资源类型',
+    )
+    expect(sessionPolicyDraftError(draft({ autoApprovedKinds: ['Deployment', 'Deployment'] }))).toContain('重复')
+    expect(sessionPolicyDraftError(draft({ autoApprovedKinds: ['DaemonSet'], allowedTools: ['request_scale_workload'] }))).toContain(
+      '没有可用工具',
+    )
+    expect(sessionPolicyDraftError(draft({ autoApprovedKinds: ['Deployment'], members: [deploymentMember] }))).toContain('已设为免审批')
+    expect(
+      sessionDefaultApprovalCount({
+        ...session,
+        spec: { ...session.spec, modificationApproval: { autoApprovedKinds: ['Deployment', 'DaemonSet'] } },
+      }),
+    ).toBe(2)
+    expect(sessionModificationApprovalIsEmpty({ autoApprovedKinds: ['Deployment'] })).toBe(false)
+  })
+
   it('blocks Reject combined with default-approved members and reports why', () => {
     const error = sessionPolicyDraftError(draft({ defaultAction: 'Reject', members: [deploymentMember] }))
-    expect(error).toContain('默认处理为立即拒绝时不能同时配置默认审批组员')
+    expect(error).toContain('默认处理为立即拒绝时不能同时配置默认审批组员或免审批资源类型')
     expect(sessionPolicyDraftError(draft({ defaultAction: 'Manual', members: [deploymentMember] }))).toBe('')
   })
 

@@ -1,5 +1,7 @@
 import { request } from './http'
 import type {
+  AgentChangeApprovalCounts,
+  AgentChangeApprovalPolicyView,
   AgentChangeRequest,
   AgentList,
   AgentMemberCandidateList,
@@ -663,6 +665,22 @@ export const agentApi = {
     request<unknown>({
       url: `${base}/modificationapprovalpolicies/${encodeURIComponent(name)}`,
       method: 'DELETE',
+      silent: true,
+    }),
+
+  // Platform-level change-order approval policy. The surface only exposes the
+  // platform singleton; tenant/project modification guardrails are not a
+  // console-managed setting.
+  getChangeApprovalPolicy: () =>
+    request<AgentChangeApprovalPolicyView>({
+      url: `${base}/changeapprovalpolicy`,
+      silent: true,
+    }),
+  updateChangeApprovalPolicy: (counts: AgentChangeApprovalCounts) =>
+    request<AgentChangeApprovalPolicyView>({
+      url: `${base}/changeapprovalpolicy`,
+      method: 'PUT',
+      data: { spec: { requiredApprovers: counts } },
       silent: true,
     }),
 }
