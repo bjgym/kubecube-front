@@ -52,6 +52,7 @@ import type {
 } from '@/types/agent-session-unified'
 import type { KubeResource, ListResponse } from '@/types/api'
 import type { AIEnvironmentOptions, AIEnvironmentRecord, AIEnvironmentTask } from '@/api/agent-environment'
+import { durationSeconds, PERMANENT_SESSION_TTL, sessionTtlProblem } from '@/domain/agent-session'
 import { sessionModificationApprovalIsEmpty } from '@/domain/agent-modification'
 
 type MockConfig = Parameters<AxiosAdapter>[0]
@@ -1481,6 +1482,18 @@ function unifiedSessionPreviewOf(rawSpec: unknown): ObjectRecord {
   }
 }
 
+function mockSessionExpiry(ttl?: string) {
+  const seconds = ttl === PERMANENT_SESSION_TTL ? 100 * 365 * 86400 : durationSeconds(ttl || '2h')
+  return new Date(Date.now() + seconds * 1000).toISOString()
+}
+
+function advancePendingSession(session: AgentSession | AgentSessionUnified) {
+  if (session.status?.phase !== 'Pending' || Date.now() - new Date(session.metadata.creationTimestamp || 0).getTime() <= 800) return
+  session.status.phase = 'Ready'
+  session.status.expiresAt = mockSessionExpiry(session.spec.ttl)
+  session.status.tokenJTI = 'jti-' + session.metadata.name
+}
+
 function findUnifiedSession(namespace: string, name: string, cluster?: string): AgentSessionUnified | undefined {
   return agentUnifiedSessions.find(
     (session) =>
@@ -1507,6 +1520,10 @@ function validateUnifiedSessionSpec(raw: unknown): string | null {
   if (!scope || Object.keys(scope).length === 0) return '会话必须指定 scope'
   const ref = record(scope.ref)
   if (!text(ref.name) || !text(ref.uid)) return '会话作用域需要引用对象的名称与 UID'
+  const group = scope.kind === 'ResourceGroup' ? resourceGroups.find((entry) => entry.metadata.uid === ref.uid) : undefined
+  const ttlProblem = sessionTtlProblem(text(spec.ttl), group?.spec.agent?.maxSessionTTL)
+  if (ttlProblem) return ttlProblem
+  if (text(record(spec.sandbox).ttl) === PERMANENT_SESSION_TTL) return '沙箱不能设置永久有效期'
   const selection = record(spec.selection)
   const mode = text(selection.mode)
   if (mode && !['All', 'Explicit', 'Dynamic', 'Inherit'].includes(mode)) return '选择范围模式必须是 All、Explicit 或 Dynamic'
@@ -2933,6 +2950,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       const owner = text(params.owner)
       const phase = text(params.phase)
       const scope = text(params.scope)
+      agentUnifiedSessions.forEach(advancePendingSession)
       const items = agentUnifiedSessions.filter((session) => {
         const level = session.spec.scope?.kind || 'ResourceGroup'
         const refCluster = session.spec.scope?.ref.cluster || session.spec.groupRef?.cluster || ''
@@ -2956,8 +2974,6 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     }
     const ref = record(scope.ref)
     if (!text(ref.name)) fail(config, 400, '会话作用域缺少名称')
-    const scopeProblem = validateUnifiedSessionSpec(spec)
-    if (scopeProblem) fail(config, 400, scopeProblem)
     const namespace =
       text(record(data.metadata).namespace) ||
       text(ref.namespace) ||
@@ -2974,6 +2990,10 @@ export const mockAdapter: AxiosAdapter = async (config) => {
         fail(config, 409, `会话 ${name} 仍处于 ${old?.status?.phase || '进行中'} 阶段，不能重建`)
       }
     }
+    if (recreate && spec.ttl === undefined && existingIndex >= 0) spec.ttl = agentUnifiedSessions[existingIndex]?.spec.ttl
+    if (spec.ttl === null) delete spec.ttl
+    const scopeProblem = validateUnifiedSessionSpec(spec)
+    if (scopeProblem) fail(config, 400, scopeProblem)
     const requestOwner = record(spec.owner)
     const created: AgentSessionUnified = {
       apiVersion: 'app.kubecube.io/v1',
@@ -3027,16 +3047,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     if (!source) fail(config, 404, `资源组 ${groupName} 不存在`, 'NotFound')
     const sourceCluster = text(source.spec.cluster) || cluster
     if (method === 'GET') {
-      const now = Date.now()
-      for (const session of agentSessions) {
-        if (session.status?.phase !== 'Pending' || now - new Date(session.metadata.creationTimestamp || 0).getTime() <= 800) continue
-        session.status = {
-          ...session.status,
-          phase: 'Ready',
-          expiresAt: new Date(now + 90 * 60_000).toISOString(),
-          tokenJTI: `jti-${session.metadata.name}`,
-        }
-      }
+      agentSessions.forEach(advancePendingSession)
       const stale = typeof window !== 'undefined' && window.localStorage.getItem('kubecube-mock-stale-sessions') === '1'
       const items = agentSessions
         .filter(
@@ -3121,6 +3132,9 @@ export const mockAdapter: AxiosAdapter = async (config) => {
         if ('error' in prepared) fail(config, prepared.status || 400, prepared.error)
         approval = prepared.approval
       }
+      const sessionTtl = spec.ttl === undefined ? agentSessions[replaceIndex]?.spec.ttl : text(spec.ttl)
+      const ttlProblem = sessionTtlProblem(sessionTtl || '', source.spec.agent?.maxSessionTTL)
+      if (ttlProblem) fail(config, 400, ttlProblem)
       const uid = `sess-${name}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
       const client = text(record(spec.owner).client)
       const createdSession: ObjectRecord = {
@@ -3137,6 +3151,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
           },
           mode: grain ? 'readonly' : requestedMode || source.spec.agent?.defaultMode || 'readonly',
           ...(grain ? { tools: [...grainReadonlyTools] } : requestedTools.length ? { tools: requestedTools } : {}),
+          ...(sessionTtl ? { ttl: sessionTtl } : {}),
           ...(grain ? {} : Object.keys(requestedSandbox).length ? { sandbox: requestedSandbox } : {}),
           ...(approval ? { modificationApproval: approval } : {}),
         },
@@ -3306,24 +3321,24 @@ export const mockAdapter: AxiosAdapter = async (config) => {
         if (requestedLevel && requestedLevel !== unified.spec.scope?.kind) {
           fail(config, 400, '会话作用域创建后不可更改')
         }
-        unified.spec = {
+        const patched = {
           ...unified.spec,
           ...(clone(patchSpec) as unknown as AgentSessionUnifiedSpec),
           owner: unified.spec.owner,
           scope: unified.spec.scope,
         }
+        if (patchSpec.ttl === null) delete patched.ttl
+        if (patched.ttl !== unified.spec.ttl) {
+          const problem = validateUnifiedSessionSpec(patched)
+          if (problem) fail(config, 400, problem)
+          if (unified.status?.phase === 'Ready') unified.status.expiresAt = mockSessionExpiry(patched.ttl)
+        }
+        unified.spec = patched
         unified.metadata.resourceVersion = String(Number(unified.metadata.resourceVersion || 0) + 1)
         return response(config, { session: clone(unified) })
       }
       if (method === 'GET') {
-        if (unified.status?.phase === 'Pending' && Date.now() - new Date(unified.metadata.creationTimestamp || 0).getTime() > 800) {
-          unified.status = {
-            ...unified.status,
-            phase: 'Ready',
-            expiresAt: new Date(Date.now() + 90 * 60_000).toISOString(),
-            tokenJTI: `jti-${name}`,
-          }
-        }
+        advancePendingSession(unified)
         return response(config, clone(unified))
       }
       if (method === 'DELETE') {
@@ -3364,15 +3379,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       return response(config, { token, session: clone(session) })
     }
     if (method === 'GET') {
-      // A created session turns Ready shortly after, mirroring the controller.
-      if (session.status?.phase === 'Pending' && Date.now() - new Date(session.metadata.creationTimestamp || 0).getTime() > 800) {
-        session.status = {
-          ...session.status,
-          phase: 'Ready',
-          expiresAt: new Date(Date.now() + 90 * 60_000).toISOString(),
-          tokenJTI: `jti-${name}`,
-        }
-      }
+      advancePendingSession(session)
       return response(config, clone(session))
     }
     if (method === 'DELETE') {

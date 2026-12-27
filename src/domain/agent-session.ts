@@ -1,6 +1,7 @@
 import type { SessionInput } from '@/api/agent'
 import type { AgentPermissionInput } from '@/api/agent'
 import type { AgentSession } from '@/types/agent'
+import type { AgentSessionUnified } from '@/types/agent-session-unified'
 import { agentReadTools } from '@/types/agent'
 
 /**
@@ -75,6 +76,56 @@ export const TTL_OPTIONS = [
 
 /** AgentSession sandbox lifetime is capped at 24 hours by the human API. */
 export const SESSION_TTL_OPTIONS = TTL_OPTIONS.filter((option) => ['', '30m', '2h', '8h', '24h'].includes(option.value))
+
+/** An explicit zero is permanent only for the session itself. Omission uses the platform default. */
+export const PERMANENT_SESSION_TTL = '0s'
+
+export function sessionTtlLabel(ttl?: string) {
+  return ttl === PERMANENT_SESSION_TTL ? '永久' : ttl || '平台默认'
+}
+
+/** A group limit added after creation can shorten a permanent session. */
+export function sessionLifetime(session: AgentSession | AgentSessionUnified) {
+  const permanent = session.status?.conditions?.find((condition) => condition.type === 'Permanent')
+  if (session.spec.ttl === PERMANENT_SESSION_TTL) {
+    if (permanent?.status === 'False') return { label: '资源组限制', expiresAt: session.status?.expiresAt }
+    return { label: '永久', expiresAt: undefined }
+  }
+  return { label: sessionTtlLabel(session.spec.ttl), expiresAt: permanent?.status === 'True' ? undefined : session.status?.expiresAt }
+}
+
+export function durationSeconds(text: string) {
+  const normalized = text.trim()
+  if (/^\d+$/.test(normalized)) return Number(normalized)
+  const parts = normalized.match(/\d+(?:\.\d+)?[hms]/g)
+  if (!parts || parts.join('') !== normalized) return Infinity
+  return parts.reduce((sum, v) => sum + Number(v.slice(0, -1)) * (v.endsWith('h') ? 3600 : v.endsWith('m') ? 60 : 1), 0)
+}
+
+export function sessionTtlOptions(groupLimit?: string, allowPermanent = true) {
+  const limit = groupLimit ? durationSeconds(groupLimit) : 0
+  const options = SESSION_TTL_OPTIONS.filter(({ value }) => !value || !limit || durationSeconds(value) <= limit).map(
+    ({ value, label }) => ({
+      value: String(value),
+      label: value ? label : '采用平台默认值',
+    }),
+  )
+  if (groupLimit && limit > 0 && limit <= 86400 && !options.some((item) => item.value === groupLimit)) {
+    options.push({ value: groupLimit, label: groupLimit + '（组上限）' })
+  }
+  if (allowPermanent && !limit) options.push({ value: PERMANENT_SESSION_TTL, label: sessionTtlLabel(PERMANENT_SESSION_TTL) })
+  return options
+}
+
+export function sessionTtlProblem(ttl: string, groupLimit?: string): string | null {
+  if (!ttl) return null
+  const limit = groupLimit ? durationSeconds(groupLimit) : 0
+  if (ttl === PERMANENT_SESSION_TTL) return limit ? '资源组设有会话有效期上限，请重新选择' : null
+  const seconds = durationSeconds(ttl)
+  if (seconds <= 0 || seconds > 86400) return '限时会话的有效期应大于 0，最长 24 小时'
+  if (limit && seconds > limit) return '有效期超过资源组上限，请重新选择'
+  return null
+}
 
 /** Kubernetes-style duration, the shape the API and the controller read. */
 export function validTtl(value: string): boolean {

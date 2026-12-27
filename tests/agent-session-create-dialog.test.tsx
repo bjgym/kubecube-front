@@ -136,6 +136,7 @@ function renderDialog(
   api: ReturnType<typeof createApi>,
   options: {
     mode?: SessionCreateMode
+    group?: ResourceGroup
     sourceSession?: AgentSession
     sessions?: AgentSession[]
     restricted?: boolean
@@ -147,7 +148,7 @@ function renderDialog(
     <QueryClientProvider client={queryClient()}>
       <SessionCreateDialog
         api={api as unknown as AgentApi}
-        group={group}
+        group={options.group || group}
         cluster="production-shanghai"
         restricted={options.restricted}
         mode={options.mode}
@@ -399,6 +400,24 @@ describe('session create dialog', () => {
     )
   })
 
+  it('allows a permanent session in an uncapped group without changing its sandbox TTL', async () => {
+    const api = createApi()
+    const uncapped = structuredClone(group)
+    delete uncapped.spec.agent?.maxSessionTTL
+    renderDialog(api, { group: uncapped, mode: 'clone', sourceSession: ownedSandbox })
+    const dialog = await screen.findByRole('dialog')
+    await chooseOptionFrom(testSelectRoot('session-lifetime'), '永久')
+    fireEvent.click(submitButton(dialog))
+    await waitFor(() =>
+      expect(api.createSession).toHaveBeenCalledWith(
+        'online-shop',
+        'shop-web',
+        expect.objectContaining({ sessionTtl: '0s', ttl: '1h' }),
+        'production-shanghai',
+      ),
+    )
+  })
+
   it('clones a sandbox session with its mode, client and valid sandbox TTL prefilled and editable', async () => {
     const api = createApi()
     const sessions = [structuredClone(ownedSandbox)]
@@ -508,7 +527,7 @@ describe('session create dialog', () => {
     const ttlOptions = await openSelectOptionsFrom(testSelectRoot('session-ttl'))
     expect(ttlOptions).not.toContain('8 hours')
     expect(selectedTextFrom(testSelectRoot('session-ttl'))).not.toContain('8 hours')
-    const blankOption = Array.from(document.querySelectorAll('.ant-select-item-option')).find((node) => node.textContent === '不限制')
+    const blankOption = Array.from(document.querySelectorAll('.ant-select-item-option')).find((node) => node.textContent === '采用默认值')
     if (blankOption instanceof HTMLElement) fireEvent.click(blankOption)
 
     fireEvent.click(submitButton(dialog))
@@ -554,7 +573,11 @@ describe('session create dialog', () => {
 
     expect(dialog.textContent).toContain('受限工作空间仅支持只读会话')
     expect(dialog.querySelector('[data-test="create-session-policy"]')).toBeNull()
-    expect(dialog.querySelectorAll('.ant-select')).toHaveLength(0)
+    expect(dialog.querySelector('[data-test="session-mode"]')).toBeNull()
+    expect(dialog.querySelector('[data-test="session-ttl"]')).toBeNull()
+    const options = await openSelectOptionsFrom(testSelectRoot('session-lifetime'))
+    expect(options).toContain('2 小时')
+    expect(options).not.toContain('永久')
     fireEvent.change(nameInput(), { target: { value: 'sess-vendor' } })
     fireEvent.click(submitButton(dialog))
     await waitFor(() =>

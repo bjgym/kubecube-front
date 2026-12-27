@@ -20,7 +20,9 @@ import type {
   AgentSessionUnifiedSpec,
 } from '@/types/agent-session-unified'
 import { CHANGE_APPROVAL_POLICY_NAME, DEFAULT_CHANGE_APPROVER_COUNTS, MAX_CHANGE_APPROVERS } from '@/types/agent-session-unified'
-import { validTtl } from './agent-session'
+import { durationSeconds, sessionTtlProblem } from './agent-session'
+
+export { durationSeconds } from './agent-session'
 
 /**
  * The console model for three-level resource MCP sessions.
@@ -969,19 +971,12 @@ export function sessionNameProblem(name: string): string | null {
   return null
 }
 
-export function durationSeconds(text: string) {
-  const normalized = text.trim()
-  if (/^\d+$/.test(normalized)) return Number(normalized)
-  const parts = normalized.match(/\d+(?:\.\d+)?[hms]/g)
-  if (!parts || parts.join('') !== normalized) return Infinity
-  return parts.reduce((sum, v) => sum + Number(v.slice(0, -1)) * (v.endsWith('h') ? 3600 : v.endsWith('m') ? 60 : 1), 0)
-}
-export function wizardStepProblem(draft: SessionWizardDraft, step: number): string | null {
+export function wizardStepProblem(draft: SessionWizardDraft, step: number, groupLimit?: string): string | null {
   if (step === 0) {
     const nameProblem = sessionNameProblem(draft.name)
     if (nameProblem) return nameProblem
-    const ttl = draft.ttl.trim()
-    if (ttl && (!validTtl(ttl) || durationSeconds(ttl) > 86400)) return '有效期上限为 24 小时，留空采用平台默认值'
+    const ttlProblem = sessionTtlProblem(draft.ttl.trim(), groupLimit)
+    if (ttlProblem) return ttlProblem
     if (draft.level === 'Tenant') {
       if (!draft.tenant.trim()) return '请选择所属租户'
       if (!draft.tenantUID.trim()) return '未能解析所属租户的 UID；请重新选择租户后再创建会话'
@@ -1040,9 +1035,9 @@ export function wizardStepProblem(draft: SessionWizardDraft, step: number): stri
     if (
       draft.sandboxEnabled &&
       draft.sandboxTtl.trim() &&
-      (!validTtl(draft.sandboxTtl.trim()) || durationSeconds(draft.sandboxTtl) > 86400)
+      (durationSeconds(draft.sandboxTtl) <= 0 || durationSeconds(draft.sandboxTtl) > 86400)
     ) {
-      return '沙箱有效期请写成 30m、2h、8h 这样的时长，或留空与会话共用期限规则'
+      return '沙箱有效期请填写 30m、2h、8h 等时长，最长 24 小时'
     }
     return null
   }

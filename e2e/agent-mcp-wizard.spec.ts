@@ -44,6 +44,7 @@ function sessionRow(page: Page, name: string) {
 interface MockSessionRecord {
   name: string
   spec: {
+    ttl?: string
     scope?: { kind?: string; ref?: { name?: string } }
     selection?: { mode?: string; resources?: Array<{ kind?: string; name?: string }> }
     capabilities?: string[]
@@ -129,6 +130,70 @@ test('login lands on three-level session management and creates a tenant read-on
   expect(spec.selection?.mode).toBe('All')
   expect(spec.tools).toContain('list_resources')
   expect(spec.tools).not.toContain('request_scale_workload')
+})
+
+test('permanent sessions respect group limits and keep sandbox lifetimes separate', async ({ page }) => {
+  await openSessions(page)
+  await page.evaluate(async () => {
+    const modulePath = '/src/api/mock/fixtures.ts'
+    const { resourceGroups } = await import(/* @vite-ignore */ modulePath)
+    const group = structuredClone(resourceGroups[0])
+    group.metadata.name = 'uncapped'
+    group.metadata.uid = group.status.groupUID = 'uncapped-uid'
+    group.spec.displayName = '没有时长上限'
+    delete group.spec.agent.maxSessionTTL
+    resourceGroups.push(group)
+  })
+  const dialog = await openWizard(page)
+  await dialog.locator('[data-test="wizard-name"]').fill('e2e-permanent')
+  await chooseSelectOption(page, 'wizard-group', '在线商城')
+  await dialog.locator('[data-test="wizard-level"]').getByText('租户级', { exact: true }).click()
+  await chooseSelectOption(page, 'wizard-ttl', '永久')
+  await dialog.locator('[data-test="wizard-level"]').getByText('资源组级', { exact: true }).click()
+  await expect(dialog.locator('[data-test="wizard-next"]')).toBeDisabled()
+  const options = page.locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+  await dialog.locator('[data-test="wizard-ttl"]').click()
+  await expect(options.filter({ hasText: '2 小时' })).toBeVisible()
+  await expect(options.filter({ hasText: '永久' })).toHaveCount(0)
+  await options.filter({ hasText: '2 小时' }).click()
+  await chooseSelectOption(page, 'wizard-group', '没有时长上限')
+  await chooseSelectOption(page, 'wizard-ttl', '永久')
+  await dialog.locator('[data-test="wizard-next"]').click()
+  await dialog.locator('[data-test="wizard-quick-sandbox"]').click()
+  await dialog.locator('[data-test="wizard-next"]').click()
+  await dialog.locator('[data-test="wizard-sandbox-ttl"]').click()
+  await expect(options.filter({ hasText: '永久' })).toHaveCount(0)
+  await options.filter({ hasText: '30 分钟' }).click()
+  await dialog.locator('[data-test="wizard-next"]').click()
+  await expect(dialog.locator('[data-test="wizard-preview-summary"]')).toContainText('永久')
+  await expect(dialog.locator('[data-test="session-preview"]')).toContainText('有效期 永久')
+  await dialog.locator('[data-test="wizard-submit"]').click()
+  await expect(sessionRow(page, 'e2e-permanent')).toContainText('永久')
+  expect(await mockSessionSpec(page, 'e2e-permanent')).toMatchObject({ ttl: '0s', sandbox: { ttl: '30m' } })
+})
+
+test('editing an active session can select permanent then explicitly restore the platform default', async ({ page }) => {
+  await openSessions(page)
+  const name = 'sess-tenant-inspect'
+  const row = sessionRow(page, name)
+  const editLifetime = async (choice: string) => {
+    await row.locator(`[data-test="session-more-${name}"]`).click()
+    await page.locator(`[data-test="session-edit-${name}"]`).click()
+    const dialog = page.getByRole('dialog', { name: /编辑会话/ })
+    await expect(dialog).toBeVisible()
+    await chooseSelectOption(page, 'wizard-ttl', choice)
+    for (let step = 0; step < 3; step++) await dialog.locator('[data-test="wizard-next"]').click()
+    await dialog.locator('[data-test="wizard-submit"]').click()
+    await expect(dialog).toHaveCount(0)
+  }
+  await editLifetime('永久')
+  await expect(row).toContainText('永久')
+  await expect(row).not.toContainText('到期')
+  expect((await mockSessionSpec(page, name)).ttl).toBe('0s')
+  await editLifetime('采用平台默认值')
+  await expect(row).toContainText('平台默认')
+  await expect(row).toContainText('到期')
+  expect((await mockSessionSpec(page, name)).ttl).toBeUndefined()
 })
 
 test('the project quick configuration records manual approval defaults for modification requests', async ({ page }) => {

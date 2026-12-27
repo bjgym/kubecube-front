@@ -4,11 +4,14 @@ import { ShieldCheck, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { AgentApi, SessionInput } from '@/api/agent'
 import {
+  PERMANENT_SESSION_TTL,
   SESSION_TTL_OPTIONS,
   sessionInput,
   sessionModesFor,
   sessionPhaseLabel,
   sessionProblem,
+  sessionTtlOptions,
+  sessionTtlProblem,
   suggestCloneSessionName,
   validTtl,
 } from '@/domain/agent-session'
@@ -33,7 +36,8 @@ interface SessionForm {
   mode: AgentSessionMode
   /** The client the session is issued to; empty means the controller's default. */
   client?: string
-  /** The sandbox lifetime; empty means unbounded. */
+  sessionTtl?: string
+  /** The sandbox lifetime is independent of the session. */
   ttl?: string
 }
 
@@ -96,10 +100,17 @@ export function SessionCreateDialog({
       : mode !== 'create' && !restricted && sourceMode === 'sandbox'
         ? sourceSession?.spec.sandbox?.ttl?.trim() || ''
         : ''
-  const sourceTtl = sourceTtlCandidate && validTtl(sourceTtlCandidate) ? sourceTtlCandidate : ''
+  const groupLimit = group.spec.agent?.maxSessionTTL
+  const sessionOptions = sessionTtlOptions(groupLimit)
+  const sourceLifetime = mode === 'create' ? '' : sourceSession?.spec.ttl || ''
+  const sessionLifetime = sessionTtlProblem(sourceLifetime, groupLimit) ? '' : sourceLifetime
+  if (sessionLifetime && !sessionOptions.some((option) => option.value === sessionLifetime)) {
+    sessionOptions.push({ value: sessionLifetime, label: sessionLifetime })
+  }
+  const sourceTtl = sourceTtlCandidate !== PERMANENT_SESSION_TTL && validTtl(sourceTtlCandidate) ? sourceTtlCandidate : ''
   const ttlOptions: Array<{ value: string; label: string }> = SESSION_TTL_OPTIONS.map((option) => ({
     value: option.value,
-    label: option.label,
+    label: option.value ? option.label : '采用默认值',
   }))
   if (sourceTtl && !ttlOptions.some((option) => option.value === sourceTtl)) {
     ttlOptions.push({ value: sourceTtl, label: sourceTtl })
@@ -209,6 +220,7 @@ export function SessionCreateDialog({
     const approval = sessionPolicySpecFromDraft(draft)
     const input: SessionInput = {
       ...base,
+      ...(values.sessionTtl ? { sessionTtl: values.sessionTtl } : mode === 'rebuild' && sourceLifetime ? { sessionTtl: null } : {}),
       // Non-grain creates always send the policy explicitly: the chosen copy or
       // `{}` after clearing, so a retry of a rebuild cannot inherit by accident.
       ...(restricted ? {} : { modificationApproval: approval }),
@@ -279,6 +291,7 @@ export function SessionCreateDialog({
           name: prepared?.session || initialName,
           mode: restricted ? 'readonly' : prepared?.mode === 'sandbox' || prepared?.mode === 'readonly' ? prepared.mode : defaultMode,
           client: initialClient,
+          sessionTtl: sessionLifetime,
           ttl: sourceTtl,
         }}
       >
@@ -309,6 +322,9 @@ export function SessionCreateDialog({
             />
           </Form.Item>
         )}
+        <Form.Item name="sessionTtl" label="会话有效期">
+          <Select aria-label="会话有效期" data-test="session-lifetime" options={sessionOptions} />
+        </Form.Item>
         <Form.Item name="client" label="AI 客户端（可选）">
           <Input placeholder="例如 claude-code；留空使用默认客户端" data-test="session-client" />
         </Form.Item>
@@ -317,7 +333,7 @@ export function SessionCreateDialog({
             name="ttl"
             preserve={false}
             label="沙箱有效期（可选）"
-            extra="仅沙箱会话使用；会话本身的有效期由平台与资源组上限决定（当前部署默认 2 小时，最长 24 小时），到期后只能新建。"
+            extra="沙箱最长保留 24 小时。永久会话的沙箱仍会到期。"
             rules={[
               {
                 validator: async (_rule, value) => {
@@ -326,7 +342,7 @@ export function SessionCreateDialog({
               },
             ]}
           >
-            <Select allowClear placeholder="不限制" aria-label="沙箱有效期" data-test="session-ttl" options={ttlOptions} />
+            <Select allowClear placeholder="采用默认值" aria-label="沙箱有效期" data-test="session-ttl" options={ttlOptions} />
           </Form.Item>
         ) : null}
         {!restricted ? (

@@ -38,7 +38,7 @@ import {
   type ApprovalRow,
   type SessionWizardDraft,
 } from '@/domain/agent-session-unified'
-import { SESSION_TTL_OPTIONS, suggestCloneSessionName } from '@/domain/agent-session'
+import { PERMANENT_SESSION_TTL, sessionTtlLabel, sessionTtlOptions, suggestCloneSessionName } from '@/domain/agent-session'
 import type { AgentScope } from '../scope'
 import { userFacingError } from '../../shared'
 import { SessionEffectivePreview } from './SessionEffectivePreview'
@@ -313,16 +313,11 @@ export function SessionWizard({
       }
     })
   }, [members, selectedGroup, draft.groupNamespace, groupNamespace])
-  const ttlLimit = selectedGroup?.spec.agent?.maxSessionTTL
-  const maxSeconds = Math.min(86400, ttlLimit ? durationSeconds(ttlLimit) : 86400)
-  const ttlOptions = [
-    ...SESSION_TTL_OPTIONS.filter((i) => !i.value || durationSeconds(i.value) <= maxSeconds).map((i) => ({
-      value: String(i.value),
-      label: i.value ? i.label : '采用平台默认值',
-    })),
-  ]
-  if (ttlLimit && durationSeconds(ttlLimit) <= 86400 && !ttlOptions.some((o) => o.value === ttlLimit))
-    ttlOptions.push({ value: ttlLimit, label: ttlLimit + '（组上限）' })
+  const needsGroup = draft.level === 'ResourceGroup' && !selectedGroup
+  const ttlLimit = draft.level === 'ResourceGroup' ? selectedGroup?.spec.agent?.maxSessionTTL : undefined
+  const ttlOptions = sessionTtlOptions(ttlLimit, !needsGroup)
+  const permanent = draft.ttl === PERMANENT_SESSION_TTL
+  const unavailable = permanent && !ttlOptions.some((item) => item.value === draft.ttl)
   const selectedQuickConfig = quickConfigsForLevel(draft.level).find((config) => config.id === draft.quickConfig)
   const [waitingHelm, setWaitingHelm] = useState(false)
   const refreshMembers = membersQuery.refetch
@@ -579,12 +574,10 @@ export function SessionWizard({
     if (i === 3 && gateway && previewQuery.isSuccess && !gatewayPreviewMatches(gateway, previewQuery.data.agentEnvGateway))
       return '服务端预览未确认相同的网关范围和工具白名单，请核对版本和授权后重试'
     if (i === 2 && migration?.kind === 'environment' && !draft.tools.length) return '原凭据中没有受支持的环境工具'
-    if (
-      (i === 0 && draft.ttl && durationSeconds(draft.ttl) > maxSeconds) ||
-      (i === 2 && draft.sandboxEnabled && draft.sandboxTtl && durationSeconds(draft.sandboxTtl) > maxSeconds)
-    )
-      return '有效期超过上限，请重新选择'
-    return wizardStepProblem(effectiveDraft, i)
+    if (i === 0 && permanent && needsGroup) return '请先选择资源组并确认会话有效期上限'
+    if (i === 2 && draft.sandboxEnabled && draft.sandboxTtl && ttlLimit && durationSeconds(draft.sandboxTtl) > durationSeconds(ttlLimit))
+      return '沙箱有效期超过资源组上限，请重新选择'
+    return wizardStepProblem(effectiveDraft, i, ttlLimit)
   }
   const goNext = () => {
     const problem = checkStep(step)
@@ -616,6 +609,8 @@ export function SessionWizard({
       return
     }
     setSubmitError('')
+    const spec =
+      (mode === 'edit' || mode === 'rebuild') && sourceSession?.spec.ttl && !previewSpec.ttl ? { ...previewSpec, ttl: null } : previewSpec
     if (mode === 'edit' && sourceSession) {
       const namespace = sourceSession.metadata.namespace || draft.groupNamespace || ''
       if (!namespace) {
@@ -626,15 +621,11 @@ export function SessionWizard({
         namespace,
         name: sourceSession.metadata.name,
         ...(previewCluster ? { cluster: previewCluster } : {}),
-        spec: buildUnifiedSpec(effectiveDraft, currentUser),
+        spec,
       })
       return
     }
     const namespace = draft.level === 'ResourceGroup' ? draft.groupNamespace || groupNamespace : undefined
-    const spec =
-      mode === 'clone' && sourceSession
-        ? buildClonedUnifiedSpec(effectiveDraft, currentUser, sourceSession)
-        : buildUnifiedSpec(effectiveDraft, currentUser)
     createMutation.mutate({
       name: draft.name.trim(),
       ...(namespace ? { namespace } : {}),
@@ -841,12 +832,19 @@ export function SessionWizard({
                 <Select
                   className="mt-1 w-full"
                   aria-label="有效期"
-                  value={draft.ttl}
+                  value={unavailable ? undefined : draft.ttl}
+                  placeholder="请重新选择有效期"
                   options={ttlOptions}
                   onChange={(value) => updateDraft((current) => ({ ...current, ttl: String(value || '') }))}
                   data-test="wizard-ttl"
                 />
-                <div>最长 24 小时{ttlLimit ? '，组上限 ' + ttlLimit : ''}。不指定时采用平台默认值。</div>
+                <div>
+                  {permanent && !unavailable
+                    ? '永久会话可随时撤销。延长已有会话后，请重新签发令牌并更新客户端。'
+                    : ttlLimit
+                      ? '资源组上限 ' + ttlLimit + '，最长 24 小时。'
+                      : '限时会话最长 24 小时。'}
+                </div>
               </div>
               <div>
                 <Typography.Text strong>AI 客户端（可选）</Typography.Text>
@@ -1302,7 +1300,7 @@ export function SessionWizard({
                     aria-label="沙箱有效期"
                     value={draft.sandboxTtl}
                     disabled={!draft.sandboxEnabled || restricted}
-                    options={ttlOptions}
+                    options={sessionTtlOptions(ttlLimit, false)}
                     onChange={(value) => updateDraft((current) => ({ ...current, sandboxTtl: String(value || '') }))}
                     data-test="wizard-sandbox-ttl"
                   />
@@ -1434,7 +1432,7 @@ export function SessionWizard({
                 </div>
                 <div>
                   <Typography.Text type="secondary">有效期：</Typography.Text>
-                  <Typography.Text>{draft.ttl || '平台默认'}</Typography.Text>
+                  <Typography.Text>{sessionTtlLabel(draft.ttl)}</Typography.Text>
                 </div>
                 <div>
                   <Typography.Text type="secondary">资源范围：</Typography.Text>

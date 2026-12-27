@@ -162,11 +162,14 @@ export interface AgentSessionListParams {
   phase?: string
 }
 
+/** Null explicitly resets the TTL. Omission preserves it on a patch or rebuild. */
+type AgentSessionWriteSpec = Omit<AgentSessionUnifiedSpec, 'ttl'> & { ttl?: string | null }
+
 export interface AgentSessionCreateInput {
   name: string
   namespace?: string
   cluster?: string
-  spec: AgentSessionUnifiedSpec
+  spec: AgentSessionWriteSpec
   recreate?: boolean
 }
 
@@ -174,7 +177,7 @@ export interface AgentSessionPatchInput {
   namespace: string
   name: string
   cluster?: string
-  spec: AgentSessionUnifiedSpec
+  spec: AgentSessionWriteSpec
 }
 
 export type AgentSessionPreviewOutcome = 'Allowed' | 'ApprovalRequired' | 'ChangeRequired' | 'PermissionRequired' | 'Denied'

@@ -23,7 +23,7 @@ import {
   sessionSelectionText,
   splitSessionBuckets,
 } from '@/domain/agent-session-unified'
-import { sessionPhaseLabel } from '@/domain/agent-session'
+import { sessionLifetime, sessionPhaseLabel } from '@/domain/agent-session'
 import { isAgentManager } from '@/domain/agent-navigation'
 import { agentMcpEndpoint, agentResourceMcpClientConfigs } from '@/domain/agent-onboarding'
 import { formatDate, fromNow } from '@/utils/format'
@@ -655,14 +655,15 @@ function UnifiedSessionsView({
                 title: '有效期',
                 key: 'ttl',
                 width: 130,
-                render: (_, session) => (
-                  <div>
-                    <div>{session.spec.ttl || '平台默认'}</div>
-                    {session.status?.expiresAt ? (
-                      <div className="mt-1 text-xs text-ink-weak">到期 {fromNow(session.status.expiresAt)}</div>
-                    ) : null}
-                  </div>
-                ),
+                render: (_, session) => {
+                  const { label, expiresAt } = sessionLifetime(session)
+                  return (
+                    <div>
+                      <div>{label}</div>
+                      {expiresAt ? <div className="mt-1 text-xs text-ink-weak">到期 {fromNow(expiresAt)}</div> : null}
+                    </div>
+                  )
+                },
               },
               {
                 title: '状态',
@@ -876,6 +877,7 @@ function SessionApprovalPolicyDialog({ session, onClose }: { session: AgentSessi
 
 function SessionRecordDialog({ session, onClose }: { session: AgentSessionUnified; onClose: () => void }) {
   const status = session.status
+  const { label, expiresAt } = sessionLifetime(session)
   return (
     <Modal
       open
@@ -904,7 +906,7 @@ function SessionRecordDialog({ session, onClose }: { session: AgentSessionUnifie
         </div>
         <div>
           <Typography.Text type="secondary">到期时间：</Typography.Text>
-          {status?.expiresAt ? formatDate(status.expiresAt) : '—'}
+          {expiresAt ? formatDate(expiresAt) : label}
         </div>
         <div>
           <p>

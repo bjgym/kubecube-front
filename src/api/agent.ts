@@ -305,7 +305,9 @@ export interface SessionInput {
   name: string
   mode: AgentSessionMode
   client?: string
+  /** Legacy sandbox TTL, independent of spec.ttl. */
   ttl?: string
+  sessionTtl?: string | null
   /**
    * The default-approval policy stored on the session. Sending `{}` is an
    * explicit "no policy", which matters for clone/rebuild retries and clears
@@ -535,6 +537,7 @@ export const agentApi = {
         spec: {
           ...(input.client ? { owner: { client: input.client } } : {}),
           mode: input.mode,
+          ...(input.sessionTtl !== undefined ? { ttl: input.sessionTtl } : {}),
           ...(input.ttl ? { sandbox: { ttl: input.ttl } } : {}),
           // `undefined` omits the field so a normal create stores no policy (or
           // a rebuild inherits the old session's); `{}` is an explicit clear.

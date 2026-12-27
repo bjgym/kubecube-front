@@ -396,6 +396,7 @@ export interface AgentSessionSpec {
   groupRef: AgentGroupRef
   mode?: AgentSessionMode
   tools?: AgentTool[]
+  ttl?: string
   sandbox?: { ttl?: string; quotaCap?: Record<string, string> }
   /** The session owner's standing modification-approval policy. */
   modificationApproval?: AgentSessionModificationApproval

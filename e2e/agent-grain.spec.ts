@@ -162,8 +162,10 @@ test('grain creates a group, adds a Deployment and connects a read-only session'
   // Grain hides the embedded session policy and its inheritance controls.
   await expect(sessionDialog.locator('[data-test="create-session-policy"]')).toHaveCount(0)
   await expect(sessionDialog.getByText('默认审批策略', { exact: true })).toHaveCount(0)
-  // The restricted dialog has no mode or TTL select at all.
-  await expect(sessionDialog.locator('.ant-select')).toHaveCount(0)
+  // The session lifetime is independent of sandbox support.
+  await expect(sessionDialog.locator('[data-test="session-lifetime"]')).toBeVisible()
+  await expect(sessionDialog.locator('[data-test="session-mode"]')).toHaveCount(0)
+  await expect(sessionDialog.locator('[data-test="session-ttl"]')).toHaveCount(0)
   await expect(sessionDialog.getByText('沙箱（sandbox）', { exact: false })).toHaveCount(0)
 
   const sessionName = `sess-vendor-${Date.now().toString(36)}`

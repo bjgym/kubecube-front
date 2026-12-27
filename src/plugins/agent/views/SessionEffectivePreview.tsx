@@ -1,6 +1,7 @@
 import { Alert, Button, Tag, Typography } from 'antd'
 import { LoadingState, StatusBadge } from '@/shell/components/feedback.tsx'
 import type { AgentSessionPreview } from '@/types/agent-session-unified'
+import { sessionTtlLabel } from '@/domain/agent-session'
 import { previewGroups } from '@/domain/agent-session-unified'
 import { GatewaySummary } from './SessionGateway'
 
@@ -59,7 +60,7 @@ export function SessionEffectivePreview({
       {preview?.scope || preview?.ttl || preview?.truncated ? (
         <div className="flex flex-wrap items-center gap-2 text-xs text-ink-weak">
           {preview.scope ? <Tag>作用域 {preview.scope}</Tag> : null}
-          {preview.ttl ? <Tag>有效期 {preview.ttl}</Tag> : null}
+          {preview.ttl ? <Tag>有效期 {sessionTtlLabel(preview.ttl)}</Tag> : null}
           {preview.truncated ? <Tag color="warning">结果已截断</Tag> : null}
         </div>
       ) : null}

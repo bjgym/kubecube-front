@@ -15,6 +15,7 @@ import { sessionGrantsForSession } from '@/domain/agent-permission'
 import { canConfigureSessionPolicy, sessionDefaultApprovalCount, sessionHasModificationApproval } from '@/domain/agent-session-policy'
 import {
   isSessionTerminal,
+  sessionLifetime,
   sessionConnectBlockedReason,
   sessionBucketsOf,
   sessionModeLabel,
@@ -36,6 +37,12 @@ import { SessionPermissionsDialog } from './SessionPermissions'
  * while the colour comes from the shell's tone palette.
  */
 const phaseTone: Record<string, Tone> = { Ready: 'success', Pending: 'warning', Expired: 'neutral', Revoked: 'danger' }
+
+function sessionExpiry(session: AgentSession) {
+  const { label, expiresAt } = sessionLifetime(session)
+  return expiresAt ? '到期 ' + fromNow(expiresAt) : label
+}
+
 /** Group-level session actions, including read-only access in restricted workspaces. */
 export function SessionsView({
   api,
@@ -51,7 +58,7 @@ export function SessionsView({
   cluster?: string
   /** Namespaces the workspace scope can currently reach; passed to session authorization pickers. */
   scopeNamespaces?: string[]
-  /** A namespace-grain workspace: readonly sessions only, with no sandbox option or TTL. */
+  /** A namespace-grain workspace: readonly sessions only, with no sandbox option. */
   restricted?: boolean
   ctx?: Context
 }) {
@@ -418,7 +425,7 @@ export function SessionsView({
                         {sessionModeLabel(session.spec.mode, restricted)}
                       </Tag>
                       <span>{session.spec.owner?.user || '—'}</span>
-                      <span>到期 {session.status?.expiresAt ? fromNow(session.status.expiresAt) : '—'}</span>
+                      <span>{sessionExpiry(session)}</span>
                       {sessionPolicyTag(session)}
                     </div>
                     <div className="mt-2">{sessionActions(session)}</div>
@@ -477,21 +484,13 @@ export function SessionsView({
                 key: 'sandbox',
                 width: 160,
                 render: (_, record) => {
-                  if (restricted) {
-                    return record.status?.expiresAt ? (
-                      <span className="text-xs text-ink-weak">到期 {fromNow(record.status.expiresAt)}</span>
-                    ) : (
-                      <span>—</span>
-                    )
-                  }
+                  if (restricted) return <span className="text-xs text-ink-weak">{sessionExpiry(record)}</span>
                   const sandbox =
                     record.status?.sandboxNamespace || (record.spec.mode === 'sandbox' ? record.spec.sandbox?.ttl || '—' : '—')
                   return (
                     <div>
                       <div>{sandbox}</div>
-                      {record.status?.expiresAt ? (
-                        <div className="text-xs text-ink-weak">到期 {fromNow(record.status.expiresAt)}</div>
-                      ) : null}
+                      <div className="text-xs text-ink-weak">{sessionExpiry(record)}</div>
                     </div>
                   )
                 },

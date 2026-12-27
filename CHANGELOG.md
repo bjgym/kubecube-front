@@ -12,6 +12,8 @@
 
 ## Feature
 
+- Choose 永久 for a tenant, project or resource group session without a group lifetime limit. Upgrade Cube first. After extending a session, issue a new token and update the client. Sandboxes keep their own deadlines.
+
 - Tenant and project sessions can use the AgentEnv gateway through `/mcp`. Select a personal, CI or fixed-environment scope and confirm the gateway tool list in the server preview. Gateway calls run directly after authorization. The existing AgentEnv endpoints remain available while users rebuild credentials as sessions.
 
 - 资源组 opens on the selected group's resources. Expand a resource to see what it brings into the group, or open 组规则 for access settings and integrations. The group menu lets authorized users edit the display name and description or delete an empty group after checking dependencies. Session records, including those needed for rebuilding ended sessions, block deletion.
