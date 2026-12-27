@@ -3,6 +3,7 @@ import { Plus, X } from 'lucide-react'
 import { Field, FieldGrid, Panel, PanelBody, Section, KeyValueEditor } from '@/shell/components/primitives.tsx'
 import { applyTemplate, policyTemplates, emptyRule, type PolicyDraft, type PolicyType, type RuleDraft } from '../domain/policy-form'
 import { RuleEditor } from './RuleEditor'
+import { PolicyNameInput } from './PolicyNameInput'
 
 export function PolicyForm({
   draft,
@@ -58,13 +59,7 @@ export function PolicyForm({
         <FieldGrid>
           <Field label="名称">
             {mode === 'create' ? (
-              <Input
-                aria-label="策略名称"
-                value={draft.name}
-                disabled={disabled}
-                placeholder="策略名称"
-                onChange={(event) => update({ name: event.target.value })}
-              />
+              <PolicyNameInput value={draft.name} disabled={disabled} placeholder="策略名称" onChange={(name) => update({ name })} />
             ) : (
               <Input.TextArea aria-label="策略名称" value={draft.name} readOnly autoSize />
             )}

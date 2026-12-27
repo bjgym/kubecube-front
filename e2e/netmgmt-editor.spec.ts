@@ -131,6 +131,36 @@ async function openEditor(page: Page, mode: 'create' | 'delete') {
   return { panel, editor: panel.getByTestId('editor-view'), writes, previews }
 }
 
+test('netmgmt wraps editable policy names without changing their value on phones', async ({ page }) => {
+  const { editor, previews, writes } = await openEditor(page, 'create')
+  await page.setViewportSize({ width: 320, height: 844 })
+  const field = editor.getByLabel('策略名称', { exact: true })
+  const longName = 'allow-external-to-mysql-compact-layout-check'
+  const assertNameFits = async () => {
+    await expect(field).toBeEditable()
+    await expect(field).toHaveValue(longName)
+    await expect.poll(() => field.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    await expect.poll(() => field.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
+    await field.press('Enter')
+    await expect(field).toHaveValue(longName)
+  }
+  await field.fill(longName)
+  await assertNameFits()
+  await field.fill('my\r\npolicy')
+  await expect(field).toHaveValue('mypolicy')
+  await field.clear()
+  await editor.getByRole('button', { name: 'JSON 模式' }).click()
+  const json = editor.getByRole('textbox', { name: 'NetworkPolicy JSON' })
+  await json.fill(JSON.stringify({ ...current, metadata: { namespace, name: longName } }))
+  await editor.getByRole('button', { name: '表单模式' }).click()
+  await assertNameFits()
+  await field.fill('invalid_name')
+  await editor.getByRole('button', { name: '预览影响', exact: true }).click()
+  await expect(editor.getByText(/策略名称应为小写 DNS 子域名/)).toBeVisible()
+  expect(previews).toHaveLength(0)
+  expect(writes).toHaveLength(0)
+})
+
 test('netmgmt keeps drafts across analysis views and only commits the reviewed revision', async ({ page }) => {
   const { panel, editor, writes, previews } = await openEditor(page, 'create')
   const preview = editor.getByRole('button', { name: '预览影响', exact: true })

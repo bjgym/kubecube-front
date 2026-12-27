@@ -6,6 +6,7 @@ import { formatWorkload } from '../domain/format'
 import { nodeId } from '../domain/paths'
 import { portProblem, type PortDraft, type RuleDirection } from '../domain/policy-form'
 import type { usePolicyWizard } from '../usePolicyWizard'
+import { PolicyNameInput } from './PolicyNameInput'
 
 type Wizard = ReturnType<typeof usePolicyWizard>
 
@@ -186,12 +187,11 @@ export function PolicyWizard({
             />
           </Field>
           <Field label="策略名称">
-            <Input
-              aria-label="策略名称"
+            <PolicyNameInput
               placeholder="根据所选路径生成，可修改"
               disabled={disabled || update}
               value={update ? (selection?.policy.name ?? '') : draft.name}
-              onChange={({ target }) => change({ name: target.value })}
+              onChange={(name) => change({ name })}
             />
           </Field>
         </FieldGrid>
