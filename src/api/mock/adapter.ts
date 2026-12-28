@@ -1959,6 +1959,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   if (path === '/api/v1/cube/clusters/subnamespaces') {
     if (method !== 'GET') fail(config, 501, '本地 mock 不支持通过空间列表路径写入')
     const requestedCluster = text(params.cluster)
+    const tenantList = text(params.tenant).split('|').filter(Boolean)
     const grain = clusters.find((cluster) => cluster.clusterName === requestedCluster && cluster.accessScope === 'namespace')
     if (grain) {
       // A namespace-grain member can only inventory its managed namespace; the
@@ -1968,7 +1969,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       // sees an empty inventory and never reaches the workspace.
       const managed = grain.managedNamespace || ''
       const items =
-        managed && mockPlatformAdmin()
+        !tenantList.length && managed && mockPlatformAdmin()
           ? [
               spaceView({
                 apiVersion: 'v1',
@@ -1982,7 +1983,10 @@ export const mockAdapter: AxiosAdapter = async (config) => {
           : []
       return response(config, { items, total: items.length })
     }
-    const items = namespaces.map(spaceView)
+    const items = namespaces
+      .filter((item) => !requestedCluster || record(item).cluster === requestedCluster)
+      .filter((item) => !tenantList.length || tenantList.includes(spaceView(item).tenant || ''))
+      .map(spaceView)
     return response(config, { items, total: items.length })
   }
   if (path === '/api/v1/cube/clusters/nsquota' || path === '/api/v1/cube/clusters/nsquota/onboard') {

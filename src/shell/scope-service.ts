@@ -1,11 +1,11 @@
 import { msg } from '@/shell/i18n/messages'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { createContext, useContext, useSyncExternalStore } from 'react'
-import { clusterApi, namespaceApi } from '@/api/cluster'
+import { clusterApi, type Subnamespace } from '@/api/cluster'
 import { userApi } from '@/api/auth'
 import { clusterAccessScope } from '@/domain/cluster-grain'
 import { clusterTargetUnavailable } from '@/domain/cluster-target'
-import { namespaceLabelSelector, workspaceNamespace } from '@/domain/tenancy'
+import { namespaceProject, namespaceTenant, workspaceNamespace } from '@/domain/tenancy'
 import { mergeScopeQuery } from '@/router/scope-query'
 import { scopeChangePath, scopeChangeQuery, type ScopeField } from '@/router/scope-transition'
 import type { ClusterInfo, KubeResource, NamespaceInfo } from '@/types/api'
@@ -349,12 +349,15 @@ export class ScopeService extends Service {
   }
 
   private async loadTenancyNamespaces(): Promise<NamespaceInfo[]> {
-    const response = await namespaceApi.list(this.state.cluster, {
-      labelSelector: namespaceLabelSelector(this.state.tenant, this.state.project),
+    const response = await clusterApi.subnamespaces({
+      cluster: this.state.cluster,
+      tenant: this.state.tenant,
+      pageNum: 1,
+      pageSize: 10000,
     })
     return (response.items || [])
-      .filter((item) => workspaceNamespace(item.metadata.labels))
-      .map((item) => ({ ...item, cluster: this.state.cluster }))
+      .filter((item) => namespaceMatchesScope(item, this.state.tenant, this.state.project))
+      .map((item) => ({ ...item.namespaceBody, cluster: this.state.cluster }))
   }
 
   private async loadPermissions(): Promise<void> {
@@ -432,6 +435,27 @@ export function useScopeState(): ScopeState {
 
 function choose<T>(items: T[], requested: string | undefined, value: (item: T) => string): T | undefined {
   return items.find((item) => value(item) === requested) ?? items[0]
+}
+
+function namespaceMatchesScope(item: Subnamespace, tenant: string, project: string): boolean {
+  const namespace = item.namespaceBody
+  if (!namespace) return false
+  const labels = namespace.metadata?.labels || {}
+  if (!workspaceNamespace(labels)) return false
+  return (
+    ownershipMatches(namespaceTenant(labels), item.tenant || '', tenant) &&
+    ownershipMatches(namespaceProject(labels), item.project || '', project)
+  )
+}
+
+// The inventory carries the ownership both as top-level fields and as the
+// namespace labels. Either signal may identify the owner; a present signal
+// that disagrees with the selected scope always excludes the namespace.
+function ownershipMatches(label: string, field: string, expected: string): boolean {
+  if (!expected) return true
+  if (label && label !== expected) return false
+  if (field && field !== expected) return false
+  return label === expected || field === expected
 }
 
 function scopeReplacementMessage(state: ScopeData): string | undefined {

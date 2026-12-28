@@ -28,6 +28,25 @@ function resource(name: string) {
   return { apiVersion: 'v1', kind: 'Tenant', metadata: { name } }
 }
 
+function subnamespace(name: string, tenant = 't1', project = 'p1', level = 'space') {
+  return {
+    namespace: name,
+    cluster: 'pivot-cluster',
+    tenant,
+    project,
+    namespaceBody: {
+      metadata: {
+        name,
+        labels: {
+          'kubecube.io/namespace-owner': `project-${project}`,
+          'kubecube.io/namespace-tenant': tenant,
+          'kubecube.io/namespace-level': level,
+        },
+      },
+    },
+  }
+}
+
 async function createContext() {
   const ctx = new Context()
   await ctx.plugin(class extends RouterService {})
@@ -37,14 +56,19 @@ async function createContext() {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks()
   localStorage.clear()
   localStorage.setItem('user', JSON.stringify({ AccountId: 'admin', AccountDisplayName: 'admin' }))
   window.history.replaceState(null, '', '/control/deployments/list?tenant=t1&project=p1&cluster=pivot-cluster&namespace=ns-a')
   vi.mocked(clusterApi.list).mockResolvedValue({
     items: [{ clusterName: 'pivot-cluster', status: 'normal' }],
   } as never)
-  vi.mocked(namespaceApi.list).mockResolvedValue({
-    items: [{ metadata: { name: 'ns-a', labels: {} } }, { metadata: { name: 'ns-b', labels: {} } }],
+  vi.mocked(clusterApi.subnamespaces).mockResolvedValue({
+    items: [subnamespace('ns-a'), subnamespace('ns-b')],
+    total: 2,
+  } as never)
+  vi.mocked(namespaceApi.list).mockRejectedValue({
+    message: 'cluster-scoped list namespaces is forbidden for tenant and project users',
   } as never)
   vi.mocked(userApi.tenants).mockResolvedValue({ items: [resource('t1'), resource('t2')] } as never)
   vi.mocked(userApi.projects).mockImplementation(
@@ -54,6 +78,107 @@ beforeEach(() => {
       }) as never,
   )
   vi.mocked(userApi.permissions).mockResolvedValue({} as never)
+})
+
+describe('tenancy namespace inventory', () => {
+  it('loads tenancy namespaces through the filtered inventory instead of the cluster-scoped list', async () => {
+    const ctx = await createContext()
+    await ctx.scope.initialize()
+
+    expect(clusterApi.subnamespaces).toHaveBeenCalledWith({
+      cluster: 'pivot-cluster',
+      tenant: 't1',
+      pageNum: 1,
+      pageSize: 10000,
+    })
+    expect(namespaceApi.list).not.toHaveBeenCalled()
+    expect(ctx.scope.list().namespaces.map((item) => item.metadata.name)).toEqual(['ns-a', 'ns-b'])
+  })
+
+  it('keeps only workspace namespaces owned by the selected tenant and project', async () => {
+    vi.mocked(clusterApi.subnamespaces).mockResolvedValue({
+      items: [
+        subnamespace('ns-a'),
+        {
+          namespace: 'label-project',
+          cluster: 'pivot-cluster',
+          tenant: 't1',
+          namespaceBody: {
+            metadata: {
+              name: 'label-project',
+              labels: {
+                'kubecube.io/namespace-owner': 'project-p1',
+                'kubecube.io/namespace-tenant': 't1',
+                'kubecube.io/namespace-level': 'space',
+              },
+            },
+          },
+        },
+        {
+          namespace: 'field-project',
+          cluster: 'pivot-cluster',
+          tenant: 't1',
+          project: 'p1',
+          namespaceBody: { metadata: { name: 'field-project', labels: {} } },
+        },
+        subnamespace('other-project', 't1', 'p2'),
+        {
+          ...subnamespace('conflicting-project'),
+          project: 'p2',
+        },
+        subnamespace('other-tenant', 't2', 'p1'),
+        subnamespace('tenant-node', 't1', 'p1', 'tenant'),
+        subnamespace('project-node', 't1', 'p1', 'project'),
+        subnamespace('sandbox-node', 't1', 'p1', 'sandbox'),
+        {
+          namespace: 'unmanaged',
+          cluster: 'pivot-cluster',
+          unmanaged: true,
+          namespaceBody: { metadata: { name: 'unmanaged', labels: {} } },
+        },
+      ],
+      total: 10,
+    } as never)
+
+    const ctx = await createContext()
+    await ctx.scope.initialize()
+
+    expect(ctx.scope.list().namespaces.map((item) => item.metadata.name)).toEqual(['ns-a', 'label-project', 'field-project'])
+    expect(ctx.scope.namespace).toBe('ns-a')
+    expect(namespaceApi.list).not.toHaveBeenCalled()
+  })
+
+  it('fails cleanly on an empty tenancy inventory', async () => {
+    window.history.replaceState(null, '', '/control/deployments/list?tenant=t1&project=p1&cluster=pivot-cluster')
+    vi.mocked(clusterApi.subnamespaces).mockResolvedValue({ items: [], total: 0 } as never)
+
+    const ctx = await createContext()
+    await ctx.scope.initialize()
+
+    expect(ctx.scope.list().namespaces).toEqual([])
+    expect(ctx.scope.namespace).toBe('')
+    expect(ctx.scope.list().error).toBeNull()
+    expect(ctx.scope.list().loading).toBe(false)
+  })
+
+  it('clears namespaces when the tenancy inventory fails and recovers on retry', async () => {
+    const ctx = await createContext()
+    await ctx.scope.initialize()
+    expect(ctx.scope.list().namespaces.map((item) => item.metadata.name)).toEqual(['ns-a', 'ns-b'])
+
+    vi.mocked(clusterApi.subnamespaces).mockRejectedValueOnce(new Error('offline'))
+    await ctx.scope.refresh()
+
+    expect(ctx.scope.list().namespaces).toEqual([])
+    expect(ctx.scope.namespace).toBe('')
+    expect(ctx.scope.list().allNamespaces).toBe(false)
+    expect(ctx.scope.list().error).toContain('offline')
+
+    await ctx.scope.refresh()
+    expect(ctx.scope.list().error).toBeNull()
+    expect(ctx.scope.list().namespaces.map((item) => item.metadata.name)).toEqual(['ns-a', 'ns-b'])
+    expect(ctx.scope.namespace).toBe('ns-a')
+  })
 })
 
 describe('scope changes and leave guards', () => {
@@ -232,7 +357,7 @@ describe('abnormal cluster targets', () => {
     expect(explicit.scope.activeClusters.map((item) => item.clusterName)).toEqual(['pivot-cluster'])
   })
   it('keeps the requested location on namespace read failure and can retry', async () => {
-    vi.mocked(namespaceApi.list).mockRejectedValueOnce(new Error('offline'))
+    vi.mocked(clusterApi.subnamespaces).mockRejectedValueOnce(new Error('offline'))
     const ctx = await createContext()
     await ctx.scope.initialize()
     expect(ctx.scope.list().error).toContain('offline')
