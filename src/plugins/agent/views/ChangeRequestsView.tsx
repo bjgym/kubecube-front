@@ -163,7 +163,10 @@ function ChangeRequestDetail({ change }: { change: AgentChangeRequest }) {
 /** 变更单：AI 在沙箱产出的变更，由人审批并在外部通道落地后记录结果。 */
 export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search?: string }) {
   const msg = useMessage()
-
+  const query = new URLSearchParams(search)
+  const name = query.get('deliveryCR')
+  const namespace = query.get('deliveryNamespace')
+  const uid = query.get('deliveryUID')
   const queryClient = useQueryClient()
   const [focused, setFocused] = useState<RequestTarget | null>(() => agentRequestFromSearch(search))
   const setDetail = (record: AgentChangeRequest | null) => setFocused(record?.metadata ?? null)
@@ -267,6 +270,9 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
       {changes.isError ? (
         <Alert type="error" showIcon title={msg('变更单列表加载失败')} description={userFacingError(changes.error)} className="mb-3" />
       ) : null}
+      {name ? (
+        <Alert className="mb-3" showIcon type="info" title={`发布计划绑定的变更单 · ${namespace}/${name}`} description={`UID ${uid}`} />
+      ) : null}
       <Panel>
         <div className="px-4 pt-3">
           <Typography.Text type="secondary">
@@ -300,12 +306,19 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
           loading={changes.isLoading}
           dataSource={changes.data?.items.filter(
             (c) =>
+              (!name || (c.metadata.name === name && c.metadata.namespace === namespace && c.metadata.uid === uid)) &&
               (!mine || (c.status?.phase === 'Pending' && c.canApprove === true)) &&
               matchRequest(c.metadata, keyword) &&
               (!phaseFilter || (c.status?.phase || 'Pending') === phaseFilter),
           )}
           emptyText={
-            mine ? msg('未找到服务器确认可由我审批的变更单') : keyword || phaseFilter ? msg('没有匹配的变更单') : msg('暂无变更单')
+            name
+              ? msg('当前范围内找不到对应变更单，请核对权限和对象身份')
+              : mine
+                ? msg('未找到服务器确认可由我审批的变更单')
+                : keyword || phaseFilter
+                  ? msg('没有匹配的变更单')
+                  : msg('暂无变更单')
           }
           scroll={{ x: 960 }}
           columns={[

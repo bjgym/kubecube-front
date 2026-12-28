@@ -3,6 +3,7 @@ import { createContext, useContext } from 'react'
 
 export interface AgentEnvScope {
   cluster: string
+  registrationUID?: string
   namespace: string
   tenant: string
   tenantOptions?: { value: string; label: string }[]

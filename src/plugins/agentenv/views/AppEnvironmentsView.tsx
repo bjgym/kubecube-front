@@ -177,12 +177,20 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
   const draft = Form.useWatch((values) => values, createForm)
   const lastApp = useRef<number | undefined>(undefined)
   const applications = useQuery({
-    queryKey: ['agentenv', 'baseline', 'applications', context.scope.tenant, context.scope.project],
+    queryKey: ['agentenv', 'baseline', 'applications', context.scope.tenant, context.scope.project, context.currentUser],
     queryFn: ({ signal }) =>
       context.api.listApplications(context.scope.tenant || undefined, context.scope.project || undefined, { signal }),
   })
   const environments = useQuery({
-    queryKey: ['agentenv', 'baseline', 'app-environments', context.scope.cluster, context.scope.tenant, context.scope.project],
+    queryKey: [
+      'agentenv',
+      'baseline',
+      'app-environments',
+      context.scope.cluster,
+      context.scope.tenant,
+      context.scope.project,
+      context.currentUser,
+    ],
     queryFn: ({ signal }) =>
       context.api.listAppEnvironments(
         {
@@ -322,7 +330,7 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
   return (
     <section className="grid min-w-0 gap-3" data-testid="baseline-environments-view">
       <ViewHeader
-        title={msg('应用环境')}
+        title={msg('预览环境')}
         description={msg('按应用蓝图拉起多套隔离的基准预发环境，并跟踪构建与统一入口。')}
         actions={
           <>

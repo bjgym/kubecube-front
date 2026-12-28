@@ -700,7 +700,7 @@ test('workspace and control rails keep their own menu groups and collapse indepe
   const sidebar = page.locator('.shell-sidebar')
   const cloud = sidebar.getByRole('button', { name: '云环境', exact: true })
   const childLabels = ['工作负载', '服务与发现', '存储声明', '配置中心', 'YAML 编排', '自定义资源', 'Cloud Shell']
-  const workspaceLabels = ['基准环境', '智能体环境', '智能体申请中心']
+  const workspaceLabels = ['应用交付', '智能体环境', '智能体申请中心']
 
   await expect(cloud).toBeVisible()
   await expect(cloud).toHaveAttribute('aria-expanded', 'true')
@@ -738,7 +738,7 @@ test('workspace and control rails keep their own menu groups and collapse indepe
   }
 
   const agentenv = sidebar.getByRole('button', { name: '智能体环境', exact: true })
-  const baseline = sidebar.getByRole('button', { name: '基准环境', exact: true })
+  const baseline = sidebar.getByRole('button', { name: '应用交付', exact: true })
   const agent = sidebar.getByRole('button', { name: '智能体申请中心', exact: true })
   await expect(agentenv).toHaveAttribute('aria-expanded', 'false')
   await expect(sidebar.getByRole('button', { name: '运行时实例', exact: true })).toHaveCount(0)
@@ -751,7 +751,9 @@ test('workspace and control rails keep their own menu groups and collapse indepe
   await expect(baseline).toHaveAttribute('aria-expanded', 'false')
   await baseline.click()
   await expect(baseline).toHaveAttribute('aria-expanded', 'true')
-  await expect(sidebar.getByRole('button', { name: '项目库', exact: true })).toBeVisible()
+  for (const label of ['项目库', '应用编排', '预览环境', '版本与发布']) {
+    await expect(sidebar.getByRole('button', { name: label, exact: true })).toBeVisible()
+  }
   await expect(agentenv).toHaveAttribute('aria-expanded', 'true')
   await expect(agent).toHaveAttribute('aria-expanded', 'false')
   await agent.click()
@@ -792,7 +794,7 @@ test('plugin console deactivates and restores a non-core plugin and runs a runti
   await page.getByRole('button', { name: '工作空间', exact: true }).click()
   await expect(page.getByRole('heading', { name: '空间总览', exact: true }).first()).toBeVisible()
   const sidebar = page.locator('.shell-sidebar')
-  const baseline = sidebar.getByRole('button', { name: '基准环境', exact: true })
+  const baseline = sidebar.getByRole('button', { name: '应用交付', exact: true })
   const agentenv = sidebar.getByRole('button', { name: '智能体环境', exact: true })
   await expect(baseline).toBeVisible()
   await expect(agentenv).toBeVisible()

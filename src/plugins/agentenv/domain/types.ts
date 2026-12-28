@@ -325,6 +325,92 @@ export interface AppProjectItem {
   deploy_order: number
   port_override?: number
   env_mappings?: Record<string, string>
+  workload_kind?: 'service' | 'worker' | 'cronjob' | 'hook_job'
+  exposure_mode?: 'none' | 'internal' | 'external'
+  cron_job?: {
+    schedule: string
+    time_zone: string
+    concurrency_policy: 'Forbid' | 'Allow' | 'Replace'
+    starting_deadline_seconds: number
+    suspend: boolean
+  }
+  hook?: {
+    phase: 'pre' | 'post'
+    timeout_seconds: number
+    retry: number
+    migration_id?: string
+    irreversible?: boolean
+  }
+  script_sha256?: string
+  liveness_exec?: string[]
+  validation_exec?: string[]
+}
+
+export interface VersionInputs {
+  app_id: number
+  blueprint_sha256: string
+  components: string[]
+}
+
+export interface BuildInput {
+  component_name: string
+  commit_sha: string
+  evidence_ids?: string[]
+  source_sha256?: string
+  suite_sha256?: string
+  patch_sha256?: string
+}
+
+export interface BuildRequest {
+  event_key: string
+  blueprint_sha256: string
+  components: BuildInput[]
+}
+
+export interface SealRequest {
+  idempotency_key: string
+  pipeline_run_id: string
+  blueprint_sha256: string
+  base_version_id?: string
+  components: { component_name: string }[]
+}
+
+export interface VersionComponent extends BuildInput {
+  config_ref?: string
+  config_sha256?: string
+  image_repo: string
+  image_digest: string
+  workload_kind: NonNullable<AppProjectItem['workload_kind']>
+  exposure_mode: NonNullable<AppProjectItem['exposure_mode']>
+  platforms: { os: string; architecture: string; variant?: string; manifest_digest: string; config_digest?: string }[]
+  template?: Record<string, unknown>
+  template_sha256?: string
+  script_sha256?: string
+  pipeline_run_id?: string
+  unit_test_status?: string
+}
+
+export interface ApplicationVersion {
+  event_key?: string
+  id: string
+  app_id: number
+  version_no: number
+  source: string
+  created_by: string
+  created_at: string
+  blueprint_sha256: string
+  manifest_sha256: string
+  base_version_id?: string
+  preview_only: boolean
+  components: VersionComponent[]
+}
+
+export interface VersionAdmission {
+  version_id: string
+  manifest_sha256: string
+  checked_at: string
+  allowed: boolean
+  checks: { component_name: string; evidence_ids?: string[]; reason: string }[]
 }
 
 export interface AppIngressRoute {
@@ -891,8 +977,34 @@ export interface LLMVirtualKey {
 }
 
 export interface RunArtifact {
-  name: string
-  size: number
+  // A verification initially records only the Pod and session.
+  name?: string
+  size?: number
+  artifact_id?: string
+  sha256?: string
+  source_sha256?: string
+  suite_sha256?: string
+  pod?: string
+  pod_uid?: string
+  session_id?: string
+  repositories?: { directory: string; commit: string; patch_sha256: string }[]
+}
+
+export type TaskArtifactKind = 'input_attachment' | 'deliverable' | 'e2e_evidence'
+
+export interface TaskArtifact {
+  artifact_id: string
+  env_id: string
+  run_id: string
+  kind: TaskArtifactKind
+  filename: string
+  size_bytes: number
+  sha256: string
+  content_type: string
+  created_by: string
+  created_at: string
+  expires_at: string
+  state: 'delivered' | 'expired'
 }
 
 export interface E2ERun {
@@ -902,7 +1014,7 @@ export interface E2ERun {
   mode: string
   cli_name: string
   prompt_or_command: string
-  status: 'queued' | 'running' | 'passed' | 'failed' | 'timeout' | 'cancelled' | string
+  status: 'queued' | 'running' | 'passed' | 'failed' | 'timeout' | 'cancelled' | 'invalid' | 'unarchived' | string
   exit_code?: number | null
   log_summary: string
   artifacts: RunArtifact[]

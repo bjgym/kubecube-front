@@ -209,7 +209,7 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
   const draft = Form.useWatch((values) => values, form)
 
   const projects = useQuery({
-    queryKey: ['agentenv', 'baseline', 'projects', context.scope.tenant, context.scope.project],
+    queryKey: ['agentenv', 'baseline', 'projects', context.scope.tenant, context.scope.project, context.currentUser],
     queryFn: ({ signal }) => context.api.listProjects(context.scope.tenant || undefined, context.scope.project || undefined, { signal }),
   })
   const presets = useQuery({
@@ -674,8 +674,13 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
                                 <Form.Item name={[field.name, 'image']} label={msg('执行镜像')}>
                                   <Input className="font-mono" placeholder={msg('留空使用工程类型默认镜像')} />
                                 </Form.Item>
-                                <Form.Item name={[field.name, 'timeout_sec']} label={msg('超时（秒）')}>
-                                  <InputNumber min={0} className="w-full" />
+                                <Form.Item
+                                  name={[field.name, 'timeout_sec']}
+                                  label={msg('超时（秒）')}
+                                  tooltip={msg('仅构建时 0 或留空使用 600 秒')}
+                                  rules={[{ type: 'integer', min: 0, max: 86400, message: msg('请输入 0 至 86400 的整数') }]}
+                                >
+                                  <InputNumber min={0} max={86400} precision={0} className="w-full" />
                                 </Form.Item>
                                 <Button
                                   type="text"

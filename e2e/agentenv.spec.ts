@@ -1,4 +1,5 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
 
 const scope = 'tenant=digital-retail&project=online-business&cluster=production-shanghai&namespace=online-shop'
@@ -78,6 +79,164 @@ test('narrow agent environment pages keep table actions and selectors reachable'
       .poll(() => view.evaluate((el) => Math.max(el.scrollWidth - el.clientWidth, el.getBoundingClientRect().right - window.innerWidth)))
       .toBeLessThanOrEqual(1)
   }
+})
+
+test('AgentEnv uploads and downloads a 6 MiB run archive and retains it after instance deletion', async ({ page }) => {
+  const bytes = Buffer.alloc(6 * 1024 * 1024, 88)
+  const digest = createHash('sha256').update(bytes).digest('hex')
+  const run = {
+    id: 'run-one',
+    env_id: 'env-one',
+    trigger_user: 'admin',
+    status: 'passed',
+    artifacts: [{ name: '对账.csv', size: bytes.length }],
+  }
+  const archive = {
+    artifact_id: 'art-one',
+    env_id: run.env_id,
+    run_id: run.id,
+    filename: '对账.csv',
+    kind: 'deliverable',
+    size_bytes: bytes.length,
+    sha256: digest,
+    state: 'delivered',
+    expires_at: '2099-01-01T00:00:00Z',
+  }
+  let deleted = false
+  let delivered = false
+  await page.route('**/api/v1/agentenv/v1/environments?**', (route) =>
+    route.fulfill({
+      json: {
+        items: [{ id: run.env_id, name: 'report', status: deleted ? 'deleted' : 'running' }],
+        total: 1,
+      },
+    }),
+  )
+  await page.route('**/api/v1/agentenv/v1/environments/env-one/runs', (route) => route.fulfill({ json: { items: [run], total: 1 } }))
+  await page.route('**/api/v1/agentenv/v1/environments/env-one/runs/run-one', (route) => route.fulfill({ json: run }))
+  await page.route('**/api/v1/agentenv/v1/environments/env-one/artifacts**', async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (request.method() === 'POST') {
+      expect(url.pathname).toMatch(/artifacts:upload$/)
+      expect(Object.fromEntries(url.searchParams)).toEqual({ filename: archive.filename, run_id: run.id, kind: archive.kind })
+      expect(await request.headerValue('x-artifact-sha256')).toBe(digest)
+      expect(await request.headerValue('content-type')).toBe('text/csv')
+      delivered = true
+      return route.fulfill({ status: 201, json: archive })
+    }
+    return route.fulfill({ json: { items: delivered ? [archive] : [], total: delivered ? 1 : 0 } })
+  })
+  await page.route('**/api/v1/agentenv/v1/artifacts/art-one/download', (route) =>
+    route.fulfill({
+      body: bytes,
+      contentType: 'text/csv',
+      headers: { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(archive.filename)}` },
+    }),
+  )
+  await login(page, `/control/agentenv/runs?${scope}`)
+  await expect(page.getByRole('combobox', { name: '空间 online-shop' })).toBeVisible()
+  await page.getByRole('button', { name: '日志与产物' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByText('仅本地', { exact: true })).toBeVisible()
+  await dialog.getByLabel('选择归档文件').setInputFiles({ name: archive.filename, mimeType: 'text/csv', buffer: bytes })
+  await dialog.getByRole('button', { name: '上传归档' }).click()
+  await expect(dialog.getByText('已交付', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('仅本地', { exact: true })).toHaveCount(0)
+  deleted = true
+  await page.reload()
+  await expect(page.getByText('环境归档', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('选择归档文件')).toHaveCount(0)
+  const ready = page.waitForEvent('download')
+  await page.getByRole('link', { name: '下载归档' }).click()
+  const download = await ready
+  expect(download.suggestedFilename()).toBe(archive.filename)
+  expect((await readFile(await download.path())).equals(bytes)).toBe(true)
+})
+
+test('AgentEnv verification results bind automatic evidence to the source, suite and QA session', async ({ page }) => {
+  const origin = { pod: 'code-pod', pod_uid: 'uid-one', session_id: 'qa-session' }
+  const run = { id: 'qa-run', env_id: 'env-one', mode: 'verify_readonly_source', trigger_user: 'admin' }
+  const proof = {
+    ...origin,
+    artifact_id: 'proof-one',
+    name: 'report.json',
+    size: 42,
+    sha256: '1'.repeat(64),
+    source_sha256: '2'.repeat(64),
+    suite_sha256: '3'.repeat(64),
+    repositories: [{ directory: 'web', commit: '4'.repeat(40), patch_sha256: '5'.repeat(64) }],
+  }
+  let completed = false
+  await page.route('**/api/v1/agentenv/v1/environments?**', (route) =>
+    route.fulfill({ json: { items: [{ id: run.env_id, name: 'code', status: 'running' }], total: 1 } }),
+  )
+  await page.route('**/api/v1/agentenv/v1/environments/env-one/runs', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { ...run, status: completed ? 'passed' : 'running' },
+          { ...run, id: 'invalid-run', status: 'invalid' },
+          { ...run, id: 'unarchived-run', status: 'unarchived' },
+        ],
+        total: 3,
+      },
+    }),
+  )
+  await page.route('**/api/v1/agentenv/v1/environments/env-one/runs/qa-run', (route) =>
+    route.fulfill({
+      json: completed
+        ? { ...run, status: 'passed', log_summary: 'SOURCE_VERIFIED', artifacts: [proof] }
+        : { ...run, status: 'running', artifacts: [origin] },
+    }),
+  )
+  await page.route('**/api/v1/agentenv/v1/environments/env-one/artifacts?run_id=qa-run', (route) =>
+    route.fulfill({
+      json: {
+        items: completed
+          ? [
+              {
+                artifact_id: proof.artifact_id,
+                env_id: run.env_id,
+                run_id: run.id,
+                filename: proof.name,
+                kind: 'e2e_evidence',
+                size_bytes: proof.size,
+                sha256: proof.sha256,
+                state: 'delivered',
+                expires_at: '2099-01-01T00:00:00Z',
+              },
+            ]
+          : [],
+        total: completed ? 1 : 0,
+      },
+    }),
+  )
+  await login(page, `/control/agentenv/runs?${scope}`)
+  await expect(page.getByRole('combobox', { name: '空间 online-shop' })).toBeVisible()
+  await expect(page.getByText('验证无效', { exact: true })).toBeVisible()
+  await expect(page.getByText('归档未完成', { exact: true })).toBeVisible()
+  await page.getByRole('row').filter({ hasText: 'qa-run' }).getByRole('button', { name: '日志与产物' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByText('Pod UID uid-one')).toBeVisible()
+  await expect(dialog.getByLabel('选择归档文件')).toHaveCount(0)
+  await expect(dialog.getByRole('link')).toHaveCount(0)
+  completed = true
+  await dialog.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(dialog.getByText('已通过', { exact: true })).toBeVisible()
+  for (const value of [
+    'SOURCE_VERIFIED',
+    '验证会话 qa-session',
+    proof.sha256,
+    proof.source_sha256,
+    proof.suite_sha256,
+    proof.repositories[0].commit,
+    proof.repositories[0].patch_sha256,
+  ]) {
+    await expect(dialog.getByText(value)).toBeVisible()
+  }
+  await expect(dialog.getByRole('link', { name: '下载归档' })).toHaveAttribute('href', '/api/v1/agentenv/v1/artifacts/proof-one/download')
+  await expect(dialog.getByLabel('选择归档文件')).toHaveCount(0)
 })
 
 test('runtime templates stay open and reload when switching tenants', async ({ page }) => {

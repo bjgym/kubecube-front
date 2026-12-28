@@ -1,6 +1,7 @@
 import { msg } from '@/shell/i18n/messages'
 import type { AgentEnvScope } from './context'
 import type {
+  E2ERun,
   EnvironmentFilter,
   EnvironmentGitConfig,
   EnvironmentGitRepo,
@@ -11,6 +12,10 @@ import type {
 
 export const dnsLabel = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/
 export const dnsHint = '请输入 1～63 个小写英文字母、数字或短横线，首尾不能是短横线'
+
+export function isVerificationRun(run?: E2ERun) {
+  return run?.mode === 'verify_readonly_source'
+}
 
 export interface EnvironmentListOptions {
   platformAdmin?: boolean

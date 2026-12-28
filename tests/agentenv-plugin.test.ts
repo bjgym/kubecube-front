@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { authApi } from '@/api/auth'
 import { agentPlugin } from '@/plugins/agent'
 import { agentenvPlugin } from '@/plugins/agentenv'
-import { BASELINE_PATH, BASELINE_PROJECTS_PATH, baselinePlugin } from '@/plugins/baseline'
+import { BASELINE_PATH, BASELINE_PROJECTS_PATH, BASELINE_RELEASES_PATH, baselinePlugin } from '@/plugins/baseline'
 import { AuthService } from '@/shell/auth-service'
 import { FeatureService } from '@/shell/feature-service'
 import { PluginManagerService } from '@/shell/plugin-manager'
@@ -48,7 +48,7 @@ describe('agent environment plugins', () => {
     const ctx = await createContext()
     await ctx.features.initialize()
     ctx.plugins.declare([
-      { name: 'kubecube-baseline', label: '基准环境', plugin: baselinePlugin, core: false, feature: 'agentenv' },
+      { name: 'kubecube-baseline', label: '应用交付', plugin: baselinePlugin, core: false, feature: 'agentenv' },
       { name: 'kubecube-agentenv', label: '智能体环境', plugin: agentenvPlugin, core: false, feature: 'agentenv' },
     ])
     await ctx.plugins.mountAll()
@@ -98,7 +98,7 @@ describe('agent environment plugins', () => {
     const ctx = await createContext()
     await ctx.features.initialize()
     ctx.plugins.declare([
-      { name: 'kubecube-baseline', label: '基准环境', plugin: baselinePlugin, core: false, feature: 'agentenv' },
+      { name: 'kubecube-baseline', label: '应用交付', plugin: baselinePlugin, core: false, feature: 'agentenv' },
       { name: 'kubecube-agentenv', label: '智能体环境', plugin: agentenvPlugin, core: false, feature: 'agentenv' },
       { name: 'kubecube-agent', label: '智能体申请中心', plugin: agentPlugin, core: false, feature: 'mcp' },
     ])
@@ -132,9 +132,16 @@ describe('agent environment plugins', () => {
     }
     expect(ctx.policy.policyForPath('/control/agent/policies')).toEqual({ feature: 'mcp', requiresManager: true })
 
+    expect(menu.find((entry) => entry.id === 'ctrl-baseline-releases')).toMatchObject({
+      parentId: 'ctrl-baseline',
+      label: '版本与发布',
+      path: BASELINE_RELEASES_PATH,
+    })
+    expect(ctx.policy.policyForPath(BASELINE_RELEASES_PATH)).toMatchObject({ feature: 'agentenv' })
     const pages = ctx.ui.list('page')
     for (const path of [
       BASELINE_PROJECTS_PATH,
+      BASELINE_RELEASES_PATH,
       '/control/agentenv/:view',
       '/control/agent',
       '/control/agent/sessions',

@@ -1,8 +1,26 @@
 import { msg } from '@/shell/i18n/messages'
 import { computeBlobDigests } from './upload-hash'
 import type {
+  ApprovalSessions,
+  RecoveryBaseline,
+  EnvironmentSpec,
+  LogicalEnvironment,
+  TargetBinding,
+  ReleaseTarget,
+  PlanRequest,
+  ReleasePlans,
+  ReleasePlan,
+  ReleaseExecution,
+  ReleaseDetail,
+} from './releases'
+import type {
   ApplicationBlueprint,
   ApplicationBlueprintPayload,
+  ApplicationVersion,
+  BuildRequest,
+  SealRequest,
+  VersionAdmission,
+  VersionInputs,
   AuditLog,
   BuiltinRegistryStatus,
   CreateAppEnvironmentPayload,
@@ -46,6 +64,8 @@ import type {
   RuntimeDefaults,
   Setting,
   StartRunPayload,
+  TaskArtifact,
+  TaskArtifactKind,
   ToolSourceJob,
   ToolSourceJobList,
   ToolSourceJobPayload,
@@ -663,6 +683,110 @@ export class AgentEnvApi {
     return this.request('DELETE', `/v1/applications/${id}`)
   }
 
+  logicalEnvironments(id: number, options?: RequestOptions): Promise<{ items: LogicalEnvironment[] }> {
+    return this.request('GET', `/v1/applications/${id}/logical-environments`, undefined, options)
+  }
+
+  createLogicalEnvironment(id: number, spec: EnvironmentSpec): Promise<LogicalEnvironment> {
+    return this.request('POST', `/v1/applications/${id}/logical-environments`, spec)
+  }
+
+  releaseTargets(id: number, options?: RequestOptions): Promise<{ items: ReleaseTarget[] }> {
+    return this.request('GET', `/v1/applications/${id}/targets`, undefined, options)
+  }
+
+  bindReleaseTarget(id: number, spec: TargetBinding): Promise<ReleaseTarget> {
+    return this.request('POST', `/v1/applications/${id}/targets`, spec)
+  }
+
+  unbindReleaseTarget(id: number, target: string): Promise<void> {
+    return this.request('DELETE', `/v1/applications/${id}/targets/${encodeURIComponent(target)}`)
+  }
+
+  releasePlans(id: number, options?: RequestOptions): Promise<ReleasePlans> {
+    return this.request('GET', `/v1/applications/${id}/release-plans`, undefined, options)
+  }
+
+  planRelease(id: number, request: PlanRequest): Promise<ReleasePlan> {
+    return this.request('POST', `/v1/applications/${id}/release-plans`, request)
+  }
+
+  releasePlan(id: string, options?: RequestOptions): Promise<ReleasePlan> {
+    return this.request('GET', `/v1/release-plans/${encodeURIComponent(id)}`, undefined, options)
+  }
+
+  submitReleaseApproval(id: string, digest: string, sessions: ApprovalSessions): Promise<ReleasePlan> {
+    return this.request('POST', `/v1/release-plans/${encodeURIComponent(id)}:submit-approval`, { digest, sessions })
+  }
+
+  executeRelease(id: string, digest: string, key: string): Promise<ReleaseExecution> {
+    return this.request('POST', `/v1/release-plans/${encodeURIComponent(id)}/executions`, { digest, idempotency_key: key })
+  }
+
+  releases(id: number, options?: RequestOptions): Promise<{ items: ReleaseExecution[] }> {
+    return this.request('GET', `/v1/applications/${id}/releases`, undefined, options)
+  }
+
+  releaseDetails(id: string, options?: RequestOptions): Promise<ReleaseDetail> {
+    return this.request('GET', `/v1/releases/${encodeURIComponent(id)}`, undefined, options)
+  }
+
+  recoveryBaseline(release: string, target: string, options?: RequestOptions): Promise<RecoveryBaseline> {
+    return this.request(
+      'GET',
+      `/v1/releases/${encodeURIComponent(release)}/targets/${encodeURIComponent(target)}/recovery`,
+      undefined,
+      options,
+    )
+  }
+  rollbackRelease(release: string, target: string, plan_id: string, digest: string): Promise<ReleaseExecution> {
+    return this.request('POST', `/v1/releases/${encodeURIComponent(release)}/targets/${encodeURIComponent(target)}:rollback`, {
+      confirm: true,
+      plan_id,
+      digest,
+    })
+  }
+
+  cancelRelease(id: string, digest: string): Promise<ReleaseExecution> {
+    return this.request('POST', `/v1/releases/${encodeURIComponent(id)}:cancel`, { digest })
+  }
+
+  reconcileRelease(id: string, digest: string): Promise<ReleaseExecution> {
+    return this.request('POST', `/v1/releases/${encodeURIComponent(id)}:reconcile`, { digest })
+  }
+
+  resumeRelease(id: string, digest: string): Promise<ReleaseExecution> {
+    return this.request('POST', `/v1/releases/${encodeURIComponent(id)}:resume`, { digest })
+  }
+
+  versionInputs(id: number, options?: RequestOptions): Promise<VersionInputs> {
+    return this.request('GET', `/v1/applications/${id}/versions:inputs`, undefined, options)
+  }
+
+  buildOnly(id: number, payload: BuildRequest): Promise<PipelineRun> {
+    return this.request('POST', `/v1/applications/${id}/builds`, payload)
+  }
+
+  applicationBuild(id: number, runID: string, options?: RequestOptions): Promise<PipelineRun> {
+    return this.request('GET', `/v1/applications/${id}/builds/${encodeURIComponent(runID)}`, undefined, options)
+  }
+
+  sealApplicationVersion(id: number, payload: SealRequest): Promise<ApplicationVersion> {
+    return this.request('POST', `/v1/applications/${id}/versions`, payload)
+  }
+
+  applicationVersions(id: number, options?: RequestOptions): Promise<{ items: ApplicationVersion[] }> {
+    return this.request('GET', `/v1/applications/${id}/versions`, undefined, options)
+  }
+
+  applicationVersion(id: number, versionID: string, options?: RequestOptions): Promise<ApplicationVersion> {
+    return this.request('GET', `/v1/applications/${id}/versions/${encodeURIComponent(versionID)}`, undefined, options)
+  }
+
+  versionAdmission(id: number, versionID: string, options?: RequestOptions): Promise<VersionAdmission> {
+    return this.request('GET', `/v1/applications/${id}/versions/${encodeURIComponent(versionID)}/admission`, undefined, options)
+  }
+
   listAppEnvironments(filter: EnvironmentFilter = {}, options?: RequestOptions): Promise<ListEnvelope<EnvironmentInstance>> {
     const query = toQueryString({
       cluster: filter.cluster,
@@ -781,6 +905,49 @@ export class AgentEnvApi {
 
   artifactUrl(envId: string, runId: string, name: string): string {
     return `${this.base}/v1/environments/${encodeURIComponent(envId)}/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(name)}`
+  }
+
+  listTaskArtifacts(envId: string, runId?: string, options?: RequestOptions): Promise<ListEnvelope<TaskArtifact>> {
+    const query = toQueryString({ run_id: runId })
+    return this.request('GET', `/v1/environments/${encodeURIComponent(envId)}/artifacts${query}`, undefined, options)
+  }
+
+  async uploadTaskArtifact(
+    envId: string,
+    runId: string,
+    kind: TaskArtifactKind,
+    file: File,
+    options: RequestOptions = {},
+  ): Promise<TaskArtifact> {
+    if (!envId || !runId || !file.size) throw new Error('请选择任务和非空文件')
+    const query = toQueryString({ run_id: runId, filename: file.name, kind })
+    const { sha256 } = await computeBlobDigests(file, 1024 * 1024, options.signal)
+    options.signal?.throwIfAborted()
+    const result = await this.requestRaw<TaskArtifact>(
+      'POST',
+      `/v1/environments/${encodeURIComponent(envId)}/artifacts:upload${query}`,
+      file,
+      file.type || 'application/octet-stream',
+      options,
+      { 'X-Artifact-SHA256': sha256 },
+    )
+    if (
+      !result?.artifact_id ||
+      result.state !== 'delivered' ||
+      result.env_id !== envId ||
+      result.run_id !== runId ||
+      result.kind !== kind ||
+      result.filename !== file.name ||
+      result.size_bytes !== file.size ||
+      result.sha256 !== sha256
+    ) {
+      throw new Error('归档回执与本次上传不一致，请刷新后核对文件和摘要')
+    }
+    return result
+  }
+
+  taskArtifactUrl(artifactId: string): string {
+    return `${this.base}/v1/artifacts/${encodeURIComponent(artifactId)}/download`
   }
 
   novncUrl(envId: string): string {

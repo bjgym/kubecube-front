@@ -3,6 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tag, message } from 'antd'
 import { Pencil, Plus, RefreshCw, Trash2, Workflow } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
+import { blueprintComponents, componentForm, type ComponentForm } from '../domain/blueprint'
+import { BlueprintComponentFields } from '../components/BlueprintComponentFields'
+import { ApplicationVersions } from '../components/ApplicationVersions'
 import type { AgentEnvContext } from '../domain/context'
 import { objectJSON, parseObjectJSON, parseStringMapJSON, stringMapJSON } from '../domain/baseline'
 import { cloneValue, errorMessage } from '../domain/helpers'
@@ -21,9 +24,6 @@ import { StateBlock } from '../components/StateBlock'
 import { Panel, PanelBody, Section, ViewHeader } from '@/shell/components/primitives.tsx'
 import { mergeKeys, sharedOptions, sharedReason, validateSQL } from '../domain/sharing'
 import { providerAvailable } from '../domain/targets'
-interface AppProjectForm extends Omit<AppProjectItem, 'env_mappings'> {
-  env_mappings_json: string
-}
 
 interface MiddlewarePresetForm extends Omit<MiddlewarePreset, 'spec_override'> {
   spec_override_json: string
@@ -35,7 +35,7 @@ interface ApplicationForm {
   description?: string
   isolation_default: 'dedicated_ns' | 'space_shared'
   default_ttl_minutes: number
-  projects: AppProjectForm[]
+  projects: ComponentForm[]
   artifact_repository?: string
   image_registry?: string
   middleware_presets: MiddlewarePresetForm[]
@@ -60,10 +60,7 @@ function applicationFormValue(app: ApplicationBlueprint): ApplicationForm {
     default_ttl_minutes: app.default_ttl_minutes,
     artifact_repository: repositoryValue(app.artifact_repository_template, app.artifact_repository_instance_id),
     image_registry: repositoryValue(app.image_registry_template, app.image_registry_instance_id),
-    projects: (app.projects ?? []).map((item) => ({
-      ...cloneValue(item),
-      env_mappings_json: stringMapJSON(item.env_mappings),
-    })),
+    projects: (app.projects ?? []).map((item) => componentForm(item, app.ingress_routes ?? [])),
     middleware_presets: (app.middleware_presets ?? []).map((preset) => ({
       ...cloneValue(preset),
       spec_override_json: objectJSON(preset.spec_override),
@@ -92,17 +89,7 @@ function toApplicationPayload(values: ApplicationForm, context: AgentEnvContext)
     default_ttl_minutes: values.default_ttl_minutes,
     ...repositoryPayload('artifact_repository', values.artifact_repository),
     ...repositoryPayload('image_registry', values.image_registry),
-    projects: values.projects.map((item) => {
-      const { env_mappings_json, ...project } = item
-      return {
-        ...project,
-        replicas: project.replicas,
-        deploy_order: project.deploy_order,
-        port_override: project.port_override || 0,
-        default_branch: project.default_branch?.trim() || undefined,
-        env_mappings: parseStringMapJSON(env_mappings_json, msg('服务 {{0}} 环境变量映射', project.service_name)),
-      }
-    }),
+    projects: blueprintComponents(values.projects ?? [], values.ingress_routes ?? []),
     middleware_presets: values.middleware_presets.map((preset) => {
       const { spec_override_json, ...middleware } = preset
       return {
@@ -154,6 +141,7 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
   const msg = useMessage()
 
   const queryClient = useQueryClient()
+  const [versionApp, setVersionApp] = useState<ApplicationBlueprint>()
   const [editorOpen, setEditorOpen] = useState(false)
   const [editingApp, setEditingApp] = useState<ApplicationBlueprint | null>(null)
   const [dialogError, setDialogError] = useState('')
@@ -179,14 +167,17 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
     enabled: editorOpen,
   })
   const aliases = (draft?.middleware_presets ?? []).map((item: MiddlewarePresetForm) => item?.alias?.trim()).filter(Boolean)
-  const services = (draft?.projects ?? []).map((item: AppProjectForm) => item?.service_name).filter(Boolean)
+  const components = Form.useWatch('projects', { form, preserve: true }) ?? []
+  const routeTargets = components
+    .filter((item) => item?.workload_kind === 'service' && item.exposure_mode === 'external' && item.service_name)
+    .map((item) => ({ value: item.service_name, label: item.service_name }))
   const applications = useQuery({
-    queryKey: ['agentenv', 'baseline', 'applications', context.scope.tenant, context.scope.project],
+    queryKey: ['agentenv', 'baseline', 'applications', context.scope.tenant, context.scope.project, context.currentUser],
     queryFn: ({ signal }) =>
       context.api.listApplications(context.scope.tenant || undefined, context.scope.project || undefined, { signal }),
   })
   const projects = useQuery({
-    queryKey: ['agentenv', 'baseline', 'projects', context.scope.tenant, context.scope.project],
+    queryKey: ['agentenv', 'baseline', 'projects', context.scope.tenant, context.scope.project, context.currentUser],
     queryFn: ({ signal }) => context.api.listProjects(context.scope.tenant || undefined, context.scope.project || undefined, { signal }),
     enabled: editorOpen,
   })
@@ -380,7 +371,7 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
               ),
             },
             {
-              title: msg('服务'),
+              title: msg('组件'),
               dataIndex: 'projects',
               width: 90,
               render: (items: AppProjectItem[]) => msg('{{0}} 个', items.length),
@@ -417,10 +408,13 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
             {
               title: msg('操作'),
               key: 'actions',
-              width: 180,
+              width: 210,
               fixed: 'right',
               render: (_value, row) => (
                 <Space size={0}>
+                  <Button type="link" size="small" onClick={() => setVersionApp(row)}>
+                    构建与版本
+                  </Button>
                   <Button type="link" size="small" icon={<Pencil size={13} />} onClick={() => openEdit(row)}>
                     {msg('编辑')}
                   </Button>
@@ -455,6 +449,9 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
         />
       </StateBlock>
 
+      {versionApp && (
+        <ApplicationVersions key={versionApp.id} app={versionApp} context={context} onClose={() => setVersionApp(undefined)} />
+      )}
       <Modal
         open={editorOpen}
         title={editingApp ? msg('编辑应用编排：{{0}}', editingApp.name) : msg('新建应用编排')}
@@ -497,18 +494,18 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
 
           <Panel>
             <PanelBody>
-              <Section title={msg('多服务蓝图')}>
+              <Section title={msg('多组件蓝图')}>
                 <Form.List name="projects">
                   {(fields, { add, remove }) => (
-                    <div className="grid gap-2.5">
+                    <div className="grid gap-3">
                       {fields.map((field) => (
                         <details key={field.key} open className="rounded-md border border-line-soft p-2">
                           <summary className="cursor-pointer">
-                            {draft?.projects?.[field.name]?.service_name || msg('服务 {{0}}', field.name + 1)} ·{' '}
-                            {draft?.projects?.[field.name]?.replicas} {msg('副本 · 端口')}{' '}
+                            {draft?.projects?.[field.name]?.service_name || msg('组件 {{0}}', field.name + 1)} ·{' '}
+                            {draft?.projects?.[field.name]?.replicas ?? 1} {msg('副本 · 端口')}{' '}
                             {draft?.projects?.[field.name]?.port_override || msg('继承')}
                           </summary>
-                          <div className="grid grid-cols-1 gap-2 md:grid-cols-3 lg:grid-cols-4">
+                          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_100px_32px]">
                             <Form.Item
                               label={msg('项目')}
                               name={[field.name, 'project_id']}
@@ -529,40 +526,28 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
                               />
                             </Form.Item>
                             <Form.Item
-                              label={msg('服务名')}
+                              label={msg('组件名称')}
                               name={[field.name, 'service_name']}
-                              rules={[{ required: true, message: msg('请输入服务名') }]}
+                              rules={[{ required: true, message: msg('请输入组件名') }]}
                             >
                               <Input className="font-mono" />
                             </Form.Item>
                             <Form.Item label={msg('默认分支')} name={[field.name, 'default_branch']}>
                               <Input placeholder={msg('继承项目默认分支')} />
                             </Form.Item>
-                            <Form.Item
-                              label={msg('副本数（至少 1）')}
-                              name={[field.name, 'replicas']}
-                              rules={[{ required: true, type: 'integer', min: 1, message: msg('副本数必须为正整数') }]}
-                            >
-                              <InputNumber min={1} className="w-full" />
-                            </Form.Item>
-                            <Form.Item
-                              label={msg('启动批次（从 1 开始）')}
-                              name={[field.name, 'deploy_order']}
-                              rules={[{ required: true, type: 'integer', min: 1, message: msg('启动批次必须为正整数') }]}
-                            >
-                              <InputNumber min={1} className="w-full" />
-                            </Form.Item>
-                            <Form.Item label={msg('端口覆盖')} name={[field.name, 'port_override']}>
-                              <InputNumber min={0} max={65535} className="w-full" />
+                            <Form.Item label={msg('启动批次')} name={[field.name, 'deploy_order']}>
+                              <InputNumber min={0} step={10} precision={0} className="w-full" />
                             </Form.Item>
                             <Button
                               type="text"
                               danger
-                              aria-label={msg('删除服务')}
+                              aria-label={msg('删除组件')}
+                              className="self-center"
                               icon={<Trash2 size={14} />}
                               onClick={() => remove(field.name)}
                             />
                           </div>
+                          <BlueprintComponentFields index={field.name} />
                           <Form.Item name={[field.name, 'env_mappings_json']} label={msg('环境变量映射 JSON')}>
                             <Input.TextArea className="font-mono" rows={3} placeholder='{"DATABASE_URL":"${AGENTENV_DB_URL}"}' />
                           </Form.Item>
@@ -574,9 +559,18 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
                       <Button
                         type="dashed"
                         icon={<Workflow size={14} />}
-                        onClick={() => add({ replicas: 1, deploy_order: 10, port_override: 0, env_mappings_json: '{}' })}
+                        onClick={() =>
+                          add({
+                            workload_kind: 'service',
+                            exposure_mode: 'internal',
+                            replicas: 1,
+                            deploy_order: 10,
+                            port_override: 0,
+                            env_mappings_json: '{}',
+                          })
+                        }
                       >
-                        {msg('添加服务')}
+                        {msg('添加组件')}
                       </Button>
                     </div>
                   )}
@@ -782,12 +776,18 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
                               { required: true, message: msg('请选择目标服务') },
                               {
                                 validator: async (_, v) => {
-                                  if (!services.includes(v)) throw new Error(msg('路由服务已失效'))
+                                  if (v && !routeTargets.some((target) => target.value === v)) {
+                                    throw new Error(msg('路由服务已失效或未设为对外开放'))
+                                  }
                                 },
                               },
                             ]}
                           >
-                            <Select options={services.map((value: string) => ({ value }))} />
+                            <Select
+                              options={routeTargets}
+                              placeholder={msg('选择对外服务')}
+                              notFoundContent={msg('请先将常驻服务设为对外开放')}
+                            />
                           </Form.Item>
                           <Form.Item name={[field.name, 'port']} label={msg('端口')}>
                             <InputNumber min={1} max={65535} className="w-full" />

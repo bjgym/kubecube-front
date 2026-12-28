@@ -325,6 +325,7 @@ test('a normal cluster keeps the full agent centre with approvals, policies and 
 
   await expect(page.getByTestId('agent-console')).toBeVisible()
   await expect(grainNotice(page)).toHaveCount(0)
+  await expect(page.locator('[data-test="agent-sessions-management"]')).toBeVisible()
   const sidebar = page.locator('.shell-sidebar')
   await sidebar.getByRole('button', { name: '智能体申请中心', exact: true }).click()
   await expect(sidebar.getByRole('button', { name: '资源组', exact: true })).toBeVisible()
@@ -333,6 +334,7 @@ test('a normal cluster keeps the full agent centre with approvals, policies and 
   await expect(sidebar.getByRole('button', { name: '授权', exact: true })).toHaveCount(0)
   await sidebar.getByRole('button', { name: '资源组', exact: true }).click()
 
+  await expect(page).toHaveURL(/\/control\/agent\/resource-groups\?/)
   await expect(page.locator('[data-test="group-shop-web"]')).toHaveAttribute('aria-current', 'true')
   await expect(page.locator('[data-test="group-vendor-portal"]')).toHaveCount(0)
   await expect(page.locator('[data-test="member-list"] tr[data-row-key="AgentEnvironment/env-shop-web-prod"]')).toBeVisible()

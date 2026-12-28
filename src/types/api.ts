@@ -37,6 +37,7 @@ export type PageRole = ManagerRole | 'reviewer'
 
 export interface ClusterInfo {
   clusterName: string
+  registrationUID?: string
   clusterDisplayName?: string
   clusterDescription?: string
   isMemberCluster: boolean

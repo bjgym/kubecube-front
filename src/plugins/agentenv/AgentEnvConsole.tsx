@@ -94,7 +94,12 @@ export function AgentEnvConsole({
           <CredentialsView key={selectedEnvId} context={context} selectedEnvId={selectedEnvId} onSelectEnvironment={setSelectedEnvId} />
         ) : null}
         {activeView === 'runs' ? (
-          <RunsView key={selectedEnvId} context={context} selectedEnvId={selectedEnvId} onSelectEnvironment={setSelectedEnvId} />
+          <RunsView
+            key={JSON.stringify([currentUser, scope.tenant, scope.project, scope.cluster, scope.namespace, selectedEnvId])}
+            context={context}
+            selectedEnvId={selectedEnvId}
+            onSelectEnvironment={setSelectedEnvId}
+          />
         ) : null}
       </section>
     </AgentEnvContextStore.Provider>

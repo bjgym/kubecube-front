@@ -1,12 +1,14 @@
 import { msg } from '@/shell/i18n/messages'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
-import { Boxes, FolderKanban, Package, Workflow } from 'lucide-react'
+import { Alert, Button, Spin } from 'antd'
+import { Boxes, FolderKanban, Package, Workflow, Rocket } from 'lucide-react'
 import { useMemo } from 'react'
 import { AgentEnvApi } from '../agentenv/domain/api'
 import { AgentEnvContextStore } from '../agentenv/domain/context'
 import { AppEnvironmentsView } from '../agentenv/views/AppEnvironmentsView'
 import { ApplicationsView } from '../agentenv/views/ApplicationsView'
 import { ProjectsView } from '../agentenv/views/ProjectsView'
+import { ReleaseCenter } from '../agentenv/views/ReleaseCenter'
 import { useAuthState } from '@/shell/auth-service'
 import { useScopeState } from '@/shell/scope-service'
 import { NavGroup, NavItem } from '../shared'
@@ -15,8 +17,9 @@ export const BASELINE_PATH = '/control/baseline'
 export const BASELINE_PROJECTS_PATH = `${BASELINE_PATH}/projects`
 export const BASELINE_APPLICATIONS_PATH = `${BASELINE_PATH}/applications`
 export const BASELINE_ENVIRONMENTS_PATH = `${BASELINE_PATH}/environments`
+export const BASELINE_RELEASES_PATH = `${BASELINE_PATH}/releases`
 
-type BaselineView = 'projects' | 'applications' | 'environments'
+type BaselineView = 'projects' | 'applications' | 'environments' | 'releases'
 
 const baselineViews: Array<{
   view: BaselineView
@@ -46,11 +49,20 @@ const baselineViews: Array<{
   {
     view: 'environments',
     get label() {
-      return msg('应用环境')
+      return msg('预览环境')
     },
     icon: Boxes,
     path: BASELINE_ENVIRONMENTS_PATH,
     order: 30,
+  },
+  {
+    view: 'releases',
+    get label() {
+      return msg('版本与发布')
+    },
+    icon: Rocket,
+    path: BASELINE_RELEASES_PATH,
+    order: 40,
   },
 ]
 
@@ -64,22 +76,41 @@ function BaselineStandalonePage({ ctx, view }: { ctx: Context; view: BaselineVie
       }),
     [ctx],
   )
+  if (scope.error)
+    return (
+      <Alert
+        type="error"
+        showIcon
+        title="工作空间加载失败"
+        description={scope.error}
+        action={<Button onClick={() => void ctx.scope.refresh()}>重试</Button>}
+      />
+    )
+  if (scope.loading || !scope.initialized || !auth.user) return <Spin />
   const context = {
     api,
     scope: {
       cluster: scope.cluster,
+      registrationUID: scope.clusters.find((cluster) => cluster.clusterName === scope.cluster)?.registrationUID,
       namespace: scope.namespace,
+      namespaces: scope.namespaces.map((ns) => ns.metadata.name),
       tenant: scope.tenant,
       project: scope.project,
     },
     platformAdmin: Boolean(auth.identities.platformAdmin),
+    currentUser: auth.user?.AccountId || '',
   }
   return (
     <AgentEnvContextStore.Provider value={context}>
-      <section className="grid gap-4" data-testid="baseline-console">
+      <section
+        key={JSON.stringify([context.currentUser, scope.tenant, scope.project, scope.cluster, scope.namespace])}
+        className="grid min-w-0 gap-4"
+        data-testid="baseline-console"
+      >
         {view === 'projects' ? <ProjectsView context={context} /> : null}
         {view === 'applications' ? <ApplicationsView context={context} /> : null}
         {view === 'environments' ? <AppEnvironmentsView context={context} /> : null}
+        {view === 'releases' ? <ReleaseCenter context={context} ctx={ctx} /> : null}
       </section>
     </AgentEnvContextStore.Provider>
   )
@@ -93,7 +124,7 @@ export const baselinePlugin: Plugin.Object<void> = {
       id: 'ctrl-baseline',
       order: 24,
       area: 'workspace',
-      component: (navProps) => <NavGroup navProps={navProps} label={msg('基准环境')} icon={FolderKanban} />,
+      component: (navProps) => <NavGroup navProps={navProps} label={msg('应用交付')} icon={FolderKanban} />,
     })
 
     for (const item of baselineViews) {

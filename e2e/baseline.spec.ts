@@ -214,7 +214,7 @@ test('baseline pages render and create an app environment from the service branc
 
   await login(page, `/control/baseline?${scope}`)
   const sidebar = page.locator('.shell-sidebar')
-  const parent = sidebar.getByRole('button', { name: '基准环境', exact: true })
+  const parent = sidebar.getByRole('button', { name: '应用交付', exact: true })
   await expect(parent).toHaveAttribute('aria-expanded', 'false')
   await expect(sidebar.getByRole('button', { name: '应用编排', exact: true })).toHaveCount(0)
   await expect(page.getByTestId('baseline-projects-view')).toBeVisible()
@@ -244,7 +244,7 @@ test('baseline pages render and create an app environment from the service branc
     image_registry_instance_id: 12,
   })
 
-  await sidebar.getByRole('button', { name: '应用环境', exact: true }).click()
+  await sidebar.getByRole('button', { name: '预览环境', exact: true }).click()
   await expect(page.getByTestId('baseline-environments-view')).toBeVisible()
   await page.getByRole('button', { name: '一键创建', exact: true }).click()
   const dialog = page.getByRole('dialog')
@@ -270,4 +270,257 @@ test('baseline pages render and create an app environment from the service branc
     ingress_host: 'mall-feature.mall-prod.mesh.com',
     branch_overrides: { 'portal-web': 'feat/coupon' },
   })
+})
+
+test('release centre scopes direct app links, requires explicit waves and masks stale targets', async ({ page }) => {
+  const app = { app_id: application.id, tenant: application.tenant, project: application.project }
+  const identity = {
+    cluster: 'production-shanghai',
+    namespace: 'online-shop',
+    cluster_uid: 'physical',
+    registration_uid: 'pivot',
+    channel: 'native_k8s',
+  }
+  const target = {
+    ...app,
+    ...identity,
+    id: 'a',
+    resource_group_name: 'mall-group',
+    resource_group_uid: 'group-uid',
+    environment_id: 'dev',
+    observe_only: false,
+    architecture: 'amd64',
+  }
+  const request = {
+    version_id: 'v2',
+    environment_id: 'dev',
+    expires_at: '2099-01-01T00:00:00Z',
+    min_healthy_targets: 1,
+    waves: [
+      { targets: ['a'], max_parallel: 1 },
+      { targets: ['b'], max_parallel: 1 },
+    ],
+  }
+  const plan = {
+    ...app,
+    id: 'plan',
+    version_id: 'v2',
+    environment_id: 'dev',
+    digest: 'approved-digest',
+    target_ids: ['a', 'b'],
+    created_by: 'release',
+    created_at: '2026-12-01T09:59:00Z',
+    payload: {
+      request,
+      manifest_sha256: 'manifest',
+      tier: 'dev',
+      targets: [
+        { ...identity, target_id: 'a', group_name: 'mall-group', group_uid: 'group-uid', stable_version_id: 'v1' },
+        {
+          ...identity,
+          namespace: 'standby',
+          target_id: 'b',
+          group_name: 'mall-standby',
+          group_uid: 'standby-uid',
+          stable_version_id: 'v1',
+        },
+      ],
+    },
+  }
+  const execution = {
+    ...app,
+    id: 'release',
+    version_id: 'v2',
+    environment_id: 'dev',
+    plan_id: plan.id,
+    digest: plan.digest,
+    target_ids: plan.target_ids,
+    wave: 0,
+    status: 'PausedUnknown',
+    created_by: 'operator',
+    created_at: '2026-12-01T10:00:00Z',
+    updated_at: '2026-12-01T10:01:00Z',
+  }
+  let writeCount = 0
+  let submitted: unknown
+  let stale = false
+  let role = 'reader'
+  await page.route('**/api/v1/agentenv/v1/**', (route) => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname
+    if (req.method() !== 'GET') {
+      writeCount++
+      if (req.method() === 'POST' && path.endsWith('/applications/3/release-plans')) {
+        submitted = req.postDataJSON()
+        return route.fulfill({ status: 201, json: plan })
+      }
+      return route.fulfill({ status: 409, json: {} })
+    }
+    const entries: Record<string, unknown> = {
+      '/applications': { items: [] },
+      '/applications/3/release-plans': {
+        ...app,
+        items: [plan],
+        permissions: { can_execute: false, can_plan: role === 'manager', can_submit_approval: false, can_manage_targets: false },
+      },
+      '/applications/3/logical-environments': { items: [{ ...app, id: 'dev', name: '预发布', tier: 'dev' }] },
+      '/applications/3/targets': {
+        items: [
+          stale ? { ...target, resource_group_uid: 'replaced' } : target,
+          { ...target, namespace: 'standby', id: 'b', resource_group_name: 'mall-standby', resource_group_uid: 'standby-uid' },
+        ],
+      },
+      '/applications/3/releases': { items: [execution] },
+      '/applications/3/versions': { items: [{ app_id: 3, id: 'v2', version_no: 2 }] },
+      '/release-plans/plan': plan,
+      '/releases/release': {
+        execution,
+        steps: [
+          {
+            step: 'target.ready',
+            id: 'ready-receipt',
+            release_id: execution.id,
+            target_id: target.id,
+            attempt: 1,
+            status: 'passed',
+            created_at: execution.updated_at,
+            payload: { group_uid: 'group-uid', version_id: 'v2' },
+          },
+        ],
+        audit: [],
+      },
+    }
+    const data = entries[path.split('/agentenv/v1')[1]!]
+    return data ? route.fulfill({ json: data }) : route.fulfill({ status: 403, json: { message: 'denied' } })
+  })
+  await login(page, `/control/baseline/releases?${scope}&app=3`)
+  const view = page.getByTestId('baseline-releases-view')
+  await expect(view.getByText('mall-group', { exact: true })).toBeVisible()
+  await expect(view.getByRole('button', { name: '执行发布' })).toHaveCount(0)
+  await expect(view.getByRole('button', { name: '新建发布计划' })).toHaveCount(0)
+  await view.getByRole('tab', { name: '发布详情' }).click()
+  await expect(view.getByText('证据 ready-receipt', { exact: true })).toBeVisible()
+  await expect(view.getByText('已暂停，结果未知', { exact: true })).toBeVisible()
+  await expect(view.getByRole('button', { name: '只读对账' })).toHaveCount(0)
+  await expect(view.getByText('处理建议')).toBeVisible()
+  expectScope(page)
+  stale = true
+  await view.getByRole('button', { name: /刷\s*新/ }).click()
+  await expect(view.getByText('部分可见', { exact: true })).toBeVisible()
+  await expect(view.getByText('证据 ready-receipt', { exact: true })).toHaveCount(0)
+  stale = false
+  role = 'manager'
+  await page.goBack()
+  await page.reload()
+  await view.getByRole('button', { name: '新建发布计划' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: '生成计划' }).click()
+  await expect(dialog.getByText('至少选择一个具体目标')).toBeVisible()
+  expect(writeCount).toBe(0)
+  await dialog.getByRole('combobox', { name: /候选版本/ }).click()
+  await page.getByText('V2 · v2', { exact: true }).click()
+  await dialog.getByRole('combobox', { name: /逻辑环境/ }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('预发布 · 开发', { exact: true }).click()
+  await dialog.getByRole('combobox', { name: /波目标/ }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('production-shanghai/online-shop · mall-group · a', { exact: true }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.ant-select-dropdown:visible')).toHaveCount(0)
+  await dialog.getByRole('button', { name: '添加波次' }).click()
+  await dialog.getByRole('combobox', { name: /第 2 波目标/ }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('production-shanghai/standby · mall-standby · b', { exact: true }).click()
+  await page.keyboard.press('Escape')
+  const minimum = dialog.getByRole('spinbutton', { name: /最少健康目标数/ })
+  await expect(minimum).toHaveValue('0')
+  await minimum.fill('1')
+  await dialog.getByRole('button', { name: '生成计划' }).click()
+  await expect(dialog).toBeHidden()
+  expect(writeCount).toBe(1)
+  expect(submitted).toMatchObject({ version_id: 'v2', environment_id: 'dev', waves: request.waves, min_healthy_targets: 1 })
+  expectScope(page)
+})
+
+test('target managers import a pinned Helm binding and detach only the delivery association', async ({ page }) => {
+  const app = { app_id: application.id, tenant: application.tenant, project: application.project }
+  const changes: string[] = []
+  let submitted: Record<string, unknown> | undefined
+  let active = false
+  await page.route('**/api/v1/agentenv/v1/**', (route) => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname.split('/agentenv/v1')[1]!
+    if (req.method() !== 'GET') {
+      changes.push(req.method() + ' ' + path)
+      if (req.method() === 'POST' && path === '/applications/3/targets') {
+        submitted = req.postDataJSON()
+        active = true
+        return route.fulfill({ status: 201, json: { ...app, ...submitted, id: 'stored' } })
+      }
+      if (req.method() === 'DELETE' && path === '/applications/3/targets/stored') {
+        active = false
+        return route.fulfill({ status: 204 })
+      }
+      return route.fulfill({ status: 403, json: {} })
+    }
+    const entries: Record<string, unknown> = {
+      '/applications': { items: [application] },
+      '/applications/3/release-plans': { ...app, items: [], permissions: { can_manage_targets: true } },
+      '/applications/3/logical-environments': { items: [{ ...app, id: 'stage', name: '验证', tier: 'staging', revision: 1 }] },
+      '/applications/3/targets': {
+        items: active
+          ? [
+              {
+                ...app,
+                ...submitted,
+                id: 'stored',
+                revision: 1,
+                cluster_uid: 'physical',
+                registration_uid: 'reg',
+                last_reconciled_at: '2026-12-26T12:12:12Z',
+              },
+            ]
+          : [],
+      },
+      '/applications/3/releases': { items: [] },
+    }
+    return route.fulfill(entries[path] ? { json: entries[path] } : { status: 404, json: {} })
+  })
+  await login(page, `/control/baseline/releases?${scope}&app=3&panel=topology`)
+  const view = page.getByTestId('baseline-releases-view')
+  await view.getByRole('button', { name: '从资源组导入' }).click()
+  const dialog = page.getByRole('dialog')
+  const choose = async (label: string, option: string) => {
+    await dialog.getByRole('combobox', { name: label }).click()
+    await page.locator('.ant-select-dropdown:visible').getByText(option, { exact: true }).click()
+  }
+  await choose('导入资源组', 'shop-web')
+  await dialog.getByRole('button', { name: '查看组外候选' }).click()
+  await expect(dialog.getByText(/请在资源组声明成员后重新导入|没有可导入的组外候选/)).toBeVisible()
+  await choose('已绑定 Helm 发布', 'shop-web-release · 修订 3')
+  await dialog.getByRole('button', { name: '填写绑定信息' }).click()
+  await expect(dialog.getByText(/Helm 修订 3 · UID helm-release-shop-web-uid/)).toBeVisible()
+  await choose('逻辑环境', '验证 · 预发')
+  await choose('目标架构', 'linux/amd64')
+  expect(changes).toEqual([])
+  await dialog.getByRole('button', { name: /确\s*定|OK/ }).click()
+  await expect(view.getByText('存量基线 · 无平台构建来源证明')).toBeVisible()
+  expect(submitted).toMatchObject({
+    environment_id: 'stage',
+    cluster: 'production-shanghai',
+    namespace: 'online-shop',
+    resource_group_name: 'shop-web',
+    resource_group_uid: 'rg-shop-web-7f1c4a62',
+    channel: 'helm',
+    imported: true,
+    helm_release: 'shop-web-release',
+    helm_revision: 3,
+    helm_revision_uid: 'helm-release-shop-web-uid',
+    observe_only: true,
+  })
+  expect(submitted).not.toHaveProperty('resources')
+  await view.getByRole('button', { name: '解除绑定' }).click()
+  await expect(page.getByText(/仅解除当前应用的交付关联/)).toBeVisible()
+  expect(changes).toEqual(['POST /applications/3/targets'])
+  await page.getByRole('button', { name: '确认解绑' }).click()
+  await expect(view.getByText('尚未绑定目标')).toBeVisible()
+  expect(changes).toEqual(['POST /applications/3/targets', 'DELETE /applications/3/targets/stored'])
+  expectScope(page)
 })
