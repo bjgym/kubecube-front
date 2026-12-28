@@ -210,7 +210,14 @@ test('narrow audit events keep the request ID, source and tracking action togeth
   await row.getByRole('button', { name: '追踪请求' }).click()
   await expect(page.getByPlaceholder('输入完整请求 ID')).toHaveValue('audit-7')
 })
-test('audit tracks an exact event and keeps preview and CSV on the applied time window', async ({ page }) => {
+test('unfiltered audit lists all permitted events without a time window', async ({ page }) => {
+  const calls = await open(page, '/platform/audit')
+  await expect(page.locator('main tr[data-row-key]')).toHaveCount(18)
+  const list = calls.find((c) => c.url.endsWith('/audit'))?.params
+  expect(list?.startTime).toBeUndefined()
+  expect(list?.endTime).toBeUndefined()
+})
+test('audit tracks an exact event and keeps preview and CSV on the applied filters', async ({ page }) => {
   const calls = await open(page, '/platform/audit', 'audit-error', 'online-shop&eventRequestId=audit-7&responseClass=failed')
   await expect(page.getByText('审计数据加载失败')).toBeVisible()
   const download = page.getByRole('button', { name: '导出 CSV' })
@@ -239,9 +246,11 @@ test('audit tracks an exact event and keeps preview and CSV on the applied time 
       eventRequestId: 'audit-7',
       responseClass: 'failed',
       userName: 'admin',
-      startTime: lastQuery.startTime,
-      endTime: lastQuery.endTime,
     })
+  for (const c of previews) {
+    expect(c.params?.startTime).toBe(lastQuery.startTime)
+    expect(c.params?.endTime).toBe(lastQuery.endTime)
+  }
 })
 
 test('stream deep links, pause and browser history are consistent', async ({ page }) => {

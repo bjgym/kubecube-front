@@ -1,22 +1,37 @@
 import { describe, expect, it } from 'vitest'
-import { auditExportCsv, auditExportFilename, auditRangeFromSelection, auditSort, defaultAuditRange } from '@/domain/audit-query'
+import {
+  AUDIT_RANGES,
+  DEFAULT_AUDIT_RANGE_KEY,
+  auditEventTimeMillis,
+  auditExportCsv,
+  auditExportFilename,
+  auditRangeFromSelection,
+  auditSort,
+  defaultAuditRange,
+} from '@/domain/audit-query'
 
 const NOW = Date.UTC(2026, 11, 14, 12, 0, 0)
 
 describe('audit range', () => {
-  it('defaults to the last 24 hours', () => {
-    const range = defaultAuditRange(NOW)
-    expect(range.end).toBe(Math.floor(NOW / 1000))
-    expect(range.start).toBe(Math.floor((NOW - 24 * 60 * 60 * 1000) / 1000))
+  it('opens without a time window so an unfiltered list shows every event', () => {
+    expect(defaultAuditRange(NOW)).toEqual({})
+    expect(AUDIT_RANGES.find((entry) => entry.key === DEFAULT_AUDIT_RANGE_KEY)?.hours).toBeUndefined()
   })
 
-  it('turns a picked range into seconds and swaps an inverted pair', () => {
-    expect(auditRangeFromSelection(NOW - 3600_000, NOW)).toEqual({ start: NOW / 1000 - 3600, end: NOW / 1000 })
-    expect(auditRangeFromSelection(NOW, NOW - 3600_000)).toEqual({ start: NOW / 1000 - 3600, end: NOW / 1000 })
+  it('keeps a picked range in epoch milliseconds and swaps an inverted pair', () => {
+    expect(auditRangeFromSelection(NOW - 3600_000, NOW)).toEqual({ start: NOW - 3600_000, end: NOW })
+    expect(auditRangeFromSelection(NOW, NOW - 3600_000)).toEqual({ start: NOW - 3600_000, end: NOW })
   })
 
-  it('falls back to the default window when no range is picked', () => {
+  it('falls back to no window when no range is picked', () => {
     expect(auditRangeFromSelection(undefined, undefined, NOW)).toEqual(defaultAuditRange(NOW))
+  })
+
+  it('normalizes legacy second-based event times to milliseconds', () => {
+    expect(auditEventTimeMillis(1767225600)).toBe(1767225600000)
+    expect(auditEventTimeMillis(1767225600000)).toBe(1767225600000)
+    expect(auditEventTimeMillis(0)).toBe(0)
+    expect(auditEventTimeMillis(Number.NaN)).toBeNaN()
   })
 })
 

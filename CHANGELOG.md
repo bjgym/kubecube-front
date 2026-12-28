@@ -2,6 +2,8 @@
 
 ## Fix
 
+- 平台治理 → 操作审计 opens on every audit event the platform administrator may read; the time range stays 全部时间 until one is selected, and 重置 returns to it. Event times from every producer render on the same clock: Cube and AgentEnv store milliseconds, older webconsole and Kubernetes records keep seconds, and both display correctly.
+
 - Switching between English and Chinese updates the open console page, menus, table headings, dialogs and browser tab title. Resource names, logs and other user or server data keep their original text.
 
 - In 组规则 → 操作上限, search by the displayed operation name or its API value. Both 重启 and `restart` find the same operation.

@@ -224,7 +224,7 @@ test('live audit list sorts and exports', async ({ page }) => {
   await login(page)
   await page.request.post('/api/v1/audit/cube', {
     data: {
-      EventTime: Math.floor(Date.now() / 1000),
+      EventTime: Date.now(),
       EventVersion: '1.0',
       EventName: 'live-audit-test',
       Description: 'live audit seed',

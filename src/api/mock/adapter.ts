@@ -54,6 +54,7 @@ import type { KubeResource, ListResponse } from '@/types/api'
 import type { AIEnvironmentOptions, AIEnvironmentRecord, AIEnvironmentTask } from '@/api/agent-environment'
 import { durationSeconds, PERMANENT_SESSION_TTL, sessionTtlProblem } from '@/domain/agent-session'
 import { sessionModificationApprovalIsEmpty } from '@/domain/agent-modification'
+import { auditEventTimeMillis } from '@/domain/audit-query'
 
 type MockConfig = Parameters<AxiosAdapter>[0]
 type ObjectRecord = Record<string, unknown>
@@ -3978,11 +3979,11 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   if (path === '/api/v1/cube/audit/enabled' || path === '/api/v1/audit/enabled') return response(config, true)
   if (path === '/api/v1/cube/audit') return response(config, { items: auditItems, total: auditItems.length })
   if (path === '/api/v1/audit/export' || path === '/api/v1/audit') {
-    const startTime = Number(params.startTime) || 0
-    const endTime = Number(params.endTime) || Number.MAX_SAFE_INTEGER
+    const startTime = auditEventTimeMillis(Number(params.startTime) || 0)
+    const endTime = params.endTime ? auditEventTimeMillis(Number(params.endTime)) : Number.MAX_SAFE_INTEGER
     const filtered = auditItems
       .filter((item) => {
-        const eventTime = Date.parse(item.timestamp) / 1000
+        const eventTime = Date.parse(item.timestamp)
         if (eventTime < startTime || eventTime > endTime) return false
         if (params.userName && !item.user.toLowerCase().includes(text(params.userName).toLowerCase())) return false
         if (params.sourceIpAddress && !item.sourceIp.includes(text(params.sourceIpAddress))) return false

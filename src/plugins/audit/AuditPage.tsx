@@ -14,6 +14,8 @@ import { formatDate } from '@/utils/format'
 import { record, userFacingError } from '../shared'
 import {
   AUDIT_RANGES,
+  DEFAULT_AUDIT_RANGE_KEY,
+  auditEventTimeMillis,
   auditExportCsv,
   auditExportFilename,
   auditRangeFromSelection,
@@ -67,7 +69,13 @@ interface AuditFilters {
   rangeKey: string
 }
 
-const DEFAULT_FILTERS: AuditFilters = { userName: '', resourceName: '', eventName: '', rangeKey: '24h', eventRequestId: '' }
+const DEFAULT_FILTERS: AuditFilters = {
+  userName: '',
+  resourceName: '',
+  eventName: '',
+  rangeKey: DEFAULT_AUDIT_RANGE_KEY,
+  eventRequestId: '',
+}
 
 function auditFilterParams(filters: AuditFilters): Record<string, string> {
   return {
@@ -89,20 +97,25 @@ function value(event: Record<string, unknown>, ...keys: string[]): unknown {
   return key ? event[key] : undefined
 }
 
+interface AuditWindow {
+  startTime?: number
+  endTime?: number
+}
+
 /**
- * The window the audit list asks for.
+ * The window the audit list asks for, in epoch milliseconds.
  *
- * The Vue console opened on the last 24 hours and kept that window when the
- * filters were reset; the React page opened on "everything the service holds",
- * which is both slower and a different answer than the operator expects.
+ * The unfiltered page sends no window at all: it shows every event the service
+ * returns. A selected range narrows that list, and the same window is sent to
+ * export.
  */
-function auditWindowParams(rangeKey: string = '24h'): Record<string, number> {
+function auditWindowParams(rangeKey: string = DEFAULT_AUDIT_RANGE_KEY): AuditWindow {
   const hours = AUDIT_RANGES.find((entry) => entry.key === rangeKey)?.hours
   const now = Date.now()
   const range = hours ? auditRangeFromSelection(now - hours * 3_600_000, now, now) : defaultAuditRange(now)
   return {
-    ...(range.start ? { startTime: range.start } : {}),
-    ...(range.end ? { endTime: range.end } : {}),
+    ...(range.start !== undefined ? { startTime: range.start } : {}),
+    ...(range.end !== undefined ? { endTime: range.end } : {}),
   }
 }
 
@@ -115,7 +128,7 @@ export function normalizeAudit(response: unknown): { items: AuditRow[]; total: n
     const epoch = value(event, 'EventTime')
     const parsedTime =
       epoch !== undefined && Number.isFinite(Number(epoch))
-        ? new Date(Number(epoch) * 1000).toISOString()
+        ? new Date(auditEventTimeMillis(Number(epoch))).toISOString()
         : String(value(event, 'timestamp', 'time') || new Date().toISOString())
     const reports = value(event, 'ResourceReports')
     const resource = Array.isArray(reports)
@@ -165,12 +178,15 @@ export function auditLinkFilters(search: string) {
   const params = new URLSearchParams(search)
   const get = (key: string) => params.get(key)?.trim() || ''
   const status = get('responseClass') || get('responseStatus')
-  const rangeKey = AUDIT_RANGES.find((row) => row.key === get('rangeKey'))?.key || '24h'
+  const rangeKey = AUDIT_RANGES.find((row) => row.key === get('rangeKey'))?.key || DEFAULT_AUDIT_RANGE_KEY
   const extra: ExtraFilters = {}
   for (const key of extraKeys) if (get(key)) extra[key] = get(key)
+  // Deep links, including the platform MCP's navigation, carry startTime and
+  // endTime in epoch milliseconds, the same unit the audit API filters on.
   const start = Number(get('startTime')),
     end = Number(get('endTime'))
-  const custom = start > 0 && end > start && end < 8640000000000 ? { startTime: Math.floor(start), endTime: Math.floor(end) } : undefined
+  const custom =
+    start > 0 && end > start && end < 8_640_000_000_000_000 ? { startTime: Math.floor(start), endTime: Math.floor(end) } : undefined
   const filters: AuditFilters = {
     userName: get('userName'),
     resourceName: get('resourceName'),
@@ -194,8 +210,8 @@ function AuditSearch({ search }: { search: string }) {
   const [eventRequestId, setRequestId] = useState(filters.eventRequestId)
   const [extra, setExtra] = useState<ExtraFilters>(filters.extra || {})
   const [modal, holder] = Modal.useModal()
-  const windowFor = (key: string) => (key === 'custom' && custom ? custom : auditWindowParams(key))
-  const [bounds, setBounds] = useState(() => windowFor(filters.rangeKey))
+  const windowFor = (key: string): AuditWindow => (key === 'custom' && custom ? custom : auditWindowParams(key))
+  const [bounds, setBounds] = useState<AuditWindow>(() => windowFor(filters.rangeKey))
   const [rangeKey, setRangeKey] = useState(filters.rangeKey)
   const [applied, setApplied] = useState<AuditFilters>(filters)
   const [sortAsc, setSortAsc] = useState(ascending)
@@ -209,9 +225,11 @@ function AuditSearch({ search }: { search: string }) {
   const draft = { userName, resourceName, eventName, status, rangeKey, eventRequestId, extra }
   const dirty = JSON.stringify(auditFilterParams(draft)) !== JSON.stringify(auditFilterParams(applied)) || rangeKey !== applied.rangeKey
   const windowText =
-    formatDate(new Date(bounds.startTime! * 1000).toISOString(), true) +
-    (' ' + msg('至') + ' ') +
-    formatDate(new Date(bounds.endTime! * 1000).toISOString(), true)
+    bounds.startTime !== undefined && bounds.endTime !== undefined
+      ? formatDate(new Date(bounds.startTime).toISOString(), true) +
+        (' ' + msg('至') + ' ') +
+        formatDate(new Date(bounds.endTime).toISOString(), true)
+      : msg('全部时间')
   const appliedFields = [
     msg('账号') + ' ' + (applied.userName || msg('全部')),
     msg('资源') + ' ' + (applied.resourceName || msg('全部')),
@@ -293,12 +311,12 @@ function AuditSearch({ search }: { search: string }) {
   const reset = () => {
     setRequestId('')
     setExtra({})
-    setBounds(auditWindowParams())
+    setBounds(auditWindowParams(DEFAULT_AUDIT_RANGE_KEY))
     setUserName('')
     setResourceName('')
     setEventName('')
     setStatus(undefined)
-    setRangeKey('24h')
+    setRangeKey(DEFAULT_AUDIT_RANGE_KEY)
     setApplied(DEFAULT_FILTERS)
     setSortAsc(false)
     setPage(1)

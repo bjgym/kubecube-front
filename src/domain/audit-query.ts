@@ -2,17 +2,26 @@ import { msg } from '@/shell/i18n/messages'
 /**
  * The audit page's query defaults.
  *
- * The Vue console opened the page on the last 24 hours and let the operator
- * flip the time sort; the React page started on an unbounded range (every event
- * the service holds) and hard-coded `sortAsc: false`, so the direction could not
- * be changed at all. Both live here so the page and its tests agree.
+ * An unfiltered page lists every audit event the service returns; no time
+ * window is applied until the operator selects one. Event times are epoch
+ * milliseconds. Older records may still carry seconds; auditEventTimeMillis
+ * accepts both, and the audit service matches either scale when a range is
+ * selected.
  */
 export interface AuditRange {
   start?: number
   end?: number
 }
 
-export const AUDIT_RANGES: ReadonlyArray<{ key: string; label: string; hours: number }> = [
+export const DEFAULT_AUDIT_RANGE_KEY = 'all'
+
+export const AUDIT_RANGES: ReadonlyArray<{ key: string; label: string; hours?: number }> = [
+  {
+    key: DEFAULT_AUDIT_RANGE_KEY,
+    get label() {
+      return msg('全部时间')
+    },
+  },
   {
     key: '1h',
     get label() {
@@ -50,16 +59,26 @@ export const AUDIT_RANGES: ReadonlyArray<{ key: string; label: string; hours: nu
   },
 ]
 
-/** The default window: the last day, which is what an operator usually reviews. */
-export function defaultAuditRange(now: number = Date.now()): AuditRange {
-  return { start: Math.floor((now - 24 * 60 * 60 * 1000) / 1000), end: Math.floor(now / 1000) }
+/** No window by default: an unfiltered audit page shows every permitted event. */
+export function defaultAuditRange(_now: number = Date.now()): AuditRange {
+  return {}
 }
 
-/** Devices report clock differences, so a window is widened by a minute at each edge. */
+/**
+ * Normalize an event's epoch value to milliseconds. Cube and AgentEnv write
+ * milliseconds; webconsole and Kubernetes audit messages historically wrote
+ * seconds. The 1e12 boundary separates the two for every date since 2001.
+ */
+export function auditEventTimeMillis(epoch: number): number {
+  if (!Number.isFinite(epoch) || epoch <= 0) return epoch
+  return epoch < 1_000_000_000_000 ? epoch * 1000 : epoch
+}
+
+/** The selected window in epoch milliseconds, the unit the audit API filters on. */
 export function auditRangeFromSelection(start: number | undefined, end: number | undefined, now: number = Date.now()): AuditRange {
   if (start === undefined || end === undefined) return defaultAuditRange(now)
-  if (start > end) return { start: Math.floor(end / 1000), end: Math.floor(start / 1000) }
-  return { start: Math.floor(start / 1000), end: Math.floor(end / 1000) }
+  if (start > end) return { start: Math.floor(end), end: Math.floor(start) }
+  return { start: Math.floor(start), end: Math.floor(end) }
 }
 
 /**
