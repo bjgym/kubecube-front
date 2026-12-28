@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import { accountFromLogin, authApi, type LoginPayload, type LoginResponse } from '@/api/auth'
@@ -104,7 +105,7 @@ export class AuthService extends Service {
     this.notify()
     this.initializePromise = null
     const authenticated = await this.initialize()
-    if (!authenticated) throw new Error('登录响应缺少用户信息')
+    if (!authenticated) throw new Error(msg('登录响应缺少用户信息'))
     return authenticated
   }
 

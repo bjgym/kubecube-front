@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { ToolReadiness } from './types'
 import type { EnvironmentInstance, ToolSourceTool, ToolchainConfig } from './types'
 
@@ -29,13 +30,13 @@ export function isToolchainBusy(state?: string): boolean {
 }
 
 export function toolchainStateLabel(state?: string): string {
-  if (state === 'ready') return '工具链就绪'
-  if (state === 'pending') return '等待安装'
-  if (state === 'installing') return '工具链安装中'
-  if (state === 'degraded' || state === 'failed') return '工具链初始化异常'
-  if (state === 'not_applicable' || state === 'unsupported') return '不适用'
-  if (state === 'unknown') return '状态未知'
-  return state || '待查询'
+  if (state === 'ready') return msg('工具链就绪')
+  if (state === 'pending') return msg('等待安装')
+  if (state === 'installing') return msg('工具链安装中')
+  if (state === 'degraded' || state === 'failed') return msg('工具链初始化异常')
+  if (state === 'not_applicable' || state === 'unsupported') return msg('不适用')
+  if (state === 'unknown') return msg('状态未知')
+  return state || msg('待查询')
 }
 
 export function toolchainTone(state?: string): 'success' | 'warning' | 'danger' | 'info' | 'neutral' {
@@ -48,13 +49,13 @@ export function toolchainTone(state?: string): 'success' | 'warning' | 'danger' 
 }
 
 export function toolStateLabel(state?: string): string {
-  if (state === 'ready' || state === 'installed') return '已安装'
-  if (state === 'pending') return '等待安装'
-  if (state === 'installing') return '安装中'
-  if (state === 'failed') return '安装失败'
-  if (state === 'waiting_dependencies' || state === 'waiting') return '等待依赖'
-  if (state === 'skipped') return '已跳过'
-  return state || '状态未知'
+  if (state === 'ready' || state === 'installed') return msg('已安装')
+  if (state === 'pending') return msg('等待安装')
+  if (state === 'installing') return msg('安装中')
+  if (state === 'failed') return msg('安装失败')
+  if (state === 'waiting_dependencies' || state === 'waiting') return msg('等待依赖')
+  if (state === 'skipped') return msg('已跳过')
+  return state || msg('状态未知')
 }
 
 export function toolStateTone(state?: string): 'success' | 'warning' | 'danger' | 'info' | 'neutral' {
@@ -103,10 +104,10 @@ export function toolSourceEntryStatus(item: ToolSourceTool): ToolCacheStatus {
 }
 
 export function toolSourceStatusLabel(status: ToolCacheStatus): string {
-  if (status === 'cached') return '已缓存'
-  if (status === 'on_demand') return '可回源'
-  if (status === 'missing') return '离线缺失'
-  return '状态未知'
+  if (status === 'cached') return msg('已缓存')
+  if (status === 'on_demand') return msg('可回源')
+  if (status === 'missing') return msg('离线缺失')
+  return msg('状态未知')
 }
 
 export function toolSourceStatusTone(status: ToolCacheStatus): 'success' | 'warning' | 'danger' | 'info' {
@@ -164,7 +165,12 @@ export function environmentToolchainUpdatedAt(env: EnvironmentInstance): string 
 
 export function readinessLabel(info?: ToolReadiness) {
   if (!info?.readiness) return ''
-  if (info.readiness === 'unavailable') return '清单不可读取'
-  const label = { ready: '制品已就绪', partial: '制品部分就绪', failed: '制品初始化失败', initializing: '制品初始化中' }[info.readiness]
+  if (info.readiness === 'unavailable') return msg('清单不可读取')
+  const label = {
+    ready: msg('制品已就绪'),
+    partial: msg('制品部分就绪'),
+    failed: msg('制品初始化失败'),
+    initializing: msg('制品初始化中'),
+  }[info.readiness]
   return info.counts?.target ? label + ' ' + info.counts.ready + '/' + info.counts.target : label
 }

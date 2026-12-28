@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Building2, FolderKanban, KeyRound, UserCog, UserRound, UsersRound } from 'lucide-react'
 import { Alert } from 'antd'
@@ -21,9 +22,7 @@ export const platformOrgPlugin: Plugin.Object<void> = {
       id: 'plat-org',
       order: 10,
       area: 'platform',
-      component: (navProps) => (
-        <NavGroup navProps={navProps} label={ctx.i18n.locale === 'en' ? 'Organization' : '组织管理'} icon={UsersRound} />
-      ),
+      component: (navProps) => <NavGroup navProps={navProps} label={msg('组织管理')} icon={UsersRound} />,
     })
     const items = [
       { id: 'plat-user', label: '用户管理', path: '/platform/user/list', icon: UserRound },
@@ -53,26 +52,7 @@ export const platformOrgPlugin: Plugin.Object<void> = {
         label: item.label,
         path: item.path,
         activePaths: item.activePaths,
-        component: (navProps) => (
-          <NavItem
-            navProps={navProps}
-            path={item.path}
-            label={
-              ctx.i18n.locale === 'en'
-                ? (
-                    {
-                      'plat-user': 'Users',
-                      'plat-role': 'Roles',
-                      'plat-tenant': 'Tenants and projects',
-                      'plat-member': 'Members',
-                      'plat-bootstrap': 'Setup wizard',
-                    } as Record<string, string>
-                  )[item.id] || item.label
-                : item.label
-            }
-            icon={item.icon}
-          />
-        ),
+        component: (navProps) => <NavItem navProps={navProps} path={item.path} label={item.label} icon={item.icon} />,
       })
     }
 
@@ -141,28 +121,35 @@ export const platformOrgPlugin: Plugin.Object<void> = {
 }
 
 function PlatformHome({ ctx }: { ctx: Context }) {
+  const msg = useMessage()
+
   const auth = useAuthState()
   const links = [
-    { title: '用户管理', description: '维护平台账号、状态与批量导入。', path: '/platform/user/list', roles: ['platformAdmin' as const] },
     {
-      title: '角色管理',
-      description: '按平台、租户和项目层级配置权限。',
+      title: msg('用户管理'),
+      description: msg('维护平台账号、状态与批量导入。'),
+      path: '/platform/user/list',
+      roles: ['platformAdmin' as const],
+    },
+    {
+      title: msg('角色管理'),
+      description: msg('按平台、租户和项目层级配置权限。'),
       path: '/platform/role/platform',
       roles: ['platformAdmin' as const, 'tenantAdmin' as const, 'projectAdmin' as const],
     },
     {
-      title: '租户与项目',
-      description: '管理资源边界与项目归属。',
+      title: msg('租户与项目'),
+      description: msg('管理资源边界与项目归属。'),
       path: '/platform/tenant/tenant',
       roles: ['platformAdmin' as const, 'tenantAdmin' as const],
     },
     {
-      title: '成员管理',
-      description: '按租户或项目授予成员角色。',
+      title: msg('成员管理'),
+      description: msg('按租户或项目授予成员角色。'),
       path: '/platform/member',
       roles: ['platformAdmin' as const, 'tenantAdmin' as const, 'projectAdmin' as const],
     },
-    { title: '快速向导', description: '按步骤完成租户、配额、项目和成员配置。', path: '/platform/bootstrap', roles: [] },
+    { title: msg('快速向导'), description: msg('按步骤完成租户、配额、项目和成员配置。'), path: '/platform/bootstrap', roles: [] },
   ]
   const landing = platformLanding(auth.identities)
   // A manager arrives on the page their role owns; the directory is for the
@@ -173,14 +160,18 @@ function PlatformHome({ ctx }: { ctx: Context }) {
   const visible = availableLinks(links, auth.identities)
   return (
     <div>
-      <PageHeader breadcrumbs={['平台治理']} title="平台治理" description="选择要管理的组织能力，或使用快速向导完成首次配置。" />
+      <PageHeader
+        breadcrumbs={[msg('平台治理')]}
+        title={msg('平台治理')}
+        description={msg('选择要管理的组织能力，或使用快速向导完成首次配置。')}
+      />
       {landing ? (
         <Alert
           className="mb-4"
           type="info"
           showIcon
-          message={`正在前往${landing.reason}`}
-          description="也可以用下方目录直接进入其它能力。"
+          message={msg('正在前往{{0}}', landing.reason)}
+          description={msg('也可以用下方目录直接进入其它能力。')}
         />
       ) : null}
       <div className="grid gap-3 sm:grid-cols-2">

@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { brandName } from './brand'
 
 /**
@@ -9,12 +10,12 @@ import { brandName } from './brand'
  * the React shell assigned nothing, so every tab in every window read the same.
  */
 export function productTitle(): string {
-  return `${brandName()} · 云原生管理平台`
+  return msg('{{0}} · 云原生管理平台', brandName())
 }
 
 export function documentTitleFor(label: string | undefined, path: string): string {
   const trimmed = (label || '').trim()
-  if (trimmed) return `${trimmed} · ${brandName()}`
-  if (path === '/login') return `登录 · ${brandName()}`
+  if (trimmed) return `${msg(trimmed)} · ${brandName()}`
+  if (path === '/login') return msg('登录 · {{0}}', brandName())
   return productTitle()
 }

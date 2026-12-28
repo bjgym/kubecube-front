@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Modal, Alert, Button, Divider, Drawer, Input, Popover, Space, Switch, Tag, Typography, Upload, message } from 'antd'
 import { Puzzle, RefreshCw, ShieldCheck, Upload as UploadIcon } from 'lucide-react'
@@ -43,6 +44,8 @@ function errorMessage(error: unknown): string {
 }
 
 export function PluginConsole({ ctx }: { ctx: Context }) {
+  const msg = useMessage()
+
   const statuses = usePluginStatuses(ctx)
   const runtimeItems = useRuntimePlugins(ctx)
   const [open, setOpen] = useState(false)
@@ -133,37 +136,37 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
       <div>
         {!docked && (
           <Typography.Title level={4} className="!mb-0 !text-base">
-            插件控制台
+            {msg('插件控制台')}
           </Typography.Title>
         )}
-        <Typography.Text type="secondary">停用只隐藏本浏览器里的对应入口，不会修改集群。可在此重新启用。</Typography.Text>
+        <Typography.Text type="secondary">{msg('停用只隐藏本浏览器里的对应入口，不会修改集群。可在此重新启用。')}</Typography.Text>
       </div>
       {actionError ? <Alert type="error" showIcon closable message={actionError} onClose={() => setActionError('')} /> : null}
 
       <section className="plugin-console-section" aria-labelledby="builtin-plugins">
         <Typography.Text id="builtin-plugins" strong>
-          内置插件
+          {msg('内置插件')}
         </Typography.Text>
         {statuses.map((status) => (
           <div className="plugin-console-row" key={status.name}>
             <span className="plugin-console-label">
-              <strong title={status.name}>{status.label}</strong>
-              {status.core ? <Tag color={toneTagColor('info')}>内置</Tag> : null}
-              {status.locked ? <Tag>锁定</Tag> : null}
+              <strong title={status.name}>{msg(status.label)}</strong>
+              {status.core ? <Tag color={toneTagColor('info')}>{msg('内置')}</Tag> : null}
+              {status.locked ? <Tag>{msg('锁定')}</Tag> : null}
               {status.feature ? <Tag color={toneTagColor('info')}>{status.feature}</Tag> : null}
             </span>
             <Switch
-              aria-label={status.label}
+              aria-label={msg(status.label)}
               size={docked ? 'default' : 'small'}
               checked={status.active}
               disabled={status.core || status.locked || busy === status.name}
-              checkedChildren="运行"
-              unCheckedChildren="停用"
+              checkedChildren={msg('运行')}
+              unCheckedChildren={msg('停用')}
               onChange={(checked) =>
                 void run(
                   status.name,
                   () => (checked ? ctx.plugins.activate(status.name) : ctx.plugins.deactivate(status.name)),
-                  checked ? `${status.label} 已激活` : `${status.label} 已停用`,
+                  checked ? msg('{{0}} 已激活', msg(status.label)) : msg('{{0}} 已停用', msg(status.label)),
                 )
               }
             />
@@ -175,26 +178,26 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
 
       <section className="plugin-console-section" aria-labelledby="runtime-plugins">
         <Typography.Text id="runtime-plugins" strong>
-          URL 直装
+          {msg('URL 直装')}
         </Typography.Text>
         <div className="plugin-console-url">
           <Input
             placeholder="/dev-plugins/hello-kubecube.js"
-            aria-label="运行时插件 URL"
+            aria-label={msg('运行时插件 URL')}
             value={urlInput}
             disabled={Boolean(busy)}
             onChange={(event) => setUrlInput(event.target.value)}
             onPressEnter={() => {
-              if (urlInput.trim()) void run('install-url', () => ctx.runtimePlugins.install(urlInput.trim()), '运行时插件已安装')
+              if (urlInput.trim()) void run('install-url', () => ctx.runtimePlugins.install(urlInput.trim()), msg('运行时插件已安装'))
             }}
           />
           <Button
             type="primary"
             loading={busy === 'install-url'}
             disabled={!urlInput.trim() || Boolean(busy)}
-            onClick={() => void run('install-url', () => ctx.runtimePlugins.install(urlInput.trim()), '运行时插件已安装')}
+            onClick={() => void run('install-url', () => ctx.runtimePlugins.install(urlInput.trim()), msg('运行时插件已安装'))}
           >
-            安装
+            {msg('安装')}
           </Button>
         </div>
         {runtimeItems.length ? (
@@ -202,20 +205,20 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
             <div className="plugin-console-row" key={item.name}>
               <span className="plugin-console-label">
                 <strong title={item.url}>{item.label}</strong>
-                <StatusBadge tone={item.error ? 'danger' : 'success'}>{item.error ? '加载失败' : '运行中'}</StatusBadge>
+                <StatusBadge tone={item.error ? 'danger' : 'success'}>{item.error ? msg('加载失败') : msg('运行中')}</StatusBadge>
               </span>
               <Button
                 size="small"
                 danger
                 loading={busy === `uninstall-${item.name}`}
-                onClick={() => void run(`uninstall-${item.name}`, () => ctx.runtimePlugins.uninstall(item.name), '运行时插件已卸载')}
+                onClick={() => void run(`uninstall-${item.name}`, () => ctx.runtimePlugins.uninstall(item.name), msg('运行时插件已卸载'))}
               >
-                从本浏览器卸载
+                {msg('从本浏览器卸载')}
               </Button>
             </div>
           ))
         ) : (
-          <Typography.Text type="secondary">暂无运行时插件。</Typography.Text>
+          <Typography.Text type="secondary">{msg('暂无运行时插件。')}</Typography.Text>
         )}
       </section>
 
@@ -224,7 +227,7 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
       <section className="plugin-console-section" aria-labelledby="plugin-center">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Typography.Text id="plugin-center" strong>
-            插件中心
+            {msg('插件中心')}
           </Typography.Text>
           <Space>
             <Upload
@@ -237,24 +240,24 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
                     await ctx.pluginCenter.upload(file)
                     await refreshCenter()
                   },
-                  '插件已上传',
+                  msg('插件已上传'),
                 )
                 return false
               }}
             >
               <Button size="small" icon={<UploadIcon size={13} />} loading={busy === 'upload'} disabled={centerUnavailable}>
-                上传 .js
+                {msg('上传 .js')}
               </Button>
             </Upload>
             <Button size="small" icon={<RefreshCw size={13} />} loading={centerLoading} onClick={() => void refreshCenter()}>
-              刷新
+              {msg('刷新')}
             </Button>
           </Space>
         </div>
         {centerLoading ? (
-          <Typography.Text type="secondary">正在加载插件中心…</Typography.Text>
+          <Typography.Text type="secondary">{msg('正在加载插件中心…')}</Typography.Text>
         ) : centerUnavailable ? (
-          <Typography.Text type="secondary">当前部署未提供插件中心，可通过 URL 直装运行时插件。</Typography.Text>
+          <Typography.Text type="secondary">{msg('当前部署未提供插件中心，可通过 URL 直装运行时插件。')}</Typography.Text>
         ) : centerItems.length ? (
           centerItems.map((item) => {
             const installed = installedNames.has(item.name)
@@ -262,7 +265,7 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
               <div className="plugin-console-row" key={item.name}>
                 <span className="plugin-console-label">
                   <strong title={`${item.filename} · ${(item.size / 1024).toFixed(1)} KB`}>{item.name}</strong>
-                  {installed ? <StatusBadge tone="success">已安装</StatusBadge> : null}
+                  {installed ? <StatusBadge tone="success">{msg('已安装')}</StatusBadge> : null}
                 </span>
                 <div className="plugin-console-actions">
                   <Button
@@ -273,11 +276,11 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
                       void run(
                         `center-${item.name}`,
                         () => (installed ? ctx.runtimePlugins.uninstall(item.name) : ctx.pluginCenter.install(item.name)),
-                        installed ? '插件已卸载' : '插件已安装',
+                        installed ? msg('插件已卸载') : msg('插件已安装'),
                       )
                     }
                   >
-                    {installed ? '从本浏览器卸载' : '安装'}
+                    {installed ? msg('从本浏览器卸载') : msg('安装')}
                   </Button>
                   <Button
                     size="small"
@@ -285,11 +288,11 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
                     loading={busy === `delete-${item.name}`}
                     onClick={() =>
                       Modal.confirm({
-                        title: '从中心删除 ' + item.name + '？',
-                        content: '删除后，其他用户将无法再从中心安装此文件。已安装的浏览器副本不会自动卸载。',
-                        okText: '从中心删除',
+                        title: msg('从中心删除') + ' ' + item.name + msg('？'),
+                        content: msg('删除后，其他用户将无法再从中心安装此文件。已安装的浏览器副本不会自动卸载。'),
+                        okText: msg('从中心删除'),
                         okButtonProps: { danger: true },
-                        cancelText: '取消',
+                        cancelText: msg('取消'),
                         onOk: () =>
                           run(
                             'delete-' + item.name,
@@ -297,19 +300,19 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
                               await ctx.pluginCenter.remove(item.name)
                               await refreshCenter()
                             },
-                            '插件已从中心删除',
+                            msg('插件已从中心删除'),
                           ),
                       })
                     }
                   >
-                    从中心删除
+                    {msg('从中心删除')}
                   </Button>
                 </div>
               </div>
             )
           })
         ) : (
-          <Typography.Text type="secondary">插件中心为空。</Typography.Text>
+          <Typography.Text type="secondary">{msg('插件中心为空。')}</Typography.Text>
         )}
       </section>
     </div>
@@ -318,11 +321,11 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
   if (docked) {
     return (
       <div data-testid="plugin-console">
-        <button type="button" className="plugin-console-fab" aria-label="打开插件控制台" onClick={() => setOpen(true)}>
+        <button type="button" className="plugin-console-fab" aria-label={msg('打开插件控制台')} onClick={() => setOpen(true)}>
           <Puzzle size={20} />
         </button>
         <Drawer
-          title="插件控制台"
+          title={msg('插件控制台')}
           destroyOnHidden
           placement="left"
           open={open}
@@ -351,15 +354,15 @@ export function PluginConsole({ ctx }: { ctx: Context }) {
         title={
           <Space>
             <ShieldCheck size={15} />
-            插件生命周期
+            {msg('插件生命周期')}
           </Space>
         }
       >
         <button
           className="plugin-console-fab"
           type="button"
-          aria-label="打开插件控制台"
-          title="插件控制台"
+          aria-label={msg('打开插件控制台')}
+          title={msg('插件控制台')}
           onPointerDown={pointerDown}
           onPointerMove={pointerMove}
           onPointerUp={pointerUp}

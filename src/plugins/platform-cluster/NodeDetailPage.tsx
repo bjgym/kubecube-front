@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { labelPatch, nodeInputError } from '@/domain/cluster-safety'
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -62,6 +63,8 @@ function parseTaints(value: string): Array<Record<string, string>> {
 }
 
 export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; clusterName: string; nodeName: string }) {
+  const msg = useMessage()
+
   const queryClient = useQueryClient()
   const [editOpen, setEditOpen] = useState(false)
   const [yamlOpen, setYamlOpen] = useState(false)
@@ -103,7 +106,7 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
         'merge',
       ),
     onSuccess: async () => {
-      void message.success('节点标签与污点已更新')
+      void message.success(msg('节点标签与污点已更新'))
       setEditOpen(false)
       await queryClient.invalidateQueries({ queryKey: ['node-detail', clusterName, nodeName] })
     },
@@ -129,9 +132,9 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
         </Button>
       ),
     },
-    { title: '空间', key: 'namespace', width: 180, render: (_value, pod) => pod.metadata.namespace || '—' },
+    { title: msg('空间'), key: 'namespace', width: 180, render: (_value, pod) => pod.metadata.namespace || '—' },
     {
-      title: '状态',
+      title: msg('状态'),
       key: 'phase',
       width: 110,
       render: (_value, pod) => (
@@ -144,15 +147,15 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
   return (
     <div>
       <PageHeader
-        breadcrumbs={['平台治理', '资源管理', '节点详情']}
+        breadcrumbs={[msg('平台治理'), msg('资源管理'), msg('节点详情')]}
         title={nodeName}
-        description={`所属集群：${clusterName}`}
+        description={msg('所属集群：{{0}}', clusterName)}
         actions={
           <>
             <Button
               onClick={() => void ctx.router.navigate(`/platform/cluster/${encodeURIComponent(clusterName)}/node${ctx.router.search}`)}
             >
-              返回节点列表
+              {msg('返回节点列表')}
             </Button>
             <Button
               icon={<Pencil size={14} />}
@@ -162,17 +165,17 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
                 setEditOpen(true)
               }}
             >
-              编辑标签与污点
+              {msg('编辑标签与污点')}
             </Button>
             <Button icon={<FileCode2 size={14} />} disabled={!node} onClick={() => setYamlOpen(true)}>
-              只读 YAML
+              {msg('只读 YAML')}
             </Button>
             <Button
               icon={<RefreshCw size={14} />}
               loading={nodeQuery.isFetching || podsQuery.isFetching}
               onClick={() => void Promise.all([nodeQuery.refetch(), podsQuery.refetch()])}
             >
-              刷新
+              {msg('刷新')}
             </Button>
           </>
         }
@@ -187,18 +190,18 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {[
               {
-                label: 'CPU 容量 / 可分配',
+                label: msg('CPU 容量 / 可分配'),
                 value: `${String(record(node.status).capacity?.cpu || '—')} / ${String(record(node.status).allocatable?.cpu || '—')}`,
               },
               {
-                label: '内存容量 / 可分配',
+                label: msg('内存容量 / 可分配'),
                 value: `${String(record(node.status).capacity?.memory || '—')} / ${String(record(node.status).allocatable?.memory || '—')}`,
               },
               {
-                label: 'Pod 容量 / 可分配',
+                label: msg('Pod 容量 / 可分配'),
                 value: `${String(record(node.status).capacity?.pods || '—')} / ${String(record(node.status).allocatable?.pods || '—')}`,
               },
-              { label: '调度状态', value: record(node.spec).unschedulable ? '禁止调度' : '允许调度' },
+              { label: msg('调度状态'), value: record(node.spec).unschedulable ? msg('禁止调度') : msg('允许调度') },
             ].map((item) => (
               <Panel key={item.label}>
                 <PanelBody>
@@ -210,7 +213,7 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
           </div>
           <Panel className="mt-4">
             <PanelBody>
-              <Section title="节点监控">
+              <Section title={msg('节点监控')}>
                 {/* The node's three `kube_node_*` queries had nowhere to render;
                     the node dashboard is the platform's own definition. */}
                 <DashboardPanels
@@ -235,36 +238,36 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
                 size="small"
                 column={{ xs: 1, md: 2 }}
                 items={[
-                  { key: 'name', label: '节点名称', children: node.metadata.name },
-                  { key: 'created', label: '创建时间', children: formatDate(node.metadata.creationTimestamp) },
-                  { key: 'os', label: '操作系统', children: String(record(record(node.status).nodeInfo).osImage || '—') },
+                  { key: 'name', label: msg('节点名称'), children: node.metadata.name },
+                  { key: 'created', label: msg('创建时间'), children: formatDate(node.metadata.creationTimestamp) },
+                  { key: 'os', label: msg('操作系统'), children: String(record(record(node.status).nodeInfo).osImage || '—') },
                   { key: 'kubelet', label: 'Kubelet', children: String(record(record(node.status).nodeInfo).kubeletVersion || '—') },
                   {
                     key: 'runtime',
-                    label: '容器运行时',
+                    label: msg('容器运行时'),
                     children: String(record(record(node.status).nodeInfo).containerRuntimeVersion || '—'),
                   },
-                  { key: 'arch', label: '架构', children: String(record(record(node.status).nodeInfo).architecture || '—') },
+                  { key: 'arch', label: msg('架构'), children: String(record(record(node.status).nodeInfo).architecture || '—') },
                 ]}
               />
-              <Section title="状态条件" className="mt-4">
+              <Section title={msg('状态条件')} className="mt-4">
                 <Table
                   size="small"
                   pagination={false}
                   rowKey={(row) => String(record(row).type)}
                   dataSource={conditions}
                   columns={[
-                    { title: '类型', render: (_value, row) => record(row).type },
+                    { title: msg('类型'), render: (_value, row) => record(row).type },
                     {
-                      title: '状态',
+                      title: msg('状态'),
                       render: (_value, row) => (
                         <StatusBadge status={record(row).status === 'True' ? 'Ready' : 'NotReady'}>
                           {String(record(row).status)}
                         </StatusBadge>
                       ),
                     },
-                    { title: '原因', render: (_value, row) => String(record(row).reason || '—') },
-                    { title: '时间', render: (_value, row) => formatDate(record(row).lastTransitionTime as string | undefined, true) },
+                    { title: msg('原因'), render: (_value, row) => String(record(row).reason || '—') },
+                    { title: msg('时间'), render: (_value, row) => formatDate(record(row).lastTransitionTime as string | undefined, true) },
                   ]}
                 />
               </Section>
@@ -274,17 +277,17 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
             <PanelToolbar
               start={
                 <Space>
-                  <SectionTitle>节点上的 Pod</SectionTitle>已载入 {podsQuery.data?.items.length ?? 0} /{' '}
-                  {podsQuery.data?.total ?? '总数未知'}{' '}
+                  <SectionTitle>{msg('节点上的 Pod')}</SectionTitle>
+                  {msg('已载入')} {podsQuery.data?.items.length ?? 0} / {podsQuery.data?.total ?? msg('总数未知')}{' '}
                   {((podsQuery.data?.total ?? 0) > (podsQuery.data?.items.length ?? 0) ||
                     (!podsQuery.data?.total && podsQuery.data?.items.length === podLimit)) && (
-                    <Button onClick={() => setPodLimit((v) => v + 1000)}>继续加载</Button>
+                    <Button onClick={() => setPodLimit((v) => v + 1000)}>{msg('继续加载')}</Button>
                   )}
                 </Space>
               }
               end={
                 <Button icon={<RefreshCw size={14} />} loading={podsQuery.isFetching} onClick={() => void podsQuery.refetch()}>
-                  刷新
+                  {msg('刷新')}
                 </Button>
               }
             />
@@ -298,14 +301,14 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
           </Panel>
         </>
       ) : nodeQuery.isLoading ? (
-        <LoadingState text="正在加载节点信息" />
+        <LoadingState text={msg('正在加载节点信息')} />
       ) : null}
 
       <Modal
         open={editOpen}
-        title={`编辑节点 · ${nodeName}`}
-        okText="保存修改"
-        cancelText="取消"
+        title={msg('编辑节点 · {{0}}', nodeName)}
+        okText={msg('保存修改')}
+        cancelText={msg('取消')}
         confirmLoading={updateMutation.isPending}
         destroyOnHidden
         onCancel={() => setEditOpen(false)}
@@ -313,13 +316,15 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
         onOk={() => !error && form.submit()}
       >
         <Form form={form} layout="vertical" onFinish={(values) => !error && updateMutation.mutate(values)}>
-          <Form.Item name="labels" label="Labels（每行 key=value）">
+          <Form.Item name="labels" label={msg('Labels（每行 key=value）')}>
             <Input.TextArea rows={6} className="font-mono" />
           </Form.Item>
-          <Form.Item name="taints" label="Taints（每行 key=value:effect）">
+          <Form.Item name="taints" label={msg('Taints（每行 key=value:effect）')}>
             <Input.TextArea rows={5} className="font-mono" placeholder="dedicated=gpu:NoSchedule" />
           </Form.Item>
-          <Typography.Paragraph>省略 effect 取 NoSchedule，阻止新的不匹配 Pod 调度。NoExecute 也可能驱逐现有 Pod。</Typography.Paragraph>
+          <Typography.Paragraph>
+            {msg('省略 effect 取 NoSchedule，阻止新的不匹配 Pod 调度。NoExecute 也可能驱逐现有 Pod。')}
+          </Typography.Paragraph>
           {error ? (
             <Typography.Text type="danger">{error}</Typography.Text>
           ) : (
@@ -327,9 +332,13 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
               {Object.entries(labelPatch(node?.metadata.labels || {}, parseEntries(labels)))
                 .filter(([k, v]) => node?.metadata.labels?.[k] !== v)
                 .map(([k, v]) => (
-                  <div key={k}>{v === null ? '删除标签 ' + k : '设置标签 ' + k + '=' + v}</div>
+                  <div key={k}>{v === null ? msg('删除标签') + ' ' + k : msg('设置标签') + ' ' + k + '=' + v}</div>
                 ))}
-              <strong>保存后的污点（{parseTaints(taints).length}）</strong>
+              <strong>
+                {msg('保存后的污点（')}
+                {parseTaints(taints).length}
+                {msg('）')}
+              </strong>
               {parseTaints(taints).map((t, i) => (
                 <div key={i}>
                   {t.key}={t.value || ''} · {t.effect}
@@ -342,7 +351,7 @@ export function NodeDetailPage({ ctx, clusterName, nodeName }: { ctx: Context; c
       <YamlEditorModal
         ctx={ctx}
         open={yamlOpen}
-        title={`${nodeName} · 节点只读 YAML`}
+        title={msg('{{0}} · 节点只读 YAML', nodeName)}
         value={node ? toYAML(node) : ''}
         readOnly
         onCancel={() => setYamlOpen(false)}

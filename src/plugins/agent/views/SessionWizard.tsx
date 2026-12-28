@@ -1,7 +1,8 @@
+import { msg as currentMessage, useMessage } from '@/shell/i18n/messages'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Alert, Button, Checkbox, Input, Modal, Select, Segmented, Space, Steps, Table, Tag, Typography, message } from 'antd'
 import { Plus, Trash2 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import type { AgentMemberView, AgentTargetObject, ResourceGroup } from '@/types/agent'
 import type { AgentSessionApprovalAction, AgentSessionApprovalOperation, AgentSessionUnified } from '@/types/agent-session-unified'
@@ -43,8 +44,6 @@ import { SessionEffectivePreview } from './SessionEffectivePreview'
 
 export type SessionWizardMode = 'create' | 'edit' | 'clone' | 'rebuild'
 
-const STEPS = [{ title: '选择使用范围' }, { title: '选择使用场景' }, { title: '配置权限与审批' }, { title: '确认生效权限' }]
-
 const API_VERSION_BY_KIND: Record<string, string> = {
   Deployment: 'apps/v1',
   StatefulSet: 'apps/v1',
@@ -59,10 +58,6 @@ const API_VERSION_BY_KIND: Record<string, string> = {
 
 function resourceKey(resource: AgentTargetObject): string {
   return [resource.apiVersion || '', resource.kind || '', resource.namespace || '', resource.name || '', resource.uid || ''].join('|')
-}
-
-function resourceLabel(resource: AgentTargetObject): string {
-  return `${resource.kind || '资源'}/${resource.name || '未命名'}`
 }
 
 function targetFromMember(member: AgentMemberView, fallbackNamespace: string): AgentTargetObject {
@@ -117,6 +112,12 @@ export function SessionWizard({
   onCreated?: (session: AgentSessionUnified) => void
   onUpdated?: (session: AgentSessionUnified) => void
 }) {
+  const msg = useMessage()
+  const resourceLabel = useCallback(
+    (resource: AgentTargetObject) => `${resource.kind || msg('资源')}/${resource.name || msg('未命名')}`,
+    [msg],
+  )
+
   const restricted = Boolean(scope.restricted)
   const scopeNamespace = scope.namespace || ''
   const scopeCluster = scope.cluster || ''
@@ -239,7 +240,7 @@ export function SessionWizard({
   )
   const memberOptions = useMemo(
     () => memberResources.map((resource) => ({ value: resourceKey(resource), label: resourceLabel(resource) })),
-    [memberResources],
+    [memberResources, resourceLabel],
   )
   const environmentChoices = useMemo(
     () =>
@@ -302,11 +303,11 @@ export function SessionWizard({
   const ttlOptions = [
     ...SESSION_TTL_OPTIONS.filter((i) => !i.value || durationSeconds(i.value) <= maxSeconds).map((i) => ({
       value: String(i.value),
-      label: i.value ? i.label : '采用平台默认值',
+      label: i.value ? i.label : msg('采用平台默认值'),
     })),
   ]
   if (ttlLimit && durationSeconds(ttlLimit) <= 86400 && !ttlOptions.some((o) => o.value === ttlLimit))
-    ttlOptions.push({ value: ttlLimit, label: ttlLimit + '（组上限）' })
+    ttlOptions.push({ value: ttlLimit, label: ttlLimit + msg('（组上限）') })
   const selectedQuickConfig = quickConfigsForLevel(draft.level).find((config) => config.id === draft.quickConfig)
   const [waitingHelm, setWaitingHelm] = useState(false)
   const refreshMembers = membersQuery.refetch
@@ -318,7 +319,7 @@ export function SessionWizard({
         const fresh = await api.getResourceGroup(groupNamespace, draft.groupName, groupCluster)
         if (!current) return
         if (fresh.metadata.uid && draft.groupUID && fresh.metadata.uid !== draft.groupUID) {
-          void message.error('资源组已重建，请重新选择')
+          void message.error(currentMessage('资源组已重建，请重新选择'))
           return
         }
         setUpdatedGroup(fresh)
@@ -341,7 +342,7 @@ export function SessionWizard({
         }
         if (current && bindings.length) setWaitingHelm(false)
       } catch {
-        if (current) void message.warning('未能更新 Helm 绑定，请重试')
+        if (current) void message.warning(currentMessage('未能更新 Helm 绑定，请重试'))
       }
     }
     window.addEventListener('focus', refresh)
@@ -382,7 +383,7 @@ export function SessionWizard({
     enabled: step === 3,
     retry: false,
   })
-  const approvalTableRows = useMemo(() => approvalRows(effectiveDraft), [effectiveDraft])
+  const approvalTableRows = approvalRows(effectiveDraft)
 
   const updateDraft = (updater: (current: SessionWizardDraft) => SessionWizardDraft) => {
     setSubmitError('')
@@ -461,7 +462,7 @@ export function SessionWizard({
   const mismatchedUID = Boolean(knownUID && manualUid.trim() && knownUID !== manualUid.trim())
   const addManualResource = () => {
     if (mismatchedUID) {
-      void message.warning('对象 UID 不一致，请先核对')
+      void message.warning(msg('对象 UID 不一致，请先核对'))
       return
     }
     const name = manualName.trim()
@@ -519,7 +520,7 @@ export function SessionWizard({
   const createMutation = useMutation({
     mutationFn: (input: Parameters<AgentApi['createAgentSession']>[0]) => api.createAgentSession(input),
     onSuccess: (session) => {
-      void message.success(`会话 ${session.metadata.name} 已创建，就绪后可接入 AI`)
+      void message.success(msg('会话 {{0}} 已创建，就绪后可接入 AI', session.metadata.name))
       onCreated?.(session)
     },
     onError: (error) => setSubmitError(userFacingError(error)),
@@ -527,7 +528,7 @@ export function SessionWizard({
   const updateMutation = useMutation({
     mutationFn: (input: Parameters<AgentApi['patchAgentSession']>[0]) => api.patchAgentSession(input),
     onSuccess: (session) => {
-      void message.success(`会话 ${session.metadata.name} 已更新。新增能力需重新签发令牌并更新客户端配置。`)
+      void message.success(msg('会话 {{0}} 已更新。新增能力需重新签发令牌并更新客户端配置。', session.metadata.name))
       onUpdated?.(session)
     },
     onError: (error) => setSubmitError(userFacingError(error)),
@@ -544,7 +545,7 @@ export function SessionWizard({
       (i === 0 && draft.ttl && durationSeconds(draft.ttl) > maxSeconds) ||
       (i === 2 && draft.sandboxEnabled && draft.sandboxTtl && durationSeconds(draft.sandboxTtl) > maxSeconds)
     )
-      return '有效期超过上限，请重新选择'
+      return msg('有效期超过上限，请重新选择')
     return wizardStepProblem(effectiveDraft, i)
   }
   const goNext = () => {
@@ -573,14 +574,14 @@ export function SessionWizard({
       }
     }
     if (step === 3 && (!previewQuery.data || previewQuery.isFetching || previewQuery.isError)) {
-      setSubmitError('请等待生效权限预览完成后再提交')
+      setSubmitError(msg('请等待生效权限预览完成后再提交'))
       return
     }
     setSubmitError('')
     if (mode === 'edit' && sourceSession) {
       const namespace = sourceSession.metadata.namespace || draft.groupNamespace || ''
       if (!namespace) {
-        setSubmitError('缺少会话命名空间，无法保存修改')
+        setSubmitError(msg('缺少会话命名空间，无法保存修改'))
         return
       }
       updateMutation.mutate({
@@ -607,13 +608,14 @@ export function SessionWizard({
 
   const title =
     mode === 'edit'
-      ? `编辑会话 · ${sourceSession?.metadata.name || draft.name || draft.groupName}`
+      ? msg('编辑会话 · {{0}}', sourceSession?.metadata.name || draft.name || draft.groupName)
       : mode === 'rebuild'
-        ? `重建会话 · ${sourceSession?.metadata.name || draft.name}`
+        ? msg('重建会话 · {{0}}', sourceSession?.metadata.name || draft.name)
         : mode === 'clone'
-          ? `克隆会话 · ${sourceSession?.metadata.name || draft.name}`
-          : '新建会话'
-  const submitText = mode === 'edit' ? '保存修改' : mode === 'rebuild' ? '重建会话' : mode === 'clone' ? '克隆会话' : '创建会话'
+          ? msg('克隆会话 · {{0}}', sourceSession?.metadata.name || draft.name)
+          : msg('新建会话')
+  const submitText =
+    mode === 'edit' ? msg('保存修改') : mode === 'rebuild' ? msg('重建会话') : mode === 'clone' ? msg('克隆会话') : msg('创建会话')
   const stepProblem = checkStep(step)
   const previewReady = Boolean(previewQuery.data) && !previewQuery.isFetching && !previewQuery.isError
   const nameLocked = mode === 'rebuild' || mode === 'edit'
@@ -635,17 +637,17 @@ export function SessionWizard({
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button disabled={busy} onClick={close}>
-            取消
+            {msg('取消')}
           </Button>
           <Space wrap>
             {step > 0 ? (
               <Button disabled={busy} onClick={goBack} data-test="wizard-back">
-                上一步
+                {msg('上一步')}
               </Button>
             ) : null}
             {step < 3 ? (
               <Button type="primary" disabled={Boolean(stepProblem)} onClick={goNext} data-test="wizard-next">
-                下一步
+                {msg('下一步')}
               </Button>
             ) : (
               <Button
@@ -663,30 +665,42 @@ export function SessionWizard({
       }
     >
       <div className="grid gap-4">
-        <Steps size="small" current={step} items={STEPS} data-test="wizard-steps" />
+        <Steps
+          size="small"
+          current={step}
+          items={[
+            { title: msg('选择使用范围') },
+            { title: msg('选择使用场景') },
+            { title: msg('配置权限与审批') },
+            { title: msg('确认生效权限') },
+          ]}
+          data-test="wizard-steps"
+        />
         {restricted ? (
           <Alert
             type="info"
             showIcon
-            title="受限工作空间仅支持资源组级只读会话"
-            description="租户级、项目级、日常运维、沙箱、环境开发与 Helm 管理在此工作空间不可用；只读范围仍由资源组与组默认授权约束。"
+            title={msg('受限工作空间仅支持资源组级只读会话')}
+            description={msg(
+              '租户级、项目级、日常运维、沙箱、环境开发与 Helm 管理在此工作空间不可用；只读范围仍由资源组与组默认授权约束。',
+            )}
           />
         ) : null}
         {step === 0 ? (
           <div className="grid gap-3" data-test="wizard-step-scope">
             <div>
-              <Typography.Text strong>会话名称</Typography.Text>
+              <Typography.Text strong>{msg('会话名称')}</Typography.Text>
               <Input
                 className="mt-1"
                 value={draft.name}
                 disabled={nameLocked}
-                placeholder="如 web-daily-ops"
+                placeholder={msg('如 web-daily-ops')}
                 data-test="wizard-name"
                 onChange={(event) => updateDraft((current) => ({ ...current, name: event.target.value }))}
               />
             </div>
             <div>
-              <Typography.Text strong>会话级别</Typography.Text>
+              <Typography.Text strong>{msg('会话级别')}</Typography.Text>
               <div className="mt-1">
                 <Segmented
                   block
@@ -701,13 +715,13 @@ export function SessionWizard({
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
-                <Typography.Text strong>所属租户</Typography.Text>
+                <Typography.Text strong>{msg('所属租户')}</Typography.Text>
                 <Select
                   className="mt-1 w-full"
-                  aria-label="所属租户"
+                  aria-label={msg('所属租户')}
                   value={draft.tenant || undefined}
                   disabled={mode === 'edit' || draft.level === 'Project' || draft.level === 'ResourceGroup'}
-                  placeholder="选择租户"
+                  placeholder={msg('选择租户')}
                   options={(scope.tenants || []).map((tenant) => ({
                     value: tenant.name,
                     label: `${tenant.name}${tenant.uid ? ` · ${tenant.uid}` : ''}`,
@@ -717,13 +731,13 @@ export function SessionWizard({
                 />
               </div>
               <div>
-                <Typography.Text strong>所属项目</Typography.Text>
+                <Typography.Text strong>{msg('所属项目')}</Typography.Text>
                 <Select
                   className="mt-1 w-full"
-                  aria-label="所属项目"
+                  aria-label={msg('所属项目')}
                   value={draft.project || undefined}
                   disabled={mode === 'edit' || draft.level === 'Tenant' || draft.level === 'ResourceGroup'}
-                  placeholder="选择项目"
+                  placeholder={msg('选择项目')}
                   options={(scope.projects || []).map((project) => ({
                     value: project.name,
                     label: `${project.name}${project.uid ? ` · ${project.uid}` : ''}`,
@@ -738,8 +752,8 @@ export function SessionWizard({
                 {!group && !restricted && (
                   <Select
                     className="mb-2 w-full"
-                    aria-label="会话目标空间"
-                    placeholder="选择资源组所在空间"
+                    aria-label={msg('会话目标空间')}
+                    placeholder={msg('选择资源组所在空间')}
                     disabled={mode === 'edit'}
                     value={groupNamespace || undefined}
                     options={scope.namespaces.map((n) => ({ value: n }))}
@@ -757,14 +771,14 @@ export function SessionWizard({
                     }
                   />
                 )}
-                <Typography.Text strong>资源组</Typography.Text>
+                <Typography.Text strong>{msg('资源组')}</Typography.Text>
                 <Select
                   className="mt-1 w-full"
-                  aria-label="资源组"
+                  aria-label={msg('资源组')}
                   value={draft.groupName ? `${draft.groupNamespace}/${draft.groupName}` : undefined}
                   disabled={groupSelectDisabled}
                   loading={groupsQuery.isFetching}
-                  placeholder={groupNamespace ? '选择资源组' : '请先在页面顶部选择空间'}
+                  placeholder={groupNamespace ? msg('选择资源组') : msg('请先在页面顶部选择空间')}
                   options={groupChoices.map((choice) => ({ value: choice.value, label: choice.label }))}
                   onChange={(value) => chooseGroup(String(value || ''))}
                   data-test="wizard-group"
@@ -774,7 +788,7 @@ export function SessionWizard({
                     className="mt-2"
                     type="warning"
                     showIcon
-                    title="资源组列表加载失败"
+                    title={msg('资源组列表加载失败')}
                     description={userFacingError(groupsQuery.error)}
                   />
                 ) : null}
@@ -782,23 +796,27 @@ export function SessionWizard({
             ) : null}
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
-                <Typography.Text strong>有效期</Typography.Text>
+                <Typography.Text strong>{msg('有效期')}</Typography.Text>
                 <Select
                   className="mt-1 w-full"
-                  aria-label="有效期"
+                  aria-label={msg('有效期')}
                   value={draft.ttl}
                   options={ttlOptions}
                   onChange={(value) => updateDraft((current) => ({ ...current, ttl: String(value || '') }))}
                   data-test="wizard-ttl"
                 />
-                <div>最长 24 小时{ttlLimit ? '，组上限 ' + ttlLimit : ''}。不指定时采用平台默认值。</div>
+                <div>
+                  {msg('最长 24 小时')}
+                  {ttlLimit ? msg('，组上限') + ' ' + ttlLimit : ''}
+                  {msg('。不指定时采用平台默认值。')}
+                </div>
               </div>
               <div>
-                <Typography.Text strong>AI 客户端（可选）</Typography.Text>
+                <Typography.Text strong>{msg('AI 客户端（可选）')}</Typography.Text>
                 <Input
                   className="mt-1"
                   value={draft.client}
-                  placeholder="例如 Claude Code；留空使用默认客户端"
+                  placeholder={msg('例如 Claude Code；留空使用默认客户端')}
                   data-test="wizard-client"
                   onChange={(event) => updateDraft((current) => ({ ...current, client: event.target.value }))}
                 />
@@ -809,7 +827,7 @@ export function SessionWizard({
         {step === 1 ? (
           <div className="grid gap-3" data-test="wizard-step-scenario">
             <Typography.Text type="secondary">
-              快捷配置只负责填入资源范围、工具能力与初始审批规则；提交前仍可在下一步调整，最终生效权限以第四步的服务端预览为准。
+              {msg('快捷配置只负责填入资源范围、工具能力与初始审批规则；提交前仍可在下一步调整，最终生效权限以第四步的服务端预览为准。')}
             </Typography.Text>
             <div className="grid gap-2 sm:grid-cols-2" data-test="wizard-quick-configs">
               {quickConfigsForLevel(draft.level).map((config) => {
@@ -834,10 +852,14 @@ export function SessionWizard({
                         draft.quickConfig === 'custom'
                       ) {
                         Modal.confirm({
-                          title: '切换快捷配置？',
-                          content: '将替换工具清单、审批规则和目标选择，包括 ' + draft.resourceRules.length + ' 项对象例外。',
-                          okText: '切换',
-                          cancelText: '保留',
+                          title: msg('切换快捷配置？'),
+                          content:
+                            msg('将替换工具清单、审批规则和目标选择，包括') +
+                            ' ' +
+                            draft.resourceRules.length +
+                            (' ' + msg('项对象例外。')),
+                          okText: msg('切换'),
+                          cancelText: msg('保留'),
                           onOk: change,
                         })
                       } else change()
@@ -845,12 +867,16 @@ export function SessionWizard({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <Typography.Text strong>{config.label}</Typography.Text>
-                      {selected ? <Tag color="processing">已选择</Tag> : null}
+                      {selected ? <Tag color="processing">{msg('已选择')}</Tag> : null}
                     </div>
                     <div className="mt-1 text-xs text-ink-weak">{config.description}</div>
                     <details onClick={(event) => event.stopPropagation()}>
-                      <summary>工具清单（{config.tools.length}）</summary>
-                      <span className="break-all">{config.tools.join('、')}</span>
+                      <summary>
+                        {msg('工具清单（')}
+                        {config.tools.length}
+                        {msg('）')}
+                      </summary>
+                      <span className="break-all">{config.tools.join(msg('、'))}</span>
                     </details>
                   </button>
                 )
@@ -858,18 +884,20 @@ export function SessionWizard({
             </div>
             {selectedQuickConfig?.target === 'environment' ? (
               <div className="rounded-md border border-line-soft p-3" data-test="wizard-environment-targets">
-                <Typography.Text strong>选择环境</Typography.Text>
+                <Typography.Text strong>{msg('选择环境')}</Typography.Text>
                 <div className="mt-1 text-xs text-ink-weak">
-                  会话资源范围将限定为所选环境；普通 Kubernetes 工具、Helm 与沙箱能力默认关闭，环境能力在下一步逐项配置。
+                  {msg('会话资源范围将限定为所选环境；普通 Kubernetes 工具、Helm 与沙箱能力默认关闭，环境能力在下一步逐项配置。')}
                 </div>
                 {environmentChoices.length === 0 ? (
                   <Alert
                     className="mt-2"
                     type="info"
                     showIcon
-                    title={membersQuery.isLoading ? '正在读取资源组成员' : '该资源组没有可选的智能体环境'}
+                    title={membersQuery.isLoading ? msg('正在读取资源组成员') : msg('该资源组没有可选的智能体环境')}
                     description={
-                      membersQuery.isLoading ? undefined : '请先在资源组中添加 AgentEnvironment 成员；也可以返回上一步选择其他快捷配置。'
+                      membersQuery.isLoading
+                        ? undefined
+                        : msg('请先在资源组中添加 AgentEnvironment 成员；也可以返回上一步选择其他快捷配置。')
                     }
                   />
                 ) : (
@@ -877,8 +905,8 @@ export function SessionWizard({
                     className="mt-2 w-full"
                     mode="multiple"
                     allowClear
-                    aria-label="选择环境"
-                    placeholder="选择要开放给会话的环境"
+                    aria-label={msg('选择环境')}
+                    placeholder={msg('选择要开放给会话的环境')}
                     value={selectedEnvironmentNames}
                     options={environmentChoices.map((choice) => ({ value: choice.value, label: choice.label }))}
                     onChange={(values) => chooseEnvironmentTargets(values as string[])}
@@ -896,7 +924,7 @@ export function SessionWizard({
             ) : null}
             {selectedQuickConfig?.target === 'helm' ? (
               <div className="rounded-md border border-line-soft p-3" data-test="wizard-helm-targets">
-                <Typography.Text strong>选择 Helm Release</Typography.Text>
+                <Typography.Text strong>{msg('选择 Helm Release')}</Typography.Text>
                 {draft.groupName && helmChoices.length === 0 ? (
                   <Button
                     type="link"
@@ -912,11 +940,11 @@ export function SessionWizard({
                     }
                     onClick={() => setWaitingHelm(true)}
                   >
-                    另开页面关联，返回后刷新并保留草稿
+                    {msg('另开页面关联，返回后刷新并保留草稿')}
                   </Button>
                 ) : null}
                 <div className="mt-1 text-xs text-ink-weak">
-                  查询、状态、版本、脱敏 Values 与渲染默认允许；升级、回滚与卸载按变更单审批；安装默认不可用。
+                  {msg('查询、状态、版本、脱敏 Values 与渲染默认允许；升级、回滚与卸载按变更单审批；安装默认不可用。')}
                 </div>
                 {helmChoices.length === 0 ? (
                   <Alert
@@ -925,13 +953,13 @@ export function SessionWizard({
                     showIcon
                     title={
                       membersQuery.isLoading || groupsQuery.isLoading
-                        ? '正在读取资源组关联的 Helm Release'
-                        : '该资源组没有关联的 Helm Release'
+                        ? msg('正在读取资源组关联的 Helm Release')
+                        : msg('该资源组没有关联的 Helm Release')
                     }
                     description={
                       membersQuery.isLoading || groupsQuery.isLoading
                         ? undefined
-                        : '请先在资源组详情中关联 Helm Release；也可以返回上一步选择其他快捷配置。'
+                        : msg('请先在资源组详情中关联 Helm Release；也可以返回上一步选择其他快捷配置。')
                     }
                   />
                 ) : (
@@ -939,8 +967,8 @@ export function SessionWizard({
                     className="mt-2 w-full"
                     mode="multiple"
                     allowClear
-                    aria-label="选择 Helm Release"
-                    placeholder="选择要开放给会话的 Helm Release"
+                    aria-label={msg('选择 Helm Release')}
+                    placeholder={msg('选择要开放给会话的 Helm Release')}
                     value={selectedHelmNames}
                     options={helmChoices.map((choice) => ({ value: choice.value, label: choice.label }))}
                     onChange={(values) => chooseHelmTargets(values as string[])}
@@ -954,8 +982,8 @@ export function SessionWizard({
                 className="mt-1"
                 type="warning"
                 showIcon
-                title="资源组成员加载失败"
-                description={`${userFacingError(membersQuery.error)}；环境与资源选择可能不完整。`}
+                title={msg('资源组成员加载失败')}
+                description={msg('{{0}}；环境与资源选择可能不完整。', userFacingError(membersQuery.error))}
               />
             ) : null}
           </div>
@@ -964,12 +992,12 @@ export function SessionWizard({
           <div className="grid gap-4" data-test="wizard-step-config">
             <div>
               {draft.selectionMode === 'Dynamic' && (
-                <Alert type="info" message="沿用动态匹配条件" description={JSON.stringify(draft.dynamicSelection)} />
+                <Alert type="info" message={msg('沿用动态匹配条件')} description={JSON.stringify(draft.dynamicSelection)} />
               )}
               {draft.quickConfig === 'custom' && (
                 <Select
                   mode="multiple"
-                  aria-label="会话工具清单"
+                  aria-label={msg('会话工具清单')}
                   className="mb-3 w-full"
                   value={draft.tools}
                   options={Object.entries(AGENT_TOOL_CAPABILITY)
@@ -978,14 +1006,14 @@ export function SessionWizard({
                   onChange={(tools) => updateDraft((c) => ({ ...c, tools }))}
                 />
               )}
-              <Typography.Text strong>资源访问范围</Typography.Text>
+              <Typography.Text strong>{msg('资源访问范围')}</Typography.Text>
               <div className="mt-1">
                 <Segmented
                   block
                   value={draft.selectionMode}
                   disabled={selectionLocked || draft.selectionMode === 'Dynamic'}
                   options={[
-                    ...(draft.selectionMode === 'Dynamic' ? [{ value: 'Dynamic', label: '动态匹配（保留）' }] : []),
+                    ...(draft.selectionMode === 'Dynamic' ? [{ value: 'Dynamic', label: msg('动态匹配（保留）') }] : []),
                     { value: 'All', label: SESSION_SELECTION_MODE_LABELS.All },
                     { value: 'Explicit', label: SESSION_SELECTION_MODE_LABELS.Explicit },
                   ]}
@@ -1004,8 +1032,8 @@ export function SessionWizard({
               </div>
               <div className="mt-1 text-xs text-ink-weak">
                 {selectionLocked
-                  ? '当前快捷配置已限定目标资源；资源范围仅包含所选目标。'
-                  : '会话范围先于资源组 Baseline 与额外授权生效；空指定资源不会自动回退为全部资源。'}
+                  ? msg('当前快捷配置已限定目标资源；资源范围仅包含所选目标。')
+                  : msg('会话范围先于资源组 Baseline 与额外授权生效；空指定资源不会自动回退为全部资源。')}
               </div>
               {draft.selectionMode === 'Explicit' ? (
                 <div className="mt-2 grid gap-2" data-test="wizard-explicit-selection">
@@ -1014,7 +1042,7 @@ export function SessionWizard({
                       {draft.environmentTargets.length ? (
                         draft.environmentTargets.map((resource) => <Tag key={resourceKey(resource)}>{resourceLabel(resource)}</Tag>)
                       ) : (
-                        <Typography.Text type="warning">尚未选择环境</Typography.Text>
+                        <Typography.Text type="warning">{msg('尚未选择环境')}</Typography.Text>
                       )}
                     </div>
                   ) : targetQuickConfig === 'helm' ? (
@@ -1022,7 +1050,7 @@ export function SessionWizard({
                       {draft.helmTargets.length ? (
                         draft.helmTargets.map((resource) => <Tag key={resourceKey(resource)}>{resourceLabel(resource)}</Tag>)
                       ) : (
-                        <Typography.Text type="warning">尚未选择 Helm Release</Typography.Text>
+                        <Typography.Text type="warning">{msg('尚未选择 Helm Release')}</Typography.Text>
                       )}
                     </div>
                   ) : (
@@ -1030,8 +1058,8 @@ export function SessionWizard({
                       <Select
                         mode="multiple"
                         allowClear
-                        aria-label="选择指定资源"
-                        placeholder={draft.groupName ? '选择资源组成员' : '选择资源组后可从成员中选择，或在下方手动添加'}
+                        aria-label={msg('选择指定资源')}
+                        placeholder={draft.groupName ? msg('选择资源组成员') : msg('选择资源组后可从成员中选择，或在下方手动添加')}
                         value={draft.selectionResources
                           .filter((resource) => memberResources.some((member) => resourceKey(member) === resourceKey(resource)))
                           .map(resourceKey)}
@@ -1042,7 +1070,7 @@ export function SessionWizard({
                       />
                       <div className="flex flex-wrap items-end gap-2">
                         <label className="grid gap-1 text-xs">
-                          <span>资源类型</span>
+                          <span>{msg('资源类型')}</span>
                           <Input
                             value={manualKind}
                             className="!w-36"
@@ -1051,27 +1079,27 @@ export function SessionWizard({
                           />
                         </label>
                         <label className="grid gap-1 text-xs">
-                          <span>资源名称</span>
+                          <span>{msg('资源名称')}</span>
                           <Input
                             value={manualName}
                             className="!w-44"
-                            placeholder="输入对象名称"
+                            placeholder={msg('输入对象名称')}
                             onChange={(event) => setManualName(event.target.value)}
                             data-test="wizard-manual-name"
                           />
                         </label>
                         <label className="grid gap-1 text-xs">
-                          <span>对象 UID</span>
+                          <span>{msg('对象 UID')}</span>
                           <Input
                             value={manualUid}
                             className="!w-52"
-                            placeholder="显式范围需按 UID 绑定"
+                            placeholder={msg('显式范围需按 UID 绑定')}
                             onChange={(event) => setManualUid(event.target.value)}
                             data-test="wizard-manual-uid"
                           />
                         </label>
                         <Button disabled={!knownUID} onClick={() => setManualUid(knownUID || '')}>
-                          按名称填入 UID
+                          {msg('按名称填入 UID')}
                         </Button>
                         <Button
                           disabled={mismatchedUID}
@@ -1079,16 +1107,21 @@ export function SessionWizard({
                           onClick={addManualResource}
                           data-test="wizard-add-resource"
                         >
-                          添加资源
+                          {msg('添加资源')}
                         </Button>
                       </div>
                       {mismatchedUID ? (
                         <Alert
                           type="warning"
-                          title={'填写 UID ' + manualUid + '，当前 UID ' + knownUID + '。同名对象可能已重建，请核对。'}
+                          title={
+                            msg('填写 UID') + ' ' + manualUid + (msg('，当前 UID') + ' ') + knownUID + msg('。同名对象可能已重建，请核对。')
+                          }
                         />
                       ) : null}
-                      <p>当前组含 {membersQuery.data?.derived?.length ?? 0} 项自动纳入的下级对象。请在组成员清单核对上级及关联范围。</p>
+                      <p>
+                        {msg('当前组含')} {membersQuery.data?.derived?.length ?? 0}{' '}
+                        {msg('项自动纳入的下级对象。请在组成员清单核对上级及关联范围。')}
+                      </p>
                       {draft.selectionResources.length > 0 ? (
                         <div className="flex flex-wrap gap-1" data-test="wizard-selected-resources">
                           {draft.selectionResources.map((resource) => (
@@ -1111,10 +1144,10 @@ export function SessionWizard({
               ) : null}
             </div>
             <div>
-              <Typography.Text strong>默认审批方式</Typography.Text>
+              <Typography.Text strong>{msg('默认审批方式')}</Typography.Text>
               <Select
                 className="mt-1 w-full"
-                aria-label="默认审批方式"
+                aria-label={msg('默认审批方式')}
                 value={draft.approvalDefault}
                 options={SESSION_APPROVAL_ACTION_OPTIONS.map((option) => ({
                   value: option.value,
@@ -1124,23 +1157,23 @@ export function SessionWizard({
                 data-test="wizard-approval-default"
               />
               <div className="mt-1 text-xs text-ink-weak">
-                未命中资源类型或具体资源规则时使用；明确禁止与强制审批不可被更具体的规则降级。
+                {msg('未命中资源类型或具体资源规则时使用；明确禁止与强制审批不可被更具体的规则降级。')}
               </div>
             </div>
             <div>
-              <Typography.Text strong>按资源类型配置审批</Typography.Text>
+              <Typography.Text strong>{msg('按资源类型配置审批')}</Typography.Text>
               <Table<ApprovalRow>
                 className="mt-2"
                 rowKey={(row) => `${row.kind}/${row.operation}`}
                 dataSource={approvalTableRows}
                 pagination={false}
                 size="small"
-                locale={{ emptyText: '当前能力没有可配置的资源类型' }}
+                locale={{ emptyText: msg('当前能力没有可配置的资源类型') }}
                 columns={[
-                  { title: '资源类型', dataIndex: 'kind', width: 160 },
-                  { title: '操作', dataIndex: 'label', width: 140 },
+                  { title: msg('资源类型'), dataIndex: 'kind', width: 160 },
+                  { title: msg('操作'), dataIndex: 'label', width: 140 },
                   {
-                    title: '审批方式',
+                    title: msg('审批方式'),
                     key: 'action',
                     render: (_, row) => (
                       <span data-test={`wizard-approval-${row.kind}-${row.operation}`}>
@@ -1148,9 +1181,9 @@ export function SessionWizard({
                           {draft.kindRules.some(
                             (rule) => rule.kind === row.kind && (!rule.operations?.length || rule.operations.includes(row.operation)),
                           )
-                            ? '类型规则'
-                            : '默认规则'}{' '}
-                          · 禁止和管理员强制审批优先
+                            ? msg('类型规则')
+                            : msg('默认规则')}{' '}
+                          {msg('· 禁止和管理员强制审批优先')}
                         </small>
                         {draft.resourceRules.some((rule) => rule.kind === row.kind && rule.operations?.includes(row.operation)) ? (
                           <Button
@@ -1160,13 +1193,13 @@ export function SessionWizard({
                               requestAnimationFrame(() => document.querySelector('[data-test="wizard-resource-rules"]')?.scrollIntoView?.())
                             }}
                           >
-                            核对 UID 例外
+                            {msg('核对 UID 例外')}
                           </Button>
                         ) : null}
                         <Select
                           size="small"
                           className="!min-w-40"
-                          aria-label={`${row.kind} ${row.label} 审批方式`}
+                          aria-label={msg('{{0}} {{1}} 审批方式', row.kind, row.label)}
                           value={row.action}
                           options={row.actions.map((action) => ({
                             value: action,
@@ -1185,10 +1218,11 @@ export function SessionWizard({
               />
               {draft.capabilities.includes('environment') ? (
                 <div className="mt-3 rounded-md border border-line-soft p-3" data-test="wizard-environment-capabilities">
-                  <Typography.Text strong>环境能力</Typography.Text>
+                  <Typography.Text strong>{msg('环境能力')}</Typography.Text>
                   <div className="mt-1 text-xs text-ink-weak">
-                    环境作为整体资源管理；Shell 属于高权限能力，允许执行任意命令可能间接具备修改文件和进程管理能力。
-                    环境内修改不会绕过资源组环境上限。
+                    {msg(
+                      '环境作为整体资源管理；Shell 属于高权限能力，允许执行任意命令可能间接具备修改文件和进程管理能力。 环境内修改不会绕过资源组环境上限。',
+                    )}
                   </div>
                   <div className="mt-2 grid gap-2 sm:grid-cols-2">
                     {ENVIRONMENT_CAPABILITY_OPTIONS.map((option) => (
@@ -1216,15 +1250,15 @@ export function SessionWizard({
                       checked={draft.sandboxEnabled}
                       onChange={(event) => updateDraft((current) => ({ ...current, sandboxEnabled: event.target.checked }))}
                     >
-                      启用独立沙箱（此配置必需，切换配置可关闭）
+                      {msg('启用独立沙箱（此配置必需，切换配置可关闭）')}
                     </Checkbox>
                   </span>
                   <div className="mt-1 text-xs text-ink-weak">
-                    沙箱是资源组级会话的独立能力，与直接操作资格分开；会话有效期与沙箱有效期彼此独立。
+                    {msg('沙箱是资源组级会话的独立能力，与直接操作资格分开；会话有效期与沙箱有效期彼此独立。')}
                   </div>
                   <Select
                     className="mt-2 !w-48"
-                    aria-label="沙箱有效期"
+                    aria-label={msg('沙箱有效期')}
                     value={draft.sandboxTtl}
                     disabled={!draft.sandboxEnabled || restricted}
                     options={ttlOptions}
@@ -1236,21 +1270,23 @@ export function SessionWizard({
             </div>
             <div>
               <Button type="link" className="!px-0" onClick={() => setAdvancedOpen((value) => !value)} data-test="wizard-advanced-toggle">
-                {advancedOpen ? '收起高级设置' : '展开高级设置'}
+                {advancedOpen ? msg('收起高级设置') : msg('展开高级设置')}
               </Button>
               {advancedOpen ? (
                 <div className="mt-2 grid gap-3 rounded-md border border-line-soft p-3" data-test="wizard-advanced">
                   <div>
-                    <Typography.Text strong>具体资源审批例外</Typography.Text>
+                    <Typography.Text strong>{msg('具体资源审批例外')}</Typography.Text>
                     <div className="mt-1 text-xs text-ink-weak">
-                      同一资源类型可添加多个具体对象例外；明确禁止不可被覆盖。规则以对象 UID 绑定，对象删除后同名重建不会继承旧规则。
+                      {msg(
+                        '同一资源类型可添加多个具体对象例外；明确禁止不可被覆盖。规则以对象 UID 绑定，对象删除后同名重建不会继承旧规则。',
+                      )}
                     </div>
                     <div className="mt-2 grid gap-2">
                       <Select
                         allowClear
                         className="w-full"
-                        aria-label="从已选资源选择具体对象"
-                        placeholder="从已选资源中选择（可留空直接填写 UID）"
+                        aria-label={msg('从已选资源选择具体对象')}
+                        placeholder={msg('从已选资源中选择（可留空直接填写 UID）')}
                         value={ruleResourceKey || undefined}
                         options={explicitResources.map((resource) => ({
                           value: resourceKey(resource),
@@ -1261,20 +1297,20 @@ export function SessionWizard({
                       />
                       <div className="flex flex-wrap items-end gap-2">
                         <label className="grid gap-1 text-xs">
-                          <span>对象 UID</span>
+                          <span>{msg('对象 UID')}</span>
                           <Input
                             value={ruleUid}
                             className="!w-64"
-                            placeholder="填写具体对象 UID"
+                            placeholder={msg('填写具体对象 UID')}
                             onChange={(event) => setRuleUid(event.target.value)}
                             data-test="wizard-rule-uid"
                           />
                         </label>
                         <label className="grid gap-1 text-xs">
-                          <span>操作</span>
+                          <span>{msg('操作')}</span>
                           <Select
                             className="!w-40"
-                            aria-label="具体资源操作"
+                            aria-label={msg('具体资源操作')}
                             value={ruleOperation}
                             options={Object.entries(SESSION_APPROVAL_OPERATION_LABELS).map(([value, label]) => ({
                               value,
@@ -1284,10 +1320,10 @@ export function SessionWizard({
                           />
                         </label>
                         <label className="grid gap-1 text-xs">
-                          <span>审批方式</span>
+                          <span>{msg('审批方式')}</span>
                           <Select
                             className="!w-36"
-                            aria-label="具体资源审批方式"
+                            aria-label={msg('具体资源审批方式')}
                             value={ruleAction}
                             options={SESSION_APPROVAL_ACTION_OPTIONS.map((option) => ({
                               value: option.value,
@@ -1302,7 +1338,7 @@ export function SessionWizard({
                           onClick={addApprovalResourceRule}
                           data-test="wizard-add-resource-rule"
                         >
-                          添加规则
+                          {msg('添加规则')}
                         </Button>
                       </div>
                     </div>
@@ -1314,8 +1350,8 @@ export function SessionWizard({
                             className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line-soft px-2 py-1 text-xs"
                           >
                             <span>
-                              {rule.kind || '资源'} / {rule.name || rule.uid} · UID {rule.uid} ·{' '}
-                              {(rule.operations || []).map((operation) => SESSION_APPROVAL_OPERATION_LABELS[operation]).join('、')} ·{' '}
+                              {rule.kind || msg('资源')} / {rule.name || rule.uid} · UID {rule.uid} ·{' '}
+                              {(rule.operations || []).map((operation) => SESSION_APPROVAL_OPERATION_LABELS[operation]).join(msg('、'))} ·{' '}
                               {SESSION_APPROVAL_ACTION_LABELS[rule.action]}
                             </span>
                             <Button
@@ -1325,7 +1361,7 @@ export function SessionWizard({
                               icon={<Trash2 size={12} />}
                               onClick={() => updateDraft((current) => removeResourceRule(current, resourceRuleKey(rule)))}
                             >
-                              移除
+                              {msg('移除')}
                             </Button>
                           </li>
                         ))}
@@ -1342,11 +1378,11 @@ export function SessionWizard({
             <div className="rounded-md border border-line-soft p-3" data-test="wizard-preview-summary">
               <div className="grid gap-1 text-sm">
                 <div>
-                  <Typography.Text type="secondary">会话名称：</Typography.Text>
+                  <Typography.Text type="secondary">{msg('会话名称：')}</Typography.Text>
                   <Typography.Text strong>{draft.name.trim() || '—'}</Typography.Text>
                 </div>
                 <div>
-                  <Typography.Text type="secondary">级别与作用域：</Typography.Text>
+                  <Typography.Text type="secondary">{msg('级别与作用域：')}</Typography.Text>
                   <Typography.Text>
                     {SESSION_SCOPE_LEVELS.find((level) => level.value === draft.level)?.label || draft.level}
                     {' · '}
@@ -1358,30 +1394,30 @@ export function SessionWizard({
                   </Typography.Text>
                 </div>
                 <div>
-                  <Typography.Text type="secondary">有效期：</Typography.Text>
-                  <Typography.Text>{draft.ttl || '平台默认'}</Typography.Text>
+                  <Typography.Text type="secondary">{msg('有效期：')}</Typography.Text>
+                  <Typography.Text>{draft.ttl || msg('平台默认')}</Typography.Text>
                 </div>
                 <div>
-                  <Typography.Text type="secondary">资源范围：</Typography.Text>
+                  <Typography.Text type="secondary">{msg('资源范围：')}</Typography.Text>
                   <Typography.Text>
                     {draft.selectionMode === 'Explicit'
                       ? explicitResources.length
-                        ? explicitResources.map(resourceLabel).join('、')
-                        : '仅指定资源（空）'
+                        ? explicitResources.map(resourceLabel).join(msg('、'))
+                        : msg('仅指定资源（空）')
                       : draft.selectionMode === 'Dynamic'
-                        ? '动态匹配 ' + JSON.stringify(draft.dynamicSelection)
+                        ? msg('动态匹配') + ' ' + JSON.stringify(draft.dynamicSelection)
                         : SESSION_SELECTION_MODE_LABELS.All}
                   </Typography.Text>
                 </div>
                 <div>
-                  <Typography.Text type="secondary">能力：</Typography.Text>
+                  <Typography.Text type="secondary">{msg('能力：')}</Typography.Text>
                   <span className="inline-flex flex-wrap gap-1 align-middle">
                     {draft.capabilities.map((capability) => (
                       <Tag key={capability}>{SESSION_CAPABILITY_LABELS[capability] || capability}</Tag>
                     ))}
                     {draft.environmentCapabilities.map((capability) => (
                       <Tag key={`env-${capability}`}>
-                        环境 · {ENVIRONMENT_CAPABILITY_OPTIONS.find((option) => option.value === capability)?.label || capability}
+                        {msg('环境 ·')} {ENVIRONMENT_CAPABILITY_OPTIONS.find((option) => option.value === capability)?.label || capability}
                       </Tag>
                     ))}
                   </span>
@@ -1389,7 +1425,7 @@ export function SessionWizard({
               </div>
             </div>
             <Typography.Text type="secondary" className="text-xs">
-              以下权限预览由后端依据当前配置、资源组与上级限制实际计算；前端不自行推断。
+              {msg('以下权限预览由后端依据当前配置、资源组与上级限制实际计算；前端不自行推断。')}
             </Typography.Text>
             <SessionEffectivePreview
               preview={previewQuery.data}
@@ -1399,22 +1435,24 @@ export function SessionWizard({
             />
           </div>
         ) : null}
-        {mode === 'edit' && <Alert type="info" message="编辑时范围固定。要更换作用域，请从原会话选择克隆。" />}
+        {mode === 'edit' && <Alert type="info" message={msg('编辑时范围固定。要更换作用域，请从原会话选择克隆。')} />}
         {step === 3 && sourceSession && (
           <Alert
             type="info"
             message={sourceSession.metadata.name + ' → ' + draft.name}
             description={
-              (mode === 'rebuild' ? '将替换原终态会话。' : mode === 'clone' ? '保留原会话。' : '更新当前会话。') +
-              '修改审批策略 · ' +
-              JSON.stringify(previewSpec.modificationApproval || '按新审批规则')
+              (mode === 'rebuild' ? msg('将替换原终态会话。') : mode === 'clone' ? msg('保留原会话。') : msg('更新当前会话。')) +
+              (msg('修改审批策略 ·') + ' ') +
+              JSON.stringify(previewSpec.modificationApproval || msg('按新审批规则'))
             }
           />
         )}
         {stepProblem ? (
-          <Alert type="warning" showIcon title="当前步骤尚不能继续" description={stepProblem} data-test="wizard-step-problem" />
+          <Alert type="warning" showIcon title={msg('当前步骤尚不能继续')} description={stepProblem} data-test="wizard-step-problem" />
         ) : null}
-        {submitError ? <Alert type="error" showIcon title="会话配置未完成" description={submitError} data-test="wizard-error" /> : null}
+        {submitError ? (
+          <Alert type="error" showIcon title={msg('会话配置未完成')} description={submitError} data-test="wizard-error" />
+        ) : null}
       </div>
     </Modal>
   )

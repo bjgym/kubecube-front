@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { matchRequest } from '@/domain/approval-search'
 import { modificationReviewLinks } from '@/domain/agent-permission-impact'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -63,101 +64,119 @@ function isSessionPolicyRef(ref: AgentObjectRef | undefined, sessionRef: AgentOb
 }
 
 function actionButtonLabel(action: ModificationViewAction, willExecute: boolean): string {
-  if (action === 'escalate') return '向管理员申请'
-  if (action === 'consent') return willExecute ? '同意并执行' : '同意'
-  if (action === 'approve') return willExecute ? '批准并执行' : '批准'
-  if (action === 'reject') return '拒绝'
-  return '取消申请'
+  if (action === 'escalate') return msg('向管理员申请')
+  if (action === 'consent') return willExecute ? msg('同意并执行') : msg('同意')
+  if (action === 'approve') return willExecute ? msg('批准并执行') : msg('批准')
+  if (action === 'reject') return msg('拒绝')
+  return msg('取消申请')
 }
 
 function confirmButtonLabel(action: ModificationViewAction, willExecute: boolean): string {
-  if (action === 'escalate') return '确认向管理员申请'
-  if (action === 'consent') return willExecute ? '确认同意并执行' : '确认同意'
-  if (action === 'approve') return willExecute ? '确认批准并执行' : '确认批准'
-  if (action === 'reject') return '确认拒绝'
-  return '确认取消'
+  if (action === 'escalate') return msg('确认向管理员申请')
+  if (action === 'consent') return willExecute ? msg('确认同意并执行') : msg('确认同意')
+  if (action === 'approve') return willExecute ? msg('确认批准并执行') : msg('确认批准')
+  if (action === 'reject') return msg('确认拒绝')
+  return msg('确认取消')
 }
 
 function confirmTitle(action: ModificationViewAction, willExecute: boolean): string {
-  if (action === 'escalate') return '确认转交这次修改申请'
-  if (action === 'consent') return willExecute ? '确认所有者同意并立即执行' : '确认所有者同意'
-  if (action === 'approve') return willExecute ? '确认最终审批并立即执行' : '确认记录审批'
-  if (action === 'reject') return '确认拒绝修改申请'
-  return '确认取消修改申请'
+  if (action === 'escalate') return msg('确认转交这次修改申请')
+  if (action === 'consent') return willExecute ? msg('确认所有者同意并立即执行') : msg('确认所有者同意')
+  if (action === 'approve') return willExecute ? msg('确认最终审批并立即执行') : msg('确认记录审批')
+  if (action === 'reject') return msg('确认拒绝修改申请')
+  return msg('确认取消修改申请')
 }
 
 function confirmDescription(action: ModificationViewAction, view: AgentModificationRequestView): string {
   if (action === 'escalate') {
-    return '你没有本次修改所需的权限。确认后，有权处理的目标范围管理员将看到申请原因、目标和修改内容。转交时不会修改资源，管理员批准后才会执行一次。'
+    return msg(
+      '你没有本次修改所需的权限。确认后，有权处理的目标范围管理员将看到申请原因、目标和修改内容。转交时不会修改资源，管理员批准后才会执行一次。',
+    )
   }
   if (action === 'consent' || action === 'approve') {
     if (view.willExecute) {
-      return '确认后会记录你的决定，并立即以你的身份对目标执行一次已绑定的 Kubernetes 写入。平台不会自动重试。写入成功后，工作负载可能仍在滚动更新。'
+      return msg(
+        '确认后会记录你的决定，并立即以你的身份对目标执行一次已绑定的 Kubernetes 写入。平台不会自动重试。写入成功后，工作负载可能仍在滚动更新。',
+      )
     }
-    return '本次只记录你的决定，不会执行 Kubernetes 写入。请留意申请状态。'
+    return msg('本次只记录你的决定，不会执行 Kubernetes 写入。请留意申请状态。')
   }
   if (action === 'reject') {
     return view.request.status?.phase === 'PendingUser'
-      ? '确认后记录所有者拒绝并使申请进入 Rejected；目标不会被修改。'
-      : '确认后记录审批拒绝并使申请进入 Rejected；目标不会被修改。'
+      ? msg('确认后记录所有者拒绝并使申请进入 Rejected；目标不会被修改。')
+      : msg('确认后记录审批拒绝并使申请进入 Rejected；目标不会被修改。')
   }
-  return '确认后申请进入 Cancelled，不能重新打开，也不会执行任何 Kubernetes 写入。'
+  return msg('确认后申请进入 Cancelled，不能重新打开，也不会执行任何 Kubernetes 写入。')
 }
 
 function AccessTag({ view }: { view: AgentModificationRequestView }) {
+  const msg = useMessage()
+
   if (view.request.status?.defaultApproval) {
     return (
       <Tag color={toneTagColor('info')} icon={<ShieldCheck size={12} />} data-test={`default-approval-tag-${view.request.metadata.name}`}>
-        默认审批通过
+        {msg('默认审批通过')}
       </Tag>
     )
   }
   if (view.decidable) {
     return (
       <Tag color={toneTagColor('success')} icon={<CheckCircle2 size={12} />}>
-        可操作
+        {msg('可操作')}
       </Tag>
     )
   }
   if (view.access === 'readonly') {
     return (
       <Tag color={toneTagColor('info')} icon={<Eye size={12} />}>
-        只读可见
+        {msg('只读可见')}
       </Tag>
     )
   }
-  return <Tag>不可见</Tag>
+  return <Tag>{msg('不可见')}</Tag>
 }
 
 /** The exact record and bound write a confirmation names, so an action cannot hit a near neighbour. */
 function ModificationIdentity({ view }: { view: AgentModificationRequestView }) {
+  const msg = useMessage()
+
   const target = view.request.spec.target
   return (
     <div className="mt-3 rounded-md border border-line-soft bg-surface-soft p-3 text-xs">
       <div>
-        申请：<Typography.Text code>{view.request.metadata.name}</Typography.Text>
+        {msg('申请：')}
+        <Typography.Text code>{view.request.metadata.name}</Typography.Text>
       </div>
       <div className="mt-1">
-        目标：<Typography.Text code>{`${target.cluster}/${target.namespace}/${target.kind}/${target.name}`}</Typography.Text>
+        {msg('目标：')}
+        <Typography.Text code>{`${target.cluster}/${target.namespace}/${target.kind}/${target.name}`}</Typography.Text>
       </div>
       <div className="mt-1">
-        操作：{modificationToolLabel(view.request.spec.operation.tool)}；{view.request.spec.preview.summary}
+        {msg('操作：')}
+        {modificationToolLabel(view.request.spec.operation.tool)}
+        {msg('；')}
+        {view.request.spec.preview.summary}
       </div>
       <div className="mt-1 break-all">
-        申请摘要：<Typography.Text code>{view.request.spec.requestDigest}</Typography.Text>
+        {msg('申请摘要：')}
+        <Typography.Text code>{view.request.spec.requestDigest}</Typography.Text>
       </div>
     </div>
   )
 }
 
 function FieldChanges({ view }: { view: AgentModificationRequestView }) {
+  const msg = useMessage()
+
   const changes = view.request.spec.preview.changes || []
   if (!changes.length) return null
   return (
     <div className="mt-2 flex flex-wrap gap-1.5">
       {changes.map((change) => (
         <Tag key={`${change.field}-${change.from}-${change.to}`}>
-          <span className="font-mono">{change.field}</span>：{change.from || '∅'} → {change.to || '∅'}
+          <span className="font-mono">{change.field}</span>
+          {msg('：')}
+          {change.from || '∅'} → {change.to || '∅'}
         </Tag>
       ))}
     </div>
@@ -183,15 +202,17 @@ function executionTone(outcome: string | undefined): 'success' | 'error' | 'warn
 }
 
 function executionTitle(outcome: string | undefined): string {
-  if (outcome === 'Applied') return '已执行一次'
-  if (outcome === 'Failed') return '执行失败'
-  if (outcome === 'Unknown') return '执行结果未知'
-  return '正在执行'
+  if (outcome === 'Applied') return msg('已执行一次')
+  if (outcome === 'Failed') return msg('执行失败')
+  if (outcome === 'Unknown') return msg('执行结果未知')
+  return msg('正在执行')
 }
 
 function ApprovalsLedger({ view }: { view: AgentModificationRequestView }) {
+  const msg = useMessage()
+
   const approvals = view.request.status?.approvals || []
-  if (!approvals.length) return <Typography.Text type="secondary">尚无审批记录</Typography.Text>
+  if (!approvals.length) return <Typography.Text type="secondary">{msg('尚无审批记录')}</Typography.Text>
   return (
     <div className="flex flex-col gap-1">
       {approvals.map((approval, index) => (
@@ -210,6 +231,8 @@ function ApprovalsLedger({ view }: { view: AgentModificationRequestView }) {
 }
 
 function TechnicalDetails({ api, view }: { api: AgentApi; view: AgentModificationRequestView }) {
+  const msg = useMessage()
+
   const [open, setOpen] = useState(false)
   const namespace = view.request.metadata.namespace || ''
   const name = view.request.metadata.name
@@ -231,29 +254,33 @@ function TechnicalDetails({ api, view }: { api: AgentApi; view: AgentModificatio
           label: (
             <span className="inline-flex items-center gap-1.5">
               <FileCode2 size={13} />
-              技术详情：提交时对象 YAML 与差异（只读）
+              {msg('技术详情：提交时对象 YAML 与差异（只读）')}
             </span>
           ),
           children: technical.isPending ? (
             <Space>
               <Spin size="small" />
-              <Typography.Text type="secondary">正在读取提交时保存的只读技术快照…</Typography.Text>
+              <Typography.Text type="secondary">{msg('正在读取提交时保存的只读技术快照…')}</Typography.Text>
             </Space>
           ) : technical.isError ? (
             <Alert
               type={technical.error instanceof ApiError && technical.error.status === 403 ? 'warning' : 'info'}
               showIcon
-              title={technical.error instanceof ApiError && technical.error.status === 403 ? '当前身份无权查看技术详情' : '技术快照不可用'}
+              title={
+                technical.error instanceof ApiError && technical.error.status === 403
+                  ? msg('当前身份无权查看技术详情')
+                  : msg('技术快照不可用')
+              }
               description={
                 technical.error instanceof ApiError && technical.error.status === 403
-                  ? '技术快照按目标对象的实时读取权限控制；请确认你对目标工作负载有读取权限，或联系目标范围管理员。'
-                  : `${userFacingError(technical.error)}。申请摘要与字段变化仍是本页的审批依据。`
+                  ? msg('技术快照按目标对象的实时读取权限控制；请确认你对目标工作负载有读取权限，或联系目标范围管理员。')
+                  : msg('{{0}}。申请摘要与字段变化仍是本页的审批依据。', userFacingError(technical.error))
               }
             />
           ) : technical.data ? (
             <TechnicalSnapshot technical={technical.data} />
           ) : (
-            <Typography.Text type="secondary">没有可显示的技术内容。</Typography.Text>
+            <Typography.Text type="secondary">{msg('没有可显示的技术内容。')}</Typography.Text>
           ),
         },
       ]}
@@ -262,6 +289,8 @@ function TechnicalDetails({ api, view }: { api: AgentApi; view: AgentModificatio
 }
 
 function TechnicalSnapshot({ technical }: { technical: AgentModificationTechnical }) {
+  const msg = useMessage()
+
   const snapshot = technical.snapshot
   return (
     <div data-test="modification-technical">
@@ -271,20 +300,20 @@ function TechnicalSnapshot({ technical }: { technical: AgentModificationTechnica
           className="mb-3"
           type="warning"
           showIcon
-          title="快照已截断"
-          description="对象过大，技术快照只保留了部分内容；摘要和字段变化仍来自提交时的服务端预览。"
+          title={msg('快照已截断')}
+          description={msg('对象过大，技术快照只保留了部分内容；摘要和字段变化仍来自提交时的服务端预览。')}
         />
       ) : null}
-      <div className="text-xs font-semibold text-ink">提交时 YAML（规范化，不含 Secret 内容）</div>
+      <div className="text-xs font-semibold text-ink">{msg('提交时 YAML（规范化，不含 Secret 内容）')}</div>
       <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-surface-soft p-3 text-xs">
-        {snapshot.before || '（无 YAML 内容）'}
+        {snapshot.before || msg('（无 YAML 内容）')}
       </pre>
-      <div className="mt-3 text-xs font-semibold text-ink">拟执行差异</div>
+      <div className="mt-3 text-xs font-semibold text-ink">{msg('拟执行差异')}</div>
       <pre
         className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-surface-soft p-3 text-xs"
         data-test="modification-technical-diff"
       >
-        {snapshot.diff || '（无差异内容）'}
+        {snapshot.diff || msg('（无差异内容）')}
       </pre>
     </div>
   )
@@ -296,6 +325,8 @@ function PhaseBadge({ view }: { view: AgentModificationRequestView }) {
 }
 
 function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRequestView }) {
+  const msg = useMessage()
+
   const target = view.request.spec.target
   const links = modificationReviewLinks(target, view.request.metadata.name)
   const status = view.request.status || {}
@@ -306,7 +337,7 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
   const descriptionItems = [
     {
       key: 'target',
-      label: '绑定目标',
+      label: msg('绑定目标'),
       children: (
         <>
           <Typography.Text code>{`${target.cluster}/${target.namespace}/${target.kind}/${target.name}`}</Typography.Text>
@@ -316,26 +347,28 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
         </>
       ),
     },
-    { key: 'requester', label: '发起会话与所有者', children: `${view.request.spec.sessionRef.name} · ${requesterOf(view)}` },
+    { key: 'requester', label: msg('发起会话与所有者'), children: `${view.request.spec.sessionRef.name} · ${requesterOf(view)}` },
     {
       key: 'scope',
-      label: '租户 / 项目',
+      label: msg('租户 / 项目'),
       children: `${view.tenant || '—'} / ${view.project || '—'}`,
     },
     ...(defaultApproval
       ? [
           {
             key: 'defaultApproval',
-            label: '默认审批',
+            label: msg('默认审批'),
             children: (
               <div>
-                会话策略 <Typography.Text code>{policyRefLabel(defaultApproval.policy)}</Typography.Text>（会话 UID{' '}
-                <Typography.Text code>{defaultApproval.policy.uid || '—'}</Typography.Text>）· 工具「
-                {modificationToolLabel(defaultApproval.tool)}」· 所有者/执行人{' '}
-                <Typography.Text code>{defaultApproval.owner || '—'}</Typography.Text> · {formatDate(defaultApproval.at)}
+                {msg('会话策略')} <Typography.Text code>{policyRefLabel(defaultApproval.policy)}</Typography.Text>
+                {msg('（会话 UID')} <Typography.Text code>{defaultApproval.policy.uid || '—'}</Typography.Text>
+                {msg('）· 工具「')}
+                {modificationToolLabel(defaultApproval.tool)}
+                {msg('」· 所有者/执行人')} <Typography.Text code>{defaultApproval.owner || '—'}</Typography.Text> ·{' '}
+                {formatDate(defaultApproval.at)}
                 {defaultApproval.digest ? (
                   <div className="mt-1 break-all text-xs text-ink-weak">
-                    摘要 <Typography.Text code>{defaultApproval.digest}</Typography.Text>
+                    {msg('摘要')} <Typography.Text code>{defaultApproval.digest}</Typography.Text>
                   </div>
                 ) : null}
               </div>
@@ -345,14 +378,14 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
       : [
           {
             key: 'quorum',
-            label: '审批进度',
+            label: msg('审批进度'),
             children: (
               <>
                 {status.consent
-                  ? `${status.consent.user}（${status.consent.decision === 'reject' ? '已拒绝' : status.escalation?.reason === 'OwnerRequested' ? '已转交' : '已同意'}，${formatDate(status.consent.at)}）`
-                  : '会话所有者尚未确认'}
+                  ? `${status.consent.user}（${status.consent.decision === 'reject' ? msg('已拒绝') : status.escalation?.reason === 'OwnerRequested' ? msg('已转交') : msg('已同意')}，${formatDate(status.consent.at)}）`
+                  : msg('会话所有者尚未确认')}
                 <div>
-                  审批 {approvals.length} / {required}
+                  {msg('审批')} {approvals.length} / {required}
                 </div>
               </>
             ),
@@ -360,45 +393,45 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
         ]),
     {
       key: 'deadline',
-      label: defaultApproval ? '决策期限' : '绝对决策期限',
+      label: defaultApproval ? msg('决策期限') : msg('绝对决策期限'),
       children: status.decisionDeadline ? formatDate(status.decisionDeadline) : '—',
     },
     ...(defaultApproval
       ? [
           {
             key: 'approvals',
-            label: '管理员审批台账',
-            children: '无需人工审批：默认审批通过，无所有者同意与管理员审批记录。',
+            label: msg('管理员审批台账'),
+            children: msg('无需人工审批：默认审批通过，无所有者同意与管理员审批记录。'),
           },
         ]
-      : [{ key: 'approvals', label: '审批记录', children: <ApprovalsLedger view={view} /> }]),
+      : [{ key: 'approvals', label: msg('审批记录'), children: <ApprovalsLedger view={view} /> }]),
     {
       key: 'escalation',
-      label: '转交记录',
+      label: msg('转交记录'),
       children: status.escalation ? `${modificationReasonLabel(status.escalation.reason)} · ${formatDate(status.escalation.at)}` : '—',
     },
     {
       key: 'policies',
-      label: '适用策略',
+      label: msg('适用策略'),
       children: status.policies?.length
         ? status.policies
             .map((ref) =>
               isSessionPolicyRef(ref, view.request.spec.sessionRef)
-                ? `会话策略 ${policyRefLabel(ref)}（UID ${ref.uid || '—'}）`
-                : `管理员策略 ${policyRefLabel(ref)}`,
+                ? msg('会话策略 {{0}}（UID {{1}}）', policyRefLabel(ref), ref.uid || '—')
+                : msg('管理员策略 {{0}}', policyRefLabel(ref)),
             )
-            .join('、')
-        : '无（默认人工审批，决策期限 15 分钟）',
+            .join(msg('、'))
+        : msg('无（默认人工审批，决策期限 15 分钟）'),
     },
-    { key: 'rejectedBy', label: '策略拒绝来源', children: status.rejectedByPolicy ? policyRefLabel(status.rejectedByPolicy) : '—' },
+    { key: 'rejectedBy', label: msg('策略拒绝来源'), children: status.rejectedByPolicy ? policyRefLabel(status.rejectedByPolicy) : '—' },
     {
       key: 'digest',
-      label: '内容摘要与请求标识',
+      label: msg('内容摘要与请求标识'),
       children: (
         <span className="break-all">
           <Typography.Text code>{view.request.spec.requestDigest}</Typography.Text>
           <span className="ml-2 text-xs text-ink-weak">
-            幂等键 {view.request.spec.idempotencyKey} · 版本 {view.request.spec.operation.version}
+            {msg('幂等键')} {view.request.spec.idempotencyKey} {msg('· 版本')} {view.request.spec.operation.version}
           </span>
         </span>
       ),
@@ -412,7 +445,7 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
           <Tag>{modificationToolLabel(view.request.spec.operation.tool)}</Tag>
           <Tag>{modificationEnvironmentLabel(status.environment)}</Tag>
           <AccessTag view={view} />
-          {!defaultApproval && view.willExecute ? <Tag color={toneTagColor('warning')}>最终审批即执行</Tag> : null}
+          {!defaultApproval && view.willExecute ? <Tag color={toneTagColor('warning')}>{msg('最终审批即执行')}</Tag> : null}
         </div>
         <Typography.Title level={5} className="mt-3 mb-1">
           {view.request.spec.preview.summary || modificationToolLabel(view.request.spec.operation.tool)}
@@ -423,7 +456,7 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
           </Typography.Paragraph>
         ) : null}
         <FieldChanges view={view} />
-        <Typography.Paragraph className="mt-2 mb-0">{view.request.spec.reason || '（未填写申请原因）'}</Typography.Paragraph>
+        <Typography.Paragraph className="mt-2 mb-0">{view.request.spec.reason || msg('（未填写申请原因）')}</Typography.Paragraph>
       </div>
       {defaultApproval ? (
         <Alert
@@ -432,14 +465,14 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
           showIcon
           icon={<ShieldCheck size={14} />}
           data-test="modification-default-approval"
-          title="默认审批通过，无需人工审批"
+          title={msg('默认审批通过，无需人工审批')}
           description={
             <>
-              会话策略 <Typography.Text code>{policyRefLabel(defaultApproval.policy)}</Typography.Text>（会话 UID{' '}
-              <Typography.Text code>{defaultApproval.policy.uid || '—'}</Typography.Text>）已为会话所有者{' '}
-              <Typography.Text code>{defaultApproval.owner || '—'}</Typography.Text> 预授权工具「
-              {modificationToolLabel(defaultApproval.tool)}」；命中后跳过所有者同意与管理员审批，由所有者身份执行一次绑定写入，
-              仍校验组成员资格、目标 UID 与实时 RBAC。
+              {msg('会话策略')} <Typography.Text code>{policyRefLabel(defaultApproval.policy)}</Typography.Text>
+              {msg('（会话 UID')} <Typography.Text code>{defaultApproval.policy.uid || '—'}</Typography.Text>
+              {msg('）已为会话所有者')} <Typography.Text code>{defaultApproval.owner || '—'}</Typography.Text> {msg('预授权工具「')}
+              {modificationToolLabel(defaultApproval.tool)}
+              {msg('」；命中后跳过所有者同意与管理员审批，由所有者身份执行一次绑定写入， 仍校验组成员资格、目标 UID 与实时 RBAC。')}
               {defaultApproval.message ? ` ${modificationReasonLabel(defaultApproval.message)}` : ''}
             </>
           }
@@ -450,26 +483,32 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
           className="mt-3"
           type="warning"
           showIcon
-          title="你没有本次修改所需的权限"
-          description="当前只有你能查看申请。你可以拒绝，也可以确认转交给有权处理的管理员。"
+          title={msg('你没有本次修改所需的权限')}
+          description={msg('当前只有你能查看申请。你可以拒绝，也可以确认转交给有权处理的管理员。')}
         />
       ) : null}
       {!defaultApproval && !view.decidable && view.why ? (
-        <Alert className="mt-3" type="info" showIcon title="当前身份在该申请上的权限" description={modificationReasonLabel(view.why)} />
+        <Alert
+          className="mt-3"
+          type="info"
+          showIcon
+          title={msg('当前身份在该申请上的权限')}
+          description={modificationReasonLabel(view.why)}
+        />
       ) : null}
       {status.message ? (
         <Alert
           className="mt-3"
           type={status.phase === 'Failed' || status.phase === 'Rejected' ? 'error' : status.phase === 'Unknown' ? 'warning' : 'info'}
           showIcon
-          title={status.phase === 'Rejected' ? '申请已被拒绝' : status.phase === 'TimedOut' ? '申请已超时' : '处理说明'}
+          title={status.phase === 'Rejected' ? msg('申请已被拒绝') : status.phase === 'TimedOut' ? msg('申请已超时') : msg('处理说明')}
           description={modificationReasonLabel(status.message)}
         />
       ) : null}
       {status?.phase === 'Unknown' && (
         <Alert
           type="warning"
-          message="只核对结果，请勿重复提交"
+          message={msg('只核对结果，请勿重复提交')}
           description={
             <>
               <Typography.Text copyable>{'request=' + view.request.metadata.namespace + '/' + view.request.metadata.name}</Typography.Text>
@@ -478,11 +517,11 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
               </div>
               {links.workload && (
                 <Typography.Link target="_blank" rel="noopener noreferrer" href={links.workload}>
-                  查看目标工作负载
+                  {msg('查看目标工作负载')}
                 </Typography.Link>
               )}{' '}
               <Typography.Link target="_blank" rel="noopener noreferrer" href={links.audit}>
-                按请求核查审计（平台管理员）
+                {msg('按请求核查审计（平台管理员）')}
               </Typography.Link>
             </>
           }
@@ -496,14 +535,14 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
           title={executionTitle(execution.outcome)}
           description={
             <>
-              执行人 <Typography.Text code>{execution.executor || '—'}</Typography.Text>；尝试{' '}
-              <Typography.Text code>{execution.attemptUID || '—'}</Typography.Text>
+              {msg('执行人')} <Typography.Text code>{execution.executor || '—'}</Typography.Text>
+              {msg('；尝试')} <Typography.Text code>{execution.attemptUID || '—'}</Typography.Text>
               {execution.memberRequestUID ? (
                 <>
-                  ；成员请求 <Typography.Text code>{execution.memberRequestUID}</Typography.Text>
+                  {msg('；成员请求')} <Typography.Text code>{execution.memberRequestUID}</Typography.Text>
                 </>
               ) : null}
-              {execution.message ? `。${modificationReasonLabel(execution.message)}` : '。'}
+              {execution.message ? `。${modificationReasonLabel(execution.message)}` : msg('。')}
             </>
           }
         />
@@ -531,6 +570,8 @@ export function ModificationRequestsView({
   search: string
   onRequestChange: (request: { namespace: string; name: string } | null) => void
 }) {
+  const msg = useMessage()
+
   const queryClient = useQueryClient()
   const [phase, setPhase] = useState('')
   const [keyword, setKeyword] = useState('')
@@ -639,25 +680,29 @@ export function ModificationRequestsView({
       const phaseNow = updated.request.status?.phase
       const execution = updated.request.status?.execution
       if (phaseNow === 'Applied') {
-        void message.success(`已执行：${execution?.executor || '最终审批人'} 的写入已被 Kubernetes 接受；不代表工作负载已完成滚动`)
+        void message.success(
+          msg('已执行：{{0}} 的写入已被 Kubernetes 接受；不代表工作负载已完成滚动', execution?.executor || msg('最终审批人')),
+        )
       } else if (phaseNow === 'Failed') {
-        void message.error(`执行失败：${execution?.message ? modificationReasonLabel(execution.message) : 'Kubernetes 拒绝了写入'}`)
+        void message.error(
+          msg('执行失败：{{0}}', execution?.message ? modificationReasonLabel(execution.message) : msg('Kubernetes 拒绝了写入')),
+        )
       } else if (phaseNow === 'Unknown') {
-        void message.warning('执行结果未知：平台不会自动重试，请人工核对目标状态')
+        void message.warning(msg('执行结果未知：平台不会自动重试，请人工核对目标状态'))
       } else if (phaseNow === 'PendingAuthority') {
         void message.success(
           updated.request.status?.escalation?.reason === 'OwnerRequested'
-            ? '已向管理员申请，等待处理'
-            : `已记录，还需 ${updated.remainingApprovals} 位管理员审批`,
+            ? msg('已向管理员申请，等待处理')
+            : msg('已记录，还需 {{0}} 位管理员审批', updated.remainingApprovals),
         )
       } else if (phaseNow === 'Rejected') {
-        void message.success('已拒绝该修改申请')
+        void message.success(msg('已拒绝该修改申请'))
       } else if (phaseNow === 'Cancelled') {
-        void message.success('已取消该修改申请')
+        void message.success(msg('已取消该修改申请'))
       } else if (phaseNow === 'TimedOut') {
-        void message.warning('该修改申请已超时')
+        void message.warning(msg('该修改申请已超时'))
       } else {
-        void message.success(`申请状态：${modificationPhaseLabel(phaseNow)}`)
+        void message.success(msg('申请状态：{{0}}', modificationPhaseLabel(phaseNow)))
       }
     },
     onError: (error) => {
@@ -692,12 +737,12 @@ export function ModificationRequestsView({
   const submitAction = () => {
     if (!detail || !action || decide.isPending) return
     if (!actions.includes(action)) {
-      setActionError('申请阶段已变化，该操作当前不可用，请返回后刷新。')
+      setActionError(msg('申请阶段已变化，该操作当前不可用，请返回后刷新。'))
       return
     }
     const note = reason.trim()
     if (action === 'reject' && !note) {
-      void message.warning('请填写拒绝理由')
+      void message.warning(msg('请填写拒绝理由'))
       return
     }
     decide.mutate({ chosen: action, view: detail, note })
@@ -726,7 +771,7 @@ export function ModificationRequestsView({
           setActionError('')
         }}
       >
-        返回
+        {msg('返回')}
       </Button>
       <Button
         type="primary"
@@ -742,16 +787,16 @@ export function ModificationRequestsView({
   ) : detail && detailActions.length ? (
     <Space wrap>
       <Button disabled={decide.isPending} onClick={closeDetail}>
-        关闭
+        {msg('关闭')}
       </Button>
       {detailActions.includes('cancel') ? (
         <Button data-test="cancel-modification-in-detail" onClick={() => beginAction('cancel')}>
-          取消申请
+          {msg('取消申请')}
         </Button>
       ) : null}
       {detailActions.includes('reject') ? (
         <Button danger data-test="reject-modification-in-detail" onClick={() => beginAction('reject')}>
-          拒绝
+          {msg('拒绝')}
         </Button>
       ) : null}
       {detailActions.includes('approve') ? (
@@ -769,7 +814,7 @@ export function ModificationRequestsView({
     </Space>
   ) : (
     <Button disabled={decide.isPending} onClick={closeDetail}>
-      关闭
+      {msg('关闭')}
     </Button>
   )
 
@@ -781,11 +826,11 @@ export function ModificationRequestsView({
             className="mb-3"
             type="info"
             showIcon
-            title="当前身份无权查看修改申请队列"
-            description="请确认当前登录的账号。修改申请默认仅会话所有者可见，转交后有权处理的管理员才能查看。"
+            title={msg('当前身份无权查看修改申请队列')}
+            description={msg('请确认当前登录的账号。修改申请默认仅会话所有者可见，转交后有权处理的管理员才能查看。')}
           />
         ) : (
-          <Alert className="mb-3" type="error" showIcon title="修改申请列表加载失败" description={userFacingError(requests.error)} />
+          <Alert className="mb-3" type="error" showIcon title={msg('修改申请列表加载失败')} description={userFacingError(requests.error)} />
         )
       ) : null}
       {readonlyCount > 0 && decidableCount === 0 ? (
@@ -794,20 +839,20 @@ export function ModificationRequestsView({
           type="info"
           showIcon
           icon={<ShieldCheck size={14} />}
-          title="以下修改申请当前只读"
-          description="可打开详情核对处理进度和执行结果。"
+          title={msg('以下修改申请当前只读')}
+          description={msg('可打开详情核对处理进度和执行结果。')}
         />
       ) : null}
       <Panel>
         <PanelToolbar
           start={
             <Select
-              aria-label="按阶段筛选修改申请"
+              aria-label={msg('按阶段筛选修改申请')}
               value={phase}
               onChange={setPhase}
               options={PHASE_FILTERS.map((value) => ({
                 value,
-                label: value ? MODIFICATION_PHASE_LABELS[value] || value : '全部阶段',
+                label: value ? MODIFICATION_PHASE_LABELS[value] || value : msg('全部阶段'),
               }))}
             />
           }
@@ -820,7 +865,7 @@ export function ModificationRequestsView({
                 if (deepLink) void direct.refetch()
               }}
             >
-              刷新
+              {msg('刷新')}
             </Button>
           }
         />
@@ -835,12 +880,12 @@ export function ModificationRequestsView({
           scroll={{ x: 980 }}
           emptyText={
             mine || keyword || phase
-              ? '没有匹配的修改申请'
-              : '暂无与你相关的修改申请；AI 在会话中提交修改工具调用后会出现在这里，命中会话默认审批的申请会自动执行并显示在这里。'
+              ? msg('没有匹配的修改申请')
+              : msg('暂无与你相关的修改申请；AI 在会话中提交修改工具调用后会出现在这里，命中会话默认审批的申请会自动执行并显示在这里。')
           }
           columns={[
             {
-              title: '申请与目标',
+              title: msg('申请与目标'),
               key: 'request',
               width: 210,
               render: (_, view) => (
@@ -851,18 +896,18 @@ export function ModificationRequestsView({
                     <Typography.Text code>{targetLine(view)}</Typography.Text>
                   </div>
                   <div className="mt-1 break-all text-xs text-ink-weak">
-                    会话 {view.request.spec.sessionRef.name} · 所有者 {requesterOf(view)}
+                    {msg('会话')} {view.request.spec.sessionRef.name} {msg('· 所有者')} {requesterOf(view)}
                   </div>
                 </div>
               ),
             },
             {
-              title: '变更内容',
+              title: msg('变更内容'),
               key: 'change',
               render: (_, view) => <PrimaryChange view={view} />,
             },
             {
-              title: '阶段与权限',
+              title: msg('阶段与权限'),
               key: 'phase',
               width: 205,
               render: (_, view) => {
@@ -877,25 +922,25 @@ export function ModificationRequestsView({
                     <div className="flex flex-wrap items-center gap-1">
                       <PhaseBadge view={view} />
                       {defaultApproved ? (
-                        <span className="text-xs text-ink-weak">无需人工审批</span>
+                        <span className="text-xs text-ink-weak">{msg('无需人工审批')}</span>
                       ) : (
                         <span className="text-xs text-ink-weak">
-                          审批 {approvals} / {required}
+                          {msg('审批')} {approvals} / {required}
                         </span>
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-1 text-xs">
                       <AccessTag view={view} />
                       <span className="text-ink-weak">{modificationEnvironmentLabel(status.environment)}</span>
-                      {!defaultApproved && view.willExecute ? <Tag color={toneTagColor('warning')}>最终审批即执行</Tag> : null}
+                      {!defaultApproved && view.willExecute ? <Tag color={toneTagColor('warning')}>{msg('最终审批即执行')}</Tag> : null}
                     </div>
                     {defaultApproval ? (
                       <div className="break-all text-xs text-ink-weak">
                         <div>
-                          会话策略 <Typography.Text code>{policyRefLabel(defaultApproval.policy)}</Typography.Text>
+                          {msg('会话策略')} <Typography.Text code>{policyRefLabel(defaultApproval.policy)}</Typography.Text>
                         </div>
                         <div>
-                          UID {defaultApproval.policy.uid || '—'} · 执行人 {defaultApproval.owner || '—'}
+                          UID {defaultApproval.policy.uid || '—'} {msg('· 执行人')} {defaultApproval.owner || '—'}
                         </div>
                       </div>
                     ) : null}
@@ -905,21 +950,23 @@ export function ModificationRequestsView({
                       </Tooltip>
                     ) : null}
                     {!defaultApproved && phaseNow === 'PendingAuthority' && view.remainingApprovals > 0 ? (
-                      <span className="text-xs text-ink-weak">还差 {view.remainingApprovals} 位</span>
+                      <span className="text-xs text-ink-weak">
+                        {msg('还差')} {view.remainingApprovals} {msg('位')}
+                      </span>
                     ) : null}
                   </div>
                 )
               },
             },
             {
-              title: '决策期限',
+              title: msg('决策期限'),
               key: 'deadline',
               width: 155,
               responsive: ['lg'],
               render: (_, view) => formatDate(view.request.status?.decisionDeadline),
             },
             {
-              title: '操作',
+              title: msg('操作'),
               key: 'actions',
               width: 250,
               render: (_, view) => {
@@ -932,7 +979,7 @@ export function ModificationRequestsView({
                       data-test={`open-modification-request-${view.request.metadata.name}`}
                       onClick={() => openDetail(view)}
                     >
-                      详情
+                      {msg('详情')}
                     </Button>
                     {rowActions
                       .filter((item) => item === 'consent' || item === 'escalate' || item === 'approve')
@@ -958,7 +1005,7 @@ export function ModificationRequestsView({
                         disabled={decide.isPending}
                         onClick={() => openDetail(view, 'reject')}
                       >
-                        拒绝
+                        {msg('拒绝')}
                       </Button>
                     ) : null}
                     {rowActions.includes('cancel') ? (
@@ -969,7 +1016,7 @@ export function ModificationRequestsView({
                         disabled={decide.isPending}
                         onClick={() => openDetail(view, 'cancel')}
                       >
-                        取消
+                        {msg('取消')}
                       </Button>
                     ) : null}
                   </Space>
@@ -980,7 +1027,7 @@ export function ModificationRequestsView({
         />
       </Panel>
       <Modal
-        title={`修改申请 · ${detail?.request.metadata.name || detailKey?.name || ''}`}
+        title={msg('修改申请 · {{0}}', detail?.request.metadata.name || detailKey?.name || '')}
         open={Boolean(detailKey)}
         onCancel={closeDetail}
         closable={!decide.isPending}
@@ -1008,52 +1055,52 @@ export function ModificationRequestsView({
                     className="mt-3"
                     type="warning"
                     showIcon
-                    title="当前阶段不再允许该操作"
-                    description="申请可能已被其他审批人推进或进入终态；请返回查看最新状态。"
+                    title={msg('当前阶段不再允许该操作')}
+                    description={msg('申请可能已被其他审批人推进或进入终态；请返回查看最新状态。')}
                   />
                 ) : null}
                 {action === 'reject' || action === 'cancel' ? (
                   <div className="mt-3">
                     <label htmlFor="modification-action-reason">
-                      <Typography.Text strong>{action === 'reject' ? '拒绝理由（必填）' : '取消原因（选填）'}</Typography.Text>
+                      <Typography.Text strong>{action === 'reject' ? msg('拒绝理由（必填）') : msg('取消原因（选填）')}</Typography.Text>
                     </label>
                     <Input.TextArea
                       id="modification-action-reason"
-                      aria-label={action === 'reject' ? '拒绝理由' : '取消原因'}
+                      aria-label={action === 'reject' ? msg('拒绝理由') : msg('取消原因')}
                       className="mt-2"
                       rows={3}
                       maxLength={500}
                       showCount
                       value={reason}
                       disabled={decide.isPending}
-                      placeholder={action === 'reject' ? '请说明拒绝原因，例如：变更窗口不匹配' : '可选：说明取消原因'}
+                      placeholder={action === 'reject' ? msg('请说明拒绝原因，例如：变更窗口不匹配') : msg('可选：说明取消原因')}
                       onChange={(event) => setReason(event.target.value)}
                     />
                   </div>
                 ) : null}
-                {actionError ? <Alert className="mt-3" type="error" showIcon title="操作未完成" description={actionError} /> : null}
+                {actionError ? <Alert className="mt-3" type="error" showIcon title={msg('操作未完成')} description={actionError} /> : null}
               </div>
             ) : actionError ? (
-              <Alert className="mt-3" type="error" showIcon title="操作未完成" description={actionError} />
+              <Alert className="mt-3" type="error" showIcon title={msg('操作未完成')} description={actionError} />
             ) : null}
           </>
         ) : detailPending ? (
           <Space>
             <Spin size="small" />
-            <Typography.Text type="secondary">正在加载修改申请…</Typography.Text>
+            <Typography.Text type="secondary">{msg('正在加载修改申请…')}</Typography.Text>
           </Space>
         ) : (
           <Alert
             type="warning"
             showIcon
             data-test="modification-request-missing"
-            title="无法查看该修改申请"
+            title={msg('无法查看该修改申请')}
             description={
               detailError instanceof ApiError && detailError.status === 403
-                ? '当前身份无权查看该申请，或申请不在你的可见范围内。'
+                ? msg('当前身份无权查看该申请，或申请不在你的可见范围内。')
                 : detailError instanceof ApiError && detailError.status === 404
-                  ? `命名空间 ${detailKey?.namespace || '—'} 下的申请 ${detailKey?.name || '—'} 不存在或已被清理。`
-                  : `${detailError ? userFacingError(detailError) : '申请不存在或不在当前列表中'}。请关闭后刷新队列。`
+                  ? msg('命名空间 {{0}} 下的申请 {{1}} 不存在或已被清理。', detailKey?.namespace || '—', detailKey?.name || '—')
+                  : msg('{{0}}。请关闭后刷新队列。', detailError ? userFacingError(detailError) : msg('申请不存在或不在当前列表中'))
             }
           />
         )}

@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { asArray, asRecord } from './normalize'
 import { nodeId } from './paths'
 import { compileSelector, policyDirections, readPolicy } from './policy-reader'
@@ -48,7 +49,8 @@ function peerWorkloads(peer: Record<string, unknown>, namespace: string, groups:
 
 export function summarizeAccess(item: PolicyListItem, groups: Groups | undefined) {
   const { spec, namespace, ruleSummary } = item
-  const target = ruleSummary.podSelector === '<invalid selector>' ? '选择条件无法解析' : ruleSummary.podSelector || '本空间全部 Pod'
+  const target =
+    ruleSummary.podSelector === '<invalid selector>' ? msg('选择条件无法解析') : ruleSummary.podSelector || msg('本空间全部 Pod')
   const lines: AccessLine[] = []
   const search = [namespace, item.name, target]
   const noDetails = { item, target, lines, search, matches: undefined }
@@ -80,7 +82,7 @@ export function summarizeAccess(item: PolicyListItem, groups: Groups | undefined
         (criteria.namespaceSelector == null || Object.keys(asRecord(criteria.namespaceSelector)).length)
           ? unique[0]
           : undefined
-      const peer = other ? display(other) : rule.peers.join(' 或 ')
+      const peer = other ? display(other) : rule.peers.join(' ' + msg('或') + ' ')
       const seed: DiagnosisSeed = incoming ? { from: other, to: subject } : { from: subject, to: other }
       const ports = asArray<unknown>(entry.ports)
       const port = asRecord(ports[0])

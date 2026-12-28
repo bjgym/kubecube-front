@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Select, Typography } from 'antd'
 import { useEffect } from 'react'
@@ -37,13 +38,15 @@ export function EnvironmentSelect({
   selectedEnvId: string
   onChange: (envId: string) => void
 }) {
+  const msg = useMessage()
+
   return (
     <>
-      <Typography.Text strong>当前环境</Typography.Text>
+      <Typography.Text strong>{msg('当前环境')}</Typography.Text>
       <Select
         className="w-80 min-w-0 max-w-full"
         value={selectedEnvId || undefined}
-        placeholder="选择环境实例"
+        placeholder={msg('选择环境实例')}
         loading={environments.isLoading}
         options={(environments.data?.items ?? []).map((item: EnvironmentInstance) => ({
           value: item.id,
@@ -58,31 +61,33 @@ export function EnvironmentSelect({
 
 export function EnvironmentAlerts({
   environments,
-  emptyDescription = '请先在「运行时实例」页创建环境；单环境 MCP Token 需要绑定一个环境。',
+  emptyDescription = msg('请先在「运行时实例」页创建环境；单环境 MCP Token 需要绑定一个环境。'),
 }: {
   environments: ReturnType<typeof useAgentEnvEnvironments>
   emptyDescription?: string
 }) {
-  if (!environments.enabled) return <Alert type="warning" showIcon title="请先选择集群和命名空间" />
+  const msg = useMessage()
+
+  if (!environments.enabled) return <Alert type="warning" showIcon title={msg('请先选择集群和命名空间')} />
   if (!environments.error && !environments.isLoading && !environments.selected && environments.selectedEnvId)
-    return <Alert type="warning" showIcon title={`当前范围无法使用环境 ${environments.selectedEnvId}，请重新选择目标环境。`} />
+    return <Alert type="warning" showIcon title={msg('当前范围无法使用环境 {{0}}，请重新选择目标环境。', environments.selectedEnvId)} />
   return (
     <>
       {environments.error ? (
         <Alert
           type="error"
           showIcon
-          title="环境列表加载失败"
+          title={msg('环境列表加载失败')}
           description={errorMessage(environments.error)}
           action={
             <Button size="small" onClick={() => void environments.refetch()}>
-              重试
+              {msg('重试')}
             </Button>
           }
         />
       ) : null}
       {!environments.isLoading && !environments.error && environments.data?.items.length === 0 ? (
-        <Alert type="info" showIcon title="当前工作空间没有可用环境" description={emptyDescription} />
+        <Alert type="info" showIcon title={msg('当前工作空间没有可用环境')} description={emptyDescription} />
       ) : null}
     </>
   )

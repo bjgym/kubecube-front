@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Input, Space } from 'antd'
@@ -14,6 +15,8 @@ interface AuditHistoryProps {
 }
 
 export function AuditHistory({ context, entity = '', updatedAt, revision }: AuditHistoryProps) {
+  const msg = useMessage()
+
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState(entity)
   const [day, setDay] = useState('')
@@ -42,29 +45,35 @@ export function AuditHistory({ context, entity = '', updatedAt, revision }: Audi
     <div className="grid min-w-0 gap-2">
       {updatedAt && (
         <p role="status">
-          操作完成 · 实体 {entity}
-          {revision && ' · 工具源配置修订 ' + revision} · {new Date(updatedAt).toLocaleString()}
+          {msg('操作完成 · 实体')} {entity}
+          {revision && ' ' + msg('· 工具源配置修订') + ' ' + revision} · {new Date(updatedAt).toLocaleString()}
         </p>
       )}
       <Space wrap>
         <Button aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? '收起审计' : '查看审计'}
+          {open ? msg('收起审计') : msg('查看审计')}
         </Button>
         {open && (
           <>
             <Input
               allowClear
-              aria-label="审计关键词"
+              aria-label={msg('审计关键词')}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onPressEnter={search}
-              placeholder="操作人、动作或实体 ID"
+              placeholder={msg('操作人、动作或实体 ID')}
             />
             <label>
-              日期（UTC）{' '}
-              <Input type="date" aria-label="审计日期（UTC）" style={{ width: 165 }} value={day} onChange={(e) => setDay(e.target.value)} />
+              {msg('日期（UTC）')}{' '}
+              <Input
+                type="date"
+                aria-label={msg('审计日期（UTC）')}
+                style={{ width: 165 }}
+                value={day}
+                onChange={(e) => setDay(e.target.value)}
+              />
             </label>
-            <Button onClick={search}>查询或刷新</Button>
+            <Button onClick={search}>{msg('查询或刷新')}</Button>
           </>
         )}
       </Space>
@@ -78,22 +87,22 @@ export function AuditHistory({ context, entity = '', updatedAt, revision }: Audi
               rowKey="id"
               dataSource={logs.data?.items ?? []}
               pagination={false}
-              locale={{ emptyText: '没有符合条件的审计记录' }}
+              locale={{ emptyText: msg('没有符合条件的审计记录') }}
               columns={[
-                { title: '时间', dataIndex: 'at' },
-                { title: '操作人', dataIndex: 'actor' },
-                { title: '动作', dataIndex: 'action' },
-                { title: '实体', dataIndex: 'entity' },
+                { title: msg('时间'), dataIndex: 'at' },
+                { title: msg('操作人'), dataIndex: 'actor' },
+                { title: msg('动作'), dataIndex: 'action' },
+                { title: msg('实体'), dataIndex: 'entity' },
               ]}
             />
           )}
           <Space>
             <Button disabled={logs.isFetching || !pages.length} onClick={() => setPages(pages.slice(0, -1))}>
-              上一页
+              {msg('上一页')}
             </Button>
-            第 {pages.length + 1} 页
+            {msg('第 {{0}} 页', pages.length + 1)}
             <Button disabled={logs.isFetching || !cursor} onClick={() => cursor && setPages([...pages, cursor])}>
-              下一页
+              {msg('下一页')}
             </Button>
           </Space>
         </>

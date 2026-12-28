@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { Alert, Collapse, Descriptions, Space, Table, Typography } from 'antd'
 import type { ReactNode } from 'react'
 import { StatusBadge } from '@/shell/components/feedback.tsx'
@@ -13,7 +14,7 @@ import { JsonBlock } from './JsonBlock'
 
 type Change = '移除' | '变化' | '新增'
 function category(kind: Change) {
-  return <StatusBadge tone={kind === '移除' ? 'danger' : kind === '变化' ? 'warning' : 'info'}>{kind}</StatusBadge>
+  return <StatusBadge tone={kind === '移除' ? 'danger' : kind === '变化' ? 'warning' : 'info'}>{msg(kind)}</StatusBadge>
 }
 
 function ChangeTable<Row extends object>({
@@ -79,6 +80,8 @@ export function ImpactPreview({
   operation: Operation
   seed?: DiagnosisSeed
 }) {
+  const msg = useMessage()
+
   const { impact } = preview
   const compactAudit = useCompactLayout(620)
   const pairs = (kind: Change, rows: ConnectionChange[]) => rows.map((row) => ({ ...row, kind }))
@@ -99,26 +102,26 @@ export function ImpactPreview({
   const compareProtocols = externalRows.some(({ before, after }) => new Set([...before, ...after].map((p) => p.protocol)).size > 1)
   type ExternalRow = (typeof externalRows)[number]
   const digestRows = [
-    { label: '候选对象摘要', value: preview.candidateDigest },
-    { label: '有效对象摘要', value: preview.effectiveCandidateDigest },
-    { label: '提交对象摘要', value: preview.commitObjectDigest },
-    { label: '语义输入摘要', value: preview.semanticInputDigest },
-    { label: '影响结果摘要', value: preview.impactDigest },
-    { label: '目标 UID', value: preview.targetUID },
-    { label: '目标版本', value: preview.targetResourceVersion },
-    { label: '目标对象摘要', value: preview.targetObjectDigest },
+    { label: msg('候选对象摘要'), value: preview.candidateDigest },
+    { label: msg('有效对象摘要'), value: preview.effectiveCandidateDigest },
+    { label: msg('提交对象摘要'), value: preview.commitObjectDigest },
+    { label: msg('语义输入摘要'), value: preview.semanticInputDigest },
+    { label: msg('影响结果摘要'), value: preview.impactDigest },
+    { label: msg('目标 UID'), value: preview.targetUID },
+    { label: msg('目标版本'), value: preview.targetResourceVersion },
+    { label: msg('目标对象摘要'), value: preview.targetObjectDigest },
   ]
   const hasDiffs = connections.length + impact.intraWorkload.length + externalRows.length > 0
   const risk = interruptionCount(impact)
   const path = seed ? reviewedPath(impact, seed) : undefined
   return (
     <section className="grid min-w-0 grid-cols-1 gap-3" data-testid="impact-preview">
-      {stale ? <Alert type="warning" showIcon title="预览已过期，请重新预览后再提交。" /> : null}
+      {stale ? <Alert type="warning" showIcon title={msg('预览已过期，请重新预览后再提交。')} /> : null}
       {blocks.length ? (
         <Alert
           type="warning"
           showIcon
-          title="当前预览不能提交"
+          title={msg('当前预览不能提交')}
           description={
             <ul className="m-0 pl-5">
               {blocks.map((reason) => (
@@ -133,16 +136,26 @@ export function ImpactPreview({
         showIcon
         title={
           hasDiffs
-            ? '工作负载间新增放行 ' + impact.added.length + ' 条，全部变化中可能中断 ' + risk + ' 条'
-            : '在当前分析范围内未发现连通性差异'
+            ? msg('工作负载间新增放行 {{0}} 条，全部变化中可能中断 {{1}} 条', impact.added.length, risk)
+            : msg('在当前分析范围内未发现连通性差异')
         }
         description={
           <Space wrap>
-            <StatusBadge tone={impact.removed.length ? 'danger' : 'info'}>移除允许 {impact.removed.length}</StatusBadge>
-            <StatusBadge tone={impact.changed.length ? 'warning' : 'info'}>端口变化 {impact.changed.length}</StatusBadge>
-            <StatusBadge tone="info">新增允许 {impact.added.length}</StatusBadge>
-            <span>副本间变化 {impact.intraWorkload.length}</span>
-            <span>外部网段变化 {externalRows.length}</span>
+            <StatusBadge tone={impact.removed.length ? 'danger' : 'info'}>
+              {msg('移除允许')} {impact.removed.length}
+            </StatusBadge>
+            <StatusBadge tone={impact.changed.length ? 'warning' : 'info'}>
+              {msg('端口变化')} {impact.changed.length}
+            </StatusBadge>
+            <StatusBadge tone="info">
+              {msg('新增允许')} {impact.added.length}
+            </StatusBadge>
+            <span>
+              {msg('副本间变化')} {impact.intraWorkload.length}
+            </span>
+            <span>
+              {msg('外部网段变化')} {externalRows.length}
+            </span>
           </Space>
         }
       />
@@ -153,151 +166,161 @@ export function ImpactPreview({
           </strong>
           {path ? (
             <>
-              <StatusBadge tone={path.before ? 'success' : 'danger'}>{path.before ? '允许' : '拒绝'}</StatusBadge> →
-              <StatusBadge tone={path.after ? 'success' : 'danger'}>{path.after ? '允许' : '拒绝'}</StatusBadge>
-              {!path.after ? <Typography.Text type="warning">预计仍会被拒绝，请核对来源出站和目标入站规则。</Typography.Text> : null}
+              <StatusBadge tone={path.before ? 'success' : 'danger'}>{path.before ? msg('允许') : msg('拒绝')}</StatusBadge> →
+              <StatusBadge tone={path.after ? 'success' : 'danger'}>{path.after ? msg('允许') : msg('拒绝')}</StatusBadge>
+              {!path.after ? (
+                <Typography.Text type="warning">{msg('预计仍会被拒绝，请核对来源出站和目标入站规则。')}</Typography.Text>
+              ) : null}
             </>
           ) : (
-            <Typography.Text type="secondary">预览没有给出这条路径的变化，提交后请复核。</Typography.Text>
+            <Typography.Text type="secondary">{msg('预览没有给出这条路径的变化，提交后请复核。')}</Typography.Text>
           )}
         </div>
       ) : null}
       {connections.length ? (
-        <Section title="工作负载间的访问变化">
+        <Section title={msg('工作负载间的访问变化')}>
           <ChangeTable
             rowKey={(row) => JSON.stringify([row.src, row.dst])}
             minWidth={660}
             rows={connections}
             fields={[
               {
-                title: '访问变化',
+                title: msg('访问变化'),
                 width: 116,
                 value: (row) =>
                   row.kind === '变化' ? (
-                    '端口变化'
+                    msg('端口变化')
                   ) : (
                     <StatusBadge tone={row.kind === '移除' ? 'danger' : 'success'}>
-                      {row.kind === '移除' ? '允许 → 拒绝' : '拒绝 → 允许'}
+                      {row.kind === '移除' ? msg('允许 → 拒绝') : msg('拒绝 → 允许')}
                     </StatusBadge>
                   ),
               },
-              { title: '来源', value: (row) => formatWorkload(row.src) },
-              { title: '目标', value: (row) => formatWorkload(row.dst) },
-              { title: '变更前允许', value: (row) => formatPorts(row.before) },
-              { title: '变更后允许', value: (row) => formatPorts(row.after) },
+              { title: msg('来源'), value: (row) => formatWorkload(row.src) },
+              { title: msg('目标'), value: (row) => formatWorkload(row.dst) },
+              { title: msg('变更前允许'), value: (row) => formatPorts(row.before) },
+              { title: msg('变更后允许'), value: (row) => formatPorts(row.after) },
             ]}
           />
         </Section>
       ) : null}
       {impact.intraWorkload.length ? (
-        <Section title="同一工作负载的副本间变化">
+        <Section title={msg('同一工作负载的副本间变化')}>
           <ChangeTable
             rowKey={(row) => formatWorkload(row.workload)}
             rows={impact.intraWorkload}
             fields={[
-              { title: '工作负载', value: (row) => formatWorkload(row.workload) },
-              { title: '变更前允许', value: (row) => formatPorts(row.before) },
-              { title: '变更后允许', value: (row) => formatPorts(row.after) },
+              { title: msg('工作负载'), value: (row) => formatWorkload(row.workload) },
+              { title: msg('变更前允许'), value: (row) => formatPorts(row.before) },
+              { title: msg('变更后允许'), value: (row) => formatPorts(row.after) },
             ]}
           />
         </Section>
       ) : null}
       {externalRows.length ? (
-        <Section title="外部网段变化">
+        <Section title={msg('外部网段变化')}>
           <ChangeTable
             rowKey={(row) => row.kind + row.key}
             minWidth={790}
             rows={externalRows}
             fields={[
-              { title: '变化', width: 80, value: (row) => category(row.kind) },
+              { title: msg('变化'), width: 80, value: (row) => category(row.kind) },
               {
-                title: '工作负载',
+                title: msg('工作负载'),
                 value: (row) => (
                   <>
-                    {formatWorkload(row.workload)} {row.hostNetwork ? <StatusBadge tone="warning">主机网络</StatusBadge> : null}
+                    {formatWorkload(row.workload)} {row.hostNetwork ? <StatusBadge tone="warning">{msg('主机网络')}</StatusBadge> : null}
                   </>
                 ),
               },
               {
-                title: '方向',
+                title: msg('方向'),
                 width: 70,
                 value: ({ direction }) =>
                   ['from', 'ingress'].includes(direction.toLowerCase())
-                    ? '入站'
+                    ? msg('入站')
                     : ['to', 'egress'].includes(direction.toLowerCase())
-                      ? '出站'
+                      ? msg('出站')
                       : direction,
               },
-              { title: '网段', value: (row) => row.cidrs.join('、') || '—' },
+              { title: msg('网段'), value: (row) => row.cidrs.join(msg('、')) || '—' },
               ...(compareProtocols
                 ? [
-                    { title: '变更前允许', value: (row: ExternalRow) => formatPorts(row.before) },
-                    { title: '变更后允许', value: (row: ExternalRow) => formatPorts(row.after) },
+                    { title: msg('变更前允许'), value: (row: ExternalRow) => formatPorts(row.before) },
+                    { title: msg('变更后允许'), value: (row: ExternalRow) => formatPorts(row.after) },
                   ]
                 : [
                     {
-                      title: '协议',
+                      title: msg('协议'),
                       width: 70,
                       value: ({ before, after }: ExternalRow) => {
                         const protocol = (before[0] ?? after[0])?.protocol
-                        return protocol === '*' ? '全部' : protocol
+                        return protocol === '*' ? msg('全部') : protocol
                       },
                     },
-                    { title: '变更前允许端口', value: (row: ExternalRow) => externalPortLabel(row.before.flatMap((p) => p.ports ?? [])) },
-                    { title: '变更后允许端口', value: (row: ExternalRow) => externalPortLabel(row.after.flatMap((p) => p.ports ?? [])) },
+                    {
+                      title: msg('变更前允许端口'),
+                      value: (row: ExternalRow) => externalPortLabel(row.before.flatMap((p) => p.ports ?? [])),
+                    },
+                    {
+                      title: msg('变更后允许端口'),
+                      value: (row: ExternalRow) => externalPortLabel(row.after.flatMap((p) => p.ports ?? [])),
+                    },
                   ]),
             ]}
           />
         </Section>
       ) : null}
       <details className="min-w-0 rounded-md border border-line-soft p-3">
-        <summary className="cursor-pointer font-medium">规则对照与回滚材料</summary>
+        <summary className="cursor-pointer font-medium">{msg('规则对照与回滚材料')}</summary>
         <div className="mt-3 grid min-w-0 grid-cols-1 gap-3">
           <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
             <div className="grid min-w-0 content-start gap-2">
-              <Typography.Text strong>变更前</Typography.Text>
+              <Typography.Text strong>{msg('变更前')}</Typography.Text>
               {preview.targetObject ? (
                 <PolicySummary object={preview.targetObject} />
               ) : operation === 'create' ? (
-                '尚无此策略'
+                msg('尚无此策略')
               ) : (
-                '未返回原对象'
+                msg('未返回原对象')
               )}
             </div>
             <div className="grid min-w-0 content-start gap-2">
-              <Typography.Text strong>变更后</Typography.Text>
+              <Typography.Text strong>{msg('变更后')}</Typography.Text>
               {preview.commitObject ? (
                 <PolicySummary object={preview.commitObject} />
               ) : operation === 'delete' ? (
-                '移除策略及其全部规则。删除最后一条限制可能扩大开放范围。'
+                msg('移除策略及其全部规则。删除最后一条限制可能扩大开放范围。')
               ) : (
-                '未返回提交对象'
+                msg('未返回提交对象')
               )}
             </div>
           </div>
           <Typography.Text type="secondary">
             {operation === 'create'
-              ? '如需撤回，可先核对最新对象和删除影响，再删除新策略。'
-              : '请导出并保存原对象和版本。需要恢复时，先核对最新状态，再按原规则重新预览。'}
+              ? msg('如需撤回，可先核对最新对象和删除影响，再删除新策略。')
+              : msg('请导出并保存原对象和版本。需要恢复时，先核对最新状态，再按原规则重新预览。')}
           </Typography.Text>
         </div>
       </details>
-      <Typography.Text type="secondary">结果由集群配置推导，未测量实际流量。提交前服务端会重新核对策略与分析输入。</Typography.Text>
+      <Typography.Text type="secondary">
+        {msg('结果由集群配置推导，未测量实际流量。提交前服务端会重新核对策略与分析输入。')}
+      </Typography.Text>
       <Collapse
         size="small"
         items={[
           {
             key: 'coverage',
-            label: '覆盖与准入检查',
-            children: <CoverageBanner coverage={preview.coverage} admission={preview.admission} title="写入前覆盖检查" />,
+            label: msg('覆盖与准入检查'),
+            children: <CoverageBanner coverage={preview.coverage} admission={preview.admission} title={msg('写入前覆盖检查')} />,
           },
           {
             key: 'audit',
-            label: '变更前后对象与审计摘要',
+            label: msg('变更前后对象与审计摘要'),
             children: (
               <div className="grid min-w-0 grid-cols-1 gap-2 [overflow-wrap:anywhere]">
-                {preview.targetObject ? <JsonBlock title="变更前对象" value={preview.targetObject} /> : null}
-                {preview.commitObject ? <JsonBlock title="预计提交对象" value={preview.commitObject} /> : null}
+                {preview.targetObject ? <JsonBlock title={msg('变更前对象')} value={preview.targetObject} /> : null}
+                {preview.commitObject ? <JsonBlock title={msg('预计提交对象')} value={preview.commitObject} /> : null}
                 <Descriptions
                   bordered
                   size="small"

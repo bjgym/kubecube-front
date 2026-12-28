@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { kubeTarget } from '@/domain/cluster-safety'
 import { useQuery } from '@tanstack/react-query'
@@ -34,13 +35,13 @@ function extractConfig(value: unknown): string {
       if (typeof record[key] === 'string') return extractConfig(record[key])
     }
   }
-  throw new Error('服务端未返回有效的 kubeconfig 内容')
+  throw new Error(msg('服务端未返回有效的 kubeconfig 内容'))
 }
 
 async function readKubeconfig(payload: unknown): Promise<string> {
   const raw = payload instanceof Blob ? await payload.text() : payload
   if (typeof raw !== 'string') return extractConfig(raw)
-  if (!raw.trim()) throw new Error('下载的 kubeconfig 为空')
+  if (!raw.trim()) throw new Error(msg('下载的 kubeconfig 为空'))
   try {
     return extractConfig(JSON.parse(raw))
   } catch {
@@ -60,6 +61,8 @@ function downloadText(content: string, filename: string) {
 }
 
 function ToolsPage({ ctx }: { ctx: Context }) {
+  const msg = useMessage()
+
   const scope = useScopeState()
   const [downloading, setDownloading] = useState(false)
   const [context, setContext] = useState('')
@@ -88,7 +91,7 @@ function ToolsPage({ ctx }: { ctx: Context }) {
       const content = await readKubeconfig(response.data)
       kubeTarget(content)
       downloadText(content, scope.cluster ? `kubeconfig-${scope.cluster}.yaml` : 'kubeconfig-all-clusters.yaml')
-      void message.success('kubeconfig 下载已开始，请按配置步骤完成安装')
+      void message.success(msg('kubeconfig 下载已开始，请按配置步骤完成安装'))
     } catch (reason) {
       setDownloadError(userFacingError(reason))
     } finally {
@@ -99,8 +102,8 @@ function ToolsPage({ ctx }: { ctx: Context }) {
   const copy = async (value: string, what: string) => {
     // `navigator.clipboard` is unavailable outside a secure context; a failure
     // used to look like a success because nothing caught the rejection.
-    if (await copyText(value)) void message.success(`${what}已复制`)
-    else void message.error('复制失败，请手动选择并复制')
+    if (await copyText(value)) void message.success(msg('{{0}}已复制', what))
+    else void message.error(msg('复制失败，请手动选择并复制'))
   }
 
   const trigger = (action: 'yaml' | 'shell') => {
@@ -110,12 +113,12 @@ function ToolsPage({ ctx }: { ctx: Context }) {
   return (
     <div>
       <PageHeader
-        breadcrumbs={['资源管理', '常用工具']}
-        title="常用工具"
-        description="下载当前账户的 kubeconfig，在本地使用 kubectl 管理已授权资源。"
+        breadcrumbs={[msg('资源管理'), msg('常用工具')]}
+        title={msg('常用工具')}
+        description={msg('下载当前账户的 kubeconfig，在本地使用 kubectl 管理已授权资源。')}
         actions={
           <Button href="https://kubernetes.io/zh-cn/docs/tasks/tools/" target="_blank" rel="noopener noreferrer" icon={<Link size={14} />}>
-            kubectl 官方文档
+            {msg('kubectl 官方文档')}
           </Button>
         }
       />
@@ -128,11 +131,11 @@ function ToolsPage({ ctx }: { ctx: Context }) {
             <div>
               <Space wrap className="mb-3">
                 <SectionTitle>kubeconfig</SectionTitle>
-                <Tag>{scope.cluster || '全部集群'}</Tag>
+                <Tag>{scope.cluster || msg('全部集群')}</Tag>
                 {scope.namespace ? <Tag>{scope.namespace}</Tag> : null}
               </Space>
               <Typography.Paragraph type="secondary">
-                配置文件包含当前账户的访问凭证，请妥善保管，不要提交到代码仓库或发送给他人。
+                {msg('配置文件包含当前账户的访问凭证，请妥善保管，不要提交到代码仓库或发送给他人。')}
               </Typography.Paragraph>
               <Space wrap>
                 <Button
@@ -142,20 +145,22 @@ function ToolsPage({ ctx }: { ctx: Context }) {
                   loading={downloading}
                   onClick={() => void downloadKubeconfig()}
                 >
-                  {downloading ? '正在生成…' : scope.cluster ? '下载当前集群 kubeconfig' : '下载全部集群 kubeconfig'}
+                  {downloading ? msg('正在生成…') : scope.cluster ? msg('下载当前集群 kubeconfig') : msg('下载全部集群 kubeconfig')}
                 </Button>
                 <Typography.Text type="secondary">
-                  文件名：{scope.cluster ? `kubeconfig-${scope.cluster}.yaml` : 'kubeconfig-all-clusters.yaml'}
+                  {msg('文件名：')}
+                  {scope.cluster ? `kubeconfig-${scope.cluster}.yaml` : 'kubeconfig-all-clusters.yaml'}
                 </Typography.Text>
               </Space>
             </div>
             <div>
-              <SectionTitle className="mb-3">快捷入口</SectionTitle>
-              {!scope.cluster && <p>请先在顶部工作空间中选择集群。</p>}
+              <SectionTitle className="mb-3">{msg('快捷入口')}</SectionTitle>
+              {!scope.cluster && <p>{msg('请先在顶部工作空间中选择集群。')}</p>}
               {(!ctx.actions.has('yaml') || !ctx.actions.has('shell')) && (
                 <p>
-                  {!ctx.actions.has('yaml') ? 'YAML 编排 ' : ''}
-                  {!ctx.actions.has('shell') ? 'Cloud Shell ' : ''}入口不可用，请在插件控制台检查启用状态和使用权限。
+                  {!ctx.actions.has('yaml') ? msg('YAML 编排') + ' ' : ''}
+                  {!ctx.actions.has('shell') ? 'Cloud Shell ' : ''}
+                  {msg('入口不可用，请在插件控制台检查启用状态和使用权限。')}
                 </p>
               )}
               <Space wrap>
@@ -164,7 +169,7 @@ function ToolsPage({ ctx }: { ctx: Context }) {
                   disabled={!ctx.actions.has('yaml') || !scope.cluster}
                   onClick={() => trigger('yaml')}
                 >
-                  YAML 编排
+                  {msg('YAML 编排')}
                 </Button>
                 <Button
                   icon={<TerminalSquare size={14} />}
@@ -181,7 +186,7 @@ function ToolsPage({ ctx }: { ctx: Context }) {
 
       <Panel className="mt-4">
         <PanelBody>
-          <Section title="安装 kubectl">
+          <Section title={msg('安装 kubectl')}>
             <div className="grid gap-3 lg:grid-cols-3">
               {INSTALL_PATHS.map((entry) => (
                 <Card key={entry.platform} tone="sunken">
@@ -190,10 +195,10 @@ function ToolsPage({ ctx }: { ctx: Context }) {
                     <Button
                       type="text"
                       size="small"
-                      aria-label={`复制 ${entry.platform} 安装命令`}
-                      onClick={() => void copy(entry.command, `${entry.platform} 安装命令`)}
+                      aria-label={msg('复制 {{0}} 安装命令', entry.platform)}
+                      onClick={() => void copy(entry.command, msg('{{0}} 安装命令', entry.platform))}
                     >
-                      复制
+                      {msg('复制')}
                     </Button>
                   </div>
                   <CodeBlock plain maxHeight="none">
@@ -213,20 +218,21 @@ function ToolsPage({ ctx }: { ctx: Context }) {
 
       <Panel className="mt-4">
         <PanelBody>
-          <Section title="配置 kubectl">
+          <Section title={msg('配置 kubectl')}>
             <ol className="m-0 list-decimal pl-5 text-xs leading-relaxed text-ink-weak">
               <li>
-                安装 kubectl，并执行 <code>kubectl version --client</code> 验证版本。
+                {msg('安装 kubectl，并执行')} <code>kubectl version --client</code> {msg('验证版本。')}
               </li>
               <li>
-                备份已有的 <code>~/.kube/config</code>；如果已在使用其他集群，可把新配置另存为独立文件，用 <code>--kubeconfig</code>{' '}
-                指定，避免覆盖原有上下文。
+                {msg('备份已有的')} <code>~/.kube/config</code>
+                {msg('；如果已在使用其他集群，可把新配置另存为独立文件，用')} <code>--kubeconfig</code> {msg('指定，避免覆盖原有上下文。')}
               </li>
               <li>
-                将下载文件重命名为 <code>config</code> 并移动到 <code>~/.kube/config</code>。
+                {msg('将下载文件重命名为')} <code>config</code> {msg('并移动到')} <code>~/.kube/config</code>
+                {msg('。')}
               </li>
               <li>
-                执行 <code>kubectl config view</code> 确认当前上下文。
+                {msg('执行')} <code>kubectl config view</code> {msg('确认当前上下文。')}
               </li>
             </ol>
           </Section>
@@ -235,17 +241,17 @@ function ToolsPage({ ctx }: { ctx: Context }) {
 
       <Panel className="mt-4">
         <PanelBody>
-          <Section title="常用命令速查" description="先核对 kubectl 当前上下文。写入前请检查文件内的集群级资源和空间。">
+          <Section title={msg('常用命令速查')} description={msg('先核对 kubectl 当前上下文。写入前请检查文件内的集群级资源和空间。')}>
             <Space wrap className="mb-3">
               <span>
-                {scope.cluster || '未选集群'} / {space || '请先选择具体空间'}
+                {scope.cluster || msg('未选集群')} / {space || msg('请先选择具体空间')}
               </span>
               <Select
                 showSearch
                 allowClear
                 className="min-w-48"
-                aria-label="选择诊断 Pod"
-                placeholder="选择诊断 Pod"
+                aria-label={msg('选择诊断 Pod')}
+                placeholder={msg('选择诊断 Pod')}
                 value={selectedPod || undefined}
                 options={pods}
                 onChange={setPod}
@@ -253,13 +259,13 @@ function ToolsPage({ ctx }: { ctx: Context }) {
                 loading={podQuery.isLoading}
               />
               <Input
-                aria-label="本机目标上下文"
-                placeholder="填写本机目标上下文"
+                aria-label={msg('本机目标上下文')}
+                placeholder={msg('填写本机目标上下文')}
                 value={context}
                 onChange={(e) => setContext(e.target.value)}
               />
             </Space>
-            {podQuery.isError && <Button onClick={() => void podQuery.refetch()}>重新加载 Pod</Button>}
+            {podQuery.isError && <Button onClick={() => void podQuery.refetch()}>{msg('重新加载 Pod')}</Button>}
             <div className="grid gap-3 lg:grid-cols-2">
               {quickCommands(space)
                 .map((entry) => ({
@@ -275,11 +281,11 @@ function ToolsPage({ ctx }: { ctx: Context }) {
                       <Button
                         type="text"
                         size="small"
-                        aria-label={`复制${entry.title}命令`}
+                        aria-label={msg('复制{{0}}命令', entry.title)}
                         disabled={entry.command.includes('<') || (entry.id === 'apply' && !scope.cluster)}
-                        onClick={() => void copy(entry.command, `${entry.title}命令`)}
+                        onClick={() => void copy(entry.command, msg('{{0}}命令', entry.title))}
                       >
-                        复制
+                        {msg('复制')}
                       </Button>
                     </div>
                     <CodeBlock maxHeight="none" className="p-2">
@@ -299,8 +305,8 @@ function ToolsPage({ ctx }: { ctx: Context }) {
         className="mt-4"
         type="warning"
         showIcon
-        message="安全提示"
-        description="仅管理已授权资源。kubeconfig 泄露后请立即联系管理员重置凭证。"
+        message={msg('安全提示')}
+        description={msg('仅管理已授权资源。kubeconfig 泄露后请立即联系管理员重置凭证。')}
       />
     </div>
   )
@@ -316,7 +322,7 @@ export const toolsPlugin: Plugin.Object<void> = {
       area: 'control',
       path: '/control/bootstrap',
       label: '常用工具',
-      component: (navProps) => <NavItem navProps={navProps} path="/control/bootstrap" label="常用工具" icon={TerminalSquare} />,
+      component: (navProps) => <NavItem navProps={navProps} path="/control/bootstrap" label={msg('常用工具')} icon={TerminalSquare} />,
     })
     ctx.ui.place('page', {
       id: 'tools-page',

@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Dropdown, Form, Input, Modal, Select, Space, Table, Tooltip, Typography, message } from 'antd'
@@ -34,21 +35,36 @@ import { GroupTagSelect } from './GroupTagSelect'
 import './group-resources.css'
 
 function MemberSource({ row }: { row: GroupInventoryRow }) {
+  const msg = useMessage()
+
   if (row.class === 'helm-resource') {
-    const source = row.alsoMember === 'derived' ? '已自动纳入' : row.alsoMember ? '已直接加入' : '由 ' + row.releaseName + ' 管理'
+    const source =
+      row.alsoMember === 'derived'
+        ? msg('已自动纳入')
+        : row.alsoMember
+          ? msg('已直接加入')
+          : msg('由') + ' ' + row.releaseName + (' ' + msg('管理'))
     return <span className="text-xs text-ink-weak [overflow-wrap:anywhere]">{source}</span>
   }
   if (row.class === 'helm') {
-    return row.children?.length ? <span className="text-xs text-ink-weak">关联 {row.children.length} 项</span> : null
+    return row.children?.length ? (
+      <span className="text-xs text-ink-weak">
+        {msg('关联')} {row.children.length} {msg('项')}
+      </span>
+    ) : null
   }
   if (row.class === 'derived') {
     return (
       <span className="text-xs text-ink-weak [overflow-wrap:anywhere]">
-        {row.derivedFrom ? `随 ${row.derivedFrom} 自动纳入` : '自动纳入'}
+        {row.derivedFrom ? msg('随 {{0}} 自动纳入', row.derivedFrom) : msg('自动纳入')}
       </span>
     )
   }
-  return row.children?.length ? <span className="text-xs text-ink-weak">下级 {row.children.length} 项</span> : null
+  return row.children?.length ? (
+    <span className="text-xs text-ink-weak">
+      {msg('下级')} {row.children.length} {msg('项')}
+    </span>
+  ) : null
 }
 
 function MemberObject({
@@ -64,12 +80,14 @@ function MemberObject({
   expanded: boolean
   onToggle: () => void
 }) {
+  const msg = useMessage()
+
   const identity = (
     <span className="grid min-w-0 gap-0.5 [overflow-wrap:anywhere]">
       <span className="font-medium text-ink">{memberObjectLabel(row)}</span>
       {row.binding ? (
         <span className="text-2xs text-ink-weak">
-          {row.namespace} · Chart {row.binding.chartVersion || '—'} · 修订 {row.binding.revision ?? '—'}
+          {row.namespace} · Chart {row.binding.chartVersion || '—'} {msg('· 修订')} {row.binding.revision ?? '—'}
         </span>
       ) : null}
       {row.environmentName && row.environmentName !== row.name ? (
@@ -95,7 +113,10 @@ function MemberObject({
     <button
       type="button"
       className="group-resource-name"
-      aria-label={(expanded ? '收起 ' : '展开 ') + (row.binding ? row.name + ' 的关联资源' : memberCandidateKey(row) + ' 的自动纳入成员')}
+      aria-label={
+        (expanded ? msg('收起') + ' ' : msg('展开') + ' ') +
+        (row.binding ? row.name + (' ' + msg('的关联资源')) : memberCandidateKey(row) + (' ' + msg('的自动纳入成员')))
+      }
       aria-expanded={expanded}
       onClick={onToggle}
     >
@@ -119,6 +140,8 @@ interface ResourceListProps {
 type Picker = Partial<AgentMemberRef> & { category?: 'kubernetes' | 'environment' }
 
 export function MemberList({ api, group, cluster, restricted = false, onChanged, addOnOpen, helmOnOpen, onAddOpened }: ResourceListProps) {
+  const msg = useMessage()
+
   const namespace = group.metadata.namespace || ''
   const groupCluster = cluster || group.spec.cluster || ''
   const queryClient = useQueryClient()
@@ -153,13 +176,13 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
     enabled: !restricted && Boolean(groupCluster && namespace),
   })
   const canBind = policyPanelWritable({ restricted, access: patch.data, checking: patch.isLoading })
-  const helmDenied = restricted ? '受限工作空间仅支持查看关联' : patch.data === false ? '需要资源组编辑权限' : undefined
+  const helmDenied = restricted ? msg('受限工作空间仅支持查看关联') : patch.data === false ? msg('需要资源组编辑权限') : undefined
   const permissionDenied = permission.data === false
   const checkingPermission = membershipAllowed && permission.isLoading
   const preparedMember = useConsoleDraft('resource_group_member_declare', { namespace, group: group.metadata.name, cluster: groupCluster })
   const blocked = !membershipAllowed || checkingPermission || permissionDenied
   const unavailableReason = !readiness.allowed ? readiness.reason : permissionDenied ? memberDeclarationDenied(namespace) : ''
-  const unavailableTitle = readiness.allowed ? '没有添加成员的权限' : '暂时无法添加成员'
+  const unavailableTitle = readiness.allowed ? msg('没有添加成员的权限') : msg('暂时无法添加成员')
   const releaseDenied = releasePermission.data === false
   const releaseBlocked = !membershipAllowed || releasePermission.isLoading || releaseDenied
   const releaseBlockedReason = !readiness.allowed
@@ -167,7 +190,7 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
     : releaseDenied
       ? memberReleaseDenied(namespace)
       : releasePermission.isLoading
-        ? '正在检查释放权限'
+        ? msg('正在检查释放权限')
         : ''
   const hasDeclared = Boolean(members.data?.declared?.length)
 
@@ -203,14 +226,17 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
     if (row.class !== 'declared' || releaseBlocked) return
     const children = row.children || []
     Modal.confirm({
-      title: `从「${group.spec.displayName || group.metadata.name}」移出资源`,
+      title: msg('从「{{0}}」移出资源', group.spec.displayName || group.metadata.name),
       content: (
         <div className="grid gap-2 [overflow-wrap:anywhere]">
           <div>{releaseMessage(row.kind, row.name)}</div>
-          <div>随该资源自动纳入的下级也将移出。</div>
+          <div>{msg('随该资源自动纳入的下级也将移出。')}</div>
           {children.length ? (
             <div>
-              <strong>当前可见的下级资源（{children.length} 项）</strong>
+              <strong>
+                {msg('当前可见的下级资源（')}
+                {children.length} {msg('项）')}
+              </strong>
               <ul className="mt-1 max-h-36 overflow-auto text-xs text-ink-weak">
                 {children.map((item) => (
                   <li key={memberCandidateKey(item)}>{memberCandidateKey(item)}</li>
@@ -220,13 +246,13 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
           ) : null}
         </div>
       ),
-      okText: '确认移出',
-      cancelText: '取消',
+      okText: msg('确认移出'),
+      cancelText: msg('取消'),
       okButtonProps: { danger: true },
       onOk: async () => {
         try {
           await api.releaseMember(namespace, group.metadata.name, row.kind, row.name, row.apiVersion, groupCluster)
-          void message.success(`已移除成员 ${memberCandidateKey(row)}，控制器观测后状态会更新`)
+          void message.success(msg('已移除成员 {{0}}，控制器观测后状态会更新', memberCandidateKey(row)))
           await reload()
         } catch (error) {
           void message.error(userFacingError(error))
@@ -239,11 +265,11 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
     <div className="group-resources" data-test="member-list">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <SectionTitle>组内资源</SectionTitle>
+          <SectionTitle>{msg('组内资源')}</SectionTitle>
           {members.isSuccess || releases ? (
             <span className="text-xs tabular-nums text-ink-weak">
               {[
-                ...(members.isSuccess ? ['直接加入 ' + declared, '自动纳入 ' + derived] : []),
+                ...(members.isSuccess ? [msg('直接加入') + ' ' + declared, msg('自动纳入') + ' ' + derived] : []),
                 ...(releases ? ['Helm Release ' + releases] : []),
               ].join(' · ')}
             </span>
@@ -254,8 +280,8 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
             <Input
               allowClear
               prefix={<Search size={14} aria-hidden />}
-              aria-label="搜索组内资源"
-              placeholder="搜索名称或类型"
+              aria-label={msg('搜索组内资源')}
+              placeholder={msg('搜索名称或类型')}
               value={memberQuery}
               onChange={(event) => setMemberQuery(event.target.value)}
               className="min-w-0 !max-w-44"
@@ -272,15 +298,15 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
               title={unavailableReason || undefined}
               onClick={() => setPicker({})}
             >
-              添加资源
+              {msg('添加资源')}
             </Button>
             {!restricted ? (
               <Dropdown
                 trigger={['click']}
                 menu={{
                   items: [
-                    { key: 'kubernetes', label: 'Kubernetes 资源', disabled: blocked, title: unavailableReason || undefined },
-                    { key: 'environment', label: '智能体环境', disabled: blocked, title: unavailableReason || undefined },
+                    { key: 'kubernetes', label: msg('Kubernetes 资源'), disabled: blocked, title: unavailableReason || undefined },
+                    { key: 'environment', label: msg('智能体环境'), disabled: blocked, title: unavailableReason || undefined },
                     { key: 'helm', label: <span data-test="bind-helm-release">Helm Release</span>, disabled: !canBind, title: helmDenied },
                   ],
                   onClick: ({ key }) => {
@@ -289,7 +315,7 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
                   },
                 }}
               >
-                <Button type="primary" aria-label="选择添加类型" icon={<ChevronDown size={14} />} />
+                <Button type="primary" aria-label={msg('选择添加类型')} icon={<ChevronDown size={14} />} />
               </Dropdown>
             ) : null}
           </Space.Compact>
@@ -300,7 +326,7 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
         <Alert
           className="mb-3"
           type="info"
-          title={'待添加 · ' + preparedMember.fields.kind + '/' + preparedMember.fields.name}
+          title={msg('待添加 ·') + ' ' + preparedMember.fields.kind + '/' + preparedMember.fields.name}
           action={
             <Button
               disabled={blocked || Boolean(picker)}
@@ -309,7 +335,7 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
                 dismissDraft(preparedMember)
               }}
             >
-              核对添加成员草稿
+              {msg('核对添加成员草稿')}
             </Button>
           }
         />
@@ -324,7 +350,7 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
           action={
             membershipAllowed ? (
               <Button size="small" loading={permission.isFetching} onClick={() => void permission.refetch()}>
-                重新检查
+                {msg('重新检查')}
               </Button>
             ) : undefined
           }
@@ -335,11 +361,11 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
           className="mb-3"
           type="warning"
           showIcon
-          title="无法确认添加成员权限"
-          description="权限检查暂时失败；仍可尝试添加，服务端会再次校验。"
+          title={msg('无法确认添加成员权限')}
+          description={msg('权限检查暂时失败；仍可尝试添加，服务端会再次校验。')}
           action={
             <Button size="small" loading={permission.isFetching} onClick={() => void permission.refetch()}>
-              重新检查
+              {msg('重新检查')}
             </Button>
           }
         />
@@ -349,11 +375,11 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
           className="mb-3"
           type="warning"
           showIcon
-          title="没有移除成员的权限"
+          title={msg('没有移除成员的权限')}
           description={memberReleaseDenied(namespace)}
           action={
             <Button size="small" loading={releasePermission.isFetching} onClick={() => void releasePermission.refetch()}>
-              重新检查
+              {msg('重新检查')}
             </Button>
           }
         />
@@ -362,14 +388,14 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
       {members.isError ? (
         <ErrorState
           className="mb-3"
-          title="成员清单读取失败"
+          title={msg('成员清单读取失败')}
           description={userFacingError(members.error)}
           onRetry={() => void members.refetch()}
         />
       ) : null}
       {partial ? (
         <div className="mb-2 text-xs text-ink-weak" role="status">
-          仅显示当前账号可见的资源。数量与组状态不一致，可能仍在同步。
+          {msg('仅显示当前账号可见的资源。数量与组状态不一致，可能仍在同步。')}
         </div>
       ) : null}
       {members.isSuccess || releases ? (
@@ -380,10 +406,10 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
           size="small"
           tableLayout="fixed"
           expandable={{ showExpandColumn: false, expandedRowKeys: searching ? [] : expandedMembers }}
-          locale={{ emptyText: searching ? '没有匹配的资源' : partial || count ? '暂无可见的直接资源' : '当前组还没有资源' }}
+          locale={{ emptyText: searching ? msg('没有匹配的资源') : partial || count ? msg('暂无可见的直接资源') : msg('当前组还没有资源') }}
           columns={[
             {
-              title: '资源',
+              title: msg('资源'),
               key: 'object',
               width: compact ? undefined : '42%',
               render: (_, row) => {
@@ -400,14 +426,14 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
               },
             },
             {
-              title: '类型',
+              title: msg('类型'),
               key: 'kind',
               hidden: compact,
               width: '24%',
               render: (_, row) => <span className="text-xs text-ink-weak [overflow-wrap:anywhere]">{row.kind}</span>,
             },
             {
-              title: '关联资源',
+              title: msg('关联资源'),
               key: 'source',
               hidden: compact,
               render: (_, row) => {
@@ -415,13 +441,13 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
                 const key = row.key
                 return (
                   <Button type="link" size="small" aria-expanded={expandedMembers.includes(key)} onClick={() => toggleChildren(key)}>
-                    {row.binding ? '关联' : '下级'} {row.children.length} 项
+                    {row.binding ? msg('关联') : msg('下级')} {row.children.length} {msg('项')}
                   </Button>
                 )
               },
             },
             {
-              title: '操作',
+              title: msg('操作'),
               key: 'actions',
               width: releases ? 90 : 64,
               align: 'center',
@@ -438,7 +464,7 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
                 ) : row.class !== 'helm-resource' && canRelease(row.class, row.kind) ? (
                   <Tooltip title={releaseBlockedReason || undefined}>
                     <Button type="link" danger size="small" disabled={releaseBlocked} onClick={() => confirmRelease(row)}>
-                      移出
+                      {msg('移出')}
                     </Button>
                   </Tooltip>
                 ) : null,
@@ -446,7 +472,7 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
           ]}
         />
       ) : members.isLoading ? (
-        <div className="py-6 text-center text-xs text-ink-weak">正在读取组内资源…</div>
+        <div className="py-6 text-center text-xs text-ink-weak">{msg('正在读取组内资源…')}</div>
       ) : null}
       {(bindOpen || helmOnOpen) && canBind ? (
         <HelmBindingDialog
@@ -498,6 +524,8 @@ function ResourcePicker({
   onClose: () => void
   onChanged: () => Promise<void>
 }) {
+  const msg = useMessage()
+
   const namespace = group.metadata.namespace || ''
   const onlyEnvironment = initial.category === 'environment'
   const onlyKubernetes = restricted || initial.category === 'kubernetes'
@@ -527,12 +555,12 @@ function ResourcePicker({
 
   const byKey = new Map(candidateItems.map((candidate) => [memberCandidateKey(candidate), candidate]))
   const candidateHint = candidatesQuery.isLoading
-    ? '正在查找可添加的资源…'
+    ? msg('正在查找可添加的资源…')
     : candidatesQuery.isError
-      ? `资源列表读取失败（${userFacingError(candidatesQuery.error)}），可手动录入。`
+      ? msg('资源列表读取失败（{{0}}），可手动录入。', userFacingError(candidatesQuery.error))
       : candidateItems.length > 0
-        ? `可搜索或选择 ${candidateItems.length} 项资源，支持多选。`
-        : '没有找到可添加的资源，可手动录入。'
+        ? msg('可搜索或选择 {{0}} 项资源，支持多选。', candidateItems.length)
+        : msg('没有找到可添加的资源，可手动录入。')
 
   const chooseObjects = (values: string[]) => {
     const names = [...new Set(values.map((value) => value.trim()).filter(Boolean))]
@@ -564,15 +592,15 @@ function ResourcePicker({
     // nothing to correct.
     const { members, problems } = memberRefsFromSelection(form.names, candidateItems, form)
     if (problems.length) {
-      setFormError(problems.join('；'))
+      setFormError(problems.join(msg('；')))
       return
     }
     if (!members.length) {
-      setFormError('请选择或输入至少一个对象名称')
+      setFormError(msg('请选择或输入至少一个对象名称'))
       return
     }
     if (restricted && members.some((member) => member.kind === 'AgentEnvironment')) {
-      setFormError('受限工作空间不运行环境锚点（AgentEnvironment），不能添加环境锚点；请添加普通 Kubernetes 资源或自定义资源')
+      setFormError(msg('受限工作空间不运行环境锚点（AgentEnvironment），不能添加环境锚点；请添加普通 Kubernetes 资源或自定义资源'))
       return
     }
     setDeclaring(true)
@@ -586,8 +614,8 @@ function ResourcePicker({
       if (failed.length === 0) {
         void message.success(
           added.length === 1
-            ? `已添加成员 ${added[0].kind}/${added[0].name}，控制器观测后状态会更新`
-            : `已添加 ${added.length} 个成员：${added.map(memberCandidateKey).join('、')}，控制器观测后状态会更新`,
+            ? msg('已添加成员 {{0}}/{{1}}，控制器观测后状态会更新', added[0].kind, added[0].name)
+            : msg('已添加 {{0}} 个成员：{{1}}，控制器观测后状态会更新', added.length, added.map(memberCandidateKey).join(msg('、'))),
         )
         onClose()
         await onChanged()
@@ -606,9 +634,9 @@ function ResourcePicker({
         return failedKeys.has(`${kind}/${name}`)
       })
       setForm((current) => ({ ...current, names: failedTags }))
-      setFormError(failed.map(({ member, reason }) => `${member.kind}/${member.name}：${reason}`).join('；'))
+      setFormError(failed.map(({ member, reason }) => `${member.kind}/${member.name}：${reason}`).join(msg('；')))
       if (added.length > 0) {
-        void message.warning(`已添加 ${added.length} 个成员，${failed.length} 个未添加，请修正后重试`)
+        void message.warning(msg('已添加 {{0}} 个成员，{{1}} 个未添加，请修正后重试', added.length, failed.length))
       }
     } catch (error) {
       // Keep the dialog open so the selection can be corrected.
@@ -621,9 +649,9 @@ function ResourcePicker({
   return (
     <Modal
       open
-      title={onlyEnvironment ? '添加智能体环境' : initial.category === 'kubernetes' ? '添加 Kubernetes 资源' : '添加资源'}
-      okText="添加到本组"
-      cancelText="取消"
+      title={onlyEnvironment ? msg('添加智能体环境') : initial.category === 'kubernetes' ? msg('添加 Kubernetes 资源') : msg('添加资源')}
+      okText={msg('添加到本组')}
+      cancelText={msg('取消')}
       confirmLoading={declaring}
       okButtonProps={{ disabled: blocked || form.names.length === 0 }}
       cancelButtonProps={{ disabled: declaring }}
@@ -642,13 +670,13 @@ function ResourcePicker({
           help={formError || undefined}
           extra={
             <Typography.Text data-test="member-candidate-hint" type={candidatesQuery.isError ? 'warning' : 'secondary'} className="text-xs">
-              {restricted ? '受限工作空间不运行环境锚点。' : ''}
+              {restricted ? msg('受限工作空间不运行环境锚点。') : ''}
               {candidateHint}
             </Typography.Text>
           }
         >
           <GroupTagSelect
-            aria-label="搜索可添加的资源"
+            aria-label={msg('搜索可添加的资源')}
             value={form.names}
             options={candidateOptions}
             onChange={chooseObjects}
@@ -661,7 +689,7 @@ function ResourcePicker({
                 return candidate ? memberCandidateMatches(candidate, input) : true
               },
             }}
-            placeholder={manual ? '输入资源名称后回车' : '搜索可添加的资源'}
+            placeholder={manual ? msg('输入资源名称后回车') : msg('搜索可添加的资源')}
             data-test="declare-member-select"
             components={{ input: <input data-test="declare-member-name" /> }}
           />
@@ -673,23 +701,23 @@ function ResourcePicker({
           icon={<ChevronRight size={14} className={manual ? 'rotate-90' : ''} />}
           onClick={() => setManual(!manual)}
         >
-          手动录入
+          {msg('手动录入')}
         </Button>
         <div hidden={!manual}>
-          <div className="mb-2 text-xs text-ink-weak">类型和版本仅用于手动输入的名称。多个名称可用逗号或换行分隔。</div>
+          <div className="mb-2 text-xs text-ink-weak">{msg('类型和版本仅用于手动输入的名称。多个名称可用逗号或换行分隔。')}</div>
           <div className="grid gap-x-3 sm:grid-cols-2">
-            <Form.Item label="资源类型" className="!mb-2 min-w-0">
+            <Form.Item label={msg('资源类型')} className="!mb-2 min-w-0">
               <Select
-                aria-label="资源类型"
+                aria-label={msg('资源类型')}
                 value={form.kind}
                 options={candidateKinds.map((value) => ({ label: value, value }))}
                 onChange={changeKind}
                 data-test="declare-member-kind"
               />
             </Form.Item>
-            <Form.Item label="API 版本" className="!mb-2 min-w-0">
+            <Form.Item label={msg('API 版本')} className="!mb-2 min-w-0">
               <Select
-                aria-label="API 版本"
+                aria-label={msg('API 版本')}
                 value={form.apiVersion}
                 options={candidateApiVersions.map((value) => ({ label: value, value }))}
                 onChange={(value) => setForm((current) => ({ ...current, apiVersion: value }))}
@@ -700,8 +728,8 @@ function ResourcePicker({
         </div>
       </Form>
       <div className="mt-3 border-t border-line-soft pt-3 text-xs text-ink-weak" role="status">
-        已选 {form.names.length} 项。下级资源将随上级自动纳入。
-        {form.names.length ? '本组会话的访问范围可能扩大。' : '仅关联已有资源，不会创建新资源。'}
+        {msg('已选')} {form.names.length} {msg('项。下级资源将随上级自动纳入。')}
+        {form.names.length ? msg('本组会话的访问范围可能扩大。') : msg('仅关联已有资源，不会创建新资源。')}
       </div>
     </Modal>
   )

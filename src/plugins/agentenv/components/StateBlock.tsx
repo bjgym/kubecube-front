@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { ReactNode } from 'react'
 import { EmptyState, ErrorState, LoadingState } from '@/shell/components/feedback.tsx'
 import { errorMessage } from '../domain/helpers'
@@ -14,7 +15,7 @@ export function StateBlock({
   loading,
   error,
   empty = false,
-  emptyText = '暂无数据',
+  emptyText = msg('暂无数据'),
   minHeight = 220,
   children,
 }: {

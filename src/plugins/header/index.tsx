@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { message, Avatar, Drawer, Dropdown, Segmented, Select, Tag, Tooltip } from 'antd'
 import { Monitor, Moon, RefreshCw, Sun, UserRound, X } from 'lucide-react'
@@ -28,6 +29,8 @@ function displayName(user: UserAccount): string {
 }
 
 function AccountControl({ ctx }: { ctx: Context }) {
+  const msg = useMessage()
+
   const t = useT()
   const auth = useAuthState()
   const [open, setOpen] = useState(false)
@@ -69,7 +72,7 @@ function AccountControl({ ctx }: { ctx: Context }) {
           {
             key: 'logout',
             danger: true,
-            label: ctx.i18n.locale === 'en' ? 'Sign out' : '安全退出',
+            label: msg('安全退出'),
           },
         ],
         onClick: ({ key }) => {
@@ -151,7 +154,7 @@ function HeaderContent({ ctx }: { ctx: Context }) {
           {
             value: 'en',
             label: (
-              <Tooltip title="English is available for navigation, local sign-in and user creation. Some features are in Chinese.">
+              <Tooltip title="English">
                 <span>EN</span>
               </Tooltip>
             ),
@@ -198,6 +201,8 @@ function ScopeFields({
   drawer?: boolean
   tenantProjectOnly?: boolean
 }) {
+  const msg = useMessage()
+
   const t = useT()
   const currentCluster = scope.clusters.find((item) => item.clusterName === scope.cluster)
   const restrictedNamespace = clusterIsRestricted(currentCluster)
@@ -228,8 +233,8 @@ function ScopeFields({
         options={options.map((item) => {
           const path = scopeChangePath(key, route)
           if (item.value === value || path === currentPath) return item
-          const next = path === '/namespace' ? (ctx.i18n.locale === 'en' ? 'Workspace overview' : '空间总览') : path
-          return { ...item, title: [item.title, (ctx.i18n.locale === 'en' ? 'Go to ' : '切换后前往 ') + next].filter(Boolean).join(' · ') }
+          const next = path === '/namespace' ? msg('空间总览') : path
+          return { ...item, title: [item.title, msg('切换后前往 {{0}}', next)].filter(Boolean).join(' · ') }
         })}
         onChange={onChange}
         showSearch
@@ -263,7 +268,9 @@ function ScopeFields({
             'cluster',
             t('header.scope_cluster'),
             scope.cluster,
-            scope.clusters.map((item) => clusterTargetOption(item, `${clusterLabel(item)}${clusterIsRestricted(item) ? '（受限）' : ''}`)),
+            scope.clusters.map((item) =>
+              clusterTargetOption(item, `${clusterLabel(item)}${clusterIsRestricted(item) ? msg('（受限）') : ''}`),
+            ),
             false,
             (value) => set('cluster', value),
           )}
@@ -274,7 +281,7 @@ function ScopeFields({
             [
               { label: t('header.scope_all_namespaces'), value: ALL_NAMESPACES },
               ...scope.namespaces.map((item) =>
-                namespaceTargetOption(item, `${item.metadata.name}${restrictedNamespace ? '（受限）' : ''}`),
+                namespaceTargetOption(item, `${item.metadata.name}${restrictedNamespace ? msg('（受限）') : ''}`),
               ),
             ],
             !scope.cluster,
@@ -287,6 +294,8 @@ function ScopeFields({
 }
 
 function ScopeBar({ ctx }: { ctx: Context }) {
+  const msg = useMessage()
+
   const t = useT()
   const scope = useScopeState()
   const mobile = useMediaQuery(compactNavigation)
@@ -297,10 +306,10 @@ function ScopeBar({ ctx }: { ctx: Context }) {
   const currentProject = scope.projects.find((item) => item.metadata.name === scope.project)
   const restricted = clusterIsRestricted(currentCluster)
   const clusterText = currentCluster
-    ? clusterTargetOption(currentCluster, `${clusterLabel(currentCluster)}${restricted ? '（受限）' : ''}`).label
+    ? clusterTargetOption(currentCluster, `${clusterLabel(currentCluster)}${restricted ? msg('（受限）') : ''}`).label
     : scope.cluster || t('header.scope_unselected')
   const namespaceText = scope.namespace
-    ? `${scope.namespace}${restricted ? '（受限）' : ''}`
+    ? `${scope.namespace}${restricted ? msg('（受限）') : ''}`
     : scope.allNamespaces
       ? t('header.scope_all_namespaces')
       : t('header.scope_unselected')

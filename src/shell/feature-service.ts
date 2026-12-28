@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import { authApi } from '@/api/auth'
@@ -150,7 +151,7 @@ export class FeatureService extends Service {
       try {
         auditEnabled = await auditApi.enabled()
       } catch {
-        auditError = '审计服务探测失败，无法确认是否启用'
+        auditError = msg('审计服务探测失败，无法确认是否启用')
       }
     }
     this.update({

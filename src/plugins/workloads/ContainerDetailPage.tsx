@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { logSearchHref } from '@/domain/log-query'
 import type { Context } from '@deepseek-ai/cordis'
 import { useQuery } from '@tanstack/react-query'
@@ -22,11 +23,11 @@ function envValue(env: Record<string, any>): string {
   const valueFrom = record(env.valueFrom)
   if (valueFrom.secretKeyRef) {
     const ref = record(valueFrom.secretKeyRef)
-    return `Secret ${ref.name}/${ref.key}${ref.optional ? '（可选）' : ''}`
+    return `Secret ${ref.name}/${ref.key}${ref.optional ? msg('（可选）') : ''}`
   }
   if (valueFrom.configMapKeyRef) {
     const ref = record(valueFrom.configMapKeyRef)
-    return `ConfigMap ${ref.name}/${ref.key}${ref.optional ? '（可选）' : ''}`
+    return `ConfigMap ${ref.name}/${ref.key}${ref.optional ? msg('（可选）') : ''}`
   }
   if (valueFrom.fieldRef) return `FieldRef ${record(valueFrom.fieldRef).fieldPath}`
   if (valueFrom.resourceFieldRef) return `ResourceFieldRef ${record(valueFrom.resourceFieldRef).resource}`
@@ -44,7 +45,7 @@ function volumeSource(pod: KubeResource, name: string): string {
   if (volume.emptyDir) return 'EmptyDir'
   if (volume.hostPath) return `HostPath ${record(volume.hostPath).path}`
   if (volume.projected) return 'Projected'
-  return '其他卷'
+  return msg('其他卷')
 }
 
 function probeRow(label: string, probeValue: unknown) {
@@ -68,6 +69,8 @@ function probeRow(label: string, probeValue: unknown) {
 }
 
 export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Context; podName: string; containerName: string }) {
+  const msg = useMessage()
+
   const scope = useScopeState()
 
   const [logsOpen, setLogsOpen] = useState(false)
@@ -86,12 +89,12 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
   const imports = containerImports(container)
   const state = record(containerStatus?.state)
   const statusText = state.running
-    ? `运行中 · ${formatDate(record(state.running).startedAt, true)}`
+    ? msg('运行中 · {{0}}', formatDate(record(state.running).startedAt, true))
     : state.waiting
-      ? `等待中${record(state.waiting).reason ? ` · ${record(state.waiting).reason}` : ''}`
+      ? msg('等待中{{0}}', record(state.waiting).reason ? ` · ${record(state.waiting).reason}` : '')
       : state.terminated
-        ? `已退出${record(state.terminated).reason ? ` · ${record(state.terminated).reason}` : ''}`
-        : '未知'
+        ? msg('已退出{{0}}', record(state.terminated).reason ? ` · ${record(state.terminated).reason}` : '')
+        : msg('未知')
   const logsQuery = useQuery({
     queryKey: ['container-logs', scope.cluster, scope.namespace, podName, pod?.metadata.uid, kind, containerName],
     queryFn: () => resourceApi.podLogs(scope.cluster, scope.namespace, podName, podLogQuery(containerName, 500)),
@@ -105,13 +108,13 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
       name: asText(mount.name),
       mountPath: asText(mount.mountPath),
       source: pod ? volumeSource(pod, String(mount.name || '')) : '—',
-      readOnly: mount.readOnly ? '是' : '否',
+      readOnly: mount.readOnly ? msg('是') : msg('否'),
     }
   })
   const probes: Array<{ type: string; method: string; target: string; timing: string }> = [
-    probeRow('存活探针', container?.livenessProbe),
-    probeRow('就绪探针', container?.readinessProbe),
-    probeRow('启动探针', container?.startupProbe),
+    probeRow(msg('存活探针'), container?.livenessProbe),
+    probeRow(msg('就绪探针'), container?.readinessProbe),
+    probeRow(msg('启动探针'), container?.startupProbe),
   ].filter((item): item is NonNullable<typeof item> => Boolean(item))
   const envRows: Array<Record<string, any>> = (Array.isArray(container?.env) ? container.env : []).map((item: unknown) => record(item))
 
@@ -130,42 +133,44 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
     if (!canCopy) return
     try {
       await navigator.clipboard.writeText(text)
-      void message.success('已复制 ' + logsQuery.data!.logs.length + ' 行日志')
+      void message.success(msg('已复制') + ' ' + logsQuery.data!.logs.length + (' ' + msg('行日志')))
     } catch {
-      void message.warning('复制失败，请手动选择日志内容')
+      void message.warning(msg('复制失败，请手动选择日志内容'))
     }
   }
 
   return (
     <div>
       <PageHeader
-        breadcrumbs={['资源控制台', 'Pods', podName, containerName]}
+        breadcrumbs={[msg('资源控制台'), 'Pods', podName, containerName]}
         title={containerName}
-        description={podName + ' · ' + kind + '容器详情'}
+        description={msg('{{0}} · {{1}}容器详情', podName, msg(kind))}
         actions={
           <>
             <Button onClick={() => void ctx.router.navigate(scopedPath(ctx, `/control/pods/${encodeURIComponent(podName)}/info`))}>
-              返回
+              {msg('返回')}
             </Button>
             {ctx.actions.has('shell') ? (
               <Button
                 type="primary"
                 disabled={!container || Boolean(state.waiting || state.terminated)}
-                title={state.waiting || state.terminated ? '容器未运行，无法连接终端' : undefined}
+                title={state.waiting || state.terminated ? msg('容器未运行，无法连接终端') : undefined}
                 icon={<TerminalSquare size={14} />}
                 onClick={openShell}
               >
-                打开终端
+                {msg('打开终端')}
               </Button>
             ) : null}
           </>
         }
       />
-      {podQuery.isError ? <ErrorState title="容器配置加载失败" description={userFacingError(podQuery.error)} className="mb-4" /> : null}
+      {podQuery.isError ? (
+        <ErrorState title={msg('容器配置加载失败')} description={userFacingError(podQuery.error)} className="mb-4" />
+      ) : null}
       {pod && !container && (
         <ErrorState
-          title="未找到该容器，Pod 可能已经重建"
-          description="请返回 Pod 详情核对容器类型和名称。"
+          title={msg('未找到该容器，Pod 可能已经重建')}
+          description={msg('请返回 Pod 详情核对容器类型和名称。')}
           onRetry={() => void podQuery.refetch()}
         />
       )}
@@ -173,7 +178,7 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
         <Panel>
           <PanelBody>
             <Space className="mb-3" wrap>
-              <SectionTitle>容器配置</SectionTitle>
+              <SectionTitle>{msg('容器配置')}</SectionTitle>
               <Tag>{asText(container?.image)}</Tag>
               <StatusBadge status={containerStatus?.ready ? 'Running' : 'NotReady'}>
                 {statusLabel(containerStatus?.ready ? 'Running' : 'NotReady')}
@@ -184,20 +189,20 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
               size="small"
               column={{ xs: 1, md: 2 }}
               items={[
-                { key: 'name', label: '容器名称', children: containerName },
-                { key: 'pod', label: '所在 Pod', children: podName },
-                { key: 'policy', label: '镜像拉取策略', children: asText(container?.imagePullPolicy) },
-                { key: 'restarts', label: '重启次数', children: asText(containerStatus?.restartCount ?? 0) },
-                { key: 'state', label: '运行状态', children: statusText },
-                { key: 'image-id', label: '镜像 ID', children: asText(containerStatus?.imageID) },
+                { key: 'name', label: msg('容器名称'), children: containerName },
+                { key: 'pod', label: msg('所在 Pod'), children: podName },
+                { key: 'policy', label: msg('镜像拉取策略'), children: asText(container?.imagePullPolicy) },
+                { key: 'restarts', label: msg('重启次数'), children: asText(containerStatus?.restartCount ?? 0) },
+                { key: 'state', label: msg('运行状态'), children: statusText },
+                { key: 'image-id', label: msg('镜像 ID'), children: asText(containerStatus?.imageID) },
                 {
                   key: 'cpu',
-                  label: 'CPU 请求 / 限制',
+                  label: msg('CPU 请求 / 限制'),
                   children: `${asText(record(record(container?.resources).requests).cpu)} / ${asText(record(record(container?.resources).limits).cpu)}`,
                 },
                 {
                   key: 'memory',
-                  label: '内存请求 / 限制',
+                  label: msg('内存请求 / 限制'),
                   children: `${asText(record(record(container?.resources).requests).memory)} / ${asText(record(record(container?.resources).limits).memory)}`,
                 },
               ]}
@@ -208,7 +213,7 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
               // empty table says the container declares none, which is itself an
               // answer and not a reason to hide the section.
               return (
-                <Section title="端口" className="mt-4">
+                <Section title={msg('端口')} className="mt-4">
                   {ports.length ? (
                     <Table<Record<string, any>>
                       size="small"
@@ -216,37 +221,37 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
                       rowKey={(row) => `${row.name}-${row.port}-${row.protocol}`}
                       dataSource={ports}
                       columns={[
-                        { title: '名称', render: (_value, row) => row.name || '—' },
-                        { title: '容器端口', render: (_value, row) => row.port },
-                        { title: '协议', render: (_value, row) => row.protocol },
-                        { title: '宿主端口', render: (_value, row) => row.hostPort ?? '—' },
+                        { title: msg('名称'), render: (_value, row) => row.name || '—' },
+                        { title: msg('容器端口'), render: (_value, row) => row.port },
+                        { title: msg('协议'), render: (_value, row) => row.protocol },
+                        { title: msg('宿主端口'), render: (_value, row) => row.hostPort ?? '—' },
                       ]}
                     />
                   ) : (
-                    <Typography.Text type="secondary">该容器没有声明端口。</Typography.Text>
+                    <Typography.Text type="secondary">{msg('该容器没有声明端口。')}</Typography.Text>
                   )}
                 </Section>
               )
             })()}
-            <Section title="启动命令" className="mt-4">
+            <Section title={msg('启动命令')} className="mt-4">
               <CodeBlock>{commandPreview(container)}</CodeBlock>
             </Section>
-            <Section title="环境变量" className="mt-4">
+            <Section title={msg('环境变量')} className="mt-4">
               <Table<Record<string, any>>
                 size="small"
                 pagination={false}
                 rowKey={(row) => row.name}
                 dataSource={envRows}
                 columns={[
-                  { title: '名称', dataIndex: 'name' },
-                  { title: '来源', render: (_, row) => (row.valueFrom ? '单键或字段引用' : '直接值') },
-                  { title: '值', render: (_value, row) => envValue(row) },
+                  { title: msg('名称'), dataIndex: 'name' },
+                  { title: msg('来源'), render: (_, row) => (row.valueFrom ? msg('单键或字段引用') : msg('直接值')) },
+                  { title: msg('值'), render: (_value, row) => envValue(row) },
                 ]}
-                locale={{ emptyText: imports.length ? '无单独变量，见下方整组导入' : '未配置环境变量' }}
+                locale={{ emptyText: imports.length ? msg('无单独变量，见下方整组导入') : msg('未配置环境变量') }}
               />
               {imports.map((item, i) => (
                 <p key={i}>
-                  整组导入 · {item.kind}{' '}
+                  {msg('整组导入 ·')} {item.kind}{' '}
                   <Button
                     type="link"
                     onClick={() =>
@@ -255,42 +260,42 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
                   >
                     {item.name}
                   </Button>{' '}
-                  · 前缀 {item.prefix || '无'} · {item.optional ? '可选' : '必需'}
+                  {msg('· 前缀')} {item.prefix || msg('无')} · {item.optional ? msg('可选') : msg('必需')}
                 </p>
               ))}
             </Section>
-            <Section title="挂载卷" className="mt-4">
+            <Section title={msg('挂载卷')} className="mt-4">
               <Table<{ name: string; mountPath: string; source: string; readOnly: string }>
                 size="small"
                 pagination={false}
                 rowKey={(row) => `${row.name}-${row.mountPath}`}
                 dataSource={mounts}
                 columns={[
-                  { title: '卷', dataIndex: 'name' },
-                  { title: '挂载路径', dataIndex: 'mountPath' },
-                  { title: '来源', dataIndex: 'source' },
-                  { title: '只读', dataIndex: 'readOnly', width: 80 },
+                  { title: msg('卷'), dataIndex: 'name' },
+                  { title: msg('挂载路径'), dataIndex: 'mountPath' },
+                  { title: msg('来源'), dataIndex: 'source' },
+                  { title: msg('只读'), dataIndex: 'readOnly', width: 80 },
                 ]}
-                locale={{ emptyText: '未挂载存储卷' }}
+                locale={{ emptyText: msg('未挂载存储卷') }}
               />
             </Section>
-            <Section title="健康探针" className="mt-4">
+            <Section title={msg('健康探针')} className="mt-4">
               <Table<{ type: string; method: string; target: string; timing: string }>
                 size="small"
                 pagination={false}
                 rowKey={(row) => row.type}
                 dataSource={probes}
                 columns={[
-                  { title: '类型', dataIndex: 'type' },
-                  { title: '检查方式', dataIndex: 'method' },
-                  { title: '目标', dataIndex: 'target', ellipsis: true },
-                  { title: '参数', dataIndex: 'timing', ellipsis: true },
+                  { title: msg('类型'), dataIndex: 'type' },
+                  { title: msg('检查方式'), dataIndex: 'method' },
+                  { title: msg('目标'), dataIndex: 'target', ellipsis: true },
+                  { title: msg('参数'), dataIndex: 'timing', ellipsis: true },
                 ]}
-                locale={{ emptyText: '未配置探针' }}
+                locale={{ emptyText: msg('未配置探针') }}
               />
             </Section>
             <Section
-              title="容器日志"
+              title={msg('容器日志')}
               className="mt-4"
               extra={
                 <>
@@ -298,15 +303,15 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
                     size="small"
                     onClick={() => void ctx.router.navigate(logSearchHref(ctx.router.search, { pod: podName, container: containerName }))}
                   >
-                    检索此容器日志
+                    {msg('检索此容器日志')}
                   </Button>
                   <Button size="small" icon={<ScrollText size={13} />} onClick={() => setLogsOpen((value) => !value)}>
-                    {logsOpen ? '收起日志' : '查看日志'}
+                    {logsOpen ? msg('收起日志') : msg('查看日志')}
                   </Button>
                   {logsOpen ? (
                     <>
                       <Button size="small" disabled={!canCopy} onClick={() => void copyLogs()}>
-                        复制日志
+                        {msg('复制日志')}
                       </Button>
                       <Button
                         size="small"
@@ -314,7 +319,7 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
                         loading={logsQuery.isFetching}
                         onClick={() => void logsQuery.refetch()}
                       >
-                        刷新
+                        {msg('刷新')}
                       </Button>
                     </>
                   ) : null}
@@ -322,15 +327,15 @@ export function ContainerDetailPage({ ctx, podName, containerName }: { ctx: Cont
               }
             >
               {!logsOpen ? (
-                <Typography.Text type="secondary">展开后加载该容器最近 500 行日志。</Typography.Text>
+                <Typography.Text type="secondary">{msg('展开后加载该容器最近 500 行日志。')}</Typography.Text>
               ) : (
                 <>
                   {logsQuery.isError ? (
                     <div className="mb-3">
-                      <ErrorState title="日志加载失败" description={userFacingError(logsQuery.error)} />
+                      <ErrorState title={msg('日志加载失败')} description={userFacingError(logsQuery.error)} />
                     </div>
                   ) : null}
-                  <CodeBlock>{logsQuery.isLoading ? '正在加载日志…' : text || '暂无可复制的日志，请刷新重试。'}</CodeBlock>
+                  <CodeBlock>{logsQuery.isLoading ? msg('正在加载日志…') : text || msg('暂无可复制的日志，请刷新重试。')}</CodeBlock>
                 </>
               )}
             </Section>

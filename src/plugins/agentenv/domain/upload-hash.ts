@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { sha256 } from '@noble/hashes/sha2'
 import { bytesToHex } from '@noble/hashes/utils'
 
@@ -13,7 +14,7 @@ async function readBlobBytes(blob: Blob): Promise<Uint8Array> {
 
 // The VM console also runs on HTTP. Bound memory to one chunk even without SubtleCrypto.
 export async function computeBlobDigests(file: Blob, chunkSize: number, signal?: AbortSignal) {
-  if (!Number.isSafeInteger(chunkSize) || chunkSize <= 0 || !file.size) throw new Error('上传文件或分片大小无效')
+  if (!Number.isSafeInteger(chunkSize) || chunkSize <= 0 || !file.size) throw new Error(msg('上传文件或分片大小无效'))
   const hash = sha256.create()
   const parts: string[] = []
   for (let start = 0; start < file.size; start += chunkSize) {

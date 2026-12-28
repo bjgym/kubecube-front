@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 export type NormalDimension = 'namespace' | 'pod' | 'container' | 'workload'
 export type NormalOperation = 'and' | 'or'
 
@@ -17,10 +18,30 @@ export interface NormalRule {
 }
 
 export const normalDimensions: Array<{ label: string; value: NormalDimension }> = [
-  { label: '空间', value: 'namespace' },
-  { label: '副本', value: 'pod' },
-  { label: '容器', value: 'container' },
-  { label: '负载', value: 'workload' },
+  {
+    get label() {
+      return msg('空间')
+    },
+    value: 'namespace',
+  },
+  {
+    get label() {
+      return msg('副本')
+    },
+    value: 'pod',
+  },
+  {
+    get label() {
+      return msg('容器')
+    },
+    value: 'container',
+  },
+  {
+    get label() {
+      return msg('负载')
+    },
+    value: 'workload',
+  },
 ]
 
 export const normalOperators = ['>', '>=', '=', '!=', '<', '<=']

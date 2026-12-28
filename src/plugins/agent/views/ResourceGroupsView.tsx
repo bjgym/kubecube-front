@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import type { Context } from '@deepseek-ai/cordis'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Empty, Input, Select, Tooltip } from 'antd'
@@ -48,6 +49,8 @@ export function ResourceGroupsView({
   showList: boolean
   restricted: boolean
 }) {
+  const msg = useMessage()
+
   const client = useQueryClient()
   const compact = useCompactLayout(820)
   const width = useContext(ContentWidthContext)
@@ -141,13 +144,13 @@ export function ResourceGroupsView({
     void client.invalidateQueries({ queryKey: ['agent', 'session-wizard-groups', cluster, namespace] })
     void client.invalidateQueries({ queryKey: ['agent', 'permissions', namespace] })
   }
-  if (!hasScope && !selection) return <Alert type="info" showIcon title="请先选择空间" />
+  if (!hasScope && !selection) return <Alert type="info" showIcon title={msg('请先选择空间')} />
   const onlyPending = (
-    <Tooltip title="仅未就绪">
+    <Tooltip title={msg('仅未就绪')}>
       <Button
         size="small"
         type={filters.pending ? 'primary' : 'text'}
-        aria-label="仅未就绪"
+        aria-label={msg('仅未就绪')}
         aria-pressed={filters.pending}
         icon={<Filter size={14} />}
         onClick={() => filter({ ...filters, pending: !filters.pending })}
@@ -159,21 +162,21 @@ export function ResourceGroupsView({
       size="small"
       icon={<Plus size={14} />}
       disabled={!scope.namespace}
-      title={scope.namespace ? undefined : '请先选择一个空间'}
-      aria-label="新建资源组"
+      title={scope.namespace ? undefined : msg('请先选择一个空间')}
+      aria-label={msg('新建资源组')}
       data-test="create-resource-group"
       onClick={() => setCreate({})}
     >
-      {width < 280 ? null : '新建'}
+      {width < 280 ? null : msg('新建')}
     </Button>
   )
   const reload = (
-    <Tooltip title="刷新">
+    <Tooltip title={msg('刷新')}>
       <Button
         type="text"
         size="small"
         icon={<RefreshCw size={14} />}
-        aria-label="刷新资源组"
+        aria-label={msg('刷新资源组')}
         loading={groups.isFetching || detail.isFetching}
         onClick={refresh}
       />
@@ -185,7 +188,7 @@ export function ResourceGroupsView({
         <Alert
           className="mb-3"
           type="info"
-          title={'待创建资源组 · ' + (draft.fields.name || '未命名')}
+          title={msg('待创建资源组 ·') + ' ' + (draft.fields.name || msg('未命名'))}
           action={
             <Button
               disabled={!scope.namespace || Boolean(create)}
@@ -195,25 +198,25 @@ export function ResourceGroupsView({
                 dismissDraft(draft)
               }}
             >
-              核对资源组草稿
+              {msg('核对资源组草稿')}
             </Button>
           }
         />
       ) : null}
       {sidebar && groups.isError ? (
-        <Alert type="error" showIcon title="资源组列表加载失败" description={userFacingError(groups.error)} className="mb-3" />
+        <Alert type="error" showIcon title={msg('资源组列表加载失败')} description={userFacingError(groups.error)} className="mb-3" />
       ) : null}
-      {showList && all ? <div className="mb-2 text-xs text-ink-weak">已显示全部空间的资源组，新建前请先选择一个空间。</div> : null}
+      {showList && all ? <div className="mb-2 text-xs text-ink-weak">{msg('已显示全部空间的资源组，新建前请先选择一个空间。')}</div> : null}
       <Panel className={compact || !sidebar ? '' : 'grid grid-cols-[224px_minmax(0,1fr)]'} data-test="group-workspace">
         {sidebar ? (
-          <aside className={'min-w-0 border-line-soft bg-lane p-3 ' + (compact ? 'border-b' : 'border-r')} aria-label="资源组列表">
+          <aside className={'min-w-0 border-line-soft bg-lane p-3 ' + (compact ? 'border-b' : 'border-r')} aria-label={msg('资源组列表')}>
             {compact ? (
               <div className="flex min-w-0 items-center gap-1">
                 <Select
                   className="min-w-0 flex-1"
-                  aria-label="切换资源组"
+                  aria-label={msg('切换资源组')}
                   showSearch={{ optionFilterProp: 'label' }}
-                  placeholder="选择资源组"
+                  placeholder={msg('选择资源组')}
                   value={currentKey || undefined}
                   labelRender={({ label }) => (current ? groupTitle(current) : label)}
                   popupMatchSelectWidth={Math.max(214, width - 26)}
@@ -234,7 +237,7 @@ export function ResourceGroupsView({
               <>
                 <div className="mb-3 flex items-center gap-1">
                   <h2 className="m-0 mr-auto pl-1 text-base font-semibold text-ink">
-                    资源组 <span className="text-xs text-ink-weak">{items.length}</span>
+                    {msg('资源组')} <span className="text-xs text-ink-weak">{items.length}</span>
                   </h2>
                   {reload}
                   {createButton}
@@ -244,8 +247,8 @@ export function ResourceGroupsView({
                     size="small"
                     allowClear
                     prefix={<Search size={13} />}
-                    aria-label="筛选资源组或空间"
-                    placeholder="搜索组名或空间"
+                    aria-label={msg('筛选资源组或空间')}
+                    placeholder={msg('搜索组名或空间')}
                     value={filters.keyword}
                     onChange={(e) => filter({ ...filters, keyword: e.target.value })}
                   />
@@ -281,15 +284,19 @@ export function ResourceGroupsView({
                               {status.label}
                             </span>
                             {members?.unlabelledWarnings ? (
-                              <span className="text-warning">{members.unlabelledWarnings} 项标签丢失</span>
+                              <span className="text-warning">
+                                {members.unlabelledWarnings} {msg('项标签丢失')}
+                              </span>
                             ) : null}
                             {members || releases ? (
                               <span className="text-2xs tabular-nums">
-                                {declared + derived || !releases ? declared + derived + ' 项资源' : ''}
+                                {declared + derived || !releases ? declared + derived + (' ' + msg('项资源')) : ''}
                                 {releases ? (
                                   <>
                                     {declared + derived ? ' · ' : ''}
-                                    <span className="whitespace-nowrap">{releases} 个 Release</span>
+                                    <span className="whitespace-nowrap">
+                                      {releases} {msg('个 Release')}
+                                    </span>
                                   </>
                                 ) : null}
                               </span>
@@ -300,7 +307,9 @@ export function ResourceGroupsView({
                       </button>
                     )
                   })}
-                  {!matches.length && items.length ? <div className="py-4 text-center text-xs text-ink-weak">没有匹配的资源组</div> : null}
+                  {!matches.length && items.length ? (
+                    <div className="py-4 text-center text-xs text-ink-weak">{msg('没有匹配的资源组')}</div>
+                  ) : null}
                 </div>
               </>
             )}
@@ -312,11 +321,11 @@ export function ResourceGroupsView({
               <Alert
                 type="error"
                 showIcon
-                title="资源组加载失败"
-                description={wrongTarget ? '该资源组正在删除或不属于当前集群，请重新选择。' : userFacingError(detail.error)}
+                title={msg('资源组加载失败')}
+                description={wrongTarget ? msg('该资源组正在删除或不属于当前集群，请重新选择。') : userFacingError(detail.error)}
                 action={
                   <Button size="small" onClick={back}>
-                    返回列表
+                    {msg('返回列表')}
                   </Button>
                 }
               />
@@ -339,11 +348,11 @@ export function ResourceGroupsView({
                 onChanged={() => setWatch((value) => value + 1)}
               />
             ) : (selection ? detail.isLoading : groups.isLoading) ? (
-              <LoadingState text="正在加载资源组" />
+              <LoadingState text={msg('正在加载资源组')} />
             ) : !wrongTarget && !detail.isError && !groups.isError ? (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={items.length ? '请选择资源组或调整筛选条件' : '当前范围还没有资源组'}
+                description={items.length ? msg('请选择资源组或调整筛选条件') : msg('当前范围还没有资源组')}
               />
             ) : null}
           </ContentWidthContext.Provider>

@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 const aliases: Record<string, string> = {
   '@hourly': '0 * * * *',
   '@daily': '0 0 * * *',
@@ -68,7 +69,7 @@ export function cronPreview(expression: string, timeZone?: string, now = new Dat
           ':' +
           String(m).padStart(2, '0') +
           ' · ' +
-          (timeZone || format.resolvedOptions().timeZone + '（按浏览器时区估算，实际使用控制器时区）')
+          (timeZone || format.resolvedOptions().timeZone + msg('（按浏览器时区估算，实际使用控制器时区）'))
         )
       }
   }

@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { Alert, Button, Input, Select, Table, Tooltip } from 'antd'
 import { Pencil, RefreshCw, Search, Trash2, ChevronRight, ArrowLeftRight } from 'lucide-react'
 import { useQueries, useQuery } from '@tanstack/react-query'
@@ -15,19 +16,29 @@ import { AccessPath } from './components/AccessPath'
 import { WorkloadsView } from './WorkloadsView'
 
 function Direction({ enabled, count }: { enabled: boolean; count: number }) {
-  if (!enabled) return <span className="text-ink-sub">未设置</span>
-  return count ? <span>允许规则 {count} 条</span> : <StatusBadge tone="warning">无允许规则</StatusBadge>
+  const msg = useMessage()
+
+  if (!enabled) return <span className="text-ink-sub">{msg('未设置')}</span>
+  return count ? (
+    <span>
+      {msg('允许规则')} {count} {msg('条')}
+    </span>
+  ) : (
+    <StatusBadge tone="warning">{msg('无允许规则')}</StatusBadge>
+  )
 }
 
 export function PolicyDirections({ summary }: { summary: RuleSummary }) {
+  const msg = useMessage()
+
   const { ingress, egress } = policyDirections(summary.policyTypes, summary.egressRuleCount)
   return (
     <div className="flex flex-wrap gap-x-4 gap-y-1">
       <span>
-        入站 <Direction enabled={ingress} count={summary.ingressRuleCount} />
+        {msg('入站')} <Direction enabled={ingress} count={summary.ingressRuleCount} />
       </span>
       <span>
-        出站 <Direction enabled={egress} count={summary.egressRuleCount} />
+        {msg('出站')} <Direction enabled={egress} count={summary.egressRuleCount} />
       </span>
     </div>
   )
@@ -67,6 +78,8 @@ export function PoliciesView({
   tab: 'policies' | 'workloads'
   onDiagnose: (seed: DiagnosisSeed) => void
 }) {
+  const msg = useMessage()
+
   const [enqueue] = useState(policyListQueue)
   const fixedNamespace = namespace?.trim() || ''
   const effectiveNamespace = fixedNamespace || selectedNamespace
@@ -101,7 +114,7 @@ export function PoliciesView({
   })
   const refresh = (
     <Button
-      aria-label="刷新"
+      aria-label={msg('刷新')}
       icon={<RefreshCw size={14} />}
       loading={fetching || namespaces.isFetching || workloads.isFetching}
       onClick={() => {
@@ -110,7 +123,7 @@ export function PoliciesView({
         void workloads.refetch()
       }}
     >
-      刷新
+      {msg('刷新')}
     </Button>
   )
   const warnings = (
@@ -119,13 +132,13 @@ export function PoliciesView({
         <Alert
           type="warning"
           showIcon
-          title={`${failures.length} 个命名空间读取失败，列表可能不完整`}
+          title={msg('{{0}} 个命名空间读取失败，列表可能不完整', failures.length)}
           description={
             <div className="max-h-32 overflow-auto break-all">
               {failures.map(({ name, reason, result }) => (
                 <div key={name}>
                   {name} · {reason.title}
-                  {result.data ? '（显示上次结果）' : ''}
+                  {result.data ? msg('（显示上次结果）') : ''}
                 </div>
               ))}
             </div>
@@ -136,7 +149,7 @@ export function PoliciesView({
               loading={failures.some((f) => f.result.isFetching)}
               onClick={() => failures.forEach((f) => void f.result.refetch())}
             >
-              重试失败项
+              {msg('重试失败项')}
             </Button>
           }
         />
@@ -146,15 +159,15 @@ export function PoliciesView({
         <Alert
           type="warning"
           showIcon
-          title={workloads.data ? '工作负载刷新失败，正在显示上次的结果' : '无法加载工作负载，匹配数量未知'}
+          title={workloads.data ? msg('工作负载刷新失败，正在显示上次的结果') : msg('无法加载工作负载，匹配数量未知')}
           description={
             workloads.error instanceof ApiError && workloads.error.status === 404 && workloads.error.reason === 'HTTP_ERROR'
-              ? '工作负载接口未找到（404）。请管理员核对网络管理服务版本。'
+              ? msg('工作负载接口未找到（404）。请管理员核对网络管理服务版本。')
               : classifyFailure(workloads.error).message
           }
           action={
             <Button size="small" onClick={() => void workloads.refetch()}>
-              重试
+              {msg('重试')}
             </Button>
           }
         />
@@ -169,7 +182,7 @@ export function PoliciesView({
       {tab === 'workloads' ? (
         <>
           <div className="flex items-center justify-between gap-2">
-            <strong>工作负载与适用策略</strong>
+            <strong>{msg('工作负载与适用策略')}</strong>
             {refresh}
           </div>
           {warnings}
@@ -221,6 +234,8 @@ export function PolicyInventory({
   workloads,
   namespaces,
 }: InventoryProps) {
+  const msg = useMessage()
+
   const compact = useCompactLayout(880)
   const [search, setSearch] = useState('')
   const [direction, setDirection] = useState<Direction | 'all'>('all')
@@ -241,35 +256,41 @@ export function PolicyInventory({
     return (
       <div className="flex flex-wrap items-center gap-0.5">
         {onDiagnose && seed && row.lines.length === 1 ? (
-          <Tooltip title="检查此连接">
-            <Button size="small" type="text" aria-label="检查此连接" icon={<ArrowLeftRight size={14} />} onClick={() => onDiagnose(seed)} />
+          <Tooltip title={msg('检查此连接')}>
+            <Button
+              size="small"
+              type="text"
+              aria-label={msg('检查此连接')}
+              icon={<ArrowLeftRight size={14} />}
+              onClick={() => onDiagnose(seed)}
+            />
           </Tooltip>
         ) : null}
         {onOpenEditor ? (
           <>
-            <Tooltip title="编辑并预览">
+            <Tooltip title={msg('编辑并预览')}>
               <Button
                 size="small"
                 type="text"
-                aria-label="编辑并预览"
+                aria-label={msg('编辑并预览')}
                 icon={<Pencil size={14} />}
                 onClick={() => onOpenEditor({ ...ref, mode: 'update' })}
               />
             </Tooltip>
-            <Tooltip title="删除并预览">
+            <Tooltip title={msg('删除并预览')}>
               <Button
                 size="small"
                 type="text"
                 danger
-                aria-label="删除并预览"
+                aria-label={msg('删除并预览')}
                 icon={<Trash2 size={14} />}
                 onClick={() => onOpenEditor({ ...ref, mode: 'delete' })}
               />
             </Tooltip>
           </>
         ) : null}
-        <Tooltip title="查看规则">
-          <Button size="small" aria-label="查看规则" type="text" icon={<ChevronRight size={15} />} onClick={() => inspect(row)} />
+        <Tooltip title={msg('查看规则')}>
+          <Button size="small" aria-label={msg('查看规则')} type="text" icon={<ChevronRight size={15} />} onClick={() => inspect(row)} />
         </Tooltip>
       </div>
     )
@@ -281,7 +302,7 @@ export function PolicyInventory({
         <AccessPath line={line} />
         {row.lines.length > 1 ? (
           <button className="w-fit cursor-pointer border-0 bg-transparent p-0 text-xs text-info" type="button" onClick={() => inspect(row)}>
-            另有 {row.lines.length - 1} 项 · 查看完整规则
+            {msg('另有')} {row.lines.length - 1} {msg('项 · 查看完整规则')}
           </button>
         ) : null}
       </div>
@@ -293,11 +314,15 @@ export function PolicyInventory({
     return (
       <div className="grid min-w-0 grid-cols-1 gap-1 break-all">
         <span>{target}</span>
-        {matches ? <span className="text-xs text-ink-sub">{matches.reduce((n, m) => n + m.pods.length, 0)} 个 Pod</span> : null}
+        {matches ? (
+          <span className="text-xs text-ink-sub">
+            {matches.reduce((n, m) => n + m.pods.length, 0)} {msg('个 Pod')}
+          </span>
+        ) : null}
       </div>
     )
   }
-  const ports = ({ lines }: Row) => lines[0]?.ports.join(' 或 ') || '—'
+  const ports = ({ lines }: Row) => lines[0]?.ports.join(' ' + msg('或') + ' ') || '—'
   const identity = (row: Row) => {
     const { item } = row
     const directions = policyDirections(item.ruleSummary.policyTypes, item.ruleSummary.egressRuleCount)
@@ -314,7 +339,7 @@ export function PolicyInventory({
           {compact ? actions(row) : null}
         </div>
         <span className="text-xs text-ink-sub">
-          {[directions.ingress && '入站', directions.egress && '出站'].filter(Boolean).join(' / ')}
+          {[directions.ingress && msg('入站'), directions.egress && msg('出站')].filter(Boolean).join(' / ')}
           {namespace ? '' : ' · ' + item.namespace}
         </span>
         {compact ? (
@@ -335,35 +360,41 @@ export function PolicyInventory({
         {toolbarStart}
         <Input
           allowClear
-          aria-label="搜索策略"
+          aria-label={msg('搜索策略')}
           className={compact ? 'w-full' : 'min-w-44 max-w-sm flex-1'}
           prefix={<Search size={14} />}
-          placeholder="搜索策略、工作负载、标签或端口"
+          placeholder={msg('搜索策略、工作负载、标签或端口')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
         <Select
-          aria-label="策略方向"
+          aria-label={msg('策略方向')}
           value={direction}
           onChange={setDirection}
           options={[
-            { value: 'all', label: '全部方向' },
-            { value: 'ingress', label: '含入站' },
-            { value: 'egress', label: '含出站' },
+            { value: 'all', label: msg('全部方向') },
+            { value: 'ingress', label: msg('含入站') },
+            { value: 'egress', label: msg('含出站') },
           ]}
         />
         <span className="ml-auto text-xs text-ink-sub">
-          {loading || partial ? '已列出' : '共'} {rows.length} 条
+          {loading || partial ? msg('已列出') : msg('共')} {rows.length} {msg('条')}
         </span>
         {toolbarEnd}
       </div>
       {warnings}
       <StateBlock
         loading={loading && !rows.length}
-        loadingText="正在读取网络策略"
+        loadingText={msg('正在读取网络策略')}
         minHeight={160}
         empty={!rows.length}
-        emptyText={items.length ? '没有匹配的策略，请调整搜索词或方向' : partial ? '读取尚未完成，请重试失败项' : '当前范围内没有网络策略'}
+        emptyText={
+          items.length
+            ? msg('没有匹配的策略，请调整搜索词或方向')
+            : partial
+              ? msg('读取尚未完成，请重试失败项')
+              : msg('当前范围内没有网络策略')
+        }
       >
         <Table<Row>
           size="small"
@@ -373,22 +404,22 @@ export function PolicyInventory({
           pagination={{ pageSize: 20, hideOnSinglePage: true, showSizeChanger: false, simple: compact }}
           columns={[
             {
-              title: namespace ? '策略名称 / 方向' : '策略 / 命名空间',
+              title: namespace ? msg('策略名称 / 方向') : msg('策略 / 命名空间'),
               key: 'name',
               width: compact ? undefined : '21%',
               render: (_, row) => identity(row),
             },
-            { title: '本策略允许的访问', key: 'access', hidden: compact, render: (_, row) => access(row) },
+            { title: msg('本策略允许的访问'), key: 'access', hidden: compact, render: (_, row) => access(row) },
             {
-              title: '协议与端口',
+              title: msg('协议与端口'),
               key: 'ports',
               hidden: compact,
               width: '14%',
               render: (_, row) => <span className="break-all text-xs">{ports(row)}</span>,
             },
-            { title: '作用对象', key: 'target', hidden: compact, width: '18%', render: (_, row) => target(row) },
+            { title: msg('作用对象'), key: 'target', hidden: compact, width: '18%', render: (_, row) => target(row) },
             {
-              title: '操作',
+              title: msg('操作'),
               key: 'actions',
               hidden: compact,
               width: onOpenEditor ? 126 : onDiagnose ? 76 : 60,
@@ -399,15 +430,15 @@ export function PolicyInventory({
       </StateBlock>
       {onDiagnose ? (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-sub">
-          <span>工作负载按当前标签匹配。单条策略的许可仍需与另一端的规则一起核对。</span>
+          <span>{msg('工作负载按当前标签匹配。单条策略的许可仍需与另一端的规则一起核对。')}</span>
           {!rows.length ? (
             <div>
               <Button type="link" size="small" onClick={() => onDiagnose({})}>
-                检查连接
+                {msg('检查连接')}
               </Button>
               {onExposure ? (
                 <Button size="small" type="link" onClick={onExposure}>
-                  查看暴露面
+                  {msg('查看暴露面')}
                 </Button>
               ) : null}
             </div>

@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 // The policy editor model. A NetworkPolicy is authored either in a form (the common shape:
 // pod selector, policy types, ingress/egress rules with peers and ports) or, when the current
 // object uses selector expressions the form cannot represent, in raw JSON so nothing is
@@ -89,10 +90,30 @@ export function emptyDraft(namespace: string): PolicyDraft {
 }
 
 export const policyTemplates = [
-  { key: 'isolate', label: '默认隔离入站' },
-  { key: 'local', label: '同空间互访' },
-  { key: 'specific', label: '指定来源与端口' },
-  { key: 'both', label: '默认隔离双向' },
+  {
+    key: 'isolate',
+    get label() {
+      return msg('默认隔离入站')
+    },
+  },
+  {
+    key: 'local',
+    get label() {
+      return msg('同空间互访')
+    },
+  },
+  {
+    key: 'specific',
+    get label() {
+      return msg('指定来源与端口')
+    },
+  },
+  {
+    key: 'both',
+    get label() {
+      return msg('默认隔离双向')
+    },
+  },
 ] as const
 
 export function applyTemplate(draft: PolicyDraft, key: (typeof policyTemplates)[number]['key']): PolicyDraft {
@@ -222,70 +243,70 @@ export function validateDraft(draft: PolicyDraft): string[] {
   const errors: string[] = []
   const name = draft.name.trim()
   if (!name) {
-    errors.push('策略名称不能为空。')
+    errors.push(msg('策略名称不能为空。'))
   } else if (!dnsName(name)) {
-    errors.push('策略名称应为小写 DNS 子域名，可含数字、点和连字符，最长 253 字符。')
+    errors.push(msg('策略名称应为小写 DNS 子域名，可含数字、点和连字符，最长 253 字符。'))
   }
   if (!draft.namespace.trim()) {
-    errors.push('命名空间不能为空。')
+    errors.push(msg('命名空间不能为空。'))
   }
-  const selectorErrors = validateLabelEntries(draft.podSelector, 'Pod 选择器')
+  const selectorErrors = validateLabelEntries(draft.podSelector, msg('Pod 选择器'))
   errors.push(...selectorErrors)
-  errors.push(...validateLabelEntries(draft.labels, '标签'))
-  errors.push(...validateLabelEntries(draft.annotations, '注解'))
+  errors.push(...validateLabelEntries(draft.labels, msg('标签')))
+  errors.push(...validateLabelEntries(draft.annotations, msg('注解'), 'annotation'))
   if (draft.policyTypes.length === 0) {
-    errors.push('至少选择一种策略类型（Ingress 或 Egress）。')
+    errors.push(msg('至少选择一种策略类型（Ingress 或 Egress）。'))
   }
   if (draft.ingress.length > 0 && !draft.policyTypes.includes('Ingress')) {
-    errors.push('已填写入站规则，但未启用 Ingress 策略类型。')
+    errors.push(msg('已填写入站规则，但未启用 Ingress 策略类型。'))
   }
   if (draft.egress.length > 0 && !draft.policyTypes.includes('Egress')) {
-    errors.push('已填写出站规则，但未启用 Egress 策略类型。')
+    errors.push(msg('已填写出站规则，但未启用 Egress 策略类型。'))
   }
   draft.ingress.forEach((rule, index) => {
-    errors.push(...validateRule(rule, `入站规则 ${index + 1}`))
+    errors.push(...validateRule(rule, msg('入站规则 {{0}}', index + 1)))
   })
   draft.egress.forEach((rule, index) => {
-    errors.push(...validateRule(rule, `出站规则 ${index + 1}`))
+    errors.push(...validateRule(rule, msg('出站规则 {{0}}', index + 1)))
   })
   return errors
 }
 
-function validateLabelEntries(entries: LabelEntry[], label: string): string[] {
+function validateLabelEntries(entries: LabelEntry[], label: string, kind: 'label' | 'annotation' = 'label'): string[] {
   const errors: string[] = []
   const seen = new Set<string>()
   for (const entry of entries) {
     const key = entry.key.trim()
     const value = entry.value
     if (!key && !value) {
-      errors.push(`${label}存在空键值对。`)
+      errors.push(msg('{{0}}存在空键值对。', label))
       continue
     }
     if (!key) {
-      errors.push(`${label}的键不能为空（值 ${value}）。`)
+      errors.push(msg('{{0}}的键不能为空（值 {{1}}）。', label, value))
       continue
     }
     if (!validLabelKey(key)) {
-      errors.push(`${label}键「${key}」不是合法的标签键。`)
+      errors.push(msg('{{0}}键「{{1}}」不是合法的标签键。', label, key))
     }
     if (seen.has(key)) {
-      errors.push(`${label}键「${key}」重复。`)
+      errors.push(msg('{{0}}键「{{1}}」重复。', label, key))
     }
     seen.add(key)
-    if (label !== '注解' && value && (value.length > 63 || !KEY_PATTERN.test(value))) {
-      errors.push(`${label}「${key}」的值需符合标签格式且不超过 63 字符。`)
+    if (kind === 'label' && value && (value.length > 63 || !KEY_PATTERN.test(value))) {
+      errors.push(msg('{{0}}「{{1}}」的值需符合标签格式且不超过 63 字符。', label, key))
     }
   }
   return errors
 }
 
-export function portProblem(port: string) {
+export function portProblem(port: string, label = '') {
   const value = port.trim()
-  if (!value) return '不能为空。'
+  if (!value) return msg('{{0}}不能为空。', label)
   if (/^\d+$/.test(value)) {
-    if (Number(value) < 1 || Number(value) > 65535) return '必须是 1-65535 的数字。'
+    if (Number(value) < 1 || Number(value) > 65535) return msg('{{0}}必须是 1-65535 的数字。', label)
   } else if (!IANA_SVC_NAME.test(value) || value.includes('--') || value.length > 15) {
-    return '必须是端口号或合法的端口名。'
+    return msg('{{0}}必须是端口号或合法的端口名。', label)
   }
   return ''
 }
@@ -293,24 +314,24 @@ export function portProblem(port: string) {
 function validateRule(rule: RuleDraft, label: string): string[] {
   const errors: string[] = []
   if (rule.peers.length === 0) {
-    errors.push(`${label}至少需要一个来源/目标。`)
+    errors.push(msg('{{0}}至少需要一个来源/目标。', label))
   }
   if (rule.peers.length > 1 && rule.peers.some((peer) => peer.type === 'all')) {
-    errors.push(`${label}的「不限」已包含所有来源或目标，请移除多余条件。`)
+    errors.push(msg('{{0}}的「不限」已包含所有来源或目标，请移除多余条件。', label))
   }
   rule.peers.forEach((peer, index) => {
-    const peerLabel = `${label}的第 ${index + 1} 个来源/目标`
+    const peerLabel = msg('{{0}}的第 {{1}} 个来源/目标', label, index + 1)
     switch (peer.type) {
       case 'namespace':
       case 'pod':
       case 'combined':
-        if (peer.type !== 'pod') errors.push(...validateLabelEntries(peer.namespaceLabels, `${peerLabel}命名空间标签`))
-        if (peer.type !== 'namespace') errors.push(...validateLabelEntries(peer.podLabels, `${peerLabel} Pod 标签`))
+        if (peer.type !== 'pod') errors.push(...validateLabelEntries(peer.namespaceLabels, msg('{{0}}命名空间标签', peerLabel)))
+        if (peer.type !== 'namespace') errors.push(...validateLabelEntries(peer.podLabels, msg('{{0}} Pod 标签', peerLabel)))
         break
       case 'ipblock': {
         const cidr = peer.cidr.trim()
         if (!IPV4_CIDR.test(cidr) && !IPV6_CIDR.test(cidr)) {
-          errors.push(`${peerLabel}的 IP 段不是合法 CIDR（示例 10.0.0.0/8）。`)
+          errors.push(msg('{{0}}的 IP 段不是合法 CIDR（示例 10.0.0.0/8）。', peerLabel))
         }
         const except = peer.except
           .split(',')
@@ -318,7 +339,7 @@ function validateRule(rule: RuleDraft, label: string): string[] {
           .filter(Boolean)
         for (const item of except) {
           if (!IPV4_CIDR.test(item) && !IPV6_CIDR.test(item)) {
-            errors.push(`${peerLabel}的 except 段「${item}」不是合法 CIDR。`)
+            errors.push(msg('{{0}}的 except 段「{{1}}」不是合法 CIDR。', peerLabel, item))
           }
         }
         break
@@ -329,21 +350,21 @@ function validateRule(rule: RuleDraft, label: string): string[] {
   })
   rule.ports.forEach((port, index) => {
     if (port.allPorts) return
-    const portLabel = `${label}的第 ${index + 1} 个端口`
+    const portLabel = msg('{{0}}的第 {{1}} 个端口', label, index + 1)
     const value = port.port.trim()
-    const problem = portProblem(value)
-    if (problem) errors.push(portLabel + problem)
+    const problem = portProblem(value, portLabel)
+    if (problem) errors.push(problem)
     if (!value) return
     const numeric = Number(value)
     if (port.endPort.trim()) {
       const end = Number(port.endPort.trim())
       if (!/^\d+$/.test(port.endPort.trim()) || !Number.isInteger(end) || end < 1 || end > 65535) {
-        errors.push(`${portLabel}的结束端口必须是 1-65535 的数字。`)
+        errors.push(msg('{{0}}的结束端口必须是 1-65535 的数字。', portLabel))
       } else if (/^\d+$/.test(value) && end < numeric) {
-        errors.push(`${portLabel}的结束端口不能小于起始端口。`)
+        errors.push(msg('{{0}}的结束端口不能小于起始端口。', portLabel))
       }
       if (!/^\d+$/.test(value)) {
-        errors.push(`${portLabel}使用端口名时不能设置结束端口。`)
+        errors.push(msg('{{0}}使用端口名时不能设置结束端口。', portLabel))
       }
     }
   })
@@ -359,18 +380,19 @@ export function parseCandidateJson(
   try {
     value = JSON.parse(text) as unknown
   } catch {
-    return { error: 'JSON 解析失败，请检查括号、引号和逗号。' }
+    return { error: msg('JSON 解析失败，请检查括号、引号和逗号。') }
   }
   const candidate = asRecord(value)
   if (candidate.apiVersion !== 'networking.k8s.io/v1' || candidate.kind !== 'NetworkPolicy')
-    return { error: '请使用 networking.k8s.io/v1 的 NetworkPolicy 对象。' }
+    return { error: msg('请使用 networking.k8s.io/v1 的 NetworkPolicy 对象。') }
   const metadata = asRecord(candidate.metadata)
   const name = asString(metadata.name)
-  if (!dnsName(name)) return { error: '请在 metadata.name 中填写有效的策略名称。' }
-  if (scope?.name && name !== scope.name) return { error: `编辑时不能更改策略名称，请填写 ${scope.name}。` }
+  if (!dnsName(name)) return { error: msg('请在 metadata.name 中填写有效的策略名称。') }
+  if (scope?.name && name !== scope.name) return { error: msg('编辑时不能更改策略名称，请填写 {{0}}。', scope.name) }
   const namespace = metadata.namespace === undefined ? (scope?.namespace ?? '') : asString(metadata.namespace)
-  if (scope && namespace !== scope.namespace) return { error: `策略必须位于当前命名空间 ${scope.namespace}，请检查 metadata.namespace。` }
-  if (!Object.keys(asRecord(candidate.spec)).length) return { error: '候选对象缺少 spec。' }
+  if (scope && namespace !== scope.namespace)
+    return { error: msg('策略必须位于当前命名空间 {{0}}，请检查 metadata.namespace。', scope.namespace) }
+  if (!Object.keys(asRecord(candidate.spec)).length) return { error: msg('候选对象缺少 spec。') }
   return { candidate: { ...candidate, metadata: { ...metadata, namespace } }, target: { name, namespace } }
 }
 
@@ -448,7 +470,7 @@ export function draftFromObject(object: Record<string, unknown>, fallbackNamespa
   }
   const metadata = asRecord(object.metadata)
   const spec = asRecord(object.spec)
-  checkKeys(object, ['apiVersion', 'kind', 'metadata', 'spec'], '对象')
+  checkKeys(object, ['apiVersion', 'kind', 'metadata', 'spec'], msg('对象'))
   checkKeys(spec, ['podSelector', 'ingress', 'egress', 'policyTypes'], 'spec')
   checkKeys(
     metadata,

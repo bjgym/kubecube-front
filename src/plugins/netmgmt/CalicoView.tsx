@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { Alert, Button, Descriptions, Grid, Table, Tag, Typography } from 'antd'
 import { RefreshCw } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
@@ -12,6 +13,8 @@ import type { CalicoList, Coverage } from './domain/types'
 import { StateBlock } from './components/StateBlock'
 
 export function CalicoView({ api, cluster, onCoverage }: { api: ApiClient; cluster: string; onCoverage?: (coverage: Coverage) => void }) {
+  const msg = useMessage()
+
   const screens = Grid.useBreakpoint()
   const compact = !screens.md
   const graph = useQuery({
@@ -57,15 +60,15 @@ export function CalicoView({ api, cluster, onCoverage }: { api: ApiClient; clust
   return (
     <section className="grid min-w-0 grid-cols-1 gap-4 [overflow-wrap:anywhere]" data-testid="calico-view">
       <div className="flex flex-wrap items-center gap-2">
-        <Typography.Text strong>非标准 CNI / 策略检测</Typography.Text>
+        <Typography.Text strong>{msg('非标准 CNI / 策略检测')}</Typography.Text>
         <StatusBadge tone={detected.length || anyCalico || incomplete ? 'warning' : 'success'}>
           {detected.length
-            ? `检测到 ${detected.length} 类`
+            ? msg('检测到 {{0}} 类', detected.length)
             : anyCalico
-              ? '检测到 Calico 策略'
+              ? msg('检测到 Calico 策略')
               : incomplete
-                ? '检测尚不完整'
-                : '未检测到其他策略'}
+                ? msg('检测尚不完整')
+                : msg('未检测到其他策略')}
         </StatusBadge>
         <Button
           className="ml-auto"
@@ -79,15 +82,15 @@ export function CalicoView({ api, cluster, onCoverage }: { api: ApiClient; clust
             void clusterPolicies.refetch()
           }}
         >
-          刷新
+          {msg('刷新')}
         </Button>
       </div>
 
       {graph.error ? (
-        <Alert type="warning" showIcon title="无法更新集群检测结果" description={classifyFailure(graph.error).message} />
+        <Alert type="warning" showIcon title={msg('无法更新集群检测结果')} description={classifyFailure(graph.error).message} />
       ) : null}
       {coverage ? <CoverageBanner coverage={coverage} capabilities={capabilities.data} /> : null}
-      {anyCalico ? <Alert type="warning" showIcon title="检测到 Calico 集群级策略，当前分析无法涵盖这些规则。" /> : null}
+      {anyCalico ? <Alert type="warning" showIcon title={msg('检测到 Calico 集群级策略，当前分析无法涵盖这些规则。')} /> : null}
 
       <Descriptions
         bordered
@@ -97,30 +100,34 @@ export function CalicoView({ api, cluster, onCoverage }: { api: ApiClient; clust
         items={[
           {
             key: 'profile',
-            label: '策略配置档',
-            children: coverage ? `${coverage.policyProfile.name}（${profileStateLabel(coverage.policyProfile.state)}）` : '尚未确认',
+            label: msg('策略配置档'),
+            children: coverage ? `${coverage.policyProfile.name}（${profileStateLabel(coverage.policyProfile.state)}）` : msg('尚未确认'),
           },
           {
             key: 'admission',
-            label: '写入准入',
-            children: '在具体策略的变更预览中检查',
+            label: msg('写入准入'),
+            children: msg('在具体策略的变更预览中检查'),
           },
           {
             key: 'unsupported',
-            label: '未建模策略类型',
-            children: detected.length ? detected.join('、') : incomplete || anyCalico ? '尚未确认' : '无',
+            label: msg('未建模策略类型'),
+            children: detected.length ? detected.join(msg('、')) : incomplete || anyCalico ? msg('尚未确认') : msg('无'),
           },
           {
             key: 'hostNetwork',
-            label: 'hostNetwork 端点',
+            label: msg('hostNetwork 端点'),
             children:
-              coverage?.endpointModel.hostNetwork === 'present' ? '存在' : coverage?.endpointModel.hostNetwork === 'none' ? '无' : '未知',
+              coverage?.endpointModel.hostNetwork === 'present'
+                ? msg('存在')
+                : coverage?.endpointModel.hostNetwork === 'none'
+                  ? msg('无')
+                  : msg('未知'),
           },
         ]}
       />
 
       {capabilities.data ? (
-        <Section title="API 检测状态">
+        <Section title={msg('API 检测状态')}>
           <Table
             rowKey="resource"
             size="small"
@@ -132,7 +139,7 @@ export function CalicoView({ api, cluster, onCoverage }: { api: ApiClient; clust
                 ? [
                     {
                       key: 'resource',
-                      title: '资源与状态',
+                      title: msg('资源与状态'),
                       render: (_, item) => (
                         <div className="grid grid-cols-1 justify-items-start gap-1 [overflow-wrap:anywhere]">
                           <strong>{item.resource}</strong>
@@ -143,14 +150,14 @@ export function CalicoView({ api, cluster, onCoverage }: { api: ApiClient; clust
                     },
                   ]
                 : [
-                    { title: '资源', dataIndex: 'resource' },
+                    { title: msg('资源'), dataIndex: 'resource' },
                     {
-                      title: '状态',
+                      title: msg('状态'),
                       dataIndex: 'state',
                       width: 130,
                       render: (state: Coverage['apiStates'][number]['state']) => <Tag>{apiStateLabel(state)}</Tag>,
                     },
-                    { title: '说明', dataIndex: 'detail' },
+                    { title: msg('说明'), dataIndex: 'detail' },
                   ]
             }
           />
@@ -190,7 +197,10 @@ function PolicyList({
   error: Error | null
   onRetry: () => void
 }) {
-  const stateLabel = list?.resourceState === 'present' ? '资源存在' : list?.resourceState === 'absent' ? 'CRD 未安装' : '状态未知'
+  const msg = useMessage()
+
+  const stateLabel =
+    list?.resourceState === 'present' ? msg('资源存在') : list?.resourceState === 'absent' ? msg('CRD 未安装') : msg('状态未知')
   return (
     <Section
       title={title}
@@ -201,12 +211,12 @@ function PolicyList({
         loading={loading}
         error={error ? classifyFailure(error) : null}
         empty={!loading && !error && list?.resourceState !== 'unknown' && (list?.items.length ?? 0) === 0}
-        emptyText={list?.resourceState === 'absent' ? 'CRD 未安装，按不存在处理' : '已安装但没有策略对象'}
+        emptyText={list?.resourceState === 'absent' ? msg('CRD 未安装，按不存在处理') : msg('已安装但没有策略对象')}
         minHeight={140}
         onRetry={onRetry}
       >
         {list?.resourceState === 'unknown' ? (
-          <Alert type="warning" showIcon message="无法确认该策略 API 状态，不能将其当成“不存在”。" />
+          <Alert type="warning" showIcon message={msg('无法确认该策略 API 状态，不能将其当成“不存在”。')} />
         ) : (
           <Table
             rowKey="name"
@@ -215,9 +225,9 @@ function PolicyList({
             dataSource={list?.items ?? []}
             tableLayout="fixed"
             columns={[
-              { title: '名称', dataIndex: 'name' },
+              { title: msg('名称'), dataIndex: 'name' },
               {
-                title: '规则数',
+                title: msg('规则数'),
                 dataIndex: 'ruleCount',
                 width: 80,
                 render: (value: number | undefined) => (typeof value === 'number' ? <Tag>{value}</Tag> : '—'),

@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { AgentHelmReleaseBinding, AgentMemberList, AgentMemberView, ResourceGroup } from '@/types/agent'
 import { buildMemberTree, memberCandidateKey, type AgentMemberTreeRow } from './agent-member'
 
@@ -97,7 +98,8 @@ export function filterGroupInventory(inventory: ReturnType<typeof buildGroupInve
   const tokens = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
   if (!tokens.length) return inventory.tree
   return inventory.searchRows.filter((row) => {
-    const source = row.class === 'declared' ? '直接加入 手动添加' : row.class === 'derived' ? '自动纳入' : 'Helm Release 关联'
+    const source =
+      row.class === 'declared' ? msg('直接加入 手动添加') : row.class === 'derived' ? msg('自动纳入') : msg('Helm Release 关联')
     const text = [row.kind, row.name, row.environmentName, row.derivedFrom, row.releaseName, row.binding?.chartVersion, source]
       .join(' ')
       .toLowerCase()

@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { ResourceDefinition } from '@/api/resource'
 import type { KubeResource } from '@/types/api'
 import { formatNumber } from '@/utils/format'
@@ -47,9 +48,33 @@ interface Metric {
 
 const metrics: Metric[] = [
   { key: 'cpu', label: 'CPU', hardKey: 'requests.cpu', unit: 'Cores', kind: 'cpu' },
-  { key: 'memory', label: '内存', hardKey: 'requests.memory', unit: 'GiB', kind: 'memory' },
-  { key: 'gpu', label: 'GPU', hardKey: 'requests.nvidia.com/gpu', unit: '卡', kind: 'gpu' },
-  { key: 'storage', label: '存储', hardKey: 'requests.storage', unit: 'GiB', kind: 'memory' },
+  {
+    key: 'memory',
+    get label() {
+      return msg('内存')
+    },
+    hardKey: 'requests.memory',
+    unit: 'GiB',
+    kind: 'memory',
+  },
+  {
+    key: 'gpu',
+    label: 'GPU',
+    hardKey: 'requests.nvidia.com/gpu',
+    get unit() {
+      return msg('卡')
+    },
+    kind: 'gpu',
+  },
+  {
+    key: 'storage',
+    get label() {
+      return msg('存储')
+    },
+    hardKey: 'requests.storage',
+    unit: 'GiB',
+    kind: 'memory',
+  },
 ]
 
 // The seven entries a space's quota can carry, and the form field that edits
@@ -67,11 +92,41 @@ const fields: Array<{ field: keyof SpaceQuotaForm; hardKey: string; unit: 'cpu' 
 export const SPACE_QUOTA_FIELDS: ReadonlyArray<{ field: keyof SpaceQuotaForm; label: string; precision: 0 | 2 }> = [
   { field: 'requestsCpu', label: 'CPU Request（Cores）', precision: 2 },
   { field: 'limitsCpu', label: 'CPU Limit（Cores）', precision: 2 },
-  { field: 'requestsMemory', label: '内存 Request（GiB）', precision: 2 },
-  { field: 'limitsMemory', label: '内存 Limit（GiB）', precision: 2 },
-  { field: 'requestsGpu', label: 'GPU Request（卡）', precision: 0 },
-  { field: 'limitsGpu', label: 'GPU Limit（卡）', precision: 0 },
-  { field: 'requestsStorage', label: '存储 Request（GiB）', precision: 2 },
+  {
+    field: 'requestsMemory',
+    get label() {
+      return msg('内存 Request（GiB）')
+    },
+    precision: 2,
+  },
+  {
+    field: 'limitsMemory',
+    get label() {
+      return msg('内存 Limit（GiB）')
+    },
+    precision: 2,
+  },
+  {
+    field: 'requestsGpu',
+    get label() {
+      return msg('GPU Request（卡）')
+    },
+    precision: 0,
+  },
+  {
+    field: 'limitsGpu',
+    get label() {
+      return msg('GPU Limit（卡）')
+    },
+    precision: 0,
+  },
+  {
+    field: 'requestsStorage',
+    get label() {
+      return msg('存储 Request（GiB）')
+    },
+    precision: 2,
+  },
 ]
 
 function record(value: unknown): Record<string, any> {

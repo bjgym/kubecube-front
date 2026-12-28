@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 /**
  * Pure formatting and ECharts option builders for the KubeCube monitoring views.
  *
@@ -28,7 +29,7 @@ export function formatMetric(value: number | null, unit: UnitKind): { value: str
   if (unit === 'requestsPerSecond') return { value: formatNumber(value), unit: 'req/s' }
   if (unit === 'seconds') return { value: formatNumber(value), unit: 's' }
   if (unit === 'percent') return { value: formatNumber(value * 100, 1), unit: '%' }
-  return { value: formatNumber(value), unit: '个' }
+  return { value: formatNumber(value), unit: msg('个') }
 }
 
 /** Format an axis tick for the current unit. */

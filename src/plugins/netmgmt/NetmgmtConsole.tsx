@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import type { Context } from '@deepseek-ai/cordis'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Drawer, Input, Modal, Popconfirm, Segmented, Select, Tabs } from 'antd'
@@ -20,11 +21,6 @@ import { PolicyDialog } from './components/PolicyDialog'
 
 type Home = 'policies' | 'workloads' | 'analysis'
 type View = Home | 'explain' | 'editor'
-const tabs = [
-  { key: 'policies', label: '策略清单' },
-  { key: 'workloads', label: '工作负载' },
-  { key: 'analysis', label: '网络分析' },
-]
 const index = [
   ['查找策略', '策略清单 → 查看规则', '搜索策略、标签、工作负载或端口，筛选方向，重试读取失败的空间。'],
   ['核对作用对象', '工作负载 → 查看策略', '检查匹配的 Pod、标签、端口和入站、出站的叠加策略。策略详情可查看原始 YAML。'],
@@ -47,9 +43,26 @@ export function NetmgmtConsole(props: ConsoleProps) {
   return <NetworkSession key={JSON.stringify([props.cluster, props.namespace])} {...props} />
 }
 
-const verdictLabels = { allowed: '允许', denied: '拒绝', unknown: '未知' }
+const verdictLabels = {
+  get allowed() {
+    return msg('允许')
+  },
+  get denied() {
+    return msg('拒绝')
+  },
+  get unknown() {
+    return msg('未知')
+  },
+}
 
 function NetworkSession({ ctx, cluster, namespace, embedded }: ConsoleProps) {
+  const msg = useMessage()
+  const tabs = [
+    { key: 'policies', label: msg('策略清单') },
+    { key: 'workloads', label: msg('工作负载') },
+    { key: 'analysis', label: msg('网络分析') },
+  ]
+
   const queries = useQueryClient()
   const api = useMemo(
     () =>
@@ -207,26 +220,28 @@ function NetworkSession({ ctx, cluster, namespace, embedded }: ConsoleProps) {
   const inHome = view !== 'editor' && view !== 'explain'
   const showList = home !== 'analysis'
   const scopePicker = namespace ? (
-    <StatusBadge>命名空间 {namespace} · 只读</StatusBadge>
+    <StatusBadge>
+      {msg('命名空间')} {namespace} {msg('· 只读')}
+    </StatusBadge>
   ) : namespaces.isError && !options.length ? (
     <Input.Search
       key={selected}
-      aria-label="命名空间"
+      aria-label={msg('命名空间')}
       defaultValue={selected}
       className="w-56 max-w-full"
-      placeholder="输入命名空间"
-      enterButton="查询"
+      placeholder={msg('输入命名空间')}
+      enterButton={msg('查询')}
       onSearch={(v) => {
         if (!v.trim() || valid(v.trim())) changeNamespace(v.trim())
       }}
     />
   ) : (
     <Select
-      aria-label="命名空间"
+      aria-label={msg('命名空间')}
       className="w-52 max-w-full"
       showSearch
       value={selected || '__all__'}
-      options={[{ value: '__all__', label: '全部命名空间' }, ...options]}
+      options={[{ value: '__all__', label: msg('全部命名空间') }, ...options]}
       loading={namespaces.isLoading}
       onChange={(value) => changeNamespace(value === '__all__' ? '' : value)}
     />
@@ -241,18 +256,18 @@ function NetworkSession({ ctx, cluster, namespace, embedded }: ConsoleProps) {
           {inHome ? (
             <>
               <Network size={18} />
-              <strong className="text-lg">网络策略</strong>
+              <strong className="text-lg">{msg('网络策略')}</strong>
               {scopePicker}
-              {readOnly && !namespace ? <StatusBadge>只读</StatusBadge> : null}
+              {readOnly && !namespace ? <StatusBadge>{msg('只读')}</StatusBadge> : null}
             </>
           ) : (
             <>
               <Button type="text" icon={<ArrowLeft size={15} />} disabled={writing} onClick={() => setView(home)}>
-                返回网络策略
+                {msg('返回网络策略')}
               </Button>
               {view === 'explain' ? (
                 <>
-                  <strong>检查连接</strong>
+                  <strong>{msg('检查连接')}</strong>
                   <StatusBadge>{selected || cluster}</StatusBadge>
                 </>
               ) : null}
@@ -262,39 +277,39 @@ function NetworkSession({ ctx, cluster, namespace, embedded }: ConsoleProps) {
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {canManage ? (
             <Button onClick={() => handoff()}>
-              到集群编排策略 <ArrowRight size={14} />
+              {msg('到集群编排策略')} <ArrowRight size={14} />
             </Button>
           ) : null}
           {inHome ? (
             <>
               <Button icon={<ArrowLeftRight size={15} />} onClick={() => setView('explain')}>
-                检查连接
+                {msg('检查连接')}
               </Button>
               {!readOnly ? (
                 <Button icon={<Plus size={15} />} type="primary" onClick={create}>
-                  新建策略
+                  {msg('新建策略')}
                 </Button>
               ) : null}
             </>
           ) : (
             <Button icon={<Activity size={14} />} type="text" onClick={() => setEnvironment(true)}>
-              环境与覆盖
+              {msg('环境与覆盖')}
             </Button>
           )}
         </div>
       </header>
       {inHome && readOnly ? (
-        <span className="text-xs text-ink-sub">当前工作空间只读。策略变更需由有权限的管理员在集群范围预览后提交。</span>
+        <span className="text-xs text-ink-sub">{msg('当前工作空间只读。策略变更需由有权限的管理员在集群范围预览后提交。')}</span>
       ) : null}
       {inHome && namespaces.error ? (
         <Alert
           type="warning"
-          title="无法刷新命名空间"
+          title={msg('无法刷新命名空间')}
           description={classifyFailure(namespaces.error).message}
           showIcon
           action={
             <Button size="small" onClick={() => void namespaces.refetch()}>
-              重试
+              {msg('重试')}
             </Button>
           }
         />
@@ -302,20 +317,20 @@ function NetworkSession({ ctx, cluster, namespace, embedded }: ConsoleProps) {
       {editor && view !== 'editor' ? (
         <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-md bg-lane px-3 py-2">
           <span className="mr-auto text-sm">
-            {dirty ? '未完成的草稿' : '最近的编排'} · {editor.namespace} / {editor.name || '新建策略'}
+            {dirty ? msg('未完成的草稿') : msg('最近的编排')} · {editor.namespace} / {editor.name || msg('新建策略')}
           </span>
           <Button size="small" type="link" onClick={() => setView('editor')}>
-            {dirty ? '继续编辑' : '返回编排'}
+            {dirty ? msg('继续编辑') : msg('返回编排')}
           </Button>
           <Popconfirm
             disabled={writing}
-            title={dirty ? '放弃当前草稿和预览？' : '关闭当前编排？'}
-            okText="确认关闭"
-            cancelText="取消"
+            title={dirty ? msg('放弃当前草稿和预览？') : msg('关闭当前编排？')}
+            okText={msg('确认关闭')}
+            cancelText={msg('取消')}
             onConfirm={clearEditor}
           >
             <Button size="small" type="text" disabled={writing}>
-              {dirty ? '放弃草稿' : '关闭编排'}
+              {dirty ? msg('放弃草稿') : msg('关闭编排')}
             </Button>
           </Popconfirm>
         </div>
@@ -332,7 +347,7 @@ function NetworkSession({ ctx, cluster, namespace, embedded }: ConsoleProps) {
               items={tabs}
             />
             <Button type="text" size="small" icon={<Activity size={14} />} onClick={() => setEnvironment(true)}>
-              环境与覆盖
+              {msg('环境与覆盖')}
             </Button>
           </div>
           {showList ? (
@@ -351,8 +366,8 @@ function NetworkSession({ ctx, cluster, namespace, embedded }: ConsoleProps) {
               <Segmented
                 className="justify-self-start"
                 options={[
-                  { label: '连通拓扑', value: 'graph' },
-                  { label: '暴露面', value: 'exposure' },
+                  { label: msg('连通拓扑'), value: 'graph' },
+                  { label: msg('暴露面'), value: 'exposure' },
                 ]}
                 value={analysis}
                 onChange={setAnalysis}
@@ -368,7 +383,9 @@ function NetworkSession({ ctx, cluster, namespace, embedded }: ConsoleProps) {
             </>
           ) : null}
           <footer className="flex flex-wrap items-center justify-end gap-2 text-xs text-ink-sub">
-            <span className="mr-auto break-all">集群 · {cluster}</span>
+            <span className="mr-auto break-all">
+              {msg('集群 ·')} {cluster}
+            </span>
             {embedded && !editor ? (
               <Button
                 type="link"
@@ -379,11 +396,11 @@ function NetworkSession({ ctx, cluster, namespace, embedded }: ConsoleProps) {
                   void ctx.router.navigate(target + '/network' + (params.size ? '?' + params : ''))
                 }}
               >
-                基础策略清单
+                {msg('基础策略清单')}
               </Button>
             ) : null}
             <Button size="small" type="text" icon={<BookOpen size={13} />} onClick={() => setHelp(true)}>
-              功能索引
+              {msg('功能索引')}
             </Button>
           </footer>
         </div>
@@ -395,7 +412,7 @@ function NetworkSession({ ctx, cluster, namespace, embedded }: ConsoleProps) {
               <Alert
                 type="info"
                 showIcon
-                title={'提交前的诊断 · ' + verdictLabels[before.verdict]}
+                title={msg('提交前的诊断 ·') + ' ' + verdictLabels[before.verdict]}
                 description={
                   formatWorkload(before.from) +
                   ' → ' +
@@ -404,7 +421,7 @@ function NetworkSession({ ctx, cluster, namespace, embedded }: ConsoleProps) {
                   before.protocol +
                   ' ' +
                   before.port +
-                  '。再次诊断可核对当前配置。'
+                  msg('。再次诊断可核对当前配置。')
                 }
               />
             </div>
@@ -473,16 +490,16 @@ function NetworkSession({ ctx, cluster, namespace, embedded }: ConsoleProps) {
           onEdit={
             canManage ? () => handoff(inspect) : readOnly || view === 'editor' ? undefined : () => begin({ mode: 'update', ...inspect })
           }
-          editLabel={canManage ? '到集群查看并编排' : undefined}
+          editLabel={canManage ? msg('到集群查看并编排') : undefined}
           onDelete={readOnly || view === 'editor' ? undefined : () => begin({ mode: 'delete', ...inspect })}
         />
       ) : null}
       <Modal
-        title="在哪个命名空间创建策略？"
+        title={msg('在哪个命名空间创建策略？')}
         open={choosing}
         onCancel={() => setChoosing(false)}
-        okText="开始编排"
-        cancelText="取消"
+        okText={msg('开始编排')}
+        cancelText={msg('取消')}
         okButtonProps={{ disabled: !valid(choice) }}
         onOk={() => {
           setChoosing(false)
@@ -490,12 +507,12 @@ function NetworkSession({ ctx, cluster, namespace, embedded }: ConsoleProps) {
         }}
       >
         {namespaces.error ? (
-          <Input aria-label="创建策略的命名空间" value={choice} onChange={(e) => setChoice(e.target.value.trim())} />
+          <Input aria-label={msg('创建策略的命名空间')} value={choice} onChange={(e) => setChoice(e.target.value.trim())} />
         ) : (
           <Select
             className="w-full"
-            aria-label="创建策略的命名空间"
-            placeholder="选择命名空间"
+            aria-label={msg('创建策略的命名空间')}
+            placeholder={msg('选择命名空间')}
             showSearch
             value={choice || undefined}
             options={options}
@@ -506,10 +523,10 @@ function NetworkSession({ ctx, cluster, namespace, embedded }: ConsoleProps) {
       </Modal>
       <Modal
         open={Boolean(pending) || pendingScope !== null}
-        title="替换当前编排？"
-        okText="放弃并切换"
+        title={msg('替换当前编排？')}
+        okText={msg('放弃并切换')}
         okButtonProps={{ danger: true }}
-        cancelText="保留编排"
+        cancelText={msg('保留编排')}
         onCancel={() => {
           setPending(null)
           setPendingScope(null)
@@ -520,24 +537,24 @@ function NetworkSession({ ctx, cluster, namespace, embedded }: ConsoleProps) {
           if (pendingScope !== null) resetScope(pendingScope)
         }}
       >
-        切换将清除 {editor?.namespace} 中未提交的草稿和预览。
+        {msg('切换将清除 {{0}} 中未提交的草稿和预览。', editor?.namespace ?? '')}
       </Modal>
       <Drawer
         open={environment}
-        title={'环境与覆盖 · ' + cluster}
+        title={msg('环境与覆盖 ·') + ' ' + cluster}
         size="min(860px, 96vw)"
         destroyOnHidden
         onClose={() => setEnvironment(false)}
       >
         <CalicoView api={api} cluster={cluster} />
       </Drawer>
-      <Modal open={help} onCancel={() => setHelp(false)} title="功能索引" width={760} footer={null}>
+      <Modal open={help} onCancel={() => setHelp(false)} title={msg('功能索引')} width={760} footer={null}>
         {index.map(([task, where, features]) => (
           <div className="grid gap-1 border-t border-line-soft py-2" key={task}>
             <strong>
-              {task} · {where}
+              {msg(task)} · {msg(where)}
             </strong>
-            <span className="text-sm text-ink-weak">{features}</span>
+            <span className="text-sm text-ink-weak">{msg(features)}</span>
           </div>
         ))}
       </Modal>

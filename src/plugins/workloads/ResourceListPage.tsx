@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import type { Context } from '@deepseek-ai/cordis'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Dropdown, Input, Modal, Select, Space, Table, Tag, Typography, message } from 'antd'
@@ -64,6 +65,8 @@ export function ResourceListPage({ ctx, config }: { ctx: Context; config: Resour
 }
 
 function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: ResourceConfig; scope: ReturnType<typeof useScopeState> }) {
+  const msg = useMessage()
+
   const compact = useCompactLayout(TABLE_WIDTH + 2)
   const phone = useCompactLayout(560)
   const narrowActions = useCompactLayout(286)
@@ -147,7 +150,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
   const deleteMutation = useMutation({
     mutationFn: (resource: KubeResource) => resourceApi.delete(config, resourceContext(scope, resource.metadata.name)),
     onSuccess: async (_result, resource) => {
-      void message.success(`${resource.metadata.name} 已删除`)
+      void message.success(msg('{{0}} 已删除', resource.metadata.name))
       await queryClient.invalidateQueries({ queryKey: ['resource-list', config.key] })
     },
   })
@@ -160,22 +163,22 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
       const remaining = failures.filter((f) => !attempted.has(f.item.metadata.name)).concat(failed)
       setFailures(remaining)
       setSelectedKeys(remaining.map((f) => f.item.metadata.uid || f.item.metadata.name))
-      if (failed.length) void message.warning(`${targets.length - failed.length} 项已删除，${failed.length} 项失败`)
-      else void message.success(`已删除 ${targets.length} 项资源`)
+      if (failed.length) void message.warning(msg('{{0}} 项已删除，{{1}} 项失败', targets.length - failed.length, failed.length))
+      else void message.success(msg('已删除 {{0}} 项资源', targets.length))
       await queryClient.invalidateQueries({ queryKey: ['resource-list', config.key] })
     },
   })
   const requestDelete = (targets: KubeResource[]) =>
     modal.confirm({
-      title: '批量删除资源',
+      title: msg('批量删除资源'),
       content: (
         <>
           {batchDeleteMessage(targets.map((r) => r.metadata.name))}
           <div className="max-h-64 overflow-auto">{targets.map(impact)}</div>
         </>
       ),
-      okText: '确认删除',
-      cancelText: '取消',
+      okText: msg('确认删除'),
+      cancelText: msg('取消'),
       okButtonProps: { danger: true },
       onOk: () => batchDeleteMutation.mutateAsync(targets),
     })
@@ -197,7 +200,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
         'merge',
       ),
     onSuccess: async (_result, resource) => {
-      void message.success(`${resource.metadata.name} 重启请求已受理，请按更新策略核对关联 Pod`)
+      void message.success(msg('{{0}} 重启请求已受理，请按更新策略核对关联 Pod', resource.metadata.name))
       await queryClient.invalidateQueries({ queryKey: ['resource-list', config.key] })
     },
   })
@@ -210,7 +213,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
         metadata: { name: resource.metadata.name, namespace: scope.namespace },
       }),
     onSuccess: async (_result, resource) => {
-      void message.success(`${resource.metadata.name} 的驱逐请求已提交`)
+      void message.success(msg('{{0}} 的驱逐请求已提交', resource.metadata.name))
       await queryClient.invalidateQueries({ queryKey: ['resource-list', config.key] })
     },
   })
@@ -277,7 +280,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
         resourceContext(scope, yamlTarget.metadata.name),
         validateObjectEdit(yamlTarget, fromYAML<KubeResource>(yamlContent)),
       )
-      void message.success('YAML 已保存并应用')
+      void message.success(msg('YAML 已保存并应用'))
       setYamlOpen(false)
       await queryClient.invalidateQueries({ queryKey: ['resource-list', config.key] })
     } catch (error) {
@@ -298,7 +301,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
     setScaleSaving(true)
     try {
       await resourceApi.patch(config, resourceContext(scope, scaleTarget.metadata.name), { spec: { replicas } }, 'merge')
-      void message.success(`副本数已调整为 ${replicas}`)
+      void message.success(msg('副本数已调整为 {{0}}', replicas))
       setScaleOpen(false)
       await queryClient.invalidateQueries({ queryKey: ['resource-list', config.key] })
     } catch (error) {
@@ -310,57 +313,66 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
 
   const confirmDelete = (resource: KubeResource) => {
     if (protectedSecret(resource)) {
-      void message.warning('默认镜像拉取 Secret 不能删除')
+      void message.warning(msg('默认镜像拉取 Secret 不能删除'))
       return
     }
     modal.confirm({
-      title: '删除资源',
-      content: <>{impact(resource)}删除后无法恢复，确定继续吗？</>,
-      okText: '确认删除',
+      title: msg('删除资源'),
+      content: (
+        <>
+          {impact(resource)}
+          {msg('删除后无法恢复，确定继续吗？')}
+        </>
+      ),
+      okText: msg('确认删除'),
       okButtonProps: { danger: true },
-      cancelText: '取消',
+      cancelText: msg('取消'),
       onOk: () => deleteMutation.mutateAsync(resource),
     })
   }
 
   const confirmRestart = (resource: KubeResource) => {
     modal.confirm({
-      title: '重启工作负载',
-      content: identity(resource) + '。' + restartImpact(resource),
-      okText: '确认重启',
-      cancelText: '取消',
+      title: msg('重启工作负载'),
+      content: identity(resource) + msg('。') + restartImpact(resource),
+      okText: msg('确认重启'),
+      cancelText: msg('取消'),
       onOk: () => restartMutation.mutateAsync(resource),
     })
   }
 
   const confirmEvict = (resource: KubeResource) => {
     modal.confirm({
-      title: '驱逐 Pod',
-      content: identity(resource) + '。' + podImpact(resource, true),
-      okText: '确认驱逐',
+      title: msg('驱逐 Pod'),
+      content: identity(resource) + msg('。') + podImpact(resource, true),
+      okText: msg('确认驱逐'),
       okButtonProps: { danger: true },
-      cancelText: '取消',
+      cancelText: msg('取消'),
       onOk: () => evictMutation.mutateAsync(resource),
     })
   }
 
   const openTerminal = (resource: KubeResource) => setTerminal(resource)
   const moreActions = (resource: KubeResource): MenuProps['items'] => [
-    compact ? { key: 'detail', label: '详情', onClick: () => navigate(detailPath(resource)) } : null,
-    compact && config.canEdit ? { key: 'edit', label: '设置', disabled: !writeAllowed, onClick: () => navigate(editPath(resource)) } : null,
-    compact && config.canScale ? { key: 'scale', label: '调整副本数', disabled: !writeAllowed, onClick: () => openScale(resource) } : null,
+    compact ? { key: 'detail', label: msg('详情'), onClick: () => navigate(detailPath(resource)) } : null,
+    compact && config.canEdit
+      ? { key: 'edit', label: msg('设置'), disabled: !writeAllowed, onClick: () => navigate(editPath(resource)) }
+      : null,
+    compact && config.canScale
+      ? { key: 'scale', label: msg('调整副本数'), disabled: !writeAllowed, onClick: () => openScale(resource) }
+      : null,
     compact && config.key === 'pods' && ctx.actions.has('shell')
-      ? { key: 'shell', label: '终端', onClick: () => openTerminal(resource) }
+      ? { key: 'shell', label: msg('终端'), onClick: () => openTerminal(resource) }
       : null,
     {
       key: 'yaml',
-      label: writeAllowed && config.key !== 'pods' ? '查看 / 编辑 YAML' : '查看 YAML',
+      label: writeAllowed && config.key !== 'pods' ? msg('查看 / 编辑 YAML') : msg('查看 YAML'),
       onClick: () => void openYaml(resource),
     },
     config.canRestart
       ? {
           key: 'restart',
-          label: '重启工作负载',
+          label: msg('重启工作负载'),
           disabled: !writeAllowed,
           onClick: () => confirmRestart(resource),
         }
@@ -368,7 +380,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
     config.key === 'deployments'
       ? {
           key: 'update-image',
-          label: '滚动更新镜像',
+          label: msg('滚动更新镜像'),
           disabled: !writeAllowed,
           onClick: () => navigate(`/control/${config.key}/${encodeURIComponent(resource.metadata.name)}/updateImage`),
         }
@@ -376,23 +388,23 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
     config.key === 'pods'
       ? {
           key: 'logs',
-          label: '查看日志',
+          label: msg('查看日志'),
           onClick: () => navigate(`/control/pods/${encodeURIComponent(resource.metadata.name)}/log`),
         }
       : null,
     config.key === 'pods'
       ? {
           key: 'evict',
-          label: <span className="text-danger">驱逐 Pod</span>,
+          label: <span className="text-danger">{msg('驱逐 Pod')}</span>,
           disabled: !writeAllowed,
           onClick: () => confirmEvict(resource),
         }
       : null,
     {
       key: 'delete',
-      label: <span className="text-danger">删除</span>,
+      label: <span className="text-danger">{msg('删除')}</span>,
       disabled: !writeAllowed || protectedSecret(resource),
-      title: protectedSecret(resource) ? '默认镜像拉取 Secret 不能删除' : undefined,
+      title: protectedSecret(resource) ? msg('默认镜像拉取 Secret 不能删除') : undefined,
       onClick: () => confirmDelete(resource),
     },
   ]
@@ -402,7 +414,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
       <Button
         type="text"
         size={compact ? 'large' : 'small'}
-        aria-label={`${resource.metadata.name} 更多操作`}
+        aria-label={msg('{{0}} 更多操作', resource.metadata.name)}
         icon={<MoreHorizontal size={compact ? 20 : 15} />}
       />
     </Dropdown>
@@ -419,7 +431,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
     {
       title: (
         <Select
-          aria-label="资源排序"
+          aria-label={msg('资源排序')}
           variant="borderless"
           value={`${sort.sortName}:${sort.sortOrder}`}
           options={config.columns
@@ -427,7 +439,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
             .flatMap((column) =>
               (['asc', 'desc'] as const).map((order) => ({
                 value: `${column.prop}:${order}`,
-                label: `${column.label} · ${order === 'asc' ? '升序' : '降序'}`,
+                label: `${msg(column.label)} · ${order === 'asc' ? msg('升序') : msg('降序')}`,
                 field: column.prop,
                 order,
               })),
@@ -449,7 +461,9 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
               >
                 {resource.metadata.name}
               </button>
-              <div className="text-xs text-ink-sub">空间 · {resource.metadata.namespace || scope.namespace}</div>
+              <div className="text-xs text-ink-sub">
+                {msg('空间 ·')} {resource.metadata.namespace || scope.namespace}
+              </div>
             </div>
             {!phone &&
               statusColumns.map((column) => (
@@ -471,7 +485,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
                 .filter((column) => column.prop !== 'metadata.name' && column.kind !== 'status')
                 .map((column) => (
                   <div key={column.prop} className="contents">
-                    <dt className="shrink-0 text-ink-sub">{column.label}</dt>
+                    <dt className="shrink-0 text-ink-sub">{msg(column.label)}</dt>
                     <dd className="m-0 min-w-0">{columnValue(resource, column)}</dd>
                   </div>
                 ))}
@@ -486,7 +500,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
     ...config.columns
       .filter((column) => !narrowTable || column.prop !== 'spec.nodeName')
       .map((column) => ({
-        title: column.label,
+        title: msg(column.label),
         key: column.prop,
         width: column.width ?? (column.kind === 'status' ? 206 : undefined),
         ellipsis: true,
@@ -507,7 +521,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
           ),
       })),
     {
-      title: '操作',
+      title: msg('操作'),
       key: 'actions',
       fixed: 'right',
       width: config.canScale ? 230 : 178,
@@ -515,11 +529,11 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
       render: (_value, resource) => (
         <Space size={2} wrap>
           <Button type="link" size="small" onClick={() => navigate(detailPath(resource))}>
-            详情
+            {msg('详情')}
           </Button>
           {config.canEdit ? (
             <Button type="link" size="small" disabled={!writeAllowed} onClick={() => navigate(editPath(resource))}>
-              设置
+              {msg('设置')}
             </Button>
           ) : null}
           {config.canScale ? (
@@ -527,15 +541,15 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
               type="link"
               size="small"
               disabled={!writeAllowed}
-              aria-label={`${resource.metadata.name} 调整副本数`}
+              aria-label={msg('{{0}} 调整副本数', resource.metadata.name)}
               onClick={() => openScale(resource)}
             >
-              副本数
+              {msg('副本数')}
             </Button>
           ) : null}
           {config.key === 'pods' && ctx.actions.has('shell') ? (
             <Button type="link" size="small" icon={<TerminalSquare size={13} />} onClick={() => openTerminal(resource)}>
-              终端
+              {msg('终端')}
             </Button>
           ) : null}
           {actionMenu(resource)}
@@ -548,29 +562,29 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
     <div>
       {holder}
       <PageHeader
-        breadcrumbs={['资源控制台', scope.namespace || '未选择空间']}
-        title={config.title}
-        description={config.description}
+        breadcrumbs={[msg('资源控制台'), scope.namespace || msg('未选择空间')]}
+        title={msg(config.title)}
+        description={msg(config.description)}
         actions={
           <>
             <Button
               icon={<FileCode2 size={14} />}
-              aria-label="YAML 编排"
-              title={narrowActions ? 'YAML 编排' : undefined}
+              aria-label={msg('YAML 编排')}
+              title={narrowActions ? msg('YAML 编排') : undefined}
               disabled={!ctx.actions.has('yaml') || !scope.cluster}
               onClick={() => void ctx.actions.invoke('yaml', { resource: config.key })}
             >
-              {!narrowActions && 'YAML 编排'}
+              {!narrowActions && msg('YAML 编排')}
             </Button>
             <Button
-              aria-label="刷新"
-              title={phone ? '刷新' : undefined}
+              aria-label={msg('刷新')}
+              title={phone ? msg('刷新') : undefined}
               icon={<RefreshCw size={14} />}
               disabled={!ready}
               loading={listQuery.isFetching}
               onClick={() => void listQuery.refetch()}
             >
-              {!phone && '刷新'}
+              {!phone && msg('刷新')}
             </Button>
             {config.canCreate ? (
               <Button
@@ -579,19 +593,26 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
                 disabled={!writeAllowed}
                 onClick={() => navigate(`/control/${config.key}/create`)}
               >
-                {config.createLabel || `创建${config.shortTitle}`}
+                {config.createLabel ? msg(config.createLabel) : msg('创建{{0}}', config.shortTitle)}
               </Button>
             ) : null}
           </>
         }
       />
       {!ready ? (
-        <Alert className="mb-4" type="warning" showIcon message={scope.cluster ? '请选择一个空间后再加载资源' : '请先选择集群和空间'} />
+        <Alert
+          className="mb-4"
+          type="warning"
+          showIcon
+          message={scope.cluster ? msg('请选择一个空间后再加载资源') : msg('请先选择集群和空间')}
+        />
       ) : null}
       {listQuery.isError ? (
         <ErrorState
           title={
-            listQuery.data ? `刷新失败，当前显示 ${formatDate(new Date(listQuery.dataUpdatedAt).toISOString())} 加载的数据` : '资源加载失败'
+            listQuery.data
+              ? msg('刷新失败，当前显示 {{0}} 加载的数据', formatDate(new Date(listQuery.dataUpdatedAt).toISOString()))
+              : msg('资源加载失败')
           }
           onRetry={() => void listQuery.refetch()}
           description={userFacingError(listQuery.error)}
@@ -606,9 +627,9 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
                 <div className="min-w-0 flex-1">
                   <Input
                     allowClear
-                    aria-label="按名称搜索"
+                    aria-label={msg('按名称搜索')}
                     prefix={<Search size={14} />}
-                    placeholder="按名称搜索…"
+                    placeholder={msg('按名称搜索…')}
                     value={searchInput}
                     onChange={(event) => setSearchInput(event.target.value)}
                     onPressEnter={() => {
@@ -623,15 +644,19 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
                     setPagination((current) => ({ ...current, pageNum: 1 }))
                   }}
                 >
-                  搜索
+                  {msg('搜索')}
                 </Button>
               </div>
-              {search ? <Typography.Text type="secondary">筛选结果 {total} 项</Typography.Text> : null}
+              {search ? (
+                <Typography.Text type="secondary">
+                  {msg('筛选结果')} {total} {msg('项')}
+                </Typography.Text>
+              ) : null}
             </>
           }
           end={
             <>
-              {!writeAllowed ? <Tag>只读权限</Tag> : null}
+              {!writeAllowed ? <Tag>{msg('只读权限')}</Tag> : null}
               <Space wrap className="max-w-full">
                 <Button
                   size="small"
@@ -639,7 +664,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
                   aria-pressed={autoRefresh}
                   onClick={() => setAutoRefresh((value) => !value)}
                 >
-                  {autoRefresh ? '自动刷新 30s' : '自动刷新'}
+                  {autoRefresh ? msg('自动刷新 30s') : msg('自动刷新')}
                 </Button>
                 {visibleSelection.length ? (
                   <Button
@@ -648,17 +673,19 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
                     loading={batchDeleteMutation.isPending}
                     onClick={() => requestDelete(rows.filter((row) => visibleSelection.includes(row.metadata.uid || row.metadata.name)))}
                   >
-                    删除已选 {visibleSelection.length} 项
+                    {msg('删除已选')} {visibleSelection.length} {msg('项')}
                   </Button>
                 ) : null}
                 <Space>
-                  <Typography.Text type="secondary">共 {total} 项</Typography.Text>
+                  <Typography.Text type="secondary">
+                    {msg('共')} {total} {msg('项')}
+                  </Typography.Text>
                   {compact && (
                     <Select
-                      aria-label="每页条数"
+                      aria-label={msg('每页条数')}
                       size="small"
                       value={pagination.pageSize}
-                      options={PAGE_SIZES.map((value) => ({ value, label: `${value} 条/页` }))}
+                      options={PAGE_SIZES.map((value) => ({ value, label: msg('{{0}} 条/页', value) }))}
                       onChange={(pageSize) => setPagination({ pageNum: 1, pageSize })}
                     />
                   )}
@@ -682,7 +709,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
                 }
                 onClick={() => requestDelete([item])}
               >
-                仅重试此项
+                {msg('仅重试此项')}
               </Button>
             }
           />
@@ -699,7 +726,7 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
               ? {
                   selectedRowKeys: visibleSelection,
                   onCell: compact ? () => ({ style: { verticalAlign: 'top', paddingTop: 22 } }) : undefined,
-                  getCheckboxProps: (row) => ({ disabled: protectedSecret(row), 'aria-label': `选择 ${row.metadata.name}` }),
+                  getCheckboxProps: (row) => ({ disabled: protectedSecret(row), 'aria-label': msg('选择 {{0}}', row.metadata.name) }),
                   onChange: (keys) => setSelectedKeys(keys.map(String)),
                 }
               : undefined
@@ -723,16 +750,16 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
           }}
           locale={{
             emptyText: listQuery.isError
-              ? '资源加载失败，请检查连接后重试'
+              ? msg('资源加载失败，请检查连接后重试')
               : search
-                ? '没有匹配的资源，请调整搜索关键词'
+                ? msg('没有匹配的资源，请调整搜索关键词')
                 : !ready
-                  ? '请选择集群和空间'
+                  ? msg('请选择集群和空间')
                   : !writeAllowed
-                    ? '当前范围暂无资源，可切换空间或联系管理员。'
+                    ? msg('当前范围暂无资源，可切换空间或联系管理员。')
                     : config.key === 'pods'
-                      ? '当前没有 Pod，可在工作负载中部署应用。'
-                      : `${config.shortTitle} 还没有资源，可创建或使用 YAML 编排。`,
+                      ? msg('当前没有 Pod，可在工作负载中部署应用。')
+                      : msg('{{0}} 还没有资源，可创建或使用 YAML 编排。', config.shortTitle),
           }}
         />
       </Panel>
@@ -746,9 +773,9 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
         readOnly={config.key === 'pods' || !writeAllowed}
         readOnlyReason={
           config.key === 'pods'
-            ? 'Pod 由控制器管理，不支持在此直接修改 YAML。'
+            ? msg('Pod 由控制器管理，不支持在此直接修改 YAML。')
             : !writeAllowed
-              ? '当前账号没有修改该资源的权限，仅可查看。'
+              ? msg('当前账号没有修改该资源的权限，仅可查看。')
               : undefined
         }
         submitting={yamlSaving}
@@ -784,9 +811,11 @@ function ScopedResourceList({ ctx, config, scope }: { ctx: Context; config: Reso
 }
 
 export function WorkloadListContribution({ ctx, params }: { ctx: Context; params: PageProps['params'] }) {
+  const msg = useMessage()
+
   const config = getResourceConfig(params.workload || '')
   if (!config) {
-    return <ErrorState title="未知资源类型" description={`/control/${params.workload || ''}/list 没有对应的资源定义。`} />
+    return <ErrorState title={msg('未知资源类型')} description={msg('/control/{{0}}/list 没有对应的资源定义。', params.workload || '')} />
   }
   return <ResourceListPage ctx={ctx} config={config} />
 }

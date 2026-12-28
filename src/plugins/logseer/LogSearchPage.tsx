@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import type { Context } from '@deepseek-ai/cordis'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, DatePicker, Descriptions, Input, Modal, Segmented, Select, Space, Switch, Table, Tag, Typography } from 'antd'
@@ -48,11 +49,13 @@ import { record, userFacingError } from '../shared'
 type RangeValue = [Dayjs | null, Dayjs | null] | null
 
 function LogRangePicker({ value, onChange }: { value: RangeValue; onChange: (value: RangeValue) => void }) {
+  const msg = useMessage()
+
   // The two-calendar popup needs more space than the range input itself.
   const compact = useCompactLayout(620)
   if (!compact) {
     return (
-      <Field label="时间范围">
+      <Field label={msg('时间范围')}>
         <DatePicker.RangePicker showTime value={value} onChange={onChange} />
       </Field>
     )
@@ -61,7 +64,7 @@ function LogRangePicker({ value, onChange }: { value: RangeValue; onChange: (val
   const format = 'YYYY-MM-DDTHH:mm:ss'
   return (
     <div className="grid grid-cols-1 gap-3 @min-[500px]:grid-cols-2">
-      {['开始时间', '结束时间'].map((label, index) => (
+      {[msg('开始时间'), msg('结束时间')].map((label, index) => (
         <Field key={label} label={label} className="grid-cols-1">
           <Input
             type="datetime-local"
@@ -115,6 +118,8 @@ export function LogSearchPage({ ctx, type }: { ctx: Context; type: string }) {
   return <LogSearchSession key={JSON.stringify([ctx.router.search, type, scope.cluster, scope.namespace])} ctx={ctx} type={type} />
 }
 function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
+  const msg = useMessage()
+
   const scope = useScopeState()
   const compact = useCompactLayout(980)
   const compactMode = useCompactLayout(315)
@@ -192,7 +197,7 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
   const searchQuery = useQuery({
     queryKey: ['log-search', scopeKey, submitted, logPage.page, logPage.size],
     queryFn: async () => {
-      if (!submitted) throw new Error('请先提交检索条件')
+      if (!submitted) throw new Error(msg('请先提交检索条件'))
       const query = submitted.query
       const end = query.to || (mode === 'stream' && logPage.page === 1 ? Date.now() : submitted.at)
       const start = query.from || end - query.rangeMs
@@ -270,13 +275,13 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
     // the favorite silently saved nothing. Read the input DOM value through a
     // ref when the operator confirms.
     Modal.confirm({
-      title: '收藏查询',
-      content: <Input ref={saveNameRef} placeholder="例如：订单服务错误日志" />,
-      okText: '保存',
-      cancelText: '取消',
+      title: msg('收藏查询'),
+      content: <Input ref={saveNameRef} placeholder={msg('例如：订单服务错误日志')} />,
+      okText: msg('保存'),
+      cancelText: msg('取消'),
       onOk: () => {
         const trimmed = (saveNameRef.current?.input?.value || '').trim()
-        if (!trimmed) return Promise.reject(new Error('请输入收藏名称'))
+        if (!trimmed) return Promise.reject(new Error(msg('请输入收藏名称')))
         persistSaved(upsertSavedQuery(saved, { ...draft(), name: trimmed }))
       },
     })
@@ -329,40 +334,44 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
   const fields = useMemo(() => availableFields(fieldsQuery.data), [fieldsQuery.data])
   const columns: TableColumnsType<LogHit> = [
     {
-      title: '时间',
+      title: msg('时间'),
       dataIndex: 'timestamp',
       key: 'timestamp',
       width: 178,
       render: (value: string) => <span className="font-mono">{formatDate(value, true)}</span>,
     },
     {
-      title: '级别',
+      title: msg('级别'),
       dataIndex: 'level',
       key: 'level',
       width: 90,
       render: (value: string) => <LogLevel level={value} />,
     },
     {
-      title: 'Pod / 容器',
+      title: msg('Pod / 容器'),
       key: 'pod',
       minWidth: 220,
       render: (_value, row) => (
         <span>
           <strong className="block">{row.pod || '—'}</strong>
-          <Typography.Text type="secondary">{row.container || '未知容器'}</Typography.Text>
+          <Typography.Text type="secondary">{row.container || msg('未知容器')}</Typography.Text>
         </span>
       ),
     },
-    { title: '日志', dataIndex: 'message', key: 'message', ellipsis: true },
-    { title: '路径', dataIndex: 'path', key: 'path', minWidth: 180, ellipsis: true },
+    { title: msg('日志'), dataIndex: 'message', key: 'message', ellipsis: true },
+    { title: msg('路径'), dataIndex: 'path', key: 'path', minWidth: 180, ellipsis: true },
   ]
 
   return (
     <div>
       <PageHeader
-        breadcrumbs={['资源控制台', '日志中心']}
-        title={type === 'trace' ? '全链路检索' : '日志查询'}
-        description={`${scope.cluster || '未选择集群'} · ${scope.namespace || '未选择空间'}，检索容器日志并查看命中上下文。`}
+        breadcrumbs={[msg('资源控制台'), msg('日志中心')]}
+        title={type === 'trace' ? msg('全链路检索') : msg('日志查询')}
+        description={msg(
+          '{{0}} · {{1}}，检索容器日志并查看命中上下文。',
+          scope.cluster || msg('未选择集群'),
+          scope.namespace || msg('未选择空间'),
+        )}
         actions={
           <Button
             type="primary"
@@ -371,7 +380,7 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
             disabled={!ready || invalidRange || !!modePrompt(mode, keyword)}
             onClick={() => handleSearch()}
           >
-            检索
+            {msg('检索')}
           </Button>
         }
       />
@@ -379,33 +388,33 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
       {fieldsQuery.isError && (
         <Alert
           type="warning"
-          message="日志字段建议读取失败，不影响检索"
+          message={msg('日志字段建议读取失败，不影响检索')}
           description={userFacingError(fieldsQuery.error)}
-          action={<Button onClick={() => void fieldsQuery.refetch()}>重试字段</Button>}
+          action={<Button onClick={() => void fieldsQuery.refetch()}>{msg('重试字段')}</Button>}
         />
       )}
       {searchQuery.isError && (
         <Alert
           type="error"
-          message={result ? '日志刷新失败，仍显示此查询上次成功的数据' : '日志检索失败'}
+          message={result ? msg('日志刷新失败，仍显示此查询上次成功的数据') : msg('日志检索失败')}
           description={userFacingError(searchQuery.error)}
-          action={<Button onClick={() => void searchQuery.refetch()}>重试检索</Button>}
+          action={<Button onClick={() => void searchQuery.refetch()}>{msg('重试检索')}</Button>}
         />
       )}
-      {!scope.namespace && <Alert type="info" message="请选择一个空间检索日志" />}
-      {dirty && <Alert type="info" message="有尚未应用的条件，请点击检索更新结果。" />}
+      {!scope.namespace && <Alert type="info" message={msg('请选择一个空间检索日志')} />}
+      {dirty && <Alert type="info" message={msg('有尚未应用的条件，请点击检索更新结果。')} />}
       {mode === 'stream' && (
         <p>
           {!autoRefresh
-            ? '已暂停'
+            ? msg('已暂停')
             : !visible
-              ? '已暂停（页面不可见）'
+              ? msg('已暂停（页面不可见）')
               : logPage.page !== 1
-                ? '已暂停（查看历史页）'
+                ? msg('已暂停（查看历史页）')
                 : !ready
-                  ? '等待选择集群及空间'
-                  : '实时流轮询中，每 ' + refreshMs / 1000 + ' 秒更新首页'}{' '}
-          · {searchQuery.dataUpdatedAt ? '上次成功刷新 ' + timestamp(searchQuery.dataUpdatedAt) : '尚无成功刷新'}
+                  ? msg('等待选择集群及空间')
+                  : msg('实时流轮询中，每') + ' ' + refreshMs / 1000 + (' ' + msg('秒更新首页'))}{' '}
+          · {searchQuery.dataUpdatedAt ? msg('上次成功刷新') + ' ' + timestamp(searchQuery.dataUpdatedAt) : msg('尚无成功刷新')}
         </p>
       )}
       {brush ? (
@@ -413,7 +422,7 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
           className="mb-3"
           type="info"
           showIcon
-          message={`已按直方图时段筛选：${brushLabel(brush)}`}
+          message={msg('已按直方图时段筛选：{{0}}', brushLabel(brush))}
           action={
             <Button
               size="small"
@@ -422,7 +431,7 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
                 handleSearch(null)
               }}
             >
-              取消筛选
+              {msg('取消筛选')}
             </Button>
           }
         />
@@ -430,11 +439,11 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
       {histogram.length ? (
         <Panel className="mb-4">
           <PanelToolbar
-            start={<Typography.Text strong>时间分布</Typography.Text>}
+            start={<Typography.Text strong>{msg('时间分布')}</Typography.Text>}
             end={
               <Typography.Text type="secondary">
-                {fromService ? '服务端聚合分布' : '当前页分布'} · 时间范围内 {histogram.reduce((sum, bucket) => sum + bucket.count, 0)}{' '}
-                条，点击柱形按该时段筛选
+                {fromService ? msg('服务端聚合分布') : msg('当前页分布')} {msg('· 时间范围内')}{' '}
+                {histogram.reduce((sum, bucket) => sum + bucket.count, 0)} {msg('条，点击柱形按该时段筛选')}
               </Typography.Text>
             }
           />
@@ -444,13 +453,13 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
               // A bar is a hit target, so an empty bucket still gets a
               // clickable 2px floor instead of disappearing.
               return (
-                <div className="flex h-28 items-end gap-[2px]" role="group" aria-label="日志时间分布">
+                <div className="flex h-28 items-end gap-[2px]" role="group" aria-label={msg('日志时间分布')}>
                   {histogram.map((bucket, index) => (
                     <button
                       key={index}
                       type="button"
-                      aria-label={`${brushLabel(bucket)}，${bucket.count} 条`}
-                      title={`${brushLabel(bucket)} · ${bucket.count} 条`}
+                      aria-label={msg('{{0}}，{{1}} 条', brushLabel(bucket), bucket.count)}
+                      title={msg('{{0}} · {{1}} 条', brushLabel(bucket), bucket.count)}
                       className="min-w-0 flex-1 cursor-pointer rounded-t-sm border-0 bg-brand p-0 transition-opacity hover:opacity-80"
                       style={{ height: peak ? `${Math.max(2, Math.round((bucket.count / peak) * 100))}%` : '2px' }}
                       onClick={() => {
@@ -470,21 +479,23 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
           className="mb-3"
           type="warning"
           showIcon
-          message="日志服务的响应格式未被识别"
-          description="本次查询得到的结构不在已知的几种响应之内；页面不会把未识别的结果当作“没有命中”。请检查 Logseer 服务版本或代理配置。"
+          message={msg('日志服务的响应格式未被识别')}
+          description={msg(
+            '本次查询得到的结构不在已知的几种响应之内；页面不会把未识别的结果当作“没有命中”。请检查 Logseer 服务版本或代理配置。',
+          )}
         />
       ) : null}
       <Panel className="mb-4">
         <PanelBody className="[&_.ant-tag]:max-w-full [&_.ant-tag]:!whitespace-normal [&_.ant-tag]:[overflow-wrap:anywhere]">
           <div className="mb-3 flex flex-wrap items-center gap-2">
             {compactMode ? (
-              <Select aria-label="查询模式" className="w-full" value={mode} options={LOG_MODES} onChange={changeMode} />
+              <Select aria-label={msg('查询模式')} className="w-full" value={mode} options={LOG_MODES} onChange={changeMode} />
             ) : (
               <Segmented value={mode} options={LOG_MODES} onChange={(value) => changeMode(value as LogMode)} />
             )}
             {saved.length ? (
               <>
-                <Typography.Text type="secondary">已保存查询</Typography.Text>
+                <Typography.Text type="secondary">{msg('已保存查询')}</Typography.Text>
                 {saved.map((query) => (
                   <Tag
                     key={query.name}
@@ -505,13 +516,13 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
           </div>
           <div className="@container grid grid-cols-1 gap-3">
             <div className="grid grid-cols-1 gap-3 @min-[720px]:grid-cols-[minmax(0,1fr)_minmax(400px,1fr)]">
-              <Field label="关键词 / 查询语句">
+              <Field label={msg('关键词 / 查询语句')}>
                 <Input
                   prefix={<Search size={14} />}
                   value={keyword}
                   onChange={(event) => setKeyword(event.target.value)}
                   onPressEnter={() => handleSearch()}
-                  placeholder={compactMode ? '例如 status:500' : '例如 status:500 AND timeout'}
+                  placeholder={compactMode ? msg('例如 status:500') : msg('例如 status:500 AND timeout')}
                 />
               </Field>
               <LogRangePicker
@@ -522,13 +533,13 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
                 }}
               />
             </div>
-            {invalidRange ? <Typography.Text type="danger">请完整选择时间，结束时间必须晚于开始时间</Typography.Text> : null}
-            <Field label="采集任务">
+            {invalidRange ? <Typography.Text type="danger">{msg('请完整选择时间，结束时间必须晚于开始时间')}</Typography.Text> : null}
+            <Field label={msg('采集任务')}>
               <Select
-                aria-label="采集任务"
+                aria-label={msg('采集任务')}
                 allowClear
                 showSearch={{ filterOption: false, onSearch: setTaskSearch }}
-                placeholder="全部采集任务"
+                placeholder={msg('全部采集任务')}
                 value={task === 'all' ? undefined : task}
                 onChange={(value) => {
                   setTask(value || 'all')
@@ -541,13 +552,13 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
             {taskQuery.isError && (
               <Alert
                 type="warning"
-                message="采集任务列表不可用"
-                action={<Button onClick={() => void taskQuery.refetch()}>重试任务</Button>}
+                message={msg('采集任务列表不可用')}
+                action={<Button onClick={() => void taskQuery.refetch()}>{msg('重试任务')}</Button>}
               />
             )}
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-ink-weak [overflow-wrap:anywhere]">
-              <span>查询预览</span>
-              <span>{searchText(mode, keyword) || '全部关键词'}</span>
+              <span>{msg('查询预览')}</span>
+              <span>{searchText(mode, keyword) || msg('全部关键词')}</span>
               {logFilters(draft(), scope.cluster, scope.namespace).map((row) => (
                 <span key={row.key}>
                   {row.key}={row.value}
@@ -555,22 +566,22 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
               ))}
             </div>
             <div className="grid grid-cols-1 gap-3 @min-[330px]:grid-cols-2 @min-[720px]:grid-cols-4">
-              <Field label="日志级别">
+              <Field label={msg('日志级别')}>
                 <Select
                   allowClear
                   value={level || undefined}
-                  placeholder="全部级别"
+                  placeholder={msg('全部级别')}
                   options={LOG_LEVELS.map((value) => ({ value, label: value }))}
                   onChange={(value) => setLevel(value || '')}
                 />
               </Field>
               <Field label="Pod">
-                <Input value={pod} onChange={(event) => setPod(event.target.value)} placeholder="完整 Pod 名称" />
+                <Input value={pod} onChange={(event) => setPod(event.target.value)} placeholder={msg('完整 Pod 名称')} />
               </Field>
-              <Field label="容器">
-                <Input value={container} onChange={(event) => setContainer(event.target.value)} placeholder="容器名称" />
+              <Field label={msg('容器')}>
+                <Input value={container} onChange={(event) => setContainer(event.target.value)} placeholder={msg('容器名称')} />
               </Field>
-              <Field label="日志路径">
+              <Field label={msg('日志路径')}>
                 <Input value={path} onChange={(event) => setPath(event.target.value)} placeholder="/var/log/app.log" />
               </Field>
             </div>
@@ -578,14 +589,14 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
               {mode === 'stream' ? (
                 <div className="mr-auto flex flex-wrap items-center gap-2">
                   <Switch
-                    aria-label="自动刷新"
+                    aria-label={msg('自动刷新')}
                     checked={autoRefresh}
                     onChange={setAutoRefresh}
-                    checkedChildren="自动"
-                    unCheckedChildren="暂停"
+                    checkedChildren={msg('自动')}
+                    unCheckedChildren={msg('暂停')}
                   />
                   <Select
-                    aria-label="刷新间隔"
+                    aria-label={msg('刷新间隔')}
                     className="w-[130px]"
                     value={refreshMs}
                     disabled={!autoRefresh}
@@ -599,15 +610,16 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
                 disabled={!ready || invalidRange || !!modePrompt(mode, keyword)}
                 onClick={saveCurrent}
               >
-                收藏
+                {msg('收藏')}
               </Button>
               <Button
                 icon={compactMode ? undefined : <Download size={14} />}
                 disabled={!canExport}
-                title="仅导出当前页结果"
+                title={msg('仅导出当前页结果')}
                 onClick={exportCsv}
               >
-                导出当前页{!compactMode && searchQuery.data?.items.length ? `（${searchQuery.data.items.length} 条）` : ''}
+                {msg('导出当前页')}
+                {!compactMode && searchQuery.data?.items.length ? msg('（{{0}} 条）', searchQuery.data.items.length) : ''}
               </Button>
               <Button
                 icon={compactMode ? undefined : <RefreshCw size={14} />}
@@ -655,7 +667,7 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
                   )
                 }}
               >
-                重置
+                {msg('重置')}
               </Button>
             </div>
           </div>
@@ -669,7 +681,7 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
           ) : null}
           {suggestions.length ? (
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <Typography.Text type="secondary">建议：</Typography.Text>
+              <Typography.Text type="secondary">{msg('建议：')}</Typography.Text>
               {suggestions.map((suggestion) => (
                 <Tag key={suggestion} color={toneTagColor('info')}>
                   {suggestion}
@@ -684,26 +696,34 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
           start={
             <Space>
               <Clock3 size={14} />
-              <Typography.Text type="secondary">最近一次查询</Typography.Text>
+              <Typography.Text type="secondary">{msg('最近一次查询')}</Typography.Text>
             </Space>
           }
           end={
             <>
               {result && !result.unrecognized && (
                 <div className="flex flex-wrap gap-x-3 gap-y-1 text-ink-weak">
-                  <span>全量命中 {result.total} 条</span>
-                  {result.total > 0 && <span>当前页 {result.items.length} 条</span>}
+                  <span>
+                    {msg('全量命中')} {result.total} {msg('条')}
+                  </span>
+                  {result.total > 0 && (
+                    <span>
+                      {msg('当前页')} {result.items.length} {msg('条')}
+                    </span>
+                  )}
                   {reachableTotal(result.total, logPage.size) < result.total && (
-                    <span>最多可浏览 {reachableTotal(result.total, logPage.size)} 条</span>
+                    <span>
+                      {msg('最多可浏览')} {reachableTotal(result.total, logPage.size)} {msg('条')}
+                    </span>
                   )}
                 </div>
               )}
               {compact && searchQuery.data?.total ? (
                 <Select
-                  aria-label="每页日志条数"
+                  aria-label={msg('每页日志条数')}
                   size="small"
                   value={logPage.size}
-                  options={LOG_PAGE_SIZES.map((size) => ({ value: size, label: `${size} 条/页` }))}
+                  options={LOG_PAGE_SIZES.map((size) => ({ value: size, label: msg('{{0}} 条/页', size) }))}
                   onChange={(size) => setLogPage({ page: 1, size })}
                 />
               ) : null}
@@ -713,7 +733,7 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
         {result && !result.unrecognized && (
           <PanelBody>
             <div className="flex flex-wrap gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
-              <strong>已应用</strong>
+              <strong>{msg('已应用')}</strong>
               {result.expression && <span>{result.expression}</span>}
               {result.filters.map((row) => (
                 <span key={row.key}>
@@ -723,9 +743,11 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
             </div>
             <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs leading-5 text-ink-weak">
               <span className="text-balance">
-                时间范围 {timestamp(result.range.from)} 至 {timestamp(result.range.to)}
+                {msg('时间范围')} {timestamp(result.range.from)} {msg('至')} {timestamp(result.range.to)}
               </span>
-              <span>检索成功于 {timestamp(searchQuery.dataUpdatedAt)}</span>
+              <span>
+                {msg('检索成功于')} {timestamp(searchQuery.dataUpdatedAt)}
+              </span>
             </div>
           </PanelBody>
         )}
@@ -746,7 +768,7 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
             // The total is the service's own count, capped at the window the
             // service will still answer; anything deeper cannot be asked for.
             total: reachableTotal(searchQuery.data?.total ?? 0, logPage.size),
-            showTotal: compact ? undefined : (value, range) => `${range[0]}-${range[1]} / ${value} 条`,
+            showTotal: compact ? undefined : (value, range) => msg('{{0}}-{{1}} / {{2}} 条', range[0], range[1], value),
             onChange: (page, size) => setLogPage({ page, size }),
           }}
           expandable={{
@@ -757,13 +779,13 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
                 column={compact ? 1 : 2}
                 className="[overflow-wrap:anywhere]"
                 items={[
-                  { key: 'time', label: '时间', children: formatDate(row.timestamp, true) },
-                  { key: 'cluster', label: '集群 / 空间', children: `${row.cluster || '—'} / ${row.namespace || '—'}` },
-                  { key: 'pod', label: 'Pod / 容器', children: `${row.pod || '—'} / ${row.container || '—'}` },
-                  { key: 'path', label: '日志路径', children: row.path || '—' },
+                  { key: 'time', label: msg('时间'), children: formatDate(row.timestamp, true) },
+                  { key: 'cluster', label: msg('集群 / 空间'), children: `${row.cluster || '—'} / ${row.namespace || '—'}` },
+                  { key: 'pod', label: msg('Pod / 容器'), children: `${row.pod || '—'} / ${row.container || '—'}` },
+                  { key: 'path', label: msg('日志路径'), children: row.path || '—' },
                   {
                     key: 'raw',
-                    label: '上下文',
+                    label: msg('上下文'),
                     span: compact ? 1 : 2,
                     children: (
                       <CodeBlock maxHeight="18rem" wrap="anywhere">
@@ -777,12 +799,12 @@ function LogSearchSession({ ctx, type }: { ctx: Context; type: string }) {
           }}
           locale={{
             emptyText: searchQuery.isError
-              ? '检索失败，请重试'
+              ? msg('检索失败，请重试')
               : result?.unrecognized
-                ? '响应格式未知'
+                ? msg('响应格式未知')
                 : submitted
-                  ? '当前条件下没有日志'
-                  : '设置筛选条件后开始检索',
+                  ? msg('当前条件下没有日志')
+                  : msg('设置筛选条件后开始检索'),
           }}
         />
       </Panel>

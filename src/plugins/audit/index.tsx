@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { ScrollText } from 'lucide-react'
 import { NavItem } from '../shared'
@@ -13,7 +14,7 @@ export const auditPlugin: Plugin.Object<void> = {
       area: 'platform',
       label: '操作审计',
       path: '/platform/audit',
-      component: (navProps) => <NavItem navProps={navProps} path="/platform/audit" label="操作审计" icon={ScrollText} />,
+      component: (navProps) => <NavItem navProps={navProps} path="/platform/audit" label={msg('操作审计')} icon={ScrollText} />,
     })
     ctx.ui.place('page', {
       id: 'platform-audit-page',

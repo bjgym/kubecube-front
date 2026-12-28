@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { useScopeState } from '@/shell/scope-service'
 import { changedLines } from '@/domain/resource-actions'
 import type { Context } from '@deepseek-ai/cordis'
@@ -74,6 +75,7 @@ export function NavGroup({
   label: string
   icon?: ComponentType<{ size?: number }>
 }) {
+  const msg = useMessage()
   const [choice, setChoice] = useState<{ route: string; open: boolean }>()
   const open =
     (navProps.area === 'platform' || navProps.area === 'control') && navProps.containsActive
@@ -99,13 +101,13 @@ export function NavGroup({
           onClick={() => setChoice({ route: navProps.current, open: !open })}
         >
           <Icon size={14} />
-          <span>{label}</span>
+          <span>{msg(label)}</span>
           <ChevronDown className={open ? 'open' : ''} size={14} />
         </button>
       ) : (
         <span className={labelClass} style={{ paddingLeft: `${paddingLeft}px` }}>
           <Icon size={14} />
-          <span>{label}</span>
+          <span>{msg(label)}</span>
         </span>
       )}
       {hasChildren ? (
@@ -132,22 +134,23 @@ export function NavItem({
   label: string
   icon?: ComponentType<{ size?: number }>
 }) {
+  const msg = useMessage()
   const active = navProps.containsActive
   const depth = navProps.depth ?? (navProps.nested ? 1 : 0)
   return (
     <button
       className={`shell-nav-item${active ? ' active' : ''}${depth ? ' nested' : ''}`}
       type="button"
-      aria-label={hint ? label : undefined}
-      title={hint}
+      aria-label={hint ? msg(label) : undefined}
+      title={hint ? msg(hint) : undefined}
       aria-current={active ? 'page' : undefined}
       style={depth ? { paddingLeft: `${18 + depth * 14}px` } : undefined}
       onClick={() => navProps.activate(path)}
     >
       <Icon size={14} />
       <span>
-        {label}
-        {hint ? <small className="block text-ink-sub">{hint}</small> : null}
+        {msg(label)}
+        {hint ? <small className="block text-ink-sub">{msg(hint)}</small> : null}
       </span>
     </button>
   )
@@ -166,32 +169,34 @@ export function NavActionItem({
   label: string
   icon?: ComponentType<{ size?: number }>
 }) {
+  const msg = useMessage()
+
   const scope = useScopeState()
   const reason = !ctx.actions.has(action)
-    ? '未启用'
+    ? msg('未启用')
     : !scope.initialized || scope.loading
-      ? '读取范围中'
+      ? msg('读取范围中')
       : scope.error
-        ? '范围读取失败'
+        ? msg('范围读取失败')
         : scope.replacement
-          ? '待确认范围'
+          ? msg('待确认范围')
           : !scope.cluster
-            ? '请选择集群'
+            ? msg('请选择集群')
             : ''
 
   const depth = _navProps.depth ?? (_navProps.nested ? 1 : 0)
   return (
     <button
-      className={`shell-nav-item${depth ? ' nested' : ''}`}
+      className={`shell-nav-item flex-wrap${depth ? ' nested' : ''}`}
       type="button"
       style={depth ? { paddingLeft: `${18 + depth * 14}px` } : undefined}
-      aria-label={label}
+      aria-label={msg(label)}
       title={reason || undefined}
       disabled={Boolean(reason)}
       onClick={() => void ctx.actions.invoke(action)}
     >
       <Icon size={14} />
-      <span>{label}</span>
+      <span>{msg(label)}</span>
       {/*
         The spacing sits on a plain <span> rather than on the Tag itself: antd
         injects `.ant-tag` unlayered, and its reset sets `margin: 0`, which
@@ -235,11 +240,13 @@ export function YamlEditorModal({
   onCancel: () => void
   onSubmit?: () => void | Promise<void>
 }) {
+  const msg = useMessage()
+
   const [modal, holder] = Modal.useModal()
   const dirty = !readOnly && initialValue !== undefined && initialValue !== value
   const close = () => {
     if (!dirty) onCancel()
-    else modal.confirm({ title: '放弃未保存的 YAML 修改？', cancelText: '继续编辑', okText: '放弃修改', onOk: onCancel })
+    else modal.confirm({ title: msg('放弃未保存的 YAML 修改？'), cancelText: msg('继续编辑'), okText: msg('放弃修改'), onOk: onCancel })
   }
   return (
     <Modal
@@ -249,8 +256,8 @@ export function YamlEditorModal({
       destroyOnHidden
       mask={{ closable: false }}
       confirmLoading={submitting}
-      okText="保存并应用"
-      cancelText={readOnly ? '关闭' : '取消'}
+      okText={msg('保存并应用')}
+      cancelText={readOnly ? msg('关闭') : msg('取消')}
       onCancel={close}
       onOk={() => {
         if (readOnly) onCancel()
@@ -262,7 +269,7 @@ export function YamlEditorModal({
         {holder}
         {dirty ? (
           <details>
-            <summary>查看修改差异</summary>
+            <summary>{msg('查看修改差异')}</summary>
             <pre className="max-h-48 overflow-auto">{changedLines(initialValue!, value)}</pre>
           </details>
         ) : null}

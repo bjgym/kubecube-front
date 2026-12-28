@@ -1,9 +1,9 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Alert, Button, Divider, Form, Input, Modal, Space, Typography, message } from 'antd'
 import { KeyRound, LockKeyhole, LogIn, ShieldCheck, UserRound } from 'lucide-react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { strongPassword, passwordRule } from '@/domain/login-password'
-import { useTranslation } from 'react-i18next'
 import { authApi, userApi } from '@/api/auth'
 import { brandName } from '@/utils/brand'
 import { isSafeInternalPath } from '@/utils/last-location'
@@ -74,7 +74,7 @@ function sessionSsoKey(): string {
 function startSso(provider: SsoProvider): void {
   const loginUrl = provider.config.loginUrl
   if (!loginUrl) {
-    void message.warning(`${provider.name} 未配置登录地址，请联系平台管理员`)
+    void message.warning(msg('{{0}} 未配置登录地址，请联系平台管理员', provider.name))
     return
   }
   try {
@@ -118,12 +118,12 @@ async function authenticatedDestination(ctx: Context): Promise<string> {
 }
 
 export function LoginPage({ ctx }: { ctx: Context }) {
+  const msg = useMessage()
+
   const auth = useSyncExternalStore(
     (listener) => ctx.auth.subscribe(listener),
     () => ctx.auth.list(),
   )
-  const { i18n } = useTranslation()
-  const en = i18n.language?.startsWith('en')
   const [ssoFailed, setSsoFailed] = useState(false)
   const [attempt, retry] = useState(0)
   const [ssoProviders, setSsoProviders] = useState<SsoProvider[]>([])
@@ -174,13 +174,7 @@ export function LoginPage({ ctx }: { ctx: Context }) {
       await ctx.auth.login({ loginType: 'normal', name: name.trim(), password })
     } catch (reason) {
       loginForm.setFieldValue('password', '')
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : en
-            ? 'Sign-in failed. Check your account and password.'
-            : '登录失败，请检查账号和密码后重试',
-      )
+      setError(reason instanceof Error ? reason.message : msg('登录失败，请检查账号和密码后重试'))
     } finally {
       setBusy(false)
     }
@@ -215,9 +209,9 @@ export function LoginPage({ ctx }: { ctx: Context }) {
       })
       loginForm.setFieldsValue({ name: values.userName.trim(), password: '' })
       setResetOpen(false)
-      void message.success('密码重置成功，请使用新密码登录')
+      void message.success(msg('密码重置成功，请使用新密码登录'))
     } catch (reason) {
-      setResetError(reason instanceof Error ? reason.message : '密码重置失败，请核对账号和当前密码')
+      setResetError(reason instanceof Error ? reason.message : msg('密码重置失败，请核对账号和当前密码'))
     } finally {
       setResetBusy(false)
     }
@@ -231,8 +225,8 @@ export function LoginPage({ ctx }: { ctx: Context }) {
     void authApi
       .oauth({ token: ssoToken, key, type: key })
       .then((response) => ctx.auth.loginWithResponse(response))
-      .catch((reason) => setError(reason instanceof Error ? reason.message : '单点登录验证失败，请重新尝试'))
-  }, [ctx, ssoToken])
+      .catch((reason) => setError(reason instanceof Error ? reason.message : msg('单点登录验证失败，请重新尝试')))
+  }, [ctx, ssoToken, msg])
 
   return (
     <div className="login-page">
@@ -245,72 +239,54 @@ export function LoginPage({ ctx }: { ctx: Context }) {
             <Typography.Title level={3} className="!my-0 !text-base">
               {brandName()}
             </Typography.Title>
-            <Typography.Text type="secondary">{en ? 'Cloud native management platform' : '企业级云原生管理平台'}</Typography.Text>
+            <Typography.Text type="secondary">{msg('企业级云原生管理平台')}</Typography.Text>
           </span>
         </Space>
 
         <div className="mb-6">
           <Typography.Title id="login-title" level={2} className="!mt-0 !mb-1 !text-xl">
-            {en ? 'Welcome back' : '欢迎回来'}
+            {msg('欢迎回来')}
           </Typography.Title>
-          <Typography.Text type="secondary">
-            {en ? 'Sign in to manage your clusters and workspaces.' : '登录后继续管理集群、租户与工作空间。'}
-          </Typography.Text>
+          <Typography.Text type="secondary">{msg('登录后继续管理集群、租户与工作空间。')}</Typography.Text>
         </div>
 
         {auth.signOutReason && (
           <Alert
             type={auth.signOutReason === 'expired' ? 'warning' : 'info'}
-            title={
-              auth.signOutReason === 'expired'
-                ? en
-                  ? 'Session expired. Sign in and verify previous changes before retrying.'
-                  : '登录已过期，请重新登录并核对原对象状态后再提交。'
-                : en
-                  ? 'Signed out'
-                  : '已主动退出登录'
-            }
+            title={auth.signOutReason === 'expired' ? msg('登录已过期，请重新登录并核对原对象状态后再提交。') : msg('已主动退出登录')}
           />
         )}
-        {ssoToken && !sessionSsoKey() && <Alert type="warning" title="单点登录回调缺少提供方，请重新选择登录方式" />}
+        {ssoToken && !sessionSsoKey() && <Alert type="warning" title={msg('单点登录回调缺少提供方，请重新选择登录方式')} />}
         {error ? <Alert className="mb-4" type="error" showIcon closable message={error} onClose={() => setError('')} /> : null}
 
         <Form form={loginForm} layout="vertical" requiredMark={false} className="login-form" onFinish={submit}>
-          <Form.Item
-            name="name"
-            label={en ? 'Account' : '账号'}
-            rules={[{ required: true, message: en ? 'Enter your account' : '请输入账号' }]}
-          >
+          <Form.Item name="name" label={msg('账号')} rules={[{ required: true, message: msg('请输入账号') }]}>
             <Input
               autoComplete="username"
               autoFocus
               size="large"
               prefix={<UserRound size={15} />}
-              placeholder={en ? 'Enter your account' : '请输入账号'}
+              placeholder={msg('请输入账号')}
               disabled={busy}
             />
           </Form.Item>
-          <Form.Item
-            name="password"
-            label={en ? 'Password' : '密码'}
-            rules={[{ required: true, message: en ? 'Enter your password' : '请输入密码' }]}
-          >
+          <Form.Item name="password" label={msg('密码')} rules={[{ required: true, message: msg('请输入密码') }]}>
             <Input.Password
               autoComplete="current-password"
               size="large"
               prefix={<LockKeyhole size={15} />}
-              placeholder={en ? 'Enter your password' : '请输入密码'}
+              placeholder={msg('请输入密码')}
               disabled={busy}
             />
           </Form.Item>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-            <Typography.Text type="secondary">{en ? 'Local sign-in' : '普通登录'}</Typography.Text>
+            <Typography.Text type="secondary">{msg('普通登录')}</Typography.Text>
             <Button type="link" size="small" disabled={busy} onClick={openReset}>
-              {en ? 'Change known password' : '修改已知密码'}
+              {msg('修改已知密码')}
             </Button>
           </div>
           <Button type="primary" htmlType="submit" size="large" block loading={busy} icon={<LogIn size={15} />}>
-            {busy ? (en ? 'Signing in…' : '正在登录…') : en ? 'Sign in' : '登录'}
+            {busy ? msg('正在登录…') : msg('登录')}
           </Button>
         </Form>
 
@@ -318,7 +294,7 @@ export function LoginPage({ ctx }: { ctx: Context }) {
           <Alert
             className="mt-3"
             type="warning"
-            title={en ? 'SSO settings unavailable' : '单点登录配置暂不可用'}
+            title={msg('单点登录配置暂不可用')}
             action={
               <Button
                 onClick={() => {
@@ -327,16 +303,16 @@ export function LoginPage({ ctx }: { ctx: Context }) {
                   retry((a) => a + 1)
                 }}
               >
-                {en ? 'Retry' : '重试'}
+                {msg('重试')}
               </Button>
             }
           />
         )}
         {ssoLoading || ssoProviders.length ? (
           <div className="mt-6">
-            <Divider plain>{en ? 'Or sign in with' : '或使用以下方式登录'}</Divider>
+            <Divider plain>{msg('或使用以下方式登录')}</Divider>
             {ssoLoading ? (
-              <Typography.Text type="secondary">{en ? 'Checking SSO settings…' : '正在检查单点登录配置…'}</Typography.Text>
+              <Typography.Text type="secondary">{msg('正在检查单点登录配置…')}</Typography.Text>
             ) : (
               <Space orientation="vertical" className="w-full">
                 {ssoProviders.map((provider) => (
@@ -348,7 +324,7 @@ export function LoginPage({ ctx }: { ctx: Context }) {
                     icon={<ShieldCheck size={15} />}
                     onClick={() => startSso(provider)}
                   >
-                    {en ? 'Sign in with ' + provider.name : '使用 ' + provider.name + ' 账号登录'}
+                    {msg('使用 {{0}} 账号登录', provider.name)}
                   </Button>
                 ))}
               </Space>
@@ -357,48 +333,42 @@ export function LoginPage({ ctx }: { ctx: Context }) {
         ) : null}
 
         <p className="mt-6 mb-0 text-center text-xs text-balance text-ink-sub">
-          {en ? (
-            'Forgot your password? Contact your administrator. Some console features are available in Chinese only.'
-          ) : (
-            <>
-              忘记密码？请联系平台管理员核对账号并重置。
-              <span className="block">外部账号请联系身份提供方。</span>
-            </>
-          )}
+          {msg('忘记密码？请联系平台管理员核对账号并重置。')}
+          <span className="block">{msg('外部账号请联系身份提供方。')}</span>
         </p>
       </main>
 
       <Modal
-        title="修改已知密码"
+        title={msg('修改已知密码')}
         open={resetOpen}
         confirmLoading={resetBusy}
-        okText="确认重置"
-        cancelText="取消"
+        okText={msg('确认重置')}
+        cancelText={msg('取消')}
         onOk={() => void submitReset()}
         onCancel={() => {
           if (!resetBusy) setResetOpen(false)
         }}
       >
-        <Typography.Paragraph type="secondary">请输入当前密码。新密码要求 · {passwordRule}。</Typography.Paragraph>
+        <Typography.Paragraph type="secondary">{msg('请输入当前密码。新密码要求 · {{0}}。', msg(passwordRule))}</Typography.Paragraph>
         {resetError ? <Alert className="mb-4" type="error" showIcon message={resetError} /> : null}
         <Form form={resetForm} layout="vertical" requiredMark={false}>
-          <Form.Item name="userName" label="账号" rules={[{ required: true, message: '请输入账号' }]}>
+          <Form.Item name="userName" label={msg('账号')} rules={[{ required: true, message: msg('请输入账号') }]}>
             <Input autoComplete="username" prefix={<UserRound size={14} />} />
           </Form.Item>
-          <Form.Item name="originPassword" label="当前密码" rules={[{ required: true, message: '请输入当前密码' }]}>
+          <Form.Item name="originPassword" label={msg('当前密码')} rules={[{ required: true, message: msg('请输入当前密码') }]}>
             <Input.Password autoComplete="current-password" prefix={<KeyRound size={14} />} />
           </Form.Item>
           <Form.Item
             name="newPassword"
-            label="新密码"
+            label={msg('新密码')}
             dependencies={['originPassword']}
             rules={[
-              { required: true, message: '请输入新密码' },
+              { required: true, message: msg('请输入新密码') },
               ({ getFieldValue }) => ({
                 validator: (_rule, value: string) => {
                   const invalid = strongPassword(value || '')
                   if (invalid) return Promise.reject(new Error(invalid))
-                  if (value === getFieldValue('originPassword')) return Promise.reject(new Error('新密码不能与当前密码相同'))
+                  if (value === getFieldValue('originPassword')) return Promise.reject(new Error(msg('新密码不能与当前密码相同')))
                   return Promise.resolve()
                 },
               }),
@@ -408,13 +378,13 @@ export function LoginPage({ ctx }: { ctx: Context }) {
           </Form.Item>
           <Form.Item
             name="confirmPassword"
-            label="确认新密码"
+            label={msg('确认新密码')}
             dependencies={['newPassword']}
             rules={[
-              { required: true, message: '请再次输入新密码' },
+              { required: true, message: msg('请再次输入新密码') },
               ({ getFieldValue }) => ({
                 validator: (_rule, value: string) =>
-                  value === getFieldValue('newPassword') ? Promise.resolve() : Promise.reject(new Error('两次输入的新密码不一致')),
+                  value === getFieldValue('newPassword') ? Promise.resolve() : Promise.reject(new Error(msg('两次输入的新密码不一致'))),
               }),
             ]}
           >

@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { KubeResource } from '@/types/api'
 import { quantityForForm, type QuantityFamily } from './kube-quantity'
 
@@ -25,13 +26,66 @@ export interface QuotaUsageRow {
 }
 
 const QUOTA_METRICS: Array<{ key: string; label: string; unit: string; family: QuantityFamily }> = [
-  { key: 'requests.cpu', label: 'CPU 请求', unit: 'Cores', family: 'cpu' },
-  { key: 'limits.cpu', label: 'CPU 限制', unit: 'Cores', family: 'cpu' },
-  { key: 'requests.memory', label: '内存请求', unit: 'GiB', family: 'memory' },
-  { key: 'limits.memory', label: '内存限制', unit: 'GiB', family: 'memory' },
-  { key: 'requests.nvidia.com/gpu', label: 'GPU 请求', unit: '卡', family: 'count' },
-  { key: 'requests.storage', label: '存储请求', unit: 'GiB', family: 'memory' },
-  { key: 'pods', label: 'Pod 数', unit: '个', family: 'count' },
+  {
+    key: 'requests.cpu',
+    get label() {
+      return msg('CPU 请求')
+    },
+    unit: 'Cores',
+    family: 'cpu',
+  },
+  {
+    key: 'limits.cpu',
+    get label() {
+      return msg('CPU 限制')
+    },
+    unit: 'Cores',
+    family: 'cpu',
+  },
+  {
+    key: 'requests.memory',
+    get label() {
+      return msg('内存请求')
+    },
+    unit: 'GiB',
+    family: 'memory',
+  },
+  {
+    key: 'limits.memory',
+    get label() {
+      return msg('内存限制')
+    },
+    unit: 'GiB',
+    family: 'memory',
+  },
+  {
+    key: 'requests.nvidia.com/gpu',
+    get label() {
+      return msg('GPU 请求')
+    },
+    get unit() {
+      return msg('卡')
+    },
+    family: 'count',
+  },
+  {
+    key: 'requests.storage',
+    get label() {
+      return msg('存储请求')
+    },
+    unit: 'GiB',
+    family: 'memory',
+  },
+  {
+    key: 'pods',
+    get label() {
+      return msg('Pod 数')
+    },
+    get unit() {
+      return msg('个')
+    },
+    family: 'count',
+  },
 ]
 
 function record(value: unknown): Record<string, any> {
@@ -62,7 +116,7 @@ export function quotaUsageRows(quota: KubeResource | undefined): QuotaUsageRow[]
     const ratio = hardValue && hardValue > 0 ? (usedValue ?? 0) / hardValue : null
     const text =
       hardValue === null
-        ? `已用 ${format(usedValue ?? 0)} ${metric.unit}（未设上限）`
+        ? msg('已用 {{0}} {{1}}（未设上限）', format(usedValue ?? 0), metric.unit)
         : `${format(usedValue ?? 0)} / ${format(hardValue)} ${metric.unit}${ratio !== null ? `（${Math.round(ratio * 100)}%）` : ''}`
     return [{ key: metric.key, label: metric.label, family: metric.family, hard: hardValue, used: usedValue, ratio, text }]
   })

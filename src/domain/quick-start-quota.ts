@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { quantityFromForm } from './kube-quantity'
 
 /**
@@ -80,9 +81,9 @@ export function quickStartQuotaResource(input: {
  * unbudgeted space.
  */
 export function quickStartQuotaProblem(form: QuickStartQuotaForm): string | null {
-  if (!Number.isFinite(form.cpu) || form.cpu <= 0) return 'CPU 必须大于 0，否则这个空间没有可用的计算配额'
-  if (!Number.isFinite(form.memory) || form.memory <= 0) return '内存必须大于 0'
-  if (!Number.isFinite(form.storage) || form.storage <= 0) return '存储必须大于 0'
-  if (form.gpu !== undefined && (!Number.isFinite(form.gpu) || form.gpu < 0)) return 'GPU 数量不能为负数'
+  if (!Number.isFinite(form.cpu) || form.cpu <= 0) return msg('CPU 必须大于 0，否则这个空间没有可用的计算配额')
+  if (!Number.isFinite(form.memory) || form.memory <= 0) return msg('内存必须大于 0')
+  if (!Number.isFinite(form.storage) || form.storage <= 0) return msg('存储必须大于 0')
+  if (form.gpu !== undefined && (!Number.isFinite(form.gpu) || form.gpu < 0)) return msg('GPU 数量不能为负数')
   return null
 }

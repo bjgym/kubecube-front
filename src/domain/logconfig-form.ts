@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { LogConfigInput } from '@/api/logconfig'
 import type { KubeResource } from '@/types/api'
 
@@ -147,22 +148,29 @@ export function logConfigSpec(form: LogConfigForm): Record<string, unknown> {
 
 /** Why a save should be refused, or null when the form can be created. */
 export function logConfigProblem(form: LogConfigForm): string | null {
-  if (form.type === 'k8sLogfile' && !form.path.trim()) return '采集日志文件需要填写文件路径'
-  if (form.multilineActive && !form.multilinePattern.trim()) return '开启多行合并后必须填写起始正则'
+  return logConfigIssue(form)?.message ?? null
+}
+
+export function logConfigIssue(form: LogConfigForm) {
+  if (form.type === 'k8sLogfile' && !form.path.trim()) return { message: msg('采集日志文件需要填写文件路径'), target: 'log-file' }
+  if (form.multilineActive && !form.multilinePattern.trim())
+    return { message: msg('开启多行合并后必须填写起始正则'), target: 'log-pattern' }
   if (form.multilineActive) {
     try {
       new RegExp(form.multilinePattern)
     } catch {
-      return '多行起始正则格式不正确'
+      return { message: msg('多行起始正则格式不正确'), target: 'log-pattern' }
     }
   }
-  if (form.ignoreOlder.trim() && !/^\d+[smhd]$/.test(form.ignoreOlder.trim())) return '忽略早于的时间请写成 30m、6h、7d 这样的时长'
-  if (form.retainDays < 0 || form.retainNum < 0) return '保留天数与保留条数不能为负数'
-  for (const row of form.matchFields) if (!row.key.trim() && row.value.trim()) return '匹配字段需要填写字段名'
+  if (form.ignoreOlder.trim() && !/^\d+[smhd]$/.test(form.ignoreOlder.trim()))
+    return { message: msg('忽略早于的时间请写成 30m、6h、7d 这样的时长'), target: 'log-duration' }
+  if (form.retainDays < 0 || form.retainNum < 0) return { message: msg('保留天数与保留条数不能为负数'), target: 'log-fields' }
+  for (const row of form.matchFields)
+    if (!row.key.trim() && row.value.trim()) return { message: msg('匹配字段需要填写字段名'), target: 'log-fields' }
   return null
 }
 
-export function parseLogSample(form: LogConfigForm, sample: string) {
+export function parseLogSample(form: LogConfigForm, sample: string, unmatched = msg('未匹配')) {
   const re = form.multilineActive ? new RegExp(form.multilinePattern) : null
   const messages: string[] = []
   for (const line of sample.split(/\r?\n/)) {
@@ -182,7 +190,7 @@ export function parseLogSample(form: LogConfigForm, sample: string) {
         .map((f) => {
           const keys = f.value.replace(/^json\./, '').split('.')
           const value = keys.reduce<unknown>((prev, key) => (Object.hasOwn(record(prev), key) ? record(prev)[key] : undefined), parsed)
-          return [f.key, value ?? '未匹配']
+          return [f.key, value ?? unmatched]
         }),
     )
     return { message, fields }

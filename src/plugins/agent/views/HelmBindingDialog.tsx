@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Descriptions, Form, Input, Modal, Table, Tag, Typography, message } from 'antd'
 import { Search } from 'lucide-react'
@@ -37,12 +38,14 @@ export function UnbindRelease({
   disabled: boolean
   reason?: string
 }) {
+  const msg = useMessage()
+
   const client = useQueryClient()
   const [review, setReview] = useState<ResourceGroup>()
   const remove = useMutation({
     mutationFn: async (snapshot: ResourceGroup) => {
       const { namespace, name, uid, resourceVersion } = snapshot.metadata
-      if (disabled || !namespace || uid !== group.metadata.uid) throw new Error('请重新确认资源组和编辑权限')
+      if (disabled || !namespace || uid !== group.metadata.uid) throw new Error(msg('请重新确认资源组和编辑权限'))
       return api.patchResourceGroup(
         namespace,
         name,
@@ -55,7 +58,7 @@ export function UnbindRelease({
     },
     onSuccess: () => {
       setReview(undefined)
-      void message.success('已解除 Helm Release 关联')
+      void message.success(msg('已解除 Helm Release 关联'))
       void client.invalidateQueries({ queryKey: ['agent', 'group', cluster, group.metadata.namespace, group.metadata.name] })
       void client.invalidateQueries({ queryKey: ['agent', 'groups'] })
     },
@@ -74,23 +77,23 @@ export function UnbindRelease({
           setReview(group)
         }}
       >
-        解除关联
+        {msg('解除关联')}
       </Button>
       <Modal
         open={Boolean(review)}
-        title="解除 Helm Release 关联"
-        okText="确认解除"
-        cancelText="取消"
+        title={msg('解除 Helm Release 关联')}
+        okText={msg('确认解除')}
+        cancelText={msg('取消')}
         okButtonProps={{ danger: true, disabled }}
         confirmLoading={remove.isPending}
         onOk={() => review && !disabled && !remove.isPending && remove.mutate(review)}
         onCancel={() => !remove.isPending && setReview(undefined)}
       >
         <p className="[overflow-wrap:anywhere]">
-          解除 {binding.namespace}/{binding.name} 与资源组 {group.metadata.name} 的关联后，将无法再为它创建 Helm 管理会话。 Release
-          和已有组成员都会保留。
+          {msg('解除')} {binding.namespace}/{binding.name} {msg('与资源组')} {group.metadata.name}{' '}
+          {msg('的关联后，将无法再为它创建 Helm 管理会话。 Release 和已有组成员都会保留。')}
         </p>
-        {remove.isError ? <Alert type="error" showIcon title="解除关联失败" description={userFacingError(remove.error)} /> : null}
+        {remove.isError ? <Alert type="error" showIcon title={msg('解除关联失败')} description={userFacingError(remove.error)} /> : null}
       </Modal>
     </>
   )
@@ -130,6 +133,8 @@ export function HelmBindingDialog({
   onClose: () => void
   onBound?: () => void
 }) {
+  const msg = useMessage()
+
   const queryClient = useQueryClient()
   const namespace = group.metadata.namespace || ''
   const name = group.metadata.name
@@ -154,7 +159,7 @@ export function HelmBindingDialog({
     mutationFn: (input: { name: string; digest: string }) =>
       api.bindHelmRelease(namespace, name, { name: input.name, confirm: true, digest: input.digest }, cluster),
     onSuccess: () => {
-      void message.success('已关联 Helm Release')
+      void message.success(msg('已关联 Helm Release'))
       void queryClient.invalidateQueries({ queryKey: ['agent', 'group'] })
       void queryClient.invalidateQueries({ queryKey: ['agent', 'groups'] })
       onBound?.()
@@ -167,11 +172,11 @@ export function HelmBindingDialog({
     if (previewBinding.isPending || confirmBinding.isPending) return
     const value = releaseName.trim()
     if (!value) {
-      setError('请填写要关联的 Helm Release 名称')
+      setError(msg('请填写要关联的 Helm Release 名称'))
       return
     }
     if (bound.has(`${cluster}/${namespace}/${value}`)) {
-      setError(`Release ${value} 已经关联到这个资源组`)
+      setError(msg('Release {{0}} 已经关联到这个资源组', value))
       return
     }
     setError('')
@@ -186,9 +191,9 @@ export function HelmBindingDialog({
     <Modal
       open
       width={760}
-      title={`关联已有的 Helm Release · ${group.spec.displayName || name}`}
-      okText="确认关联"
-      cancelText="取消"
+      title={msg('关联已有的 Helm Release · {{0}}', group.spec.displayName || name)}
+      okText={msg('确认关联')}
+      cancelText={msg('取消')}
       confirmLoading={confirmBinding.isPending}
       okButtonProps={{ disabled: !preview || pending }}
       onOk={() => {
@@ -200,17 +205,22 @@ export function HelmBindingDialog({
       data-test="helm-binding-dialog"
     >
       <Typography.Paragraph type="secondary" className="!mb-3 text-xs">
-        只能关联资源组所在集群与命名空间内的 Release（{cluster || '—'} / {namespace || '—'}
-        ）。先预览它管理的资源。关联不会安装或升级 Release，也不会改变已有资源的归属。
+        {msg('只能关联资源组所在集群与命名空间内的 Release（')}
+        {cluster || '—'} / {namespace || '—'}
+        {msg('）。先预览它管理的资源。关联不会安装或升级 Release，也不会改变已有资源的归属。')}
       </Typography.Paragraph>
-      {error ? <Alert className="mb-3" type="error" showIcon title="Helm Release 关联未完成" description={error} /> : null}
+      {error ? <Alert className="mb-3" type="error" showIcon title={msg('Helm Release 关联未完成')} description={error} /> : null}
       <Form layout="vertical">
-        <Form.Item label="Release 名称" required extra="填写命名空间中已存在的 Helm Release 名称；预览会读取它当前的版本与资源。">
+        <Form.Item
+          label={msg('Release 名称')}
+          required
+          extra={msg('填写命名空间中已存在的 Helm Release 名称；预览会读取它当前的版本与资源。')}
+        >
           <div className="flex flex-wrap items-center gap-2">
             <Input
               disabled={pending}
               value={releaseName}
-              placeholder="如 shop-web-release"
+              placeholder={msg('如 shop-web-release')}
               onChange={(event) => {
                 setReleaseName(event.target.value)
                 setPreview(null)
@@ -226,12 +236,12 @@ export function HelmBindingDialog({
               onClick={runPreview}
               data-test="helm-binding-preview"
             >
-              预览
+              {msg('预览')}
             </Button>
           </div>
         </Form.Item>
       </Form>
-      {previewBinding.isPending ? <Typography.Text type="secondary">正在读取 Release 及其管理的资源…</Typography.Text> : null}
+      {previewBinding.isPending ? <Typography.Text type="secondary">{msg('正在读取 Release 及其管理的资源…')}</Typography.Text> : null}
       {binding ? (
         <>
           <Card tone="sunken" className="mb-3" data-test="helm-binding-preview-summary">
@@ -240,15 +250,15 @@ export function HelmBindingDialog({
               column={{ xs: 1, md: 2 }}
               items={[
                 { key: 'release', label: 'Release', children: binding.name },
-                { key: 'location', label: '集群 / 命名空间', children: `${binding.cluster} / ${binding.namespace}` },
-                { key: 'chart', label: 'Chart 版本', children: binding.chartVersion || '—' },
-                { key: 'revision', label: '修订', children: binding.revision ?? '—' },
+                { key: 'location', label: msg('集群 / 命名空间'), children: `${binding.cluster} / ${binding.namespace}` },
+                { key: 'chart', label: msg('Chart 版本'), children: binding.chartVersion || '—' },
+                { key: 'revision', label: msg('修订'), children: binding.revision ?? '—' },
                 {
                   key: 'uid',
-                  label: '实例身份',
+                  label: msg('实例身份'),
                   children: binding.uid ? <Typography.Text code>{binding.uid}</Typography.Text> : '—',
                 },
-                { key: 'resources', label: '管理的资源', children: String(resources.length) },
+                { key: 'resources', label: msg('管理的资源'), children: String(resources.length) },
               ]}
             />
           </Card>
@@ -257,10 +267,10 @@ export function HelmBindingDialog({
             pagination={false}
             rowKey={resourceRowKey}
             dataSource={resources}
-            locale={{ emptyText: '该 Release 当前没有可读的管理资源；关联后升级仍会按渲染结果复核影响范围。' }}
+            locale={{ emptyText: msg('该 Release 当前没有可读的管理资源；关联后升级仍会按渲染结果复核影响范围。') }}
             columns={[
               {
-                title: '对象',
+                title: msg('对象'),
                 key: 'object',
                 render: (_, resource) => (
                   <span className="flex min-w-0 items-center gap-2">
@@ -270,13 +280,13 @@ export function HelmBindingDialog({
                 ),
               },
               {
-                title: '命名空间',
+                title: msg('命名空间'),
                 dataIndex: 'namespace',
                 width: 160,
                 render: (value?: string) => value || '—',
               },
               {
-                title: 'API 版本',
+                title: msg('API 版本'),
                 dataIndex: 'apiVersion',
                 width: 160,
                 render: (value?: string) => value || '—',

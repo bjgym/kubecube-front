@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { lines } from '@/domain/workload'
 import { probeIssue } from '@/domain/workload-checks'
 import { Button, Input, InputNumber, Select, Switch, Typography } from 'antd'
@@ -7,17 +8,52 @@ import type { ContainerForm, EnvVarForm, ProbeForm, VolumeMountForm } from '@/do
 
 /** The environment-variable sources the console offers, in the platform's own words. */
 const ENV_SOURCES: Array<{ value: EnvVarForm['source']; label: string }> = [
-  { value: 'value', label: '固定值' },
-  { value: 'secretKeyRef', label: 'Secret 键引用' },
-  { value: 'configMapKeyRef', label: 'ConfigMap 键引用' },
-  { value: 'fieldRef', label: 'Pod 字段引用' },
-  { value: 'resourceFieldRef', label: '容器资源引用' },
+  {
+    value: 'value',
+    get label() {
+      return msg('固定值')
+    },
+  },
+  {
+    value: 'secretKeyRef',
+    get label() {
+      return msg('Secret 键引用')
+    },
+  },
+  {
+    value: 'configMapKeyRef',
+    get label() {
+      return msg('ConfigMap 键引用')
+    },
+  },
+  {
+    value: 'fieldRef',
+    get label() {
+      return msg('Pod 字段引用')
+    },
+  },
+  {
+    value: 'resourceFieldRef',
+    get label() {
+      return msg('容器资源引用')
+    },
+  },
 ]
 
 const PROBE_METHODS: Array<{ value: ProbeForm['method']; label: string }> = [
   { value: 'httpGet', label: 'HTTP GET' },
-  { value: 'tcpSocket', label: 'TCP 端口' },
-  { value: 'exec', label: '执行命令' },
+  {
+    value: 'tcpSocket',
+    get label() {
+      return msg('TCP 端口')
+    },
+  },
+  {
+    value: 'exec',
+    get label() {
+      return msg('执行命令')
+    },
+  },
 ]
 
 const PROTOCOLS: Array<{ value: 'TCP' | 'UDP' | 'SCTP' }> = [{ value: 'TCP' }, { value: 'UDP' }, { value: 'SCTP' }]
@@ -46,16 +82,18 @@ export function AdvancedContainerPanel({
   volumes: string[]
   onChange: (next: ContainerForm) => void
 }) {
+  const msg = useMessage()
+
   const patch = (next: Partial<ContainerForm>) => onChange({ ...container, ...next })
 
   return (
     <Card>
-      <GroupTitle span={false}>端口</GroupTitle>
+      <GroupTitle span={false}>{msg('端口')}</GroupTitle>
       {container.ports.map((port, index) => (
         <RowGrid className="mb-2" key={index}>
           <Input
             value={port.name}
-            placeholder="端口名，例如 http"
+            placeholder={msg('端口名，例如 http')}
             onChange={(event) =>
               patch({ ports: container.ports.map((item, i) => (i === index ? { ...item, name: event.target.value } : item)) })
             }
@@ -65,7 +103,7 @@ export function AdvancedContainerPanel({
             max={65535}
             className="w-full"
             id={'port-' + index + '-' + containerIndex}
-            placeholder="容器端口"
+            placeholder={msg('容器端口')}
             value={port.port || undefined}
             onChange={(value) =>
               patch({ ports: container.ports.map((item, i) => (i === index ? { ...item, port: Number(value ?? 0) } : item)) })
@@ -80,21 +118,21 @@ export function AdvancedContainerPanel({
             type="text"
             danger
             icon={<Minus size={14} />}
-            aria-label="删除端口"
+            aria-label={msg('删除端口')}
             onClick={() => patch({ ports: container.ports.filter((_item, i) => i !== index) })}
           />
         </RowGrid>
       ))}
       <Button icon={<Plus size={14} />} onClick={() => patch({ ports: [...container.ports, { name: '', port: 0, protocol: 'TCP' }] })}>
-        添加端口
+        {msg('添加端口')}
       </Button>
-      <GroupTitle span={false}>环境变量</GroupTitle>
+      <GroupTitle span={false}>{msg('环境变量')}</GroupTitle>
       {container.env.map((env, index) => (
         <RowGrid className="mb-2" key={index}>
           <Input
             id={'env-' + index + '-' + containerIndex}
             value={env.name}
-            placeholder="变量名"
+            placeholder={msg('变量名')}
             onChange={(event) =>
               patch({ env: container.env.map((item, i) => (i === index ? { ...item, name: event.target.value } : item)) })
             }
@@ -107,7 +145,7 @@ export function AdvancedContainerPanel({
           {env.source === 'value' ? (
             <Input
               value={env.value}
-              placeholder="变量值"
+              placeholder={msg('变量值')}
               onChange={(event) =>
                 patch({ env: container.env.map((item, i) => (i === index ? { ...item, value: event.target.value } : item)) })
               }
@@ -117,7 +155,7 @@ export function AdvancedContainerPanel({
               {env.source !== 'fieldRef' && (
                 <Input
                   value={env.refName}
-                  placeholder={env.source === 'resourceFieldRef' ? '容器名称（可选）' : '来源对象名称'}
+                  placeholder={env.source === 'resourceFieldRef' ? msg('容器名称（可选）') : msg('来源对象名称')}
                   onChange={(event) =>
                     patch({ env: container.env.map((item, i) => (i === index ? { ...item, refName: event.target.value } : item)) })
                   }
@@ -127,10 +165,10 @@ export function AdvancedContainerPanel({
                 value={env.refKey}
                 placeholder={
                   env.source === 'resourceFieldRef'
-                    ? '资源，例如 limits.cpu'
+                    ? msg('资源，例如 limits.cpu')
                     : env.source === 'fieldRef'
-                      ? '字段路径，例如 metadata.name'
-                      : '键'
+                      ? msg('字段路径，例如 metadata.name')
+                      : msg('键')
                 }
                 onChange={(event) =>
                   patch({ env: container.env.map((item, i) => (i === index ? { ...item, refKey: event.target.value } : item)) })
@@ -145,14 +183,14 @@ export function AdvancedContainerPanel({
                 checked={env.optional}
                 onChange={(optional) => patch({ env: container.env.map((item, i) => (i === index ? { ...item, optional } : item)) })}
               />
-              可选
+              {msg('可选')}
             </label>
           )}
           <Button
             type="text"
             danger
             icon={<Minus size={14} />}
-            aria-label="删除环境变量"
+            aria-label={msg('删除环境变量')}
             onClick={() => patch({ env: container.env.filter((_item, i) => i !== index) })}
           />
         </RowGrid>
@@ -163,17 +201,17 @@ export function AdvancedContainerPanel({
           patch({ env: [...container.env, { name: '', source: 'value', value: '', refName: '', refKey: '', optional: false }] })
         }
       >
-        添加环境变量
+        {msg('添加环境变量')}
       </Button>
-      <GroupTitle span={false}>挂载卷</GroupTitle>
-      <p>先在 Pod 设置定义卷。挂载路径请填绝对路径，子路径为卷内相对路径，启用只读后容器不能写入。</p>
+      <GroupTitle span={false}>{msg('挂载卷')}</GroupTitle>
+      <p>{msg('先在 Pod 设置定义卷。挂载路径请填绝对路径，子路径为卷内相对路径，启用只读后容器不能写入。')}</p>
       {container.mounts.map((mount, index) => (
         <RowGrid className="mb-2" key={index}>
           <Select
             showSearch
             options={volumes.filter(Boolean).map((value) => ({ value }))}
             value={mount.volumeName || undefined}
-            placeholder="选择已定义卷"
+            placeholder={msg('选择已定义卷')}
             onChange={(volumeName) => patch({ mounts: container.mounts.map((item, i) => (i === index ? { ...item, volumeName } : item)) })}
           />
           <Input
@@ -187,7 +225,7 @@ export function AdvancedContainerPanel({
           />
           <Input
             value={mount.subPath}
-            placeholder="子路径（可选）"
+            placeholder={msg('子路径（可选）')}
             onChange={(event) =>
               patch({ mounts: container.mounts.map((item, i) => (i === index ? { ...item, subPath: event.target.value } : item)) })
             }
@@ -198,13 +236,13 @@ export function AdvancedContainerPanel({
               checked={mount.readOnly}
               onChange={(readOnly) => patch({ mounts: container.mounts.map((item, i) => (i === index ? { ...item, readOnly } : item)) })}
             />
-            只读
+            {msg('只读')}
           </label>
           <Button
             type="text"
             danger
             icon={<Minus size={14} />}
-            aria-label="删除挂载卷"
+            aria-label={msg('删除挂载卷')}
             onClick={() => patch({ mounts: container.mounts.filter((_item, i) => i !== index) })}
           />
         </RowGrid>
@@ -217,23 +255,23 @@ export function AdvancedContainerPanel({
           })
         }
       >
-        添加挂载卷
+        {msg('添加挂载卷')}
       </Button>
-      <GroupTitle span={false}>启动命令</GroupTitle>
+      <GroupTitle span={false}>{msg('启动命令')}</GroupTitle>
       <FieldGrid>
-        <Field label="命令（entrypoint）" full>
+        <Field label={msg('命令（entrypoint）')} full>
           <Input.TextArea
             rows={2}
             value={container.command}
-            placeholder="每行一个参数，对应容器的 command"
+            placeholder={msg('每行一个参数，对应容器的 command')}
             onChange={(event) => patch({ command: event.target.value })}
           />
         </Field>
-        <Field label="参数（args）" full>
+        <Field label={msg('参数（args）')} full>
           <Input.TextArea
             rows={2}
             value={container.args}
-            placeholder="每行一个参数"
+            placeholder={msg('每行一个参数')}
             onChange={(event) => patch({ args: event.target.value })}
           />
         </Field>
@@ -245,7 +283,7 @@ export function AdvancedContainerPanel({
 
       {(['liveness', 'readiness', 'startup'] as const).map((kind) => {
         const probe = container[kind]
-        const label = kind === 'liveness' ? '存活探针' : kind === 'readiness' ? '就绪探针' : '启动探针'
+        const label = kind === 'liveness' ? msg('存活探针') : kind === 'readiness' ? msg('就绪探针') : msg('启动探针')
         const update = (next: Partial<ProbeForm>) => patch({ [kind]: { ...probe, ...next } })
         return (
           <div key={kind} tabIndex={-1} id={kind + '-' + containerIndex}>
@@ -256,27 +294,27 @@ export function AdvancedContainerPanel({
             <div className="mb-2 flex items-center gap-2">
               <Switch checked={probe.enabled} onChange={(enabled) => update({ enabled })} />
               <Typography.Text type="secondary" className="text-xs">
-                {probe.enabled ? '已启用' : '未启用时不会写入该探针'}
+                {probe.enabled ? msg('已启用') : msg('未启用时不会写入该探针')}
               </Typography.Text>
             </div>
             {probe.enabled ? (
               <FieldGrid>
-                <Field label="探测方式">
+                <Field label={msg('探测方式')}>
                   <Select value={probe.method} options={PROBE_METHODS} onChange={(method) => update({ method })} />
                 </Field>
                 {probe.method === 'exec' ? (
-                  <Field label="执行命令">
+                  <Field label={msg('执行命令')}>
                     <Input.TextArea
                       rows={3}
                       value={probe.command}
-                      placeholder="每行一个参数"
+                      placeholder={msg('每行一个参数')}
                       onChange={(event) => update({ command: event.target.value })}
                     />
                     <pre>{JSON.stringify(lines(probe.command))}</pre>
                   </Field>
                 ) : (
                   <>
-                    <Field label="端口">
+                    <Field label={msg('端口')}>
                       <InputNumber
                         min={1}
                         max={65535}
@@ -286,20 +324,20 @@ export function AdvancedContainerPanel({
                       />
                     </Field>
                     {probe.method === 'httpGet' ? (
-                      <Field label="HTTP 路径">
+                      <Field label={msg('HTTP 路径')}>
                         <Input value={probe.path} placeholder="/healthz" onChange={(event) => update({ path: event.target.value })} />
                       </Field>
                     ) : null}
-                    <Field label="主机（可选）">
+                    <Field label={msg('主机（可选）')}>
                       <Input
                         value={probe.host}
-                        placeholder="留空表示 Pod 自身"
+                        placeholder={msg('留空表示 Pod 自身')}
                         onChange={(event) => update({ host: event.target.value })}
                       />
                     </Field>
                   </>
                 )}
-                <Field label="初始延迟（秒）">
+                <Field label={msg('初始延迟（秒）')}>
                   <InputNumber
                     min={0}
                     className="w-full"
@@ -307,7 +345,7 @@ export function AdvancedContainerPanel({
                     onChange={(value) => update({ initialDelaySeconds: Number(value ?? 0) })}
                   />
                 </Field>
-                <Field label="探测间隔（秒）">
+                <Field label={msg('探测间隔（秒）')}>
                   <InputNumber
                     min={1}
                     className="w-full"
@@ -315,7 +353,7 @@ export function AdvancedContainerPanel({
                     onChange={(value) => update({ periodSeconds: Number(value ?? 1) })}
                   />
                 </Field>
-                <Field label="超时（秒）">
+                <Field label={msg('超时（秒）')}>
                   <InputNumber
                     min={1}
                     className="w-full"
@@ -323,7 +361,7 @@ export function AdvancedContainerPanel({
                     onChange={(value) => update({ timeoutSeconds: Number(value ?? 1) })}
                   />
                 </Field>
-                <Field label="失败阈值">
+                <Field label={msg('失败阈值')}>
                   <InputNumber
                     min={1}
                     className="w-full"
@@ -331,7 +369,7 @@ export function AdvancedContainerPanel({
                     onChange={(value) => update({ failureThreshold: Number(value ?? 1) })}
                   />
                 </Field>
-                <Field label="成功阈值">
+                <Field label={msg('成功阈值')}>
                   <InputNumber
                     min={1}
                     className="w-full"

@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { ConfigProvider } from 'antd'
 import type { ContainerForm, AffinityExpressionForm } from '@/domain/workload'
 import { useResourceOptions } from './useResourceOptions'
@@ -9,18 +10,43 @@ import type { AffinityTermForm, PodVolumeForm, TolerationForm, VolumeClaimTempla
 import { newAffinityTerm } from '@/domain/workload'
 
 const VOLUME_TYPES: Array<{ value: PodVolumeForm['type']; label: string }> = [
-  { value: 'persistentVolumeClaim', label: '已有 PVC' },
+  {
+    value: 'persistentVolumeClaim',
+    get label() {
+      return msg('已有 PVC')
+    },
+  },
   { value: 'configMap', label: 'ConfigMap' },
   { value: 'secret', label: 'Secret' },
-  { value: 'emptyDir', label: 'emptyDir 临时卷' },
-  { value: 'hostPath', label: 'hostPath 主机路径' },
-  { value: 'other', label: '其他（保持原有定义）' },
+  {
+    value: 'emptyDir',
+    get label() {
+      return msg('emptyDir 临时卷')
+    },
+  },
+  {
+    value: 'hostPath',
+    get label() {
+      return msg('hostPath 主机路径')
+    },
+  },
+  {
+    value: 'other',
+    get label() {
+      return msg('其他（保持原有定义）')
+    },
+  },
 ]
 
 const HOST_PATH_TYPES = ['', 'DirectoryOrCreate', 'Directory', 'FileOrCreate', 'File', 'Socket', 'CharDevice', 'BlockDevice']
 
 const EFFECTS: Array<{ value: TolerationForm['effect']; label: string }> = [
-  { value: '', label: '全部' },
+  {
+    value: '',
+    get label() {
+      return msg('全部')
+    },
+  },
   { value: 'NoSchedule', label: 'NoSchedule' },
   { value: 'PreferNoSchedule', label: 'PreferNoSchedule' },
   { value: 'NoExecute', label: 'NoExecute' },
@@ -75,6 +101,8 @@ export function PodSettingsPanel({
   onChange: (next: WorkloadPodForm) => void
   configKey: string
 }) {
+  const msg = useMessage()
+
   const patch = (next: Partial<WorkloadPodForm>) => onChange({ ...pod, ...next })
   const isStatefulSet = configKey === 'statefulsets'
   const isDaemonSet = configKey === 'daemonsets'
@@ -85,14 +113,14 @@ export function PodSettingsPanel({
 
   return (
     <FieldGrid>
-      <GroupTitle>存储卷</GroupTitle>
+      <GroupTitle>{msg('存储卷')}</GroupTitle>
       {pod.volumes.map((volume, index) => (
         <Fragment key={`volume-${index}`}>
           <RowGrid className="col-span-full mb-2">
             <Input
               id={'volume-' + index}
               value={volume.name}
-              placeholder="卷名称"
+              placeholder={msg('卷名称')}
               onChange={(event) =>
                 patch({ volumes: pod.volumes.map((item, i) => (i === index ? { ...item, name: event.target.value } : item)) })
               }
@@ -104,19 +132,19 @@ export function PodSettingsPanel({
             />
             {volume.type === 'other' ? (
               <Typography.Text type="secondary" className="text-xs">
-                已有定义会被原样保留
+                {msg('已有定义会被原样保留')}
               </Typography.Text>
             ) : (
               <Input
                 value={volume.source}
                 placeholder={
                   volume.type === 'persistentVolumeClaim'
-                    ? 'PVC 名称'
+                    ? msg('PVC 名称')
                     : volume.type === 'hostPath'
                       ? '/var/log'
                       : volume.type === 'emptyDir'
-                        ? '可选：内存介质填 Memory'
-                        : 'ConfigMap / Secret 名称'
+                        ? msg('可选：内存介质填 Memory')
+                        : msg('ConfigMap / Secret 名称')
                 }
                 onChange={(event) =>
                   patch({ volumes: pod.volumes.map((item, i) => (i === index ? { ...item, source: event.target.value } : item)) })
@@ -126,7 +154,7 @@ export function PodSettingsPanel({
             {volume.type === 'emptyDir' ? (
               <Input
                 value={volume.sizeLimit}
-                placeholder="容量上限，例如 1Gi（可选）"
+                placeholder={msg('容量上限，例如 1Gi（可选）')}
                 onChange={(event) =>
                   patch({ volumes: pod.volumes.map((item, i) => (i === index ? { ...item, sizeLimit: event.target.value } : item)) })
                 }
@@ -135,7 +163,7 @@ export function PodSettingsPanel({
             {volume.type === 'hostPath' ? (
               <Select
                 value={volume.hostPathType || ''}
-                options={HOST_PATH_TYPES.map((value) => ({ value, label: value || '默认（不填）' }))}
+                options={HOST_PATH_TYPES.map((value) => ({ value, label: value || msg('默认（不填）') }))}
                 onChange={(hostPathType) =>
                   patch({ volumes: pod.volumes.map((item, i) => (i === index ? { ...item, hostPathType } : item)) })
                 }
@@ -148,7 +176,7 @@ export function PodSettingsPanel({
                   checked={volume.optional}
                   onChange={(optional) => patch({ volumes: pod.volumes.map((item, i) => (i === index ? { ...item, optional } : item)) })}
                 />
-                可选
+                {msg('可选')}
               </label>
             ) : null}
             <Button
@@ -156,28 +184,31 @@ export function PodSettingsPanel({
               type="text"
               danger
               icon={<Minus size={14} />}
-              aria-label="删除存储卷"
+              aria-label={msg('删除存储卷')}
               onClick={() => patch({ volumes: pod.volumes.filter((_item, i) => i !== index) })}
             />
           </RowGrid>
           {references(volume.name).length > 0 && (
             <p className="col-span-full">
-              请先解除挂载后再删除卷 {volume.name}。使用容器为 {references(volume.name).join('、')}
+              {msg('请先解除挂载后再删除卷')} {volume.name}
+              {msg('。使用容器为')} {references(volume.name).join(msg('、'))}
             </p>
           )}
         </Fragment>
       ))}
       <div className="col-span-full">
         <Button icon={<Plus size={14} />} onClick={() => patch({ volumes: [...pod.volumes, newVolume(pod.volumes.length + 1)] })}>
-          添加存储卷
+          {msg('添加存储卷')}
         </Button>
       </div>
 
       {isStatefulSet ? (
         <>
-          <GroupTitle>存储卷模板（StatefulSet）</GroupTitle>
+          <GroupTitle>{msg('存储卷模板（StatefulSet）')}</GroupTitle>
           <p className="col-span-full">
-            {editing ? '已有 StatefulSet 的存储卷模板不可修改。如需变更，请规划迁移后重建。' : '删除最后一个模板后不会创建卷申领。'}
+            {editing
+              ? msg('已有 StatefulSet 的存储卷模板不可修改。如需变更，请规划迁移后重建。')
+              : msg('删除最后一个模板后不会创建卷申领。')}
           </p>
           <ConfigProvider componentDisabled={editing}>
             {pod.volumeClaimTemplates.map((claim, index) => (
@@ -185,7 +216,7 @@ export function PodSettingsPanel({
                 <Input
                   id={'claim-' + index}
                   value={claim.name}
-                  placeholder="模板名称"
+                  placeholder={msg('模板名称')}
                   onChange={(event) =>
                     patch({
                       volumeClaimTemplates: pod.volumeClaimTemplates.map((item, i) =>
@@ -196,7 +227,7 @@ export function PodSettingsPanel({
                 />
                 <Input
                   value={claim.storageClassName}
-                  placeholder="StorageClass（可选）"
+                  placeholder={msg('StorageClass（可选）')}
                   onChange={(event) =>
                     patch({
                       volumeClaimTemplates: pod.volumeClaimTemplates.map((item, i) =>
@@ -207,7 +238,7 @@ export function PodSettingsPanel({
                 />
                 <Input
                   value={claim.storage}
-                  placeholder="容量，例如 10Gi"
+                  placeholder={msg('容量，例如 10Gi')}
                   onChange={(event) =>
                     patch({
                       volumeClaimTemplates: pod.volumeClaimTemplates.map((item, i) =>
@@ -231,7 +262,7 @@ export function PodSettingsPanel({
                   type="text"
                   danger
                   icon={<Minus size={14} />}
-                  aria-label="删除存储卷模板"
+                  aria-label={msg('删除存储卷模板')}
                   onClick={() => patch({ volumeClaimTemplates: pod.volumeClaimTemplates.filter((_item, i) => i !== index) })}
                 />
               </RowGrid>
@@ -243,15 +274,15 @@ export function PodSettingsPanel({
                   patch({ volumeClaimTemplates: [...pod.volumeClaimTemplates, newClaim(pod.volumeClaimTemplates.length + 1)] })
                 }
               >
-                添加存储卷模板
+                {msg('添加存储卷模板')}
               </Button>
             </div>
           </ConfigProvider>
         </>
       ) : null}
 
-      <GroupTitle>拉取与网络</GroupTitle>
-      <Field label="镜像拉取凭据（imagePullSecrets）">
+      <GroupTitle>{msg('拉取与网络')}</GroupTitle>
+      <Field label={msg('镜像拉取凭据（imagePullSecrets）')}>
         <Select
           mode="tags"
           options={secrets.data
@@ -259,37 +290,39 @@ export function PodSettingsPanel({
             .map((item) => ({ value: item.metadata.name }))}
           loading={secrets.isLoading}
           value={pod.imagePullSecrets}
-          placeholder="输入 Secret 名称后回车"
+          placeholder={msg('输入 Secret 名称后回车')}
           onChange={(imagePullSecrets) => patch({ imagePullSecrets: imagePullSecrets.map(String) })}
         />
         <Typography.Text type="secondary">
-          {secrets.isError ? '无法读取当前空间的 Secret，仍可输入名称后回车。' : '选择当前空间镜像仓库凭据，或输入 Secret 名称后回车。'}
+          {secrets.isError
+            ? msg('无法读取当前空间的 Secret，仍可输入名称后回车。')
+            : msg('选择当前空间镜像仓库凭据，或输入 Secret 名称后回车。')}
         </Typography.Text>
       </Field>
-      <Field label="使用主机网络（hostNetwork）">
+      <Field label={msg('使用主机网络（hostNetwork）')}>
         <div className="flex items-center gap-2">
           <Switch checked={pod.hostNetwork} onChange={(hostNetwork) => patch({ hostNetwork })} />
           <Typography.Text type="secondary" className="text-xs">
-            {pod.hostNetwork ? 'Pod 与宿主共享网络命名空间' : '使用集群网络'}
+            {pod.hostNetwork ? msg('Pod 与宿主共享网络命名空间') : msg('使用集群网络')}
           </Typography.Text>
         </div>
       </Field>
 
-      <GroupTitle>调度</GroupTitle>
-      <GroupTitle>节点选择器（nodeSelector）</GroupTitle>
+      <GroupTitle>{msg('调度')}</GroupTitle>
+      <GroupTitle>{msg('节点选择器（nodeSelector）')}</GroupTitle>
       {pod.nodeSelector.map((row, index) => (
         <RowGrid className="col-span-full mb-2" key={`selector-${index}`}>
           <Input
             id={'node-' + index}
             value={row.key}
-            placeholder="标签键，例如 kubernetes.io/os"
+            placeholder={msg('标签键，例如 kubernetes.io/os')}
             onChange={(event) =>
               patch({ nodeSelector: pod.nodeSelector.map((item, i) => (i === index ? { ...item, key: event.target.value } : item)) })
             }
           />
           <Input
             value={row.value}
-            placeholder="标签值，例如 linux"
+            placeholder={msg('标签值，例如 linux')}
             onChange={(event) =>
               patch({ nodeSelector: pod.nodeSelector.map((item, i) => (i === index ? { ...item, value: event.target.value } : item)) })
             }
@@ -298,22 +331,22 @@ export function PodSettingsPanel({
             type="text"
             danger
             icon={<Minus size={14} />}
-            aria-label="删除节点选择器"
+            aria-label={msg('删除节点选择器')}
             onClick={() => patch({ nodeSelector: pod.nodeSelector.filter((_item, i) => i !== index) })}
           />
         </RowGrid>
       ))}
       <div className="col-span-full">
         <Button icon={<Plus size={14} />} onClick={() => patch({ nodeSelector: [...pod.nodeSelector, { key: '', value: '' }] })}>
-          添加节点选择器
+          {msg('添加节点选择器')}
         </Button>
       </div>
 
       {(
         [
-          ['nodeAffinity', '节点亲和性'],
-          ['podAffinity', 'Pod 亲和性'],
-          ['podAntiAffinity', 'Pod 反亲和性'],
+          ['nodeAffinity', msg('节点亲和性')],
+          ['podAffinity', msg('Pod 亲和性')],
+          ['podAntiAffinity', msg('Pod 反亲和性')],
         ] as const
       ).map(([field, label]) => (
         <Fragment key={`affinity-${field}`}>
@@ -327,17 +360,17 @@ export function PodSettingsPanel({
               <div className="col-span-full" key={index} id={field + '-' + index} tabIndex={-1}>
                 <RowGrid className="mb-2">
                   <Select
-                    aria-label={label + '强度'}
+                    aria-label={label + msg('强度')}
                     value={term.weight === undefined ? 'hard' : 'soft'}
                     options={[
-                      { label: '必须满足', value: 'hard' },
-                      { label: '尽量满足', value: 'soft' },
+                      { label: msg('必须满足'), value: 'hard' },
+                      { label: msg('尽量满足'), value: 'soft' },
                     ]}
                     onChange={(v) => update({ weight: v === 'soft' ? 1 : undefined })}
                   />
                   {term.weight !== undefined && (
                     <InputNumber
-                      aria-label="偏好权重"
+                      aria-label={msg('偏好权重')}
                       min={1}
                       max={100}
                       value={term.weight}
@@ -346,24 +379,32 @@ export function PodSettingsPanel({
                   )}
                   {field !== 'nodeAffinity' && (
                     <>
-                      <Input value={term.topologyKey} placeholder="拓扑键" onChange={(e) => update({ topologyKey: e.target.value })} />
+                      <Input
+                        value={term.topologyKey}
+                        placeholder={msg('拓扑键')}
+                        onChange={(e) => update({ topologyKey: e.target.value })}
+                      />
                       <Input
                         value={term.namespace}
-                        placeholder="命名空间，逗号分隔"
+                        placeholder={msg('命名空间，逗号分隔')}
                         onChange={(e) => update({ namespace: e.target.value })}
                       />
                     </>
                   )}
                   <Button onClick={() => update({ expressions: [...term.expressions, { key: '', operator: 'In', value: '' }] })}>
-                    添加标签条件
+                    {msg('添加标签条件')}
                   </Button>
-                  <Button danger aria-label={'删除' + label} onClick={() => patch({ [field]: pod[field].filter((_, i) => i !== index) })}>
-                    删除约束
+                  <Button
+                    danger
+                    aria-label={msg('删除') + label}
+                    onClick={() => patch({ [field]: pod[field].filter((_, i) => i !== index) })}
+                  >
+                    {msg('删除约束')}
                   </Button>
                 </RowGrid>
                 {term.expressions.map((row, i) => (
                   <RowGrid key={i} className="mb-2">
-                    <Input placeholder="标签键" value={row.key} onChange={(e) => expression(i, { key: e.target.value })} />
+                    <Input placeholder={msg('标签键')} value={row.key} onChange={(e) => expression(i, { key: e.target.value })} />
                     <Select
                       value={row.operator}
                       options={['In', 'NotIn', 'Exists', 'DoesNotExist', ...(field === 'nodeAffinity' ? ['Gt', 'Lt'] : [])].map(
@@ -372,13 +413,17 @@ export function PodSettingsPanel({
                       onChange={(operator) => expression(i, { operator })}
                     />
                     {!['Exists', 'DoesNotExist'].includes(row.operator) && (
-                      <Input value={row.value} placeholder="标签值，逗号分隔" onChange={(e) => expression(i, { value: e.target.value })} />
+                      <Input
+                        value={row.value}
+                        placeholder={msg('标签值，逗号分隔')}
+                        onChange={(e) => expression(i, { value: e.target.value })}
+                      />
                     )}
                     <Button
                       disabled={term.expressions.length === 1}
                       onClick={() => update({ expressions: term.expressions.filter((_, j) => i !== j) })}
                     >
-                      删除条件
+                      {msg('删除条件')}
                     </Button>
                   </RowGrid>
                 ))}
@@ -390,15 +435,18 @@ export function PodSettingsPanel({
               icon={<Plus size={14} />}
               onClick={() => patch({ [field]: [...pod[field], newAffinityTerm()] } as Partial<WorkloadPodForm>)}
             >
-              添加{label}
+              {msg('添加')}
+              {label}
             </Button>
           </div>
         </Fragment>
       ))}
 
-      <GroupTitle>容忍（tolerations）</GroupTitle>
+      <GroupTitle>{msg('容忍（tolerations）')}</GroupTitle>
       <p className="col-span-full">
-        空键请使用 Exists，匹配指定效果的所有污点。NoSchedule 阻止新调度，NoExecute 还会驱逐已有 Pod。容忍仅允许调度，不保证选中节点。
+        {msg(
+          '空键请使用 Exists，匹配指定效果的所有污点。NoSchedule 阻止新调度，NoExecute 还会驱逐已有 Pod。容忍仅允许调度，不保证选中节点。',
+        )}
       </p>
       {pod.tolerations.map((toleration, index) => (
         <RowGrid className="col-span-full mb-2" key={`toleration-${index}`}>
@@ -406,7 +454,7 @@ export function PodSettingsPanel({
             id={'toleration-' + index}
             status={!toleration.key && toleration.operator !== 'Exists' ? 'error' : undefined}
             value={toleration.key}
-            placeholder="污点键（留空表示容忍全部）"
+            placeholder={msg('污点键（留空表示容忍全部）')}
             onChange={(event) =>
               patch({ tolerations: pod.tolerations.map((item, i) => (i === index ? { ...item, key: event.target.value } : item)) })
             }
@@ -424,7 +472,7 @@ export function PodSettingsPanel({
           />
           <Input
             value={toleration.value}
-            placeholder="污点值"
+            placeholder={msg('污点值')}
             disabled={toleration.operator === 'Exists'}
             onChange={(event) =>
               patch({ tolerations: pod.tolerations.map((item, i) => (i === index ? { ...item, value: event.target.value } : item)) })
@@ -445,23 +493,23 @@ export function PodSettingsPanel({
             type="text"
             danger
             icon={<Minus size={14} />}
-            aria-label="删除容忍"
+            aria-label={msg('删除容忍')}
             onClick={() => patch({ tolerations: pod.tolerations.filter((_item, i) => i !== index) })}
           />
         </RowGrid>
       ))}
       <div className="col-span-full">
         <Button icon={<Plus size={14} />} onClick={() => patch({ tolerations: [...pod.tolerations, newToleration()] })}>
-          添加容忍
+          {msg('添加容忍')}
         </Button>
       </div>
 
       {!isJob && !isCronJob ? (
         <>
-          <GroupTitle>{isDaemonSet ? '更新策略（DaemonSet）' : '更新策略'}</GroupTitle>
+          <GroupTitle>{isDaemonSet ? msg('更新策略（DaemonSet）') : msg('更新策略')}</GroupTitle>
           {isDaemonSet || isStatefulSet ? (
             <>
-              <Field label="更新方式">
+              <Field label={msg('更新方式')}>
                 <Select
                   value={pod.updateType}
                   options={[{ value: 'RollingUpdate' }, { value: 'OnDelete' }]}
@@ -469,10 +517,10 @@ export function PodSettingsPanel({
                 />
               </Field>
               {pod.updateType === 'OnDelete' ? (
-                <p>需手动删除旧 Pod 后才会采用新模板。</p>
+                <p>{msg('需手动删除旧 Pod 后才会采用新模板。')}</p>
               ) : (
                 isStatefulSet && (
-                  <Field label="滚动更新分区（仅更新编号大于等于该值的 Pod）">
+                  <Field label={msg('滚动更新分区（仅更新编号大于等于该值的 Pod）')}>
                     <InputNumber
                       min={0}
                       precision={0}
@@ -485,7 +533,7 @@ export function PodSettingsPanel({
             </>
           ) : (
             <>
-              <Field label="策略类型">
+              <Field label={msg('策略类型')}>
                 <Select
                   value={pod.strategyType}
                   options={[{ value: 'RollingUpdate' }, { value: 'Recreate' }]}
@@ -494,7 +542,7 @@ export function PodSettingsPanel({
               </Field>
               {pod.strategyType === 'RollingUpdate' ? (
                 <>
-                  <Field label="最大不可用（maxUnavailable）">
+                  <Field label={msg('最大不可用（maxUnavailable）')}>
                     <Input
                       id="rolling"
                       value={pod.maxUnavailable}
@@ -502,12 +550,12 @@ export function PodSettingsPanel({
                       onChange={(event) => patch({ maxUnavailable: event.target.value })}
                     />
                   </Field>
-                  <Field label="最大超出（maxSurge）">
+                  <Field label={msg('最大超出（maxSurge）')}>
                     <Input value={pod.maxSurge} placeholder="25%" onChange={(event) => patch({ maxSurge: event.target.value })} />
                   </Field>
                 </>
               ) : (
-                <p>Recreate 先删除旧 Pod，可能导致服务中断。最大不可用和最大超出不会写入。</p>
+                <p>{msg('Recreate 先删除旧 Pod，可能导致服务中断。最大不可用和最大超出不会写入。')}</p>
               )}
             </>
           )}
@@ -516,13 +564,15 @@ export function PodSettingsPanel({
 
       {isJob || isCronJob ? (
         <>
-          <GroupTitle>Job 参数</GroupTitle>
-          <p className="col-span-full">并行度限制同时运行的 Pod。完成目标指定需要的成功次数。失败重试上限限制重试次数，与并行度无关。</p>
+          <GroupTitle>{msg('Job 参数')}</GroupTitle>
+          <p className="col-span-full">
+            {msg('并行度限制同时运行的 Pod。完成目标指定需要的成功次数。失败重试上限限制重试次数，与并行度无关。')}
+          </p>
           {(
             [
-              ['jobCompletions', '完成目标'],
-              ['jobParallelism', '并行度'],
-              ['jobActiveDeadlineSeconds', '执行时限（秒）'],
+              ['jobCompletions', msg('完成目标')],
+              ['jobParallelism', msg('并行度')],
+              ['jobActiveDeadlineSeconds', msg('执行时限（秒）')],
             ] as const
           ).map(([field, label]) => (
             <Field label={label} key={field}>
@@ -530,12 +580,12 @@ export function PodSettingsPanel({
                 min={field === 'jobParallelism' ? 0 : 1}
                 precision={0}
                 value={pod[field]}
-                placeholder="使用默认值"
+                placeholder={msg('使用默认值')}
                 onChange={(value) => patch({ [field]: value ?? undefined })}
               />
             </Field>
           ))}
-          <Field label="失败重试上限（backoffLimit）">
+          <Field label={msg('失败重试上限（backoffLimit）')}>
             <InputNumber min={0} value={pod.jobBackoffLimit ?? 6} onChange={(value) => patch({ jobBackoffLimit: Number(value ?? 0) })} />
           </Field>
         </>
@@ -543,8 +593,8 @@ export function PodSettingsPanel({
 
       {isCronJob ? (
         <>
-          <GroupTitle>CronJob 策略</GroupTitle>
-          <Field label="并发策略（concurrencyPolicy）">
+          <GroupTitle>{msg('CronJob 策略')}</GroupTitle>
+          <Field label={msg('并发策略（concurrencyPolicy）')}>
             <Select
               value={pod.cronConcurrencyPolicy}
               options={[{ value: 'Allow' }, { value: 'Forbid' }, { value: 'Replace' }]}
@@ -553,17 +603,17 @@ export function PodSettingsPanel({
               }
             />
           </Field>
-          <Field label="暂停调度（suspend）">
+          <Field label={msg('暂停调度（suspend）')}>
             <Switch checked={pod.cronSuspend ?? false} onChange={(cronSuspend) => patch({ cronSuspend })} />
           </Field>
-          <Field label="保留成功历史数">
+          <Field label={msg('保留成功历史数')}>
             <InputNumber
               min={0}
               value={pod.cronSuccessfulHistoryLimit ?? 3}
               onChange={(value) => patch({ cronSuccessfulHistoryLimit: Number(value ?? 0) })}
             />
           </Field>
-          <Field label="保留失败历史数">
+          <Field label={msg('保留失败历史数')}>
             <InputNumber
               min={0}
               value={pod.cronFailedHistoryLimit ?? 1}

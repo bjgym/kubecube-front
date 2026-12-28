@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Space, Table, Tag, Typography, message } from 'antd'
@@ -23,10 +24,10 @@ function failureSummary(toolchain: EnvironmentToolchain): string {
     .filter((tool) => tool.state === 'failed' || Boolean(tool.message) || Boolean(tool.code))
     .map((tool) => {
       const detail = tool.message || tool.code || toolStateLabel(tool.state)
-      return `${tool.tool} ${tool.requested || ''}：${detail}`.replace(/\s+：/, '：')
+      return `${tool.tool} ${tool.requested || ''}：${detail}`.replace(/\s+：/, msg('：'))
     })
-  if (failures.length) return failures.join('；')
-  return '部分开发工具未安装成功，请查看每个工具的状态后重试。'
+  if (failures.length) return failures.join(msg('；'))
+  return msg('部分开发工具未安装成功，请查看每个工具的状态后重试。')
 }
 
 /**
@@ -35,6 +36,8 @@ function failureSummary(toolchain: EnvironmentToolchain): string {
  * same per-tool source, requested/effective version, failure reason and retry.
  */
 export function ToolchainStatusPanel({ context, envId, enabled = true }: { context: AgentEnvContext; envId?: string; enabled?: boolean }) {
+  const msg = useMessage()
+
   const queryClient = useQueryClient()
   const [pollBase, setPollBase] = useState(
     () => queryClient.getQueryState(['agentenv', 'environment-toolchain', envId])?.dataUpdateCount ?? 0,
@@ -50,7 +53,7 @@ export function ToolchainStatusPanel({ context, envId, enabled = true }: { conte
   const retry = useMutation({
     mutationFn: () => {
       if (typeof context.api.retryEnvironmentToolchain !== 'function') {
-        throw new Error('当前版本不支持重试工具链安装')
+        throw new Error(msg('当前版本不支持重试工具链安装'))
       }
       return context.api.retryEnvironmentToolchain(envId!)
     },
@@ -59,7 +62,7 @@ export function ToolchainStatusPanel({ context, envId, enabled = true }: { conte
       if (next) queryClient.setQueryData(['agentenv', 'environment-toolchain', envId], next)
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'environment-toolchain', envId] })
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'environments'] })
-      void message.success('已提交工具链补装')
+      void message.success(msg('已提交工具链补装'))
     },
     onError: (error) => void message.error(errorMessage(error)),
   })
@@ -72,11 +75,11 @@ export function ToolchainStatusPanel({ context, envId, enabled = true }: { conte
   return (
     <Panel data-testid="agentenv-toolchain-panel">
       <PanelToolbar
-        start={<SectionTitle>开发工具链</SectionTitle>}
+        start={<SectionTitle>{msg('开发工具链')}</SectionTitle>}
         end={
           <Space size={6} wrap>
             <Button size="small" icon={<RefreshCw size={14} />} loading={toolchain.isFetching} onClick={() => void toolchain.refetch()}>
-              刷新
+              {msg('刷新')}
             </Button>
             <Button
               size="small"
@@ -85,66 +88,71 @@ export function ToolchainStatusPanel({ context, envId, enabled = true }: { conte
               disabled={!canRetry || typeof context.api.retryEnvironmentToolchain !== 'function'}
               onClick={() => retry.mutate()}
             >
-              重试
+              {msg('重试')}
             </Button>
           </Space>
         }
       />
       <PanelBody>
-        {toolchain.isLoading ? <Typography.Text type="secondary">正在读取工具链状态…</Typography.Text> : null}
+        {toolchain.isLoading ? <Typography.Text type="secondary">{msg('正在读取工具链状态…')}</Typography.Text> : null}
         {toolchain.error ? (
           <Alert
             type="warning"
             showIcon
-            title="工具链状态读取失败"
+            title={msg('工具链状态读取失败')}
             description={errorMessage(toolchain.error)}
             action={
               <Button size="small" onClick={() => void toolchain.refetch()}>
-                重试
+                {msg('重试')}
               </Button>
             }
           />
         ) : null}
-        {!toolchain.isLoading && !toolchain.error && !data ? <Typography.Text type="secondary">待查询</Typography.Text> : null}
+        {!toolchain.isLoading && !toolchain.error && !data ? <Typography.Text type="secondary">{msg('待查询')}</Typography.Text> : null}
         {data ? (
           <div className="grid min-w-0 gap-3">
             <Space size={[6, 6]} wrap>
               <Tag color={toneTagColor(toolchainTone(data.state))}>{toolchainStateLabel(data.state)}</Tag>
-              {data.updated_at ? <Typography.Text type="secondary">最近状态：{formatDate(data.updated_at, true)}</Typography.Text> : null}
+              {data.updated_at ? (
+                <Typography.Text type="secondary">
+                  {msg('最近状态：')}
+                  {formatDate(data.updated_at, true)}
+                </Typography.Text>
+              ) : null}
               {data.message || data.code ? <Typography.Text type="secondary">{data.message || data.code}</Typography.Text> : null}
               {isToolchainBusy(data.state) ? (
                 <Typography.Text type="secondary">
                   {paused
-                    ? `自动轮询已于 ${new Date(toolchain.dataUpdatedAt).toLocaleTimeString()} 暂停，请手动刷新。`
-                    : '平台正在安装工具，最多自动查询 20 次。'}
+                    ? msg('自动轮询已于 {{0}} 暂停，请手动刷新。', new Date(toolchain.dataUpdatedAt).toLocaleTimeString())
+                    : msg('平台正在安装工具，最多自动查询 20 次。')}
                 </Typography.Text>
               ) : null}
             </Space>
-            {abnormal ? <Alert type="error" showIcon title="工具链初始化异常" description={failureSummary(data)} /> : null}
+            {abnormal ? <Alert type="error" showIcon title={msg('工具链初始化异常')} description={failureSummary(data)} /> : null}
             <Table
               size="small"
               rowKey={(row) => `${row.tool}-${row.requested}-${row.source ?? ''}`}
               pagination={false}
               dataSource={data.tools}
-              locale={{ emptyText: '未声明开发工具' }}
+              locale={{ emptyText: msg('未声明开发工具') }}
               columns={[
-                { title: '工具', dataIndex: 'tool', width: 120 },
+                { title: msg('工具'), dataIndex: 'tool', width: 120 },
                 {
-                  title: '来源',
+                  title: msg('来源'),
                   dataIndex: 'source',
                   width: 110,
                   render: (value?: string) => value || '—',
                 },
-                { title: '请求版本', dataIndex: 'requested', width: 110, render: (value?: string) => value || '—' },
-                { title: '生效版本', dataIndex: 'version', width: 110, render: (value?: string) => value || '—' },
+                { title: msg('请求版本'), dataIndex: 'requested', width: 110, render: (value?: string) => value || '—' },
+                { title: msg('生效版本'), dataIndex: 'version', width: 110, render: (value?: string) => value || '—' },
                 {
-                  title: '状态',
+                  title: msg('状态'),
                   dataIndex: 'state',
                   width: 110,
                   render: (value: string) => <Tag color={toneTagColor(toolStateTone(value))}>{toolStateLabel(value)}</Tag>,
                 },
                 {
-                  title: '失败原因',
+                  title: msg('失败原因'),
                   key: 'reason',
                   minWidth: 220,
                   render: (_value, row) => (

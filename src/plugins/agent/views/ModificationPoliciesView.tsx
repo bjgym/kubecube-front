@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Input, Modal, Popconfirm, Segmented, Select, Space, Table, Tag, Typography, message } from 'antd'
 import { Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
@@ -50,14 +51,14 @@ function preferredScope(identities: RoleIdentities | undefined): AdminPolicyScop
 }
 
 /** The tenant/project/platform guardrail scopes this caller may manage. */
-function scopeOptionsFor(identities: RoleIdentities | undefined): Array<{ value: AdminPolicyScope; label: string }> {
+function scopeOptionsFor(identities: RoleIdentities | undefined, translate: typeof msg): Array<{ value: AdminPolicyScope; label: string }> {
   const available = new Set<AdminPolicyScope>()
   if (identities?.tenantAdmin) available.add('tenant')
   if (identities?.projectAdmin) available.add('project')
   if (identities?.platformAdmin) available.add('platform')
   return SCOPE_ORDER.filter((scope) => available.has(scope)).map((scope) => ({
     value: scope,
-    label: `${MODIFICATION_POLICY_SCOPE_LABELS[scope]}策略`,
+    label: translate('{{0}}策略', MODIFICATION_POLICY_SCOPE_LABELS[scope]),
   }))
 }
 
@@ -100,8 +101,8 @@ function draftToSpec(draft: PolicyDraft): AgentModificationPolicySpec {
 }
 
 function draftIdentityError(draft: PolicyDraft): string {
-  if (draft.scope === 'tenant' && !draft.tenant.trim()) return '请填写租户名称。'
-  if (draft.scope === 'project' && !draft.project.trim()) return '请填写项目名称。'
+  if (draft.scope === 'tenant' && !draft.tenant.trim()) return msg('请填写租户名称。')
+  if (draft.scope === 'project' && !draft.project.trim()) return msg('请填写项目名称。')
   return modificationDecisionTimeoutError(draft.decisionTimeout)
 }
 
@@ -127,6 +128,8 @@ export function ModificationPoliciesView({
   tenant?: string
   project?: string
 }) {
+  const msg = useMessage()
+
   const queryClient = useQueryClient()
   const [editing, setEditing] = useState<AgentModificationPolicy | null>(null)
   const [editorOpen, setEditorOpen] = useState(false)
@@ -139,7 +142,7 @@ export function ModificationPoliciesView({
     retry: false,
   })
 
-  const scopeOptions = useMemo(() => scopeOptionsFor(identities), [identities])
+  const scopeOptions = useMemo(() => scopeOptionsFor(identities, msg), [identities, msg])
   const canCreate = scopeOptions.length > 0
   const allowedScopes = useMemo(() => new Set(scopeOptions.map((option) => option.value)), [scopeOptions])
   const rows = useMemo(() => {
@@ -163,7 +166,7 @@ export function ModificationPoliciesView({
       setEditing(null)
       setSaveError('')
       invalidate()
-      void message.success(`已保存管理员保护策略（${modificationPolicyScopeLabel(saved.spec)}）`)
+      void message.success(msg('已保存管理员保护策略（{{0}}）', modificationPolicyScopeLabel(saved.spec)))
     },
     onError: (error) => setSaveError(userFacingError(error)),
   })
@@ -171,7 +174,7 @@ export function ModificationPoliciesView({
   const remove = useMutation({
     mutationFn: (policy: AgentModificationPolicy) => api.deleteModificationPolicy(policy.metadata.name),
     onSuccess: () => {
-      void message.success('已删除管理员保护策略')
+      void message.success(msg('已删除管理员保护策略'))
       invalidate()
     },
     onError: (error) => void message.error(userFacingError(error)),
@@ -210,7 +213,7 @@ export function ModificationPoliciesView({
   }
 
   const identityRequired = draft.scope !== 'platform'
-  const identityLabel = draft.scope === 'tenant' ? '租户名称' : draft.scope === 'project' ? '项目名称' : ''
+  const identityLabel = draft.scope === 'tenant' ? msg('租户名称') : draft.scope === 'project' ? msg('项目名称') : ''
 
   return (
     <div data-test="modification-policies">
@@ -218,8 +221,10 @@ export function ModificationPoliciesView({
         className="mb-3"
         type="info"
         showIcon
-        title="管理员保护策略只收紧；会话默认审批在会话行配置"
-        description="这里管理租户、项目与平台的保护策略：可立即拒绝、缩短决策期限或限定允许的修改工具，默认处理与 15 分钟兜底不会被放宽，同一申请适用的多条保护策略取最严格组合。默认审批组员、允许工具与决策时限等会话级设置，请在「会话管理」中选择资源组，再点击对应会话的「审批策略」进行配置；管理员保护策略不能配置默认审批组员，其拒绝与工具限制始终优先于会话默认审批。"
+        title={msg('管理员保护策略只收紧；会话默认审批在会话行配置')}
+        description={msg(
+          '这里管理租户、项目与平台的保护策略：可立即拒绝、缩短决策期限或限定允许的修改工具，默认处理与 15 分钟兜底不会被放宽，同一申请适用的多条保护策略取最严格组合。默认审批组员、允许工具与决策时限等会话级设置，请在「会话管理」中选择资源组，再点击对应会话的「审批策略」进行配置；管理员保护策略不能配置默认审批组员，其拒绝与工具限制始终优先于会话默认审批。',
+        )}
       />
       {policies.isError ? (
         policies.error instanceof ApiError && policies.error.status === 403 ? (
@@ -227,11 +232,19 @@ export function ModificationPoliciesView({
             className="mb-3"
             type="info"
             showIcon
-            title="当前身份无权管理管理员保护策略"
-            description="租户、项目与平台保护策略分别由对应范围管理员管理；会话级默认审批请在「会话管理」中选择资源组，再点击对应会话的「审批策略」进行配置。"
+            title={msg('当前身份无权管理管理员保护策略')}
+            description={msg(
+              '租户、项目与平台保护策略分别由对应范围管理员管理；会话级默认审批请在「会话管理」中选择资源组，再点击对应会话的「审批策略」进行配置。',
+            )}
           />
         ) : (
-          <Alert className="mb-3" type="error" showIcon title="管理员保护策略加载失败" description={userFacingError(policies.error)} />
+          <Alert
+            className="mb-3"
+            type="error"
+            showIcon
+            title={msg('管理员保护策略加载失败')}
+            description={userFacingError(policies.error)}
+          />
         )
       ) : null}
       {!canCreate ? (
@@ -240,25 +253,27 @@ export function ModificationPoliciesView({
           type="info"
           showIcon
           data-test="modification-policies-no-scope"
-          title="当前身份没有可管理的管理员保护策略"
-          description="管理员保护策略由租户、项目与平台管理员按各自治理范围管理；会话级默认审批组员、允许工具与决策时限请在「会话管理」中选择资源组，再点击对应会话的「审批策略」进行配置。"
+          title={msg('当前身份没有可管理的管理员保护策略')}
+          description={msg(
+            '管理员保护策略由租户、项目与平台管理员按各自治理范围管理；会话级默认审批组员、允许工具与决策时限请在「会话管理」中选择资源组，再点击对应会话的「审批策略」进行配置。',
+          )}
         />
       ) : null}
       <Panel>
         <PanelToolbar
           start={
             <Typography.Text type="secondary">
-              当前可管理的管理员保护策略来自服务端按治理范围过滤；会话级默认审批策略在对应会话行配置，不在本页管理。
+              {msg('当前可管理的管理员保护策略来自服务端按治理范围过滤；会话级默认审批策略在对应会话行配置，不在本页管理。')}
             </Typography.Text>
           }
           end={
             <Space wrap>
               <Button icon={<RefreshCw size={14} />} loading={policies.isFetching} onClick={() => void policies.refetch()}>
-                刷新
+                {msg('刷新')}
               </Button>
               {canCreate ? (
                 <Button type="primary" icon={<Plus size={14} />} data-test="create-modification-policy" onClick={openCreate}>
-                  新建保护策略
+                  {msg('新建保护策略')}
                 </Button>
               ) : null}
             </Space>
@@ -271,11 +286,13 @@ export function ModificationPoliciesView({
           pagination={false}
           size="small"
           locale={{
-            emptyText: canCreate ? '尚未配置管理员保护策略；默认按人工审批与 15 分钟期限处理。' : '当前身份没有可管理的管理员保护策略。',
+            emptyText: canCreate
+              ? msg('尚未配置管理员保护策略；默认按人工审批与 15 分钟期限处理。')
+              : msg('当前身份没有可管理的管理员保护策略。'),
           }}
           columns={[
             {
-              title: '策略与范围',
+              title: msg('策略与范围'),
               key: 'scope',
               width: 250,
               render: (_, policy) => (
@@ -284,29 +301,31 @@ export function ModificationPoliciesView({
                   <div className="mt-1 break-all text-xs">
                     <Typography.Text code>{policy.metadata.name}</Typography.Text>
                   </div>
-                  <div className="mt-1 text-xs text-ink-weak">创建于 {formatDate(policy.metadata.creationTimestamp)}</div>
+                  <div className="mt-1 text-xs text-ink-weak">
+                    {msg('创建于')} {formatDate(policy.metadata.creationTimestamp)}
+                  </div>
                 </div>
               ),
             },
             {
-              title: '默认处理',
+              title: msg('默认处理'),
               key: 'defaultAction',
               width: 130,
               render: (_, policy) =>
                 policy.spec.defaultAction === 'Reject' ? (
-                  <StatusBadge tone="danger">立即拒绝</StatusBadge>
+                  <StatusBadge tone="danger">{msg('立即拒绝')}</StatusBadge>
                 ) : (
-                  <StatusBadge tone="neutral">人工审批</StatusBadge>
+                  <StatusBadge tone="neutral">{msg('人工审批')}</StatusBadge>
                 ),
             },
             {
-              title: '决策时限',
+              title: msg('决策时限'),
               key: 'timeout',
               width: 120,
-              render: (_, policy) => <Typography.Text>{policy.spec.decisionTimeout || '默认 15 分钟'}</Typography.Text>,
+              render: (_, policy) => <Typography.Text>{policy.spec.decisionTimeout || msg('默认 15 分钟')}</Typography.Text>,
             },
             {
-              title: '允许的修改工具',
+              title: msg('允许的修改工具'),
               key: 'allowedTools',
               render: (_, policy) =>
                 policy.spec.allowedTools?.length ? (
@@ -316,11 +335,11 @@ export function ModificationPoliciesView({
                     ))}
                   </div>
                 ) : (
-                  <Typography.Text type="secondary">不额外限制（全部申请工具）</Typography.Text>
+                  <Typography.Text type="secondary">{msg('不额外限制（全部申请工具）')}</Typography.Text>
                 ),
             },
             {
-              title: '操作',
+              title: msg('操作'),
               key: 'actions',
               width: 145,
               render: (_, policy) => (
@@ -333,20 +352,21 @@ export function ModificationPoliciesView({
                     disabled={remove.isPending}
                     onClick={() => openEdit(policy)}
                   >
-                    编辑
+                    {msg('编辑')}
                   </Button>
                   <Popconfirm
-                    title={`删除管理员保护策略 ${modificationPolicyScopeLabel(policy.spec)}？`}
+                    title={msg('删除管理员保护策略 {{0}}？', modificationPolicyScopeLabel(policy.spec))}
                     description={
                       <div>
-                        删除后该保护策略立即失效，覆盖的申请按其余策略与默认流程处理。
+                        {msg('删除后该保护策略立即失效，覆盖的申请按其余策略与默认流程处理。')}
                         <div className="mt-1 break-all">
-                          策略：<Typography.Text code>{policy.metadata.name}</Typography.Text>
+                          {msg('策略：')}
+                          <Typography.Text code>{policy.metadata.name}</Typography.Text>
                         </div>
                       </div>
                     }
-                    okText="确认删除"
-                    cancelText="取消"
+                    okText={msg('确认删除')}
+                    cancelText={msg('取消')}
                     onConfirm={() => remove.mutate(policy)}
                   >
                     <Button
@@ -357,7 +377,7 @@ export function ModificationPoliciesView({
                       data-test={`delete-modification-policy-${policy.metadata.name}`}
                       loading={remove.isPending}
                     >
-                      删除
+                      {msg('删除')}
                     </Button>
                   </Popconfirm>
                 </Space>
@@ -367,7 +387,7 @@ export function ModificationPoliciesView({
         />
       </Panel>
       <Modal
-        title={editing ? `编辑管理员保护策略 · ${modificationPolicyScopeLabel(editing.spec)}` : '新建管理员保护策略'}
+        title={editing ? msg('编辑管理员保护策略 · {{0}}', modificationPolicyScopeLabel(editing.spec)) : msg('新建管理员保护策略')}
         open={editorOpen}
         onCancel={closeEditor}
         closable={!save.isPending}
@@ -378,21 +398,21 @@ export function ModificationPoliciesView({
         footer={
           <Space>
             <Button disabled={save.isPending} onClick={closeEditor}>
-              取消
+              {msg('取消')}
             </Button>
             <Button type="primary" loading={save.isPending} data-test="save-modification-policy" onClick={submit}>
-              保存策略
+              {msg('保存策略')}
             </Button>
           </Space>
         }
       >
         <div className="flex flex-col gap-4">
           <div>
-            <Typography.Text strong>适用范围</Typography.Text>
+            <Typography.Text strong>{msg('适用范围')}</Typography.Text>
             <Select
               id="modification-policy-scope"
               className="mt-2 w-full"
-              aria-label="策略范围"
+              aria-label={msg('策略范围')}
               value={draft.scope}
               disabled={Boolean(editing)}
               options={scopeOptions}
@@ -407,14 +427,17 @@ export function ModificationPoliciesView({
             />
             <div className="mt-1 text-xs text-ink-weak">
               {editing
-                ? '策略范围与对象创建后不可更改；如需覆盖其他对象，请新建策略。'
-                : '只列出当前身份有权管理的保护范围；同时适用的多条策略会取更严格的组合。会话级默认审批不在本页配置。'}
+                ? msg('策略范围与对象创建后不可更改；如需覆盖其他对象，请新建策略。')
+                : msg('只列出当前身份有权管理的保护范围；同时适用的多条策略会取更严格的组合。会话级默认审批不在本页配置。')}
             </div>
           </div>
           {identityRequired ? (
             <div>
               <label htmlFor="modification-policy-identity">
-                <Typography.Text strong>{identityLabel}（必填）</Typography.Text>
+                <Typography.Text strong>
+                  {identityLabel}
+                  {msg('（必填）')}
+                </Typography.Text>
               </label>
               <Input
                 id="modification-policy-identity"
@@ -422,7 +445,7 @@ export function ModificationPoliciesView({
                 className="mt-2"
                 value={draft.scope === 'tenant' ? draft.tenant : draft.project}
                 disabled={Boolean(editing)}
-                placeholder={draft.scope === 'tenant' ? '如 digital-retail' : '如 test001'}
+                placeholder={draft.scope === 'tenant' ? msg('如 digital-retail') : msg('如 test001')}
                 onChange={(event) =>
                   setDraft((current) =>
                     current.scope === 'tenant' ? { ...current, tenant: event.target.value } : { ...current, project: event.target.value },
@@ -431,72 +454,79 @@ export function ModificationPoliciesView({
               />
               <div className="mt-1 text-xs text-ink-weak">
                 {draft.scope === 'tenant'
-                  ? '租户保护策略覆盖该租户下的项目、空间与工作负载。'
-                  : '项目保护策略覆盖该项目下的空间与工作负载。'}
+                  ? msg('租户保护策略覆盖该租户下的项目、空间与工作负载。')
+                  : msg('项目保护策略覆盖该项目下的空间与工作负载。')}
               </div>
             </div>
           ) : (
             <Alert
               type="info"
               showIcon
-              title="平台保护策略"
-              description="平台保护策略覆盖未被更具体对象策略收紧的修改申请，例如归属于平台的空间；它不能配置默认审批组员。"
+              title={msg('平台保护策略')}
+              description={msg('平台保护策略覆盖未被更具体对象策略收紧的修改申请，例如归属于平台的空间；它不能配置默认审批组员。')}
             />
           )}
           <div>
-            <Typography.Text strong>默认处理</Typography.Text>
+            <Typography.Text strong>{msg('默认处理')}</Typography.Text>
             <div className="mt-2">
               <Segmented
                 block
                 value={draft.defaultAction}
                 options={[
-                  { value: 'Manual', label: '人工审批（默认）' },
-                  { value: 'Reject', label: '立即拒绝' },
+                  { value: 'Manual', label: msg('人工审批（默认）') },
+                  { value: 'Reject', label: msg('立即拒绝') },
                 ]}
                 onChange={(value) => setDraft((current) => ({ ...current, defaultAction: value as AgentModificationPolicyDefaultAction }))}
               />
             </div>
             <div className="mt-1 text-xs text-ink-weak">
-              立即拒绝会在提交时直接进入 Rejected，不记录所有者同意，也不会执行写入，且优先于会话默认审批；人工审批仍受绝对期限约束。
+              {msg(
+                '立即拒绝会在提交时直接进入 Rejected，不记录所有者同意，也不会执行写入，且优先于会话默认审批；人工审批仍受绝对期限约束。',
+              )}
             </div>
           </div>
           <div>
             <label htmlFor="modification-policy-timeout">
-              <Typography.Text strong>决策时限（可选）</Typography.Text>
+              <Typography.Text strong>{msg('决策时限（可选）')}</Typography.Text>
             </label>
             <Input
               id="modification-policy-timeout"
-              aria-label="决策时限"
+              aria-label={msg('决策时限')}
               className="mt-2"
-              placeholder="例如 10m、1h；留空使用默认 15 分钟"
+              placeholder={msg('例如 10m、1h；留空使用默认 15 分钟')}
               value={draft.decisionTimeout}
               onChange={(event) => setDraft((current) => ({ ...current, decisionTimeout: event.target.value }))}
             />
             <div className="mt-1 text-xs text-ink-weak">
-              格式如 1m、10m、1h，可选 1 分钟–24 小时。策略只收紧，超过 15 分钟的设置不会放宽平台默认期限；超时后申请自动进入 TimedOut。
+              {msg(
+                '格式如 1m、10m、1h，可选 1 分钟–24 小时。策略只收紧，超过 15 分钟的设置不会放宽平台默认期限；超时后申请自动进入 TimedOut。',
+              )}
             </div>
           </div>
           <div>
-            <Typography.Text strong>允许的修改工具（可选）</Typography.Text>
+            <Typography.Text strong>{msg('允许的修改工具（可选）')}</Typography.Text>
             <Select
               id="modification-policy-allowed-tools"
               className="mt-2 w-full"
               mode="multiple"
-              aria-label="允许的修改工具"
+              aria-label={msg('允许的修改工具')}
               allowClear
-              placeholder="留空表示不额外限制（仍受平台工具清单约束）"
+              placeholder={msg('留空表示不额外限制（仍受平台工具清单约束）')}
               value={draft.allowedTools}
               options={MODIFICATION_TOOL_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
               onChange={(tools) => setDraft((current) => ({ ...current, allowedTools: tools as AgentTool[] }))}
             />
             <div className="mt-1 text-xs text-ink-weak">
-              选中后，覆盖范围内只允许这些修改工具提交申请；未选中的工具会在提交时被拒绝。会话默认审批组员的工具也必须落在这个交集内。多条保护策略会取交集。
+              {msg(
+                '选中后，覆盖范围内只允许这些修改工具提交申请；未选中的工具会在提交时被拒绝。会话默认审批组员的工具也必须落在这个交集内。多条保护策略会取交集。',
+              )}
             </div>
           </div>
-          {saveError ? <Alert type="error" showIcon title="保存失败" description={saveError} /> : null}
+          {saveError ? <Alert type="error" showIcon title={msg('保存失败')} description={saveError} /> : null}
           {editing ? (
             <div className="text-xs text-ink-weak">
-              当前策略：<Typography.Text code>{editing.metadata.name}</Typography.Text>
+              {msg('当前策略：')}
+              <Typography.Text code>{editing.metadata.name}</Typography.Text>
               <Tag className="ml-2" color={toneTagColor('info')}>
                 {MODIFICATION_POLICY_SCOPE_LABELS[editing.spec.scope] || editing.spec.scope}
               </Tag>

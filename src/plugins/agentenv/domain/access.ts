@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 export const toolHelp: Record<string, string> = {
   env_describe: '查看环境概况',
   env_endpoints: '查看访问端点',
@@ -37,14 +38,25 @@ export const toolHelp: Record<string, string> = {
   app_env_rebuild: '重新构建服务',
   app_env_runtime_start: '启动伴生运行时',
   app_env_runtime_stop: '停止伴生运行时',
-}
-for (const [prefix, target] of Object.entries({ project: '工程', app: '编排', app_env: '应用环境' })) {
-  for (const [suffix, action] of Object.entries({ list: '列出', get: '查看', create: '创建', update: '修改', delete: '删除' }))
-    toolHelp[prefix + '_' + suffix] = action + target
+  project_list: '列出工程',
+  project_get: '查看工程',
+  project_create: '创建工程',
+  project_update: '修改工程',
+  project_delete: '删除工程',
+  app_list: '列出编排',
+  app_get: '查看编排',
+  app_create: '创建编排',
+  app_update: '修改编排',
+  app_delete: '删除编排',
+  app_env_list: '列出应用环境',
+  app_env_get: '查看应用环境',
+  app_env_create: '创建应用环境',
+  app_env_update: '修改应用环境',
+  app_env_delete: '删除应用环境',
 }
 export function readOnlyTool(name: string) {
   return /_(?:list|get|describe|endpoints|logs|read|snapshot|screenshot|console|network|status)$/.test(name)
 }
 export function toolLabel(name: string) {
-  return (toolHelp[name] || '其他工具') + ' · ' + name
+  return msg(toolHelp[name] || '其他工具') + ' · ' + name
 }

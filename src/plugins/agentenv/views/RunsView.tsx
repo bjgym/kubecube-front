@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, AutoComplete, Button, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Tag, message } from 'antd'
 import { Ban, Download, FileSearch, Play, RefreshCw } from 'lucide-react'
@@ -20,15 +21,33 @@ interface RunForm {
   timeout_seconds: number
 }
 const runModelLabels: Record<string, string> = {
-  configured: '已核对环境模型、协议和虚拟密钥授权',
-  external: '环境使用自带配置，无法核验外部模型权限',
-  inactive_key: '环境模型密钥已失效，请重新配置',
-  provider_unavailable: '当前模型上游已不可用',
-  protocol_unavailable: '当前环境未配置该 CLI 所需协议或协议已停用',
-  exhausted: '环境模型额度已耗尽',
-  model_unavailable: '当前部署模型已不在上游授权目录',
-  responses_unverified: '当前为 OpenAI Chat 路由，尚未确认上游支持 Responses',
-  unknown: '无法读取模型配置，仅可按环境默认配置运行',
+  get configured() {
+    return msg('已核对环境模型、协议和虚拟密钥授权')
+  },
+  get external() {
+    return msg('环境使用自带配置，无法核验外部模型权限')
+  },
+  get inactive_key() {
+    return msg('环境模型密钥已失效，请重新配置')
+  },
+  get provider_unavailable() {
+    return msg('当前模型上游已不可用')
+  },
+  get protocol_unavailable() {
+    return msg('当前环境未配置该 CLI 所需协议或协议已停用')
+  },
+  get exhausted() {
+    return msg('环境模型额度已耗尽')
+  },
+  get model_unavailable() {
+    return msg('当前部署模型已不在上游授权目录')
+  },
+  get responses_unverified() {
+    return msg('当前为 OpenAI Chat 路由，尚未确认上游支持 Responses')
+  },
+  get unknown() {
+    return msg('无法读取模型配置，仅可按环境默认配置运行')
+  },
 }
 
 export function RunsView({
@@ -40,6 +59,8 @@ export function RunsView({
   selectedEnvId: string
   onSelectEnvironment: (envId: string) => void
 }) {
+  const msg = useMessage()
+
   const queryClient = useQueryClient()
   const [startTarget, setStartTarget] = useState('')
   const startOpen = Boolean(startTarget && startTarget === selectedEnvId)
@@ -65,7 +86,7 @@ export function RunsView({
     queryKey: ['agentenv', 'run-capabilities', context.currentUser, selectedEnvId],
     queryFn: async ({ signal }) => {
       const data = await context.api.getRunCapabilities(selectedEnvId, { signal })
-      if (data.environment_id !== selectedEnvId || !Array.isArray(data.tools)) throw new Error('返回的运行环境与目标不一致，请重试。')
+      if (data.environment_id !== selectedEnvId || !Array.isArray(data.tools)) throw new Error(msg('返回的运行环境与目标不一致，请重试。'))
       return data
     },
     enabled: startOpen && !!available,
@@ -79,7 +100,7 @@ export function RunsView({
   const models = selectedTool?.models ?? []
   const cliOptions = tools.map((tool) => ({
     value: tool.name,
-    label: `${tool.name} · ${tool.installed === true ? '已安装' : tool.installed === false ? '未安装或不在 PATH 中' : '未探测到安装状态'} · ${runModelLabels[tool.model_status] ?? '未能核对模型授权'}`,
+    label: `${tool.name} · ${tool.installed === true ? msg('已安装') : tool.installed === false ? msg('未安装或不在 PATH 中') : msg('未探测到安装状态')} · ${runModelLabels[tool.model_status] ?? msg('未能核对模型授权')}`,
     disabled: tool.installed !== true || !['configured', 'external', 'responses_unverified', 'unknown'].includes(tool.model_status),
   }))
   const firstCLI = cliOptions.find((item) => !item.disabled)?.value
@@ -118,7 +139,7 @@ export function RunsView({
       form.resetFields()
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'runs', selectedEnvId] })
       setActiveRunId(run.id)
-      void message.success('E2E 任务已提交')
+      void message.success(msg('E2E 任务已提交'))
     },
     onError: (error) => setDialogError(errorMessage(error)),
   })
@@ -127,13 +148,13 @@ export function RunsView({
     onSuccess: async (result) => {
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'runs', selectedEnvId] })
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'run', selectedEnvId] })
-      if (result.status === 'cancelled') void message.success(`E2E 任务 ${result.id} 已取消`)
-      else void message.info(`任务 ${result.id} 当前状态为${runStatusLabel(result.status)}`)
+      if (result.status === 'cancelled') void message.success(msg('E2E 任务 {{0}} 已取消', result.id))
+      else void message.info(msg('任务 {{0}} 当前状态为{{1}}', result.id, runStatusLabel(result.status)))
     },
     onError: (error) => void message.error(errorMessage(error)),
   })
 
-  if (!context.scope.cluster) return <Alert type="info" showIcon title="选择集群后查看 E2E 执行记录。" />
+  if (!context.scope.cluster) return <Alert type="info" showIcon title={msg('选择集群后查看 E2E 执行记录。')} />
 
   return (
     <section className="grid min-w-0 grid-cols-1 gap-3" data-testid="agentenv-runs-view">
@@ -149,7 +170,7 @@ export function RunsView({
             if (selectedEnvironment?.status === 'running') void ready.refetch()
           }}
         >
-          刷新
+          {msg('刷新')}
         </Button>
         <Button
           type="primary"
@@ -162,21 +183,21 @@ export function RunsView({
             setStartTarget(selectedEnvId)
           }}
         >
-          下发 E2E 任务
+          {msg('下发 E2E 任务')}
         </Button>
       </div>
-      <EnvironmentAlerts environments={environments} emptyDescription="请先创建可运行的环境。" />
+      <EnvironmentAlerts environments={environments} emptyDescription={msg('请先创建可运行的环境。')} />
       {selectedEnvironment && !available && (
         <Alert
           type={ready.error ? 'error' : 'info'}
-          title={ready.error ? errorMessage(ready.error) : '等待环境、运行时 Pod 与 envd 就绪后下发任务。'}
+          title={ready.error ? errorMessage(ready.error) : msg('等待环境、运行时 Pod 与 envd 就绪后下发任务。')}
         />
       )}
-      {runs.error ? <Alert type="error" showIcon title="E2E 执行记录加载失败" description={errorMessage(runs.error)} /> : null}
+      {runs.error ? <Alert type="error" showIcon title={msg('E2E 执行记录加载失败')} description={errorMessage(runs.error)} /> : null}
       <StateBlock
         loading={runs.isLoading}
         empty={!selectedEnvId || (!runs.isLoading && !runs.error && (runs.data?.items.length ?? 0) === 0)}
-        emptyText={selectedEnvId ? '当前环境暂无 E2E 执行记录' : '请选择环境'}
+        emptyText={selectedEnvId ? msg('当前环境暂无 E2E 执行记录') : msg('请选择环境')}
       >
         <AgentEnvTable<E2ERun>
           rowKey="id"
@@ -193,29 +214,29 @@ export function RunsView({
               render: (value: string) => <span className="font-mono">{value}</span>,
             },
             { title: 'CLI', dataIndex: 'cli_name', width: 90 },
-            { title: '任务指令 / 提示词', dataIndex: 'prompt_or_command', minWidth: 260, ellipsis: true },
+            { title: msg('任务指令 / 提示词'), dataIndex: 'prompt_or_command', minWidth: 260, ellipsis: true },
             {
-              title: '状态',
+              title: msg('状态'),
               dataIndex: 'status',
               width: 100,
               render: (value: string) => <Tag color={toneTagColor(runStatusTone(value))}>{runStatusLabel(value)}</Tag>,
             },
-            { title: '退出码', dataIndex: 'exit_code', width: 80, render: (value?: number | null) => value ?? '-' },
-            { title: '创建时间', dataIndex: 'created_at', width: 190 },
+            { title: msg('退出码'), dataIndex: 'exit_code', width: 80, render: (value?: number | null) => value ?? '-' },
+            { title: msg('创建时间'), dataIndex: 'created_at', width: 190 },
             {
-              title: '操作',
+              title: msg('操作'),
               key: 'actions',
               width: 200,
               fixed: 'right',
               render: (_value, row) => (
                 <Space size={0}>
                   <Button type="link" size="small" icon={<FileSearch size={13} />} onClick={() => setActiveRunId(row.id)}>
-                    日志与产物
+                    {msg('日志与产物')}
                   </Button>
                   <Popconfirm
-                    title={`取消 ${selectedEnvironment?.name}（${selectedEnvId}）的任务 ${row.id}？`}
-                    okText="取消任务"
-                    cancelText="返回"
+                    title={msg('取消 {{0}}（{{1}}）的任务 {{2}}？', selectedEnvironment?.name, selectedEnvId, row.id)}
+                    okText={msg('取消任务')}
+                    cancelText={msg('返回')}
                     onConfirm={() => cancel.mutate(row.id)}
                     disabled={!runActive(row) || !selectedEnvironment}
                   >
@@ -227,7 +248,7 @@ export function RunsView({
                       disabled={!runActive(row) || !selectedEnvironment}
                       loading={cancel.isPending && cancel.variables === row.id}
                     >
-                      取消
+                      {msg('取消')}
                     </Button>
                   </Popconfirm>
                 </Space>
@@ -239,11 +260,11 @@ export function RunsView({
 
       <Modal
         open={startOpen}
-        title={selectedEnvironment ? `下发 E2E 任务 · ${selectedEnvironment.name}` : '下发 E2E 任务'}
+        title={selectedEnvironment ? msg('下发 E2E 任务 · {{0}}', selectedEnvironment.name) : msg('下发 E2E 任务')}
         width="min(640px, 96vw)"
         destroyOnHidden
-        okText="立即执行"
-        cancelText="取消"
+        okText={msg('立即执行')}
+        cancelText={msg('取消')}
         okButtonProps={{ disabled: !canRun }}
         confirmLoading={start.isPending}
         onCancel={() => setStartTarget('')}
@@ -252,33 +273,39 @@ export function RunsView({
         {dialogError ? <Alert className="mb-3" type="error" showIcon title={dialogError} /> : null}
         {selectedEnvironment ? (
           <div className="mb-3 text-sm text-ink-sub">
-            目标环境：<strong className="text-ink">{selectedEnvironment.name}</strong>{' '}
+            {msg('目标环境：')}
+            <strong className="text-ink">{selectedEnvironment.name}</strong>{' '}
             <span className="font-mono text-xs">{selectedEnvironment.id}</span>
           </div>
         ) : null}
         <Alert
           className="mb-3"
           type="info"
-          title={cliHelp}
+          title={msg(cliHelp)}
           description={
             <>
               {capabilities.isFetching ? (
-                '正在核对运行环境的可执行文件和模型授权…'
+                msg('正在核对运行环境的可执行文件和模型授权…')
               ) : capabilities.error ? (
                 errorMessage(capabilities.error)
               ) : (
                 <>
-                  {capabilities.data?.checked_at && <>检查于 {new Date(capabilities.data.checked_at).toLocaleString()}。 </>}
+                  {capabilities.data?.checked_at && (
+                    <>
+                      {msg('检查于')} {new Date(capabilities.data.checked_at).toLocaleString()}
+                      {msg('。')}{' '}
+                    </>
+                  )}
                   {selectedTool && (
                     <>
                       {runModelLabels[selectedTool.model_status]} {selectedTool.protocol}{' '}
-                      {models.length > 0 ? ' · 默认模型 ' + models[0] : ''}
+                      {models.length > 0 ? ' ' + msg('· 默认模型') + ' ' + models[0] : ''}
                     </>
                   )}
                 </>
               )}
               <Button size="small" type="link" loading={capabilities.isFetching} onClick={() => void capabilities.refetch()}>
-                重新检查
+                {msg('重新检查')}
               </Button>
             </>
           }
@@ -286,13 +313,13 @@ export function RunsView({
         {!capabilities.isFetching && !capabilities.error && !firstCLI && (
           <Alert
             type="warning"
-            title="没有可直接执行的 CLI，请核对运行时安装、envd 版本及模型授权。"
+            title={msg('没有可直接执行的 CLI，请核对运行时安装、envd 版本及模型授权。')}
             description={cliOptions.map((o) => (
               <div key={o.value}>{o.label}</div>
             ))}
           />
         )}
-        {invalidModel && <Alert type="error" title="所填模型与该 CLI 环境授权不匹配，请改选候选或留空使用默认模型。" />}
+        {invalidModel && <Alert type="error" title={msg('所填模型与该 CLI 环境授权不匹配，请改选候选或留空使用默认模型。')} />}
         <Form
           form={form}
           layout="vertical"
@@ -301,22 +328,26 @@ export function RunsView({
           }}
         >
           <div className="grid gap-3 md:grid-cols-2">
-            <Form.Item name="cli_name" label="Agent CLI" rules={[{ required: true, message: '请选择可用 CLI' }]}>
+            <Form.Item name="cli_name" label="Agent CLI" rules={[{ required: true, message: msg('请选择可用 CLI') }]}>
               <Select options={cliOptions} loading={capabilities.isFetching} onChange={() => form.setFieldValue('model', undefined)} />
             </Form.Item>
-            <Form.Item name="model" label="模型（可选）">
+            <Form.Item name="model" label={msg('模型（可选）')}>
               <AutoComplete
                 disabled={!selectedTool || selectedTool.model_status === 'unknown'}
                 options={models.map((value) => ({ value }))}
-                placeholder={models[0] ? `默认 ${models[0]}` : '填写自带配置的模型或留空'}
+                placeholder={models[0] ? msg('默认 {{0}}', models[0]) : msg('填写自带配置的模型或留空')}
               />
             </Form.Item>
-            <Form.Item name="timeout_seconds" label="超时（秒）">
+            <Form.Item name="timeout_seconds" label={msg('超时（秒）')}>
               <InputNumber min={30} max={3600} className="w-full" />
             </Form.Item>
           </div>
-          <Form.Item name="prompt" label="执行提示词" rules={[{ required: true, whitespace: true, message: '请输入执行提示词' }]}>
-            <Input.TextArea rows={5} placeholder="描述 E2E 验收目标与截图/报告要求；产物写入 $AGENTENV_ARTIFACT_DIR" />
+          <Form.Item
+            name="prompt"
+            label={msg('执行提示词')}
+            rules={[{ required: true, whitespace: true, message: msg('请输入执行提示词') }]}
+          >
+            <Input.TextArea rows={5} placeholder={msg('描述 E2E 验收目标与截图/报告要求；产物写入 $AGENTENV_ARTIFACT_DIR')} />
           </Form.Item>
         </Form>
       </Modal>
@@ -325,7 +356,7 @@ export function RunsView({
         open={Boolean(activeRunId)}
         size="min(900px, 96vw)"
         destroyOnHidden
-        title={detail.data ? `E2E 执行详情：${detail.data.id}` : 'E2E 执行详情'}
+        title={detail.data ? msg('E2E 执行详情：{{0}}', detail.data.id) : msg('E2E 执行详情')}
         onClose={() => setActiveRunId('')}
       >
         <StateBlock loading={detail.isLoading} error={detail.error} minHeight={260}>
@@ -337,32 +368,37 @@ export function RunsView({
 }
 
 function RunDetail({ context, run, onRefresh }: { context: AgentEnvContext; run: E2ERun; onRefresh: () => void }) {
+  const msg = useMessage()
+
   return (
     <div className="grid min-w-0 gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <Tag color={toneTagColor(runStatusTone(run.status))}>{runStatusLabel(run.status)}</Tag>
-        <span className="font-mono">退出码：{run.exit_code ?? '-'}</span>
+        <span className="font-mono">
+          {msg('退出码：')}
+          {run.exit_code ?? '-'}
+        </span>
         <Button className="ml-auto" size="small" icon={<RefreshCw size={13} />} onClick={onRefresh}>
-          刷新
+          {msg('刷新')}
         </Button>
       </div>
       <Panel>
         <PanelBody>
-          <Section title="执行日志">
-            <JsonPreview value={run.log_summary || '暂无日志输出'} />
+          <Section title={msg('执行日志')}>
+            <JsonPreview value={run.log_summary || msg('暂无日志输出')} />
           </Section>
         </PanelBody>
       </Panel>
       <Panel>
         <PanelBody>
-          <Section title="测试产物">
+          <Section title={msg('测试产物')}>
             {!Array.isArray(run.artifacts) ? (
-              <Alert type="error" title="未获取到产物清单，请刷新重试。" />
+              <Alert type="error" title={msg('未获取到产物清单，请刷新重试。')} />
             ) : run.artifacts.length === 0 ? (
               <Alert
                 type="info"
-                title={runActive(run) ? '正在等待产物' : '任务结束，未生成产物'}
-                description="产物应写入 $AGENTENV_ARTIFACT_DIR 目录。"
+                title={runActive(run) ? msg('正在等待产物') : msg('任务结束，未生成产物')}
+                description={msg('产物应写入 $AGENTENV_ARTIFACT_DIR 目录。')}
               />
             ) : (
               <div className="grid gap-3">
@@ -375,7 +411,7 @@ function RunDetail({ context, run, onRefresh }: { context: AgentEnvContext; run:
                           {artifact.name} ({artifact.size} B)
                         </span>
                         <Button className="ml-auto" type="link" size="small" icon={<Download size={13} />} href={url} target="_blank">
-                          下载产物
+                          {msg('下载产物')}
                         </Button>
                       </div>
                       {/\.(png|jpg|jpeg|webp)$/i.test(artifact.name) ? (
@@ -383,7 +419,7 @@ function RunDetail({ context, run, onRefresh }: { context: AgentEnvContext; run:
                           src={url}
                           alt={artifact.name}
                           onError={(event) => {
-                            event.currentTarget.alt = '预览失败，请下载产物查看'
+                            event.currentTarget.alt = msg('预览失败，请下载产物查看')
                           }}
                           className="max-h-96 max-w-full rounded-md border border-line-soft object-contain"
                         />
@@ -409,13 +445,13 @@ function runStatusTone(status: string): Tone {
 
 function runStatusLabel(status: string): string {
   const labels: Record<string, string> = {
-    queued: '排队中',
-    running: '执行中',
-    succeeded: '已成功',
-    passed: '已通过',
-    failed: '失败',
-    timeout: '超时',
-    cancelled: '已取消',
+    queued: msg('排队中'),
+    running: msg('执行中'),
+    succeeded: msg('已成功'),
+    passed: msg('已通过'),
+    failed: msg('失败'),
+    timeout: msg('超时'),
+    cancelled: msg('已取消'),
   }
   return labels[status] || status
 }

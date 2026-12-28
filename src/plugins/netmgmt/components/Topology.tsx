@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { Button, Pagination } from 'antd'
 import { RotateCcw } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -17,6 +18,8 @@ interface TopologyProps {
 }
 
 export function Topology({ graph, colors, focus, onFocus, onSelect, onPublished }: TopologyProps) {
+  const msg = useMessage()
+
   const root = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const [revision, setRevision] = useState(0)
@@ -54,31 +57,31 @@ export function Topology({ graph, colors, focus, onFocus, onSelect, onPublished 
               {page.graph.edges.some((edge) => !edge.published) ? (
                 <span className="flex items-center gap-1">
                   <span className="w-5 border-t-2 border-online" />
-                  允许
+                  {msg('允许')}
                 </span>
               ) : null}
               {page.graph.denied?.length ? (
                 <span className="flex items-center gap-1">
                   <span className="w-5 border-0 border-t-2 border-dashed border-danger" />
-                  拒绝
+                  {msg('拒绝')}
                 </span>
               ) : null}
               {page.graph.edges.some((edge) => edge.published) ? (
                 <span className="flex items-center gap-2">
                   <span className="size-2 rotate-45 bg-info" />
-                  发布入口
+                  {msg('发布入口')}
                 </span>
               ) : null}
               <span>
                 {chart.overLinkLimit
-                  ? '路径超过 500 条，已收起连线。点击节点或筛选路径查看连线，完整列表在图下方。'
+                  ? msg('路径超过 500 条，已收起连线。点击节点或筛选路径查看连线，完整列表在图下方。')
                   : chart.dense && !showAll
-                    ? '路径密集，已收起连线。点节点查看相关路径。'
-                    : '点节点聚焦，点连线查看路径'}
+                    ? msg('路径密集，已收起连线。点节点查看相关路径。')
+                    : msg('点节点聚焦，点连线查看路径')}
               </span>
               {chart.dense && !chart.overLinkLimit ? (
                 <Button size="small" onClick={() => setShowAll(!showAll)}>
-                  {showAll ? '收起连线' : '显示全部连线'}
+                  {showAll ? msg('收起连线') : msg('显示全部连线')}
                 </Button>
               ) : null}
               {chart.roam ? (
@@ -89,17 +92,17 @@ export function Topology({ graph, colors, focus, onFocus, onSelect, onPublished 
                   icon={<RotateCcw size={13} />}
                   onClick={() => setRevision((value) => value + 1)}
                 >
-                  复位
+                  {msg('复位')}
                 </Button>
               ) : null}
             </div>
             {page.total > pageSize && (
               <div className="flex flex-wrap items-center justify-between gap-1 px-3 pt-2 text-xs text-ink-weak">
                 <span>
-                  关联端点 {(page.current - 1) * pageSize + 1}–{Math.min(page.current * pageSize, page.total)} / {page.total}
+                  {msg('关联端点')} {(page.current - 1) * pageSize + 1}–{Math.min(page.current * pageSize, page.total)} / {page.total}
                 </span>
                 <Pagination
-                  aria-label="关联端点分页"
+                  aria-label={msg('关联端点分页')}
                   simple={{ readOnly: true }}
                   size="small"
                   current={page.current}
@@ -114,7 +117,7 @@ export function Topology({ graph, colors, focus, onFocus, onSelect, onPublished 
               <EChart
                 key={revision}
                 option={chart.option}
-                ariaLabel="派生连通图"
+                ariaLabel={msg('派生连通图')}
                 height={chart.height}
                 onClick={(raw) => {
                   const { dataType, data } = raw as { dataType?: string; data?: { id?: string; virtual?: boolean } }
@@ -129,7 +132,7 @@ export function Topology({ graph, colors, focus, onFocus, onSelect, onPublished 
         ) : null}
         <div
           className="flex max-h-24 flex-wrap justify-center gap-x-4 gap-y-1 overflow-auto px-3 py-2 text-xs text-ink-weak"
-          aria-label="命名空间图例"
+          aria-label={msg('命名空间图例')}
         >
           {namespaces.map((name) => (
             <span key={name} className="flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
@@ -140,7 +143,9 @@ export function Topology({ graph, colors, focus, onFocus, onSelect, onPublished 
         </div>
         {hosts.length ? (
           <div className="grid gap-2 border-t border-line-soft bg-lane px-3 py-2 text-xs text-ink-weak">
-            <span>宿主机网络 · {hosts.length} 个工作负载无法推导连通性</span>
+            <span>
+              {msg('宿主机网络 ·')} {hosts.length} {msg('个工作负载无法推导连通性')}
+            </span>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-x-4 gap-y-1">
               {hosts.map(({ workload, namespace }) => (
                 <button

@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Bell, Gauge, RadioTower } from 'lucide-react'
 import { NavGroup, NavItem } from '../shared'
@@ -16,13 +17,13 @@ export const monitoringPlugin: Plugin.Object<void> = {
       area: 'control',
       label: '资源监控',
       path: '/control/dashboard',
-      component: (navProps) => <NavItem navProps={navProps} path="/control/dashboard" label="资源监控" icon={Gauge} />,
+      component: (navProps) => <NavItem navProps={navProps} path="/control/dashboard" label={msg('资源监控')} icon={Gauge} />,
     })
     ctx.ui.place('nav.menu', {
       id: 'ctrl-alert-group',
       order: 85,
       area: 'control',
-      component: (navProps) => <NavGroup navProps={navProps} label="告警管理" icon={Bell} />,
+      component: (navProps) => <NavGroup navProps={navProps} label={msg('告警管理')} icon={Bell} />,
     })
     ctx.ui.place('nav.menu', {
       id: 'ctrl-prometheus-rule',
@@ -31,7 +32,7 @@ export const monitoringPlugin: Plugin.Object<void> = {
       parentId: 'ctrl-alert-group',
       label: '告警规则',
       path: '/control/PrometheusRule/list',
-      component: (navProps) => <NavItem navProps={navProps} path="/control/PrometheusRule/list" label="告警规则" icon={Bell} />,
+      component: (navProps) => <NavItem navProps={navProps} path="/control/PrometheusRule/list" label={msg('告警规则')} icon={Bell} />,
     })
     ctx.ui.place('nav.menu', {
       id: 'ctrl-alertmanager',
@@ -40,7 +41,9 @@ export const monitoringPlugin: Plugin.Object<void> = {
       parentId: 'ctrl-alert-group',
       label: '告警策略组',
       path: '/control/AlertmanagerConfig/list',
-      component: (navProps) => <NavItem navProps={navProps} path="/control/AlertmanagerConfig/list" label="告警策略组" icon={Bell} />,
+      component: (navProps) => (
+        <NavItem navProps={navProps} path="/control/AlertmanagerConfig/list" label={msg('告警策略组')} icon={Bell} />
+      ),
     })
     ctx.ui.place('nav.menu', {
       id: 'platform-component-monitor',
@@ -48,13 +51,13 @@ export const monitoringPlugin: Plugin.Object<void> = {
       area: 'platform',
       label: '组件监控',
       path: '/platform/monitor/list',
-      component: (navProps) => <NavItem navProps={navProps} path="/platform/monitor/list" label="组件监控" icon={RadioTower} />,
+      component: (navProps) => <NavItem navProps={navProps} path="/platform/monitor/list" label={msg('组件监控')} icon={RadioTower} />,
     })
     ctx.ui.place('nav.menu', {
       id: 'platform-alert-group',
       order: 50,
       area: 'platform',
-      component: (navProps) => <NavGroup navProps={navProps} label="告警管理" icon={Bell} />,
+      component: (navProps) => <NavGroup navProps={navProps} label={msg('告警管理')} icon={Bell} />,
     })
     ctx.ui.place('nav.menu', {
       id: 'platform-prometheus-rule',
@@ -63,7 +66,7 @@ export const monitoringPlugin: Plugin.Object<void> = {
       parentId: 'platform-alert-group',
       label: '全局告警规则',
       path: '/platform/PrometheusRule/list',
-      component: (navProps) => <NavItem navProps={navProps} path="/platform/PrometheusRule/list" label="全局告警规则" icon={Bell} />,
+      component: (navProps) => <NavItem navProps={navProps} path="/platform/PrometheusRule/list" label={msg('全局告警规则')} icon={Bell} />,
     })
     ctx.ui.place('nav.menu', {
       id: 'platform-alertmanager',
@@ -72,7 +75,7 @@ export const monitoringPlugin: Plugin.Object<void> = {
       parentId: 'platform-alert-group',
       label: '全局告警配置',
       path: '/platform/AlertmanagerConfig',
-      component: (navProps) => <NavItem navProps={navProps} path="/platform/AlertmanagerConfig" label="全局告警配置" icon={Bell} />,
+      component: (navProps) => <NavItem navProps={navProps} path="/platform/AlertmanagerConfig" label={msg('全局告警配置')} icon={Bell} />,
     })
 
     // The old console's landing page for the resource area, and the old

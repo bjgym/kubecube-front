@@ -1,9 +1,20 @@
+import { msg } from '@/shell/i18n/messages'
 import { formatPorts, formatWorkload } from './format'
 import type { DiagnosisSeed, GraphEdge, GraphResponse, WorkloadPair, WorkloadRef } from './types'
 
 export type NetworkPath = GraphEdge | WorkloadPair
 export type PathKind = 'allowed' | 'denied' | 'published'
-export const pathLabels = { allowed: '允许', denied: '拒绝', published: '发布路径' } as const
+export const pathLabels = {
+  get allowed() {
+    return msg('允许')
+  },
+  get denied() {
+    return msg('拒绝')
+  },
+  get published() {
+    return msg('发布路径')
+  },
+} as const
 
 export function nodeId(ref: WorkloadRef): string {
   return `${ref.kind}/${ref.namespace}/${ref.name}`
@@ -19,11 +30,11 @@ export function pathKind(path: NetworkPath): PathKind {
 }
 
 export function pathSource(path: NetworkPath) {
-  return pathKind(path) === 'published' ? 'Ingress / Route 入口' : formatWorkload(path.src)
+  return pathKind(path) === 'published' ? msg('Ingress / Route 入口') : formatWorkload(path.src)
 }
 
 export function pathPorts(path: NetworkPath) {
-  return 'ports' in path ? formatPorts(path.ports) : '未推导出允许端口'
+  return 'ports' in path ? formatPorts(path.ports) : msg('未推导出允许端口')
 }
 
 function matchesPort(path: NetworkPath, term: string) {

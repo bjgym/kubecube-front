@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { Alert } from 'antd'
 import { AgentEnvContextStore } from './domain/context'
 import type { AgentEnvScope, AgentEnvContext as AgentEnvContextValue } from './domain/context'
@@ -47,6 +48,8 @@ export function AgentEnvConsole({
   /** The current page query, including the selected runtime if present. */
   search?: string
 }) {
+  const msg = useMessage()
+
   const selectedEnvId = new URLSearchParams(search).get('envId') || ''
   const setSelectedEnvId = (envId: string) => onNavigate(activeView, envId)
   const context: AgentEnvContextValue = { api, scope, platformAdmin, tenantAdmin, restricted, currentUser }
@@ -58,8 +61,8 @@ export function AgentEnvConsole({
           <Alert
             type="warning"
             showIcon
-            title="请先选择集群"
-            description="智能体环境需要明确的目标集群；选择集群后可管理环境、模板、中间件、网关和凭据。"
+            title={msg('请先选择集群')}
+            description={msg('智能体环境需要明确的目标集群；选择集群后可管理环境、模板、中间件、网关和凭据。')}
             className="mb-4"
           />
         ) : null}

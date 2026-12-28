@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 export interface IngressPathForm {
   path: string
   pathType: 'Prefix' | 'Exact' | 'ImplementationSpecific'
@@ -32,7 +33,7 @@ export function ingressMappings(spec: Record<string, any>) {
         p.path || '/',
         service?.name ?? '—',
         service?.port?.number ?? service?.port?.name ?? '—',
-        cert?.secretName || '未配置',
+        cert?.secretName || msg('未配置'),
       ].join(' · ')
     }),
   ) as string[]

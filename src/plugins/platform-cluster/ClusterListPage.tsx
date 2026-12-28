@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { kubeTarget } from '@/domain/cluster-safety'
 import type { Context } from '@deepseek-ai/cordis'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -79,11 +80,11 @@ function networkType(cluster: ClusterInfo): string {
 }
 
 function roleLabel(cluster: ClusterInfo): string {
-  if (!cluster.isMemberCluster) return '管控集群'
+  if (!cluster.isMemberCluster) return msg('管控集群')
   // The grain is part of the role a reader needs: a namespace-grain member is
   // a different thing from a managed cluster, and the tag is where the list
   // says so.
-  return cluster.accessScope === 'namespace' ? '业务集群（命名空间级）' : '业务集群'
+  return cluster.accessScope === 'namespace' ? msg('业务集群（命名空间级）') : msg('业务集群')
 }
 
 export function encodeBase64(value: string): string {
@@ -110,6 +111,8 @@ function hasPendingOnboarding(clusters: { items?: ClusterInfo[] } | ClusterInfo[
 }
 
 export function ClusterListPage({ ctx }: { ctx: Context }) {
+  const msg = useMessage()
+
   const compact = useCompactLayout(876)
   const dense = useCompactLayout(1040)
   const queryClient = useQueryClient()
@@ -172,7 +175,7 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
         kubeConfig: encodeBase64(values.kubeConfig),
       }),
     onSuccess: async () => {
-      void message.success('接入请求已提交，集群会先出现在列表中并处于“接入中”，平台随后开始安装成员侧组件。')
+      void message.success(msg('接入请求已提交，集群会先出现在列表中并处于“接入中”，平台随后开始安装成员侧组件。'))
       setOnboardOpen(false)
       pushForm.resetFields()
       await queryClient.invalidateQueries({ queryKey: ['platform-clusters'] })
@@ -185,7 +188,7 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
   const retryMutation = useMutation({
     mutationFn: (name: string) => clusterApi.retry(name),
     onSuccess: async () => {
-      void message.success('已发起重试，平台将重新执行接入流程；状态会在几秒内刷新。')
+      void message.success(msg('已发起重试，平台将重新执行接入流程；状态会在几秒内刷新。'))
       await queryClient.invalidateQueries({ queryKey: ['platform-clusters'] })
     },
   })
@@ -204,11 +207,11 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
       }),
     onSuccess: async (_, values) => {
       void message.success(
-        '集群 ' +
-          values.clusterName.trim() +
-          ' 的目标空间 ' +
-          values.managedNamespace.trim() +
-          ' 已通过凭据预检。请在集群列表核对部署进度与验证层级。',
+        msg(
+          '集群 {{0}} 的目标空间 {{1}} 已通过凭据预检。请在集群列表核对部署进度与验证层级。',
+          values.clusterName.trim(),
+          values.managedNamespace.trim(),
+        ),
         8,
       )
       setOnboardOpen(false)
@@ -234,7 +237,7 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
       )
     },
     onSuccess: async () => {
-      void message.success('集群信息已更新')
+      void message.success(msg('集群信息已更新'))
       setEditing(undefined)
       editForm.resetFields()
       await queryClient.invalidateQueries({ queryKey: ['platform-clusters'] })
@@ -271,8 +274,8 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
         </span>
       </Tooltip>
       {clusterIsRestricted(cluster) ? (
-        <Tooltip title={CLUSTER_RESTRICTED_HINT}>
-          <Tag color="warning">{CLUSTER_RESTRICTED_LABEL}</Tag>
+        <Tooltip title={msg(CLUSTER_RESTRICTED_HINT)}>
+          <Tag color="warning">{msg(CLUSTER_RESTRICTED_LABEL)}</Tag>
         </Tooltip>
       ) : null}
     </Space>
@@ -282,11 +285,11 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
     const mode = clusterOnboardMode(cluster)
     const label = onboardPathLabel(mode)
     return mode ? (
-      <Tooltip title={`平台持有凭据：${credentialLabel(clusterCredentialKind(cluster))}`}>
+      <Tooltip title={msg('平台持有凭据：{{0}}', credentialLabel(clusterCredentialKind(cluster)))}>
         <Tag color={toneTagColor(mode === 'register' ? 'success' : 'info')}>{label}</Tag>
       </Tooltip>
     ) : (
-      <Tooltip title="这条记录写入时平台还没有记录接入方式，无法判断平台持有什么凭据。">
+      <Tooltip title={msg('这条记录写入时平台还没有记录接入方式，无法判断平台持有什么凭据。')}>
         <Tag>{label}</Tag>
       </Tooltip>
     )
@@ -295,15 +298,15 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
     const available = clusterActions(cluster)
     const editReason = !available.canEdit
       ? cluster.status === 'deleting'
-        ? '集群正在移除，暂时不能编辑'
-        : '集群接入处理中，暂时不能编辑'
+        ? msg('集群正在移除，暂时不能编辑')
+        : msg('集群接入处理中，暂时不能编辑')
       : ''
     const removeReason = !available.canRemove
       ? !cluster.isMemberCluster
-        ? '管控集群不能移除'
+        ? msg('管控集群不能移除')
         : cluster.status === 'deleting'
-          ? '移除正在进行'
-          : '集群接入处理中，暂时不能移除'
+          ? msg('移除正在进行')
+          : msg('集群接入处理中，暂时不能移除')
       : ''
     return (
       <Space size={0} wrap>
@@ -323,7 +326,7 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
                 })
               }}
             >
-              编辑
+              {msg('编辑')}
             </Button>
           </span>
         </Tooltip>
@@ -333,16 +336,16 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
             size="small"
             loading={retryMutation.isPending && retryMutation.variables === cluster.clusterName}
             disabled={retryMutation.isPending}
-            title={cluster.statusReason || '上次接入失败，请核对集群状态与凭据'}
+            title={cluster.statusReason || msg('上次接入失败，请核对集群状态与凭据')}
             onClick={() => retryMutation.mutate(cluster.clusterName)}
           >
-            重试接入
+            {msg('重试接入')}
           </Button>
         ) : null}
         <Tooltip title={removeReason || undefined}>
           <span>
             <Button type="link" size="small" danger disabled={!available.canRemove} onClick={() => setRemoving(cluster)}>
-              移除
+              {msg('移除')}
             </Button>
           </span>
         </Tooltip>
@@ -350,12 +353,12 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
     )
   }
   const nodes = (cluster: ClusterInfo) => (
-    <Tooltip title={CLUSTER_NODE_COUNT_HINT}>
+    <Tooltip title={msg(CLUSTER_NODE_COUNT_HINT)}>
       <span>{clusterNodeCountLabel(cluster)}</span>
     </Tooltip>
   )
   const spaces = (cluster: ClusterInfo) => (
-    <Tooltip title={CLUSTER_SPACE_COUNT_HINT}>
+    <Tooltip title={msg(CLUSTER_SPACE_COUNT_HINT)}>
       <span>{clusterSpaceCountLabel(cluster)}</span>
     </Tooltip>
   )
@@ -363,7 +366,7 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
   const columns: TableColumnsType<ClusterInfo> = compact
     ? [
         {
-          title: '集群名称',
+          title: msg('集群名称'),
           key: 'name',
           render: (_, cluster) => (
             <div className="grid grid-cols-1 gap-2">
@@ -374,11 +377,17 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
               <div className="flex flex-wrap items-center gap-1.5">
                 {role(cluster)}
                 {onboard(cluster)}
-                <span className="text-xs text-ink-weak">网络 · {networkType(cluster)}</span>
+                <span className="text-xs text-ink-weak">
+                  {msg('网络 ·')} {networkType(cluster)}
+                </span>
               </div>
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-weak">
-                <span>节点（正常/总数）{nodes(cluster)}</span>
-                <span>空间（纳管/总数）{spaces(cluster)}</span>
+                <span>
+                  {msg('节点（正常/总数）')} {nodes(cluster)}
+                </span>
+                <span>
+                  {msg('空间（纳管/总数）')} {spaces(cluster)}
+                </span>
               </div>
               {actions(cluster)}
             </div>
@@ -386,18 +395,19 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
         },
       ]
     : [
-        { title: '集群名称', key: 'name', render: (_, cluster) => name(cluster) },
-        { title: '状态', key: 'status', width: dense ? 114 : 132, render: (_, cluster) => status(cluster) },
-        { title: '角色', key: 'role', width: dense ? 166 : 184, render: (_, cluster) => role(cluster) },
-        { title: '接入方式', key: 'onboard', width: dense ? 100 : 116, render: (_, cluster) => onboard(cluster) },
-        { title: '网络', key: 'network', width: dense ? 72 : 86, render: (_, cluster) => networkType(cluster) },
+        { title: msg('集群名称'), key: 'name', render: (_, cluster) => name(cluster) },
+        { title: msg('状态'), key: 'status', width: dense ? 114 : 132, render: (_, cluster) => status(cluster) },
+        { title: msg('角色'), key: 'role', width: dense ? 166 : 184, render: (_, cluster) => role(cluster) },
+        { title: msg('接入方式'), key: 'onboard', width: dense ? 100 : 116, render: (_, cluster) => onboard(cluster) },
+        { title: msg('网络'), key: 'network', width: dense ? 72 : 86, render: (_, cluster) => networkType(cluster) },
         {
           title: dense ? (
             <>
-              节点<span className="block text-xs text-ink-weak">正常/总数</span>
+              {msg('节点')}
+              <span className="block text-xs text-ink-weak">{msg('正常/总数')}</span>
             </>
           ) : (
-            '节点（正常/总数）'
+            msg('节点（正常/总数）')
           ),
           key: 'nodes',
           width: dense ? 88 : 140,
@@ -406,31 +416,32 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
         {
           title: dense ? (
             <>
-              空间<span className="block text-xs text-ink-weak">纳管/总数</span>
+              {msg('空间')}
+              <span className="block text-xs text-ink-weak">{msg('纳管/总数')}</span>
             </>
           ) : (
-            '空间（纳管/总数）'
+            msg('空间（纳管/总数）')
           ),
           key: 'spaces',
           width: dense ? 88 : 140,
           render: (_, cluster) => spaces(cluster),
         },
-        { title: '操作', key: 'actions', width: 136, render: (_, cluster) => actions(cluster) },
+        { title: msg('操作'), key: 'actions', width: 136, render: (_, cluster) => actions(cluster) },
       ]
 
   return (
     <div>
       <PageHeader
-        breadcrumbs={['平台治理', '资源管理']}
-        title="集群管理"
-        description="查看已接入集群的状态、用途、接入方式与网络信息。"
+        breadcrumbs={[msg('平台治理'), msg('资源管理')]}
+        title={msg('集群管理')}
+        description={msg('查看已接入集群的状态、用途、接入方式与网络信息。')}
         actions={
           <>
             <Button icon={<RefreshCw size={14} />} loading={query.isFetching} onClick={() => void query.refetch()}>
-              刷新
+              {msg('刷新')}
             </Button>
             <Button type="primary" icon={<Plus size={14} />} onClick={openOnboard}>
-              接入集群
+              {msg('接入集群')}
             </Button>
           </>
         }
@@ -440,14 +451,14 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
           className="mb-3"
           type="info"
           showIcon
-          message="当前平台处于成员自注册模式"
-          description="平台不会把组件推送到集群中，因此接入集群需要在目标集群执行安装命令。"
+          message={msg('当前平台处于成员自注册模式')}
+          description={msg('平台不会把组件推送到集群中，因此接入集群需要在目标集群执行安装命令。')}
         />
       ) : null}
       {query.isError ? (
         <div className="mb-3">
           <ErrorState
-            title="集群列表刷新失败，当前仍显示上次成功加载的数据。"
+            title={msg('集群列表刷新失败，当前仍显示上次成功加载的数据。')}
             description={userFacingError(query.error)}
             onRetry={() => void query.refetch()}
           />
@@ -460,13 +471,17 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
               <Input
                 allowClear
                 prefix={<Search size={14} />}
-                placeholder="搜索集群名称或标识"
+                placeholder={msg('搜索集群名称或标识')}
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
               />
             </div>
           }
-          end={<Typography.Text type="secondary">共 {clusters.length} 个集群</Typography.Text>}
+          end={
+            <Typography.Text type="secondary">
+              {msg('共')} {clusters.length} {msg('个集群')}
+            </Typography.Text>
+          }
         />
         <Table
           rowKey="clusterName"
@@ -477,16 +492,16 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
           size={dense && !compact ? 'small' : 'middle'}
           className="[overflow-wrap:anywhere]"
           pagination={{ simple: compact, pageSize: 10, hideOnSinglePage: true }}
-          locale={{ emptyText: keyword ? '没有匹配的集群' : '暂无集群' }}
+          locale={{ emptyText: keyword ? msg('没有匹配的集群') : msg('暂无集群') }}
         />
       </Panel>
 
       <Modal
         open={onboardOpen}
-        title="接入集群"
+        title={msg('接入集群')}
         width="min(700px, 94vw)"
-        okText={path === 'push' ? '提交接入' : path === 'namespace' ? '提交接入' : '我已执行，刷新列表'}
-        cancelText="取消"
+        okText={path === 'push' ? msg('提交接入') : path === 'namespace' ? msg('提交接入') : msg('我已执行，刷新列表')}
+        cancelText={msg('取消')}
         confirmLoading={path === 'namespace' ? namespaceMutation.isPending : addMutation.isPending}
         destroyOnHidden
         onCancel={() => setOnboardOpen(false)}
@@ -501,16 +516,16 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
           }
           const name = registerName.trim()
           if (!name) {
-            void message.warning('请填写注册时的集群标识')
+            void message.warning(msg('请填写注册时的集群标识'))
             return
           }
           void query.refetch().then((result) => {
             if (result.isError) {
-              void message.error('读取失败，请重试')
+              void message.error(msg('读取失败，请重试'))
               return
             }
             if (!result.data?.items.some((c) => c.clusterName === name)) {
-              void message.warning(name + ' 尚未报到，请核对命令、令牌有效期及网络，必要时重新生成命令')
+              void message.warning(msg('{{0}} 尚未报到，请核对命令、令牌有效期及网络，必要时重新生成命令', name))
               return
             }
             setKeyword(name)
@@ -568,12 +583,13 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
                 showIcon
                 className="mb-3"
                 message={
-                  '接入未完成 · ' +
+                  msg('接入未完成 ·') +
+                  ' ' +
                   namespaceMutation.variables.clusterName.trim() +
                   ' / ' +
                   namespaceMutation.variables.managedNamespace.trim()
                 }
-                description={userFacingError(namespaceMutation.error) + '。请核对上次提交的目标空间和凭据权限后重试。'}
+                description={userFacingError(namespaceMutation.error) + msg('。请核对上次提交的目标空间和凭据权限后重试。')}
               />
             )}
             <NamespaceOnboardForm form={namespaceForm} onSubmit={(values) => namespaceMutation.mutate(values)} />
@@ -587,10 +603,10 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
 
       <Modal
         open={Boolean(editing)}
-        title="编辑集群"
+        title={msg('编辑集群')}
         width="min(560px, 94vw)"
-        okText="保存"
-        cancelText="取消"
+        okText={msg('保存')}
+        cancelText={msg('取消')}
         confirmLoading={editMutation.isPending}
         destroyOnHidden
         onCancel={() => {
@@ -600,13 +616,13 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
         onOk={() => editForm.submit()}
       >
         <Form form={editForm} layout="vertical" onFinish={(values) => editing && editMutation.mutate({ cluster: editing, values })}>
-          <Form.Item name="clusterDisplayName" label="集群名称" extra="用于页面展示；留空则显示集群标识。">
+          <Form.Item name="clusterDisplayName" label={msg('集群名称')} extra={msg('用于页面展示；留空则显示集群标识。')}>
             <Input maxLength={100} prefix={<Server size={13} />} />
           </Form.Item>
-          <Form.Item name="description" label="描述">
+          <Form.Item name="description" label={msg('描述')}>
             <Input maxLength={128} showCount />
           </Form.Item>
-          <Form.Item name="networkType" label="网络类型" rules={[{ required: true, message: '请选择网络类型' }]}>
+          <Form.Item name="networkType" label={msg('网络类型')} rules={[{ required: true, message: msg('请选择网络类型') }]}>
             <Select
               showSearch
               options={['cilium', 'calico', 'flannel', 'kube-ovn'].map((value) => ({ label: value, value }))}
@@ -615,8 +631,9 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
           </Form.Item>
         </Form>
         <Typography.Text type="secondary" className="block text-xs">
-          接入方式与 KubeConfig
-          属于平台持有的凭据，不在此处修改；更换凭据前请先核实目标和业务，保留工作负载，切勿删除集群资源。确认新凭据有效后再由管理员按原接入方式重新接入，并核查状态。
+          {msg(
+            '接入方式与 KubeConfig 属于平台持有的凭据，不在此处修改；更换凭据前请先核实目标和业务，保留工作负载，切勿删除集群资源。确认新凭据有效后再由管理员按原接入方式重新接入，并核查状态。',
+          )}
         </Typography.Text>
       </Modal>
 
@@ -630,6 +647,8 @@ export function ClusterListPage({ ctx }: { ctx: Context }) {
 // that namespace — the backend proves it with a dry-run before accepting, and
 // refuses with the missing verbs if the credential is short.
 function KubeFile({ load }: { load: (text: string) => void }) {
+  const msg = useMessage()
+
   return (
     <>
       <AntdUpload
@@ -637,21 +656,21 @@ function KubeFile({ load }: { load: (text: string) => void }) {
         showUploadList={false}
         beforeUpload={async (file) => {
           if (file.size > 1024 * 1024) {
-            void message.warning('KubeConfig 文件不能超过 1 MiB')
+            void message.warning(msg('KubeConfig 文件不能超过 1 MiB'))
             return false
           }
           try {
             const text = await file.text()
             kubeTarget(text)
             load(text)
-            void message.success('文件已解析，提交后验证目标权限')
+            void message.success(msg('文件已解析，提交后验证目标权限'))
           } catch (e) {
             void message.error(userFacingError(e))
           }
           return false
         }}
       >
-        <Button icon={<UploadIcon size={14} />}>选择配置文件</Button>
+        <Button icon={<UploadIcon size={14} />}>{msg('选择配置文件')}</Button>
       </AntdUpload>
       <Form.Item shouldUpdate noStyle>
         {({ getFieldValue }) => {
@@ -663,12 +682,12 @@ function KubeFile({ load }: { load: (text: string) => void }) {
               <Alert
                 type="info"
                 message={[
-                  '上下文 ' + t.active,
-                  '集群 ' + t.cluster,
+                  msg('上下文') + ' ' + t.active,
+                  msg('集群') + ' ' + t.cluster,
                   t.endpoint,
-                  getFieldValue('managedNamespace') ? '目标空间 ' + getFieldValue('managedNamespace') : '完整集群接入',
+                  getFieldValue('managedNamespace') ? msg('目标空间') + ' ' + getFieldValue('managedNamespace') : msg('完整集群接入'),
                 ].join(' · ')}
-                description="文件解析完成。提交后由平台验证权限，请在集群列表核对接入进度与验证结果。"
+                description={msg('文件解析完成。提交后由平台验证权限，请在集群列表核对接入进度与验证结果。')}
               />
             )
           } catch (e) {
@@ -687,18 +706,20 @@ function NamespaceOnboardForm({
   form: ReturnType<typeof Form.useForm<NamespaceOnboardForm>>[0]
   onSubmit: (values: NamespaceOnboardForm) => void
 }) {
+  const msg = useMessage()
+
   return (
     <>
       <Alert
         className="mb-4"
         type="info"
         showIcon
-        message="只接入你的命名空间"
+        message={msg('只接入你的命名空间')}
         description={
           <ul className="ml-4 list-disc text-xs">
-            <li>平台只管理这一个命名空间，不管理集群的其余部分</li>
-            <li>凭据须能读取目标命名空间对象，并在其中创建接入组件。提交时平台会先试创建并验证权限。</li>
-            <li>集群级功能（节点、CR 同步、Webhook 治理）不适用于这种接入</li>
+            <li>{msg('平台只管理这一个命名空间，不管理集群的其余部分')}</li>
+            <li>{msg('凭据须能读取目标命名空间对象，并在其中创建接入组件。提交时平台会先试创建并验证权限。')}</li>
+            <li>{msg('集群级功能（节点、CR 同步、Webhook 治理）不适用于这种接入')}</li>
           </ul>
         }
       />
@@ -706,41 +727,41 @@ function NamespaceOnboardForm({
         <FieldGrid>
           <Form.Item
             name="clusterName"
-            label="集群标识"
+            label={msg('集群标识')}
             rules={[
-              { required: true, message: '请输入集群标识' },
-              { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '请使用小写字母、数字或中划线' },
+              { required: true, message: msg('请输入集群标识') },
+              { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: msg('请使用小写字母、数字或中划线') },
             ]}
           >
             <Input prefix={<Server size={13} />} />
           </Form.Item>
-          <Form.Item name="managedNamespace" label="命名空间" rules={[{ required: true, message: '请输入要接入的命名空间' }]}>
-            <Input placeholder="你在该集群中拥有全部权限的命名空间" />
+          <Form.Item name="managedNamespace" label={msg('命名空间')} rules={[{ required: true, message: msg('请输入要接入的命名空间') }]}>
+            <Input placeholder={msg('你在该集群中拥有全部权限的命名空间')} />
           </Form.Item>
         </FieldGrid>
-        <Form.Item name="clusterDisplayName" label="集群名称" extra="可留空，留空时显示集群标识。">
+        <Form.Item name="clusterDisplayName" label={msg('集群名称')} extra={msg('可留空，留空时显示集群标识。')}>
           <Input maxLength={100} prefix={<Server size={13} />} />
         </Form.Item>
-        <Form.Item name="description" label="描述">
+        <Form.Item name="description" label={msg('描述')}>
           <Input maxLength={128} showCount />
         </Form.Item>
         <Form.Item
           name="kubeConfig"
           label="KubeConfig"
           rules={[
-            { required: true, message: '请输入 KubeConfig' },
+            { required: true, message: msg('请输入 KubeConfig') },
             {
               validator: async (_, text) => {
                 if (text) {
-                  if (new Blob([text]).size > 1024 * 1024) throw new Error('文件不能超过 1 MiB')
+                  if (new Blob([text]).size > 1024 * 1024) throw new Error(msg('文件不能超过 1 MiB'))
                   kubeTarget(text)
                 }
               },
             },
           ]}
-          extra="平台会保存这份凭据用于访问该命名空间，请确认它属于你愿意交由平台持有的账号。"
+          extra={msg('平台会保存这份凭据用于访问该命名空间，请确认它属于你愿意交由平台持有的账号。')}
         >
-          <Input.TextArea rows={8} className="font-mono" placeholder="粘贴 KubeConfig 内容" />
+          <Input.TextArea rows={8} className="font-mono" placeholder={msg('粘贴 KubeConfig 内容')} />
         </Form.Item>
         <KubeFile load={(text) => form.setFieldValue('kubeConfig', text)} />
       </Form>
@@ -749,41 +770,43 @@ function NamespaceOnboardForm({
 }
 
 function PushOnboardForm({ form, onSubmit }: { form: ReturnType<typeof Form.useForm<PushForm>>[0]; onSubmit: (values: PushForm) => void }) {
+  const msg = useMessage()
+
   return (
     <>
       <Alert
         className="mb-4"
         type="warning"
         showIcon
-        message="平台会在目标集群中创建以下资源，需要该集群的管理员 KubeConfig"
+        message={msg('平台会在目标集群中创建以下资源，需要该集群的管理员 KubeConfig')}
         description={
           <ul className="ml-4 list-disc text-xs">
-            <li>KubeCube 的 CRD、命名空间与 ClusterRole/ClusterRoleBinding</li>
-            <li>warden 的 Secret、ConfigMap 与 Deployment</li>
-            <li>依赖安装 Job、warden Service 与校验 Webhook</li>
+            <li>{msg('KubeCube 的 CRD、命名空间与 ClusterRole/ClusterRoleBinding')}</li>
+            <li>{msg('warden 的 Secret、ConfigMap 与 Deployment')}</li>
+            <li>{msg('依赖安装 Job、warden Service 与校验 Webhook')}</li>
           </ul>
         }
       />
       <Form form={form} layout="vertical" initialValues={{ networkType: 'cilium' }} onFinish={onSubmit}>
         <FieldGrid>
-          <Form.Item name="clusterDisplayName" label="集群名称" extra="可留空，留空时显示集群标识。">
+          <Form.Item name="clusterDisplayName" label={msg('集群名称')} extra={msg('可留空，留空时显示集群标识。')}>
             <Input maxLength={100} prefix={<Server size={13} />} />
           </Form.Item>
           <Form.Item
             name="clusterName"
-            label="集群标识"
+            label={msg('集群标识')}
             rules={[
-              { required: true, message: '请输入集群标识' },
-              { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '请使用小写字母、数字或中划线' },
+              { required: true, message: msg('请输入集群标识') },
+              { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: msg('请使用小写字母、数字或中划线') },
             ]}
           >
             <Input />
           </Form.Item>
         </FieldGrid>
-        <Form.Item name="description" label="描述">
+        <Form.Item name="description" label={msg('描述')}>
           <Input maxLength={128} showCount />
         </Form.Item>
-        <Form.Item name="networkType" label="网络类型" rules={[{ required: true, message: '请选择网络类型' }]}>
+        <Form.Item name="networkType" label={msg('网络类型')} rules={[{ required: true, message: msg('请选择网络类型') }]}>
           <Select
             showSearch
             options={['cilium', 'calico', 'flannel', 'kube-ovn'].map((value) => ({ label: value, value }))}
@@ -794,19 +817,19 @@ function PushOnboardForm({ form, onSubmit }: { form: ReturnType<typeof Form.useF
           name="kubeConfig"
           label="KubeConfig"
           rules={[
-            { required: true, message: '请输入 KubeConfig' },
+            { required: true, message: msg('请输入 KubeConfig') },
             {
               validator: async (_, text) => {
                 if (text) {
-                  if (new Blob([text]).size > 1024 * 1024) throw new Error('文件不能超过 1 MiB')
+                  if (new Blob([text]).size > 1024 * 1024) throw new Error(msg('文件不能超过 1 MiB'))
                   kubeTarget(text)
                 }
               },
             },
           ]}
-          extra="平台会保存这份凭据用于持续访问该集群，请确认它属于你愿意交由平台持有的账号。"
+          extra={msg('平台会保存这份凭据用于持续访问该集群，请确认它属于你愿意交由平台持有的账号。')}
         >
-          <Input.TextArea rows={8} className="font-mono" placeholder="粘贴 KubeConfig 内容" />
+          <Input.TextArea rows={8} className="font-mono" placeholder={msg('粘贴 KubeConfig 内容')} />
         </Form.Item>
         <KubeFile load={(text) => form.setFieldValue('kubeConfig', text)} />
       </Form>
@@ -815,6 +838,8 @@ function PushOnboardForm({ form, onSubmit }: { form: ReturnType<typeof Form.useF
 }
 
 function RegisterOnboardPanel({ clusterName, onClusterName }: { clusterName: string; onClusterName: (value: string) => void }) {
+  const msg = useMessage()
+
   const name = clusterName.trim()
   // The issued command is stored with the name it was minted for rather than
   // being cleared by an effect: the pivot bound that token to that one cluster
@@ -830,7 +855,7 @@ function RegisterOnboardPanel({ clusterName, onClusterName }: { clusterName: str
     try {
       setIssued({ forName: name, command: await clusterInstallApi.mintCommand(name) })
     } catch (error) {
-      void message.error(error instanceof Error ? error.message : '生成接入命令失败')
+      void message.error(error instanceof Error ? error.message : msg('生成接入命令失败'))
     } finally {
       setPending(false)
     }
@@ -840,9 +865,9 @@ function RegisterOnboardPanel({ clusterName, onClusterName }: { clusterName: str
     if (!live) return
     try {
       await navigator.clipboard.writeText(live.command)
-      void message.success('接入命令已复制')
+      void message.success(msg('接入命令已复制'))
     } catch {
-      void message.error('复制失败，请手动选择命令文本')
+      void message.error(msg('复制失败，请手动选择命令文本'))
     }
   }
 
@@ -855,15 +880,15 @@ function RegisterOnboardPanel({ clusterName, onClusterName }: { clusterName: str
         className="mb-4"
         type="info"
         showIcon
-        message="在目标集群执行接入命令，由该集群的 warden 主动注册"
-        description="平台不接受也不保存管理员凭据：注册时用的是一次性令牌，注册后平台只持有集群内创建的受限 ServiceAccount。"
+        message={msg('在目标集群执行接入命令，由该集群的 warden 主动注册')}
+        description={msg('平台不接受也不保存管理员凭据：注册时用的是一次性令牌，注册后平台只持有集群内创建的受限 ServiceAccount。')}
       />
       <Form layout="vertical">
-        <Form.Item label="集群标识" extra="平台按它识别集群；令牌与它绑定，只对这一个集群有效。">
+        <Form.Item label={msg('集群标识')} extra={msg('平台按它识别集群；令牌与它绑定，只对这一个集群有效。')}>
           <Input
             value={clusterName}
             maxLength={100}
-            placeholder="例如 production-shanghai"
+            placeholder={msg('例如 production-shanghai')}
             onChange={(event) => onClusterName(event.target.value)}
             prefix={<Globe size={13} />}
           />
@@ -873,13 +898,13 @@ function RegisterOnboardPanel({ clusterName, onClusterName }: { clusterName: str
       {live ? (
         <>
           <div className="mb-2 flex items-center justify-between gap-2">
-            <Typography.Text strong>接入命令</Typography.Text>
+            <Typography.Text strong>{msg('接入命令')}</Typography.Text>
             <div className="flex items-center gap-2">
               <Button size="small" onClick={() => setIssued(undefined)}>
-                重新生成
+                {msg('重新生成')}
               </Button>
               <Button size="small" type="primary" icon={<Copy size={13} />} onClick={() => void copy()}>
-                复制
+                {msg('复制')}
               </Button>
             </div>
           </div>
@@ -890,18 +915,18 @@ function RegisterOnboardPanel({ clusterName, onClusterName }: { clusterName: str
             className="mb-4"
             type="warning"
             showIcon
-            message={`命令只显示这一次，${formatExpiry(live.expiresAt)}内有效，且只能使用一次`}
-            description="它携带的令牌平台只保存摘要。关闭本窗口后无法再取回，需要重新生成一条。"
+            message={msg('命令只显示这一次，{{0}}内有效，且只能使用一次', formatExpiry(live.expiresAt))}
+            description={msg('它携带的令牌平台只保存摘要。关闭本窗口后无法再取回，需要重新生成一条。')}
           />
         </>
       ) : (
         <div className="mb-4">
           <Button type="primary" loading={pending} disabled={!name} onClick={() => void mint()}>
-            生成接入命令
+            {msg('生成接入命令')}
           </Button>
           {!name ? (
             <Typography.Text type="secondary" className="ml-3 text-xs">
-              先填写集群标识
+              {msg('先填写集群标识')}
             </Typography.Text>
           ) : null}
         </div>
@@ -915,36 +940,38 @@ function RegisterOnboardPanel({ clusterName, onClusterName }: { clusterName: str
 /** `formatExpiry` renders the token's deadline in the operator's own clock. */
 function formatExpiry(at: string): string {
   const when = new Date(at)
-  if (Number.isNaN(when.getTime())) return '有效期内'
+  if (Number.isNaN(when.getTime())) return msg('有效期内')
   const minutes = Math.max(1, Math.round((when.getTime() - Date.now()) / 60000))
-  return `${minutes} 分钟`
+  return msg('{{0}} 分钟', minutes)
 }
 function prerequisites() {
   return [
     {
       key: 'endpoint',
-      label: '成员集群 API 地址',
-      children: '不能是 127.0.0.1 或 localhost：注册会成功，但之后平台无法访问该集群。',
+      label: msg('成员集群 API 地址'),
+      children: msg('不能是 127.0.0.1 或 localhost：注册会成功，但之后平台无法访问该集群。'),
     },
     {
       key: 'single-node',
-      label: '单节点集群',
-      children: '需要先移除控制面污点，否则该集群自己的 warden 无法调度。',
+      label: msg('单节点集群'),
+      children: msg('需要先移除控制面污点，否则该集群自己的 warden 无法调度。'),
     },
     {
       key: 'firewall',
-      label: '防火墙',
-      children: '目标集群的 6443 需要对管控集群放开，注册只走它 → 平台这一个方向。',
+      label: msg('防火墙'),
+      children: msg('目标集群的 6443 需要对管控集群放开，注册只走它 → 平台这一个方向。'),
     },
     {
       key: 'pivot',
-      label: '管控集群地址',
-      children: '命令中的 PIVOT_CUBE_HOST 必须可从目标集群访问；如平台不在当前页面所在主机，请替换为实际地址。',
+      label: msg('管控集群地址'),
+      children: msg('命令中的 PIVOT_CUBE_HOST 必须可从目标集群访问；如平台不在当前页面所在主机，请替换为实际地址。'),
     },
   ]
 }
 
 function RemoveClusterModal({ cluster, onClose }: { cluster?: ClusterInfo; onClose: () => void }) {
+  const msg = useMessage()
+
   const queryClient = useQueryClient()
   // The confirm input's value is keyed by the opened cluster: remounting the
   // Input on a new cluster resets the typed name without an effect.
@@ -952,7 +979,7 @@ function RemoveClusterModal({ cluster, onClose }: { cluster?: ClusterInfo; onClo
   const removeMutation = useMutation({
     mutationFn: (name: string) => clusterApi.remove(name),
     onSuccess: async () => {
-      void message.success('集群记录已移除；若成员侧组件尚未卸载，请按上方步骤在集群中清理。')
+      void message.success(msg('集群记录已移除；若成员侧组件尚未卸载，请按上方步骤在集群中清理。'))
       setConfirmName('')
       onClose()
       await queryClient.invalidateQueries({ queryKey: ['platform-clusters'] })
@@ -962,27 +989,27 @@ function RemoveClusterModal({ cluster, onClose }: { cluster?: ClusterInfo; onClo
   const steps =
     guidance === 'push'
       ? [
-          '先迁移或删除该集群中的业务工作负载，并确认数据已备份。',
-          '卸载该集群中的 warden（平台推送接入时由 KubeCube 安装）。',
-          '卸载完成后回到本页刷新，确认平台中的集群记录已移除。',
+          msg('先迁移或删除该集群中的业务工作负载，并确认数据已备份。'),
+          msg('卸载该集群中的 warden（平台推送接入时由 KubeCube 安装）。'),
+          msg('卸载完成后回到本页刷新，确认平台中的集群记录已移除。'),
         ]
       : guidance === 'register'
         ? [
-            '先迁移或删除该集群中的业务工作负载，并确认数据已备份。',
-            '在成员集群卸载成员侧 release：helm -n kubecube-system uninstall kubecube。',
-            '卸载完成后回到本页刷新，确认平台中的集群记录已移除。',
+            msg('先迁移或删除该集群中的业务工作负载，并确认数据已备份。'),
+            msg('在成员集群卸载成员侧 release：helm -n kubecube-system uninstall kubecube。'),
+            msg('卸载完成后回到本页刷新，确认平台中的集群记录已移除。'),
           ]
         : [
-            '这条记录写入时平台还没有记录接入方式，请先确认成员侧是如何安装的。',
-            '按对应方式卸载成员侧组件（平台推送的卸载 warden，自注册的卸载成员 release）。',
-            '卸载完成后回到本页刷新，确认平台中的集群记录已移除。',
+            msg('这条记录写入时平台还没有记录接入方式，请先确认成员侧是如何安装的。'),
+            msg('按对应方式卸载成员侧组件（平台推送的卸载 warden，自注册的卸载成员 release）。'),
+            msg('卸载完成后回到本页刷新，确认平台中的集群记录已移除。'),
           ]
 
   return (
-    <Modal open={Boolean(cluster)} title="移除集群记录" width="min(620px, 94vw)" footer={null} destroyOnHidden onCancel={onClose}>
-      <Alert title="页面不会删除集群本身，也不会伪造删除结果。" type="warning" showIcon className="mb-3" />
+    <Modal open={Boolean(cluster)} title={msg('移除集群记录')} width="min(620px, 94vw)" footer={null} destroyOnHidden onCancel={onClose}>
+      <Alert title={msg('页面不会删除集群本身，也不会伪造删除结果。')} type="warning" showIcon className="mb-3" />
       <Typography.Paragraph>
-        集群：<strong>{cluster ? cluster.clusterName : ''}</strong>
+        {msg('集群：')} <strong>{cluster ? cluster.clusterName : ''}</strong>
         <Tag className="ml-2">{onboardPathLabel(cluster ? clusterOnboardMode(cluster) : '')}</Tag>
       </Typography.Paragraph>
       <ol className="ml-4 list-decimal text-sm">
@@ -998,14 +1025,14 @@ function RemoveClusterModal({ cluster, onClose }: { cluster?: ClusterInfo; onClo
           type="info"
           showIcon
           icon={<ShieldCheck size={14} />}
-          message="平台推送接入的集群记录删除后，是否清理成员侧命名空间取决于平台配置的保留策略。"
+          message={msg('平台推送接入的集群记录删除后，是否清理成员侧命名空间取决于平台配置的保留策略。')}
         />
       ) : null}
       <Typography.Text type="secondary" className="mt-3 block text-xs">
-        <Tooltip title="删除记录是平台侧的最后一步；成员侧的卸载必须先在集群中完成。">
+        <Tooltip title={msg('删除记录是平台侧的最后一步；成员侧的卸载必须先在集群中完成。')}>
           <span>
             <CircleHelp size={12} className="mr-1 inline" />
-            顺序反了会留下一个仍然在运行、但平台不再管理的成员集群。
+            {msg('顺序反了会留下一个仍然在运行、但平台不再管理的成员集群。')}
           </span>
         </Tooltip>
       </Typography.Text>
@@ -1014,7 +1041,7 @@ function RemoveClusterModal({ cluster, onClose }: { cluster?: ClusterInfo; onClo
           <Form.Item
             label={
               <span className="text-xs">
-                输入 <Typography.Text code>{cluster?.clusterName || ''}</Typography.Text> 以确认移除平台记录
+                {msg('输入')} <Typography.Text code>{cluster?.clusterName || ''}</Typography.Text> {msg('以确认移除平台记录')}
               </span>
             }
             className="mb-2"
@@ -1023,7 +1050,7 @@ function RemoveClusterModal({ cluster, onClose }: { cluster?: ClusterInfo; onClo
           </Form.Item>
         </Form>
         <div className="flex justify-end gap-2">
-          <Button onClick={onClose}>取消</Button>
+          <Button onClick={onClose}>{msg('取消')}</Button>
           <Button
             type="primary"
             danger
@@ -1031,7 +1058,7 @@ function RemoveClusterModal({ cluster, onClose }: { cluster?: ClusterInfo; onClo
             loading={removeMutation.isPending}
             onClick={() => cluster && removeMutation.mutate(cluster.clusterName)}
           >
-            移除平台记录
+            {msg('移除平台记录')}
           </Button>
         </div>
       </div>

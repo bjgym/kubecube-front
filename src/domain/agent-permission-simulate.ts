@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { AgentPermission, AgentSession, ResourceGroup } from '@/types/agent'
 import { operationsOfPermission } from './agent-permission-draft'
 import { isBaselinePermission } from './agent-permission'
@@ -147,12 +148,12 @@ export function simulatePermissions({
       effect,
       reason:
         effect === 'Deny'
-          ? '命中拒绝规则'
+          ? msg('命中拒绝规则')
           : baseline
-            ? '组默认读取命中组成员'
+            ? msg('组默认读取命中组成员')
             : permission.spec.execution === 'direct' && ['apply', 'delete', 'exec'].includes(operation)
-              ? '命中允许规则且执行环境为直接执行'
-              : '命中允许规则',
+              ? msg('命中允许规则且执行环境为直接执行')
+              : msg('命中允许规则'),
     })
   }
   const denied = matches.filter((match) => match.effect === 'Deny')
@@ -161,19 +162,22 @@ export function simulatePermissions({
     return {
       allowed: false,
       matches,
-      explanation: `拒绝规则优先：${denied.map((match) => match.name).join('、')} 命中，即使有允许规则也不能操作`,
+      explanation: msg('拒绝规则优先：{{0}} 命中，即使有允许规则也不能操作', denied.map((match) => match.name).join(msg('、'))),
     }
   }
   if (allowed.length) {
     return {
       allowed: true,
       matches,
-      explanation: `命中允许规则：${allowed.map((match) => match.name).join('、')}。真正执行时仍要满足会话工具和白名单、执行约束等条件。`,
+      explanation: msg(
+        '命中允许规则：{{0}}。真正执行时仍要满足会话工具和白名单、执行约束等条件。',
+        allowed.map((match) => match.name).join(msg('、')),
+      ),
     }
   }
   return {
     allowed: false,
     matches,
-    explanation: '当前已加载的授权中没有任何规则允许这次操作；也可能是会话工具、UID、标签或执行环境不满足。',
+    explanation: msg('当前已加载的授权中没有任何规则允许这次操作；也可能是会话工具、UID、标签或执行环境不满足。'),
   }
 }

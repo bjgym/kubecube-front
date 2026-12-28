@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 /**
  * The audit page's query defaults.
  *
@@ -12,11 +13,41 @@ export interface AuditRange {
 }
 
 export const AUDIT_RANGES: ReadonlyArray<{ key: string; label: string; hours: number }> = [
-  { key: '1h', label: '近 1 小时', hours: 1 },
-  { key: '6h', label: '近 6 小时', hours: 6 },
-  { key: '24h', label: '近 24 小时', hours: 24 },
-  { key: '7d', label: '近 7 天', hours: 24 * 7 },
-  { key: '30d', label: '近 30 天', hours: 24 * 30 },
+  {
+    key: '1h',
+    get label() {
+      return msg('近 1 小时')
+    },
+    hours: 1,
+  },
+  {
+    key: '6h',
+    get label() {
+      return msg('近 6 小时')
+    },
+    hours: 6,
+  },
+  {
+    key: '24h',
+    get label() {
+      return msg('近 24 小时')
+    },
+    hours: 24,
+  },
+  {
+    key: '7d',
+    get label() {
+      return msg('近 7 天')
+    },
+    hours: 24 * 7,
+  },
+  {
+    key: '30d',
+    get label() {
+      return msg('近 30 天')
+    },
+    hours: 24 * 30,
+  },
 ]
 
 /** The default window: the last day, which is what an operator usually reviews. */

@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 /**
  * The list controls the Vue console offered on every resource list, and which
  * the rewrite lost: a debounced search, a server-side sort, an auto refresh,
@@ -36,8 +37,8 @@ export function pruneSelection(selected: readonly string[], available: readonly 
 /** The confirmation line a batch delete shows, with the count spelled out. */
 export function batchDeleteMessage(selected: readonly string[]): string {
   const count = selected.length
-  if (!count) return '请先选择要删除的资源'
-  return `将删除已选的 ${count} 项资源，删除后无法恢复。确定继续吗？`
+  if (!count) return msg('请先选择要删除的资源')
+  return msg('将删除已选的 {{0}} 项资源，删除后无法恢复。确定继续吗？', count)
 }
 
 /**

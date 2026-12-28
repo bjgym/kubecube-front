@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 // Display formatting shared by the views. Pure functions only, so the copy rules are
 // unit-testable without mounting a component.
 import type { ConnectivityPorts, ExposureEntry, PortRange, WorkloadRef } from './types'
@@ -10,35 +11,35 @@ export function formatPortRange(range: PortRange): string {
 /** Render the allowed connectivity of one pair: `TCP 80, 443-445；全部端口`. */
 export function formatPorts(ports: ConnectivityPorts[] | undefined): string {
   if (!ports || ports.length === 0) {
-    return '无'
+    return msg('无')
   }
   const parts = ports.map((entry) => {
-    const protocol = entry.protocol === '*' ? '全部协议' : entry.protocol || 'TCP'
+    const protocol = entry.protocol === '*' ? msg('全部协议') : entry.protocol || 'TCP'
     if (entry.allPorts) {
-      return `${protocol} 全部端口`
+      return msg('{{0}} 全部端口', protocol)
     }
-    if (!entry.ports?.length) return '无'
+    if (!entry.ports?.length) return msg('无')
     return `${protocol} ${entry.ports.map(formatPortRange).join(', ')}`
   })
-  return parts.join('；')
+  return parts.join(msg('；'))
 }
 
 /** Render a workload identity as `Kind 命名空间/名称`. */
 export function formatWorkload(ref: WorkloadRef | null | undefined): string {
   if (!ref) {
-    return '未知'
+    return msg('未知')
   }
-  const kind = ref.kind || '工作负载'
+  const kind = ref.kind || msg('工作负载')
   if (!ref.namespace) {
-    return `${kind} ${ref.name || '未知'}`
+    return `${kind} ${ref.name || msg('未知')}`
   }
-  return `${kind} ${ref.namespace}/${ref.name || '未知'}`
+  return `${kind} ${ref.namespace}/${ref.name || msg('未知')}`
 }
 
 /** Render a label selector map as `k=v, k2=v2`; empty maps are the whole-scope selector. */
 export function formatLabelSelector(labels: Record<string, string> | undefined): string {
   if (!labels || Object.keys(labels).length === 0) {
-    return '全部'
+    return msg('全部')
   }
   return Object.entries(labels)
     .sort(([left], [right]) => left.localeCompare(right))
@@ -56,8 +57,8 @@ export function formatDigest(value: string, length = 16): string {
 
 /** One-line selector summary for a NetworkPolicy list row. */
 export function formatPolicySelector(summary: { podSelector: string; policyTypes: string[] }): string {
-  const selector = summary.podSelector || '全部 Pod'
-  const types = summary.policyTypes.length > 0 ? summary.policyTypes.join(' / ') : '未声明'
+  const selector = summary.podSelector || msg('全部 Pod')
+  const types = summary.policyTypes.length > 0 ? summary.policyTypes.join(' / ') : msg('未声明')
   return `${selector} · ${types}`
 }
 
@@ -65,16 +66,16 @@ export function formatPolicySelector(summary: { podSelector: string; policyTypes
 export function formatExposureEntry(entry: ExposureEntry): string {
   let target: string
   if (entry.entireCluster) {
-    target = '整个集群'
+    target = msg('整个集群')
   } else {
     const parts: string[] = []
     if (entry.namespaceLabel) {
-      parts.push(`命名空间标签 ${formatLabelSelector(entry.namespaceLabel)}`)
+      parts.push(msg('命名空间标签 {{0}}', formatLabelSelector(entry.namespaceLabel)))
     }
     if (entry.podLabel) {
-      parts.push(`Pod 标签 ${formatLabelSelector(entry.podLabel)}`)
+      parts.push(msg('Pod 标签 {{0}}', formatLabelSelector(entry.podLabel)))
     }
-    target = parts.length > 0 ? parts.join(' / ') : '无法解释的来源'
+    target = parts.length > 0 ? parts.join(' / ') : msg('无法解释的来源')
   }
   return `${target} · ${formatPorts(entry.ports)}`
 }

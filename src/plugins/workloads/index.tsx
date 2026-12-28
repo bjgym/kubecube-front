@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Cloud, FileCode2, HardDrive, KeyRound, Network, Package, Workflow } from 'lucide-react'
 import { NavGroup, NavItem } from '../shared'
@@ -45,14 +46,14 @@ export const workloadsPlugin: Plugin.Object<void> = {
       id: 'ctrl-cloud-env',
       order: 20,
       area: 'control',
-      component: (navProps) => <NavGroup navProps={navProps} label="云环境" icon={Cloud} />,
+      component: (navProps) => <NavGroup navProps={navProps} label={msg('云环境')} icon={Cloud} />,
     })
     ctx.ui.place('nav.menu', {
       id: 'ctrl-workloads',
       order: 20,
       area: 'control',
       parentId: 'ctrl-cloud-env',
-      component: (navProps) => <NavGroup navProps={navProps} label="工作负载" icon={Workflow} />,
+      component: (navProps) => <NavGroup navProps={navProps} label={msg('工作负载')} icon={Workflow} />,
     })
     for (const [key, label] of WORKLOADS) {
       ctx.ui.place('nav.menu', {
@@ -72,7 +73,7 @@ export const workloadsPlugin: Plugin.Object<void> = {
       order: 30,
       area: 'control',
       parentId: 'ctrl-cloud-env',
-      component: (navProps) => <NavGroup navProps={navProps} label="服务与发现" icon={Network} />,
+      component: (navProps) => <NavGroup navProps={navProps} label={msg('服务与发现')} icon={Network} />,
     })
     for (const [key, label] of NETWORK_RESOURCES) {
       ctx.ui.place('nav.menu', {
@@ -95,7 +96,7 @@ export const workloadsPlugin: Plugin.Object<void> = {
       label: '存储声明',
       path: '/control/persistentvolumeclaims/list',
       component: (navProps) => (
-        <NavItem navProps={navProps} path="/control/persistentvolumeclaims/list" label="存储声明" icon={HardDrive} />
+        <NavItem navProps={navProps} path="/control/persistentvolumeclaims/list" label={msg('存储声明')} icon={HardDrive} />
       ),
     })
     ctx.ui.place('nav.menu', {
@@ -103,7 +104,7 @@ export const workloadsPlugin: Plugin.Object<void> = {
       order: 50,
       area: 'control',
       parentId: 'ctrl-cloud-env',
-      component: (navProps) => <NavGroup navProps={navProps} label="配置中心" icon={KeyRound} />,
+      component: (navProps) => <NavGroup navProps={navProps} label={msg('配置中心')} icon={KeyRound} />,
     })
     for (const [key, label] of CONFIG_RESOURCES) {
       ctx.ui.place('nav.menu', {

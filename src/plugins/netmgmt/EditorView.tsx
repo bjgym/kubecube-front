@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { Alert, Button, Checkbox, Collapse, Input, Modal, Popconfirm, Space, Tag, Typography } from 'antd'
 import { ArrowLeft, Download, FlaskConical, ShieldCheck } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
@@ -54,6 +55,8 @@ interface EditorProps {
 }
 
 export function EditorView(props: EditorProps) {
+  const msg = useMessage()
+
   const { api, cluster, launch, onBack } = props
   const [revision, setRevision] = useState(0)
   const detail = useQuery({
@@ -64,10 +67,10 @@ export function EditorView(props: EditorProps) {
     refetchOnReconnect: false,
     gcTime: 0,
   })
-  if (!launch) return <Button onClick={onBack}>从策略列表选择操作</Button>
+  if (!launch) return <Button onClick={onBack}>{msg('从策略列表选择操作')}</Button>
   return (
     <>
-      {detail.isError && !detail.data ? <Button onClick={onBack}>返回策略列表</Button> : null}
+      {detail.isError && !detail.data ? <Button onClick={onBack}>{msg('返回策略列表')}</Button> : null}
       <StateBlock
         loading={detail.isLoading}
         error={!detail.data && detail.error ? classifyFailure(detail.error) : null}
@@ -88,7 +91,12 @@ export function EditorView(props: EditorProps) {
         ) : null}
       </StateBlock>
       {detail.data && detail.isError ? (
-        <Alert type="warning" showIcon title="未能重新加载策略，原草稿已保留。" description={classifyFailure(detail.error).message} />
+        <Alert
+          type="warning"
+          showIcon
+          title={msg('未能重新加载策略，原草稿已保留。')}
+          description={classifyFailure(detail.error).message}
+        />
       ) : null}
     </>
   )
@@ -130,7 +138,11 @@ function downloadReview(cluster: string, review: Review) {
   setTimeout(() => URL.revokeObjectURL(url), 30000)
 }
 
-const labels = { create: '创建', update: '更新', delete: '删除' }
+const labels = {
+  create: { title: '创建网络策略', preview: '创建前预览', submit: '确认创建策略' },
+  update: { title: '更新网络策略', preview: '更新前预览', submit: '确认更新策略' },
+  delete: { title: '删除网络策略', preview: '删除前预览', submit: '确认删除策略' },
+}
 
 function EditorSession({
   api,
@@ -148,6 +160,8 @@ function EditorSession({
   onWriting,
   onReload,
 }: EditorProps & { launch: EditorLaunch; initial: PolicyDetail | null; onReload: () => Promise<void> }) {
+  const msg = useMessage()
+
   const { namespace } = launch
   // Keep the initial identity and draft together. A background refetch must not rebase the draft.
   const [original] = useState(initial)
@@ -264,7 +278,7 @@ function EditorSession({
     }
     const converted = draftFromObject(rawCandidate.candidate, namespace)
     if (converted.unrepresentable.length) {
-      setErrors([`表单无法保留 ${converted.unrepresentable.join('、')}，请继续使用 JSON 模式。`])
+      setErrors([msg('表单无法保留 {{0}}，请继续使用 JSON 模式。', converted.unrepresentable.join(msg('、')))])
       return
     }
     invalidate()
@@ -364,10 +378,10 @@ function EditorSession({
   const download = review ? (
     <Space wrap size="small">
       <Button size="small" onClick={() => setRecordText(JSON.stringify(reviewRecord(cluster, review), null, 2))}>
-        查看变更记录
+        {msg('查看变更记录')}
       </Button>
       <Button size="small" icon={<Download size={14} />} onClick={() => downloadReview(cluster, review)}>
-        {review.request.operation === 'create' ? '导出变更记录' : '导出回滚材料'}
+        {review.request.operation === 'create' ? msg('导出变更记录') : msg('导出回滚材料')}
       </Button>
     </Space>
   ) : null
@@ -400,23 +414,23 @@ function EditorSession({
       disabled={disabled}
       onClick={guided || expertEdits ? undefined : toWizard}
     >
-      工作负载向导
+      {msg('工作负载向导')}
     </Button>
   )
   return (
     <section ref={editorPanel} className="grid min-w-0 scroll-mt-4 grid-cols-1 gap-4" data-testid="editor-view">
       <Modal
         open={!!recordText}
-        title="完整变更记录"
+        title={msg('完整变更记录')}
         width={780}
         onCancel={() => setRecordText('')}
-        footer={<Button onClick={() => setRecordText('')}>关闭</Button>}
+        footer={<Button onClick={() => setRecordText('')}>{msg('关闭')}</Button>}
       >
         <Typography.Paragraph copyable={{ text: recordText }}>
-          可复制或选中全部内容，保存本次预览的对象、影响和版本信息。
+          {msg('可复制或选中全部内容，保存本次预览的对象、影响和版本信息。')}
         </Typography.Paragraph>
         <Input.TextArea
-          aria-label="完整变更记录 JSON"
+          aria-label={msg('完整变更记录 JSON')}
           readOnly
           rows={16}
           value={recordText}
@@ -425,20 +439,24 @@ function EditorSession({
         />
       </Modal>
       <div className="flex flex-wrap items-center gap-2">
-        <Typography.Text strong>{labels[mode]}网络策略</Typography.Text>
+        <Typography.Text strong>{msg(labels[mode].title)}</Typography.Text>
         <Tag>
           {namespace}
           {displayedName ? '/' + displayedName : ''}
         </Tag>
-        {displayedVersion ? <Tag>原版本 {displayedVersion}</Tag> : null}
+        {displayedVersion ? (
+          <Tag>
+            {msg('原版本')} {displayedVersion}
+          </Tag>
+        ) : null}
         {unsaved || result ? (
           <Popconfirm
             disabled={!unsaved}
-            title="放弃当前草稿？"
-            description="点击上方的“返回网络策略”可以保留草稿。"
-            okText="放弃并返回"
+            title={msg('放弃当前草稿？')}
+            description={msg('点击上方的“返回网络策略”可以保留草稿。')}
+            okText={msg('放弃并返回')}
             okButtonProps={{ danger: true }}
-            cancelText="继续编辑"
+            cancelText={msg('继续编辑')}
             onConfirm={onBack}
           >
             <Button
@@ -449,12 +467,12 @@ function EditorSession({
               icon={unsaved ? undefined : <ArrowLeft size={14} />}
               onClick={unsaved ? undefined : onBack}
             >
-              {unsaved ? '放弃草稿' : '返回策略列表'}
+              {unsaved ? msg('放弃草稿') : msg('返回策略列表')}
             </Button>
           </Popconfirm>
         ) : null}
       </div>
-      {readOnly ? <Alert type="warning" showIcon title="命名空间视图只读，请在集群视图中操作。" /> : null}
+      {readOnly ? <Alert type="warning" showIcon title={msg('命名空间视图只读，请在集群视图中操作。')} /> : null}
       {result && review ? (
         <WriteResultPanel
           response={result}
@@ -464,10 +482,10 @@ function EditorSession({
             <>
               {result.deletionState !== 'deleted' ? (
                 <Button type="primary" onClick={() => onInspect(review.request.target)}>
-                  重新读取策略
+                  {msg('重新读取策略')}
                 </Button>
               ) : null}
-              {reviewPath ? <Button onClick={reviewPath}>复核原连通路径</Button> : null}
+              {reviewPath ? <Button onClick={reviewPath}>{msg('复核原连通路径')}</Button> : null}
               {download}
               {canPreviewAgain(describeWriteOutcome(result, mode)) ? (
                 <Button
@@ -477,7 +495,7 @@ function EditorSession({
                     setReview(null)
                   }}
                 >
-                  返回编辑
+                  {msg('返回编辑')}
                 </Button>
               ) : null}
             </>
@@ -489,8 +507,8 @@ function EditorSession({
             <Alert
               type="warning"
               showIcon
-              title={`删除 ${namespace}/${name} 后无法自动恢复`}
-              description="删除策略可能使原本隔离的 Pod 对外开放，也可能移除其他服务依赖的访问许可。请预览后保存回滚材料。"
+              title={msg('删除 {{0}}/{{1}} 后无法自动恢复', namespace, name)}
+              description={msg('删除策略可能使原本隔离的 Pod 对外开放，也可能移除其他服务依赖的访问许可。请预览后保存回滚材料。')}
             />
           ) : (
             <>
@@ -498,10 +516,10 @@ function EditorSession({
                 {showWizard ? (
                   expertEdits ? (
                     <Popconfirm
-                      title="放弃专业编辑并返回上次的向导？"
-                      description="当前表单或 JSON 修改将被清除。"
-                      okText="返回向导"
-                      cancelText="继续编辑"
+                      title={msg('放弃专业编辑并返回上次的向导？')}
+                      description={msg('当前表单或 JSON 修改将被清除。')}
+                      okText={msg('返回向导')}
+                      cancelText={msg('继续编辑')}
                       onConfirm={toWizard}
                     >
                       {wizardButton}
@@ -517,7 +535,7 @@ function EditorSession({
                   type={!guided && raw === null ? 'primary' : 'default'}
                   onClick={!guided && raw === null ? undefined : toForm}
                 >
-                  表单模式
+                  {msg('表单模式')}
                 </Button>
                 <Button
                   size="small"
@@ -526,19 +544,21 @@ function EditorSession({
                   type={raw !== null ? 'primary' : 'default'}
                   onClick={raw !== null ? undefined : () => toExpert(true)}
                 >
-                  JSON 模式
+                  {msg('JSON 模式')}
                 </Button>
                 {replacing ? (
-                  <Typography.Text type="secondary">替换仅修改指定规则。需要编辑其他字段时，请从策略清单打开原策略。</Typography.Text>
+                  <Typography.Text type="secondary">
+                    {msg('替换仅修改指定规则。需要编辑其他字段时，请从策略清单打开原策略。')}
+                  </Typography.Text>
                 ) : expertBlocked ? (
                   <>
                     <Typography.Text type="secondary">
-                      {wizard.loading ? '正在核对选择范围。' : '请补全向导后切换模式，或清空向导重新填写。'}
+                      {wizard.loading ? msg('正在核对选择范围。') : msg('请补全向导后切换模式，或清空向导重新填写。')}
                     </Typography.Text>
                     <Popconfirm
-                      title="清空向导中的输入和预览？"
-                      okText="确认清空"
-                      cancelText="保留输入"
+                      title={msg('清空向导中的输入和预览？')}
+                      okText={msg('确认清空')}
+                      cancelText={msg('保留输入')}
                       okButtonProps={{ danger: true }}
                       onConfirm={() => {
                         invalidate()
@@ -548,7 +568,7 @@ function EditorSession({
                       }}
                     >
                       <Button type="link" size="small" disabled={disabled}>
-                        清空向导
+                        {msg('清空向导')}
                       </Button>
                     </Popconfirm>
                   </>
@@ -558,8 +578,11 @@ function EditorSession({
                 <PolicyWizard wizard={wizard} disabled={disabled} onChange={editedDraft} onRefresh={invalidate} />
               ) : raw !== null ? (
                 <Section
-                  title="策略 JSON"
-                  description={`目标命名空间为 ${namespace}，留空时自动补全 metadata.namespace。原属主由服务端保留，不能新增或更改 metadata.ownerReferences。`}
+                  title={msg('策略 JSON')}
+                  description={msg(
+                    '目标命名空间为 {{0}}，留空时自动补全 metadata.namespace。原属主由服务端保留，不能新增或更改 metadata.ownerReferences。',
+                    namespace,
+                  )}
                   className="grid grid-cols-1 gap-2 [overflow-wrap:anywhere]"
                 >
                   {parsed?.unrepresentable.length ? (
@@ -567,8 +590,8 @@ function EditorSession({
                       className="min-w-0 max-sm:!p-3"
                       type="info"
                       showIcon
-                      title="已使用 JSON 保留表单无法表示的字段"
-                      description={parsed.unrepresentable.join('、')}
+                      title={msg('已使用 JSON 保留表单无法表示的字段')}
+                      description={parsed.unrepresentable.join(msg('、'))}
                     />
                   ) : null}
                   <Input.TextArea
@@ -606,7 +629,7 @@ function EditorSession({
               items={[
                 {
                   key: 'summary',
-                  label: '核对选择器、规则与匹配的 Pod',
+                  label: msg('核对选择器、规则与匹配的 Pod'),
                   children: (
                     <div className="grid min-w-0 grid-cols-1 gap-2">
                       <PolicySummary object={edited} />
@@ -617,14 +640,14 @@ function EditorSession({
                         namespace={namespace}
                         onInspect={busy ? undefined : onInspect}
                       />
-                      <JsonBlock title="策略 JSON" value={edited} />
+                      <JsonBlock title={msg('策略 JSON')} value={edited} />
                     </div>
                   ),
                 },
               ]}
             />
           ) : edited ? (
-            <Section title={mode === 'delete' ? '将删除的规则' : '当前规则摘要'}>
+            <Section title={mode === 'delete' ? msg('将删除的规则') : msg('当前规则摘要')}>
               <PolicyReach api={api} object={edited} cluster={cluster} namespace={namespace} />
               <PolicySummary object={edited} />
               <Collapse
@@ -633,7 +656,7 @@ function EditorSession({
                 items={[
                   {
                     key: 'matches',
-                    label: '查看当前匹配的 Pod 与其他适用策略',
+                    label: msg('查看当前匹配的 Pod 与其他适用策略'),
                     children: (
                       <TargetList
                         api={api}
@@ -652,7 +675,7 @@ function EditorSession({
             <Alert
               type="warning"
               showIcon
-              title="请检查以下内容"
+              title={msg('请检查以下内容')}
               description={
                 <ul className="m-0 pl-5">
                   {errors.map((error, i) => (
@@ -672,18 +695,18 @@ function EditorSession({
                 failure.requiresReload && name ? (
                   <Space wrap>
                     <Button size="small" onClick={() => onInspect({ namespace, name })}>
-                      读取最新策略
+                      {msg('读取最新策略')}
                     </Button>
                     {launch.mode !== 'create' ? (
                       <Popconfirm
-                        title={`按最新版本重新加载 ${namespace}/${name}？`}
-                        description="将清除当前草稿和预览。"
-                        okText="重新加载"
-                        cancelText="保留草稿"
+                        title={msg('按最新版本重新加载 {{0}}/{{1}}？', namespace, name)}
+                        description={msg('将清除当前草稿和预览。')}
+                        okText={msg('重新加载')}
+                        cancelText={msg('保留草稿')}
                         onConfirm={onReload}
                       >
                         <Button size="small" disabled={disabled}>
-                          按最新版重置
+                          {msg('按最新版重置')}
                         </Button>
                       </Popconfirm>
                     ) : null}
@@ -700,13 +723,13 @@ function EditorSession({
               disabled={readOnly || writing || !active || previewBlocked}
               onClick={() => void runPreview()}
             >
-              预览影响
+              {msg('预览影响')}
             </Button>
-            <Typography.Text type="secondary">先模拟提交并分析整个集群，此步不会保存变更。</Typography.Text>
+            <Typography.Text type="secondary">{msg('先模拟提交并分析整个集群，此步不会保存变更。')}</Typography.Text>
           </Space>
           {review ? (
             <div ref={previewPanel} className="min-w-0 scroll-mt-4">
-              <Section title={labels[review.request.operation] + '前预览'} extra={download} className="grid min-w-0 grid-cols-1 gap-3">
+              <Section title={msg(labels[review.request.operation].preview)} extra={download} className="grid min-w-0 grid-cols-1 gap-3">
                 <ImpactPreview
                   preview={review.response}
                   operation={review.request.operation}
@@ -729,8 +752,8 @@ function EditorSession({
                     onChange={(event) => setConfirmed(event.target.checked)}
                   >
                     {review.request.operation === 'delete'
-                      ? '我已保存变更前对象，核对访问变化并确认删除 ' + namespace + '/' + review.request.target.name
-                      : '已确认这些访问可以中断'}
+                      ? msg('我已保存变更前对象，核对访问变化并确认删除') + ' ' + namespace + '/' + review.request.target.name
+                      : msg('已确认这些访问可以中断')}
                   </Checkbox>
                 ) : null}
                 <Space wrap>
@@ -745,7 +768,7 @@ function EditorSession({
                       }
                     }}
                   >
-                    {mode === 'delete' ? '取消删除' : '返回编辑'}
+                    {mode === 'delete' ? msg('取消删除') : msg('返回编辑')}
                   </Button>
                   <Button
                     type="primary"
@@ -755,7 +778,7 @@ function EditorSession({
                     loading={writing}
                     onClick={() => void runWrite()}
                   >
-                    确认{labels[review.request.operation]}策略
+                    {msg(labels[review.request.operation].submit)}
                   </Button>
                   <Typography.Text type="secondary">
                     {cluster} / {review.request.target.namespace} / {review.request.target.name}

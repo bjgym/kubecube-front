@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { Alert, AutoComplete, Button, Input, Select, Space, Typography } from 'antd'
 import { ArrowLeftRight, Search, Plus } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
@@ -39,6 +40,8 @@ export function ExplainView({
   onChangePath?: () => void
   onResult?: (result: ExplainResponse) => void
 }) {
+  const msg = useMessage()
+
   const scopeNamespace = namespace?.trim() || selectedNamespace
   const [form, setForm] = useState(() => diagnosisForm(scopeNamespace, seed))
   const [submitted, setSubmitted] = useState<ExplainQueryParams | null>(null)
@@ -120,48 +123,48 @@ export function ExplainView({
             <div className="grid min-w-0 grid-cols-1 items-start gap-3 @min-[520px]:grid-cols-2 @min-[790px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_94px_120px]">
               <WorkloadFields
                 manual={manual || candidates.isError}
-                label="来源"
+                label={msg('来源')}
                 value={form.from}
                 workloads={workloads}
                 onChange={(from) => change({ from })}
               />
               <WorkloadFields
                 manual={manual || candidates.isError}
-                label="目标"
+                label={msg('目标')}
                 value={form.to}
                 workloads={workloads}
                 onChange={(to) => change({ to })}
               />
-              <Field label="协议">
+              <Field label={msg('协议')}>
                 <Select
-                  aria-label="诊断协议"
+                  aria-label={msg('诊断协议')}
                   value={form.protocol}
                   options={protocols.map((protocol) => ({ value: protocol, label: protocol }))}
                   onChange={(protocol) => change({ protocol })}
                 />
               </Field>
-              <Field label="目标端口">
+              <Field label={msg('目标端口')}>
                 <Input
-                  aria-label="目标端口"
+                  aria-label={msg('目标端口')}
                   value={form.port}
-                  placeholder="数字或名称"
+                  placeholder={msg('数字或名称')}
                   onChange={(event) => change({ port: event.target.value })}
                 />
               </Field>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Button size="small" type="link" icon={<ArrowLeftRight size={14} />} onClick={() => change({ from: form.to, to: form.from })}>
-                交换两端
+                {msg('交换两端')}
               </Button>
               {candidates.isError ? (
-                <span className="text-xs text-ink-sub">暂时无法读取候选，请手动填写工作负载信息。</span>
+                <span className="text-xs text-ink-sub">{msg('暂时无法读取候选，请手动填写工作负载信息。')}</span>
               ) : (
                 <Button size="small" type="text" onClick={() => setManual(!manual)}>
-                  {manual ? '收起详细条件' : '手动输入类型和命名空间'}
+                  {manual ? msg('收起详细条件') : msg('手动输入类型和命名空间')}
                 </Button>
               )}
               <Button className="ml-auto" type="primary" htmlType="submit" loading={explanation.isFetching} icon={<Search size={14} />}>
-                {submitted ? '重新诊断' : '诊断'}
+                {submitted ? msg('重新诊断') : msg('诊断')}
               </Button>
             </div>
             {validation ? <Alert type="warning" showIcon title={validation} /> : null}
@@ -169,11 +172,11 @@ export function ExplainView({
               {fromNs && toNs ? (
                 <Typography.Text type="secondary">
                   {crossNamespace
-                    ? '跨空间路径将使用集群级分析，需要读取集群范围内的相关资源。'
-                    : '仅分析命名空间 ' + fromNs + ' 内的可见资源。'}
+                    ? msg('跨空间路径将使用集群级分析，需要读取集群范围内的相关资源。')
+                    : msg('仅分析命名空间 {{0}} 内的可见资源。', fromNs)}
                 </Typography.Text>
               ) : null}
-              {stale ? <StatusBadge tone="warning">条件已变更，请重新诊断</StatusBadge> : null}
+              {stale ? <StatusBadge tone="warning">{msg('条件已变更，请重新诊断')}</StatusBadge> : null}
             </div>
           </form>
         </PanelBody>
@@ -183,7 +186,7 @@ export function ExplainView({
         <StateBlock
           loading={explanation.isFetching}
           error={explanation.error ? diagnosisFailure(explanation.error) : null}
-          loadingText="正在诊断连通路径"
+          loadingText={msg('正在诊断连通路径')}
           minHeight={100}
           onRetry={submit}
         >
@@ -207,6 +210,8 @@ function WorkloadFields({
   workloads: WorkloadRef[]
   onChange: (workload: WorkloadRef) => void
 }) {
+  const msg = useMessage()
+
   const namespaces = [...new Set(workloads.map((w) => w.namespace))].sort()
   const options = workloads
     .filter(
@@ -219,20 +224,20 @@ function WorkloadFields({
     <div className="grid min-w-0 grid-cols-1 gap-2">
       {manual ? (
         <>
-          <Field label={label + '命名空间'} className="grid-cols-1">
+          <Field label={msg('{{0}}命名空间', label)} className="grid-cols-1">
             <AutoComplete
               className="min-w-0 w-full"
-              aria-label={label + '命名空间'}
+              aria-label={msg('{{0}}命名空间', label)}
               value={value.namespace}
-              placeholder="选择或填写命名空间"
+              placeholder={msg('选择或填写命名空间')}
               options={namespaces.filter((name) => name.includes(value.namespace.trim())).map((name) => ({ value: name }))}
               onChange={(namespace) => onChange({ ...value, namespace: namespace ?? '' })}
               allowClear
             />
           </Field>
-          <Field label={label + '类型'} className="grid-cols-1">
+          <Field label={msg('{{0}}类型', label)} className="grid-cols-1">
             <Select
-              aria-label={label + '类型'}
+              aria-label={msg('{{0}}类型', label)}
               value={value.kind}
               options={kinds.map((kind) => ({ value: kind, label: kind }))}
               onChange={(kind) => onChange({ ...value, kind })}
@@ -240,12 +245,12 @@ function WorkloadFields({
           </Field>
         </>
       ) : null}
-      <Field label={label + '工作负载'} className="grid-cols-1">
+      <Field label={msg('{{0}}工作负载', label)} className="grid-cols-1">
         <AutoComplete
           className="min-w-0 w-full"
-          aria-label={label + '工作负载名称'}
+          aria-label={msg('{{0}}工作负载名称', label)}
           value={value.name}
-          placeholder="选择或填写名称"
+          placeholder={msg('选择或填写名称')}
           options={options}
           onChange={(name) => onChange({ ...value, name: name ?? '' })}
           onSelect={(_key, option) => onChange(option.workload)}
@@ -254,7 +259,7 @@ function WorkloadFields({
       </Field>
       {!manual ? (
         <span className="break-all text-xs text-ink-sub">
-          {value.namespace || '请选择命名空间'} · {value.kind}
+          {value.namespace || msg('请选择命名空间')} · {value.kind}
         </span>
       ) : null}
     </div>
@@ -270,9 +275,11 @@ function DiagnosisResult({
   result: ExplainResponse
   onInspect: (policy: PolicyRef) => void
 }) {
+  const msg = useMessage()
+
   const { verdict, sourceEgress, destinationIngress, from, to, port, protocol } = result
   const compact = useCompactLayout(620)
-  const verdictText = verdict === 'allowed' ? '允许' : verdict === 'denied' ? '拒绝' : '未知'
+  const verdictText = verdict === 'allowed' ? msg('允许') : verdict === 'denied' ? msg('拒绝') : msg('未知')
   const both = sourceEgress?.verdict === 'denied' && destinationIngress?.verdict === 'denied'
   const fix = (direction: 'ingress' | 'egress') => onAllow?.({ from, to, port, protocol }, direction)
   return (
@@ -296,36 +303,44 @@ function DiagnosisResult({
       />
       {compact && (
         <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-2 text-xs [overflow-wrap:anywhere]">
-          <dt className="text-ink-weak">来源</dt>
+          <dt className="text-ink-weak">{msg('来源')}</dt>
           <dd className="m-0">{formatWorkload(from)}</dd>
-          <dt className="text-ink-weak">目标</dt>
+          <dt className="text-ink-weak">{msg('目标')}</dt>
           <dd className="m-0">{formatWorkload(to)}</dd>
         </dl>
       )}
       <div className="flex flex-wrap gap-2">
-        <StatusBadge tone="info">仅依据可见的标准网络策略</StatusBadge>
-        {result.confidence === 'partial' ? <StatusBadge tone="warning">结论仅供参考</StatusBadge> : null}
+        <StatusBadge tone="info">{msg('仅依据可见的标准网络策略')}</StatusBadge>
+        {result.confidence === 'partial' ? <StatusBadge tone="warning">{msg('结论仅供参考')}</StatusBadge> : null}
         <Typography.Text type="secondary">
-          来源 {result.replicas.from} 个副本，目标 {result.replicas.to} 个副本
+          {msg('来源')} {result.replicas.from} {msg('个副本，目标')} {result.replicas.to} {msg('个副本')}
         </Typography.Text>
       </div>
-      <Section title="关联策略" description="按两端分别合并当前可见策略。以下列出适用策略，无法确定实际命中记录。">
+      <Section title={msg('关联策略')} description={msg('按两端分别合并当前可见策略。以下列出适用策略，无法确定实际命中记录。')}>
         <div className="@container">
           <div className="grid grid-cols-1 gap-3 @min-[590px]:grid-cols-2">
-            <PolicyLinks label="来源出站" endpoint={sourceEgress} policies={result.sourcePolicies} onInspect={onInspect} />
-            <PolicyLinks label="目标入站" endpoint={destinationIngress} policies={result.destinationPolicies} onInspect={onInspect} />
+            <PolicyLinks label={msg('来源出站')} endpoint={sourceEgress} policies={result.sourcePolicies} onInspect={onInspect} />
+            <PolicyLinks
+              label={msg('目标入站')}
+              endpoint={destinationIngress}
+              policies={result.destinationPolicies}
+              onInspect={onInspect}
+            />
           </div>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <span className="mr-auto text-xs text-ink-sub">按配置推导，未发送实际请求。{both ? '两端均需调整，请逐项预览并复核。' : ''}</span>
+          <span className="mr-auto text-xs text-ink-sub">
+            {msg('按配置推导，未发送实际请求。')}
+            {both ? msg('两端均需调整，请逐项预览并复核。') : ''}
+          </span>
           {verdict === 'denied' && onAllow && sourceEgress?.verdict === 'denied' && (both || destinationIngress?.verdict === 'allowed') ? (
             <Button icon={<Plus size={14} />} type={both ? 'default' : 'primary'} onClick={() => fix('egress')}>
-              {both ? '放行来源出站' : '放行这条连接'}
+              {both ? msg('放行来源出站') : msg('放行这条连接')}
             </Button>
           ) : null}
           {verdict === 'denied' && onAllow && destinationIngress?.verdict === 'denied' && (both || sourceEgress?.verdict === 'allowed') ? (
             <Button icon={<Plus size={14} />} type="primary" onClick={() => fix('ingress')}>
-              {both ? '放行目标入站' : '放行这条连接'}
+              {both ? msg('放行目标入站') : msg('放行这条连接')}
             </Button>
           ) : null}
         </div>
@@ -346,25 +361,27 @@ function PolicyLinks({
   policies: PolicyRef[]
   onInspect: (policy: PolicyRef) => void
 }) {
+  const msg = useMessage()
+
   return (
     <div className="grid min-w-0 grid-cols-1 gap-2 rounded-md bg-lane p-3">
       <div className="flex items-center justify-between">
         <Typography.Text strong>{label}</Typography.Text>
         {endpoint?.verdict === 'allowed' ? (
-          <StatusBadge tone="success">允许</StatusBadge>
+          <StatusBadge tone="success">{msg('允许')}</StatusBadge>
         ) : endpoint?.verdict === 'denied' ? (
-          <StatusBadge tone="danger">拒绝</StatusBadge>
+          <StatusBadge tone="danger">{msg('拒绝')}</StatusBadge>
         ) : (
-          <StatusBadge tone="warning">待确认</StatusBadge>
+          <StatusBadge tone="warning">{msg('待确认')}</StatusBadge>
         )}
       </div>
       <span className="text-sm text-ink-weak">
         {
           {
-            'allowed-by-rule': '有匹配的放行规则。',
-            unisolated: '没有标准策略限制此方向。',
-            'no-matching-rule': '适用策略中没有匹配的放行规则。',
-            unknown: '缺少单独判断这一方向的依据。',
+            'allowed-by-rule': msg('有匹配的放行规则。'),
+            unisolated: msg('没有标准策略限制此方向。'),
+            'no-matching-rule': msg('适用策略中没有匹配的放行规则。'),
+            unknown: msg('缺少单独判断这一方向的依据。'),
           }[endpoint?.basis ?? 'unknown']
         }
       </span>
@@ -383,7 +400,7 @@ function PolicyLinks({
           ))}
         </Space>
       ) : (
-        <Typography.Text type="secondary">未找到选中该端点的可见策略</Typography.Text>
+        <Typography.Text type="secondary">{msg('未找到选中该端点的可见策略')}</Typography.Text>
       )}
     </div>
   )

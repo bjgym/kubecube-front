@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { request } from './http'
 import type {
   AgentChangeRequest,
@@ -176,7 +177,7 @@ function previewItemsOfResources(resources: unknown): AgentSessionPreviewItem[] 
     const resource = recordOf(rawResource)
     const kind = previewText(resource.kind)
     const name = previewText(resource.name)
-    const target = [kind, name].filter(Boolean).join('/') || previewText(resource.namespace) || '资源'
+    const target = [kind, name].filter(Boolean).join('/') || previewText(resource.namespace) || msg('资源')
     const operations = Array.isArray(resource.operations) ? resource.operations : []
     for (const rawOperation of operations) {
       const operation = recordOf(rawOperation)
@@ -185,7 +186,7 @@ function previewItemsOfResources(resources: unknown): AgentSessionPreviewItem[] 
       const reason = previewText(operation.reason)
       const tool = previewText(operation.tool)
       const grant = previewText(operation.grant)
-      const factors = [...(tool ? [{ label: '工具', value: tool }] : []), ...(grant ? [{ label: '授权', value: grant }] : [])]
+      const factors = [...(tool ? [{ label: msg('工具'), value: tool }] : []), ...(grant ? [{ label: msg('授权'), value: grant }] : [])]
       items.push({
         label: action ? `${target} · ${action}` : target,
         outcome,

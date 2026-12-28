@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { ExternalAccessPort, PodLogDetails } from '@/api/resource'
 import type { KubeResource } from '@/types/api'
 import { mergeNewerLogs, mergeOlderLogs, newerPodLogQuery, olderPodLogQuery } from '@/utils/pod-log'
@@ -18,10 +19,10 @@ export function planExternalPorts(source: ExternalAccessPort[], edits: Record<st
   const issues = ports.map((p, i) => {
     if (!p.enabled) return ''
     const value = Number(p.externalPort)
-    if (!Number.isInteger(value) || value < 1 || value > 65535) return '外部端口必须是 1–65535 的整数'
-    if (value === 80 || value === 443) return '80、443 为保留端口，请选择其他值'
-    if (ports.some((q, j) => j !== i && q.enabled && q.externalPort === value)) return '外部端口重复，请修改映射'
-    if (!['TCP', 'UDP'].includes(p.protocol)) return '仅支持 TCP 与 UDP'
+    if (!Number.isInteger(value) || value < 1 || value > 65535) return msg('外部端口必须是 1–65535 的整数')
+    if (value === 80 || value === 443) return msg('80、443 为保留端口，请选择其他值')
+    if (ports.some((q, j) => j !== i && q.enabled && q.externalPort === value)) return msg('外部端口重复，请修改映射')
+    if (!['TCP', 'UDP'].includes(p.protocol)) return msg('仅支持 TCP 与 UDP')
     return ''
   })
   const removed = source.filter((p, i) => p.externalPort && (!ports[i]!.enabled || ports[i]!.externalPort !== p.externalPort))
@@ -34,19 +35,19 @@ export function externalPortError(error: unknown) {
     (error as { status?: number } | undefined)?.status ?? (error as { response?: { status?: number } } | undefined)?.response?.status
   const reason =
     status === 403 || /forbidden|403|无权|权限/i.test(detail)
-      ? '没有配置外部访问的权限，请核对服务及网关权限'
+      ? msg('没有配置外部访问的权限，请核对服务及网关权限')
       : /reserved|保留/i.test(detail)
-        ? '端口为系统保留值'
+        ? msg('端口为系统保留值')
         : /valid range|outside.*range|port is invalid|范围/i.test(detail)
-          ? '端口超出当前集群允许的范围'
+          ? msg('端口超出当前集群允许的范围')
           : /duplicate|dump external ports/i.test(detail)
-            ? '存在重复端口'
+            ? msg('存在重复端口')
             : /in use|already allocated|port conflict|占用/i.test(detail)
-              ? '端口已被占用，请选择其他端口'
+              ? msg('端口已被占用，请选择其他端口')
               : /configmap|dependency|unavailable|timeout|超时/i.test(detail)
-                ? '网关配置或依赖不可用，请核实后重新读取'
-                : '外部访问请求未完成，请重新读取确认当前配置'
-  return reason + '。' + detail
+                ? msg('网关配置或依赖不可用，请核实后重新读取')
+                : msg('外部访问请求未完成，请重新读取确认当前配置')
+  return reason + msg('。') + detail
 }
 
 export type LogWindow = PodLogDetails & { first?: PodLogDetails['selection']; last?: PodLogDetails['selection'] }
@@ -95,23 +96,23 @@ export function commandPreview(container: Record<string, any> | undefined) {
     ['command', 'args']
       .filter((key) => Array.isArray(container?.[key]) && container[key].length)
       .map((key) => key + ' = ' + JSON.stringify(container![key]))
-      .join('\n') || '使用镜像默认 Entrypoint / Cmd'
+      .join('\n') || msg('使用镜像默认 Entrypoint / Cmd')
   )
 }
 export function conditionHelp(type: string) {
   return (
     (
       {
-        Available: '可用副本是否达到最低要求',
-        Progressing: '正在推进版本更新或已完成',
-        ReplicaFailure: '控制器创建或删除副本时出现异常',
-        Ready: '容器已就绪并可接收流量',
-        Initialized: '初始化容器是否已完成',
-        ContainersReady: '业务容器是否全部就绪',
-        PodScheduled: '是否已分配节点',
-        Failed: '任务失败',
-        Complete: '任务已完成',
+        Available: msg('可用副本是否达到最低要求'),
+        Progressing: msg('正在推进版本更新或已完成'),
+        ReplicaFailure: msg('控制器创建或删除副本时出现异常'),
+        Ready: msg('容器已就绪并可接收流量'),
+        Initialized: msg('初始化容器是否已完成'),
+        ContainersReady: msg('业务容器是否全部就绪'),
+        PodScheduled: msg('是否已分配节点'),
+        Failed: msg('任务失败'),
+        Complete: msg('任务已完成'),
       } as Record<string, string>
-    )[type] || '由资源控制器报告，请结合原因和消息判断'
+    )[type] || msg('由资源控制器报告，请结合原因和消息判断')
   )
 }

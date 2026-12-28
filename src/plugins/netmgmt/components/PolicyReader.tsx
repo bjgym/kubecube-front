@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Collapse, Table, Typography } from 'antd'
 import { ArrowDownLeft, ArrowUpRight, RefreshCw } from 'lucide-react'
@@ -27,6 +28,8 @@ type ReaderProps = {
 }
 
 function Rules({ inbound, direction }: { inbound: boolean; direction: ReturnType<typeof readPolicy>['ingress'] }) {
+  const msg = useMessage()
+
   const Icon = inbound ? ArrowDownLeft : ArrowUpRight
   const { active, rules } = direction
   return (
@@ -34,15 +37,15 @@ function Rules({ inbound, direction }: { inbound: boolean; direction: ReturnType
       <div className="flex flex-wrap items-center gap-2">
         <strong className="inline-flex items-center gap-1">
           <Icon size={15} />
-          {inbound ? '入站' : '出站'}
+          {inbound ? msg('入站') : msg('出站')}
         </strong>
         {!active ? (
-          <span className="text-ink-sub">本策略不限制此方向</span>
+          <span className="text-ink-sub">{msg('本策略不限制此方向')}</span>
         ) : !rules.length ? (
-          <StatusBadge tone="warning">本策略不放行此方向的流量</StatusBadge>
+          <StatusBadge tone="warning">{msg('本策略不放行此方向的流量')}</StatusBadge>
         ) : (
           <span className="text-xs text-ink-weak">
-            {rules.length === 1 ? '允许以下流量' : `满足以下 ${rules.length} 条规则中的任意一条即可放行`}
+            {rules.length === 1 ? msg('允许以下流量') : msg('满足以下 {{0}} 条规则中的任意一条即可放行', rules.length)}
           </span>
         )}
       </div>
@@ -52,12 +55,12 @@ function Rules({ inbound, direction }: { inbound: boolean; direction: ReturnType
             <span className="shrink-0 text-xs text-ink-sub">#{index + 1}</span>
             <div className="grid min-w-0 grid-cols-1 gap-1 [overflow-wrap:anywhere]">
               <div>
-                <span className="mr-3 text-ink-weak">{inbound ? '来源' : '目标'}</span>
-                {rule.peers.join(' 或 ')}
+                <span className="mr-3 text-ink-weak">{inbound ? msg('来源') : msg('目标')}</span>
+                {rule.peers.join(' ' + msg('或') + ' ')}
               </div>
               <div>
-                <span className="mr-3 text-ink-weak">端口</span>
-                {rule.ports.join(' 或 ')}
+                <span className="mr-3 text-ink-weak">{msg('端口')}</span>
+                {rule.ports.join(' ' + msg('或') + ' ')}
               </div>
             </div>
           </div>
@@ -67,19 +70,21 @@ function Rules({ inbound, direction }: { inbound: boolean; direction: ReturnType
 }
 
 export function PolicySummary({ object }: Pick<ReaderProps, 'object'>) {
+  const msg = useMessage()
+
   const policy = readPolicy(object)
   const namespace = asString(asRecord(object.metadata).namespace)
   return (
     <section className="min-w-0" data-testid="policy-summary">
       <div className="mb-3 flex flex-wrap items-baseline gap-2 break-all">
-        <strong>作用范围</strong>
+        <strong>{msg('作用范围')}</strong>
         {namespace ? <span className="text-ink-weak">{namespace}</span> : null}
         <span>{policy.target}</span>
       </div>
       <Rules direction={policy.ingress} inbound />
       <Rules direction={policy.egress} inbound={false} />
       <p className="mb-0 mt-1 text-xs text-ink-sub">
-        同一条规则内，对端和端口需同时匹配。多条策略选中同一 Pod 时，同方向允许的流量取并集。
+        {msg('同一条规则内，对端和端口需同时匹配。多条策略选中同一 Pod 时，同方向允许的流量取并集。')}
       </p>
     </section>
   )
@@ -98,15 +103,15 @@ async function loadResources(definition: ResourceDefinition, cluster: string, na
       { pageNum, pageSize: 500, sortName: 'metadata.name', sortOrder: 'asc', sortFunc: 'string' },
       { silent: true },
     )
-    if (!Array.isArray(page.items) || page.metadata?.continue) throw new Error('列表不完整，请刷新后重试。')
+    if (!Array.isArray(page.items) || page.metadata?.continue) throw new Error(msg('列表不完整，请刷新后重试。'))
     for (const item of page.items) {
       if (!item.metadata?.name || item.metadata.namespace !== namespace || seen.has(item.metadata.name))
-        throw new Error('列表范围或分页已变化，请刷新后重试。')
+        throw new Error(msg('列表范围或分页已变化，请刷新后重试。'))
       seen.add(item.metadata.name)
       rows.push(item)
     }
     if (page.total === undefined || rows.length >= page.total) return rows
-    if (!page.items.length) throw new Error('列表不完整，请刷新后重试。')
+    if (!page.items.length) throw new Error(msg('列表不完整，请刷新后重试。'))
   }
 }
 
@@ -157,6 +162,8 @@ function useResources(definition: ResourceDefinition, cluster: string, namespace
 }
 
 export function PolicyReach({ object, cluster, namespace, api }: Pick<ReaderProps, 'object' | 'cluster' | 'namespace' | 'api'>) {
+  const msg = useMessage()
+
   const pods = useResources(podDefinition, cluster, namespace, true, api)
   const matched = policyTargets(object, namespace, pods.data ?? [], [])
   const scope = widePolicySummary(object)
@@ -165,13 +172,21 @@ export function PolicyReach({ object, cluster, namespace, api }: Pick<ReaderProp
       showIcon
       type={scope.length ? 'warning' : 'info'}
       title={
-        namespace + ' · ' + (pods.error ? '匹配数量未知' : pods.isLoading ? '正在核对匹配数量' : '当前匹配 ' + matched.length + ' 个 Pod')
+        namespace +
+        ' · ' +
+        (pods.error
+          ? msg('匹配数量未知')
+          : pods.isLoading
+            ? msg('正在核对匹配数量')
+            : msg('当前匹配') + ' ' + matched.length + (' ' + msg('个 Pod')))
       }
-      description={scope.join(' / ') || '仅匹配所列选择器，后续新增且匹配的 Pod 也会受到影响。'}
+      description={scope.join(' / ') || msg('仅匹配所列选择器，后续新增且匹配的 Pod 也会受到影响。')}
     />
   )
 }
 export function TargetList({ object, cluster, namespace, onDiagnose, onInspect, api }: ReaderProps) {
+  const msg = useMessage()
+
   const compact = useCompactLayout(500)
   const pods = useResources(podDefinition, cluster, namespace, true, api)
   const matched = useMemo(() => policyTargets(object, namespace, pods.data ?? [], []), [object, namespace, pods.data])
@@ -183,8 +198,8 @@ export function TargetList({ object, cluster, namespace, onDiagnose, onInspect, 
   const count = new Set(rows.map(({ workload }) => `${workload.kind}/${workload.name}`)).size
   const summary = readPolicy(object)
   const otherPolicies = (row: (typeof rows)[number]) => {
-    if (!others.data) return others.isLoading ? '读取中…' : '未知'
-    if (!row.policies.length) return '无'
+    if (!others.data) return others.isLoading ? msg('读取中…') : msg('未知')
+    if (!row.policies.length) return msg('无')
     return (
       <div className="grid grid-cols-1 gap-1 break-all">
         {row.policies.map((p) => (
@@ -201,7 +216,7 @@ export function TargetList({ object, cluster, namespace, onDiagnose, onInspect, 
               p.name
             )}
             <span className="ml-1 text-xs text-ink-weak">
-              {[p.directions.ingress && '入站', p.directions.egress && '出站'].filter(Boolean).join(' / ')}
+              {[p.directions.ingress && msg('入站'), p.directions.egress && msg('出站')].filter(Boolean).join(' / ')}
             </span>
           </div>
         ))}
@@ -210,7 +225,7 @@ export function TargetList({ object, cluster, namespace, onDiagnose, onInspect, 
   }
   return (
     <Section
-      title="当前选中的 Pod"
+      title={msg('当前选中的 Pod')}
       extra={
         <Button
           size="small"
@@ -221,7 +236,7 @@ export function TargetList({ object, cluster, namespace, onDiagnose, onInspect, 
             if (matched.length) void others.refetch()
           }}
         >
-          刷新匹配
+          {msg('刷新匹配')}
         </Button>
       }
     >
@@ -230,24 +245,24 @@ export function TargetList({ object, cluster, namespace, onDiagnose, onInspect, 
           <Alert
             type="warning"
             showIcon
-            title={pods.data ? 'Pod 刷新失败，显示上次的匹配结果' : '无法读取 Pod，匹配情况未知'}
+            title={pods.data ? msg('Pod 刷新失败，显示上次的匹配结果') : msg('无法读取 Pod，匹配情况未知')}
             description={userFacingError(pods.error)}
           />
         ) : null}
-        {pods.isLoading ? <Typography.Text type="secondary">正在匹配 Pod…</Typography.Text> : null}
+        {pods.isLoading ? <Typography.Text type="secondary">{msg('正在匹配 Pod…')}</Typography.Text> : null}
         {pods.data && !rows.length ? (
-          <Typography.Text type="secondary">当前没有 Pod 符合条件，后续符合条件的 Pod 仍会被选中。</Typography.Text>
+          <Typography.Text type="secondary">{msg('当前没有 Pod 符合条件，后续符合条件的 Pod 仍会被选中。')}</Typography.Text>
         ) : null}
         {rows.length ? (
           <>
             <div className="text-xs text-ink-weak">
-              共 {rows.length} 个 Pod，涉及 {count} 个工作负载。按 Pod 的直接控制者归类，独立 Pod 单列。
+              {msg('共')} {rows.length} {msg('个 Pod，涉及')} {count} {msg('个工作负载。按 Pod 的直接控制者归类，独立 Pod 单列。')}
             </div>
             {others.error ? (
               <Alert
                 type="warning"
                 showIcon
-                title={others.data ? '其他策略刷新失败，显示上次读取的策略' : '无法确认还有哪些策略选中这些 Pod'}
+                title={others.data ? msg('其他策略刷新失败，显示上次读取的策略') : msg('无法确认还有哪些策略选中这些 Pod')}
                 description={userFacingError(others.error)}
               />
             ) : null}
@@ -259,19 +274,19 @@ export function TargetList({ object, cluster, namespace, onDiagnose, onInspect, 
               dataSource={rows}
               columns={[
                 {
-                  title: 'Pod / 工作负载',
+                  title: msg('Pod / 工作负载'),
                   key: 'workload',
                   render: (_, row) => (
                     <div className="grid min-w-0 grid-cols-1 gap-1 break-all">
                       <span>{row.name}</span>
                       <details className="text-xs text-ink-sub">
-                        <summary className="cursor-pointer">Pod 标签</summary>
+                        <summary className="cursor-pointer">{msg('Pod 标签')}</summary>
                         {Object.entries(row.labels).map(([k, v]) => (
                           <div key={k}>
                             {k}={v}
                           </div>
                         ))}
-                        {Object.keys(row.labels).length === 0 ? '无标签' : null}
+                        {Object.keys(row.labels).length === 0 ? msg('无标签') : null}
                       </details>
                       {row.workload.kind !== 'Pod' ? (
                         <span className="text-xs text-ink-sub">
@@ -279,24 +294,24 @@ export function TargetList({ object, cluster, namespace, onDiagnose, onInspect, 
                         </span>
                       ) : null}
                       {row.hostNetwork ? (
-                        <span className="text-xs text-warning">使用主机网络，策略效果不确定</span>
+                        <span className="text-xs text-warning">{msg('使用主机网络，策略效果不确定')}</span>
                       ) : onDiagnose ? (
                         <div className="flex flex-wrap">
                           {summary.ingress.active ? (
                             <Button type="link" size="small" onClick={() => onDiagnose({ to: row.workload })}>
-                              诊断入站
+                              {msg('诊断入站')}
                             </Button>
                           ) : null}
                           {summary.egress.active ? (
                             <Button type="link" size="small" onClick={() => onDiagnose({ from: row.workload })}>
-                              诊断出站
+                              {msg('诊断出站')}
                             </Button>
                           ) : null}
                         </div>
                       ) : null}
                       {compact && (
                         <div className="flex flex-wrap items-center gap-1 text-xs">
-                          <span className="text-ink-weak">同时选中的其他策略</span>
+                          <span className="text-ink-weak">{msg('同时选中的其他策略')}</span>
                           {otherPolicies(row)}
                         </div>
                       )}
@@ -304,7 +319,7 @@ export function TargetList({ object, cluster, namespace, onDiagnose, onInspect, 
                   ),
                 },
                 {
-                  title: '同时选中的其他策略',
+                  title: msg('同时选中的其他策略'),
                   key: 'policies',
                   hidden: compact,
                   render: (_, row) => otherPolicies(row),
@@ -323,6 +338,8 @@ function Source({ object }: Pick<ReaderProps, 'object'>) {
 }
 
 export function PolicyReader(props: ReaderProps) {
+  const msg = useMessage()
+
   const { object, cluster, namespace } = props
   const metadata = asRecord(object.metadata)
   const ready = cluster && namespace && (!metadata.namespace || metadata.namespace === namespace)
@@ -334,13 +351,13 @@ export function PolicyReader(props: ReaderProps) {
           {ready ? (
             <TargetList key={asString(metadata.name)} {...props} />
           ) : (
-            <Alert type="warning" showIcon title="无法确定策略范围，未查询关联对象" />
+            <Alert type="warning" showIcon title={msg('无法确定策略范围，未查询关联对象')} />
           )}
         </>
       ) : (
-        <Alert type="warning" showIcon title="策略缺少规则定义，无法判断作用范围" />
+        <Alert type="warning" showIcon title={msg('策略缺少规则定义，无法判断作用范围')} />
       )}
-      <Collapse size="small" items={[{ key: 'yaml', label: '查看策略 YAML', children: <Source object={object} /> }]} />
+      <Collapse size="small" items={[{ key: 'yaml', label: msg('查看策略 YAML'), children: <Source object={object} /> }]} />
     </div>
   )
 }

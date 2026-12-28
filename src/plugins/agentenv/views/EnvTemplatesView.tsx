@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { readinessLabel } from '../domain/toolchain'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -184,14 +185,14 @@ function pretty(value: unknown): string {
 function parseObject(value: string | undefined, label: string): Record<string, unknown> {
   if (!value?.trim()) return {}
   const parsed = JSON.parse(value) as unknown
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(`${label} 必须是 JSON 对象`)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(msg('{{0}} 必须是 JSON 对象', label))
   return parsed as Record<string, unknown>
 }
 
 function parseArray(value: string | undefined, label: string): EnvironmentSQLScript[] {
   if (!value?.trim()) return []
   const parsed = JSON.parse(value) as unknown
-  if (!Array.isArray(parsed)) throw new Error(`${label} 必须是 JSON 数组`)
+  if (!Array.isArray(parsed)) throw new Error(msg('{{0}} 必须是 JSON 数组', label))
   return parsed as EnvironmentSQLScript[]
 }
 
@@ -222,6 +223,8 @@ function optionalLines(
 }
 
 export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
+  const msg = useMessage()
+
   const queryClient = useQueryClient()
   const [editorTitle, setEditorTitle] = useState('')
   const [editingBase, setEditingBase] = useState<EnvironmentTemplate | null>(null)
@@ -339,7 +342,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
           )
           if (reason) throw new Error(preset.alias + ' · ' + reason)
         } else if (!middlewareKits.data?.items.some((t) => t.name === preset.template_name))
-          throw new Error(preset.alias + ' 的独占模板不可用，请重新选择')
+          throw new Error(msg('{{0}} 的独占模板不可用，请重新选择', preset.alias))
       }
       const toolRows = (values.toolchain_tools ?? [])
         .map((item) => ({ tool: item.tool?.trim() || '', version: item.version?.trim() || '' }))
@@ -347,7 +350,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
       const seenTools = new Set<string>()
       for (const row of toolRows) {
         if (!row.tool || !row.version) continue
-        if (seenTools.has(row.tool)) throw new Error(`同一工具只能选择一次：${row.tool}`)
+        if (seenTools.has(row.tool)) throw new Error(msg('同一工具只能选择一次：{{0}}', row.tool))
         seenTools.add(row.tool)
       }
       const toolchainEnabled = Boolean(values.toolchain_enabled)
@@ -357,7 +360,8 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
         mode: preset.mode,
         template_name: preset.mode === 'dedicated' ? preset.template_name?.trim() : undefined,
         shared_instance_id: preset.mode === 'shared_attached' ? preset.shared_instance_id : undefined,
-        spec_override: preset.mode === 'dedicated' ? parseObject(preset.spec_json, `中间件 ${preset.alias} 的 spec_override`) : undefined,
+        spec_override:
+          preset.mode === 'dedicated' ? parseObject(preset.spec_json, msg('中间件 {{0}} 的 spec_override', preset.alias)) : undefined,
         reset_hook: preset.reset_hook?.trim() || undefined,
       })) as MiddlewarePreset[]
       const next: EnvironmentTemplate = {
@@ -421,13 +425,15 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
           .map((r) => r.auth_secret_name)
           .filter((name): name is string => !!name),
       )
-      if (names.size && !secretScope) throw new Error('请先选择目标集群和命名空间，再校验 Git Secret。')
+      if (names.size && !secretScope) throw new Error(msg('请先选择目标集群和命名空间，再校验 Git Secret。'))
       for (const name of names) {
         try {
           const checked = await context.api.checkGitSecret(cluster, namespace, name)
-          if (checked.name !== name) throw new Error('返回的名称与选择不一致')
+          if (checked.name !== name) throw new Error(msg('返回的名称与选择不一致'))
         } catch (error) {
-          throw new Error(`无法核验 Git Secret ${cluster}/${namespace}/${name}，${errorMessage(error)}`, { cause: error })
+          throw new Error(msg('无法核验 Git Secret {{0}}/{{1}}/{{2}}，{{3}}', cluster, namespace, name, errorMessage(error)), {
+            cause: error,
+          })
         }
       }
       if (editingBase?.id) return context.api.updateEnvTemplate(editingBase.id, next)
@@ -440,7 +446,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
       setNewTemplate(false)
       setFormError('')
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'env-templates'] })
-      void message.success('环境模板已保存')
+      void message.success(msg('环境模板已保存'))
     },
     onError: (error) => setFormError(errorMessage(error)),
   })
@@ -448,7 +454,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
     mutationFn: (id: number) => context.api.deleteEnvTemplate(id),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'env-templates'] })
-      void message.success('环境模板已删除')
+      void message.success(msg('环境模板已删除'))
     },
     onError: (error) => void message.error(errorMessage(error)),
   })
@@ -465,7 +471,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
     setFormError('')
     form.resetFields()
     form.setFieldsValue(formValues(next))
-    setEditorTitle(copy ? '复制环境模板' : template ? '编辑环境模板' : '新建环境模板')
+    setEditorTitle(copy ? msg('复制环境模板') : template ? msg('编辑环境模板') : msg('新建环境模板'))
   }
   const runtimePreset = templates.data?.items.find((item) => item.name === 'builtin-agent-runtime' && item.agent_cli_config?.mesh_cli)
   const secretOptions = (gitSecrets.error ? [] : (gitSecrets.data?.names ?? [])).map((value) => ({ value }))
@@ -473,28 +479,28 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
   const availableToolNames = toolSourceTools(toolSourceItems)
   const defaultRuntimeImage = runtimeDefaults.data?.runtime_image || FALLBACK_RUNTIME_IMAGE
   const runtimeImageOptions = [
-    { value: defaultRuntimeImage, label: '统一 Runtime 镜像（推荐）' },
+    { value: defaultRuntimeImage, label: msg('统一 Runtime 镜像（推荐）') },
     ...(editingBase?.runtime_image && editingBase.runtime_image !== defaultRuntimeImage
-      ? [{ value: editingBase.runtime_image, label: '当前模板镜像（保留实际引用）' }]
+      ? [{ value: editingBase.runtime_image, label: msg('当前模板镜像（保留实际引用）') }]
       : []),
   ]
 
   return (
     <section className="grid min-w-0 grid-cols-1 gap-3" data-testid="agentenv-env-templates-view">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-ink-sub">定义 Runtime、Browser、Git、内置 shell 脚本、网络策略和中间件绑定。</span>
+        <span className="text-ink-sub">{msg('定义 Runtime、Browser、Git、内置 shell 脚本、网络策略和中间件绑定。')}</span>
         <Button className="ml-auto" icon={<RefreshCw size={14} />} loading={templates.isFetching} onClick={() => void templates.refetch()}>
-          刷新
+          {msg('刷新')}
         </Button>
         <Button type="primary" icon={<Plus size={14} />} onClick={() => openEditor()}>
-          新建环境模板
+          {msg('新建环境模板')}
         </Button>
       </div>
-      {templates.error ? <Alert type="error" showIcon title="模板列表加载失败" description={errorMessage(templates.error)} /> : null}
+      {templates.error ? <Alert type="error" showIcon title={msg('模板列表加载失败')} description={errorMessage(templates.error)} /> : null}
       <StateBlock
         loading={templates.isLoading}
         empty={!templates.isLoading && !templates.error && (templates.data?.items.length ?? 0) === 0}
-        emptyText="暂无环境模板"
+        emptyText={msg('暂无环境模板')}
       >
         <AgentEnvTable<EnvironmentTemplate>
           rowKey="id"
@@ -504,7 +510,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
           scroll={{ x: 920 }}
           columns={[
             {
-              title: '模板名称',
+              title: msg('模板名称'),
               dataIndex: 'name',
               width: 200,
               fixed: 'left',
@@ -517,7 +523,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                     </span>
                     {row.agent_cli_config?.builtin ? (
                       <Tag className="shrink-0" color={toneTagColor('info')}>
-                        预制
+                        {msg('预制')}
                       </Tag>
                     ) : null}
                   </div>
@@ -525,7 +531,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
               ),
             },
             {
-              title: 'Runtime 镜像',
+              title: msg('Runtime 镜像'),
               dataIndex: 'runtime_image',
               minWidth: 160,
               render: (value: string) => (
@@ -537,33 +543,33 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
               ),
             },
             {
-              title: '工具链',
+              title: msg('工具链'),
               key: 'toolchain',
               minWidth: 170,
               render: (_value, row) => {
                 if (!row.toolchain) {
                   return (
-                    <Tooltip title="未配置">
-                      <Tag>未配置</Tag>
+                    <Tooltip title={msg('未配置')}>
+                      <Tag>{msg('未配置')}</Tag>
                     </Tooltip>
                   )
                 }
                 const entries = toolchainEntries(row.toolchain)
                 if (!row.toolchain.enabled) {
                   return (
-                    <Tooltip title="已关闭">
-                      <Tag>已关闭</Tag>
+                    <Tooltip title={msg('已关闭')}>
+                      <Tag>{msg('已关闭')}</Tag>
                     </Tooltip>
                   )
                 }
                 if (!entries.length) {
                   return (
-                    <Tooltip title="未选择工具">
-                      <Tag>未选择工具</Tag>
+                    <Tooltip title={msg('未选择工具')}>
+                      <Tag>{msg('未选择工具')}</Tag>
                     </Tooltip>
                   )
                 }
-                const label = entries.map(({ tool, version }) => `${tool}@${version}`).join('、')
+                const label = entries.map(({ tool, version }) => `${tool}@${version}`).join(msg('、'))
                 return (
                   <Tooltip title={label}>
                     <div className="flex min-w-0 items-center gap-1 overflow-hidden" title={label}>
@@ -581,25 +587,25 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
               title: 'Browser',
               dataIndex: 'browser_enabled',
               width: 80,
-              render: (value: boolean) => <Tag color={value ? 'success' : 'default'}>{value ? '开启' : '关闭'}</Tag>,
+              render: (value: boolean) => <Tag color={value ? 'success' : 'default'}>{value ? msg('开启') : msg('关闭')}</Tag>,
             },
             {
-              title: '网络策略',
+              title: msg('网络策略'),
               key: 'network',
               width: 100,
               render: (_value, row) => (
-                <Tag>{(row.network_policy_spec?.mode || 'standard') === 'strict_no_egress' ? '禁止出站' : '标准'}</Tag>
+                <Tag>{(row.network_policy_spec?.mode || 'standard') === 'strict_no_egress' ? msg('禁止出站') : msg('标准')}</Tag>
               ),
             },
             {
-              title: '中间件',
+              title: msg('中间件'),
               key: 'presets',
               width: 75,
-              render: (_value, row) => `${(row.middleware_presets ?? []).length} 项`,
+              render: (_value, row) => msg('{{0}} 项', (row.middleware_presets ?? []).length),
             },
-            { title: '默认 TTL', dataIndex: 'default_ttl_minutes', width: 90, render: (value: number) => `${value} 分` },
+            { title: msg('默认 TTL'), dataIndex: 'default_ttl_minutes', width: 90, render: (value: number) => msg('{{0}} 分', value) },
             {
-              title: '操作',
+              title: msg('操作'),
               key: 'actions',
               width: 210,
               fixed: 'right',
@@ -607,29 +613,29 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
               render: (_value, row) => (
                 <Space size={0}>
                   <Button type="link" size="small" icon={<Pencil size={13} />} onClick={() => openEditor(row)}>
-                    编辑
+                    {msg('编辑')}
                   </Button>
                   <Button type="link" size="small" icon={<Copy size={13} />} onClick={() => openEditor(row, true)}>
-                    复制
+                    {msg('复制')}
                   </Button>
                   <Popconfirm
-                    title={`删除模板 ${row.name}？`}
+                    title={msg('删除模板 {{0}}？', row.name)}
                     description={
                       row.agent_cli_config?.builtin
                         ? autoSeed === undefined
-                          ? '未读取到启动补齐策略，重启后可能重新创建。'
+                          ? msg('未读取到启动补齐策略，重启后可能重新创建。')
                           : autoSeed
-                            ? '已启用自动补齐，服务重启将重新创建缺失的预制模板。'
-                            : '自动补齐已关闭，服务重启不会补齐此模板。'
+                            ? msg('已启用自动补齐，服务重启将重新创建缺失的预制模板。')
+                            : msg('自动补齐已关闭，服务重启不会补齐此模板。')
                         : undefined
                     }
-                    okText="删除"
-                    cancelText="取消"
+                    okText={msg('删除')}
+                    cancelText={msg('取消')}
                     okButtonProps={{ danger: true }}
                     onConfirm={() => remove.mutate(row.id)}
                   >
                     <Button type="link" danger size="small" icon={<Trash2 size={13} />}>
-                      删除
+                      {msg('删除')}
                     </Button>
                   </Popconfirm>
                 </Space>
@@ -645,8 +651,8 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
         width="min(900px, 96vw)"
         styles={{ body: { maxHeight: 'calc(100vh - 190px)', overflowY: 'auto' } }}
         destroyOnHidden
-        okText="保存模板"
-        cancelText="取消"
+        okText={msg('保存模板')}
+        cancelText={msg('取消')}
         confirmLoading={save.isPending}
         onCancel={() => {
           setEditorTitle('')
@@ -659,42 +665,42 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
         {runtimeDefaults.error && (
           <Alert
             type="warning"
-            title="部署默认镜像读取失败。新模板暂用内置镜像，已有模板保留原引用。"
-            action={<Button onClick={() => void runtimeDefaults.refetch()}>重试</Button>}
+            title={msg('部署默认镜像读取失败。新模板暂用内置镜像，已有模板保留原引用。')}
+            action={<Button onClick={() => void runtimeDefaults.refetch()}>{msg('重试')}</Button>}
           />
         )}
         <Form form={form} layout="vertical" onFinish={(values) => save.mutate(values)}>
           <div className="grid gap-3 md:grid-cols-2">
-            <Form.Item name="name" label="模板名称" rules={[{ required: true, message: '请输入模板名称' }]}>
-              <Input placeholder="例如 fullstack-node-mysql" />
+            <Form.Item name="name" label={msg('模板名称')} rules={[{ required: true, message: msg('请输入模板名称') }]}>
+              <Input placeholder={msg('例如 fullstack-node-mysql')} />
             </Form.Item>
             <Form.Item
               name="runtime_image"
-              label="Runtime 基础镜像"
+              label={msg('Runtime 基础镜像')}
               extra={
                 watchedRuntimeImage === editingBase?.runtime_image && !newTemplate
-                  ? '来源 · 已有模板或复制引用'
+                  ? msg('来源 · 已有模板或复制引用')
                   : watchedRuntimeImage === defaultRuntimeImage
                     ? runtimeDefaults.error || runtimeDefaults.data?.builtin_image || !runtimeDefaults.data
-                      ? '来源 · 内置兜底镜像'
-                      : '来源 · 部署默认镜像'
-                    : '来源 · 手动设置或运行时预设'
+                      ? msg('来源 · 内置兜底镜像')
+                      : msg('来源 · 部署默认镜像')
+                    : msg('来源 · 手动设置或运行时预设')
               }
-              rules={[{ required: true, message: '请输入 Runtime 镜像' }]}
+              rules={[{ required: true, message: msg('请输入 Runtime 镜像') }]}
             >
-              <AutoComplete options={runtimeImageOptions} placeholder="选择统一镜像或输入自定义镜像引用" />
+              <AutoComplete options={runtimeImageOptions} placeholder={msg('选择统一镜像或输入自定义镜像引用')} />
             </Form.Item>
-            <Form.Item name="description" label="描述">
-              <Input placeholder="模板用途与适用场景" />
+            <Form.Item name="description" label={msg('描述')}>
+              <Input placeholder={msg('模板用途与适用场景')} />
             </Form.Item>
-            <Form.Item name="default_ttl_minutes" label="默认 TTL（分钟）">
+            <Form.Item name="default_ttl_minutes" label={msg('默认 TTL（分钟）')}>
               <InputNumber min={15} max={10080} className="w-full" />
             </Form.Item>
             <Form.Item name="runtime_class_name" label="RuntimeClass">
-              <Input placeholder="可选" />
+              <Input placeholder={msg('可选')} />
             </Form.Item>
             <Form.Item name="workspace_pvc_name" label="Workspace PVC">
-              <Input placeholder="可选共享 PVC" />
+              <Input placeholder={msg('可选共享 PVC')} />
             </Form.Item>
           </div>
 
@@ -705,13 +711,13 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
               {
                 key: 'toolchain',
                 forceRender: true,
-                label: '开发工具链（可选）',
+                label: msg('开发工具链（可选）'),
                 children: (
                   <>
                     <p className="mb-3 mt-0 text-xs text-ink-weak">
-                      工具预选会写入模板默认值，不是全局预装；同一工具以项目 mise.toml 为准。没有预选时不强制选择开发语言。
+                      {msg('工具预选会写入模板默认值，不是全局预装；同一工具以项目 mise.toml 为准。没有预选时不强制选择开发语言。')}
                     </p>
-                    <Form.Item name="toolchain_enabled" label="启用模板工具预选" valuePropName="checked">
+                    <Form.Item name="toolchain_enabled" label={msg('启用模板工具预选')} valuePropName="checked">
                       <Switch />
                     </Form.Item>
                     {toolSourceToolsQuery.data?.readiness && toolSourceToolsQuery.data.readiness !== 'ready' && (
@@ -723,7 +729,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                         action={
                           context.platformAdmin ? (
                             <a href="/control/agentenv/tool-source" target="_blank" rel="noreferrer">
-                              查看开发工具源
+                              {msg('查看开发工具源')}
                             </a>
                           ) : null
                         }
@@ -734,7 +740,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                         className="mb-3"
                         type="warning"
                         showIcon
-                        title="工具目录读取失败"
+                        title={msg('工具目录读取失败')}
                         description={errorMessage(toolSourceToolsQuery.error)}
                       />
                     ) : null}
@@ -748,7 +754,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                             const versions = toolSourceVersions(toolSourceItems, tool)
                             const versionOptions = versions.map((item) => ({ value: item, label: item }))
                             if (version && !versions.includes(version)) {
-                              versionOptions.unshift({ value: version, label: `${version}（当前）` })
+                              versionOptions.unshift({ value: version, label: msg('{{0}}（当前）', version) })
                             }
                             const toolOptions = [...new Set([...availableToolNames, ...(tool ? [tool] : [])])].map((item) => ({
                               value: item,
@@ -761,15 +767,15 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                                 <div className="grid gap-3 md:grid-cols-2">
                                   <Form.Item
                                     name={[field.name, 'tool']}
-                                    label="工具"
+                                    label={msg('工具')}
                                     rules={[
-                                      { required: true, message: '请选择工具' },
+                                      { required: true, message: msg('请选择工具') },
                                       {
                                         validator: async (_rule, value: string | undefined) => {
                                           if (!value) return
                                           const rows = (form.getFieldValue('toolchain_tools') as Array<{ tool?: string }> | undefined) ?? []
                                           if (rows.filter((row) => row?.tool === value).length > 1) {
-                                            throw new Error(`工具 ${value} 已选择，不能重复`)
+                                            throw new Error(msg('工具 {{0}} 已选择，不能重复', value))
                                           }
                                         },
                                       },
@@ -778,39 +784,41 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                                     <Select
                                       showSearch
                                       optionFilterProp="label"
-                                      placeholder="选择工具"
+                                      placeholder={msg('选择工具')}
                                       options={toolOptions}
                                       onChange={() => form.setFieldValue(['toolchain_tools', field.name, 'version'], undefined)}
                                     />
                                   </Form.Item>
                                   <Form.Item
                                     name={[field.name, 'version']}
-                                    label="版本"
-                                    rules={[{ required: true, message: '请选择版本' }]}
+                                    label={msg('版本')}
+                                    rules={[{ required: true, message: msg('请选择版本') }]}
                                   >
                                     <Select
                                       showSearch
                                       optionFilterProp="label"
-                                      placeholder={tool ? '选择版本' : '先选择工具'}
+                                      placeholder={tool ? msg('选择版本') : msg('先选择工具')}
                                       disabled={!tool}
                                       options={versionOptions}
                                     />
                                   </Form.Item>
                                 </div>
                                 <Space size={[6, 6]} wrap>
-                                  <Tag>架构 {archs.length ? archs.join(' / ') : '未知'}</Tag>
+                                  <Tag>
+                                    {msg('架构')} {archs.length ? archs.join(' / ') : msg('未知')}
+                                  </Tag>
                                   <Tag color={toneTagColor(toolSourceStatusTone(cacheStatus))}>{toolSourceStatusLabel(cacheStatus)}</Tag>
                                 </Space>
                                 <div className="mt-2">
                                   <Button danger size="small" onClick={() => remove(field.name)}>
-                                    移除工具
+                                    {msg('移除工具')}
                                   </Button>
                                 </div>
                               </Card>
                             )
                           })}
                           <Button size="small" icon={<Plus size={13} />} onClick={() => add({ tool: undefined, version: undefined })}>
-                            添加工具预选
+                            {msg('添加工具预选')}
                           </Button>
                         </>
                       )}
@@ -828,21 +836,21 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
               {
                 key: 'browser',
                 forceRender: true,
-                label: 'Browser Sidecar（可选）',
+                label: msg('Browser Sidecar（可选）'),
                 children: (
                   <div className="grid gap-3 md:grid-cols-2">
-                    <Form.Item name="browser_enabled" label="启用 Browser" valuePropName="checked">
+                    <Form.Item name="browser_enabled" label={msg('启用 Browser')} valuePropName="checked">
                       <Switch />
                     </Form.Item>
                     <Form.Item
                       name="enable_novnc"
-                      label="启用 noVNC"
+                      label={msg('启用 noVNC')}
                       valuePropName="checked"
-                      extra={!browser ? '启用浏览器后才能使用桌面' : undefined}
+                      extra={!browser ? msg('启用浏览器后才能使用桌面') : undefined}
                     >
                       <Switch disabled={!browser} />
                     </Form.Item>
-                    <Form.Item name="shm_size" label="浏览器共享内存（如 512Mi 或 1Gi）">
+                    <Form.Item name="shm_size" label={msg('浏览器共享内存（如 512Mi 或 1Gi）')}>
                       <Input disabled={!browser} placeholder="1Gi" />
                     </Form.Item>
                   </div>
@@ -858,7 +866,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
               {
                 key: 'git',
                 forceRender: true,
-                label: 'Git 仓库（可选）',
+                label: msg('Git 仓库（可选）'),
                 children: (
                   <Form.List name="git_repos">
                     {(fields, { add, remove }) => (
@@ -868,20 +876,20 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                             <div className="grid gap-3 md:grid-cols-2">
                               <Form.Item
                                 name={[field.name, 'repo_url']}
-                                label="Git 仓库地址"
-                                rules={[{ required: true, whitespace: true, message: '请输入 Git 仓库地址' }]}
+                                label={msg('Git 仓库地址')}
+                                rules={[{ required: true, whitespace: true, message: msg('请输入 Git 仓库地址') }]}
                               >
                                 <Input placeholder="https://..." />
                               </Form.Item>
-                              <Form.Item name={[field.name, 'branch']} label="分支">
+                              <Form.Item name={[field.name, 'branch']} label={msg('分支')}>
                                 <Input placeholder="main" />
                               </Form.Item>
                               <Form.Item name={[field.name, 'commit']} label="Commit">
-                                <Input placeholder="可选" />
+                                <Input placeholder={msg('可选')} />
                               </Form.Item>
                               <Form.Item
                                 name={[field.name, 'subdir']}
-                                label="子目录"
+                                label={msg('子目录')}
                                 rules={[
                                   {
                                     validator: async (_rule, value: string | undefined) => {
@@ -889,50 +897,63 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                                       const rows = (form.getFieldValue('git_repos') as EnvironmentGitRepo[] | undefined) ?? []
                                       const multiple = rows.length > 1
                                       if (multiple && !current) {
-                                        throw new Error('配置多个 Git 仓库时，每个仓库必须填写唯一的子目录')
+                                        throw new Error(msg('配置多个 Git 仓库时，每个仓库必须填写唯一的子目录'))
                                       }
                                       if (current && !isSafeGitSubdir(current)) {
-                                        throw new Error(`Git 仓库子目录不合法：${current}`)
+                                        throw new Error(msg('Git 仓库子目录不合法：{{0}}', current))
                                       }
                                       if (multiple && current && rows.filter((row) => (row?.subdir?.trim() ?? '') === current).length > 1) {
-                                        throw new Error(`Git 仓库子目录重复：${current}`)
+                                        throw new Error(msg('Git 仓库子目录重复：{{0}}', current))
                                       }
                                     },
                                   },
                                 ]}
                               >
-                                <Input placeholder="多仓库必填，例如 frontend" />
+                                <Input placeholder={msg('多仓库必填，例如 frontend')} />
                               </Form.Item>
                               <Form.Item
                                 name={[field.name, 'auth_secret_name']}
-                                label="Git 凭据 Secret"
+                                label={msg('Git 凭据 Secret')}
                                 extra={
                                   <>
                                     {secretScope
-                                      ? `当前目标为 ${cluster}/${namespace}。仅显示当前用户可访问的 Kubernetes Secret 名称，保存及启动时再次按名称校验。无需填写项目库凭据 ID。`
-                                      : '请先选择目标集群和命名空间。'}
-                                    {gitSecrets.isFetching && ' 正在加载名称…'}
+                                      ? msg(
+                                          '当前目标为 {{0}}/{{1}}。仅显示当前用户可访问的 Kubernetes Secret 名称，保存及启动时再次按名称校验。无需填写项目库凭据 ID。',
+                                          cluster,
+                                          namespace,
+                                        )
+                                      : msg('请先选择目标集群和命名空间。')}
+                                    {gitSecrets.isFetching && ' ' + msg('正在加载名称…')}
                                     {gitSecrets.error && (
-                                      <span> 名称列表不可用，可手动输入有读取权限的名称。{errorMessage(gitSecrets.error)}</span>
+                                      <span>
+                                        {' '}
+                                        {msg('名称列表不可用，可手动输入有读取权限的名称。')}
+                                        {errorMessage(gitSecrets.error)}
+                                      </span>
                                     )}
                                     {secretScope && (
                                       <Button type="link" size="small" onClick={() => void gitSecrets.refetch()}>
-                                        刷新候选
+                                        {msg('刷新候选')}
                                       </Button>
                                     )}
                                   </>
                                 }
                               >
-                                <AutoComplete disabled={!secretScope} options={secretOptions} placeholder="可选 Secret 名称" allowClear />
+                                <AutoComplete
+                                  disabled={!secretScope}
+                                  options={secretOptions}
+                                  placeholder={msg('可选 Secret 名称')}
+                                  allowClear
+                                />
                               </Form.Item>
                             </div>
                             <Button danger size="small" onClick={() => remove(field.name)}>
-                              移除仓库
+                              {msg('移除仓库')}
                             </Button>
                           </Card>
                         ))}
                         <Button size="small" icon={<Plus size={13} />} onClick={() => add({ repo_url: '', branch: 'main' })}>
-                          添加 Git 仓库
+                          {msg('添加 Git 仓库')}
                         </Button>
                       </>
                     )}
@@ -949,26 +970,29 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
               {
                 key: 'shell',
                 forceRender: true,
-                label: '内置 shell 脚本（可选）',
+                label: msg('内置 shell 脚本（可选）'),
                 children: (
                   <>
                     <Alert
                       className="mb-3"
                       type="info"
-                      title="初始化顺序为等待 TCP、执行 SQL、运行启动脚本。单次执行上限 300 秒。"
-                      description={`SQL 仅适用于已绑定的 MySQL 或 PostgreSQL，别名 ${presetDraft?.map((p) => p.alias).join('、') || '暂无'}。重置时需单独确认模板 Reset 脚本和每个绑定钩子。共享钩子可能影响其他环境。`}
+                      title={msg('初始化顺序为等待 TCP、执行 SQL、运行启动脚本。单次执行上限 300 秒。')}
+                      description={msg(
+                        'SQL 仅适用于已绑定的 MySQL 或 PostgreSQL，别名 {{0}}。重置时需单独确认模板 Reset 脚本和每个绑定钩子。共享钩子可能影响其他环境。',
+                        presetDraft?.map((p) => p.alias).join(msg('、')) || msg('暂无'),
+                      )}
                     />
-                    <Form.Item name="wait_tcp_targets" label="等待 TCP 目标">
-                      <Input.TextArea rows={2} placeholder={'每行一个 host:port'} />
+                    <Form.Item name="wait_tcp_targets" label={msg('等待 TCP 目标')}>
+                      <Input.TextArea rows={2} placeholder={msg('每行一个 host:port')} />
                     </Form.Item>
-                    <Form.Item name="sql_scripts_json" label="SQL Seed 脚本（JSON 数组）">
+                    <Form.Item name="sql_scripts_json" label={msg('SQL Seed 脚本（JSON 数组）')}>
                       <Input.TextArea rows={3} placeholder='[{"alias":"main","script":"SELECT 1"}]' />
                     </Form.Item>
                     <div className="grid gap-3 md:grid-cols-2">
-                      <Form.Item name="bootstrap_script" label="内置 shell 脚本">
+                      <Form.Item name="bootstrap_script" label={msg('内置 shell 脚本')}>
                         <Input.TextArea rows={6} />
                       </Form.Item>
-                      <Form.Item name="reset_script" label="Reset 脚本">
+                      <Form.Item name="reset_script" label={msg('Reset 脚本')}>
                         <Input.TextArea rows={6} />
                       </Form.Item>
                     </div>
@@ -985,18 +1009,18 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
               {
                 key: 'env',
                 forceRender: true,
-                label: '实例环境变量（可选）',
+                label: msg('实例环境变量（可选）'),
                 children: (
                   <>
                     {runtimePreset && !editingBase?.id && (
                       <>
                         <div>
-                          套用后镜像将改为 {runtimePreset.runtime_image}，新增变量{' '}
+                          {msg('套用后镜像将改为 {{0}}，新增变量', runtimePreset.runtime_image)}{' '}
                           {(runtimePreset.env_schema ?? [])
                             .filter((i) => (i.group === 'multica' || i.group === 'mesh') && !schema?.some((v) => v.key === i.key))
                             .map((i) => i.key)
-                            .join('、') || '无'}
-                          。已有脚本保留。
+                            .join(msg('、')) || msg('无')}
+                          {msg('。已有脚本保留。')}
                         </div>
                         <Button
                           className="mb-3"
@@ -1014,12 +1038,12 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                             })
                           }}
                         >
-                          使用 Ubuntu 运行时并填入 Multica 和 Mesh 配置
+                          {msg('使用 Ubuntu 运行时并填入 Multica 和 Mesh 配置')}
                         </Button>
                       </>
                     )}
                     <p className="mb-3 text-ink-sub">
-                      可在模板中设置服务地址、工作区和 Profile 默认值。创建实例时按需启用参数组，并选择凭据或输入 Token。
+                      {msg('可在模板中设置服务地址、工作区和 Profile 默认值。创建实例时按需启用参数组，并选择凭据或输入 Token。')}
                     </p>
                     <Form.List name="env_schema">
                       {(fields, { add, remove }) => (
@@ -1027,38 +1051,42 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                           {fields.map((field) => (
                             <Card className="mb-2" tone="sunken" key={field.key}>
                               <div className="grid gap-3 md:grid-cols-2">
-                                <Form.Item name={[field.name, 'key']} label="变量名" rules={[{ required: true, message: '请输入变量名' }]}>
+                                <Form.Item
+                                  name={[field.name, 'key']}
+                                  label={msg('变量名')}
+                                  rules={[{ required: true, message: msg('请输入变量名') }]}
+                                >
                                   <Input placeholder="MULTICA_SERVER_URL" />
                                 </Form.Item>
                                 <Form.Item
                                   name={[field.name, 'label']}
-                                  label="显示名称"
-                                  rules={[{ required: true, message: '请输入显示名称' }]}
+                                  label={msg('显示名称')}
+                                  rules={[{ required: true, message: msg('请输入显示名称') }]}
                                 >
                                   <Input placeholder="Multica Server URL" />
                                 </Form.Item>
-                                <Form.Item name={[field.name, 'type']} label="类型" rules={[{ required: true }]}>
+                                <Form.Item name={[field.name, 'type']} label={msg('类型')} rules={[{ required: true }]}>
                                   <Select
                                     onChange={(value) => {
                                       if (value === 'secret') {
                                         form.setFieldValue(['env_schema', field.name, 'default'], undefined)
-                                        void message.info('密钥不能保存为模板默认值，已清除该字段')
+                                        void message.info(msg('密钥不能保存为模板默认值，已清除该字段'))
                                       }
                                     }}
                                     options={[
-                                      { value: 'string', label: '字符串' },
+                                      { value: 'string', label: msg('字符串') },
                                       { value: 'url', label: 'HTTP(S) URL' },
-                                      { value: 'secret', label: '密钥' },
+                                      { value: 'secret', label: msg('密钥') },
                                     ]}
                                   />
                                 </Form.Item>
-                                <Form.Item name={[field.name, 'group']} label="参数组">
-                                  <Input placeholder="multica 或 mesh，留空表示始终启用" />
+                                <Form.Item name={[field.name, 'group']} label={msg('参数组')}>
+                                  <Input placeholder={msg('multica 或 mesh，留空表示始终启用')} />
                                 </Form.Item>
-                                <Form.Item name={[field.name, 'default']} label="非密默认值">
-                                  <Input disabled={schema?.[field.name]?.type === 'secret'} placeholder="密钥类型不能设置默认值" />
+                                <Form.Item name={[field.name, 'default']} label={msg('非密默认值')}>
+                                  <Input disabled={schema?.[field.name]?.type === 'secret'} placeholder={msg('密钥类型不能设置默认值')} />
                                 </Form.Item>
-                                <Form.Item name={[field.name, 'credential_type']} label="凭据类型">
+                                <Form.Item name={[field.name, 'credential_type']} label={msg('凭据类型')}>
                                   <Select
                                     allowClear
                                     options={[
@@ -1067,17 +1095,17 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                                     ]}
                                   />
                                 </Form.Item>
-                                <Form.Item name={[field.name, 'required']} label="组启用时必填" valuePropName="checked">
+                                <Form.Item name={[field.name, 'required']} label={msg('组启用时必填')} valuePropName="checked">
                                   <Switch />
                                 </Form.Item>
                               </div>
                               <Button danger size="small" onClick={() => remove(field.name)}>
-                                移除变量
+                                {msg('移除变量')}
                               </Button>
                             </Card>
                           ))}
                           <Button size="small" icon={<Plus size={13} />} onClick={() => add({ type: 'string', required: false })}>
-                            添加环境变量
+                            {msg('添加环境变量')}
                           </Button>
                         </>
                       )}
@@ -1095,7 +1123,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
               {
                 key: 'middleware_presets',
                 forceRender: true,
-                label: '中间件预设（可选）',
+                label: msg('中间件预设（可选）'),
                 children: (
                   <Form.List name="middleware_presets">
                     {(fields, { add, remove }) => (
@@ -1103,14 +1131,18 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                         {fields.map((field) => (
                           <Card className="mb-2" tone="sunken" key={field.key}>
                             <div className="grid gap-3 md:grid-cols-2">
-                              <Form.Item name={[field.name, 'alias']} label="Alias" rules={[{ required: true, message: '请输入 Alias' }]}>
+                              <Form.Item
+                                name={[field.name, 'alias']}
+                                label="Alias"
+                                rules={[{ required: true, message: msg('请输入 Alias') }]}
+                              >
                                 <Input placeholder="mysql" />
                               </Form.Item>
-                              <Form.Item name={[field.name, 'mode']} label="模式">
+                              <Form.Item name={[field.name, 'mode']} label={msg('模式')}>
                                 <Select
                                   options={[
-                                    { value: 'dedicated', label: '独占（dedicated）' },
-                                    { value: 'shared_attached', label: '共享挂载（shared_attached）' },
+                                    { value: 'dedicated', label: msg('独占（dedicated）') },
+                                    { value: 'shared_attached', label: msg('共享挂载（shared_attached）') },
                                   ]}
                                 />
                               </Form.Item>
@@ -1119,16 +1151,16 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                                   getFieldValue(['middleware_presets', field.name, 'mode']) === 'shared_attached' ? (
                                     <Form.Item
                                       name={[field.name, 'shared_instance_id']}
-                                      label="共享实例"
-                                      rules={[{ required: true, message: '请选择可用共享实例' }]}
+                                      label={msg('共享实例')}
+                                      rules={[{ required: true, message: msg('请选择可用共享实例') }]}
                                     >
                                       <Select options={sharedPresetOptions(instances.data?.items ?? [], context.scope)} />
                                     </Form.Item>
                                   ) : (
                                     <Form.Item
                                       name={[field.name, 'template_name']}
-                                      label="模板名称"
-                                      rules={[{ required: true, message: '请选择模板' }]}
+                                      label={msg('模板名称')}
+                                      rules={[{ required: true, message: msg('请选择模板') }]}
                                     >
                                       <Select
                                         showSearch
@@ -1140,16 +1172,16 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                                 }
                               </Form.Item>
                               <Form.Item name={[field.name, 'reset_hook']} label="Reset Hook">
-                                <Input placeholder="可选" />
+                                <Input placeholder={msg('可选')} />
                               </Form.Item>
                             </div>
                             {presetDraft?.[field.name]?.mode !== 'shared_attached' && (
-                              <Form.Item name={[field.name, 'spec_json']} label="Spec Override（JSON 对象）">
+                              <Form.Item name={[field.name, 'spec_json']} label={msg('Spec Override（JSON 对象）')}>
                                 <Input.TextArea rows={2} placeholder='{"node_port":0}' />
                               </Form.Item>
                             )}
                             <Button danger size="small" onClick={() => remove(field.name)}>
-                              移除预设
+                              {msg('移除预设')}
                             </Button>
                           </Card>
                         ))}
@@ -1158,7 +1190,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                           icon={<Plus size={13} />}
                           onClick={() => add({ alias: 'mysql', mode: 'dedicated', template_name: 'mysql' })}
                         >
-                          添加中间件预设
+                          {msg('添加中间件预设')}
                         </Button>
                       </>
                     )}
@@ -1175,49 +1207,53 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
               {
                 key: 'dynamic',
                 forceRender: true,
-                label: '动态中间件策略（可选）',
+                label: msg('动态中间件策略（可选）'),
                 children: (
                   <div className="grid gap-3 md:grid-cols-2">
                     <Form.Item
                       name={['dynamic_middleware_policy', 'enabled']}
-                      label="允许运行时动态创建/挂载中间件"
+                      label={msg('允许运行时动态创建/挂载中间件')}
                       valuePropName="checked"
                     >
                       <Switch />
                     </Form.Item>
                     <Form.Item
                       name={['dynamic_middleware_policy', 'allow_pod_self_mutate']}
-                      label="允许 Pod 内 Agent 自主变更"
+                      label={msg('允许 Pod 内 Agent 自主变更')}
                       valuePropName="checked"
                     >
                       <Switch />
                     </Form.Item>
-                    <Form.Item name={['dynamic_middleware_policy', 'allow_shared_attach']} label="允许挂载共享实例" valuePropName="checked">
+                    <Form.Item
+                      name={['dynamic_middleware_policy', 'allow_shared_attach']}
+                      label={msg('允许挂载共享实例')}
+                      valuePropName="checked"
+                    >
                       <Switch />
                     </Form.Item>
                     <Form.Item
                       name={['dynamic_middleware_policy', 'allowed_templates']}
-                      label="允许的 Kit 模板白名单"
-                      extra="留空表示允许全部中间件模板。"
+                      label={msg('允许的 Kit 模板白名单')}
+                      extra={msg('留空表示允许全部中间件模板。')}
                     >
                       <Select
                         mode="multiple"
                         allowClear
                         loading={middlewareKits.isLoading}
-                        placeholder="全部模板"
+                        placeholder={msg('全部模板')}
                         options={(middlewareKits.data?.items ?? []).map((item) => ({
                           value: item.name,
                           label: `${item.name} (${item.type} ${item.version})`,
                         }))}
                       />
                     </Form.Item>
-                    <Form.Item name={['dynamic_middleware_policy', 'max_instances']} label="最大中间件实例数">
+                    <Form.Item name={['dynamic_middleware_policy', 'max_instances']} label={msg('最大中间件实例数')}>
                       <InputNumber min={1} max={100} className="w-full" />
                     </Form.Item>
-                    <Form.Item name={['dynamic_middleware_policy', 'max_cpu_millicores']} label="CPU 配额（millicores）">
+                    <Form.Item name={['dynamic_middleware_policy', 'max_cpu_millicores']} label={msg('CPU 配额（millicores）')}>
                       <InputNumber min={1} step={500} className="w-full" />
                     </Form.Item>
-                    <Form.Item name={['dynamic_middleware_policy', 'max_memory_mb']} label="内存配额（MiB）">
+                    <Form.Item name={['dynamic_middleware_policy', 'max_memory_mb']} label={msg('内存配额（MiB）')}>
                       <InputNumber min={1} step={1024} className="w-full" />
                     </Form.Item>
                     {policy && (
@@ -1226,17 +1262,27 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                         type={policy.enabled && !policy.allowed_templates?.length ? 'warning' : 'info'}
                         title={
                           policy.enabled
-                            ? `允许授权用户${policy.allow_pod_self_mutate ? '和 Pod 内 Agent' : ''}创建 · ${policy.allow_shared_attach ? '允许共享挂载' : '禁止共享挂载'}`
-                            : '禁止动态变更'
+                            ? msg(
+                                '允许授权用户{{0}}创建 · {{1}}',
+                                policy.allow_pod_self_mutate ? msg('和 Pod 内 Agent') : '',
+                                policy.allow_shared_attach ? msg('允许共享挂载') : msg('禁止共享挂载'),
+                              )
+                            : msg('禁止动态变更')
                         }
-                        description={`可用模板 ${policy.allowed_templates?.join('、') || '全部'} · ${policy.max_instances} 实例 / ${policy.max_cpu_millicores}m CPU / ${policy.max_memory_mb} MiB`}
+                        description={msg(
+                          '可用模板 {{0}} · {{1}} 实例 / {{2}}m CPU / {{3}} MiB',
+                          policy.allowed_templates?.join(msg('、')) || msg('全部'),
+                          policy.max_instances,
+                          policy.max_cpu_millicores,
+                          policy.max_memory_mb,
+                        )}
                         action={
                           <Button
                             onClick={() =>
                               form.setFieldValue('dynamic_middleware_policy', dynamicPolicyValues(editingBase?.dynamic_middleware_policy))
                             }
                           >
-                            恢复原策略
+                            {msg('恢复原策略')}
                           </Button>
                         }
                       />
@@ -1254,38 +1300,38 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
               {
                 key: 'network',
                 forceRender: true,
-                label: '网络策略与模型（可选）',
+                label: msg('网络策略与模型（可选）'),
                 children: (
                   <>
                     <div className="grid gap-3 md:grid-cols-2">
-                      <Form.Item name={['network_policy_spec', 'mode']} label="网络策略模式">
+                      <Form.Item name={['network_policy_spec', 'mode']} label={msg('网络策略模式')}>
                         <Select
                           options={[
-                            { value: 'standard', label: '标准（standard）' },
-                            { value: 'strict_no_egress', label: '禁止出站（strict_no_egress）' },
+                            { value: 'standard', label: msg('标准（standard）') },
+                            { value: 'strict_no_egress', label: msg('禁止出站（strict_no_egress）') },
                           ]}
                         />
                       </Form.Item>
-                      <Form.Item name="llm_provider_id" label="绑定 LLM Provider">
+                      <Form.Item name="llm_provider_id" label={msg('绑定 LLM Provider')}>
                         <Select
                           allowClear
                           options={(providers.data?.items ?? []).map((item) => ({
                             value: item.id,
                             disabled: !providerAvailable(item, context.scope.tenant),
-                            label: `${item.name} (${llmProviderRouteLabel(item)})${providerAvailable(item, context.scope.tenant) ? '' : ' · 已停用或跨租户'}`,
+                            label: `${item.name} (${llmProviderRouteLabel(item)})${providerAvailable(item, context.scope.tenant) ? '' : ' ' + msg('· 已停用或跨租户')}`,
                           }))}
                         />
                       </Form.Item>
-                      <Form.Item name={['network_policy_spec', 'denied_cidrs_text']} label="禁止访问 CIDR">
-                        <Input.TextArea rows={2} placeholder="每行一个 CIDR" />
+                      <Form.Item name={['network_policy_spec', 'denied_cidrs_text']} label={msg('禁止访问 CIDR')}>
+                        <Input.TextArea rows={2} placeholder={msg('每行一个 CIDR')} />
                       </Form.Item>
-                      <Form.Item name={['network_policy_spec', 'allowed_egress_cidrs_text']} label="允许出站 CIDR">
-                        <Input.TextArea rows={2} placeholder="每行一个 CIDR" />
+                      <Form.Item name={['network_policy_spec', 'allowed_egress_cidrs_text']} label={msg('允许出站 CIDR')}>
+                        <Input.TextArea rows={2} placeholder={msg('每行一个 CIDR')} />
                       </Form.Item>
-                      <Form.Item name={['network_policy_spec', 'allowed_namespaces_text']} label="允许访问命名空间">
-                        <Input.TextArea rows={2} placeholder="每行一个命名空间" />
+                      <Form.Item name={['network_policy_spec', 'allowed_namespaces_text']} label={msg('允许访问命名空间')}>
+                        <Input.TextArea rows={2} placeholder={msg('每行一个命名空间')} />
                       </Form.Item>
-                      <Form.Item name="allow_secret_override" label="允许用户自带模型密钥" valuePropName="checked">
+                      <Form.Item name="allow_secret_override" label={msg('允许用户自带模型密钥')} valuePropName="checked">
                         <Switch />
                       </Form.Item>
                     </div>
@@ -1293,14 +1339,19 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                       <Alert
                         type="info"
                         className="mb-3"
-                        title={network.mode === 'strict_no_egress' ? '禁止出站' : '标准网络策略'}
-                        description={`允许出站 ${network.allowed_egress_cidrs_text || '未追加'} · 禁止 ${network.denied_cidrs_text || '未追加'} · 允许空间 ${network.allowed_namespaces_text || '未追加'}`}
+                        title={network.mode === 'strict_no_egress' ? msg('禁止出站') : msg('标准网络策略')}
+                        description={msg(
+                          '允许出站 {{0}} · 禁止 {{1}} · 允许空间 {{2}}',
+                          network.allowed_egress_cidrs_text || msg('未追加'),
+                          network.denied_cidrs_text || msg('未追加'),
+                          network.allowed_namespaces_text || msg('未追加'),
+                        )}
                       />
                     )}
                     <Form.Item
                       name="runtime_resources_json"
-                      label="Runtime Resources（JSON 对象）"
-                      extra="完整替换旧资源配置，删除的键不会保留。"
+                      label={msg('Runtime Resources（JSON 对象）')}
+                      extra={msg('完整替换旧资源配置，删除的键不会保留。')}
                     >
                       <Input.TextArea rows={2} placeholder='{"requests":{"cpu":"500m","memory":"1Gi"}}' />
                     </Form.Item>

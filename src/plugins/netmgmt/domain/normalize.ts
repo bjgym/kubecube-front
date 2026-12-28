@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 // Defensive wire normalisation. The API contract is fixed, but the UI must never crash or
 // silently turn an unknown fact into a safe one: every unknown enum value is clamped to its
 // most conservative state (coverage unknown, write ineligible), and every nil Go slice
@@ -98,7 +99,7 @@ const HOST_NETWORK = ['none', 'present', 'unknown'] as const
 export function normalizeWorkloadRef(raw: unknown): WorkloadRef {
   const value = asRecord(raw)
   return {
-    kind: asString(value.kind, '未知'),
+    kind: asString(value.kind, msg('未知')),
     namespace: asString(value.namespace),
     // An empty name marks an unusable identity so callers can drop the row; display code
     // substitutes its own fallback.
@@ -206,7 +207,7 @@ export function normalizeCoverage(raw: unknown): Coverage {
     unsupportedPolicyKinds: asStrings(value.unsupportedPolicyKinds),
     apiStates,
     policyProfile: {
-      name: asString(profile.name, '未声明'),
+      name: asString(profile.name, msg('未声明')),
       state: profileState,
       evidence: asStrings(profile.evidence),
     },
@@ -512,7 +513,7 @@ export function normalizeNamespaces(raw: unknown): NamespaceInfo[] {
 // Selectors generated from a truncated inventory could match unrelated pods.
 export function normalizeWorkloads(raw: unknown, namespace?: string): WorkloadItem[] {
   const { items, total } = asRecord(raw)
-  const invalid = new Error('工作负载列表不完整，请刷新后重试。')
+  const invalid = new Error(msg('工作负载列表不完整，请刷新后重试。'))
   if (items === null && total === 0) return []
   if (!Array.isArray(items) || total !== items.length) throw invalid
   const seen = new Set<string>()
@@ -522,8 +523,7 @@ export function normalizeWorkloads(raw: unknown, namespace?: string): WorkloadIt
     if (
       !workload.name ||
       !workload.namespace ||
-      !workload.kind ||
-      workload.kind === '未知' ||
+      !asString(asRecord(row.workload).kind) ||
       (namespace && workload.namespace !== namespace) ||
       !Array.isArray(row.pods) ||
       !row.pods.length
@@ -644,6 +644,6 @@ export function assertAnalysisShape(raw: unknown, fields: string[]): void {
   const value = asRecord(raw)
   const present = fields.some((field) => field in value)
   if (!present) {
-    throw new Error('分析响应缺少必要字段')
+    throw new Error(msg('分析响应缺少必要字段'))
   }
 }

@@ -1,6 +1,15 @@
+import { msg } from '@/shell/i18n/messages'
 import type { KubeResource } from '@/types/api'
 
-const channelTypes = { wechat: '企业微信', email: '邮件', webhook: 'Webhook' } as const
+const channelTypes = {
+  get wechat() {
+    return msg('企业微信')
+  },
+  get email() {
+    return msg('邮件')
+  },
+  webhook: 'Webhook',
+} as const
 type Kind = keyof typeof channelTypes
 export type Phase = 'firing' | 'resolved'
 export interface SavedChannel {
@@ -53,18 +62,42 @@ export function confirmedTest(option: SavedChannel, phase: Phase, confirm: strin
 }
 
 const receipts = {
-  accepted: '通知服务已接受试发，请向接收人核实。',
-  expired: '试发确认已过期，请校准设备时间后重新确认。',
-  unapproved: '当前用户、配置版本或渠道未获试发批准，请联系平台管理员。',
-  forbidden: '请检查配置的读取、修改权限及所需的 Secret 读取权限。',
-  changed: '配置或凭据已变更，请刷新列表并重新核准。',
-  'recovery-disabled': '请在已保存的渠道及平台审批中开启恢复通知。',
-  unsupported: '渠道信息不完整、依赖全局配置或不符合出口策略，请联系平台管理员。',
-  duplicate: '此渠道刚刚受理过同类试发，请等待一分钟。',
-  unavailable: '未能核对配置或登记试发，没有发送。',
-  rejected: '通知服务未完全接受本次试发，请核对渠道配置及接收情况。',
-  unknown: '未收到明确回执，投递结果未知。请先核实接收情况，勿重复试发。',
-  simulated: '模拟环境未发送通知。',
+  get accepted() {
+    return msg('通知服务已接受试发，请向接收人核实。')
+  },
+  get expired() {
+    return msg('试发确认已过期，请校准设备时间后重新确认。')
+  },
+  get unapproved() {
+    return msg('当前用户、配置版本或渠道未获试发批准，请联系平台管理员。')
+  },
+  get forbidden() {
+    return msg('请检查配置的读取、修改权限及所需的 Secret 读取权限。')
+  },
+  get changed() {
+    return msg('配置或凭据已变更，请刷新列表并重新核准。')
+  },
+  get 'recovery-disabled'() {
+    return msg('请在已保存的渠道及平台审批中开启恢复通知。')
+  },
+  get unsupported() {
+    return msg('渠道信息不完整、依赖全局配置或不符合出口策略，请联系平台管理员。')
+  },
+  get duplicate() {
+    return msg('此渠道刚刚受理过同类试发，请等待一分钟。')
+  },
+  get unavailable() {
+    return msg('未能核对配置或登记试发，没有发送。')
+  },
+  get rejected() {
+    return msg('通知服务未完全接受本次试发，请核对渠道配置及接收情况。')
+  },
+  get unknown() {
+    return msg('未收到明确回执，投递结果未知。请先核实接收情况，勿重复试发。')
+  },
+  get simulated() {
+    return msg('模拟环境未发送通知。')
+  },
 } as const
 
 export function testReceipt(req: NonNullable<ReturnType<typeof confirmedTest>>, value: unknown, failed: boolean) {

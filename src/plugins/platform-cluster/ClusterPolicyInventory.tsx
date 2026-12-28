@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Select } from 'antd'
 import { useState } from 'react'
@@ -30,6 +31,8 @@ async function listPolicies(cluster: string, signal: AbortSignal) {
 }
 
 export function ClusterPolicyInventory({ cluster, onManage }: { cluster: string; onManage?: (policy?: PolicyRef) => void }) {
+  const msg = useMessage()
+
   const [inspect, setInspect] = useState<PolicyRef | null>(null)
   const [scope, setScope] = useState('')
   const query = useQuery({ queryKey: ['cluster-resources', cluster, 'network'], queryFn: ({ signal }) => listPolicies(cluster, signal) })
@@ -49,26 +52,26 @@ export function ClusterPolicyInventory({ cluster, onManage }: { cluster: string;
   return (
     <section className="grid min-w-0 grid-cols-1 gap-3 p-3 [overflow-wrap:anywhere]" data-testid="cluster-policies">
       <div className="flex flex-wrap items-center gap-2">
-        <strong className="text-lg">网络策略</strong>
+        <strong className="text-lg">{msg('网络策略')}</strong>
         <span className="text-sm text-ink-sub">
-          {onManage ? '基础清单 · 只读' : '只读清单 · 网络分析与变更功能未启用或当前账号无权访问'}
+          {onManage ? msg('基础清单 · 只读') : msg('只读清单 · 网络分析与变更功能未启用或当前账号无权访问')}
         </span>
         {onManage ? (
           <Button className="ml-auto" onClick={() => onManage()}>
-            进入网络管理
+            {msg('进入网络管理')}
           </Button>
         ) : null}
       </div>
       {query.error ? (
         <Alert
           type="warning"
-          title="策略清单加载失败"
+          title={msg('策略清单加载失败')}
           description={userFacingError(query.error)}
           showIcon
-          action={<Button onClick={() => void query.refetch()}>重试</Button>}
+          action={<Button onClick={() => void query.refetch()}>{msg('重试')}</Button>}
         />
       ) : null}
-      {query.data?.partial ? <Alert type="warning" showIcon title="清单未读完，当前只展示已读取的策略。" /> : null}
+      {query.data?.partial ? <Alert type="warning" showIcon title={msg('清单未读完，当前只展示已读取的策略。')} /> : null}
       <PolicyInventory
         items={items}
         namespace={scope}
@@ -77,12 +80,12 @@ export function ClusterPolicyInventory({ cluster, onManage }: { cluster: string;
         partial={query.data?.partial || query.isError}
         toolbarStart={
           <Select
-            aria-label="筛选策略命名空间"
+            aria-label={msg('筛选策略命名空间')}
             showSearch
             className="w-52 max-w-full"
             value={scope}
             onChange={setScope}
-            options={[{ value: '', label: '全部命名空间' }, ...namespaces.map((ns) => ({ value: ns, label: ns }))]}
+            options={[{ value: '', label: msg('全部命名空间') }, ...namespaces.map((ns) => ({ value: ns, label: ns }))]}
           />
         }
       />
@@ -95,7 +98,7 @@ export function ClusterPolicyInventory({ cluster, onManage }: { cluster: string;
           onClose={() => setInspect(null)}
           onInspect={setInspect}
           onEdit={onManage ? () => onManage(inspect) : undefined}
-          editLabel="查看网络解释"
+          editLabel={msg('查看网络解释')}
         />
       ) : null}
     </section>

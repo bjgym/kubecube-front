@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { LogHit } from './log-hit'
 
 /**
@@ -13,9 +14,24 @@ import type { LogHit } from './log-hit'
 export type LogMode = 'normal' | 'stream' | 'trace'
 
 export const LOG_MODES: Array<{ value: LogMode; label: string }> = [
-  { value: 'normal', label: '搜索模式' },
-  { value: 'stream', label: '实时流模式' },
-  { value: 'trace', label: '全链路检索' },
+  {
+    value: 'normal',
+    get label() {
+      return msg('搜索模式')
+    },
+  },
+  {
+    value: 'stream',
+    get label() {
+      return msg('实时流模式')
+    },
+  },
+  {
+    value: 'trace',
+    get label() {
+      return msg('全链路检索')
+    },
+  },
 ]
 
 /** The levels the filter offers. */
@@ -42,7 +58,7 @@ export function searchText(mode: LogMode, keyword: string): string {
 
 /** Whether a mode can query at all, and what to tell the operator when it cannot. */
 export function modePrompt(mode: LogMode, keyword: string): string | null {
-  if (mode === 'trace' && !keyword.trim()) return '输入 Trace ID 后开始全链路检索'
+  if (mode === 'trace' && !keyword.trim()) return msg('输入 Trace ID 后开始全链路检索')
   return null
 }
 
@@ -125,10 +141,30 @@ export function exportFileName(mode: LogMode, at: Date): string {
 
 /** The auto-refresh intervals the console offers. */
 export const LOG_REFRESH_INTERVALS = [
-  { label: '5 秒 / 次', value: 5000 },
-  { label: '15 秒 / 次', value: 15000 },
-  { label: '30 秒 / 次', value: 30000 },
-  { label: '1 分钟 / 次', value: 60000 },
+  {
+    get label() {
+      return msg('5 秒 / 次')
+    },
+    value: 5000,
+  },
+  {
+    get label() {
+      return msg('15 秒 / 次')
+    },
+    value: 15000,
+  },
+  {
+    get label() {
+      return msg('30 秒 / 次')
+    },
+    value: 30000,
+  },
+  {
+    get label() {
+      return msg('1 分钟 / 次')
+    },
+    value: 60000,
+  },
 ] as const
 
 /**

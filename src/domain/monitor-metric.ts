@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 /**
  * How a monitor panel renders one Prometheus value.
  *
@@ -8,7 +9,7 @@
  */
 export function formatMetricValue(value: number | null | undefined, unit: string, percent = false): string {
   // `null` is "the backend has no answer", which must not become a number.
-  if (value === null || value === undefined || !Number.isFinite(value)) return '无数据'
+  if (value === null || value === undefined || !Number.isFinite(value)) return msg('无数据')
   if (percent) return `${(value * 100).toFixed(1)}%`
   return `${value.toLocaleString()} ${unit}`
 }

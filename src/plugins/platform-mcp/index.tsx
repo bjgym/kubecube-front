@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Button } from 'antd'
 import { PlugZap } from 'lucide-react'
@@ -24,6 +25,8 @@ function pageContextOf(ctx: Context): PlatformMcpPageContext {
 }
 
 function AccountEntry({ ctx, close }: { ctx: Context; close: () => void }) {
+  const msg = useMessage()
+
   return (
     <Button
       type="text"
@@ -35,7 +38,7 @@ function AccountEntry({ ctx, close }: { ctx: Context; close: () => void }) {
         void ctx.router.navigate(PLATFORM_MCP_PAGE_PATH)
       }}
     >
-      平台 MCP 授权
+      {msg('平台 MCP 授权')}
     </Button>
   )
 }
@@ -70,7 +73,9 @@ export const platformMcpPlugin: Plugin.Object<void> = {
       order: 20,
       path: PLATFORM_MCP_PAGE_PATH,
       label: 'MCP 接入',
-      component: (navProps) => <NavItem navProps={navProps} path={PLATFORM_MCP_PAGE_PATH} label="MCP 接入 · 平台自动化" icon={PlugZap} />,
+      component: (navProps) => (
+        <NavItem navProps={navProps} path={PLATFORM_MCP_PAGE_PATH} label={msg('MCP 接入 · 平台自动化')} icon={PlugZap} />
+      ),
     })
 
     ctx.ui.place('page', {

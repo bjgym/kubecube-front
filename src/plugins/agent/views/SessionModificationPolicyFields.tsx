@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Input, Segmented, Select, Table, Tag, Typography } from 'antd'
 import { Plus, RefreshCw, Trash2 } from 'lucide-react'
@@ -39,6 +40,8 @@ export function SessionModificationPolicyFields({
   disabled?: boolean
   draftError?: string
 }) {
+  const msg = useMessage()
+
   const [selectedMemberKeys, setSelectedMemberKeys] = useState<string[]>([])
   const [selectedTools, setSelectedTools] = useState<AgentTool[]>([])
 
@@ -118,27 +121,27 @@ export function SessionModificationPolicyFields({
   }))
 
   const emptyMembersText = rejectChosen
-    ? '默认处理为立即拒绝时不能配置默认审批组员；如需按组员放行，请改回人工审批。'
+    ? msg('默认处理为立即拒绝时不能配置默认审批组员；如需按组员放行，请改回人工审批。')
     : members.isLoading
-      ? '正在读取组成员…'
+      ? msg('正在读取组成员…')
       : memberRows.length === 0
-        ? '该资源组还没有组成员；请先在资源组页面添加一个成员。'
+        ? msg('该资源组还没有组成员；请先在资源组页面添加一个成员。')
         : eligibleDeclared.length === 0
-          ? '该资源组没有可默认审批的工作负载成员（仅支持 Deployment、StatefulSet、DaemonSet；环境锚点的下级资源自动属于组）。'
+          ? msg('该资源组没有可默认审批的工作负载成员（仅支持 Deployment、StatefulSet、DaemonSet；环境锚点的下级资源自动属于组）。')
           : eligibleOptions.length === 0 && draft.members.length
-            ? '所有可审批的工作负载成员都已添加。'
-            : '尚未配置默认审批组员；未命中默认审批的修改申请仍按人工审批流程处理。'
+            ? msg('所有可审批的工作负载成员都已添加。')
+            : msg('尚未配置默认审批组员；未命中默认审批的修改申请仍按人工审批流程处理。')
 
   const memberToolHint = rejectChosen
-    ? '立即拒绝优先于默认审批，不能同时配置默认审批组员。'
+    ? msg('立即拒绝优先于默认审批，不能同时配置默认审批组员。')
     : selectedKinds.length === 0
-      ? '先选择组员，再确认默认审批工具。'
+      ? msg('先选择组员，再确认默认审批工具。')
       : availableTools.length === 0
-        ? '当前「允许的修改工具」与所选组员不兼容，无法添加；请调整允许工具或选择其他组员。'
+        ? msg('当前「允许的修改工具」与所选组员不兼容，无法添加；请调整允许工具或选择其他组员。')
         : [
-            '默认选中所选组员共同支持的全部工具，可按需取消。',
-            selectedKinds.includes('DaemonSet') ? 'DaemonSet 不支持「调整工作负载副本数」，工具列表已排除。' : '',
-            draft.allowedTools.length ? '工具已按「允许的修改工具」收窄。' : '',
+            msg('默认选中所选组员共同支持的全部工具，可按需取消。'),
+            selectedKinds.includes('DaemonSet') ? msg('DaemonSet 不支持「调整工作负载副本数」，工具列表已排除。') : '',
+            draft.allowedTools.length ? msg('工具已按「允许的修改工具」收窄。') : '',
           ]
             .filter(Boolean)
             .join(' ')
@@ -146,70 +149,73 @@ export function SessionModificationPolicyFields({
   return (
     <div className="flex flex-col gap-4">
       <div>
-        <Typography.Text strong>默认处理</Typography.Text>
+        <Typography.Text strong>{msg('默认处理')}</Typography.Text>
         <div className="mt-2">
           <Segmented
             block
-            aria-label="默认处理"
+            aria-label={msg('默认处理')}
             value={draft.defaultAction}
             disabled={disabled}
             options={[
-              { value: 'Manual', label: '人工审批（默认）' },
-              { value: 'Reject', label: '立即拒绝' },
+              { value: 'Manual', label: msg('人工审批（默认）') },
+              { value: 'Reject', label: msg('立即拒绝') },
             ]}
             onChange={(value) => onChange((current) => ({ ...current, defaultAction: value as 'Manual' | 'Reject' }))}
           />
         </div>
         <div className="mt-1 text-xs text-ink-weak">
           {rejectChosen
-            ? '立即拒绝该会话内的修改申请，不进入默认审批或人工审批；如需按组员放行，请改回人工审批。'
-            : '未命中默认审批的修改申请仍先由所有者同意，再由目标范围管理员完成最终审批；默认处理为人工审批时不会自动同意。'}
+            ? msg('立即拒绝该会话内的修改申请，不进入默认审批或人工审批；如需按组员放行，请改回人工审批。')
+            : msg('未命中默认审批的修改申请仍先由所有者同意，再由目标范围管理员完成最终审批；默认处理为人工审批时不会自动同意。')}
         </div>
       </div>
       <div>
         <label htmlFor="session-policy-timeout">
-          <Typography.Text strong>决策时限（可选）</Typography.Text>
+          <Typography.Text strong>{msg('决策时限（可选）')}</Typography.Text>
         </label>
         <Input
           id="session-policy-timeout"
-          aria-label="决策时限"
+          aria-label={msg('决策时限')}
           className="mt-2"
           disabled={disabled}
-          placeholder="例如 10m、1h；留空使用默认 15 分钟"
+          placeholder={msg('例如 10m、1h；留空使用默认 15 分钟')}
           value={draft.decisionTimeout}
           onChange={(event) => onChange((current) => ({ ...current, decisionTimeout: event.target.value }))}
         />
         <div className="mt-1 text-xs text-ink-weak">
-          格式如 1m、10m、1h，可选 1 分钟–24 小时；留空使用平台默认 15 分钟。比 15 分钟更长的值不会放宽平台默认期限，超时后申请进入
-          TimedOut。
+          {msg(
+            '格式如 1m、10m、1h，可选 1 分钟–24 小时；留空使用平台默认 15 分钟。比 15 分钟更长的值不会放宽平台默认期限，超时后申请进入 TimedOut。',
+          )}
         </div>
       </div>
       <div>
-        <Typography.Text strong>允许的修改工具（可选）</Typography.Text>
+        <Typography.Text strong>{msg('允许的修改工具（可选）')}</Typography.Text>
         <Select
           id="session-policy-allowed-tools"
           className="mt-2 w-full"
           mode="multiple"
-          aria-label="允许的修改工具"
+          aria-label={msg('允许的修改工具')}
           allowClear
           disabled={disabled}
-          placeholder="留空表示不额外限制（仍受管理员保护策略与平台工具清单约束）"
+          placeholder={msg('留空表示不额外限制（仍受管理员保护策略与平台工具清单约束）')}
           value={draft.allowedTools}
           options={MODIFICATION_TOOL_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
           onChange={(tools) => changeAllowedTools(tools as AgentTool[])}
         />
         <div className="mt-1 text-xs text-ink-weak">
-          选中后，本会话的修改申请与默认审批组员只能使用这些工具；默认审批组员另受其工作负载类型约束（DaemonSet
-          不支持调整副本数）。管理员保护策略仍会进一步取交集。
+          {msg(
+            '选中后，本会话的修改申请与默认审批组员只能使用这些工具；默认审批组员另受其工作负载类型约束（DaemonSet 不支持调整副本数）。管理员保护策略仍会进一步取交集。',
+          )}
         </div>
       </div>
       <div className="rounded-md border border-line-soft p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <Typography.Text strong>默认审批组员</Typography.Text>
+            <Typography.Text strong>{msg('默认审批组员')}</Typography.Text>
             <div className="mt-1 text-xs text-ink-weak">
-              可选择该资源组中的工作负载成员（Deployment、StatefulSet、DaemonSet）：环境锚点下随锚点自动纳入的资源会列在这里。命中后跳过人工审批，以所有者身份执行一次；仍校验成员资格、目标
-              UID 与实时 RBAC。
+              {msg(
+                '可选择该资源组中的工作负载成员（Deployment、StatefulSet、DaemonSet）：环境锚点下随锚点自动纳入的资源会列在这里。命中后跳过人工审批，以所有者身份执行一次；仍校验成员资格、目标 UID 与实时 RBAC。',
+              )}
             </div>
           </div>
           <Button
@@ -220,7 +226,7 @@ export function SessionModificationPolicyFields({
             onClick={refreshMembers}
             data-test="refresh-session-policy-members"
           >
-            刷新组成员
+            {msg('刷新组成员')}
           </Button>
         </div>
         {members.isError ? (
@@ -228,32 +234,32 @@ export function SessionModificationPolicyFields({
             className="mt-3"
             type="warning"
             showIcon
-            title="组成员加载失败"
-            description={`${userFacingError(members.error)}。已保存的默认审批组员仍可移除；成员列表恢复后可继续添加新组员。`}
+            title={msg('组成员加载失败')}
+            description={msg('{{0}}。已保存的默认审批组员仍可移除；成员列表恢复后可继续添加新组员。', userFacingError(members.error))}
           />
         ) : null}
         <div className="mt-3 grid gap-3">
           <div>
             <label htmlFor="session-policy-member-select">
-              <Typography.Text strong>选择组成员</Typography.Text>
+              <Typography.Text strong>{msg('选择组成员')}</Typography.Text>
             </label>
             <Select
               id="session-policy-member-select"
               className="mt-2 w-full"
               mode="multiple"
-              aria-label="选择默认审批组员"
+              aria-label={msg('选择默认审批组员')}
               allowClear
               showSearch
               optionFilterProp="label"
               disabled={memberStagingDisabled}
               placeholder={
                 rejectChosen
-                  ? '立即拒绝时不能配置默认审批组员'
+                  ? msg('立即拒绝时不能配置默认审批组员')
                   : members.isLoading
-                    ? '正在读取组成员…'
+                    ? msg('正在读取组成员…')
                     : eligibleOptions.length === 0
-                      ? '没有可添加的工作负载成员'
-                      : '选择组成员（可多选）'
+                      ? msg('没有可添加的工作负载成员')
+                      : msg('选择组成员（可多选）')
               }
               value={selectedMemberKeys}
               options={memberOptions}
@@ -262,21 +268,21 @@ export function SessionModificationPolicyFields({
           </div>
           <div>
             <label htmlFor="session-policy-tool-select">
-              <Typography.Text strong>默认审批工具</Typography.Text>
+              <Typography.Text strong>{msg('默认审批工具')}</Typography.Text>
             </label>
             <Select
               id="session-policy-tool-select"
               className="mt-2 w-full"
               mode="multiple"
-              aria-label="默认审批工具"
+              aria-label={msg('默认审批工具')}
               allowClear
               disabled={memberStagingDisabled || selectedKinds.length === 0 || availableTools.length === 0}
               placeholder={
                 selectedKinds.length === 0
-                  ? '先选择组员'
+                  ? msg('先选择组员')
                   : availableTools.length === 0
-                    ? '当前允许工具与所选组员不兼容'
-                    : '选择默认审批工具'
+                    ? msg('当前允许工具与所选组员不兼容')
+                    : msg('选择默认审批工具')
               }
               value={selectedTools}
               options={toolOptions}
@@ -293,10 +299,10 @@ export function SessionModificationPolicyFields({
               disabled={memberStagingDisabled || selectedOptions.length === 0 || selectedTools.length === 0}
               onClick={addMembers}
             >
-              添加默认审批组员
+              {msg('添加默认审批组员')}
             </Button>
             {!rejectChosen && selectedOptions.length > 0 && selectedTools.length === 0 ? (
-              <Typography.Text type="warning">请至少选择一个默认审批工具</Typography.Text>
+              <Typography.Text type="warning">{msg('请至少选择一个默认审批工具')}</Typography.Text>
             ) : null}
           </div>
         </div>
@@ -309,7 +315,7 @@ export function SessionModificationPolicyFields({
             locale={{ emptyText: emptyMembersText }}
             columns={[
               {
-                title: '默认审批组员',
+                title: msg('默认审批组员'),
                 key: 'member',
                 render: (_, member) => (
                   <div className="min-w-0">
@@ -320,13 +326,13 @@ export function SessionModificationPolicyFields({
                       {member.cluster} / {member.namespace}
                     </div>
                     <div className="mt-1 break-all text-xs text-ink-weak">
-                      {member.uid ? `UID ${member.uid}` : 'UID 在保存时由服务端按组成员解析'}
+                      {member.uid ? `UID ${member.uid}` : msg('UID 在保存时由服务端按组成员解析')}
                     </div>
                   </div>
                 ),
               },
               {
-                title: '默认审批工具',
+                title: msg('默认审批工具'),
                 key: 'tools',
                 render: (_, member) => (
                   <div className="flex flex-wrap gap-1">
@@ -337,7 +343,7 @@ export function SessionModificationPolicyFields({
                 ),
               },
               {
-                title: '操作',
+                title: msg('操作'),
                 key: 'actions',
                 width: 90,
                 render: (_, member) => {
@@ -353,7 +359,7 @@ export function SessionModificationPolicyFields({
                       title={memberError || undefined}
                       onClick={() => removeMember(member)}
                     >
-                      移除
+                      {msg('移除')}
                     </Button>
                   )
                 },
@@ -363,7 +369,7 @@ export function SessionModificationPolicyFields({
         </div>
       </div>
       {draftError ? (
-        <Alert type="error" showIcon data-test="session-policy-error" title="当前配置无法保存" description={draftError} />
+        <Alert type="error" showIcon data-test="session-policy-error" title={msg('当前配置无法保存')} description={draftError} />
       ) : null}
     </div>
   )

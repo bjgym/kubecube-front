@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Database, FolderLock, Grid3X3, Server } from 'lucide-react'
 import { NavGroup, NavItem } from '../shared'
@@ -15,7 +16,7 @@ export const platformClusterPlugin: Plugin.Object<void> = {
       id: 'plat-res',
       order: 20,
       area: 'platform',
-      component: (navProps) => <NavGroup navProps={navProps} label="资源管理" icon={Grid3X3} />,
+      component: (navProps) => <NavGroup navProps={navProps} label={msg('资源管理')} icon={Grid3X3} />,
     })
     const items = [
       { id: 'plat-cluster', label: '集群管理', path: '/platform/cluster/list', icon: Server },

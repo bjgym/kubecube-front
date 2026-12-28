@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 export const importHeaders = ['name', 'password', 'displayName', 'email', 'phone']
 
 export function validImportHeader(line: string) {
@@ -12,7 +13,7 @@ export function importReport(errors: string[]) {
     .map((raw) => {
       const match = /^row (\d+): (.*)$/s.exec(raw)
       const reason = match?.[2] ?? raw.slice(Math.max(0, raw.indexOf(':') + 1)).trim()
-      return '第 ' + (match?.[1] || '未知') + ' 行 · ' + reason.replace(/[\r\n\t]/g, ' ')
+      return msg('第') + ' ' + (match?.[1] || msg('未知')) + (' ' + msg('行 ·') + ' ') + reason.replace(/[\r\n\t]/g, ' ')
     })
     .join('\n')
 }

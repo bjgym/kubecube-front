@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { Context, Service } from '@deepseek-ai/cordis'
 
 export interface RemotePlugin {
@@ -8,7 +9,7 @@ export interface RemotePlugin {
 }
 
 export class PluginCenterUnavailableError extends Error {
-  constructor(message = '当前部署未提供插件中心') {
+  constructor(message = msg('当前部署未提供插件中心')) {
     super(message)
     this.name = 'PluginCenterUnavailableError'
   }
@@ -26,7 +27,7 @@ async function readJson(response: Response): Promise<unknown> {
   try {
     return await response.json()
   } catch {
-    throw new PluginCenterUnavailableError('插件中心返回了无法解析的响应')
+    throw new PluginCenterUnavailableError(msg('插件中心返回了无法解析的响应'))
   }
 }
 
@@ -34,7 +35,7 @@ async function request(input: string, init?: RequestInit): Promise<Response> {
   try {
     return await fetch(input, init)
   } catch {
-    throw new PluginCenterUnavailableError('无法连接插件中心')
+    throw new PluginCenterUnavailableError(msg('无法连接插件中心'))
   }
 }
 
@@ -49,7 +50,7 @@ export class PluginCenterService extends Service {
 
   async list(): Promise<RemotePlugin[]> {
     const response = await request(`${this.baseUrl}/api/plugins`)
-    if (!response.ok) throw new Error(`插件中心请求失败: ${response.status}`)
+    if (!response.ok) throw new Error(msg('插件中心请求失败: {{0}}', response.status))
     const data = (await readJson(response)) as { plugins?: RemotePlugin[] }
     return data.plugins ?? []
   }
@@ -65,7 +66,7 @@ export class PluginCenterService extends Service {
     const response = await request(`${this.baseUrl}/api/plugins`, { method: 'POST', body: form })
     if (!response.ok) {
       const data = (hasJsonBody(response) ? await response.json().catch(() => ({})) : {}) as { error?: string }
-      throw new Error(data.error || `上传失败: ${response.status}`)
+      throw new Error(data.error || msg('上传失败: {{0}}', response.status))
     }
     const data = (await readJson(response)) as { plugin: RemotePlugin }
     return data.plugin
@@ -75,7 +76,7 @@ export class PluginCenterService extends Service {
     const response = await request(`${this.baseUrl}/api/plugins/${encodeURIComponent(name)}`, { method: 'DELETE' })
     if (!response.ok) {
       const data = (hasJsonBody(response) ? await response.json().catch(() => ({})) : {}) as { error?: string }
-      throw new Error(data.error || `删除失败: ${response.status}`)
+      throw new Error(data.error || msg('删除失败: {{0}}', response.status))
     }
     await readJson(response)
   }

@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { KubeResource } from '@/types/api'
 
 /**
@@ -63,14 +64,14 @@ export function subjectsOfRole(bindings: KubeResource[], role: string): RoleBind
  * to hold permissions the platform can no longer describe.
  */
 export function roleDeletable(subjectCount: number, builtIn: boolean): { allowed: boolean; reason: string } {
-  if (builtIn) return { allowed: false, reason: '内置角色由平台维护，不能删除' }
-  if (subjectCount > 0) return { allowed: false, reason: `仍有 ${subjectCount} 个绑定主体在使用该角色，解除绑定后才能删除` }
+  if (builtIn) return { allowed: false, reason: msg('内置角色由平台维护，不能删除') }
+  if (subjectCount > 0) return { allowed: false, reason: msg('仍有 {{0}} 个绑定主体在使用该角色，解除绑定后才能删除', subjectCount) }
   return { allowed: true, reason: '' }
 }
 
 /** The line a role's detail header shows about its subjects. */
 export function subjectSummary(subjects: RoleBindingSubject[]): string {
-  if (!subjects.length) return '还没有绑定主体'
+  if (!subjects.length) return msg('还没有绑定主体')
   const kinds = [...new Set(subjects.map((subject) => subject.kind))]
-  return `${subjects.length} 个绑定主体（${kinds.join('、')}）`
+  return msg('{{0}} 个绑定主体（{{1}}）', subjects.length, kinds.join(msg('、')))
 }

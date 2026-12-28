@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { AgentEnvScope } from './context'
 import type {
   EnvironmentFilter,
@@ -151,16 +152,16 @@ export function buildGitConfig(base: EnvironmentGitConfig | undefined, rows: Env
   for (const row of rows) {
     const repo = trimGitRepo(row)
     if (!repo.repo_url && !repo.branch && !repo.commit && !repo.auth_secret_name && !repo.subdir) continue
-    if (!repo.repo_url) throw new Error('请输入 Git 仓库地址')
-    if (repo.subdir && !isSafeGitSubdir(repo.subdir)) throw new Error(`Git 仓库子目录不合法：${repo.subdir}`)
+    if (!repo.repo_url) throw new Error(msg('请输入 Git 仓库地址'))
+    if (repo.subdir && !isSafeGitSubdir(repo.subdir)) throw new Error(msg('Git 仓库子目录不合法：{{0}}', repo.subdir))
     cleaned.push(repo)
   }
   if (!cleaned.length) return { repo_url: '' }
   if (cleaned.length > 1) {
     const seen = new Set<string>()
     for (const repo of cleaned) {
-      if (!repo.subdir) throw new Error('配置多个 Git 仓库时，每个仓库必须填写唯一的子目录')
-      if (seen.has(repo.subdir)) throw new Error(`Git 仓库子目录重复：${repo.subdir}`)
+      if (!repo.subdir) throw new Error(msg('配置多个 Git 仓库时，每个仓库必须填写唯一的子目录'))
+      if (seen.has(repo.subdir)) throw new Error(msg('Git 仓库子目录重复：{{0}}', repo.subdir))
       seen.add(repo.subdir)
     }
   }

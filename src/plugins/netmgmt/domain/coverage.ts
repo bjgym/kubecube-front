@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 // Coverage reading and write-gate explanation (implementation plan §4.3). The server computes
 // `writeEligible`; this module only explains why a write is unavailable so the operator sees
 // the same facts the server used, and clamps a missing fact to the conservative side.
@@ -8,11 +9,11 @@ export type TagTone = 'success' | 'warning' | 'danger' | 'info'
 export function coverageLabel(status: CoverageStatus): string {
   switch (status) {
     case 'complete':
-      return '覆盖完整'
+      return msg('覆盖完整')
     case 'incomplete':
-      return '覆盖不完整'
+      return msg('覆盖不完整')
     default:
-      return '覆盖未知'
+      return msg('覆盖未知')
   }
 }
 
@@ -30,17 +31,17 @@ export function coverageTone(status: CoverageStatus): TagTone {
 export function apiStateLabel(state: APIStateEntry['state']): string {
   switch (state) {
     case 'absent':
-      return '未安装'
+      return msg('未安装')
     case 'registered-empty':
-      return '已安装（无对象）'
+      return msg('已安装（无对象）')
     case 'present':
-      return '存在对象'
+      return msg('存在对象')
     case 'unreadable':
-      return '不可读'
+      return msg('不可读')
     case 'unsupported':
-      return '不支持'
+      return msg('不支持')
     default:
-      return '未知'
+      return msg('未知')
   }
 }
 
@@ -65,86 +66,97 @@ export function blockingWarnings(coverage: Coverage): { code: string; severity: 
 export function writeBlockReasons(coverage: Coverage, admission?: Admission): string[] {
   const reasons: string[] = []
   if (coverage.scope !== 'cluster') {
-    reasons.push('命名空间模式的覆盖永远不可写入，请先取得集群级完整分析。')
+    reasons.push(msg('命名空间模式的覆盖永远不可写入，请先取得集群级完整分析。'))
   }
   if (coverage.status !== 'complete') {
-    reasons.push(`覆盖状态为「${coverageLabel(coverage.status)}」，只允许只读查看。`)
+    reasons.push(msg('覆盖状态为「{{0}}」，只允许只读查看。', coverageLabel(coverage.status)))
   }
   if (coverage.pairScope !== 'cluster') {
-    reasons.push('工作负载对覆盖只到同命名空间，无法得出集群级结论。')
+    reasons.push(msg('工作负载对覆盖只到同命名空间，无法得出集群级结论。'))
   }
   if (coverage.unsupportedPolicyKinds.length > 0) {
-    reasons.push(`存在未建模的策略类型：${coverage.unsupportedPolicyKinds.join('、')}。`)
+    reasons.push(msg('存在未建模的策略类型：{{0}}。', coverage.unsupportedPolicyKinds.join(msg('、'))))
   }
   const unreadable = badApiStates(coverage)
   if (unreadable.length > 0) {
-    reasons.push(`可选策略 API 状态不可判定：${unreadable.map((entry) => `${entry.resource}(${apiStateLabel(entry.state)})`).join('、')}。`)
+    reasons.push(
+      msg(
+        '可选策略 API 状态不可判定：{{0}}。',
+        unreadable.map((entry) => `${entry.resource}(${apiStateLabel(entry.state)})`).join(msg('、')),
+      ),
+    )
   }
   if (coverage.policyProfile.state !== 'verified') {
-    reasons.push(`写入配置档状态为「${profileStateLabel(coverage.policyProfile.state)}」，验证通过后才可提交。`)
+    reasons.push(msg('写入配置档状态为「{{0}}」，验证通过后才可提交。', profileStateLabel(coverage.policyProfile.state)))
   }
   if (coverage.endpointModel.source !== 'pods') {
-    reasons.push('端点模型来源不是实际 Pod，无法用于写入判定。')
+    reasons.push(msg('端点模型来源不是实际 Pod，无法用于写入判定。'))
   }
   if (coverage.endpointModel.mixed) {
-    reasons.push('端点模型混合了多种来源，无法用于写入判定。')
+    reasons.push(msg('端点模型混合了多种来源，无法用于写入判定。'))
   }
   if (coverage.endpointModel.hostNetwork === 'unknown') {
-    reasons.push('hostNetwork 端点状态未知，禁写。')
+    reasons.push(msg('hostNetwork 端点状态未知，禁写。'))
   }
   if (coverage.missingInputs.length > 0) {
-    reasons.push(`缺少分析输入：${coverage.missingInputs.join('、')}。`)
+    reasons.push(msg('缺少分析输入：{{0}}。', coverage.missingInputs.join(msg('、'))))
   }
   if (blockingWarnings(coverage).length > 0) {
     reasons.push(
-      `存在阻断级引擎告警：${blockingWarnings(coverage)
-        .map((warning) => warning.code)
-        .join('、')}。`,
+      msg(
+        '存在阻断级引擎告警：{{0}}。',
+        blockingWarnings(coverage)
+          .map((warning) => warning.code)
+          .join(msg('、')),
+      ),
     )
   }
   if (coverage.intraWorkload === 'unknown') {
-    reasons.push('同一工作负载内副本关系无法确认。')
+    reasons.push(msg('同一工作负载内副本关系无法确认。'))
   }
   if (!coverage.derived) {
-    reasons.push('结果不是由配置推导生成，不能用于写入。')
+    reasons.push(msg('结果不是由配置推导生成，不能用于写入。'))
   }
   if (admission) {
     if (admission.mutatingWebhookState !== 'clear') {
-      reasons.push('存在可能改写 NetworkPolicy 的 mutating webhook，写入已禁用。')
+      reasons.push(msg('存在可能改写 NetworkPolicy 的 mutating webhook，写入已禁用。'))
     }
     if (admission.writeGate !== 'clear') {
-      reasons.push('准入门禁未通过，写入已禁用。')
+      reasons.push(msg('准入门禁未通过，写入已禁用。'))
     }
   }
   if (!coverage.writeEligible && reasons.length === 0) {
-    reasons.push('服务端判定当前结果不具备写入资格。')
+    reasons.push(msg('服务端判定当前结果不具备写入资格。'))
   }
   return reasons
 }
 
 export function profileStateLabel(state: Coverage['policyProfile']['state']) {
-  return { verified: '已验证', attested: '已声明', unsupported: '不支持', unknown: '待确认' }[state]
+  return { verified: msg('已验证'), attested: msg('已声明'), unsupported: msg('不支持'), unknown: msg('待确认') }[state]
 }
 
 export function coverageSummary(coverage: Coverage): string {
-  return (coverage.pairScope === 'cluster' ? '集群范围' : '仅同一命名空间') + ' · 按配置推导，未观测真实流量'
+  return (coverage.pairScope === 'cluster' ? msg('集群范围') : msg('仅同一命名空间')) + (' ' + msg('· 按配置推导，未观测真实流量'))
 }
 
 /** The distinct coverage facts worth listing verbatim in the details dialog. */
 export function coverageFacts(coverage: Coverage): { label: string; value: string }[] {
   return [
-    { label: '覆盖状态', value: coverageLabel(coverage.status) },
-    { label: '分析作用域', value: coverage.scope === 'cluster' ? '集群' : '命名空间' },
-    { label: '对端覆盖', value: coverage.pairScope === 'cluster' ? '集群内' : '仅同一命名空间' },
+    { label: msg('覆盖状态'), value: coverageLabel(coverage.status) },
+    { label: msg('分析作用域'), value: coverage.scope === 'cluster' ? msg('集群') : msg('命名空间') },
+    { label: msg('对端覆盖'), value: coverage.pairScope === 'cluster' ? msg('集群内') : msg('仅同一命名空间') },
 
     {
-      label: '端点模型',
-      value: `${coverage.endpointModel.source}${coverage.endpointModel.mixed ? '（混合）' : ''} · hostNetwork: ${coverage.endpointModel.hostNetwork}`,
+      label: msg('端点模型'),
+      value: `${coverage.endpointModel.source}${coverage.endpointModel.mixed ? msg('（混合）') : ''} · hostNetwork: ${coverage.endpointModel.hostNetwork}`,
     },
-    { label: '同一工作负载内', value: { modeled: '已建模', 'not-applicable': '不适用', unknown: '未知' }[coverage.intraWorkload] },
-    { label: '支持策略类型', value: coverage.supportedPolicyKinds.join('、') || '—' },
-    { label: '未建模策略类型', value: coverage.unsupportedPolicyKinds.join('、') || '—' },
-    { label: '缺失输入', value: coverage.missingInputs.join('、') || '—' },
-    { label: '结果来源', value: coverage.derived ? '按配置推导（未观测流量）' : '非推导结果' },
+    {
+      label: msg('同一工作负载内'),
+      value: { modeled: msg('已建模'), 'not-applicable': msg('不适用'), unknown: msg('未知') }[coverage.intraWorkload],
+    },
+    { label: msg('支持策略类型'), value: coverage.supportedPolicyKinds.join(msg('、')) || '—' },
+    { label: msg('未建模策略类型'), value: coverage.unsupportedPolicyKinds.join(msg('、')) || '—' },
+    { label: msg('缺失输入'), value: coverage.missingInputs.join(msg('、')) || '—' },
+    { label: msg('结果来源'), value: coverage.derived ? msg('按配置推导（未观测流量）') : msg('非推导结果') },
   ]
 }

@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { ServiceSelection, IngressBackend, DataFields, TlsFields, ClaimFields } from './ResourceFields'
 import { namedOrNumericPort } from '@/domain/service'
 import { ingressMappings } from '@/domain/ingress'
@@ -53,92 +54,97 @@ function GuidedResourceEditor({
   issue?: GuideIssue
   patch: (change: Partial<GuideState>) => void
 }) {
+  const msg = useMessage()
+
   const namespace = state.base.namespace
   const lastNormal = state.containers.filter((c) => c.kind === 'normal').length === 1
   const selector = state.selector ?? (!['cronjobs', 'jobs'].includes(config.key) ? { matchLabels: { app: state.base.name } } : undefined)
 
   return (
     <FieldGrid>
-      <Field label="资源名称">
+      <Field label={msg('资源名称')}>
         <Input
           value={state.base.name}
           id="resource-name"
           disabled={editing}
-          placeholder="例如 order-service"
+          placeholder={msg('例如 order-service')}
           onChange={(e) => patch(renameResource(state, e.target.value))}
         />
       </Field>
-      <Field label="命名空间">
+      <Field label={msg('命名空间')}>
         <Input value={existing?.metadata.namespace || namespace} disabled />
       </Field>
       {['deployments', 'statefulsets'].includes(config.key) ? (
-        <Field label="期望副本数">
+        <Field label={msg('期望副本数')}>
           <InputNumber min={0} max={1000} value={state.replicas} onChange={(value) => patch({ replicas: Number(value ?? 0) })} />
         </Field>
       ) : null}
       {config.key === 'cronjobs' ? (
-        <Field label="Cron 调度规则">
+        <Field label={msg('Cron 调度规则')}>
           <Input id="schedule" value={state.schedule} onChange={(e) => patch({ schedule: e.target.value })} />
-          <p>下次触发 {cronPreview(state.schedule, record(existing?.spec).timeZone) || '无法预览，请核对五段 Cron 表达式及时区'}</p>
+          <p>
+            {msg('下次触发')}{' '}
+            {cronPreview(state.schedule, record(existing?.spec).timeZone) || msg('无法预览，请核对五段 Cron 表达式及时区')}
+          </p>
         </Field>
       ) : null}
-      <Field label="资源标签" full>
+      <Field label={msg('资源标签')} full>
         <div id="resource-labels">
           <KeyValueEditor
             entries={state.base.labels}
             onChange={(labels) => patch({ base: { ...state.base, labels }, labelsTouched: true })}
-            keyPlaceholder="标签键"
-            valuePlaceholder="标签值"
+            keyPlaceholder={msg('标签键')}
+            valuePlaceholder={msg('标签值')}
           />
         </div>
       </Field>
 
       {['deployments', 'statefulsets', 'daemonsets', 'cronjobs', 'jobs'].includes(config.key) ? (
         <>
-          <Field label="Pod 标签" full>
+          <Field label={msg('Pod 标签')} full>
             <div id="pod-labels">
               <KeyValueEditor
                 entries={state.podLabels}
                 onChange={(podLabels) => patch({ podLabels, podLabelsTouched: true })}
-                keyPlaceholder="Pod 标签键"
-                valuePlaceholder="Pod 标签值"
+                keyPlaceholder={msg('Pod 标签键')}
+                valuePlaceholder={msg('Pod 标签值')}
               />
             </div>
           </Field>
-          <Field label="Pod 选择器" full>
-            <code>{selector ? JSON.stringify(selector) : '由 Job 控制器生成'}</code>
+          <Field label={msg('Pod 选择器')} full>
+            <code>{selector ? JSON.stringify(selector) : msg('由 Job 控制器生成')}</code>
           </Field>
           <Divider className="col-span-full" size="small" />
           <p className="col-span-full">
-            CPU 单位为核或毫核（500m 为 0.5 核），内存示例为 512Mi。未修改即沿用原值，清空会移除对应配置。
+            {msg('CPU 单位为核或毫核（500m 为 0.5 核），内存示例为 512Mi。未修改即沿用原值，清空会移除对应配置。')}
             {cpuSummary(state.containers, state.replicas)}
           </p>
           <div className="col-span-full">
             <Space className="mb-3">
-              <Typography.Text strong>容器</Typography.Text>
+              <Typography.Text strong>{msg('容器')}</Typography.Text>
               <Button
                 id="add-container"
                 size="small"
                 icon={<Plus size={13} />}
                 onClick={() => patch({ containers: [...state.containers, newContainer(state.containers.length + 1)] })}
               >
-                业务容器
+                {msg('业务容器')}
               </Button>
               <Button
                 size="small"
                 icon={<Plus size={13} />}
                 onClick={() => patch({ containers: [...state.containers, newContainer(state.containers.length + 1, 'init')] })}
               >
-                Init 容器
+                {msg('Init 容器')}
               </Button>
             </Space>
             {state.containers.map((container, index) => (
               <RowGrid className="mb-2" key={index}>
                 <Input
                   id={'container-' + index}
-                  aria-label={'容器名称 ' + (index + 1)}
+                  aria-label={msg('容器名称') + ' ' + (index + 1)}
                   value={container.name}
-                  placeholder="容器名称"
+                  placeholder={msg('容器名称')}
                   onChange={(event) =>
                     patch({
                       containers: state.containers.map((item, itemIndex) =>
@@ -149,7 +155,7 @@ function GuidedResourceEditor({
                 />
                 <Input
                   id={'image-' + index}
-                  aria-label={container.name + ' 镜像'}
+                  aria-label={container.name + (' ' + msg('镜像'))}
                   value={container.image}
                   placeholder="registry/image:tag"
                   onChange={(event) =>
@@ -164,7 +170,7 @@ function GuidedResourceEditor({
                   disabled={lastNormal && container.kind === 'normal'}
                   value={container.kind}
                   options={[
-                    { label: '业务', value: 'normal' },
+                    { label: msg('业务'), value: 'normal' },
                     { label: 'Init', value: 'init' },
                   ]}
                   onChange={(kind) =>
@@ -173,10 +179,10 @@ function GuidedResourceEditor({
                 />
                 {(
                   [
-                    ['cpuRequest', 'CPU 请求'],
-                    ['memoryRequest', '内存请求'],
-                    ['cpuLimit', 'CPU 限制'],
-                    ['memoryLimit', '内存限制'],
+                    ['cpuRequest', msg('CPU 请求')],
+                    ['memoryRequest', msg('内存请求')],
+                    ['cpuLimit', msg('CPU 限制')],
+                    ['memoryLimit', msg('内存限制')],
                   ] as const
                 ).map(([key, label]) => (
                   <label className="text-xs" key={key}>
@@ -198,7 +204,7 @@ function GuidedResourceEditor({
                   type="text"
                   icon={<Minus size={14} />}
                   disabled={lastNormal && container.kind === 'normal'}
-                  aria-label={'删除容器 ' + (container.name || index + 1)}
+                  aria-label={msg('删除容器') + ' ' + (container.name || index + 1)}
                   onClick={() => patch({ containers: state.containers.filter((_item, itemIndex) => itemIndex !== index) })}
                 />
               </RowGrid>
@@ -209,7 +215,7 @@ function GuidedResourceEditor({
               className="w-full"
               items={state.containers.map((container, index) => ({
                 key: String(index),
-                label: `容器高级设置：端口、环境变量、挂载、启动命令与探针（${container.name || `第 ${index + 1} 个`}）`,
+                label: msg('容器高级设置：端口、环境变量、挂载、启动命令与探针（{{0}}）', container.name || msg('第 {{0}} 个', index + 1)),
                 children: (
                   <AdvancedContainerPanel
                     containerIndex={index}
@@ -230,7 +236,7 @@ function GuidedResourceEditor({
               items={[
                 {
                   key: 'pod',
-                  label: 'Pod 设置：存储卷、拉取凭据、调度、亲和性与更新策略',
+                  label: msg('Pod 设置：存储卷、拉取凭据、调度、亲和性与更新策略'),
                   children: (
                     <PodSettingsPanel
                       containers={state.containers}
@@ -250,7 +256,7 @@ function GuidedResourceEditor({
       {config.key === 'services' && state.service ? (
         <>
           <Divider className="col-span-full" size="small" />
-          <Field label="服务类型">
+          <Field label={msg('服务类型')}>
             <Select
               value={state.service.serviceType}
               options={['ClusterIP', 'NodePort', 'LoadBalancer', 'ExternalName'].map((value) => ({ value }))}
@@ -268,7 +274,7 @@ function GuidedResourceEditor({
           ) : (
             <>
               <ServiceSelection service={state.service} onChange={(service) => patch({ service })} />
-              <Field label="服务端口" full>
+              <Field label={msg('服务端口')} full>
                 {state.service.servicePorts.map((portValue, index) => (
                   <RowGrid className="mb-2" key={index}>
                     <Input
@@ -287,9 +293,9 @@ function GuidedResourceEditor({
                       }
                     />
                     <label>
-                      服务端口
+                      {msg('服务端口')}
                       <InputNumber
-                        aria-label="服务端口"
+                        aria-label={msg('服务端口')}
                         min={1}
                         max={65535}
                         value={portValue.port}
@@ -306,9 +312,9 @@ function GuidedResourceEditor({
                       />
                     </label>
                     <label>
-                      目标端口或名称
+                      {msg('目标端口或名称')}
                       <Input
-                        aria-label="目标端口或名称"
+                        aria-label={msg('目标端口或名称')}
                         value={portValue.targetPort}
                         onChange={(event) =>
                           patch({
@@ -363,7 +369,7 @@ function GuidedResourceEditor({
                     })
                   }
                 >
-                  添加端口
+                  {msg('添加端口')}
                 </Button>
               </Field>
             </>
@@ -374,14 +380,14 @@ function GuidedResourceEditor({
       {config.key === 'secrets' && state.secret ? (
         <>
           <Divider className="col-span-full" size="small" />
-          <Field label="Secret 类型">
+          <Field label={msg('Secret 类型')}>
             <Select
               disabled={Boolean(existing)}
               value={state.secret.secretType}
               options={[
                 { label: 'Opaque', value: 'Opaque' },
-                { label: 'TLS 证书', value: 'kubernetes.io/tls' },
-                { label: '镜像仓库凭据', value: 'kubernetes.io/dockerconfigjson' },
+                { label: msg('TLS 证书'), value: 'kubernetes.io/tls' },
+                { label: msg('镜像仓库凭据'), value: 'kubernetes.io/dockerconfigjson' },
               ]}
               onChange={(secretType) => patch({ secret: { ...state.secret!, secretType } })}
             />
@@ -390,7 +396,7 @@ function GuidedResourceEditor({
             <TlsFields form={state.secret} existing={existing} onChange={(secret) => patch({ secret })} />
           ) : state.secret.secretType === 'kubernetes.io/dockerconfigjson' ? (
             state.secret.registryUnsupported ? (
-              <Alert type="warning" message="此仓库凭据需在 YAML 中编辑。保留原始配置，可直接调整标签。" />
+              <Alert type="warning" message={msg('此仓库凭据需在 YAML 中编辑。保留原始配置，可直接调整标签。')} />
             ) : (
               <>
                 {Object.keys(state.secret.registryConfig?.auths || {}).length > 1 && (
@@ -398,34 +404,35 @@ function GuidedResourceEditor({
                     type="info"
                     className="col-span-full"
                     message={
-                      '当前有 ' +
+                      msg('当前有') +
+                      ' ' +
                       Object.keys(state.secret.registryConfig!.auths!).length +
-                      ' 个仓库。此处仅编辑 ' +
+                      (' ' + msg('个仓库。此处仅编辑') + ' ') +
                       state.secret.registryOriginal +
-                      '，其他条目保持原状，请在 YAML 中查看或调整。'
+                      msg('，其他条目保持原状，请在 YAML 中查看或调整。')
                     }
                   />
                 )}
-                <Field label="仓库地址">
+                <Field label={msg('仓库地址')}>
                   <Input
                     id="registry-server"
                     value={state.secret.registryServer}
                     onChange={(event) => patch({ secret: { ...state.secret!, registryServer: event.target.value } })}
                   />
                 </Field>
-                <Field label="用户名">
+                <Field label={msg('用户名')}>
                   <Input
                     value={state.secret.registryUsername}
                     onChange={(event) => patch({ secret: { ...state.secret!, registryUsername: event.target.value } })}
                   />
                 </Field>
-                <Field label="密码">
+                <Field label={msg('密码')}>
                   <Input.Password
                     value={state.secret.registryPassword}
                     onChange={(event) => patch({ secret: { ...state.secret!, registryPassword: event.target.value } })}
                   />
                 </Field>
-                <Field label="邮箱">
+                <Field label={msg('邮箱')}>
                   <Input
                     value={state.secret.registryEmail}
                     onChange={(event) => patch({ secret: { ...state.secret!, registryEmail: event.target.value } })}
@@ -434,7 +441,7 @@ function GuidedResourceEditor({
               </>
             )
           ) : (
-            <Field label="敏感数据" full>
+            <Field label={msg('敏感数据')} full>
               <DataFields
                 secret
                 source={existing}
@@ -447,7 +454,7 @@ function GuidedResourceEditor({
       ) : null}
 
       {config.key === 'configmaps' ? (
-        <Field label="配置数据" full>
+        <Field label={msg('配置数据')} full>
           <DataFields rows={state.data} onChange={(data) => patch({ data })} />
         </Field>
       ) : null}
@@ -457,14 +464,14 @@ function GuidedResourceEditor({
           <Divider className="col-span-full" size="small" />
           <Field label="Ingress Class">
             <Input
-              placeholder="留空交由集群处理"
+              placeholder={msg('留空交由集群处理')}
               value={state.ingress.className}
               onChange={(event) => patch({ ingress: { ...state.ingress, className: event.target.value } })}
             />
           </Field>
           <div className="col-span-full">
             <Space className="mb-3">
-              <Typography.Text strong>规则</Typography.Text>
+              <Typography.Text strong>{msg('规则')}</Typography.Text>
               <Button
                 icon={<Plus size={13} />}
                 onClick={() =>
@@ -479,7 +486,7 @@ function GuidedResourceEditor({
                   })
                 }
               >
-                添加域名
+                {msg('添加域名')}
               </Button>
             </Space>
             {state.ingress.rules.map((rule, ruleIndex) => (
@@ -487,7 +494,7 @@ function GuidedResourceEditor({
                 <RowGrid className="mb-2">
                   <Input
                     value={rule.host}
-                    placeholder="域名"
+                    placeholder={msg('域名')}
                     onChange={(event) =>
                       patch({
                         ingress: {
@@ -508,7 +515,7 @@ function GuidedResourceEditor({
                       })
                     }
                   >
-                    删除域名
+                    {msg('删除域名')}
                   </Button>
                 </RowGrid>
                 {rule.paths.map((pathValue, pathIndex) => (
@@ -603,17 +610,17 @@ function GuidedResourceEditor({
                     })
                   }
                 >
-                  添加路径
+                  {msg('添加路径')}
                 </Button>
               </div>
             ))}
           </div>
-          <Field label="TLS 证书" full>
+          <Field label={msg('TLS 证书')} full>
             {state.ingress.tls.map((tls, index) => (
               <RowGrid className="mb-2" key={index}>
                 <Input
                   value={tls.hosts}
-                  placeholder="域名列表，逗号分隔"
+                  placeholder={msg('域名列表，逗号分隔')}
                   onChange={(event) =>
                     patch({
                       ingress: {
@@ -641,7 +648,9 @@ function GuidedResourceEditor({
                     })
                   }
                 />
-                {tls.hosts.trim() && !tls.secretName.trim() && <Typography.Text type="danger">请为这些域名指定证书</Typography.Text>}
+                {tls.hosts.trim() && !tls.secretName.trim() && (
+                  <Typography.Text type="danger">{msg('请为这些域名指定证书')}</Typography.Text>
+                )}
                 <Button
                   danger
                   type="text"
@@ -656,10 +665,10 @@ function GuidedResourceEditor({
               icon={<Plus size={14} />}
               onClick={() => patch({ ingress: { ...state.ingress, tls: [...state.ingress.tls, { hosts: '', secretName: '' }] } })}
             >
-              添加 TLS
+              {msg('添加 TLS')}
             </Button>
           </Field>
-          <p>域名 · 路径 · 服务 · 端口 · 证书</p>
+          <p>{msg('域名 · 路径 · 服务 · 端口 · 证书')}</p>
           {ingressMappings(record(formObject(config, state, existing, editing).spec)).map((line, i) => (
             <p key={i}>{line}</p>
           ))}
@@ -701,6 +710,8 @@ function ResourceEditorBody({
   existing?: KubeResource
   updateImage?: boolean
 }) {
+  const msg = useMessage()
+
   const scope = useScopeState()
   // The write targets the version the scope's own cluster serves — same
   // doorway the list page reads through.
@@ -766,7 +777,7 @@ function ResourceEditorBody({
       setIssue(undefined)
       setMode(next)
     } catch (reason) {
-      setError('无法切换表单，YAML 已保留。' + userFacingError(reason))
+      setError(msg('无法切换表单，YAML 已保留。') + userFacingError(reason))
     }
   }
   function highlight(problem: GuideIssue) {
@@ -797,7 +808,7 @@ function ResourceEditorBody({
   const submitMutation = useMutation({
     mutationFn: async () => {
       if (updateImage) {
-        if (!imageChanged) throw new Error('请填写有效且有变化的镜像地址')
+        if (!imageChanged) throw new Error(msg('请填写有效且有变化的镜像地址'))
         const containers = record(record(record(record(existing?.spec).template).spec)).containers
         const current = Array.isArray(containers) ? containers : []
         const result = await resourceApi.patch(
@@ -828,7 +839,7 @@ function ResourceEditorBody({
     },
     onSuccess: async ({ targetName }) => {
       saved.current = true
-      void message.success(updateImage ? '滚动更新已触发' : editing ? '资源配置已保存并应用' : '资源创建成功')
+      void message.success(updateImage ? msg('滚动更新已触发') : editing ? msg('资源配置已保存并应用') : msg('资源创建成功'))
       await Promise.all(
         ['resource-list', 'resource-detail', 'resource-editor', 'resource-related-pods'].map((key) =>
           queryClient.invalidateQueries({ queryKey: [key, config.key] }),
@@ -851,7 +862,7 @@ function ResourceEditorBody({
   const submit = async () => {
     setError('')
     if (!ready) {
-      setError('请先选择集群和空间')
+      setError(msg('请先选择集群和空间'))
       return
     }
     if (!updateImage && mode === 'guided') {
@@ -878,14 +889,20 @@ function ResourceEditorBody({
     }
   }
 
-  const title = updateImage ? '滚动更新镜像' : editing ? `设置 ${name}` : config.createLabel || `创建${config.shortTitle}`
+  const title = updateImage
+    ? msg('滚动更新镜像')
+    : editing
+      ? msg('设置 {{0}}', name)
+      : config.createLabel
+        ? msg(config.createLabel)
+        : msg('创建{{0}}', config.shortTitle)
 
   return (
     <div>
       <PageHeader
-        breadcrumbs={['资源控制台', config.title, updateImage ? '滚动更新' : editing ? '设置' : '创建']}
+        breadcrumbs={[msg('资源控制台'), msg(config.title), updateImage ? msg('滚动更新') : editing ? msg('设置') : msg('创建')]}
         title={title}
-        description={updateImage ? '更新容器镜像并触发一次滚动发布。' : config.description}
+        description={updateImage ? msg('更新容器镜像并触发一次滚动发布。') : msg(config.description)}
         actions={
           <>
             <Button
@@ -895,7 +912,7 @@ function ResourceEditorBody({
                 )
               }
             >
-              取消
+              {msg('取消')}
             </Button>
             <Button
               type="primary"
@@ -904,27 +921,27 @@ function ResourceEditorBody({
               loading={submitting}
               onClick={() => void submit()}
             >
-              {editing ? '保存并应用' : '确认创建'}
+              {editing ? msg('保存并应用') : msg('确认创建')}
             </Button>
           </>
         }
       />
-      {!ready ? <Alert className="mb-4" type="warning" showIcon message="请先选择集群和空间" /> : null}
+      {!ready ? <Alert className="mb-4" type="warning" showIcon message={msg('请先选择集群和空间')} /> : null}
       {error ? <Alert className="mb-4" type="error" showIcon message={error} /> : null}
 
       {updateImage ? (
         <Panel>
           <PanelBody>
-            <Section title="容器镜像">
-              <p>请填写新的业务容器镜像。Init 镜像可在设置中修改。提交后到关联 Pod 查看正在运行的镜像和就绪状态。</p>
+            <Section title={msg('容器镜像')}>
+              <p>{msg('请填写新的业务容器镜像。Init 镜像可在设置中修改。提交后到关联 Pod 查看正在运行的镜像和就绪状态。')}</p>
               {images.map((image, index) => (
                 <RowGrid className="mb-2" key={image.name || index}>
                   <label>
-                    {image.name} 当前镜像
+                    {image.name} {msg('当前镜像')}
                     <Input value={initialImages[index]?.image} readOnly />
                   </label>
                   <Input
-                    aria-label={image.name + ' 新镜像'}
+                    aria-label={image.name + (' ' + msg('新镜像'))}
                     value={image.image}
                     placeholder="registry/project/image:tag"
                     onChange={(event) =>
@@ -935,7 +952,7 @@ function ResourceEditorBody({
                   />
                 </RowGrid>
               ))}
-              {!images.length ? <Typography.Text type="secondary">当前工作负载未发现可更新的容器。</Typography.Text> : null}
+              {!images.length ? <Typography.Text type="secondary">{msg('当前工作负载未发现可更新的容器。')}</Typography.Text> : null}
             </Section>
           </PanelBody>
         </Panel>
@@ -945,9 +962,9 @@ function ResourceEditorBody({
             <PanelToolbar
               start={
                 <div className="grid gap-1">
-                  <Typography.Text strong>配置方式</Typography.Text>
+                  <Typography.Text strong>{msg('配置方式')}</Typography.Text>
                   <Typography.Paragraph type="secondary" styles={{ root: { marginBottom: 0 } }}>
-                    常用字段使用表单，高级字段切换 YAML 编辑。
+                    {msg('常用字段使用表单，高级字段切换 YAML 编辑。')}
                   </Typography.Paragraph>
                 </div>
               }
@@ -955,8 +972,8 @@ function ResourceEditorBody({
                 <Segmented
                   value={mode}
                   options={[
-                    { label: '表单配置', value: 'guided', disabled: !GUIDED_KEYS.has(config.key) },
-                    { label: 'YAML 编辑', value: 'yaml' },
+                    { label: msg('表单配置'), value: 'guided', disabled: !GUIDED_KEYS.has(config.key) },
+                    { label: msg('YAML 编辑'), value: 'yaml' },
                   ]}
                   onChange={(value) => switchMode(value as 'guided' | 'yaml')}
                 />
@@ -965,9 +982,9 @@ function ResourceEditorBody({
           </Panel>
           {editing && config.key !== 'secrets' && (
             <details>
-              <summary>查看提交差异</summary>
+              <summary>{msg('查看提交差异')}</summary>
               <pre className="overflow-auto max-h-64">
-                {changedLines(toYAML(initialResource), mode === 'guided' ? toYAML(guidedResource) : yamlContent) || '尚无差异'}
+                {changedLines(toYAML(initialResource), mode === 'guided' ? toYAML(guidedResource) : yamlContent) || msg('尚无差异')}
               </pre>
             </details>
           )}
@@ -990,7 +1007,7 @@ function ResourceEditorBody({
               <PanelBody>
                 <Space className="mb-3">
                   <Tag icon={<FileCode2 size={12} />}>YAML</Tag>
-                  <Typography.Text type="secondary">支持 Kubernetes 完整对象结构。</Typography.Text>
+                  <Typography.Text type="secondary">{msg('支持 Kubernetes 完整对象结构。')}</Typography.Text>
                 </Space>
                 <MonacoYamlEditor
                   ctx={ctx}
@@ -1019,6 +1036,8 @@ export function ResourceEditorPage({
   name?: string
   updateImage?: boolean
 }) {
+  const msg = useMessage()
+
   const scope = useScopeState()
   const clusterInfo = scope.clusters.find((c) => c.clusterName === scope.cluster)
   const effectiveConfig = useResourceDefinition(config, clusterInfo)
@@ -1037,19 +1056,23 @@ export function ResourceEditorPage({
   if (!scope.initialized) {
     return (
       <div className="min-h-40">
-        {scope.error ? <ErrorState title="工作空间加载失败" description={scope.error} /> : <LoadingState text="正在加载工作空间…" />}
+        {scope.error ? (
+          <ErrorState title={msg('工作空间加载失败')} description={scope.error} />
+        ) : (
+          <LoadingState text={msg('正在加载工作空间…')} />
+        )}
       </div>
     )
   }
   if (editing && detailQuery.isLoading) {
     return (
       <div className="min-h-40">
-        <LoadingState text="正在加载资源…" />
+        <LoadingState text={msg('正在加载资源…')} />
       </div>
     )
   }
   if (detailQuery.isError) {
-    return <ErrorState title="资源加载失败" description={userFacingError(detailQuery.error)} />
+    return <ErrorState title={msg('资源加载失败')} description={userFacingError(detailQuery.error)} />
   }
   return (
     <ResourceEditorBody
@@ -1072,7 +1095,9 @@ export function WorkloadEditorContribution({
   params: PageProps['params']
   updateImage?: boolean
 }) {
+  const msg = useMessage()
+
   const config = getResourceConfig(params.workload || '')
-  if (!config) return <ErrorState title="未知资源类型" />
+  if (!config) return <ErrorState title={msg('未知资源类型')} />
   return <ResourceEditorPage ctx={ctx} config={config} name={params.instance} updateImage={updateImage} />
 }

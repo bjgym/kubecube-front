@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { Form, Input, InputNumber, Modal, Select, Switch } from 'antd'
 import type { PlatformMcpTool } from '../domain/types'
 
@@ -10,12 +11,21 @@ export function ToolArgumentsDialog({
   onClose: () => void
   onSubmit: (args: Record<string, unknown>) => void
 }) {
+  const msg = useMessage()
+
   const [form] = Form.useForm()
   const schema = tool.inputSchema || {}
   const required = Array.isArray(schema.required) ? schema.required : []
   const fields = Object.entries((schema.properties || {}) as Record<string, { type?: string; description?: string; enum?: string[] }>)
   return (
-    <Modal open title={'核对参数 · ' + tool.name} onCancel={onClose} okText="继续" cancelText="取消" onOk={() => form.submit()}>
+    <Modal
+      open
+      title={msg('核对参数 ·') + ' ' + tool.name}
+      onCancel={onClose}
+      okText={msg('继续')}
+      cancelText={msg('取消')}
+      onOk={() => form.submit()}
+    >
       <p>{tool.description}</p>
       <Form
         layout="vertical"
@@ -31,7 +41,7 @@ export function ToolArgumentsDialog({
                 if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) !== (field.type === 'array')) throw new Error()
                 args[key] = parsed
               } catch {
-                form.setFields([{ name: key, errors: ['请填写正确的 JSON ' + field.type] }])
+                form.setFields([{ name: key, errors: [msg('请填写正确的 JSON') + ' ' + field.type] }])
                 return
               }
             } else args[key] = value
@@ -46,7 +56,7 @@ export function ToolArgumentsDialog({
             name={key}
             extra={field.description}
             valuePropName={field.type === 'boolean' ? 'checked' : 'value'}
-            rules={[{ required: required.includes(key), message: '请填写 ' + key }]}
+            rules={[{ required: required.includes(key), message: msg('请填写') + ' ' + key }]}
           >
             {Array.isArray(field.enum) ? (
               <Select options={field.enum.map((v) => ({ label: String(v), value: v }))} />

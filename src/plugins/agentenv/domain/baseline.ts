@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { ExposedEndpoint, PipelineStageSpec, ProjectType } from './types'
 
 export const projectTypeOptions: Array<{ value: ProjectType; label: string }> = [
@@ -29,12 +30,12 @@ export function parseObjectJSON(value: string | undefined, label: string): Recor
   try {
     parsed = JSON.parse(value)
   } catch (error) {
-    const detail = error instanceof Error ? error.message : '格式错误'
+    const detail = error instanceof Error ? error.message : msg('格式错误')
     const position = detail.match(/position (\d+)/)?.[1]
     const line = position ? value.slice(0, Number(position)).split('\n').length : value.split('\n').length
-    throw new Error(`${label} 第 ${line} 行不是有效 JSON，请检查引号和逗号`, { cause: error })
+    throw new Error(msg('{{0}} 第 {{1}} 行不是有效 JSON，请检查引号和逗号', label, line), { cause: error })
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(`${label} 必须是 JSON 对象`)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(msg('{{0}} 必须是 JSON 对象', label))
   return parsed as Record<string, unknown>
 }
 
@@ -42,7 +43,7 @@ export function parseStringMapJSON(value: string | undefined, label: string): Re
   return Object.fromEntries(
     Object.entries(parseObjectJSON(value, label)).map(([key, item]) => {
       if (typeof item !== 'string') {
-        throw new Error(`${label} 的 ${key} 必须是字符串值`)
+        throw new Error(msg('{{0}} 的 {{1}} 必须是字符串值', label, key))
       }
       return [key, String(item)]
     }),

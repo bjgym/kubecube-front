@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Dropdown, Form, Input, Modal, Typography, message } from 'antd'
 import { Ellipsis, Pencil, Trash2 } from 'lucide-react'
@@ -31,7 +32,7 @@ function isRetiredGrant(permission: AgentPermission) {
 // empty inventory from the controller as well, including its observed identity.
 async function inspectDeletion({ api, group, cluster, restricted }: GroupManagementProps) {
   const { name, namespace, uid } = group.metadata
-  if (!namespace || !uid || !cluster) throw new Error('资源组标识不完整，请刷新后重试。')
+  if (!namespace || !uid || !cluster) throw new Error(msg('资源组标识不完整，请刷新后重试。'))
   const [members, sessions, permissions, network] = await Promise.all([
     api.listMembers(namespace, name, cluster),
     api.listSessions(namespace, name, cluster),
@@ -52,7 +53,7 @@ async function inspectDeletion({ api, group, cluster, restricted }: GroupManagem
     members.group !== name ||
     members.namespace !== namespace
   ) {
-    throw new Error('资源组已变化或尚未完成同步，请刷新后重试。')
+    throw new Error(msg('资源组已变化或尚未完成同步，请刷新后重试。'))
   }
   if (
     members.counts.declared !== members.declared.length ||
@@ -60,7 +61,7 @@ async function inspectDeletion({ api, group, cluster, restricted }: GroupManagem
     sessions.total !== sessions.items.length ||
     (permissions && permissions.total !== permissions.items.length)
   ) {
-    throw new Error('关联清单不完整，无法确认删除影响。')
+    throw new Error(msg('关联清单不完整，无法确认删除影响。'))
   }
   const summary = current.status.members
   const count = Math.max(members.declared.length + members.derived.length, (summary?.declared ?? 0) + (summary?.derived ?? 0))
@@ -73,11 +74,13 @@ async function inspectDeletion({ api, group, cluster, restricted }: GroupManagem
   const rebuildable = sessions.items.filter(({ status }) => status?.phase === 'Revoked' || status?.phase === 'Expired').length
   const releases = current.spec.helmBindings?.length
   const blockers = [
-    count && `${count} 项组内资源`,
-    sessions.total && `${sessions.total} 条会话记录${rebuildable ? `（其中 ${rebuildable} 条已结束，删除后无法按原名重建）` : ''}`,
-    grants.length && `${grants.length} 条组授权${grants.some(isBaselinePermission) ? '（含可被同名组接管的默认授权）' : ''}`,
-    releases && `${releases} 个 Helm 关联`,
-    network && '沙箱网络策略',
+    count && msg('{{0}} 项组内资源', count),
+    sessions.total &&
+      msg('{{0}} 条会话记录{{1}}', sessions.total, rebuildable ? msg('（其中 {{0}} 条已结束，删除后无法按原名重建）', rebuildable) : ''),
+    grants.length &&
+      msg('{{0}} 条组授权{{1}}', grants.length, grants.some(isBaselinePermission) ? msg('（含可被同名组接管的默认授权）') : ''),
+    releases && msg('{{0}} 个 Helm 关联', releases),
+    network && msg('沙箱网络策略'),
   ].filter(Boolean)
   if (
     !count &&
@@ -87,12 +90,14 @@ async function inspectDeletion({ api, group, cluster, restricted }: GroupManagem
       !current.status.conditions?.some((item) => item.type === 'Ready' && item.status === 'False' && item.reason === 'NoMembers') ||
       (current.metadata.generation !== undefined && current.metadata.generation !== current.status.observedGeneration))
   ) {
-    blockers.push('组内资源状态尚未确认')
+    blockers.push(msg('组内资源状态尚未确认'))
   }
-  return { blocked: blockers.join('、'), version: current.metadata.resourceVersion }
+  return { blocked: blockers.join(msg('、')), version: current.metadata.resourceVersion }
 }
 
 export function GroupManagement(props: GroupManagementProps) {
+  const msg = useMessage()
+
   const { api, group, cluster, onDeleted, restricted } = props
   const { name, namespace = '', uid } = group.metadata
   const client = useQueryClient()
@@ -117,19 +122,19 @@ export function GroupManagement(props: GroupManagementProps) {
   const confirmed = canDelete && review.isSuccess && !review.isFetching && !review.data.blocked && confirmation === name
   const save = useMutation({
     mutationFn: async () => {
-      if (!dialog || !uid || uid !== dialog.uid) throw new Error('请重新选择资源组。')
+      if (!dialog || !uid || uid !== dialog.uid) throw new Error(msg('请重新选择资源组。'))
       if (deleting) {
-        if (!confirmed) throw new Error('请重新核对删除影响和资源组名称。')
+        if (!confirmed) throw new Error(msg('请重新核对删除影响和资源组名称。'))
         // The API deletes by name. Recheck dependencies and identity as close
         // as possible to the write, including changes while the dialog was open.
         const latest = await inspectDeletion(props)
         if (latest.blocked || latest.version !== review.data.version) {
-          throw new Error('资源组或关联关系已变化，请重新检查后再删除。')
+          throw new Error(msg('资源组或关联关系已变化，请重新检查后再删除。'))
         }
         await api.deleteResourceGroup(namespace, name, cluster)
         return 'delete'
       }
-      if (!canEdit) throw new Error('无法确认编辑权限，请稍后重试。')
+      if (!canEdit) throw new Error(msg('无法确认编辑权限，请稍后重试。'))
       await api.patchResourceGroup(
         namespace,
         name,
@@ -144,10 +149,10 @@ export function GroupManagement(props: GroupManagementProps) {
     onSuccess: (action) => {
       setDialog(undefined)
       if (action === 'delete') {
-        void message.success(`已提交删除资源组 ${name} 的请求`)
+        void message.success(msg('已提交删除资源组 {{0}} 的请求', name))
         onDeleted()
       } else {
-        void message.success('资源组信息已保存')
+        void message.success(msg('资源组信息已保存'))
         void client.invalidateQueries({ queryKey: ['agent', 'group', cluster, namespace, name] })
       }
       void client.invalidateQueries({ queryKey: ['agent', 'groups'] })
@@ -162,18 +167,18 @@ export function GroupManagement(props: GroupManagementProps) {
           items: [
             {
               key: 'edit',
-              label: '编辑信息',
+              label: msg('编辑信息'),
               icon: <Pencil size={14} />,
               disabled: !canEdit,
-              title: !canEdit ? '需要资源组编辑权限' : undefined,
+              title: !canEdit ? msg('需要资源组编辑权限') : undefined,
             },
             {
               key: 'delete',
-              label: '删除资源组',
+              label: msg('删除资源组'),
               icon: <Trash2 size={14} />,
               danger: true,
               disabled: !canDelete,
-              title: !canDelete ? '需要资源组删除权限' : undefined,
+              title: !canDelete ? msg('需要资源组删除权限') : undefined,
             },
           ],
           onClick: ({ key }) => {
@@ -186,19 +191,19 @@ export function GroupManagement(props: GroupManagementProps) {
           },
         }}
       >
-        <Button type="text" size="small" icon={<Ellipsis size={17} />} aria-label="更多资源组操作" />
+        <Button type="text" size="small" icon={<Ellipsis size={17} />} aria-label={msg('更多资源组操作')} />
       </Dropdown>
       <Modal
         open={Boolean(dialog && dialog.uid === uid)}
         title={
           <span className="[overflow-wrap:anywhere]">
-            {deleting ? '删除资源组' : '编辑资源组'} · {name}
+            {deleting ? msg('删除资源组') : msg('编辑资源组')} · {name}
           </span>
         }
-        okText={deleting ? '确认删除' : '保存'}
+        okText={deleting ? msg('确认删除') : msg('保存')}
         okButtonProps={{ danger: deleting, disabled: deleting ? !confirmed || save.isError : !canEdit }}
         confirmLoading={save.isPending}
-        cancelText="取消"
+        cancelText={msg('取消')}
         cancelButtonProps={{ disabled: save.isPending }}
         onCancel={() => !save.isPending && setDialog(undefined)}
         onOk={() => !save.isPending && save.mutate()}
@@ -210,16 +215,16 @@ export function GroupManagement(props: GroupManagementProps) {
         {deleting ? (
           <>
             {review.isFetching ? (
-              <Typography.Text type="secondary">正在检查关联资源…</Typography.Text>
+              <Typography.Text type="secondary">{msg('正在检查关联资源…')}</Typography.Text>
             ) : review.isError || review.data?.blocked ? (
               <Alert
                 type="warning"
                 showIcon
-                title={review.isError ? '无法确认删除影响' : '仅可删除无关联的空组'}
+                title={review.isError ? msg('无法确认删除影响') : msg('仅可删除无关联的空组')}
                 description={review.isError ? userFacingError(review.error) : review.data?.blocked}
                 action={
                   <Button size="small" onClick={() => void review.refetch()}>
-                    重新检查
+                    {msg('重新检查')}
                   </Button>
                 }
               />
@@ -229,10 +234,10 @@ export function GroupManagement(props: GroupManagementProps) {
                   className="mb-3"
                   type="warning"
                   showIcon
-                  title="删除后无法恢复本组及其配置"
-                  description="未发现影响删除的关联。删除期间请勿新增关联，服务端不会锁定资源组。"
+                  title={msg('删除后无法恢复本组及其配置')}
+                  description={msg('未发现影响删除的关联。删除期间请勿新增关联，服务端不会锁定资源组。')}
                 />
-                <Form.Item label="输入资源组名称以确认" htmlFor="confirm-delete-group" layout="vertical">
+                <Form.Item label={msg('输入资源组名称以确认')} htmlFor="confirm-delete-group" layout="vertical">
                   <Input
                     id="confirm-delete-group"
                     autoComplete="off"
@@ -247,7 +252,7 @@ export function GroupManagement(props: GroupManagementProps) {
           </>
         ) : (
           <Form layout="vertical">
-            <Form.Item label="显示名" htmlFor="group-display-name">
+            <Form.Item label={msg('显示名')} htmlFor="group-display-name">
               <Input
                 id="group-display-name"
                 placeholder={name}
@@ -257,7 +262,7 @@ export function GroupManagement(props: GroupManagementProps) {
                 onChange={(event) => setDisplayName(event.target.value)}
               />
             </Form.Item>
-            <Form.Item label="描述" htmlFor="group-description">
+            <Form.Item label={msg('描述')} htmlFor="group-description">
               <Input.TextArea
                 id="group-description"
                 maxLength={200}
@@ -285,7 +290,7 @@ export function GroupManagement(props: GroupManagementProps) {
                     void review.refetch()
                   }}
                 >
-                  重新检查
+                  {msg('重新检查')}
                 </Button>
               ) : undefined
             }

@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { planPlatformAssistant, type AssistantHistoryMessage, type AssistantIntent, type PlatformAssistantPlanner } from './assistant'
 import { createPlatformMcpTransport, type PlatformMcpTransport } from './transport'
 import type { PlatformMcpPageContext, PlatformMcpTool } from './types'
@@ -129,7 +130,7 @@ export function createAssistantPlanner(options: {
         pageContext: options.pageContext?.(),
       })
     } catch {
-      input.onSource?.('运行时不可用，已回退到本地规划')
+      input.onSource?.(msg('运行时不可用，已回退到本地规划'))
       return fallback(input)
     }
     const declared = new Set(input.tools.map((tool) => tool.name))
@@ -159,10 +160,10 @@ export function createAssistantPlanner(options: {
     }
     out.push(...intents)
     if (!out.length) {
-      input.onSource?.('本地规划')
+      input.onSource?.(msg('本地规划'))
       return fallback(input)
     }
-    input.onSource?.(plan.mode === 'llm' ? '平台模型' : '本地规划')
+    input.onSource?.(plan.mode === 'llm' ? msg('平台模型') : msg('本地规划'))
     return out
   }
 }
