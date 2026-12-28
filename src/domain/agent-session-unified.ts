@@ -486,7 +486,8 @@ export interface ApprovalRow {
   kind: string
   operation: AgentSessionApprovalOperation
   label: string
-  action: AgentSessionApprovalAction
+  /** Undefined means the row follows the administrator default (inherited). */
+  action?: AgentSessionApprovalAction
   actions: AgentSessionApprovalAction[]
 }
 
@@ -510,7 +511,7 @@ export function effectiveKindAction(
   draft: Pick<SessionWizardDraft, 'kindRules' | 'approvalDefault'>,
   kind: string,
   operation: AgentSessionApprovalOperation,
-): AgentSessionApprovalAction {
+): AgentSessionApprovalAction | undefined {
   const rules = draft.kindRules.filter((rule) => rule.kind === kind)
   const specific = [...rules].reverse().find((rule) => rule.operations?.includes(operation))
   if (specific) return specific.action
@@ -523,7 +524,7 @@ export function setKindRuleAction(
   draft: SessionWizardDraft,
   kind: string,
   operation: AgentSessionApprovalOperation,
-  action: AgentSessionApprovalAction,
+  action: AgentSessionApprovalAction | undefined,
 ): SessionWizardDraft {
   // Editing one operation must not discard the other operations that rule
   // already carries: remove only this operation and keep the rest. A rule left
@@ -535,19 +536,14 @@ export function setKindRuleAction(
     return otherOperations.length ? [{ ...rule, operations: otherOperations }] : []
   })
   const next: SessionWizardDraft = { ...draft, kindRules: remaining }
-  const fallback = effectiveKindAction(next, kind, operation)
-  if (action !== fallback) {
-    next.kindRules = [...remaining, { kind, operations: [operation], action }]
-  }
-  return next
+  // Clearing the row (no action) removes the explicit rule and lets the
+  // session default, or the administrator default when that is inherited, apply.
+  if (action === undefined) return next
+  return { ...next, kindRules: [...remaining, { kind, operations: [operation], action }] }
 }
 
-export function setApprovalDefault(draft: SessionWizardDraft, action: AgentSessionApprovalAction): SessionWizardDraft {
-  return {
-    ...draft,
-    approvalDefault: action,
-    kindRules: draft.kindRules.filter((rule) => rule.action !== action),
-  }
+export function setApprovalDefault(draft: SessionWizardDraft, action: AgentSessionApprovalAction | undefined): SessionWizardDraft {
+  return { ...draft, approvalDefault: action }
 }
 
 export function defaultEnvironmentCapabilities(): AgentEnvironmentCapability[] {
@@ -731,7 +727,7 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
     capabilities: ['kubernetes'],
     environmentCapabilities: [],
     tools: READ_TOOLS,
-    approval: { defaultAction: 'Deny' },
+    approval: {},
   },
   {
     id: 'troubleshoot',
@@ -746,7 +742,7 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
     capabilities: ['kubernetes'],
     environmentCapabilities: [],
     tools: [...READ_TOOLS, ...RECEIPT_TOOLS, 'request_permission'],
-    approval: { defaultAction: 'Deny' },
+    approval: {},
   },
   {
     id: 'change',
@@ -761,7 +757,7 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
     capabilities: ['kubernetes'],
     environmentCapabilities: [],
     tools: [...READ_TOOLS, ...RECEIPT_TOOLS, 'request_permission', ...REQUEST_TOOLS],
-    approval: { defaultAction: 'Manual' },
+    approval: {},
   },
   {
     id: 'operate',
@@ -777,7 +773,6 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
     environmentCapabilities: defaultEnvironmentCapabilities(),
     tools: [...READ_TOOLS, ...RECEIPT_TOOLS, 'request_permission', ...REQUEST_TOOLS, 'agent_environment'],
     approval: {
-      defaultAction: 'Manual',
       kindRules: [
         { kind: 'Deployment', operations: ['scale'], action: 'Auto' },
         ...denyDeleteRules(['Deployment', 'StatefulSet', 'DaemonSet', 'Service', 'ConfigMap', 'Pod', 'AgentEnvironment']),
@@ -799,7 +794,6 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
     environmentCapabilities: [],
     tools: [...READ_TOOLS, ...RECEIPT_TOOLS, 'sandbox_apply', 'sandbox_rollback', 'run_smoke_test', 'destroy_sandbox', 'propose_change'],
     approval: {
-      defaultAction: 'Manual',
       kindRules: [...denyDeleteRules(['Deployment', 'StatefulSet', 'DaemonSet']), { kind: 'Pod', operations: ['exec'], action: 'Deny' }],
     },
   },
@@ -817,7 +811,6 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
     environmentCapabilities: defaultEnvironmentCapabilities(),
     tools: [...CONTROL_TOOLS, 'agent_environment'],
     approval: {
-      defaultAction: 'Manual',
       kindRules: [
         { kind: 'AgentEnvironment', operations: ['reset', 'mount_middleware'], action: 'Manual' },
         { kind: 'AgentEnvironment', operations: ['delete'], action: 'Deny' },
@@ -875,7 +868,7 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
     capabilities: ['kubernetes'],
     environmentCapabilities: [],
     tools: READ_TOOLS,
-    approval: { defaultAction: 'Manual' },
+    approval: {},
   },
 ]
 
@@ -912,7 +905,7 @@ export interface SessionWizardDraft {
   capabilities: AgentSessionCapability[]
   environmentCapabilities: AgentEnvironmentCapability[]
   tools: AgentTool[]
-  approvalDefault: AgentSessionApprovalAction
+  approvalDefault?: AgentSessionApprovalAction
   /** Optional override of the session's modification decision window; empty inherits. */
   decisionTimeout?: string
   kindRules: AgentSessionKindRule[]
@@ -952,7 +945,9 @@ export function applyQuickConfig(draft: SessionWizardDraft, id: AgentQuickConfig
     capabilities: [...config.capabilities],
     environmentCapabilities: config.target === 'environment' ? [...config.environmentCapabilities] : [],
     tools: [...config.tools],
-    approvalDefault: config.approval.defaultAction || 'Manual',
+    // A quick configuration only states a default when it really has one;
+    // otherwise the session inherits the administrator's.
+    approvalDefault: config.approval.defaultAction,
     kindRules: (config.approval.kindRules || []).map((rule) => ({
       ...rule,
       ...(rule.operations ? { operations: [...rule.operations] } : {}),
@@ -999,7 +994,7 @@ export function emptySessionWizardDraft(seed: SessionWizardSeed = {}): SessionWi
     capabilities: [],
     environmentCapabilities: [],
     tools: [],
-    approvalDefault: 'Manual',
+    approvalDefault: undefined,
     decisionTimeout: '',
     kindRules: [],
     resourceRules: [],
@@ -1079,7 +1074,9 @@ export function draftFromSession(session: AgentSessionUnified): SessionWizardDra
     environmentCapabilities: [...(session.spec.environmentCapabilities || [])],
     tools: [...(session.spec.tools || [])],
     agentEnvGateway: session.spec.agentEnvGateway && { ...session.spec.agentEnvGateway, tools: [...session.spec.agentEnvGateway.tools] },
-    approvalDefault: session.spec.approval?.defaultAction || 'Manual',
+    // A stored session without `defaultAction` inherits the administrator's,
+    // so the draft keeps `undefined` instead of inventing an explicit Manual.
+    approvalDefault: session.spec.approval?.defaultAction,
     decisionTimeout: session.spec.approval?.decisionTimeout || '',
     kindRules: (session.spec.approval?.kindRules || []).map((rule) => ({
       ...rule,
@@ -1233,10 +1230,10 @@ export function scopeForDraft(draft: SessionWizardDraft): AgentSessionScope {
   }
 }
 
-function compactKindRules(rules: readonly AgentSessionKindRule[], defaultAction: AgentSessionApprovalAction): AgentSessionKindRule[] {
+function compactKindRules(rules: readonly AgentSessionKindRule[]): AgentSessionKindRule[] {
   const grouped = new Map<string, AgentSessionKindRule>()
   for (const rule of rules) {
-    if (!rule.kind || rule.action === defaultAction) continue
+    if (!rule.kind) continue
     const wildcard = !rule.operations?.length
     if (wildcard) {
       const key = `${rule.kind}|*|${rule.action}`
@@ -1291,12 +1288,21 @@ function compactResourceRules(rules: readonly AgentSessionResourceRule[]): Agent
 
 export function buildUnifiedSpec(draft: SessionWizardDraft, user: string): AgentSessionUnifiedSpec {
   const decisionTimeout = (draft.decisionTimeout || '').trim()
-  const approval: AgentSessionApproval = {
-    defaultAction: draft.approvalDefault,
-    ...(decisionTimeout ? { decisionTimeout } : {}),
-    kindRules: compactKindRules(draft.kindRules, draft.approvalDefault),
-    resourceRules: compactResourceRules(draft.resourceRules),
-  }
+  const kindRules = compactKindRules(draft.kindRules)
+  const resourceRules = compactResourceRules(draft.resourceRules)
+  // An inherited default is omitted, never written as an explicit Manual: the
+  // server then keeps the administrator's approval and decision window. A
+  // session that inherits everything carries no `approval` at all, because a
+  // restricted workspace refuses a non-nil policy field.
+  const approval: AgentSessionApproval | undefined =
+    !draft.approvalDefault && !decisionTimeout && !kindRules.length && !resourceRules.length
+      ? undefined
+      : {
+          ...(draft.approvalDefault ? { defaultAction: draft.approvalDefault } : {}),
+          ...(decisionTimeout ? { decisionTimeout } : {}),
+          kindRules,
+          resourceRules,
+        }
   const selectionMode = draft.selectionMode
   const selection =
     selectionMode === 'Explicit'
@@ -1314,7 +1320,7 @@ export function buildUnifiedSpec(draft: SessionWizardDraft, user: string): Agent
     ...(draft.agentEnvGateway ? { agentEnvGateway: { ...draft.agentEnvGateway, tools: [...draft.agentEnvGateway.tools] } } : {}),
     ...(draft.environmentCapabilities.length ? { environmentCapabilities: [...draft.environmentCapabilities] } : {}),
     tools: draft.tools.filter((t) => sandboxEnabled || AGENT_TOOL_CAPABILITY[t] !== 'sandbox'),
-    approval,
+    ...(approval ? { approval } : {}),
     sandbox: { enabled: sandboxEnabled, ...(sandboxEnabled && draft.sandboxTtl.trim() ? { ttl: draft.sandboxTtl.trim() } : {}) },
     ...(ttl ? { ttl } : {}),
     mode: sandboxEnabled ? 'sandbox' : 'readonly',

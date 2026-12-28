@@ -166,8 +166,16 @@ export interface AgentSessionListParams {
   phase?: string
 }
 
-/** Null explicitly resets the session's decision timeout so it inherits again. */
-type AgentSessionWriteApproval = Omit<AgentSessionApproval, 'decisionTimeout'> & { decisionTimeout?: string | null }
+/**
+ * Null explicitly resets a session-level approval value so it inherits again.
+ *
+ * A merge patch keeps an omitted field, so clearing the session default action
+ * or its decision window has to say so with `null` rather than by dropping it.
+ */
+type AgentSessionWriteApproval = Omit<AgentSessionApproval, 'decisionTimeout' | 'defaultAction'> & {
+  decisionTimeout?: string | null
+  defaultAction?: AgentSessionApprovalAction | null
+}
 
 /** Null explicitly resets the TTL. Omission preserves it on a patch or rebuild. */
 type AgentSessionWriteSpec = Omit<AgentSessionUnifiedSpec, 'ttl' | 'approval'> & {

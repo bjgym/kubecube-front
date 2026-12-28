@@ -28,7 +28,7 @@ import {
   setKindRuleAction,
   wizardStepProblem,
 } from '@/domain/agent-session-unified'
-import type { AgentSessionResourceRule, AgentSessionUnified } from '@/types/agent-session-unified'
+import type { AgentSessionKindRule, AgentSessionResourceRule, AgentSessionUnified } from '@/types/agent-session-unified'
 
 const group = {
   name: 'shop-web',
@@ -89,8 +89,10 @@ describe('three-level session quick configurations', () => {
     expect(spec.tools).not.toContain('get_logs')
     expect(spec.tools).not.toContain('sandbox_apply')
     expect(spec.approval).toMatchObject({
-      defaultAction: 'Manual',
-      kindRules: [{ kind: 'AgentEnvironment', operations: ['delete'], action: 'Deny' }],
+      kindRules: [
+        { kind: 'AgentEnvironment', operations: ['reset', 'mount_middleware'], action: 'Manual' },
+        { kind: 'AgentEnvironment', operations: ['delete'], action: 'Deny' },
+      ],
     })
     expect(spec.sandbox).toEqual({ enabled: false })
     expect(spec.ttl).toBe('2h')
@@ -201,22 +203,20 @@ describe('session approval rules', () => {
   it('lets a specific operation override the kind rule and removes the exception when it returns to default', () => {
     let draft = emptySessionWizardDraft({ name: 'ops', group, quickConfig: 'operate' })
     expect(effectiveKindAction(draft, 'Deployment', 'scale')).toBe('Auto')
-    expect(effectiveKindAction(draft, 'Deployment', 'restart')).toBe('Manual')
+    expect(effectiveKindAction(draft, 'Deployment', 'restart')).toBeUndefined()
 
     draft = setKindRuleAction(draft, 'Deployment', 'restart', 'Deny')
     expect(effectiveKindAction(draft, 'Deployment', 'restart')).toBe('Deny')
     expect(effectiveKindAction(draft, 'Deployment', 'scale')).toBe('Auto')
 
-    draft = setKindRuleAction(draft, 'Deployment', 'restart', 'Manual')
-    expect(effectiveKindAction(draft, 'Deployment', 'restart')).toBe('Manual')
+    draft = setKindRuleAction(draft, 'Deployment', 'restart', undefined)
+    expect(effectiveKindAction(draft, 'Deployment', 'restart')).toBeUndefined()
     expect(draft.kindRules.some((rule) => rule.operations?.includes('restart'))).toBe(false)
   })
 
   it('keeps the other operations of a rule when only one of them changes', () => {
     let draft = emptySessionWizardDraft({ name: 'ops', group, quickConfig: 'operate' })
     // One rule carries two operations; editing one must not drop the other.
-    // The default is pinned to Auto so "restart" really returns to the default
-    // instead of becoming a new explicit rule against operate's Manual default.
     draft = {
       ...draft,
       approvalDefault: 'Auto',
@@ -226,12 +226,15 @@ describe('session approval rules', () => {
     expect(effectiveKindAction(draft, 'Deployment', 'restart')).toBe('Deny')
 
     draft = setKindRuleAction(draft, 'Deployment', 'restart', 'Auto')
-    // restart now follows the default while scale keeps its Deny rule.
+    // An explicit Auto survives even when it matches the current default.
     expect(effectiveKindAction(draft, 'Deployment', 'restart')).toBe('Auto')
     expect(effectiveKindAction(draft, 'Deployment', 'scale')).toBe('Deny')
     expect(draft.kindRules).toContainEqual({ kind: 'Deployment', operations: ['scale'], action: 'Deny' })
-    // No rule still carries the edited operation once it returned to default.
-    expect(draft.kindRules.some((rule) => rule.operations?.includes('restart'))).toBe(false)
+    expect(buildUnifiedSpec(draft, 'admin').approval?.kindRules).toContainEqual({
+      kind: 'Deployment',
+      operations: ['restart'],
+      action: 'Auto',
+    })
   })
 
   it('leaves the no-operations wildcard rule untouched when one kind rule changes', () => {
@@ -270,11 +273,56 @@ describe('session approval rules', () => {
     expect(draft.resourceRules).toHaveLength(1)
   })
 
-  it('changing the default action prunes rules that no longer add anything', () => {
+  it('clearing the default action inherits instead of pruning explicit rules', () => {
     let draft = emptySessionWizardDraft({ name: 'ops', group, quickConfig: 'operate' })
+    draft = setKindRuleAction(draft, 'Deployment', 'restart', 'Auto')
+    expect(draft.kindRules).toContainEqual({ kind: 'Deployment', operations: ['restart'], action: 'Auto' })
     draft = setApprovalDefault(draft, 'Auto')
     expect(draft.approvalDefault).toBe('Auto')
-    expect(draft.kindRules.every((rule) => rule.action !== 'Auto')).toBe(true)
+    // A default change never rewrites a rule a person configured.
+    expect(draft.kindRules).toContainEqual({ kind: 'Deployment', operations: ['restart'], action: 'Auto' })
+    draft = setApprovalDefault(draft, undefined)
+    expect(draft.approvalDefault).toBeUndefined()
+    expect(draft.kindRules).toContainEqual({ kind: 'Deployment', operations: ['restart'], action: 'Auto' })
+  })
+
+  it('omits the whole approval block when a session inherits everything', () => {
+    // A restricted workspace refuses a non-nil policy field, so a fully
+    // inherited session must carry no `approval` at all.
+    const draft = {
+      ...emptySessionWizardDraft({ name: 'ops', group, quickConfig: 'operate' }),
+      approvalDefault: undefined,
+      decisionTimeout: '',
+      kindRules: [],
+      resourceRules: [],
+    }
+    expect(buildUnifiedSpec(emptySessionWizardDraft({ group }), 'admin')).not.toHaveProperty('approval')
+    const spec = buildUnifiedSpec(draft, 'admin')
+    expect(spec).not.toHaveProperty('approval')
+  })
+
+  it('omits an inherited default from the created spec and keeps explicit rules', () => {
+    const rules: AgentSessionKindRule[] = [{ kind: 'Deployment', operations: ['restart'], action: 'Manual' }]
+    const draft = {
+      ...emptySessionWizardDraft({ name: 'ops', group, quickConfig: 'operate' }),
+      approvalDefault: undefined,
+      kindRules: rules,
+    }
+    const spec = buildUnifiedSpec(draft, 'admin')
+    expect(spec.approval).not.toHaveProperty('defaultAction')
+    expect(spec.approval?.kindRules).toEqual([{ kind: 'Deployment', operations: ['restart'], action: 'Manual' }])
+  })
+
+  it('round-trips a stored session without a default action as inherited', () => {
+    const stored = {
+      metadata: { name: 'ops', namespace: 'online-shop', uid: 'uid-ops' },
+      spec: { owner: { user: 'admin' }, approval: { kindRules: [{ kind: 'Deployment', operations: ['restart'], action: 'Deny' }] } },
+    }
+    const draft = draftFromSession(stored as never)
+    expect(draft.approvalDefault).toBeUndefined()
+    const spec = buildUnifiedSpec(draft, 'admin')
+    expect(spec.approval).not.toHaveProperty('defaultAction')
+    expect(spec.approval?.kindRules).toContainEqual({ kind: 'Deployment', operations: ['restart'], action: 'Deny' })
   })
 
   it('shows only rows supported by the current capabilities', () => {
@@ -289,7 +337,7 @@ describe('session approval rules', () => {
       ['AgentEnvironment', 'shell'],
       ['AgentEnvironment', 'browser'],
     ])
-    expect(rows.map((row) => row.action)).toEqual(['Manual', 'Manual', 'Deny', 'Manual', 'Manual', 'Manual', 'Manual'])
+    expect(rows.map((row) => row.action)).toEqual(['Manual', 'Manual', 'Deny', undefined, undefined, undefined, undefined])
     expect(defaultEnvironmentCapabilities()).toEqual(['status', 'access', 'file_read'])
     expect(SESSION_APPROVAL_ACTION_OPTIONS.map((option) => option.value)).toEqual(['Auto', 'Manual', 'ChangeRequest', 'Deny'])
   })

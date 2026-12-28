@@ -103,6 +103,7 @@ const groupRef = ownedReady.spec.scope!.ref
 function createApi(options: { sessions?: AgentSessionUnified[]; refuse?: boolean } = {}) {
   const listed: Array<Record<string, string> | undefined> = []
   const created: Array<{ name?: string; namespace?: string; spec?: { scope?: { kind?: string } } }> = []
+  const patched: Array<{ spec?: unknown }> = []
   const issued: string[] = []
   const api = {
     listAgentSessions: vi.fn(async (params?: Record<string, string>) => {
@@ -123,7 +124,10 @@ function createApi(options: { sessions?: AgentSessionUnified[]; refuse?: boolean
       created.push(input)
       return session(input.name || 'sess-new', { phase: 'Pending' })
     }),
-    patchAgentSession: vi.fn(async () => ownedReady),
+    patchAgentSession: vi.fn(async (input: { spec?: unknown }) => {
+      patched.push(input)
+      return ownedReady
+    }),
     previewAgentSession: vi.fn(async () => ({ items: [{ label: '读取对象', outcome: 'Allowed' as const }] })),
     issueSessionToken: vi.fn(async (_namespace: string, name: string) => {
       issued.push(name)
@@ -132,7 +136,7 @@ function createApi(options: { sessions?: AgentSessionUnified[]; refuse?: boolean
     revokeSession: vi.fn(async () => undefined),
     getAgentSessionEffectivePermissions: vi.fn(async () => ({ items: [{ label: '读取对象', outcome: 'Allowed' as const }] })),
   }
-  return { api: api as unknown as AgentApi, listed, created, issued }
+  return { api: api as unknown as AgentApi, listed, created, patched, issued }
 }
 
 function scopeFor(overrides: Partial<AgentScope> = {}): AgentScope {
@@ -379,6 +383,43 @@ describe('unified session management', () => {
     await waitForTest('session-effective-dialog')
     expect(await screen.findByText('读取对象')).toBeTruthy()
     expect(api.getAgentSessionEffectivePermissions).toHaveBeenCalledWith('online-shop', 'sess-own-ready', 'production-shanghai')
+  })
+
+  it('clears a stored policy and window with explicit nulls on edit', async () => {
+    const stored: AgentSessionUnified = {
+      ...structuredClone(ownedReady),
+      metadata: { name: 'sess-own-ready', namespace: 'online-shop', uid: 'sess-own-ready-uid', creationTimestamp: at },
+      spec: {
+        ...structuredClone(ownedReady).spec,
+        approval: { defaultAction: 'Auto', decisionTimeout: '10m', kindRules: [], resourceRules: [] },
+      },
+    }
+    const { api, patched } = createApi({ sessions: [stored] })
+    renderView(api, { search: GROUP_SEARCH })
+    await waitForTest(`session-more-${stored.metadata.name}`)
+    fireEvent.click(byTest(`session-more-${stored.metadata.name}`))
+    fireEvent.click(await waitForTest(`session-edit-${stored.metadata.name}`))
+    await waitForTest('session-wizard')
+
+    // The approval controls live on the third step, so walk there before
+    // clearing anything; the policy and the decision window clear independently.
+    await nextStep()
+    await waitForTest('wizard-step-scenario')
+    await nextStep()
+    await waitForTest('wizard-step-config')
+    // Clear the window first: clearing the policy removes both clear buttons.
+    fireEvent.click(await waitForTest('wizard-approval-clear-timeout'))
+    await waitForTest('wizard-approval-clear-policy')
+    fireEvent.click(byTest('wizard-approval-clear-policy'))
+    await nextStep()
+    const submit = await waitForTest('wizard-submit')
+    if (!(submit instanceof HTMLButtonElement)) throw new Error('wizard-submit is not a button')
+    await waitFor(() => expect(submit.disabled).toBe(false))
+    fireEvent.click(submit)
+
+    await waitFor(() => expect(patched).toHaveLength(1))
+    const spec = patched[0]!.spec as { approval?: { defaultAction?: unknown; decisionTimeout?: unknown } }
+    expect(spec.approval).toMatchObject({ defaultAction: null, decisionTimeout: null })
   })
 
   it('surfaces a refused collection read with retry instead of an empty list', async () => {

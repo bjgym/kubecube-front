@@ -334,7 +334,14 @@ function UnifiedSessionsView({
     verb: 'create',
     resource: 'agentsessions',
   })
+  const updatePermission = useAgentAccess({
+    cluster: createCluster,
+    namespace: createNamespace,
+    verb: 'patch',
+    resource: 'agentsessions',
+  })
   const createDenied = createPermission.data === false
+  const updateDenied = updatePermission.data === false
   // A staged assistant draft only applies to the group and workspace it was
   // staged for; everything else is checked again inside the wizard.
   const prepared = useConsoleDraft('agent_session_create', {
@@ -404,8 +411,11 @@ function UnifiedSessionsView({
         {session.status?.tokenJTI ? msg('重新签发') : msg('接入 AI')}
       </Button>
     )
+    // Configured only by the owner who also holds the patch permission; a
+    // restricted workspace stays read-only.
+    const canConfigure = owner && !updateDenied && !restricted
     const extraActions: MenuProps['items'] = [
-      ...(owner && !session.spec.agentEnvGateway
+      ...(canConfigure && !session.spec.agentEnvGateway
         ? [
             {
               key: 'edit',
@@ -427,7 +437,7 @@ function UnifiedSessionsView({
         label: <span data-test={`session-records-${session.metadata.name}`}>{msg('查看操作记录')}</span>,
         onClick: () => setRecordSession(session),
       },
-      ...(owner
+      ...(owner && !createDenied && !restricted
         ? [
             {
               key: 'clone',
@@ -437,7 +447,7 @@ function UnifiedSessionsView({
             },
           ]
         : []),
-      ...(canRebuild
+      ...(canRebuild && !createDenied && !restricted
         ? [
             {
               key: 'rebuild',

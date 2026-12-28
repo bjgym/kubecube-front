@@ -663,17 +663,28 @@ export function SessionWizard({
         setSubmitError(msg('缺少会话命名空间，无法保存修改'))
         return
       }
-      // A patch is a merge patch: clearing an inherited timeout needs an
-      // explicit null, while an unchanged empty value stays omitted.
-      const clearedTimeout =
-        sourceSession.spec.approval?.decisionTimeout && !draft.decisionTimeout?.trim()
-          ? { ...spec, approval: { ...spec.approval, decisionTimeout: null } }
-          : spec
+      // A patch is a merge patch, so a cleared value must be an explicit null
+      // while an unchanged empty value stays omitted. The policy and the
+      // decision window clear independently.
+      const cleared: Parameters<AgentApi['patchAgentSession']>[0]['spec'] = { ...spec }
+      if (sourceSession.spec.approval?.defaultAction && !draft.approvalDefault) {
+        cleared.approval = { ...cleared.approval, defaultAction: null }
+      }
+      if (sourceSession.spec.approval?.decisionTimeout && !draft.decisionTimeout?.trim()) {
+        cleared.approval = { ...cleared.approval, decisionTimeout: null }
+      }
+      if (
+        (sourceSession.spec.approval?.kindRules?.length || sourceSession.spec.approval?.resourceRules?.length) &&
+        !draft.kindRules.length &&
+        !draft.resourceRules.length
+      ) {
+        cleared.approval = { ...cleared.approval, kindRules: [], resourceRules: [] }
+      }
       updateMutation.mutate({
         namespace,
         name: sourceSession.metadata.name,
         ...(previewCluster ? { cluster: previewCluster } : {}),
-        spec: clearedTimeout,
+        spec: cleared,
       })
       return
     }
@@ -1269,17 +1280,19 @@ export function SessionWizard({
               <Typography.Text strong>{msg('默认审批方式')}</Typography.Text>
               <Select
                 className="mt-1 w-full"
+                allowClear
                 aria-label={msg('默认审批方式')}
                 value={draft.approvalDefault}
+                placeholder={msg('继承管理员默认')}
                 options={SESSION_APPROVAL_ACTION_OPTIONS.map((option) => ({
                   value: option.value,
                   label: `${option.label}：${option.hint}`,
                 }))}
-                onChange={(value) => updateDraft((current) => setApprovalDefault(current, value as AgentSessionApprovalAction))}
+                onChange={(value) => updateDraft((current) => setApprovalDefault(current, value as AgentSessionApprovalAction | undefined))}
                 data-test="wizard-approval-default"
               />
               <div className="mt-1 text-xs text-ink-weak">
-                {msg('未命中资源类型或具体资源规则时使用；明确禁止与强制审批不可被更具体的规则降级。')}
+                {msg('未命中资源类型或具体资源规则时使用；留空继承管理员默认。显式规则可放宽或收紧。')}
               </div>
               <div className="mt-3">
                 <Typography.Text strong>{msg('决策时限（可选）')}</Typography.Text>
@@ -1294,6 +1307,35 @@ export function SessionWizard({
                 />
                 <div className="mt-1 text-xs text-ink-weak">{msg('留空继承管理员配置的时限；填写后覆盖该时限，可缩短或延长。')}</div>
               </div>
+              {draft.approvalDefault || draft.kindRules.length || draft.resourceRules.length ? (
+                <div className="mt-2 flex flex-wrap gap-2" data-test="wizard-approval-clear">
+                  <Button
+                    size="small"
+                    data-test="wizard-approval-clear-policy"
+                    onClick={() =>
+                      updateDraft((current) => ({
+                        ...current,
+                        approvalDefault: undefined,
+                        kindRules: [],
+                        resourceRules: [],
+                      }))
+                    }
+                  >
+                    {msg('清除会话策略，恢复继承')}
+                  </Button>
+                </div>
+              ) : null}
+              {draft.decisionTimeout ? (
+                <div className="mt-2">
+                  <Button
+                    size="small"
+                    data-test="wizard-approval-clear-timeout"
+                    onClick={() => updateDraft((current) => ({ ...current, decisionTimeout: '' }))}
+                  >
+                    {msg('仅清除决策时限')}
+                  </Button>
+                </div>
+              ) : null}
             </div>
             <div>
               <Typography.Text strong>{msg('按资源类型配置审批')}</Typography.Text>
@@ -1350,7 +1392,9 @@ export function SessionWizard({
                             (rule) => rule.kind === row.kind && (!rule.operations?.length || rule.operations.includes(row.operation)),
                           )
                             ? msg('类型规则')
-                            : msg('默认规则')}{' '}
+                            : draft.approvalDefault
+                              ? msg('默认规则')
+                              : msg('继承管理员')}{' '}
                           {msg('· 禁止和管理员强制审批优先')}
                         </small>
                         {draft.resourceRules.some((rule) => rule.kind === row.kind && rule.operations?.includes(row.operation)) ? (
@@ -1367,7 +1411,9 @@ export function SessionWizard({
                         <Select
                           size="small"
                           className="!min-w-40"
+                          allowClear
                           aria-label={msg('{{0}} {{1}} 审批方式', row.kind, row.label)}
+                          placeholder={msg('继承')}
                           value={row.action}
                           options={row.actions.map((action) => ({
                             value: action,
@@ -1375,7 +1421,7 @@ export function SessionWizard({
                           }))}
                           onChange={(value) =>
                             updateDraft((current) =>
-                              setKindRuleAction(current, row.kind, row.operation, value as AgentSessionApprovalAction),
+                              setKindRuleAction(current, row.kind, row.operation, value as AgentSessionApprovalAction | undefined),
                             )
                           }
                         />
@@ -1581,6 +1627,12 @@ export function SessionWizard({
                         : draft.selectionMode === 'Dynamic'
                           ? msg('动态匹配') + ' ' + JSON.stringify(draft.dynamicSelection)
                           : SESSION_SELECTION_MODE_LABELS.All}
+                  </Typography.Text>
+                </div>
+                <div>
+                  <Typography.Text type="secondary">{msg('默认审批方式：')}</Typography.Text>
+                  <Typography.Text>
+                    {draft.approvalDefault ? SESSION_APPROVAL_ACTION_LABELS[draft.approvalDefault] : msg('继承管理员默认')}
                   </Typography.Text>
                 </div>
                 <div>
