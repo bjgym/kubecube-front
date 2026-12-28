@@ -1,7 +1,7 @@
 import { msg, useMessage } from '@/shell/i18n/messages'
 import type { Context } from '@deepseek-ai/cordis'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Input, Modal, Select, Table, Typography, message } from 'antd'
+import { Alert, Button, Input, Modal, Select, Table, Tag, Typography, message } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { Download, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
@@ -230,17 +230,19 @@ function AuditSearch({ search }: { search: string }) {
         (' ' + msg('至') + ' ') +
         formatDate(new Date(bounds.endTime).toISOString(), true)
       : msg('全部时间')
+  const appliedStatus = applied.status === 'success' ? msg('成功') : applied.status === 'failed' ? msg('失败') : applied.status
   const appliedFields = [
-    msg('账号') + ' ' + (applied.userName || msg('全部')),
-    msg('资源') + ' ' + (applied.resourceName || msg('全部')),
-    msg('操作') + ' ' + (applied.eventName || msg('全部')),
-    msg('状态') +
-      ' ' +
-      (applied.status === 'success' ? msg('成功') : applied.status === 'failed' ? msg('失败') : applied.status || msg('全部')),
-    msg('审计请求 ID') + ' ' + (applied.eventRequestId || msg('全部')),
-    ...extraKeys.filter((k) => applied.extra?.[k]?.trim()).map((k) => EXTRA_FILTERS[k] + ' ' + applied.extra![k]),
-  ]
-  const details = appliedFields.join(' · ')
+    applied.userName.trim() ? { key: 'userName', label: msg('账号'), value: applied.userName.trim() } : null,
+    applied.resourceName.trim() ? { key: 'resourceName', label: msg('资源名称'), value: applied.resourceName.trim() } : null,
+    applied.eventName.trim() ? { key: 'eventName', label: msg('操作'), value: applied.eventName.trim() } : null,
+    appliedStatus ? { key: 'status', label: msg('状态'), value: appliedStatus } : null,
+    applied.eventRequestId.trim() ? { key: 'eventRequestId', label: msg('审计请求 ID'), value: applied.eventRequestId.trim() } : null,
+    ...extraKeys.map((key) => {
+      const filterValue = applied.extra?.[key]?.trim()
+      return filterValue ? { key, label: EXTRA_FILTERS[key], value: filterValue } : null
+    }),
+  ].filter((field): field is { key: string; label: string; value: string } => field !== null)
+  const details = appliedFields.map((field) => field.label + ' ' + field.value).join(' · ')
   const query = useQuery({
     queryKey: ['audit-list', applied, page, pageSize, sortAsc, bounds],
     queryFn: async () => normalizeAudit(await auditApi.list({ ...appliedParams, page, size: pageSize, ...auditSort(sortAsc) })),
@@ -259,9 +261,9 @@ function AuditSearch({ search }: { search: string }) {
         title: msg('确认导出审计记录？'),
         content: (
           <>
-            <p>{details}</p>
+            {details ? <p>{details}</p> : null}
             <p>
-              {windowText} · {sortAsc ? msg('最早优先') : msg('最新优先')}
+              {msg('时间范围')} {windowText} · {msg('排序')} {sortAsc ? msg('最早优先') : msg('最新优先')}
             </p>
             <p>
               {msg('命中')} {preview.total} {msg('条，将从首页开始导出')} {preview.exported} {msg('条。')}
@@ -528,15 +530,19 @@ function AuditSearch({ search }: { search: string }) {
           </details>
           {dirty && <Alert type="warning" message={msg('筛选有待应用的修改。请点击查询后再导出。')} />}
           <div className="mt-3 grid grid-cols-1 gap-1 text-xs leading-5 text-ink-weak [overflow-wrap:anywhere]">
-            <div className="flex flex-wrap gap-x-3">
-              <strong className="text-ink">{msg('已应用')}</strong>
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <strong className="text-ink">{msg('当前查询')}</strong>
               {appliedFields.map((field) => (
-                <span key={field}>{field}</span>
+                <Tag key={field.key} className="!me-0 max-w-full !whitespace-normal [overflow-wrap:anywhere]">
+                  <span className="text-ink-weak">{field.label}</span> {field.value}
+                </Tag>
               ))}
-            </div>
-            <div className="flex flex-wrap gap-x-3">
-              <span className="text-balance">{windowText}</span>
-              <span>{sortAsc ? msg('当前最早优先') : msg('当前最新优先')}</span>
+              <Tag className="!me-0 max-w-full !whitespace-normal [overflow-wrap:anywhere]">
+                <span className="text-ink-weak">{msg('时间范围')}</span> {windowText}
+              </Tag>
+              <Tag className="!me-0">
+                <span className="text-ink-weak">{msg('排序')}</span> {sortAsc ? msg('最早优先') : msg('最新优先')}
+              </Tag>
             </div>
           </div>
         </PanelBody>

@@ -213,6 +213,10 @@ test('narrow audit events keep the request ID, source and tracking action togeth
 test('unfiltered audit lists all permitted events without a time window', async ({ page }) => {
   const calls = await open(page, '/platform/audit')
   await expect(page.locator('main tr[data-row-key]')).toHaveCount(18)
+  const summary = page.getByText('当前查询', { exact: true }).locator('..')
+  await expect(summary).toContainText('时间范围 全部时间')
+  await expect(summary).toContainText('排序 最新优先')
+  await expect(summary).not.toContainText('账号')
   const list = calls.find((c) => c.url.endsWith('/audit'))?.params
   expect(list?.startTime).toBeUndefined()
   expect(list?.endTime).toBeUndefined()
