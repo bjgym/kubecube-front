@@ -92,7 +92,7 @@ interface TemplateFormValues {
   default_ttl_minutes: number
 }
 
-const FALLBACK_RUNTIME_IMAGE = 'docker-hub.gitee.work/gitee-test/agentenv-runtime-ubuntu:v0.1.5'
+const FALLBACK_RUNTIME_IMAGE = 'docker-hub.gitee.work/gitee-test/agentenv-runtime-ubuntu:v0.1.6'
 
 const defaultDynamicMiddlewarePolicy: DynamicMiddlewarePolicy = {
   enabled: true,
