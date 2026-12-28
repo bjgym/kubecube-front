@@ -44,6 +44,7 @@ export function scopeChangeQuery(field: ScopeField, value: string, current: Scop
 export function scopeChangePath(field: ScopeField, route: RouteContext): string {
   if (field === 'tenant' && route.path === '/control/agentenv/templates') return route.path
   if (field === 'tenant' || field === 'project') return '/namespace'
+  if (route.path.startsWith('/control/agent/resource-groups/')) return '/control/agent/resource-groups'
   const workload = route.params?.workload
   if (workload && !route.path.endsWith('/list')) return `/control/${String(workload)}/list`
   return route.path

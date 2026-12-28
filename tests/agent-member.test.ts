@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   buildMemberTree,
   canRelease,
-  DECLARE_MEMBER_HINT,
   DECLARE_MEMBER_PERMISSION,
   filterMemberRows,
   memberDeclarationDenied,
@@ -16,7 +15,6 @@ import {
   MEMBER_API_VERSION_BY_KIND,
   MEMBER_API_VERSIONS,
   MEMBER_KINDS,
-  MEMBER_OBJECT_EXPLANATION,
   releaseMessage,
   sortMemberCandidates,
   validateMemberName,
@@ -72,12 +70,6 @@ describe('member form', () => {
       ConfigMap: 'v1',
       Service: 'v1',
     })
-    expect(DECLARE_MEMBER_HINT).toContain('多个')
-    expect(DECLARE_MEMBER_HINT).toContain('Kubernetes 资源')
-    expect(MEMBER_OBJECT_EXPLANATION).toContain('环境锚点')
-    expect(MEMBER_OBJECT_EXPLANATION).toContain('自定义资源')
-    expect(MEMBER_OBJECT_EXPLANATION).toContain('多个')
-    expect(MEMBER_OBJECT_EXPLANATION).toContain('不会创建对象')
   })
 })
 
@@ -143,12 +135,13 @@ describe('member release', () => {
     const message = releaseMessage('AgentEnvironment', 'env-shop-web-prod')
     expect(message).toContain('AgentEnvironment/env-shop-web-prod')
     expect(message).toContain('不会被删除')
-    expect(message).toContain('对 AI 暂不可见')
+    expect(message).toContain('依赖本组的会话可能失去访问权限')
     expect(message).toContain('重新绑定')
 
     const ordinary = releaseMessage('Deployment', 'web')
     expect(ordinary).toContain('Deployment/web')
     expect(ordinary).toContain('对象本身不会被删除')
+    expect(ordinary).toContain('依赖本组的会话可能失去访问权限')
   })
 })
 
@@ -223,6 +216,8 @@ describe('member candidates', () => {
     expect(filterMemberRows(rows, '在线商城').map((row) => row.name)).toEqual(['env-shop-web-prod'])
     expect(filterMemberRows(rows, 'deploy shop').map((row) => row.name)).toEqual(['shop-web'])
     expect(filterMemberRows(rows, '自动').map((row) => row.name)).toEqual(['shop-web'])
+    expect(filterMemberRows(rows, '直接加入').map((row) => row.name)).toEqual(['env-shop-web-prod'])
+    expect(filterMemberRows(rows, '手动').map((row) => row.name)).toEqual(['env-shop-web-prod'])
     expect(filterMemberRows(rows, 'env-shop').map((row) => row.name)).toEqual(['env-shop-web-prod', 'shop-web'])
     expect(filterMemberRows(rows, 'missing')).toEqual([])
   })

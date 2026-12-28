@@ -164,6 +164,13 @@ npm run test:e2e:live
 endpoint used by the console. The Live suite is not part of the mock `test:e2e` run and
 does not ship credentials.
 
+To check resource groups alone, run `npm run test:e2e:live -- e2e-live/agent-groups.spec.ts`.
+Set `KUBECUBE_LIVE_CLUSTER`, `KUBECUBE_LIVE_TENANT`, `KUBECUBE_LIVE_PROJECT` and
+`KUBECUBE_LIVE_NAMESPACE` to a test workspace on the control cluster. The test creates
+and removes a resource group and two ConfigMaps. Set `KUBECUBE_LIVE_GROUP_USER=1` to
+also check access with a temporary local account. This requires permission to create
+and delete users. The test assigns no roles and removes the account during teardown.
+
 ## Container image
 
 The bundle is built inside the image, so a local production build is not required:

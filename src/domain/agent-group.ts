@@ -2,18 +2,6 @@ import type { AgentCondition, ResourceGroup } from '@/types/agent'
 import { sessionModeLabel } from './agent-session'
 import { templatePolicySummary } from './agent-template-policy'
 
-/**
- * What a resource group's detail page states.
- *
- * `/control/agent/resource-groups/:namespace/:name` was a page of its own in the
- * Vue console: an overview of the group's environment, UID, default session
- * mode, maximum TTL and member counts, then a member tab with declare and
- * release. The React console folded the five agent surfaces into one page with
- * tabs and redirected that path to it, so a group stopped being an object and
- * became a row in a list -- no group UID, no environment, no TTL, and no
- * per-group session entry.
- */
-
 export interface GroupOverviewFact {
   label: string
   value: string
@@ -50,7 +38,7 @@ const CONDITION_REASON_LABELS: Record<string, string> = {
 const NEGATIVE_CONDITION_TYPES = new Set(['MembershipStripped', 'InventoryConflicted'])
 
 const CONDITION_MESSAGES: Record<string, string> = {
-  NoMembers: '还没有成员。点击「添加成员」把一个已有对象加入资源组，组随后会就绪。',
+  NoMembers: '当前组还没有资源。请点击「添加资源」选择已有对象。',
   MembersDeclared: '成员已添加；手动加入的成员及其下级资源构成了组的可达清单。',
   InventoryDegraded: '清单不可信：有成员丢失了本组标签，或对象归属与其他资源组冲突。请查看「成员标签丢失」与「清单冲突」条件。',
   MemberLostLabel: '有已绑定的成员丢失了本组标签，已不再属于本组。请查看条件消息中的对象明细。',
@@ -65,21 +53,9 @@ export function environmentLabel(environment: string | undefined): string {
   return ENVIRONMENT_LABELS[environment] || environment
 }
 
-/**
- * The one-line subtitle under a group's name in a list.
- *
- * The API often repeats the object name in `displayName` (the CLI and the
- * console copy the name when no other title was given), so printing that again
- * would read as a duplicate row. Only a genuinely different title or
- * description is worth the second line.
- */
-export function groupSubtitle(group: ResourceGroup): string {
-  const name = group.metadata.name.trim()
-  const displayName = (group.spec?.displayName || '').trim()
-  if (displayName && displayName !== name) return displayName
-  const description = (group.spec?.description || '').trim()
-  if (description && description !== name) return description
-  return ''
+/** Prefer the display name and keep the stable object name as the fallback. */
+export function groupTitle(group: ResourceGroup): string {
+  return group.spec.displayName?.trim() || group.metadata.name
 }
 
 /** The mode word, with read-only as the platform's default. */

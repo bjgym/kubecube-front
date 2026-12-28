@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import type { AgentHelmReleaseBinding, AgentOperationLimit } from '@/types/agent'
-import { cleanEnvironmentPolicy, cleanOperationLimits, cleanReadPolicy, policyPanelWritable, withoutHelmBinding } from './GroupAccessPolicy'
+import type { AgentHelmReleaseBinding, AgentOperationLimit, AgentReadPolicy, ResourceGroup } from '@/types/agent'
+import {
+  cleanEnvironmentPolicy,
+  cleanOperationLimits,
+  cleanReadPolicy,
+  groupReadSummary,
+  policyPanelWritable,
+  readPolicyFields,
+  withoutHelmBinding,
+} from './GroupAccessPolicy'
+import { baselineStatus } from './GroupDefaultScope'
 
 /**
  * The group policy panel writes three arrays on one object, and each has a
@@ -18,10 +27,52 @@ describe('the group read policy the panel submits', () => {
     })
   })
 
-  it('states the empty policy as an explicit refusal rather than an absent field', () => {
-    // An absent readPolicy is the legacy baseline; an explicit empty allowMembers
-    // is the deliberate "sessions read nothing" this form has to be able to say.
+  it('keeps the empty serializer shape and lets an enabled policy return to system defaults', () => {
     expect(cleanReadPolicy(null)).toEqual({ allowMembers: false, contents: [] })
+    expect(cleanReadPolicy({ allowMembers: true, contents: [] }, { allowMembers: true, contents: ['logs'] })).toEqual({
+      allowMembers: true,
+      contents: [],
+    })
+    expect(cleanReadPolicy(readPolicyFields(), {})).toEqual({ allowMembers: true, contents: [] })
+  })
+
+  it('keeps a disabled rule explicit even when no content was selected', () => {
+    // The server treats empty contents as the legacy default, ignoring allowMembers.
+    expect(cleanReadPolicy({ allowMembers: false, contents: [] })).toEqual({ allowMembers: false, contents: ['basic', 'events', 'logs'] })
+    expect(cleanReadPolicy({ allowMembers: false, contents: ['events'] })).toEqual({ allowMembers: false, contents: ['events'] })
+  })
+})
+
+describe('group read policy and baseline status', () => {
+  const group = (readPolicy?: AgentReadPolicy): ResourceGroup => ({
+    metadata: { name: 'shop' },
+    spec: { cluster: 'shanghai', readPolicy },
+  })
+
+  it('shows and edits the server defaults for absent and empty policies', () => {
+    for (const policy of [undefined, {}, { allowMembers: false, contents: [] }, { allowMembers: true, contents: [] }]) {
+      expect(groupReadSummary(group(policy))).toBe('基本信息、事件、日志（系统默认）')
+      expect(readPolicyFields(policy)).toEqual({ allowMembers: true, contents: ['basic', 'events', 'logs'] })
+    }
+  })
+
+  it('applies the member switch to explicit read classes', () => {
+    expect(groupReadSummary(group({ contents: ['basic'] }))).toBe('不默认读取组成员')
+    expect(groupReadSummary(group({ allowMembers: true, contents: ['events', 'yaml'] }))).toBe('事件、完整 YAML')
+  })
+
+  it('distinguishes a manual pause from an inactive baseline', () => {
+    expect(baselineStatus(undefined)).toBe('随会话生效')
+    const baseline = { metadata: { name: 'baseline-shop' }, spec: { cluster: 'shanghai', effect: 'Allow', source: 'Baseline' } } as const
+    expect(baselineStatus({ ...baseline, status: { phase: 'Active' } })).toBe('已启用')
+    expect(baselineStatus({ ...baseline, status: { phase: 'Revoked' } })).toBe('随会话生效')
+    expect(
+      baselineStatus({
+        ...baseline,
+        metadata: { ...baseline.metadata, annotations: { 'kubecube.io/agent-baseline-paused': 'true' } },
+        status: { phase: 'Revoked' },
+      }),
+    ).toBe('已暂停')
   })
 })
 

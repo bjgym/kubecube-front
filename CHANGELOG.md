@@ -2,6 +2,8 @@
 
 ## Fix
 
+- In 组规则 → 操作上限, search by the displayed operation name or its API value. Both 重启 and `restart` find the same operation.
+
 - The AI working environment dialog shows the default model and its source. Users can choose another available model and see it in the environment list. Deploy the matching AgentEnv API first. Check that switching templates or namespaces clears a manual model selection and that a workspace with no models blocks creation.
 
 - Users can choose a runtime template when creating an AI working environment. The dialog waits for a workspace selection and explains denied access. Install the matching AgentEnv API and migration 0028 first. Check that the template name remains visible after restarting an environment.
@@ -9,6 +11,8 @@
 - Frontend v1.3.8-multi keeps the runtime template list open and refreshes it when the workspace tenant changes.
 
 ## Feature
+
+- 资源组 opens on the selected group's resources. Expand a resource to see what it brings into the group, or open 组规则 for access settings and integrations. The group menu lets authorized users edit the display name and description or delete an empty group after checking dependencies. Session records, including those needed for rebuilding ended sessions, block deletion.
 
 - AI 工作环境 under 智能体环境 lists independent environments by workspace and owner. Users can create several environments in one namespace and manage tasks, renewals, restarts and removal by environment ID. Deploy the matching agentenv API and database migration 0021 with this console. Stop any migrated environment marked 待清理 to revoke its previous session before restarting it.
 

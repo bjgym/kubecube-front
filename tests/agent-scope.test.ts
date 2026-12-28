@@ -37,6 +37,22 @@ describe('agent scope queries', () => {
     expect(agentGroupsQueryKey(selected)).toEqual(['agent', 'groups', 'production-shanghai', 'online-shop'])
   })
 
+  it('never issues a platform list while the namespace is still loading', async () => {
+    const api = { listResourceGroups: vi.fn().mockResolvedValue({ items: [], total: 0 }) } as unknown as AgentApi
+    await listGroupsForScope(api, { ...selected, namespace: '' })
+    expect(api.listResourceGroups).not.toHaveBeenCalled()
+  })
+
+  it('keeps the target cluster and namespace even when the API returns every cluster', async () => {
+    const local = group('web', 'online-shop')
+    const remote = { ...group('remote', 'online-shop'), spec: { cluster: 'testing' } }
+    const api = {
+      listResourceGroups: vi.fn().mockResolvedValue({ items: [remote, group('other', 'other-space'), local], total: 3 }),
+    } as unknown as AgentApi
+    expect(await listGroupsForScope(api, selected)).toEqual({ items: [local], total: 1 })
+    expect(await listGroupsForScope(api, allSpaces)).toEqual({ items: [local], total: 1 })
+  })
+
   it('aggregates resource groups across every namespace of the selected cluster', async () => {
     const api = {
       listResourceGroups: vi.fn((namespace?: string) =>

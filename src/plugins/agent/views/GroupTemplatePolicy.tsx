@@ -1,6 +1,6 @@
 import { AgentEnvApi } from '../../agentenv/domain/api'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Descriptions, Form, Modal, Select, Tag, Typography, message } from 'antd'
+import { Alert, Button, Descriptions, Form, Modal, Tag, Typography, message } from 'antd'
 import { Pencil } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
@@ -8,6 +8,7 @@ import type { AgentTemplatePolicy, ResourceGroup } from '@/types/agent'
 import { cleanTemplatePolicy, templatePolicyProblem, type RequiredTemplatePolicy } from '@/domain/agent-template-policy'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { userFacingError } from '../../shared'
+import { GroupTagSelect } from './GroupTagSelect'
 
 interface GroupTemplatePolicyForm {
   templatePolicy?: AgentTemplatePolicy
@@ -67,12 +68,9 @@ export function TemplatePolicyFields() {
         />
       ) : null}
       <Form.Item name={['templatePolicy', 'allowedEnvironmentTemplates']} label="允许的环境模板" extra="留空表示不按环境模板名限制。">
-        <Select
-          mode="tags"
-          tokenSeparators={[',', '，', '\n']}
+        <GroupTagSelect
           placeholder="输入模板名后回车，如 builtin-agent-runtime"
           options={envOptions}
-          showSearch
           data-test="template-policy-allowed-environment"
         />
       </Form.Item>
@@ -81,26 +79,16 @@ export function TemplatePolicyFields() {
         label="禁止的环境模板"
         extra="禁止优先于允许；允许和禁止不能同时列出同一个模板。"
       >
-        <Select
-          mode="tags"
-          tokenSeparators={[',', '，', '\n']}
-          placeholder="输入模板名后回车"
-          options={envOptions}
-          showSearch
-          data-test="template-policy-denied-environment"
-        />
+        <GroupTagSelect placeholder="输入模板名后回车" options={envOptions} data-test="template-policy-denied-environment" />
       </Form.Item>
       <Form.Item
         name={['templatePolicy', 'allowedMiddlewareTemplates']}
         label="允许的中间件模板"
         extra="留空表示不按中间件模板名限制；导入的 Kit 也是中间件模板。"
       >
-        <Select
-          mode="tags"
-          tokenSeparators={[',', '，', '\n']}
+        <GroupTagSelect
           placeholder="输入模板名后回车，如 mysql"
           options={middlewareOptions}
-          showSearch
           data-test="template-policy-allowed-middleware"
         />
       </Form.Item>
@@ -109,14 +97,7 @@ export function TemplatePolicyFields() {
         label="禁止的中间件模板"
         extra="禁止优先于允许；这里列出的模板不能绑定或动态挂载到组内环境。"
       >
-        <Select
-          mode="tags"
-          tokenSeparators={[',', '，', '\n']}
-          placeholder="输入模板名后回车"
-          options={middlewareOptions}
-          showSearch
-          data-test="template-policy-denied-middleware"
-        />
+        <GroupTagSelect placeholder="输入模板名后回车" options={middlewareOptions} data-test="template-policy-denied-middleware" />
       </Form.Item>
     </div>
   )

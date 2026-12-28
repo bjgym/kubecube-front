@@ -52,6 +52,9 @@ describe('scope changes', () => {
   })
 
   it('returns detail and editor scope changes to the same resource list', () => {
+    for (const field of ['namespace', 'cluster'] as const) {
+      expect(scopeChangePath(field, route('/control/agent/resource-groups/online-shop/shop-web'))).toBe('/control/agent/resource-groups')
+    }
     expect(scopeChangePath('namespace', route('/control/deployments/shop-web/info', 'deployments'))).toBe('/control/deployments/list')
     expect(scopeChangePath('cluster', route('/control/deployments/create', 'deployments'))).toBe('/control/deployments/list')
   })

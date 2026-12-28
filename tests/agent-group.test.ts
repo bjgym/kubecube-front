@@ -15,7 +15,7 @@ import {
   groupOverview,
   groupPhaseLabel,
   groupStatus,
-  groupSubtitle,
+  groupTitle,
 } from '@/domain/agent-group'
 import type { AgentResourceGroupPhase, ResourceGroup } from '@/types/agent'
 
@@ -111,27 +111,11 @@ describe('group overview', () => {
     ).toEqual({ phase: 'Unknown', label: 'FuturePhase', tone: 'neutral' })
   })
 
-  it('does not repeat the object name as a subtitle', () => {
-    expect(groupSubtitle(group({ spec: { cluster: 'pivot-cluster', displayName: '在线商城' } }))).toBe('在线商城')
-    // The API copies the object name into displayName when nobody gave a title;
-    // printing that again under the name would duplicate the row.
-    expect(groupSubtitle(group({ spec: { cluster: 'pivot-cluster', displayName: 'shop-agents' } }))).toBe('')
-    expect(
-      groupSubtitle(
-        group({
-          metadata: { name: 'cube-dev', namespace: 'test-gym' },
-          spec: { cluster: 'pivot-cluster', displayName: 'cube-dev', description: 'cube-dev' },
-        }),
-      ),
-    ).toBe('')
-    expect(
-      groupSubtitle(
-        group({
-          metadata: { name: 'cube-dev', namespace: 'test-gym' },
-          spec: { cluster: 'pivot-cluster', displayName: 'cube-dev', description: '开发验证组' },
-        }),
-      ),
-    ).toBe('开发验证组')
+  it('uses the object name when the group has no distinct display name', () => {
+    for (const displayName of [undefined, '  ', 'shop-agents']) {
+      expect(groupTitle(group({ spec: { cluster: 'pivot-cluster', displayName, description: '开发验证组' } }))).toBe('shop-agents')
+    }
+    expect(groupTitle(group({ spec: { cluster: 'pivot-cluster', displayName: ' 在线商城 ' } }))).toBe('在线商城')
   })
 })
 
@@ -161,8 +145,8 @@ describe('conditions', () => {
       reason: 'NoMembers',
       message: 'nothing has been declared into this group yet, so its members reach nothing',
     }
-    expect(groupConditionMessage(condition)).toContain('还没有成员')
-    expect(groupConditionMessage(condition)).toContain('添加成员')
+    expect(groupConditionMessage(condition)).toContain('还没有资源')
+    expect(groupConditionMessage(condition)).toContain('添加资源')
     expect(groupConditionMessage(condition)).not.toContain('nothing has been declared')
   })
 
