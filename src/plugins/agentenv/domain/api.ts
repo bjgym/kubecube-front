@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { computeBlobDigests } from './upload-hash'
 import type {
   ApplicationBlueprint,
@@ -146,7 +147,7 @@ export class AgentEnvApi {
     }
     if (!response.ok) {
       const code = typeof parsed.code === 'string' ? parsed.code : 'HTTP_ERROR'
-      const message = typeof parsed.error === 'string' ? parsed.error : `请求失败（HTTP ${response.status}）`
+      const message = typeof parsed.error === 'string' ? parsed.error : msg('请求失败（HTTP {{0}}）', response.status)
       if (response.status === 401 && code !== 'UPSTREAM_AUTH_DENIED') this.hooks.onUnauthorized?.()
       throw new ApiError(response.status, code, message)
     }
@@ -238,7 +239,7 @@ export class AgentEnvApi {
       !Array.isArray(preview.seed_aliases) ||
       !Array.isArray(preview.hooks)
     ) {
-      throw new Error('无法核对重置范围，请确认环境服务支持重置预览。')
+      throw new Error(msg('无法核对重置范围，请确认环境服务支持重置预览。'))
     }
     return preview
   }
@@ -372,7 +373,7 @@ export class AgentEnvApi {
   ): Promise<{ upload: ToolSourceUploadSession; parts: number }> {
     const chunkSize = options.chunkSize ?? TOOL_SOURCE_UPLOAD_CHUNK_SIZE
     const digest = await computeBlobDigests(file, chunkSize, options.signal)
-    if (options.sha256 && options.sha256 !== digest.sha256) throw new Error('离线包摘要不匹配')
+    if (options.sha256 && options.sha256 !== digest.sha256) throw new Error(msg('离线包摘要不匹配'))
     const totalParts = digest.parts.length
     const key = `mise-upload:${this.base}:${digest.sha256}:${chunkSize}`
     const previous = options.uploadId ?? globalThis.localStorage?.getItem(key)
@@ -390,7 +391,7 @@ export class AgentEnvApi {
       parts: totalParts,
       sha256: digest.sha256,
     })
-    if (!upload?.id) throw new ApiError(500, 'UPLOAD_SESSION_MISSING', '上传会话缺少 ID')
+    if (!upload?.id) throw new ApiError(500, 'UPLOAD_SESSION_MISSING', msg('上传会话缺少 ID'))
     globalThis.localStorage?.setItem(key, upload.id)
     const verified = new Set([...(upload.verified_parts ?? []), ...(upload.parts ?? [])].map(Number))
     for (let index = 0; index < totalParts; index++) {

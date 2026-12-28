@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Context } from '@deepseek-ai/cordis'
@@ -100,6 +101,6 @@ if (root) {
       )
     })
     .catch((error) => {
-      root.textContent = `启动失败：${error instanceof Error ? error.message : String(error)}`
+      root.textContent = msg('启动失败：{{0}}', error instanceof Error ? error.message : String(error))
     })
 }

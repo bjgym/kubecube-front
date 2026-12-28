@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { useState, useEffect } from 'react'
 import { Button, Collapse, Input, InputNumber, Select, Switch, Typography } from 'antd'
 import { Minus, Plus } from 'lucide-react'
@@ -19,6 +20,8 @@ export function LogConfigGuide({
   onChange: (next: LogConfigForm) => void
   expand?: boolean
 }) {
+  const msg = useMessage()
+
   const [sample, setSample] = useState('{"level":"info","message":"started"}')
   const [preview, setPreview] = useState('')
   const [run, setRun] = useState(false)
@@ -29,38 +32,41 @@ export function LogConfigGuide({
       setPreview(text)
       setRun(false)
     }
-    worker.onmessage = ({ data }) => finish(JSON.stringify(data, null, 2))
-    worker.onerror = () => finish('解析失败，请检查样例与规则')
-    const timer = window.setTimeout(() => finish('解析超时，请简化规则或缩短样例'), 2000)
-    worker.postMessage({ state, sample })
+    worker.onmessage = ({ data }) => finish(data === null ? msg('样例解析失败，请检查多行规则。') : JSON.stringify(data, null, 2))
+    worker.onerror = () => finish(msg('解析失败，请检查样例与规则'))
+    const timer = window.setTimeout(() => finish(msg('解析超时，请简化规则或缩短样例')), 2000)
+    worker.postMessage({ state, sample, unmatched: msg('未匹配') })
     return () => {
       window.clearTimeout(timer)
       worker.terminate()
     }
-  }, [run, state, sample])
+  }, [run, state, sample, msg])
   const patch = (next: Partial<LogConfigForm>) => onChange({ ...state, ...next })
   const problem = logConfigProblem(state)
   return (
     <>
-      <p className="mb-2">表单编辑第一项输入。其他路径、输入及字段会保留，如需修改可切换至 YAML。</p>
+      <p className="mb-2">{msg('表单编辑第一项输入。其他路径、输入及字段会保留，如需修改可切换至 YAML。')}</p>
       <details>
-        <summary>查看全部采集路径、容器和匹配规则（{1 + (state.extraInputs?.length || 0)} 项输入）</summary>
+        <summary>
+          {msg('查看全部采集路径、容器和匹配规则（')}
+          {1 + (state.extraInputs?.length || 0)} {msg('项输入）')}
+        </summary>
         <pre className="max-h-64 overflow-auto">{JSON.stringify(logConfigSpec(state), null, 2)}</pre>
       </details>
       <FieldGrid>
-        <Field label="采集类型">
+        <Field label={msg('采集类型')}>
           <Select
             value={state.type}
             options={[
-              { label: '容器标准输出（stdout）', value: 'dockerStdout' },
-              { label: '容器内日志文件', value: 'k8sLogfile' },
+              { label: msg('容器标准输出（stdout）'), value: 'dockerStdout' },
+              { label: msg('容器内日志文件'), value: 'k8sLogfile' },
             ]}
             onChange={(type) => patch({ type })}
           />
         </Field>
         {state.type === 'k8sLogfile' ? (
           <>
-            <Field label="文件路径">
+            <Field label={msg('文件路径')}>
               <Input
                 id="log-file"
                 value={state.path}
@@ -68,10 +74,10 @@ export function LogConfigGuide({
                 onChange={(event) => patch({ path: event.target.value })}
               />
             </Field>
-            <Field label="容器名（可选）">
+            <Field label={msg('容器名（可选）')}>
               <Input
                 value={state.containerName}
-                placeholder="留空表示匹配全部容器"
+                placeholder={msg('留空表示匹配全部容器')}
                 onChange={(event) => patch({ containerName: event.target.value })}
               />
             </Field>
@@ -79,19 +85,19 @@ export function LogConfigGuide({
         ) : null}
       </FieldGrid>
 
-      <GroupTitle>对象选择器（labelSelector）</GroupTitle>
+      <GroupTitle>{msg('对象选择器（labelSelector）')}</GroupTitle>
       {state.labelSelector.map((row, index) => (
         <RowGrid className="mb-2" key={`sel-${index}`}>
           <Input
             value={row.key}
-            placeholder="标签键"
+            placeholder={msg('标签键')}
             onChange={(event) =>
               patch({ labelSelector: state.labelSelector.map((item, i) => (i === index ? { ...item, key: event.target.value } : item)) })
             }
           />
           <Input
             value={row.value}
-            placeholder="标签值，多个用逗号分隔"
+            placeholder={msg('标签值，多个用逗号分隔')}
             onChange={(event) =>
               patch({ labelSelector: state.labelSelector.map((item, i) => (i === index ? { ...item, value: event.target.value } : item)) })
             }
@@ -100,13 +106,13 @@ export function LogConfigGuide({
             type="text"
             danger
             icon={<Minus size={14} />}
-            aria-label="删除选择器"
+            aria-label={msg('删除选择器')}
             onClick={() => patch({ labelSelector: state.labelSelector.filter((_item, i) => i !== index) })}
           />
         </RowGrid>
       ))}
       <Button icon={<Plus size={14} />} onClick={() => patch({ labelSelector: [...state.labelSelector, { key: 'app', value: '' }] })}>
-        添加选择器
+        {msg('添加选择器')}
       </Button>
 
       <Collapse
@@ -116,16 +122,16 @@ export function LogConfigGuide({
         items={[
           {
             key: 'advanced',
-            label: '解析、过滤与保留（可选）',
+            label: msg('解析、过滤与保留（可选）'),
             children: (
               <>
-                <GroupTitle>匹配字段（matchFields）</GroupTitle>
+                <GroupTitle>{msg('匹配字段（matchFields）')}</GroupTitle>
                 {state.matchFields.map((row, index) => (
                   <RowGrid className="mb-2" key={`match-${index}`}>
                     <Input
                       id={index === 0 ? 'log-fields' : undefined}
                       value={row.key}
-                      placeholder="匹配字段名，例如 app"
+                      placeholder={msg('匹配字段名，例如 app')}
                       onChange={(event) =>
                         patch({
                           matchFields: state.matchFields.map((item, i) => (i === index ? { ...item, key: event.target.value } : item)),
@@ -134,7 +140,7 @@ export function LogConfigGuide({
                     />
                     <Input
                       value={row.value}
-                      placeholder="匹配值，多个值用逗号分隔"
+                      placeholder={msg('匹配值，多个值用逗号分隔')}
                       onChange={(event) =>
                         patch({
                           matchFields: state.matchFields.map((item, i) => (i === index ? { ...item, value: event.target.value } : item)),
@@ -145,28 +151,28 @@ export function LogConfigGuide({
                       type="text"
                       danger
                       icon={<Minus size={14} />}
-                      aria-label="删除匹配字段"
+                      aria-label={msg('删除匹配字段')}
                       onClick={() => patch({ matchFields: state.matchFields.filter((_item, i) => i !== index) })}
                     />
                   </RowGrid>
                 ))}
                 <Button icon={<Plus size={14} />} onClick={() => patch({ matchFields: [...state.matchFields, { key: 'app', value: '' }] })}>
-                  添加匹配字段
+                  {msg('添加匹配字段')}
                 </Button>
 
-                <GroupTitle>解析字段（fields）</GroupTitle>
+                <GroupTitle>{msg('解析字段（fields）')}</GroupTitle>
                 {state.fields.map((row, index) => (
                   <RowGrid className="mb-2" key={`field-${index}`}>
                     <Input
                       value={row.key}
-                      placeholder="字段名，例如 level"
+                      placeholder={msg('字段名，例如 level')}
                       onChange={(event) =>
                         patch({ fields: state.fields.map((item, i) => (i === index ? { ...item, key: event.target.value } : item)) })
                       }
                     />
                     <Input
                       value={row.value}
-                      placeholder="取值表达式，例如 json.level"
+                      placeholder={msg('取值表达式，例如 json.level')}
                       onChange={(event) =>
                         patch({ fields: state.fields.map((item, i) => (i === index ? { ...item, value: event.target.value } : item)) })
                       }
@@ -175,22 +181,22 @@ export function LogConfigGuide({
                       type="text"
                       danger
                       icon={<Minus size={14} />}
-                      aria-label="删除解析字段"
+                      aria-label={msg('删除解析字段')}
                       onClick={() => patch({ fields: state.fields.filter((_item, i) => i !== index) })}
                     />
                   </RowGrid>
                 ))}
                 <Button icon={<Plus size={14} />} onClick={() => patch({ fields: [...state.fields, { key: 'level', value: '' }] })}>
-                  添加解析字段
+                  {msg('添加解析字段')}
                 </Button>
 
-                <GroupTitle>多行合并与忽略规则</GroupTitle>
+                <GroupTitle>{msg('多行合并与忽略规则')}</GroupTitle>
                 <FieldGrid>
-                  <Field label="开启多行合并">
+                  <Field label={msg('开启多行合并')}>
                     <Switch checked={state.multilineActive} onChange={(multilineActive) => patch({ multilineActive })} />
                   </Field>
                   {state.multilineActive ? (
-                    <Field label="起始行正则">
+                    <Field label={msg('起始行正则')}>
                       <Input
                         id="log-pattern"
                         value={state.multilinePattern}
@@ -199,7 +205,7 @@ export function LogConfigGuide({
                       />
                     </Field>
                   ) : null}
-                  <Field label="忽略早于（ignoreOlder）">
+                  <Field label={msg('忽略早于（ignoreOlder）')}>
                     <Input
                       id="log-duration"
                       value={state.ignoreOlder}
@@ -207,22 +213,22 @@ export function LogConfigGuide({
                       onChange={(event) => patch({ ignoreOlder: event.target.value })}
                     />
                   </Field>
-                  <Field label="排除文件" full>
+                  <Field label={msg('排除文件')} full>
                     <Select
                       mode="tags"
                       value={state.excludeFiles}
-                      placeholder="输入文件名后回车，例如 /var/log/app.log.1"
+                      placeholder={msg('输入文件名后回车，例如 /var/log/app.log.1')}
                       onChange={(excludeFiles) => patch({ excludeFiles: excludeFiles.map(String) })}
                     />
                   </Field>
                 </FieldGrid>
 
-                <GroupTitle>保留策略（cleanLogs）</GroupTitle>
+                <GroupTitle>{msg('保留策略（cleanLogs）')}</GroupTitle>
                 <FieldGrid>
-                  <Field label="保留天数">
+                  <Field label={msg('保留天数')}>
                     <InputNumber min={0} value={state.retainDays} onChange={(value) => patch({ retainDays: Number(value ?? 0) })} />
                   </Field>
-                  <Field label="保留条数">
+                  <Field label={msg('保留条数')}>
                     <InputNumber min={0} value={state.retainNum} onChange={(value) => patch({ retainNum: Number(value ?? 0) })} />
                   </Field>
                 </FieldGrid>
@@ -232,7 +238,7 @@ export function LogConfigGuide({
         ]}
       />
 
-      <Field label="样例日志（浏览器内预览多行合并与 JSON 路径提取）" full>
+      <Field label={msg('样例日志（浏览器内预览多行合并与 JSON 路径提取）')} full>
         <Input.TextArea
           rows={3}
           value={sample}
@@ -243,7 +249,7 @@ export function LogConfigGuide({
           }}
         />
         <Button disabled={!!problem || !sample.trim()} loading={run} onClick={() => setRun(true)}>
-          预览解析结果
+          {msg('预览解析结果')}
         </Button>
         {preview && <pre className="max-h-64 overflow-auto">{preview}</pre>}
       </Field>

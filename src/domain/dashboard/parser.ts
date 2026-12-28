@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 /**
  * Pure parsing helpers for KubeCube Dashboard CRs.
  *
@@ -208,7 +209,7 @@ export function parseRows(spec: DashboardSpec): DynamicRow[] {
         .map((target: Record<string, any>, targetIndex: number) => {
           const prometheus = (target.prometheus || {}) as Record<string, unknown>
           return {
-            name: String(prometheus.legend || `序列 ${targetIndex + 1}`),
+            name: String(prometheus.legend || msg('序列 {{0}}', targetIndex + 1)),
             query: String(prometheus.query || ''),
             legend: String(prometheus.legend || ''),
             ref: String(prometheus.ref || String.fromCharCode(65 + targetIndex)),
@@ -220,7 +221,7 @@ export function parseRows(spec: DashboardSpec): DynamicRow[] {
         {
           id: `row-${rowIndex}-panel-${panelIndex}`,
           type,
-          title: String(config.title || (type === 'singleStat' ? '指标' : '监控图表')),
+          title: String(config.title || (type === 'singleStat' ? msg('指标') : msg('监控图表'))),
           span: Math.max(1, Math.min(12, Number(config.span) || (type === 'graph' ? 6 : type === 'table' ? 12 : 2))),
           unit: normalizeUnit(config.unit || config.axes?.left?.unit || config.axes?.y?.unit || config.styles?.[0]?.unit),
           targets,
@@ -249,7 +250,7 @@ export function parseRows(spec: DashboardSpec): DynamicRow[] {
         },
       ]
     })
-    return { name: String(row.name || row.title || `监控区域 ${rowIndex + 1}`), panels: panels as DynamicPanel[] }
+    return { name: String(row.name || row.title || msg('监控区域 {{0}}', rowIndex + 1)), panels: panels as DynamicPanel[] }
   })
 }
 

@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { request } from './http'
 
 export type AIEnvironmentState = 'preparing' | 'ready' | 'failed' | 'cleanup_pending' | 'stopped'
@@ -85,7 +86,7 @@ async function aiRequest<T>(config: Parameters<typeof request>[0]): Promise<T> {
   try {
     return await request<T>({ ...config, silent: true })
   } catch (error) {
-    throw new Error(errorMessage(error, 'AI 工作环境请求失败，请稍后重试'), { cause: error })
+    throw new Error(errorMessage(error, msg('AI 工作环境请求失败，请稍后重试')), { cause: error })
   }
 }
 

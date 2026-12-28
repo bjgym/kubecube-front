@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 /**
  * The Cloud Shell session lifecycle the Vue console implemented.
  *
@@ -19,10 +20,18 @@ export const SHELL_HEARTBEAT_MS = 9 * 60 * 1000
 export type ShellStatus = 'connecting' | 'connected' | 'reconnecting' | 'error'
 
 export const SHELL_STATUS_LABEL: Record<ShellStatus, string> = {
-  connecting: '连接中',
-  connected: '已连接',
-  reconnecting: '重新连接中',
-  error: '连接失败',
+  get connecting() {
+    return msg('连接中')
+  },
+  get connected() {
+    return msg('已连接')
+  },
+  get reconnecting() {
+    return msg('重新连接中')
+  },
+  get error() {
+    return msg('连接失败')
+  },
 }
 
 export interface ShellRetryDecision {
@@ -63,5 +72,5 @@ export function statusAfterReconnect(): ShellStatus {
 
 /** The line written into the terminal once the retries are exhausted. */
 export function shellDisconnectedNotice(): string {
-  return '\r\n连接已断开，请点击“重新连接”。'
+  return '\r\n' + msg('连接已断开，请点击“重新连接”。')
 }

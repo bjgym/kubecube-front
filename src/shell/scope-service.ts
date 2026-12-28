@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import { clusterApi, namespaceApi } from '@/api/cluster'
@@ -35,8 +36,11 @@ export interface ScopeState extends ScopeSnapshot {
   loading: boolean
   initialized: boolean
   error: string | null
-  replacement?: string
+  readonly replacement?: string
 }
+
+// A pending scope change can outlive the language in which it was requested.
+type ScopeData = ScopeState & { unavailable?: ScopeQuery }
 
 // The URL value for 全部空间; a Kubernetes namespace name cannot contain underscores.
 export const ALL_NAMESPACES = '__all__'
@@ -78,7 +82,7 @@ const EMPTY_STATE: ScopeState = Object.freeze({
 export class ScopeService extends Service {
   static readonly provide = 'scope'
 
-  private state: ScopeState = EMPTY_STATE
+  private state: ScopeData = EMPTY_STATE
   private readonly listeners = new Set<() => void>()
   private generation = 0
   private applying: Promise<void> | null = null
@@ -176,7 +180,7 @@ export class ScopeService extends Service {
 
   acceptReplacement() {
     if (this.state.replacement && !this.state.loading && !this.state.error) {
-      this.update({ replacement: undefined })
+      this.update({ unavailable: undefined })
       this.commitQuery()
     }
   }
@@ -247,7 +251,7 @@ export class ScopeService extends Service {
       return
     }
     const current = ++this.generation
-    this.update({ loading: true, error: null, permissions: {}, replacement: undefined })
+    this.update({ loading: true, error: null, permissions: {}, unavailable: undefined })
     try {
       await Promise.all([this.loadClusters(requested.cluster), this.loadTenants(requested.tenant)])
       if (current !== this.generation) return
@@ -264,13 +268,10 @@ export class ScopeService extends Service {
       }
       await this.loadPermissions()
       if (current === this.generation) {
-        const names = { tenant: '租户', project: '项目', cluster: '集群', namespace: '命名空间' }
         const mismatches = scopeKeys.filter((key) => requested[key] && requested[key] !== scopeStateValue(this.state, key))
-        const replacement = mismatches
-          .map((key) => names[key] + ' ' + requested[key] + ' 不可用，当前候选 ' + (scopeStateValue(this.state, key) || '未选择'))
-          .join('。')
-        this.update({ initialized: true, replacement: replacement || undefined })
-        if (!replacement) this.commitQuery()
+        const unavailable = mismatches.length ? Object.fromEntries(mismatches.map((key) => [key, requested[key]])) : undefined
+        this.update({ initialized: true, unavailable })
+        if (!unavailable) this.commitQuery()
       }
     } catch (error) {
       if (current === this.generation) this.update({ error: errorMessage(error) })
@@ -327,7 +328,7 @@ export class ScopeService extends Service {
       this.update({ namespaces, namespace: selected?.metadata.name || '', allNamespaces: false })
     } catch (error) {
       this.update({ namespaces: [], namespace: '', allNamespaces: false, permissions: {} })
-      throw new Error('命名空间读取失败 · ' + this.state.cluster + ' · ' + errorMessage(error), { cause: error })
+      throw new Error(msg('命名空间读取失败 ·') + ' ' + this.state.cluster + ' · ' + errorMessage(error), { cause: error })
     }
   }
 
@@ -401,8 +402,15 @@ export class ScopeService extends Service {
     void router.replace(`${router.path}${nextSearch}`, { preserveQuery: false, force: true })
   }
 
-  private update(patch: Partial<ScopeState>): void {
-    this.state = Object.freeze({ ...this.state, ...patch })
+  private update(patch: Partial<ScopeData>): void {
+    const next: ScopeData = {
+      ...this.state,
+      ...patch,
+      get replacement() {
+        return scopeReplacementMessage(this)
+      },
+    }
+    this.state = Object.freeze(next)
     this.notify()
   }
 
@@ -424,6 +432,16 @@ export function useScopeState(): ScopeState {
 
 function choose<T>(items: T[], requested: string | undefined, value: (item: T) => string): T | undefined {
   return items.find((item) => value(item) === requested) ?? items[0]
+}
+
+function scopeReplacementMessage(state: ScopeData): string | undefined {
+  if (!state.unavailable) return undefined
+  const names = { tenant: msg('租户'), project: msg('项目'), cluster: msg('集群'), namespace: msg('命名空间') }
+  const requested = state.unavailable
+  return scopeKeys
+    .filter((key) => requested[key])
+    .map((key) => msg('{{0}} {{1}} 不可用，当前候选 {{2}}', names[key], requested[key], scopeStateValue(state, key) || msg('未选择')))
+    .join(msg('。'))
 }
 
 function scopeStateValue(state: ScopeState, key: (typeof scopeKeys)[number]): string {

@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Alert,
@@ -58,17 +59,29 @@ interface RebuildForm {
 
 import { runActive } from '../domain/targets'
 function RuntimeState({ env, context }: { env: EnvironmentInstance; context: AgentEnvContext }) {
+  const msg = useMessage()
+
   const status = useQuery({
     queryKey: ['agentenv', 'environment-status', env.id],
     queryFn: ({ signal }) => context.api.getEnvironmentStatus(env.id, { signal }),
     enabled: Boolean(env.runtime_enabled),
     refetchInterval: 10000,
   })
-  if (!env.runtime_enabled) return <Tag>休眠</Tag>
+  if (!env.runtime_enabled) return <Tag>{msg('休眠')}</Tag>
   const current = status.data?.runtime
   if (status.error || env.status === 'failed')
-    return <Tag color="error">异常 · {status.error ? errorMessage(status.error) : env.status_message}</Tag>
-  return current?.ready && current.envd_ok ? <Tag color="success">已就绪</Tag> : <Tag color="processing">启动中 {current?.message}</Tag>
+    return (
+      <Tag color="error">
+        {msg('异常 ·')} {status.error ? errorMessage(status.error) : env.status_message}
+      </Tag>
+    )
+  return current?.ready && current.envd_ok ? (
+    <Tag color="success">{msg('已就绪')}</Tag>
+  ) : (
+    <Tag color="processing">
+      {msg('启动中')} {current?.message}
+    </Tag>
+  )
 }
 function toggleRuntime(env: EnvironmentInstance, action: () => void) {
   if (!env.runtime_enabled) {
@@ -76,14 +89,16 @@ function toggleRuntime(env: EnvironmentInstance, action: () => void) {
     return
   }
   Modal.confirm({
-    title: `休眠 ${env.name} 的伴生运行时？`,
-    content: '运行时缩至零副本，终端与正在执行的 AI 任务将中断。业务服务和数据库继续运行。',
-    okText: '确认休眠',
-    cancelText: '取消',
+    title: msg('休眠 {{0}} 的伴生运行时？', env.name),
+    content: msg('运行时缩至零副本，终端与正在执行的 AI 任务将中断。业务服务和数据库继续运行。'),
+    okText: msg('确认休眠'),
+    cancelText: msg('取消'),
     onOk: action,
   })
 }
 function RemovalImpact({ context, env }: { context: AgentEnvContext; env: EnvironmentInstance }) {
+  const msg = useMessage()
+
   const runs = useQuery({
     queryKey: ['agentenv', 'baseline', 'pipeline-runs', env.id],
     queryFn: ({ signal }) => context.api.listPipelineRuns({ envId: env.id }, { signal }),
@@ -93,14 +108,14 @@ function RemovalImpact({ context, env }: { context: AgentEnvContext; env: Enviro
     <div>
       {env.cluster} / {env.namespace} · {env.id}
       <br />
-      业务服务、独占中间件、入口与伴生运行时将被清理，共享中间件仅解绑。
-      {env.isolation_mode === 'dedicated_ns' ? '独占空间一并回收。' : '共享空间保留。'}
+      {msg('业务服务、独占中间件、入口与伴生运行时将被清理，共享中间件仅解绑。')}
+      {env.isolation_mode === 'dedicated_ns' ? msg('独占空间一并回收。') : msg('共享空间保留。')}
       <br />
-      可能中断的流水线 ·{' '}
+      {msg('可能中断的流水线 ·')}{' '}
       {runs.data?.items
         .filter(runActive)
         .map((r) => r.id)
-        .join('、') || (runs.data ? '无' : runs.error ? '读取失败，请先核对' : '查询中')}
+        .join(msg('、')) || (runs.data ? msg('无') : runs.error ? msg('读取失败，请先核对') : msg('查询中'))}
     </div>
   )
 }
@@ -127,14 +142,14 @@ function ingressHostPrefixError(value?: string): string | null {
   const prefix = value?.trim().toLowerCase() || ''
   const labels = prefix.split('.')
   if (labels.length !== 2 || labels.some((label) => !dnsLabelPattern.test(label))) {
-    return '访问域名只能填写 <environment-id>.<cluster-name>，mesh.com 后缀不可修改'
+    return msg('访问域名只能填写 <environment-id>.<cluster-name>，mesh.com 后缀不可修改')
   }
   return null
 }
 
 function appName(apps: ApplicationBlueprint[] | undefined, appId?: number): string {
   const app = apps?.find((item) => item.id === appId)
-  return app?.display_name || app?.name || (appId ? `应用 ${appId}` : '-')
+  return app?.display_name || app?.name || (appId ? msg('应用 {{0}}', appId) : '-')
 }
 
 function environmentTimeParts(value?: string): [string, string] {
@@ -146,6 +161,8 @@ function environmentTimeParts(value?: string): [string, string] {
 }
 
 export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
+  const msg = useMessage()
+
   const queryClient = useQueryClient()
   const [createOpen, setCreateOpen] = useState(false)
   const [explicitDetail, setDetailEnvId] = useState<string>()
@@ -193,7 +210,9 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
     new Set(
       routes.map(
         (r) =>
-          r.service_name + ':' + (r.port || selectedApp?.projects.find((p) => p.service_name === r.service_name)?.port_override || '默认'),
+          r.service_name +
+          ':' +
+          (r.port || selectedApp?.projects.find((p) => p.service_name === r.service_name)?.port_override || msg('默认')),
       ),
     ),
   ).sort()
@@ -254,7 +273,7 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
       setDetailEnvId(result.environment.id)
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'baseline', 'app-environments'] })
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'baseline', 'pipeline-runs', result.environment.id] })
-      void message.success(`应用环境 ${result.environment.name} 已创建，流水线 ${result.run.id} 开始执行`)
+      void message.success(msg('应用环境 {{0}} 已创建，流水线 {{1}} 开始执行', result.environment.name, result.run.id))
     },
     onError: (error) => setDialogError(errorMessage(error)),
   })
@@ -263,7 +282,7 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
     onSuccess: async (_data, envId) => {
       if (detailEnvId === envId) setDetailEnvId('')
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'baseline', 'app-environments'] })
-      void message.success('应用环境已回收')
+      void message.success(msg('应用环境已回收'))
     },
     onError: (error) => void message.error(errorMessage(error)),
   })
@@ -274,7 +293,7 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'baseline', 'app-environments'] })
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'baseline', 'app-environment', updated.id] })
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'environment-status', updated.id] })
-      void message.success(variables.enabled ? '已提交启动请求，请等待运行时就绪' : '伴生运行时已休眠')
+      void message.success(variables.enabled ? msg('已提交启动请求，请等待运行时就绪') : msg('伴生运行时已休眠'))
     },
     onError: (error) => void message.error(errorMessage(error)),
   })
@@ -303,35 +322,38 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
   return (
     <section className="grid min-w-0 gap-3" data-testid="baseline-environments-view">
       <ViewHeader
-        title="应用环境"
-        description="按应用蓝图拉起多套隔离的基准预发环境，并跟踪构建与统一入口。"
+        title={msg('应用环境')}
+        description={msg('按应用蓝图拉起多套隔离的基准预发环境，并跟踪构建与统一入口。')}
         actions={
           <>
             <Button icon={<RefreshCw size={14} />} loading={environments.isFetching} onClick={() => void environments.refetch()}>
-              刷新
+              {msg('刷新')}
             </Button>
             <Button type="primary" icon={<Play size={14} />} disabled={!context.scope.cluster} onClick={openCreate}>
-              一键创建
+              {msg('一键创建')}
             </Button>
           </>
         }
       />
       {!environments.data?.items.length && (
         <div>
-          创建应用环境前，请先在<a href={`/control/baseline/applications${window.location.search}`}>应用编排</a>添加工程服务与入口。
+          {msg('创建应用环境前，请先在')} <a href={`/control/baseline/applications${window.location.search}`}>{msg('应用编排')}</a>{' '}
+          {msg('添加工程服务与入口。')}
         </div>
       )}
       {!context.scope.cluster ? (
-        <Alert type="warning" showIcon title="请先选择集群" description="应用环境需要目标集群与命名空间才能编排和访问。" />
+        <Alert type="warning" showIcon title={msg('请先选择集群')} description={msg('应用环境需要目标集群与命名空间才能编排和访问。')} />
       ) : null}
       {requestedDetail && explicitDetail === undefined && environments.data && !linkedDetail && (
-        <Alert type="warning" title="所选应用环境不在当前列表，请核对工作空间。" />
+        <Alert type="warning" title={msg('所选应用环境不在当前列表，请核对工作空间。')} />
       )}
-      {environments.error ? <Alert type="error" showIcon title="应用环境加载失败" description={errorMessage(environments.error)} /> : null}
+      {environments.error ? (
+        <Alert type="error" showIcon title={msg('应用环境加载失败')} description={errorMessage(environments.error)} />
+      ) : null}
       <StateBlock
         loading={environments.isLoading}
         empty={!environments.isLoading && !environments.error && (environments.data?.items.length ?? 0) === 0}
-        emptyText="当前作用域暂无应用环境"
+        emptyText={msg('当前作用域暂无应用环境')}
       >
         <AgentEnvTable<EnvironmentInstance>
           rowKey="id"
@@ -341,7 +363,7 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
           scroll={{ x: 1180 }}
           columns={[
             {
-              title: '环境',
+              title: msg('环境'),
               key: 'name',
               width: 180,
               fixed: 'left',
@@ -354,19 +376,19 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
               ),
             },
             {
-              title: '应用',
+              title: msg('应用'),
               key: 'app',
               width: 140,
               render: (_value, row) => appName(applications.data?.items, row.app_id),
             },
             {
-              title: '状态',
+              title: msg('状态'),
               dataIndex: 'status',
               width: 70,
               render: (value: string) => <Tag color={toneTagColor(pipelineRunStatusTone(value))}>{statusLabel(value)}</Tag>,
             },
             {
-              title: '服务分支',
+              title: msg('服务分支'),
               key: 'services',
               width: 160,
               render: (_value, row) => {
@@ -384,7 +406,7 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
               },
             },
             {
-              title: '统一入口',
+              title: msg('统一入口'),
               key: 'endpoints',
               width: 185,
               render: (_value, row) => {
@@ -400,13 +422,13 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
               },
             },
             {
-              title: '伴生运行时',
+              title: msg('伴生运行时'),
               key: 'runtime',
               width: 95,
               render: (_value, row) => <RuntimeState context={context} env={row} />,
             },
             {
-              title: '过期时间',
+              title: msg('过期时间'),
               dataIndex: 'expires_at',
               width: 145,
               ellipsis: false,
@@ -421,14 +443,14 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
               },
             },
             {
-              title: '操作',
+              title: msg('操作'),
               key: 'actions',
               width: 220,
               fixed: 'right',
               render: (_value, row) => (
                 <Space size={0} wrap>
                   <Button type="link" size="small" icon={<Eye size={13} />} onClick={() => setDetailEnvId(row.id)}>
-                    详情
+                    {msg('详情')}
                   </Button>
                   <Button
                     type="link"
@@ -437,18 +459,18 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
                     loading={runtime.isPending && runtime.variables?.envId === row.id}
                     onClick={() => toggleRuntime(row, () => runtime.mutate({ envId: row.id, enabled: !row.runtime_enabled }))}
                   >
-                    {row.runtime_enabled ? '休眠 AI' : '唤醒 AI'}
+                    {row.runtime_enabled ? msg('休眠 AI') : msg('唤醒 AI')}
                   </Button>
                   <Popconfirm
-                    title={`回收应用环境 ${row.name}？`}
+                    title={msg('回收应用环境 {{0}}？', row.name)}
                     description={<RemovalImpact context={context} env={row} />}
-                    okText="回收"
-                    cancelText="取消"
+                    okText={msg('回收')}
+                    cancelText={msg('取消')}
                     okButtonProps={{ danger: true }}
                     onConfirm={() => remove.mutate(row.id)}
                   >
                     <Button type="link" danger size="small" icon={<Trash2 size={13} />}>
-                      回收
+                      {msg('回收')}
                     </Button>
                   </Popconfirm>
                 </Space>
@@ -460,11 +482,11 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
 
       <Modal
         open={createOpen}
-        title="一键创建应用环境"
+        title={msg('一键创建应用环境')}
         width="min(820px, 96vw)"
         destroyOnHidden
-        okText="创建并启动流水线"
-        cancelText="取消"
+        okText={msg('创建并启动流水线')}
+        cancelText={msg('取消')}
         confirmLoading={create.isPending}
         okButtonProps={{ disabled: !selectedApp || Boolean(applications.error) }}
         onCancel={() => {
@@ -478,17 +500,21 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
           <Alert
             type="error"
             title={errorMessage(applications.error)}
-            action={<Button onClick={() => void applications.refetch()}>重试</Button>}
+            action={<Button onClick={() => void applications.refetch()}>{msg('重试')}</Button>}
           />
         ) : !applications.isLoading && !applications.data?.items.length ? (
-          <Alert type="info" title={<a href={`/control/baseline/applications${window.location.search}`}>请先创建应用编排</a>} />
+          <Alert type="info" title={<a href={`/control/baseline/applications${window.location.search}`}>{msg('请先创建应用编排')}</a>} />
         ) : null}
         {selectedApp && (
           <Alert
             className="mb-3"
             type="info"
-            title={`${context.scope.cluster} · ${context.scope.tenant || selectedApp.tenant} / ${context.scope.project || selectedApp.project || '-'} · ${draft?.isolation_mode === 'dedicated_ns' ? '从源空间 ' + draft?.namespace + ' 创建独占空间' : '共享空间 ' + draft?.namespace}`}
-            description={`TTL ${draft?.ttl_minutes} 分钟，蓝图默认 ${selectedApp.default_ttl_minutes} 分钟。分支留空时继承对应服务默认值。`}
+            title={`${context.scope.cluster} · ${context.scope.tenant || selectedApp.tenant} / ${context.scope.project || selectedApp.project || '-'} · ${draft?.isolation_mode === 'dedicated_ns' ? msg('从源空间 {{0}} 创建独占空间', draft?.namespace) : msg('共享空间') + ' ' + draft?.namespace}`}
+            description={msg(
+              'TTL {{0}} 分钟，蓝图默认 {{1}} 分钟。分支留空时继承对应服务默认值。',
+              draft?.ttl_minutes,
+              selectedApp.default_ttl_minutes,
+            )}
           />
         )}
         <Form
@@ -501,7 +527,7 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
             if (selectedApp && !applications.error) create.mutate(values)
           }}
         >
-          <Form.Item name="app_id" label="应用编排" rules={[{ required: true, message: '请选择应用编排' }]}>
+          <Form.Item name="app_id" label={msg('应用编排')} rules={[{ required: true, message: msg('请选择应用编排') }]}>
             <Select
               showSearch
               optionFilterProp="label"
@@ -513,38 +539,38 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
             />
           </Form.Item>
           <div className="grid gap-3 md:grid-cols-2">
-            <Form.Item name="name" label="环境名称" rules={[{ required: true, message: '请输入环境名称' }]}>
+            <Form.Item name="name" label={msg('环境名称')} rules={[{ required: true, message: msg('请输入环境名称') }]}>
               <Input placeholder="mall-app-feat-coupon" />
             </Form.Item>
-            <Form.Item name="namespace" label="目标命名空间" rules={[{ required: true, message: '请输入命名空间' }]}>
+            <Form.Item name="namespace" label={msg('目标命名空间')} rules={[{ required: true, message: msg('请输入命名空间') }]}>
               <Input className="font-mono" />
             </Form.Item>
-            <Form.Item name="isolation_mode" label="空间隔离">
+            <Form.Item name="isolation_mode" label={msg('空间隔离')}>
               <Select
                 options={[
-                  { value: 'dedicated_ns', label: '独占命名空间' },
-                  { value: 'space_shared', label: '共享空间' },
+                  { value: 'dedicated_ns', label: msg('独占命名空间') },
+                  { value: 'space_shared', label: msg('共享空间') },
                 ]}
               />
             </Form.Item>
-            <Form.Item name="ttl_minutes" label="TTL（分钟）">
+            <Form.Item name="ttl_minutes" label={msg('TTL（分钟）')}>
               <InputNumber min={1} max={525600} className="w-full" />
             </Form.Item>
-            <Form.Item name="enable_runtime" label="创建时启动伴生运行时" valuePropName="checked">
+            <Form.Item name="enable_runtime" label={msg('创建时启动伴生运行时')} valuePropName="checked">
               <Switch />
             </Form.Item>
           </div>
 
           <Panel>
             <PanelBody>
-              <Section title="统一入口">
+              <Section title={msg('统一入口')}>
                 <div className="grid gap-3 md:grid-cols-2">
-                  <Form.Item name="gateway_type" label="开通方式">
+                  <Form.Item name="gateway_type" label={msg('开通方式')}>
                     <Segmented
                       block
                       options={[
                         { value: 'nodeport', label: 'NodePort' },
-                        { value: 'ingress', label: 'Ingress 域名' },
+                        { value: 'ingress', label: msg('Ingress 域名') },
                       ]}
                     />
                   </Form.Item>
@@ -553,9 +579,9 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
                       getFieldValue('gateway_type') === 'ingress' ? (
                         <Form.Item
                           name="ingress_host_prefix"
-                          label="访问域名"
+                          label={msg('访问域名')}
                           rules={[
-                            { required: true, message: '请输入访问域名' },
+                            { required: true, message: msg('请输入访问域名') },
                             {
                               validator: async (_rule, value?: string) => {
                                 const error = ingressHostPrefixError(value)
@@ -576,14 +602,14 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
                       ) : (
                         <Form.Item
                           name="node_port"
-                          label="NodePort 起始端口"
+                          label={msg('NodePort 起始端口')}
                           rules={[
                             {
                               required: true,
                               type: 'integer',
                               min: 30000,
                               max: 32768 - Math.max(1, ports.length),
-                              message: '所有端口须在 30000–32767 范围内',
+                              message: msg('所有端口须在 30000–32767 范围内'),
                             },
                           ]}
                         >
@@ -594,14 +620,16 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
                   </Form.Item>
                 </div>
                 {gatewayType === 'nodeport' ? (
-                  <div>预计端口 · {ports.map((name, i) => `${name} → ${(draft?.node_port || 0) + i}`).join('、')}</div>
+                  <div>
+                    {msg('预计端口 ·')} {ports.map((name, i) => `${name} → ${(draft?.node_port || 0) + i}`).join(msg('、'))}
+                  </div>
                 ) : (
                   <div>
-                    预计入口 ·{' '}
+                    {msg('预计入口 ·')}{' '}
                     {routes
                       .map((r) => `http://${draft?.ingress_host_prefix || '…'}.${MESH_INGRESS_SUFFIX}${r.path || '/'} → ${r.service_name}`)
-                      .join('、')}
-                    （以实际 TLS 和集群配置为准）
+                      .join(msg('、'))}
+                    {msg('（以实际 TLS 和集群配置为准）')}
                   </div>
                 )}
               </Section>
@@ -609,7 +637,7 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
           </Panel>
 
           {selectedApp ? (
-            <Section title="服务分支覆盖">
+            <Section title={msg('服务分支覆盖')}>
               <div className="grid gap-x-3 [grid-template-columns:repeat(2,minmax(0,1fr))] max-[900px]:[grid-template-columns:minmax(0,1fr)]">
                 {selectedApp.projects.map((service) => {
                   const defaultBranch = service.default_branch || '-'
@@ -624,7 +652,7 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
                         </span>
                       }
                     >
-                      <Input placeholder={`留空继承 ${defaultBranch}`} />
+                      <Input placeholder={msg('留空继承 {{0}}', defaultBranch)} />
                     </Form.Item>
                   )
                 })}
@@ -634,7 +662,13 @@ export function AppEnvironmentsView({ context }: { context: AgentEnvContext }) {
         </Form>
       </Modal>
 
-      <Drawer open={Boolean(detailEnvId)} size="min(1100px, 98vw)" destroyOnHidden title="应用环境详情" onClose={() => setDetailEnvId('')}>
+      <Drawer
+        open={Boolean(detailEnvId)}
+        size="min(1100px, 98vw)"
+        destroyOnHidden
+        title={msg('应用环境详情')}
+        onClose={() => setDetailEnvId('')}
+      >
         {detailEnvId ? (
           <AppEnvironmentDetail
             context={context}
@@ -668,6 +702,8 @@ function AppEnvironmentDetail({
   onDelete: () => void
   onRefresh: () => void
 }) {
+  const msg = useMessage()
+
   const queryClient = useQueryClient()
   const [runId, setRunId] = useState('')
   const [logStage, setLogStage] = useState('')
@@ -694,14 +730,14 @@ function AppEnvironmentDetail({
   const cancel = useMutation({
     mutationFn: (id: string) => context.api.cancelPipelineRun(id),
     onSuccess: async (result) => {
-      void message.info(`${result.id} · ${runActive(result) ? '已提交取消请求，等待终态' : statusLabel(result.status)}`)
+      void message.info(`${result.id} · ${runActive(result) ? msg('已提交取消请求，等待终态') : statusLabel(result.status)}`)
       await runs.refetch()
     },
     onError: (err) => void message.error(errorMessage(err)),
   })
   const rebuild = useMutation({
     mutationFn: (values: RebuildForm) => {
-      if (!rebuildService) throw new Error('请选择服务')
+      if (!rebuildService) throw new Error(msg('请选择服务'))
       return context.api.rebuildAppEnvironmentService(envId, rebuildService.service_name || rebuildService.name, values.branch)
     },
     onSuccess: async (run) => {
@@ -710,7 +746,7 @@ function AppEnvironmentDetail({
       setRunId(run.id)
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'baseline', 'pipeline-runs', envId] })
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'baseline', 'app-environment', envId] })
-      void message.success(`单服务流水线 ${run.id} 已启动`)
+      void message.success(msg('单服务流水线 {{0}} 已启动', run.id))
     },
     onError: (error) => void message.error(errorMessage(error)),
   })
@@ -721,7 +757,7 @@ function AppEnvironmentDetail({
   }
 
   if (detail.isLoading) return <StateBlock loading minHeight={320} />
-  if (detail.error) return <Alert type="error" showIcon title="应用环境详情加载失败" description={errorMessage(detail.error)} />
+  if (detail.error) return <Alert type="error" showIcon title={msg('应用环境详情加载失败')} description={errorMessage(detail.error)} />
   if (!detail.data) return null
   const env = detail.data
 
@@ -744,21 +780,21 @@ function AppEnvironmentDetail({
               icon={env.runtime_enabled ? <CircleStop size={14} /> : <Play size={14} />}
               onClick={() => toggleRuntime(env, () => onRuntimeToggle(!env.runtime_enabled))}
             >
-              {env.runtime_enabled ? '休眠伴生运行时' : '启动伴生运行时'}
+              {env.runtime_enabled ? msg('休眠伴生运行时') : msg('启动伴生运行时')}
             </Button>
             <Button icon={<RefreshCw size={14} />} onClick={onRefresh}>
-              刷新
+              {msg('刷新')}
             </Button>
             <Popconfirm
-              title={`回收应用环境 ${env.name}？`}
+              title={msg('回收应用环境 {{0}}？', env.name)}
               description={<RemovalImpact context={context} env={env} />}
-              okText="回收"
-              cancelText="取消"
+              okText={msg('回收')}
+              cancelText={msg('取消')}
               okButtonProps={{ danger: true }}
               onConfirm={onDelete}
             >
               <Button danger icon={<Trash2 size={14} />}>
-                回收
+                {msg('回收')}
               </Button>
             </Popconfirm>
           </>
@@ -767,9 +803,9 @@ function AppEnvironmentDetail({
 
       <Panel>
         <PanelBody>
-          <Section title="统一入口">
+          <Section title={msg('统一入口')}>
             {(env.exposed_endpoints ?? []).length === 0 ? (
-              <Typography.Text type="secondary">流水线完成后显示 Ingress 或 NodePort 地址。</Typography.Text>
+              <Typography.Text type="secondary">{msg('流水线完成后显示 Ingress 或 NodePort 地址。')}</Typography.Text>
             ) : (
               <Table<ExposedEndpoint>
                 rowKey={(row) =>
@@ -780,31 +816,31 @@ function AppEnvironmentDetail({
                 dataSource={env.exposed_endpoints}
                 columns={[
                   {
-                    title: '服务',
+                    title: msg('服务'),
                     dataIndex: 'service_name',
                     width: 150,
                     render: (value: string | undefined, row) => value || row.target || row.type || '-',
                   },
                   {
-                    title: '网关',
+                    title: msg('网关'),
                     dataIndex: 'gateway_type',
                     width: 100,
                     render: (value: string) => gatewayTypeLabel(value),
                   },
                   {
-                    title: '路径',
+                    title: msg('路径'),
                     dataIndex: 'path',
                     width: 100,
                     render: (value?: string) => <span className="font-mono">{value || '/'}</span>,
                   },
                   {
-                    title: '端口',
+                    title: msg('端口'),
                     dataIndex: 'node_port',
                     width: 90,
                     render: (value: number | undefined, row) => value || row.port || '-',
                   },
                   {
-                    title: '访问地址',
+                    title: msg('访问地址'),
                     key: 'urls',
                     width: 260,
                     render: (_value, row) => {
@@ -827,8 +863,8 @@ function AppEnvironmentDetail({
       <Panel>
         <PanelBody>
           <Section
-            title="业务服务拓扑"
-            extra={<Tag>{env.branch_overrides && Object.keys(env.branch_overrides).length ? '含分支覆盖' : '默认分支'}</Tag>}
+            title={msg('业务服务拓扑')}
+            extra={<Tag>{env.branch_overrides && Object.keys(env.branch_overrides).length ? msg('含分支覆盖') : msg('默认分支')}</Tag>}
           >
             <Table<AppEnvironmentService>
               rowKey={(row) => row.service_name || row.name}
@@ -839,35 +875,35 @@ function AppEnvironmentDetail({
               columns={[
                 { title: 'Service', dataIndex: 'service_name', width: 160, render: (value: string, row) => value || row.name },
                 {
-                  title: '分支',
+                  title: msg('分支'),
                   dataIndex: 'branch',
                   width: 150,
                   render: (value: string) => <span className="font-mono">{value || '-'}</span>,
                 },
-                { title: '端口', dataIndex: 'port', width: 80 },
-                { title: '副本', dataIndex: 'replicas', width: 80 },
-                { title: '启动批次', dataIndex: 'deploy_order', width: 100 },
+                { title: msg('端口'), dataIndex: 'port', width: 80 },
+                { title: msg('副本'), dataIndex: 'replicas', width: 80 },
+                { title: msg('启动批次'), dataIndex: 'deploy_order', width: 100 },
                 {
-                  title: '状态',
+                  title: msg('状态'),
                   dataIndex: 'status',
                   width: 100,
                   render: (value: string) => <Tag color={toneTagColor(pipelineRunStatusTone(value))}>{statusLabel(value)}</Tag>,
                 },
                 {
-                  title: '镜像',
+                  title: msg('镜像'),
                   dataIndex: 'image_ref',
                   minWidth: 230,
                   ellipsis: true,
                   render: (value?: string) => <span className="font-mono">{value || '-'}</span>,
                 },
                 {
-                  title: '操作',
+                  title: msg('操作'),
                   key: 'actions',
                   width: 120,
                   fixed: 'right',
                   render: (_value, row) => (
                     <Button type="link" size="small" icon={<RotateCcw size={13} />} onClick={() => openRebuild(row)}>
-                      单服务重跑
+                      {msg('单服务重跑')}
                     </Button>
                   ),
                 },
@@ -880,12 +916,12 @@ function AppEnvironmentDetail({
       <Panel>
         <PanelBody>
           <Section
-            title="流水线阶段时间线"
+            title={msg('流水线阶段时间线')}
             extra={
               <Select
                 className="w-80"
                 value={effectiveRunId || undefined}
-                placeholder="选择流水线记录"
+                placeholder={msg('选择流水线记录')}
                 loading={runs.isLoading}
                 options={(runs.data?.items ?? []).map((run) => ({
                   value: run.id,
@@ -895,21 +931,21 @@ function AppEnvironmentDetail({
               />
             }
           >
-            {runs.error ? <Alert type="error" showIcon title="流水线记录加载失败" description={errorMessage(runs.error)} /> : null}
+            {runs.error ? <Alert type="error" showIcon title={msg('流水线记录加载失败')} description={errorMessage(runs.error)} /> : null}
             {selectedRun ? (
               <>
                 <div className="mb-3 flex flex-wrap items-center gap-2">
                   <Tag color={toneTagColor(pipelineRunStatusTone(selectedRun.status))}>{statusLabel(selectedRun.status)}</Tag>
                   {runActive(selectedRun) && (
                     <Popconfirm
-                      title={`取消 ${env.name} 的流水线 ${selectedRun.id}？`}
-                      description="仅终止本次构建，保留环境和已有日志。需环境更新权限。"
-                      okText="确认取消"
-                      cancelText="返回"
+                      title={msg('取消 {{0}} 的流水线 {{1}}？', env.name, selectedRun.id)}
+                      description={msg('仅终止本次构建，保留环境和已有日志。需环境更新权限。')}
+                      okText={msg('确认取消')}
+                      cancelText={msg('返回')}
                       onConfirm={() => cancel.mutate(selectedRun.id)}
                     >
                       <Button danger loading={cancel.isPending}>
-                        取消流水线
+                        {msg('取消流水线')}
                       </Button>
                     </Popconfirm>
                   )}
@@ -940,7 +976,7 @@ function AppEnvironmentDetail({
                               setLogStage(stage.id)
                             }}
                           >
-                            查看日志
+                            {msg('查看日志')}
                           </Button>
                         </div>
                       </div>
@@ -949,7 +985,7 @@ function AppEnvironmentDetail({
                 />
               </>
             ) : (
-              <Typography.Text type="secondary">暂无流水线记录。</Typography.Text>
+              <Typography.Text type="secondary">{msg('暂无流水线记录。')}</Typography.Text>
             )}
           </Section>
         </PanelBody>
@@ -957,20 +993,25 @@ function AppEnvironmentDetail({
 
       <Modal
         open={Boolean(rebuildService)}
-        title={rebuildService ? `单服务重跑：${rebuildService.service_name || rebuildService.name}` : '单服务重跑'}
+        title={rebuildService ? msg('单服务重跑：{{0}}', rebuildService.service_name || rebuildService.name) : msg('单服务重跑')}
         width="min(520px, 94vw)"
         destroyOnHidden
-        okText="启动流水线"
-        cancelText="取消"
+        okText={msg('启动流水线')}
+        cancelText={msg('取消')}
         confirmLoading={rebuild.isPending}
         onCancel={() => setRebuildService(null)}
         onOk={() => rebuildForm.submit()}
       >
         <Form form={rebuildForm} layout="vertical" onFinish={(values) => rebuild.mutate(values)}>
-          <Form.Item name="branch" label="分支 / Tag / Commit">
-            <Input className="font-mono" placeholder="留空沿用当前服务分支" />
+          <Form.Item name="branch" label={msg('分支 / Tag / Commit')}>
+            <Input className="font-mono" placeholder={msg('留空沿用当前服务分支')} />
           </Form.Item>
-          <Alert type="info" showIcon title="数据库与中间件测试数据会保留" description="仅重新构建并滚动更新当前服务 Deployment。" />
+          <Alert
+            type="info"
+            showIcon
+            title={msg('数据库与中间件测试数据会保留')}
+            description={msg('仅重新构建并滚动更新当前服务 Deployment。')}
+          />
         </Form>
       </Modal>
 
@@ -978,7 +1019,7 @@ function AppEnvironmentDetail({
         open={Boolean(logRunId)}
         size="min(760px, 96vw)"
         destroyOnHidden
-        title={`流水线日志：${logRunId}`}
+        title={msg('流水线日志：{{0}}', logRunId)}
         onClose={() => setLogRunId('')}
       >
         {logRunId ? (
@@ -1008,6 +1049,8 @@ function PipelineLogViewer({
   stages: PipelineRunStageStatus[]
   onStageChange: (stage: string) => void
 }) {
+  const msg = useMessage()
+
   const [auto, setAuto] = useState(true)
   const logs = useQuery({
     queryKey: ['agentenv', 'baseline', 'pipeline-logs', runId, stage],
@@ -1017,15 +1060,17 @@ function PipelineLogViewer({
   return (
     <div className="grid min-w-0 gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <span>尾部 300 行 · 上次读取 {logs.dataUpdatedAt ? new Date(logs.dataUpdatedAt).toLocaleTimeString() : '未读取'}</span>
-        <Switch checked={auto} onChange={setAuto} checkedChildren="自动刷新" unCheckedChildren="已暂停" />
+        <span>
+          {msg('尾部 300 行 · 上次读取')} {logs.dataUpdatedAt ? new Date(logs.dataUpdatedAt).toLocaleTimeString() : msg('未读取')}
+        </span>
+        <Switch checked={auto} onChange={setAuto} checkedChildren={msg('自动刷新')} unCheckedChildren={msg('已暂停')} />
         <Button size="small" loading={logs.isFetching} onClick={() => void logs.refetch()}>
-          立即刷新
+          {msg('立即刷新')}
         </Button>
         <Select
           className="w-full"
           value={stage || undefined}
-          placeholder="选择阶段"
+          placeholder={msg('选择阶段')}
           options={stages.map((item) => ({
             value: item.id,
             label: `${item.name || item.service_name || item.id} (${statusLabel(item.status || 'queued')})`,
@@ -1033,7 +1078,7 @@ function PipelineLogViewer({
           onChange={onStageChange}
         />
       </div>
-      {logs.error ? <Alert type="error" showIcon title="流水线日志加载失败" description={errorMessage(logs.error)} /> : null}
+      {logs.error ? <Alert type="error" showIcon title={msg('流水线日志加载失败')} description={errorMessage(logs.error)} /> : null}
       <StateBlock loading={logs.isLoading} error={logs.error} minHeight={260}>
         {logs.data ? (
           Object.keys(logs.data.logs).length > 0 ? (
@@ -1043,7 +1088,7 @@ function PipelineLogViewer({
               </Section>
             ))
           ) : (
-            <Alert type="info" showIcon title="当前阶段暂无日志" description="阶段开始后，构建容器日志会显示在这里。" />
+            <Alert type="info" showIcon title={msg('当前阶段暂无日志')} description={msg('阶段开始后，构建容器日志会显示在这里。')} />
           )
         ) : null}
       </StateBlock>

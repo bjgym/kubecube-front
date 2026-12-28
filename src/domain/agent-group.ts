@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { AgentCondition, ResourceGroup } from '@/types/agent'
 import { groupInventoryCounts } from './agent-group-inventory'
 import { sessionModeLabel } from './agent-session'
@@ -8,7 +9,17 @@ export interface GroupOverviewFact {
   value: string
 }
 
-const ENVIRONMENT_LABELS: Record<string, string> = { prod: '生产', staging: '预发', dev: '开发' }
+const ENVIRONMENT_LABELS: Record<string, string> = {
+  get prod() {
+    return msg('生产')
+  },
+  get staging() {
+    return msg('预发')
+  },
+  get dev() {
+    return msg('开发')
+  },
+}
 
 export interface GroupCondition {
   type: string
@@ -19,33 +30,67 @@ export interface GroupCondition {
 
 /** The console word for an agent condition type, with the controller's own name kept. */
 const CONDITION_TYPE_LABELS: Record<string, string> = {
-  Ready: '就绪',
-  MembershipStripped: '成员标签丢失',
-  InventoryConflicted: '清单冲突',
+  get Ready() {
+    return msg('就绪')
+  },
+  get MembershipStripped() {
+    return msg('成员标签丢失')
+  },
+  get InventoryConflicted() {
+    return msg('清单冲突')
+  },
 }
 
 /** The console word for a condition reason, with the controller's own name kept. */
 const CONDITION_REASON_LABELS: Record<string, string> = {
-  NoMembers: '尚无成员',
-  MembersDeclared: '成员已添加',
-  InventoryDegraded: '清单不可信',
-  MemberLostLabel: '成员丢失标签',
-  AllMembersLabelled: '成员标签完好',
-  MembershipConflict: '成员归属冲突',
-  NoConflict: '无冲突',
+  get NoMembers() {
+    return msg('尚无成员')
+  },
+  get MembersDeclared() {
+    return msg('成员已添加')
+  },
+  get InventoryDegraded() {
+    return msg('清单不可信')
+  },
+  get MemberLostLabel() {
+    return msg('成员丢失标签')
+  },
+  get AllMembersLabelled() {
+    return msg('成员标签完好')
+  },
+  get MembershipConflict() {
+    return msg('成员归属冲突')
+  },
+  get NoConflict() {
+    return msg('无冲突')
+  },
 }
 
 /** Conditions whose True means the group is broken, not healthy. */
 const NEGATIVE_CONDITION_TYPES = new Set(['MembershipStripped', 'InventoryConflicted'])
 
 const CONDITION_MESSAGES: Record<string, string> = {
-  NoMembers: '当前组还没有资源。请点击「添加资源」选择已有对象。',
-  MembersDeclared: '成员已添加；手动加入的成员及其下级资源构成了组的可达清单。',
-  InventoryDegraded: '清单不可信：有成员丢失了本组标签，或对象归属与其他资源组冲突。请查看「成员标签丢失」与「清单冲突」条件。',
-  MemberLostLabel: '有已绑定的成员丢失了本组标签，已不再属于本组。请查看条件消息中的对象明细。',
-  AllMembersLabelled: '所有已绑定的成员仍带有本组标签。',
-  MembershipConflict: '有对象的归属与其他资源组冲突，派生链在此中断。请查看条件消息中的对象明细。',
-  NoConflict: '没有对象的归属与其他资源组冲突。',
+  get NoMembers() {
+    return msg('当前组还没有资源。请点击「添加资源」选择已有对象。')
+  },
+  get MembersDeclared() {
+    return msg('成员已添加；手动加入的成员及其下级资源构成了组的可达清单。')
+  },
+  get InventoryDegraded() {
+    return msg('清单不可信：有成员丢失了本组标签，或对象归属与其他资源组冲突。请查看「成员标签丢失」与「清单冲突」条件。')
+  },
+  get MemberLostLabel() {
+    return msg('有已绑定的成员丢失了本组标签，已不再属于本组。请查看条件消息中的对象明细。')
+  },
+  get AllMembersLabelled() {
+    return msg('所有已绑定的成员仍带有本组标签。')
+  },
+  get MembershipConflict() {
+    return msg('有对象的归属与其他资源组冲突，派生链在此中断。请查看条件消息中的对象明细。')
+  },
+  get NoConflict() {
+    return msg('没有对象的归属与其他资源组冲突。')
+  },
 }
 
 /** The environment word the console shows, or the raw value when it is unknown. */
@@ -78,17 +123,17 @@ export function groupOverview(group: ResourceGroup, restricted = false): GroupOv
   const statusMembers = status.members
   const { declared, derived, releases } = groupInventoryCounts(group)
   return [
-    { label: '资源组', value: `${group.metadata.namespace || '—'} / ${group.metadata.name}` },
-    { label: '集群', value: spec.cluster || '—' },
-    { label: '环境', value: environmentLabel(status.environment) },
-    { label: '组 UID', value: status.groupUID || '—' },
-    { label: '默认会话模式', value: groupModeLabel(spec.agent?.defaultMode, restricted) },
-    { label: '会话最长有效期', value: spec.agent?.maxSessionTTL || '—' },
-    { label: '模板策略', value: templatePolicySummary(spec.templatePolicy) },
-    { label: '手动添加', value: String(declared) },
-    { label: '自动纳入', value: String(derived) },
+    { label: msg('资源组'), value: `${group.metadata.namespace || '—'} / ${group.metadata.name}` },
+    { label: msg('集群'), value: spec.cluster || '—' },
+    { label: msg('环境'), value: environmentLabel(status.environment) },
+    { label: msg('组 UID'), value: status.groupUID || '—' },
+    { label: msg('默认会话模式'), value: groupModeLabel(spec.agent?.defaultMode, restricted) },
+    { label: msg('会话最长有效期'), value: spec.agent?.maxSessionTTL || '—' },
+    { label: msg('模板策略'), value: templatePolicySummary(spec.templatePolicy) },
+    { label: msg('手动添加'), value: String(declared) },
+    { label: msg('自动纳入'), value: String(derived) },
     ...(releases ? [{ label: 'Helm Release', value: String(releases) }] : []),
-    { label: '标签丢失告警', value: String(statusMembers?.unlabelledWarnings ?? 0) },
+    { label: msg('标签丢失告警'), value: String(statusMembers?.unlabelledWarnings ?? 0) },
   ]
 }
 
@@ -102,7 +147,7 @@ export function groupOverview(group: ResourceGroup, restricted = false): GroupOv
  */
 export function canDeclareMember(group: ResourceGroup): { allowed: boolean; reason: string } {
   if (statusGroupUid(group)) return { allowed: true, reason: '' }
-  return { allowed: false, reason: '控制器还没有观测到这个资源组（组 UID 为空），暂时无法添加成员；请稍后刷新。' }
+  return { allowed: false, reason: msg('控制器还没有观测到这个资源组（组 UID 为空），暂时无法添加成员；请稍后刷新。') }
 }
 
 function statusGroupUid(group: ResourceGroup): string {
@@ -152,7 +197,7 @@ export function groupConditionHealthy(condition: AgentCondition): boolean | unde
 export function groupConditionStatusLabel(condition: AgentCondition): string {
   const healthy = groupConditionHealthy(condition)
   if (healthy === undefined) return condition.status || '—'
-  return healthy ? '正常' : '异常'
+  return healthy ? msg('正常') : msg('异常')
 }
 
 /**
@@ -194,10 +239,30 @@ export function groupIsEmpty(group: ResourceGroup): boolean {
 type KnownGroupPhase = 'Pending' | 'Ready' | 'Degraded' | 'Failed'
 
 const GROUP_PHASE_VIEWS: Record<KnownGroupPhase, { label: string; tone: 'success' | 'warning' | 'danger' }> = {
-  Pending: { label: '等待中', tone: 'warning' },
-  Ready: { label: '就绪', tone: 'success' },
-  Degraded: { label: '降级', tone: 'danger' },
-  Failed: { label: '失败', tone: 'danger' },
+  Pending: {
+    get label() {
+      return msg('等待中')
+    },
+    tone: 'warning',
+  },
+  Ready: {
+    get label() {
+      return msg('就绪')
+    },
+    tone: 'success',
+  },
+  Degraded: {
+    get label() {
+      return msg('降级')
+    },
+    tone: 'danger',
+  },
+  Failed: {
+    get label() {
+      return msg('失败')
+    },
+    tone: 'danger',
+  },
 }
 
 export interface GroupStatusView {
@@ -214,7 +279,7 @@ export interface GroupStatusView {
  * future phase stays visible instead of being mistaken for a known state.
  */
 export function groupStatus(group: ResourceGroup): GroupStatusView {
-  if (groupIsEmpty(group)) return { phase: 'Empty', label: '空组', tone: 'warning' }
+  if (groupIsEmpty(group)) return { phase: 'Empty', label: msg('空组'), tone: 'warning' }
   const rawPhase = String(group.status?.phase || 'Pending').trim() || 'Pending'
   if (rawPhase in GROUP_PHASE_VIEWS) {
     const phase = rawPhase as KnownGroupPhase
@@ -226,7 +291,7 @@ export function groupStatus(group: ResourceGroup): GroupStatusView {
 /** The label a group's status badge shows. */
 export function groupPhaseLabel(phase: string | undefined): string {
   const value = phase?.trim()
-  if (!value) return '未知'
+  if (!value) return msg('未知')
   if (value in GROUP_PHASE_VIEWS) return GROUP_PHASE_VIEWS[value as KnownGroupPhase].label
   return value
 }

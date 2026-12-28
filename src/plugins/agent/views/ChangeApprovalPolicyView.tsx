@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Modal, Alert, Button, InputNumber, Table, Tag, Typography, message } from 'antd'
 import { RefreshCw, Save } from 'lucide-react'
@@ -27,6 +28,8 @@ import { userFacingError } from '../../shared'
  * fixed thresholds and are not moved by this page.
  */
 export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; identities?: RoleIdentities }) {
+  const msg = useMessage()
+
   const compact = useCompactLayout(680)
   const queryClient = useQueryClient()
   const [editedCounts, setEditedCounts] = useState<ChangeApproverCounts | null>(null)
@@ -50,7 +53,7 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
     mutationFn: () => api.updateChangeApprovalPolicy('platform', changeApprovalSpecFromCounts(counts)),
     onSuccess: () => {
       resetToSaved()
-      void message.success('平台变更单审批人数已保存，仅影响之后的变更单')
+      void message.success(msg('平台变更单审批人数已保存，仅影响之后的变更单'))
       void queryClient.invalidateQueries({ queryKey: ['agent', 'change-approval-policies'] })
     },
     onError: (error) => setSaveError(userFacingError(error)),
@@ -68,7 +71,7 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
   )
   const hint = (value: number) => (
     <Typography.Text type="secondary" className="text-xs">
-      {value === 0 ? '无需人工审批，仍需满足验证与执行权限' : `需要 ${value} 位不同审批人通过；申请人不能计入自己的审批人数`}
+      {value === 0 ? msg('无需人工审批，仍需满足验证与执行权限') : msg('需要 {{0}} 位不同审批人通过；申请人不能计入自己的审批人数', value)}
     </Typography.Text>
   )
 
@@ -77,18 +80,20 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
       <Alert
         type="info"
         showIcon
-        title="平台策略只保留变更单审批人数"
-        description="仅平台管理员可设置审批人数（0–5 人）。开发、预发布、生产环境默认分别为 0、1、2 人。修改仅对新变更单生效，不影响权限申请和修改申请。"
+        title={msg('平台策略只保留变更单审批人数')}
+        description={msg(
+          '仅平台管理员可设置审批人数（0–5 人）。开发、预发布、生产环境默认分别为 0、1、2 人。修改仅对新变更单生效，不影响权限申请和修改申请。',
+        )}
       />
       {policies.isError ? (
         <Alert
           type="error"
           showIcon
-          title="变更单审批策略加载失败"
+          title={msg('变更单审批策略加载失败')}
           description={userFacingError(policies.error)}
           action={
             <Button size="small" icon={<RefreshCw size={13} />} onClick={() => void policies.refetch()}>
-              重试
+              {msg('重试')}
             </Button>
           }
         />
@@ -97,8 +102,8 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
         <Alert
           type="info"
           showIcon
-          title="仅平台管理员可以修改变更单审批人数"
-          description="当前账号可以查看平台变更单审批人数；如需调整，请联系平台管理员。"
+          title={msg('仅平台管理员可以修改变更单审批人数')}
+          description={msg('当前账号可以查看平台变更单审批人数；如需调整，请联系平台管理员。')}
           data-test="change-approval-readonly"
         />
       ) : null}
@@ -106,10 +111,14 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
         <PanelToolbar
           start={
             <div>
-              <Typography.Text strong>变更单审批</Typography.Text>
+              <Typography.Text strong>{msg('变更单审批')}</Typography.Text>
               <div className="mt-1 text-xs text-ink-weak">
-                单例策略 <Typography.Text code>platform</Typography.Text>
-                {!policies.isSuccess ? ' · 尚未取得当前规则' : policy ? ' · 已配置' : ' · 尚未创建，显示默认值（首次保存时创建）'}
+                {msg('单例策略')} <Typography.Text code>platform</Typography.Text>
+                {!policies.isSuccess
+                  ? ' ' + msg('· 尚未取得当前规则')
+                  : policy
+                    ? ' ' + msg('· 已配置')
+                    : ' ' + msg('· 尚未创建，显示默认值（首次保存时创建）')}
               </div>
             </div>
           }
@@ -121,11 +130,11 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
                   disabled={!editedCounts || save.isPending || !policies.isSuccess || policies.isFetching}
                   onClick={resetToSaved}
                 >
-                  恢复为当前生效值
+                  {msg('恢复为当前生效值')}
                 </Button>
               )}
               <Button icon={<RefreshCw size={14} />} loading={policies.isFetching} onClick={() => void policies.refetch()}>
-                刷新
+                {msg('刷新')}
               </Button>
               <Button
                 type="primary"
@@ -142,21 +151,21 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
                   const reduced = rows.filter((row) => counts[row.value] < previous[row.value])
                   if (reduced.length)
                     Modal.confirm({
-                      title: '确认降低审批门槛',
+                      title: msg('确认降低审批门槛'),
                       content: reduced.map((row) => (
                         <p key={row.value}>
-                          {row.label} · {previous[row.value]} → {counts[row.value]} 人
+                          {row.label} · {previous[row.value]} → {counts[row.value]} {msg('人')}
                         </p>
                       )),
-                      okText: '确认降低',
-                      cancelText: '取消',
+                      okText: msg('确认降低'),
+                      cancelText: msg('取消'),
                       onOk: () => save.mutateAsync(),
                     })
                   else save.mutate()
                 }}
                 data-test="save-change-approval-policy"
               >
-                保存
+                {msg('保存')}
               </Button>
             </div>
           }
@@ -169,14 +178,14 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
           data-test="change-approval-table"
           columns={[
             {
-              title: '部署环境',
+              title: msg('部署环境'),
               dataIndex: 'label',
               width: 180,
               hidden: compact,
               render: (_, row) => environment(row),
             },
             {
-              title: compact ? '部署环境与所需审批人数' : '所需审批人数',
+              title: compact ? msg('部署环境与所需审批人数') : msg('所需审批人数'),
               key: 'count',
               width: compact ? undefined : 220,
               render: (_, row) => (
@@ -188,7 +197,7 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
                     precision={0}
                     value={counts[row.value as AgentDeploymentEnvironment]}
                     disabled={!canEdit || save.isPending || !policies.isSuccess || policies.isFetching}
-                    aria-label={`${row.label}所需审批人数`}
+                    aria-label={msg('{{0}}所需审批人数', row.label)}
                     onChange={(value) => {
                       const next = typeof value === 'number' && Number.isFinite(value) ? value : 0
                       setEditedCounts((current) => ({ ...(current ?? counts), [row.value]: next }))
@@ -199,16 +208,23 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
               ),
             },
             {
-              title: '说明',
+              title: msg('说明'),
               key: 'hint',
               hidden: compact,
               render: (_, row) => hint(counts[row.value]),
             },
           ]}
         />
-        {countsError ? <Alert className="mt-3" type="error" showIcon title="人数不合法" description={countsError} /> : null}
+        {countsError ? <Alert className="mt-3" type="error" showIcon title={msg('人数不合法')} description={countsError} /> : null}
         {saveError ? (
-          <Alert className="mt-3" type="error" showIcon title="保存失败" description={saveError} data-test="change-approval-save-error" />
+          <Alert
+            className="mt-3"
+            type="error"
+            showIcon
+            title={msg('保存失败')}
+            description={saveError}
+            data-test="change-approval-save-error"
+          />
         ) : null}
       </Panel>
     </div>

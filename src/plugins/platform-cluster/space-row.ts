@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 /**
  * The three ownership levels the platform writes on a namespace, plus the empty
  * value for a namespace nobody labels. `space` is the only level the console
@@ -60,10 +61,10 @@ export function spaceRow(space: Subnamespace): SpaceRow {
  * every namespace the platform creates today.
  */
 export function spaceLevelLabel(level: SpaceLevel): string {
-  if (level === 'tenant') return '租户命名空间'
-  if (level === 'project') return '项目命名空间'
-  if (level === 'sandbox') return '沙箱'
-  return '空间'
+  if (level === 'tenant') return msg('租户命名空间')
+  if (level === 'project') return msg('项目命名空间')
+  if (level === 'sandbox') return msg('沙箱')
+  return msg('空间')
 }
 
 /**
@@ -97,11 +98,21 @@ export interface SpaceActionState {
 }
 
 export const SPACE_ACTION_LABELS: Record<SpaceAction, string> = {
-  onboard: '纳管',
-  offboard: '取消纳管',
-  edit: '调整配额',
-  metadata: '元信息',
-  delete: '删除',
+  get onboard() {
+    return msg('纳管')
+  },
+  get offboard() {
+    return msg('取消纳管')
+  },
+  get edit() {
+    return msg('调整配额')
+  },
+  get metadata() {
+    return msg('元信息')
+  },
+  get delete() {
+    return msg('删除')
+  },
 }
 
 /**
@@ -116,11 +127,21 @@ export const NAMESPACE_GRAIN_SPACE_HINT =
   '命名空间粒度成员：平台只被授权管理其被管辖命名空间，它不归属租户或项目，不参与空间纳管、配额与释放'
 
 export const NAMESPACE_GRAIN_ACTION_REASONS: Record<SpaceAction, string> = {
-  onboard: '命名空间粒度成员只管理其被管辖命名空间，不支持纳入租户或项目',
-  offboard: '命名空间粒度成员只管理其被管辖命名空间，不支持取消纳管',
-  edit: '命名空间粒度成员不参与空间配额管理',
-  metadata: '命名空间粒度成员的元信息不在空间管理中编辑，请使用成员集群的 kubectl 账号',
-  delete: '命名空间粒度成员不通过空间管理删除其被管辖命名空间',
+  get onboard() {
+    return msg('命名空间粒度成员只管理其被管辖命名空间，不支持纳入租户或项目')
+  },
+  get offboard() {
+    return msg('命名空间粒度成员只管理其被管辖命名空间，不支持取消纳管')
+  },
+  get edit() {
+    return msg('命名空间粒度成员不参与空间配额管理')
+  },
+  get metadata() {
+    return msg('命名空间粒度成员的元信息不在空间管理中编辑，请使用成员集群的 kubectl 账号')
+  },
+  get delete() {
+    return msg('命名空间粒度成员不通过空间管理删除其被管辖命名空间')
+  },
 }
 
 /**
@@ -198,22 +219,22 @@ export function spaceActionStates(row: SpaceRow, viewer: SpaceViewer): SpaceActi
 
   // Why this row is not a space proper, or '' when it is one.
   const levelReason = (): string => {
-    if (row.level === 'tenant') return '这是租户自身的命名空间，由租户页面管理'
-    if (row.level === 'project') return '这是项目自身的命名空间，由项目页面管理'
-    if (row.level === 'sandbox') return '这是会话沙箱命名空间，由创建它的会话管理'
+    if (row.level === 'tenant') return msg('这是租户自身的命名空间，由租户页面管理')
+    if (row.level === 'project') return msg('这是项目自身的命名空间，由项目页面管理')
+    if (row.level === 'sandbox') return msg('这是会话沙箱命名空间，由创建它的会话管理')
     return ''
   }
 
   return [
-    { action: 'onboard', reason: owned ? '该空间已纳管，无需重复纳管' : admin ? '' : adoptionIsAdministratorOnly },
+    { action: 'onboard', reason: owned ? msg('该空间已纳管，无需重复纳管') : admin ? '' : msg(adoptionIsAdministratorOnly) },
     {
       action: 'offboard',
-      reason: owned ? levelReason() || (admin ? '' : releaseIsAdministratorOnly) : '该空间尚未纳管，没有可取消的纳管关系',
+      reason: owned ? levelReason() || (admin ? '' : msg(releaseIsAdministratorOnly)) : msg('该空间尚未纳管，没有可取消的纳管关系'),
     },
-    { action: 'edit', reason: owned ? levelReason() : '该空间尚未纳管，纳管后才能配置资源' },
+    { action: 'edit', reason: owned ? levelReason() : msg('该空间尚未纳管，纳管后才能配置资源') },
     // Metadata is the one action every row keeps: labels and annotations are the
     // namespace's own, and editing them changes neither who owns it nor what runs.
     { action: 'metadata', reason: '' },
-    { action: 'delete', reason: owned ? levelReason() : '未纳管的命名空间不由空间管理删除，请先纳管或在集群中处理' },
+    { action: 'delete', reason: owned ? levelReason() : msg('未纳管的命名空间不由空间管理删除，请先纳管或在集群中处理') },
   ]
 }

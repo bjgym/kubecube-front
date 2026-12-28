@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Input, Modal, Radio, Select } from 'antd'
 import { ApiError, request } from '@/api/http'
@@ -12,6 +13,8 @@ interface Attempt extends ReturnType<typeof testReceipt> {
 }
 
 export function SavedChannelTest({ item, scope, disabled }: { item: KubeResource; scope: AlertTarget; disabled: boolean }) {
+  const msg = useMessage()
+
   const [open, setOpen] = useState(false)
   const [selection, setSelection] = useState<number>()
   const [phase, setPhase] = useState<Phase>('firing')
@@ -46,7 +49,7 @@ export function SavedChannelTest({ item, scope, disabled }: { item: KubeResource
     setPending(true)
     setConfirm('')
     const finish = (value: unknown, failed: boolean) => {
-      const label = selected.label + ' · ' + (phase === 'resolved' ? '恢复' : '告警')
+      const label = selected.label + ' · ' + (phase === 'resolved' ? msg('恢复') : msg('告警'))
       const receipt = testReceipt(data, value, failed)
       setAttempts((prev) => [{ key, label, ...receipt }, ...prev.filter((item) => item.key !== key)])
     }
@@ -77,15 +80,15 @@ export function SavedChannelTest({ item, scope, disabled }: { item: KubeResource
           setClock(Date.now())
         }}
       >
-        渠道试发
+        {msg('渠道试发')}
       </Button>
       <Modal
         open={open}
-        title="试发已保存的通知渠道"
+        title={msg('试发已保存的通知渠道')}
         onCancel={close}
         onOk={() => void send()}
-        okText="确认试发"
-        cancelText="关闭"
+        okText={msg('确认试发')}
+        cancelText={msg('关闭')}
         confirmLoading={pending}
         closable={!pending}
         keyboard={!pending}
@@ -95,29 +98,29 @@ export function SavedChannelTest({ item, scope, disabled }: { item: KubeResource
       >
         <div className="grid gap-3 [overflow-wrap:anywhere]">
           <div>
-            集群 {scope.cluster} · 命名空间 {scope.namespace}
+            {msg('集群')} {scope.cluster} {msg('· 命名空间')} {scope.namespace}
             <br />
-            配置 <strong>{item.metadata.name}</strong> · 版本 {item.metadata.resourceVersion || '未知'}
+            {msg('配置')} <strong>{item.metadata.name}</strong> {msg('· 版本')} {item.metadata.resourceVersion || msg('未知')}
           </div>
           {!choices.length ? (
             <Alert
               type="warning"
-              message="没有可试发的已保存渠道"
-              description="请确认配置版本、命名空间和接收人名称有效，保存企业微信、邮件或 Webhook 渠道后刷新列表。"
+              message={msg('没有可试发的已保存渠道')}
+              description={msg('请确认配置版本、命名空间和接收人名称有效，保存企业微信、邮件或 Webhook 渠道后刷新列表。')}
             />
           ) : (
             <>
               <Alert
                 type="warning"
-                message="确认后将向选中渠道的实际接收人发送测试消息"
-                description="每次仅发送所选的一种通知。平台管理员需要事先批准当前用户、版本与渠道，同类试发间隔至少一分钟。"
+                message={msg('确认后将向选中渠道的实际接收人发送测试消息')}
+                description={msg('每次仅发送所选的一种通知。平台管理员需要事先批准当前用户、版本与渠道，同类试发间隔至少一分钟。')}
               />
               <Select
-                aria-label="已保存的接收人与渠道"
+                aria-label={msg('已保存的接收人与渠道')}
                 className="w-full min-w-0"
                 disabled={pending}
                 value={selection}
-                placeholder="选择接收人和渠道"
+                placeholder={msg('选择接收人和渠道')}
                 options={choices.map((o, value) => ({ label: o.label, value }))}
                 onChange={(value) => {
                   setSelection(value)
@@ -135,20 +138,24 @@ export function SavedChannelTest({ item, scope, disabled }: { item: KubeResource
                       setConfirm('')
                     }}
                   >
-                    <Radio value="firing">告警通知</Radio>
+                    <Radio value="firing">{msg('告警通知')}</Radio>
                     <Radio value="resolved" disabled={!selected.allowRecovery}>
-                      恢复通知
+                      {msg('恢复通知')}
                     </Radio>
                   </Radio.Group>
-                  {!selected.allowRecovery && <span>此渠道未开启恢复通知。</span>}
+                  {!selected.allowRecovery && <span>{msg('此渠道未开启恢复通知。')}</span>}
                   {cooling ? (
-                    <span>本次试发已登记，请在 {formatDate(until, true)} 后再操作。</span>
+                    <span>
+                      {msg('本次试发已登记，请在')} {formatDate(until, true)} {msg('后再操作。')}
+                    </span>
                   ) : (
                     <label>
-                      输入配置名称「{item.metadata.name}」以确认试发
+                      {msg('输入配置名称「')}
+                      {item.metadata.name}
+                      {msg('」以确认试发')}
                       <Input
                         autoComplete="off"
-                        aria-label="确认试发的配置名称"
+                        aria-label={msg('确认试发的配置名称')}
                         disabled={pending}
                         value={confirm}
                         onChange={(event) => setConfirm(event.target.value)}

@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { drainPlan, evictTargets } from '@/domain/cluster-safety'
 import type { Context } from '@deepseek-ai/cordis'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -36,12 +37,42 @@ import {
 } from './onboard-mode'
 
 const BUILTIN_TABS = [
-  { key: 'info', label: '基本信息' },
-  { key: 'node', label: '节点列表' },
-  { key: 'storageclass', label: '存储类别' },
-  { key: 'persistentvolumes', label: '持久卷' },
-  { key: 'network', label: '网络策略' },
-  { key: 'monitor', label: '集群监控' },
+  {
+    key: 'info',
+    get label() {
+      return msg('基本信息')
+    },
+  },
+  {
+    key: 'node',
+    get label() {
+      return msg('节点列表')
+    },
+  },
+  {
+    key: 'storageclass',
+    get label() {
+      return msg('存储类别')
+    },
+  },
+  {
+    key: 'persistentvolumes',
+    get label() {
+      return msg('持久卷')
+    },
+  },
+  {
+    key: 'network',
+    get label() {
+      return msg('网络策略')
+    },
+  },
+  {
+    key: 'monitor',
+    get label() {
+      return msg('集群监控')
+    },
+  },
 ]
 
 function nodeReady(node: KubeResource): boolean {
@@ -72,6 +103,8 @@ function repeatLabel(value: unknown): string {
 }
 
 export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Context; clusterName: string; activeTab: string }) {
+  const msg = useMessage()
+
   const queryClient = useQueryClient()
   const dynamicTabs = useSlot(ctx, 'cluster.detail.tab')
   const [yamlOpen, setYamlOpen] = useState(false)
@@ -99,7 +132,7 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
   const openYaml = async (resource: KubeResource, definition: typeof nodeDefinition) => {
     try {
       const loaded = await resourceApi.get(definition, { cluster: clusterName, name: resource.metadata.name })
-      setYamlTitle(`${resource.metadata.name} · 只读 YAML`)
+      setYamlTitle(msg('{{0}} · 只读 YAML', resource.metadata.name))
       setYamlContent(toYAML(loaded))
       setYamlOpen(true)
     } catch (error) {
@@ -116,10 +149,12 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
   const toggleNode = (node: KubeResource) => {
     const blocked = Boolean(node.spec?.unschedulable)
     Modal.confirm({
-      title: (blocked ? '恢复调度' : '禁止调度') + ' · ' + clusterName + ' / ' + node.metadata.name,
-      content: '当前' + (blocked ? '禁止' : '允许') + '调度。此操作影响新 Pod 的调度，不会驱逐已有 Pod。',
-      okText: '确认',
-      cancelText: '取消',
+      title: (blocked ? msg('恢复调度') : msg('禁止调度')) + ' · ' + clusterName + ' / ' + node.metadata.name,
+      content: blocked
+        ? msg('当前禁止调度。此操作影响新 Pod 的调度，不会驱逐已有 Pod。')
+        : msg('当前允许调度。此操作影响新 Pod 的调度，不会驱逐已有 Pod。'),
+      okText: msg('确认'),
+      cancelText: msg('取消'),
       onOk: async () => {
         setDraining(node.metadata.name)
         try {
@@ -130,7 +165,11 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
             'merge',
           )
           await queryClient.invalidateQueries({ queryKey: ['cluster-resources', clusterName, 'node'] })
-          void message.success(node.metadata.name + ' 已' + (blocked ? '恢复' : '禁止') + '调度，可在本行反向操作')
+          void message.success(
+            blocked
+              ? msg('{{0}} 已恢复调度，可在本行反向操作', node.metadata.name)
+              : msg('{{0}} 已禁止调度，可在本行反向操作', node.metadata.name),
+          )
         } finally {
           setDraining('')
         }
@@ -147,28 +186,28 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
         { pageNum: 1, pageSize: 10000, fieldSelector: 'spec.nodeName=' + node.metadata.name },
       )
       if ((result.total ?? (result.items.length === 10000 ? Infinity : 0)) > result.items.length)
-        throw new Error('Pod 列表不完整，已停止迁移')
+        throw new Error(msg('Pod 列表不完整，已停止迁移'))
       const plan = drainPlan(result.items, node.metadata.name)
       const targets = retry
         ? plan.targets.filter((p) => retry.some((old) => podTitle(old) === podTitle(p) && old.metadata.uid === p.metadata.uid))
         : plan.targets
       Modal.confirm({
-        title: '平滑迁移节点 · ' + clusterName + ' / ' + node.metadata.name,
+        title: msg('平滑迁移节点 ·') + ' ' + clusterName + ' / ' + node.metadata.name,
         content: (
           <div className="max-h-80 overflow-auto">
-            <p>确认后禁止调度。将申请驱逐 {targets.length} 个 Pod。</p>
+            <p>{msg('确认后禁止调度。将申请驱逐 {{0}} 个 Pod。', targets.length)}</p>
             {targets.map((p) => (
               <div key={podTitle(p)}>{podTitle(p)}</div>
             ))}
-            <p>跳过系统、静态、其他节点或 DaemonSet Pod（{plan.skipped.length}）</p>
+            <p>{msg('跳过系统、静态、其他节点或 DaemonSet Pod（{{0}}）', plan.skipped.length)}</p>
             {plan.skipped.map((p) => (
               <div key={podTitle(p)}>{podTitle(p)}</div>
             ))}
           </div>
         ),
-        okText: '开始迁移',
+        okText: msg('开始迁移'),
         okButtonProps: { disabled: !targets.length },
-        cancelText: '取消',
+        cancelText: msg('取消'),
         onOk: async () => {
           setDraining(node.metadata.name)
           try {
@@ -194,7 +233,7 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
         },
       })
     } catch (e) {
-      void message.error('迁移预检失败，本次未修改调度状态。' + userFacingError(e))
+      void message.error(msg('迁移预检失败，本次未修改调度状态。') + ' ' + userFacingError(e))
     } finally {
       setDraining('')
     }
@@ -208,17 +247,17 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
           size="small"
           column={{ xs: 1, md: 2 }}
           items={[
-            { key: 'name', label: '集群标识', children: cluster.clusterName },
-            { key: 'display', label: '集群名称', children: cluster.clusterDisplayName || '—' },
+            { key: 'name', label: msg('集群标识'), children: cluster.clusterName },
+            { key: 'display', label: msg('集群名称'), children: cluster.clusterDisplayName || '—' },
             {
               key: 'status',
-              label: '状态',
+              label: msg('状态'),
               children: (
                 <Space size={6} wrap>
                   <StatusBadge status={clusterStatusTone(cluster)}>{clusterStatusLabel(cluster)}</StatusBadge>
                   {clusterIsRestricted(cluster) ? (
-                    <Tooltip title={CLUSTER_RESTRICTED_HINT}>
-                      <Tag color="warning">{CLUSTER_RESTRICTED_LABEL}</Tag>
+                    <Tooltip title={msg(CLUSTER_RESTRICTED_HINT)}>
+                      <Tag color="warning">{msg(CLUSTER_RESTRICTED_LABEL)}</Tag>
                     </Tooltip>
                   ) : null}
                   {cluster.statusReason ? <Typography.Text type="secondary">{cluster.statusReason}</Typography.Text> : null}
@@ -227,29 +266,29 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
             },
             {
               key: 'role',
-              label: '用途',
+              label: msg('用途'),
               children: cluster.isMemberCluster
                 ? cluster.accessScope === 'namespace'
-                  ? '业务集群（命名空间级）'
-                  : '业务集群'
-                : '管控集群',
+                  ? msg('业务集群（命名空间级）')
+                  : msg('业务集群')
+                : msg('管控集群'),
             },
             // The grain's managed namespace and verification level are the two
             // facts a namespace-grain reader needs; both stay empty for
             // cluster-grain members, whose verification is the state machine.
             ...(cluster.accessScope === 'namespace'
               ? [
-                  { key: 'restricted', label: '访问范围', children: '受限（仅被管辖命名空间）' },
-                  { key: 'managedNs', label: '管辖命名空间', children: cluster.managedNamespace || '—' },
+                  { key: 'restricted', label: msg('访问范围'), children: msg('受限（仅被管辖命名空间）') },
+                  { key: 'managedNs', label: msg('管辖命名空间'), children: cluster.managedNamespace || '—' },
                   {
                     key: 'verified',
-                    label: '验证层级',
+                    label: msg('验证层级'),
                     children:
                       cluster.verifiedLevel === 'operational'
-                        ? 'operational（agent 已部署并上报）'
+                        ? msg('operational（agent 已部署并上报）')
                         : cluster.verifiedLevel === 'observed'
-                          ? 'observed（凭据可读，无 agent）'
-                          : 'recorded（已记录，未验证）',
+                          ? msg('observed（凭据可读，无 agent）')
+                          : msg('recorded（已记录，未验证）'),
                   },
                 ]
               : []),
@@ -258,23 +297,23 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
             // page did not answer before: a pushed cluster leaves the platform
             // holding its administrator kubeconfig, a registered one leaves it
             // holding a token that can be revoked.
-            { key: 'onboard', label: '接入方式', children: onboardPathLabel(clusterOnboardMode(cluster)) },
-            { key: 'credential', label: '平台持有凭据', children: credentialLabel(clusterCredentialKind(cluster)) },
+            { key: 'onboard', label: msg('接入方式'), children: onboardPathLabel(clusterOnboardMode(cluster)) },
+            { key: 'credential', label: msg('平台持有凭据'), children: credentialLabel(clusterCredentialKind(cluster)) },
             {
               key: 'writable',
-              label: '可部署工作负载',
-              children: cluster.isWritable === false ? '否' : cluster.isWritable === true ? '是' : '未记录',
+              label: msg('可部署工作负载'),
+              children: cluster.isWritable === false ? msg('否') : cluster.isWritable === true ? msg('是') : msg('未记录'),
             },
-            { key: 'network', label: '网络类型', children: String(record(cluster).networkType || '—') },
-            { key: 'nodes', label: '节点（正常/总数）', children: clusterNodeCountLabel(cluster) },
-            { key: 'spaces', label: '空间（纳管/总数）', children: clusterSpaceCountLabel(cluster) },
-            { key: 'description', label: '描述', span: 2, children: cluster.clusterDescription || '—' },
+            { key: 'network', label: msg('网络类型'), children: String(record(cluster).networkType || '—') },
+            { key: 'nodes', label: msg('节点（正常/总数）'), children: clusterNodeCountLabel(cluster) },
+            { key: 'spaces', label: msg('空间（纳管/总数）'), children: clusterSpaceCountLabel(cluster) },
+            { key: 'description', label: msg('描述'), span: 2, children: cluster.clusterDescription || '—' },
           ]}
         />
       ) : summaryQuery.isLoading ? (
-        <LoadingState text="正在加载集群信息" />
+        <LoadingState text={msg('正在加载集群信息')} />
       ) : (
-        <Alert type="warning" showIcon message="集群摘要不可用" />
+        <Alert type="warning" showIcon message={msg('集群摘要不可用')} />
       )
     }
     if (tab === 'monitor') return <ClusterMonitor ctx={ctx} cluster={clusterName} label={cluster?.clusterDisplayName || clusterName} />
@@ -297,7 +336,7 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
     ...BUILTIN_TABS.filter((tab) => tab.key !== 'network' || !networkTab).map((tab) => ({ ...tab, children: renderBuiltin(tab.key) })),
     ...accessibleDynamicTabs.map((entry) => ({
       key: entry.tabKey!,
-      label: entry.label || entry.tabKey!,
+      label: msg(entry.label || entry.tabKey!),
       children:
         entry === networkTab && activeTab === 'network' ? (
           <ClusterPolicyInventory
@@ -325,14 +364,14 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
   return (
     <div>
       <PageHeader
-        breadcrumbs={['平台治理', '资源管理', '集群管理']}
+        breadcrumbs={[msg('平台治理'), msg('资源管理'), msg('集群管理')]}
         title={cluster?.clusterDisplayName || clusterName}
-        description="查看集群概况、节点、存储、网络与监控指标。"
+        description={msg('查看集群概况、节点、存储、网络与监控指标。')}
         actions={
           <>
-            <Button onClick={() => void ctx.router.navigate('/platform/cluster/list')}>返回列表</Button>
+            <Button onClick={() => void ctx.router.navigate('/platform/cluster/list')}>{msg('返回列表')}</Button>
             <Button icon={<RefreshCw size={14} />} loading={summaryQuery.isFetching} onClick={() => void refresh()}>
-              刷新
+              {msg('刷新')}
             </Button>
           </>
         }
@@ -343,14 +382,12 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
           showIcon
           closable
           type={drainResult.failures.length ? 'warning' : 'success'}
-          message={
-            drainResult.node.metadata.name +
-            ' · 已禁止调度，驱逐请求已受理 ' +
-            drainResult.success +
-            ' 个，失败 ' +
-            drainResult.failures.length +
-            ' 个'
-          }
+          message={msg(
+            '{{0}} · 已禁止调度，驱逐请求已受理 {{1}} 个，失败 {{2}} 个',
+            drainResult.node.metadata.name,
+            drainResult.success,
+            drainResult.failures.length,
+          )}
           description={drainResult.failures.map(({ pod, error }) => (
             <p key={podTitle(pod)}>
               {podTitle(pod)} · {userFacingError(error)}
@@ -367,7 +404,7 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
                   )
                 }
               >
-                只重试失败项
+                {msg('只重试失败项')}
               </Button>
             ) : undefined
           }
@@ -393,11 +430,13 @@ export function ClusterDetailPage({ ctx, clusterName, activeTab }: { ctx: Contex
 }
 
 function ClusterMonitor({ ctx, cluster, label }: { ctx: Context; cluster: string; label: string }) {
+  const msg = useMessage()
+
   const queries = [
-    { label: '节点数量', query: `count(kube_node_info{cluster="${label}"})`, unit: '个' },
-    { label: 'CPU 空闲率', query: `avg(rate(node_cpu_seconds_total{cluster="${label}",mode="idle"}[5m]))`, unit: '%' },
+    { label: msg('节点数量'), query: `count(kube_node_info{cluster="${label}"})`, unit: msg('个') },
+    { label: msg('CPU 空闲率'), query: `avg(rate(node_cpu_seconds_total{cluster="${label}",mode="idle"}[5m]))`, unit: '%' },
     {
-      label: '内存可用率',
+      label: msg('内存可用率'),
       query: `sum(node_memory_MemAvailable_bytes{cluster="${label}"}) / sum(node_memory_MemTotal_bytes{cluster="${label}"})`,
       unit: '%',
     },
@@ -433,18 +472,18 @@ function ClusterMonitor({ ctx, cluster, label }: { ctx: Context; cluster: string
                 <Typography.Text type="secondary">{definition.label}</Typography.Text>
                 <Tooltip title={definition.query}>
                   <Typography.Text type="secondary" className="cursor-help text-xs">
-                    查看查询
+                    {msg('查看查询')}
                   </Typography.Text>
                 </Tooltip>
               </div>
               <strong className="mt-2 block text-xl">{query.isLoading ? '…' : display}</strong>
               <div className="text-xs">
                 {metric?.value == null
-                  ? '暂无采样'
-                  : formatDate(new Date(query.dataUpdatedAt).toISOString()) + ' · ' + (definition.unit || '个')}
+                  ? msg('暂无采样')
+                  : formatDate(new Date(query.dataUpdatedAt).toISOString()) + ' · ' + (definition.unit || msg('个'))}
               </div>
               <Button type="link" onClick={() => void ctx.router.navigate('/control/dashboard?cluster=' + encodeURIComponent(cluster))}>
-                同集群趋势
+                {msg('同集群趋势')}
               </Button>
             </PanelBody>
           </Panel>
@@ -471,6 +510,8 @@ function ClusterResourceTable({
   onToggleNode: (node: KubeResource) => void
   onDrainNode: (node: KubeResource) => void
 }) {
+  const msg = useMessage()
+
   const compact = useCompactLayout(860)
   const targetClass = tab === 'storageclass' ? new URLSearchParams(ctx.router.search).get('storageClass') : null
   const definition = tab === 'node' ? nodeDefinition : tab === 'storageclass' ? storageClassDefinition : persistentVolumeDefinition
@@ -483,7 +524,7 @@ function ClusterResourceTable({
     tab === 'node'
       ? [
           {
-            title: '节点名称',
+            title: msg('节点名称'),
             key: 'name',
             width: 236,
             render: (_value, node) => (
@@ -500,36 +541,36 @@ function ClusterResourceTable({
               </Button>
             ),
           },
-          { title: '角色', key: 'roles', render: (_value, node) => nodeRoles(node) },
+          { title: msg('角色'), key: 'roles', render: (_value, node) => nodeRoles(node) },
           {
-            title: '状态',
+            title: msg('状态'),
             key: 'status',
             width: 88,
             render: (_value, node) => (
-              <StatusBadge status={nodeReady(node) ? 'Ready' : 'NotReady'}>{nodeReady(node) ? '就绪' : '未就绪'}</StatusBadge>
+              <StatusBadge status={nodeReady(node) ? 'Ready' : 'NotReady'}>{nodeReady(node) ? msg('就绪') : msg('未就绪')}</StatusBadge>
             ),
           },
           { title: 'Internal IP', key: 'address', width: 140, render: (_value, node) => nodeAddress(node) },
           { title: 'CPU', key: 'cpu', width: 76, render: (_value, node) => String(record(node.status).capacity?.cpu || '—') },
-          { title: '内存', key: 'memory', width: 122, render: (_value, node) => String(record(node.status).capacity?.memory || '—') },
+          { title: msg('内存'), key: 'memory', width: 122, render: (_value, node) => String(record(node.status).capacity?.memory || '—') },
           {
-            title: '可调度',
+            title: msg('可调度'),
             key: 'schedulable',
             width: 88,
-            render: (_value, node) => (record(node.spec).unschedulable ? '禁止' : '允许'),
+            render: (_value, node) => (record(node.spec).unschedulable ? msg('禁止') : msg('允许')),
           },
           {
-            title: '操作',
+            title: msg('操作'),
             key: 'actions',
             width: 252,
             fixed: 'right',
             render: (_value, node) => (
               <Space size={compact ? 10 : 0} className={compact ? '[&_.ant-btn]:!px-0' : undefined} wrap>
                 <Button type="link" size="small" disabled={!!draining} onClick={() => onToggleNode(node)}>
-                  {record(node.spec).unschedulable ? '恢复调度' : '禁止调度'}
+                  {record(node.spec).unschedulable ? msg('恢复调度') : msg('禁止调度')}
                 </Button>
                 <Button type="link" size="small" disabled={!!draining} onClick={() => onDrainNode(node)}>
-                  平滑迁移
+                  {msg('平滑迁移')}
                 </Button>
                 <Button type="link" size="small" icon={<FileCode2 size={13} />} onClick={() => onOpenYaml(node, nodeDefinition)}>
                   YAML
@@ -541,29 +582,29 @@ function ClusterResourceTable({
       : tab === 'storageclass'
         ? [
             {
-              title: '存储类别',
+              title: msg('存储类别'),
               key: 'name',
               render: (_value, resource) => (
                 <Space wrap>
                   <strong>{resource.metadata.name}</strong>
-                  {isDefaultStorageClass(resource) ? <Tag>默认</Tag> : null}
+                  {isDefaultStorageClass(resource) ? <Tag>{msg('默认')}</Tag> : null}
                 </Space>
               ),
             },
             { title: 'Provisioner', key: 'provisioner', render: (_value, resource) => String(record(resource).provisioner || '—') },
-            { title: '回收策略', key: 'reclaim', render: (_value, resource) => String(record(resource).reclaimPolicy || '—') },
-            { title: '绑定模式', key: 'binding', render: (_value, resource) => String(record(resource).volumeBindingMode || '—') },
+            { title: msg('回收策略'), key: 'reclaim', render: (_value, resource) => String(record(resource).reclaimPolicy || '—') },
+            { title: msg('绑定模式'), key: 'binding', render: (_value, resource) => String(record(resource).volumeBindingMode || '—') },
             {
-              title: '创建时间',
+              title: msg('创建时间'),
               key: 'created',
               width: 170,
               render: (_value, resource) => formatDate(resource.metadata.creationTimestamp),
             },
           ]
         : [
-            { title: '持久卷', key: 'name', render: (_, resource) => resource.metadata.name },
+            { title: msg('持久卷'), key: 'name', render: (_, resource) => resource.metadata.name },
             {
-              title: '状态',
+              title: msg('状态'),
               key: 'phase',
               width: 100,
               render: (_value, resource) => (
@@ -571,13 +612,13 @@ function ClusterResourceTable({
               ),
             },
             {
-              title: '容量',
+              title: msg('容量'),
               key: 'capacity',
               width: 110,
               render: (_value, resource) => String(record(record(resource.spec).capacity).storage || '—'),
             },
             {
-              title: '存储类别',
+              title: msg('存储类别'),
               key: 'class',
               render: (_, resource) =>
                 resource.spec?.storageClassName ? (
@@ -599,9 +640,9 @@ function ClusterResourceTable({
                   '—'
                 ),
             },
-            { title: '访问模式', key: 'access', render: (_value, resource) => repeatLabel(record(resource.spec).accessModes) },
+            { title: msg('访问模式'), key: 'access', render: (_value, resource) => repeatLabel(record(resource.spec).accessModes) },
             {
-              title: '绑定声明',
+              title: msg('绑定声明'),
               key: 'claim',
               render: (_, resource) => {
                 const claim = record(resource.spec?.claimRef)
@@ -666,13 +707,13 @@ function ClusterResourceTable({
             className="max-w-full !h-auto !whitespace-normal"
             onClick={() => void ctx.router.navigate('/platform/cluster/' + encodeURIComponent(cluster) + '/storageclass')}
           >
-            清除存储类别筛选 · {targetClass}
+            {msg('清除存储类别筛选 ·')} {targetClass}
           </Button>
         )}
         <Server size={14} />
         <Typography.Text type="secondary">
-          {BUILTIN_TABS.find((item) => item.key === tab)?.label} · 已加载 {query.data?.items.length || 0} /{' '}
-          {query.data?.total ?? '总数未知'} 项
+          {BUILTIN_TABS.find((item) => item.key === tab)?.label} {msg('· 已加载')} {query.data?.items.length || 0} /{' '}
+          {query.data?.total ?? msg('总数未知')} {msg('项')}
         </Typography.Text>
       </Space>
       <Table

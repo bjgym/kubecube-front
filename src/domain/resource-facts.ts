@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { KubeResource } from '@/types/api'
 
 function record(value: unknown): Record<string, any> {
@@ -36,12 +37,18 @@ export function replicaProgress(resource: KubeResource, daemon = false) {
   const ready = daemon ? status.numberReady : (status.readyReplicas ?? status.availableReplicas)
   const current = daemon ? status.currentNumberScheduled : status.replicas
   const state =
-    desired == null || (daemon && ready == null) ? '待确认' : desired === 0 ? '已缩至零' : ready === desired ? '运行正常' : '副本未就绪'
+    desired == null || (daemon && ready == null)
+      ? msg('待确认')
+      : desired === 0
+        ? msg('已缩至零')
+        : ready === desired
+          ? msg('运行正常')
+          : msg('副本未就绪')
   return { ready: ready ?? (daemon ? '—' : 0), desired: desired ?? '—', current, state }
 }
 export function replicaLabel(resource: KubeResource, daemon = false) {
   const progress = replicaProgress(resource, daemon)
-  return `${progress.state} · ${progress.ready}/${progress.desired}${progress.current != null ? ' · 当前 ' + progress.current : ''}`
+  return `${progress.state} · ${progress.ready}/${progress.desired}${progress.current != null ? ' ' + msg('· 当前') + ' ' + progress.current : ''}`
 }
 
 export interface Fact {
@@ -91,48 +98,49 @@ export function workloadFacts(resource: KubeResource, key: string): Fact[] {
   if (key === 'deployments' || key === 'statefulsets' || key === 'daemonsets') {
     const { ready, desired, current } = replicaProgress(resource, key === 'daemonsets')
     const available = text(status.availableReplicas ?? status.numberAvailable)
-    facts.push({ key: 'replicas', label: '就绪 / 期望副本', value: `${ready} / ${desired}` })
-    if (current != null) facts.push({ key: 'current', label: key === 'daemonsets' ? '当前节点' : '当前副本', value: String(current) })
-    if (available) facts.push({ key: 'available', label: '可用副本', value: available })
+    facts.push({ key: 'replicas', label: msg('就绪 / 期望副本'), value: `${ready} / ${desired}` })
+    if (current != null)
+      facts.push({ key: 'current', label: key === 'daemonsets' ? msg('当前节点') : msg('当前副本'), value: String(current) })
+    if (available) facts.push({ key: 'available', label: msg('可用副本'), value: available })
     const strategy = record(spec.strategy || spec.updateStrategy)
     if (strategy.type)
       facts.push({
         key: 'strategy',
-        label: '更新策略',
+        label: msg('更新策略'),
         value: String(strategy.type),
       })
-    if (selectorText) facts.push({ key: 'selector', label: '选择器', value: selectorText })
+    if (selectorText) facts.push({ key: 'selector', label: msg('选择器'), value: selectorText })
   }
 
   if (key === 'jobs') {
-    facts.push({ key: 'job', label: '任务状态', value: jobPhase(resource) })
+    facts.push({ key: 'job', label: msg('任务状态'), value: jobPhase(resource) })
     facts.push({
       key: 'succeeded',
-      label: '完成 / 目标',
+      label: msg('完成 / 目标'),
       value: `${text(status.succeeded) || '0'} / ${text(spec.completions) || '—'}`,
     })
     facts.push({
       key: 'failed',
-      label: '失败',
-      value: `${text(status.failed) || '0'}${Number(spec.backoffLimit ?? 0) ? `（重试上限 ${spec.backoffLimit}）` : ''}`,
+      label: msg('失败'),
+      value: `${text(status.failed) || '0'}${Number(spec.backoffLimit ?? 0) ? msg('（重试上限 {{0}}）', spec.backoffLimit) : ''}`,
     })
     const active = text(status.active)
-    if (active) facts.push({ key: 'active', label: '执行中', value: active })
+    if (active) facts.push({ key: 'active', label: msg('执行中'), value: active })
   }
 
   if (key === 'cronjobs') {
-    facts.push({ key: 'schedule', label: '调度规则', value: text(spec.schedule) || '—' })
-    facts.push({ key: 'suspend', label: '暂停', value: spec.suspend ? '是' : '否' })
-    if (status.lastScheduleTime) facts.push({ key: 'last', label: '最近调度', value: String(status.lastScheduleTime) })
-    if (status.lastSuccessfulTime) facts.push({ key: 'success', label: '最近成功', value: String(status.lastSuccessfulTime) })
+    facts.push({ key: 'schedule', label: msg('调度规则'), value: text(spec.schedule) || '—' })
+    facts.push({ key: 'suspend', label: msg('暂停'), value: spec.suspend ? msg('是') : msg('否') })
+    if (status.lastScheduleTime) facts.push({ key: 'last', label: msg('最近调度'), value: String(status.lastScheduleTime) })
+    if (status.lastSuccessfulTime) facts.push({ key: 'success', label: msg('最近成功'), value: String(status.lastSuccessfulTime) })
   }
 
   if (key === 'pods') {
     const qos = text(status.qosClass)
     if (qos) facts.push({ key: 'qos', label: 'QoS', value: qos })
-    if (spec.nodeName || status.nodeName) facts.push({ key: 'node', label: '节点', value: String(spec.nodeName || status.nodeName) })
+    if (spec.nodeName || status.nodeName) facts.push({ key: 'node', label: msg('节点'), value: String(spec.nodeName || status.nodeName) })
     if (status.podIP) facts.push({ key: 'ip', label: 'Pod IP', value: String(status.podIP) })
-    if (status.phase) facts.push({ key: 'phase', label: '阶段', value: String(status.phase) })
+    if (status.phase) facts.push({ key: 'phase', label: msg('阶段'), value: String(status.phase) })
   }
 
   return facts
@@ -145,9 +153,9 @@ export function serviceFacts(resource: KubeResource): Fact[] {
     .map(([label, value]) => `${label}=${value}`)
     .join(', ')
   return [
-    { key: 'type', label: '服务类型', value: text(spec.type) || 'ClusterIP' },
+    { key: 'type', label: msg('服务类型'), value: text(spec.type) || 'ClusterIP' },
     { key: 'clusterIP', label: 'ClusterIP', value: text(spec.clusterIP) || '—' },
-    ...(selector ? [{ key: 'selector', label: '选择器', value: selector }] : []),
+    ...(selector ? [{ key: 'selector', label: msg('选择器'), value: selector }] : []),
   ]
 }
 
@@ -157,12 +165,12 @@ export function pvcFacts(resource: KubeResource): Fact[] {
   const status = record(resource.status)
   const phases = Array.isArray(status.accessModes) ? status.accessModes.map(String).join(', ') : ''
   return [
-    { key: 'volume', label: '绑定 PV', value: text(spec.volumeName) || '—' },
-    { key: 'requested', label: '申请容量', value: text(record(spec.resources).requests?.storage) || '—' },
-    { key: 'capacity', label: '实际容量', value: text(record(status.capacity).storage) || '待确认' },
-    { key: 'phase', label: '状态', value: text(status.phase) || '—' },
-    { key: 'accessMode', label: '访问模式', value: spec.accessModes?.join('、') || '—' },
-    ...(phases ? [{ key: 'resolvedModes', label: '卷模式', value: `${text(status.volumeMode) || 'Filesystem'} · ${phases}` }] : []),
+    { key: 'volume', label: msg('绑定 PV'), value: text(spec.volumeName) || '—' },
+    { key: 'requested', label: msg('申请容量'), value: text(record(spec.resources).requests?.storage) || '—' },
+    { key: 'capacity', label: msg('实际容量'), value: text(record(status.capacity).storage) || msg('待确认') },
+    { key: 'phase', label: msg('状态'), value: text(status.phase) || '—' },
+    { key: 'accessMode', label: msg('访问模式'), value: spec.accessModes?.join(msg('、')) || '—' },
+    ...(phases ? [{ key: 'resolvedModes', label: msg('卷模式'), value: `${text(status.volumeMode) || 'Filesystem'} · ${phases}` }] : []),
   ]
 }
 
@@ -173,17 +181,17 @@ export function configFacts(resource: KubeResource, key: string): Fact[] {
   if (key === 'configmaps') {
     const keys = Object.keys(record(root.data))
     return [
-      { key: 'keys', label: '键数量', value: String(keys.length) },
-      { key: 'immutable', label: '不可变', value: immutability ? '是' : '否' },
+      { key: 'keys', label: msg('键数量'), value: String(keys.length) },
+      { key: 'immutable', label: msg('不可变'), value: immutability ? msg('是') : msg('否') },
     ]
   }
   if (key === 'secrets') {
     const type = text(root.type)
     const keys = Object.keys(record(root.data))
     return [
-      { key: 'type', label: '类型', value: type || 'Opaque' },
-      { key: 'keys', label: '键数量', value: String(keys.length) },
-      ...(immutability ? [{ key: 'immutable', label: '不可变', value: '是' }] : []),
+      { key: 'type', label: msg('类型'), value: type || 'Opaque' },
+      { key: 'keys', label: msg('键数量'), value: String(keys.length) },
+      ...(immutability ? [{ key: 'immutable', label: msg('不可变'), value: msg('是') }] : []),
     ]
   }
   return []
@@ -198,9 +206,9 @@ export function ingressFacts(resource: KubeResource): Fact[] {
   const tls = Array.isArray(spec.tls) ? spec.tls.length : 0
   return [
     { key: 'class', label: 'Ingress Class', value: text(spec.ingressClassName) || '—' },
-    { key: 'hosts', label: '域名', value: hosts.length ? hosts.join(', ') : '—' },
-    { key: 'paths', label: '路径数量', value: String(paths) },
-    { key: 'tls', label: 'TLS 条目', value: String(tls) },
+    { key: 'hosts', label: msg('域名'), value: hosts.length ? hosts.join(', ') : '—' },
+    { key: 'paths', label: msg('路径数量'), value: String(paths) },
+    { key: 'tls', label: msg('TLS 条目'), value: String(tls) },
   ]
 }
 
@@ -228,7 +236,7 @@ export function containerResources(container: Record<string, any>): string {
   const limits = record(record(container.resources).limits)
   const cpu = `${text(requests.cpu) || '—'} / ${text(limits.cpu) || '—'}`
   const memory = `${text(requests.memory) || '—'} / ${text(limits.memory) || '—'}`
-  return `CPU ${cpu} · 内存 ${memory}`
+  return msg('CPU {{0}} · 内存 {{1}}', cpu, memory)
 }
 
 export { quantity as quantityValue }

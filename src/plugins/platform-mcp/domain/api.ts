@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { createPlatformMcpTransport, type PlatformMcpTransport } from './transport'
 import type {
   PlatformMcpCapabilityList,
@@ -43,7 +44,7 @@ export class PlatformMcpApi {
       data: input,
     })
     if (!answer || typeof answer.token !== 'string' || answer.token === '') {
-      throw new Error('平台 MCP 授权已创建，但响应缺少一次性令牌')
+      throw new Error(msg('平台 MCP 授权已创建，但响应缺少一次性令牌'))
     }
     return answer
   }
@@ -53,7 +54,7 @@ export class PlatformMcpApi {
       url: `${base}/grants/${encodeURIComponent(id)}/revoke`,
       method: 'POST',
     })
-    if (!answer?.grant) throw new Error('平台 MCP 授权吊销响应缺少授权记录')
+    if (!answer?.grant) throw new Error(msg('平台 MCP 授权吊销响应缺少授权记录'))
     return answer.grant
   }
 

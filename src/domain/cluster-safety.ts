@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { parse } from 'yaml'
 import type { KubeResource } from '@/types/api'
 type ContextEntry = { name: string; context?: { cluster?: string; namespace?: string } }
@@ -7,7 +8,7 @@ export function kubeTarget(input: string) {
   try {
     value = parse(input)
   } catch {
-    throw new Error('KubeConfig 解析失败，请检查 YAML 格式')
+    throw new Error(msg('KubeConfig 解析失败，请检查 YAML 格式'))
   }
   if (
     !input.trim() ||
@@ -16,12 +17,12 @@ export function kubeTarget(input: string) {
     !Array.isArray(value.contexts) ||
     !Array.isArray(value.clusters)
   )
-    throw new Error('请选择有效的 KubeConfig，需要 v1 Config、集群与上下文')
+    throw new Error(msg('请选择有效的 KubeConfig，需要 v1 Config、集群与上下文'))
   const active = value['current-context']
   const selected = value.contexts.find((item: ContextEntry) => item?.name === active)?.context
   const address = value.clusters.find((item: ServerEntry) => item?.name === selected?.cluster)?.cluster?.server
   if (!active || !selected?.cluster || typeof address !== 'string' || !/^https?:\/\//i.test(address) || !URL.canParse(address))
-    throw new Error('请核对当前上下文及其集群服务地址')
+    throw new Error(msg('请核对当前上下文及其集群服务地址'))
   const endpoint = new URL(address)
   return {
     active: String(active),
@@ -48,10 +49,12 @@ export function nodeInputError(input: string, taints = false) {
     const parts = line.split(':')
     const [key, ...values] = parts[0]!.split('=')
     const effect = parts[1]?.trim() || 'NoSchedule'
-    if (!key?.trim() || values.length > 1 || (!taints && parts.length !== 1) || parts.length > 2) return '第 ' + (i + 1) + ' 行格式错误'
-    if (taints && !['NoSchedule', 'PreferNoSchedule', 'NoExecute'].includes(effect)) return '第 ' + (i + 1) + ' 行的调度效果无效'
+    if (!key?.trim() || values.length > 1 || (!taints && parts.length !== 1) || parts.length > 2)
+      return msg('第') + ' ' + (i + 1) + (' ' + msg('行格式错误'))
+    if (taints && !['NoSchedule', 'PreferNoSchedule', 'NoExecute'].includes(effect))
+      return msg('第') + ' ' + (i + 1) + (' ' + msg('行的调度效果无效'))
     const id = key.trim() + (taints ? ':' + effect : '')
-    if (seen.has(id)) return '第 ' + seen.get(id) + '、' + (i + 1) + ' 行重复 · ' + id
+    if (seen.has(id)) return msg('第') + ' ' + seen.get(id) + msg('、') + (i + 1) + (' ' + msg('行重复 ·') + ' ') + id
     seen.set(id, i + 1)
   }
   return ''

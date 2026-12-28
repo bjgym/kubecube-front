@@ -2,6 +2,8 @@
 
 ## Fix
 
+- Switching between English and Chinese updates the open console page, menus, table headings, dialogs and browser tab title. Resource names, logs and other user or server data keep their original text.
+
 - In 组规则 → 操作上限, search by the displayed operation name or its API value. Both 重启 and `restart` find the same operation.
 
 - The AI working environment dialog shows the default model and its source. Users can choose another available model and see it in the environment list. Deploy the matching AgentEnv API first. Check that switching templates or namespaces clears a manual model selection and that a workspace with no models blocks creation.

@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { Alert, Button, Empty, Spin, Tag } from 'antd'
 import { Inbox } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -56,7 +57,7 @@ function StateFrame({ minHeight, children, className }: { minHeight?: number; ch
   )
 }
 
-export function LoadingState({ text = '正在加载', minHeight }: { text?: ReactNode; minHeight?: number }) {
+export function LoadingState({ text = msg('正在加载'), minHeight }: { text?: ReactNode; minHeight?: number }) {
   return (
     <StateFrame minHeight={minHeight}>
       <Spin />
@@ -70,7 +71,7 @@ export function LoadingState({ text = '正在加载', minHeight }: { text?: Reac
  * names the reason and offers a retry rather than clearing the screen.
  */
 export function ErrorState({
-  title = '加载失败',
+  title = msg('加载失败'),
   description,
   tone = 'danger',
   onRetry,
@@ -88,6 +89,8 @@ export function ErrorState({
   /** Positioning only — the alert owns its own colour and spacing. */
   className?: string
 }) {
+  const msg = useMessage()
+
   return (
     <div style={minHeight === undefined ? undefined : { minHeight }} className={cn(minHeight === undefined && 'py-3', className)}>
       <Alert
@@ -98,7 +101,7 @@ export function ErrorState({
         action={
           retryable && onRetry ? (
             <Button size="small" onClick={onRetry}>
-              重试
+              {msg('重试')}
             </Button>
           ) : undefined
         }
@@ -112,7 +115,7 @@ export function ErrorState({
  * appear; `action` is the way there.
  */
 export function EmptyState({
-  text = '暂无数据',
+  text = msg('暂无数据'),
   hint,
   action,
   minHeight,

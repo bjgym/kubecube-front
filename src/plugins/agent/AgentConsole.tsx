@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import type { Context } from '@deepseek-ai/cordis'
 import { Alert, Typography } from 'antd'
 import { useEffect } from 'react'
@@ -58,6 +59,8 @@ export function AgentConsole({
    */
   scopeReady?: boolean
 }) {
+  const msg = useMessage()
+
   const auth = useAuthState()
   const manager = isAgentManager(auth.identities)
   const reviewerOnly = Boolean(auth.identities?.reviewer && !manager)
@@ -107,7 +110,7 @@ export function AgentConsole({
     navigate(surface ? agentTabPath(tab, search, updates) : agentConsolePath(search, { tab, ...updates }))
   }
 
-  if (legacyLink) return <LoadingState text={requestedTab === 'sessions' ? '正在打开会话管理' : '正在打开资源组'} />
+  if (legacyLink) return <LoadingState text={requestedTab === 'sessions' ? msg('正在打开会话管理') : msg('正在打开资源组')} />
 
   if ((selection || activeTab === 'groups') && clusterReady && !grainUnsupportedTab) {
     return (
@@ -128,52 +131,52 @@ export function AgentConsole({
   }
 
   const descriptions: Record<AgentTab, string> = {
-    groups: '用资源组限定 AI 可读取的对象范围。',
-    policies: '按部署环境配置变更单的审批人数。',
+    groups: msg('用资源组限定 AI 可读取的对象范围。'),
+    policies: msg('按部署环境配置变更单的审批人数。'),
     sessions: restricted
-      ? '选择资源组，管理只读会话和 AI 接入配置。'
+      ? msg('选择资源组，管理只读会话和 AI 接入配置。')
       : manager
-        ? '创建租户级、项目级或资源组级会话，配置权限并签发接入配置。'
-        : '创建并接入自己的会话，配置默认审批、资源类型规则与具体资源例外。',
+        ? msg('创建租户级、项目级或资源组级会话，配置权限并签发接入配置。')
+        : msg('创建并接入自己的会话，配置默认审批、资源类型规则与具体资源例外。'),
     approvals: reviewerOnly
-      ? '处理自己会话的申请和其他所有者转交给你的读取权限申请。'
-      : '核对 AI 请求的范围与操作。有权限时可以直接决定，缺少权限时由你选择是否向管理员申请。',
+      ? msg('处理自己会话的申请和其他所有者转交给你的读取权限申请。')
+      : msg('核对 AI 请求的范围与操作。有权限时可以直接决定，缺少权限时由你选择是否向管理员申请。'),
   }
 
   return (
     <section className="min-w-0 [overflow-wrap:anywhere]" data-testid="agent-console">
       <PageHeader
-        title="智能体申请中心"
+        title={msg('智能体申请中心')}
         description={
           <>
             {descriptions[activeTab]}
             {clusterReady ? (
               <span className="mt-1 block">
-                当前范围{' '}
+                {msg('当前范围')}{' '}
                 <Typography.Text className="inline-block max-w-full" code>
                   {scope.cluster}
                 </Typography.Text>
                 <span className="text-ink-weak"> / </span>
                 {allNamespaces ? (
                   <>
-                    <Typography.Text strong>全部空间</Typography.Text>
+                    <Typography.Text strong>{msg('全部空间')}</Typography.Text>
                   </>
                 ) : scope.namespace ? (
                   <Typography.Text className="inline-block max-w-full" code>
                     {scope.namespace}
                   </Typography.Text>
                 ) : (
-                  '未选择空间。'
+                  msg('未选择空间。')
                 )}
               </span>
             ) : restricted ? (
-              ' 资源组与只读会话需要先在页面顶部选择集群。'
+              ' ' + msg('资源组与只读会话需要先在页面顶部选择集群。')
             ) : manager ? (
-              ' 资源组需要先在页面顶部选择集群；审批与策略可直接查看。'
+              ' ' + msg('资源组需要先在页面顶部选择集群；审批与策略可直接查看。')
             ) : reviewerOnly ? (
-              ' 权限申请和修改申请可直接查看，无需先选择集群。'
+              ' ' + msg('权限申请和修改申请可直接查看，无需先选择集群。')
             ) : (
-              ' 权限申请和修改申请可直接查看。管理资源组和会话审批策略需要先选择集群。'
+              ' ' + msg('权限申请和修改申请可直接查看。管理资源组和会话审批策略需要先选择集群。')
             )}
           </>
         }
@@ -190,13 +193,13 @@ export function AgentConsole({
             <Alert
               type="warning"
               showIcon
-              title="请先选择集群"
+              title={msg('请先选择集群')}
               description={
                 restricted
-                  ? '资源组与只读会话需要先在页面顶部的范围选择器中选择集群；选择后可查看该空间或全部空间。'
+                  ? msg('资源组与只读会话需要先在页面顶部的范围选择器中选择集群；选择后可查看该空间或全部空间。')
                   : manager
-                    ? '资源组需要先在页面顶部的范围选择器中选择集群；选择后可查看该空间或全部空间；审批与策略可直接查看。'
-                    : '请先选择集群再查看资源组与会话审批策略。权限申请和修改申请可直接查看。'
+                    ? msg('资源组需要先在页面顶部的范围选择器中选择集群；选择后可查看该空间或全部空间；审批与策略可直接查看。')
+                    : msg('请先选择集群再查看资源组与会话审批策略。权限申请和修改申请可直接查看。')
               }
             />
           ) : null}

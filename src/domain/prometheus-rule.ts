@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { emptyNormalRule, normalRuleExpression, parseExtendInfo, type NormalRule } from './alert-rule'
 
 export interface RuleKeyValue {
@@ -130,10 +131,10 @@ export function rulePairs(raw: string | undefined, rows: RuleKeyValue[], owned: 
     if (!line.trim()) continue
     const eq = line.indexOf('=')
     const key = line.slice(0, eq).trim()
-    const prefix = label + ' 第 ' + (i + 1) + ' 行'
-    if (eq <= 0 || !key) throw new Error(prefix + ' 请按 key=value 输入')
-    if (owned.includes(key)) throw new Error(prefix + ' 的 ' + key + ' 已由专用字段管理，请在该字段修改')
-    if (seen.has(key)) throw new Error(prefix + ' 重复键 ' + key + '，将覆盖前值，请只保留一项')
+    const prefix = label + (' ' + msg('第') + ' ') + (i + 1) + (' ' + msg('行'))
+    if (eq <= 0 || !key) throw new Error(prefix + (' ' + msg('请按 key=value 输入')))
+    if (owned.includes(key)) throw new Error(prefix + (' ' + msg('的') + ' ') + key + (' ' + msg('已由专用字段管理，请在该字段修改')))
+    if (seen.has(key)) throw new Error(prefix + (' ' + msg('重复键') + ' ') + key + msg('，将覆盖前值，请只保留一项'))
     pairs.push([key, line.slice(eq + 1)])
     seen.add(key)
   }
@@ -147,32 +148,33 @@ export function changedRuleGroups(initial: EditableGroup[], current: EditableGro
   for (const before of initial) {
     const after = current.find((item) => item.id === before.id)
     if (!after) {
-      changes.push('已移除规则组 ' + before.name)
+      changes.push(msg('已移除规则组') + ' ' + before.name)
       continue
     }
     if (JSON.stringify(before) === JSON.stringify(after)) continue
     const fields: string[] = []
-    if (before.name !== after.name) fields.push('名称 ' + before.name + ' → ' + after.name)
-    if (before.interval !== after.interval) fields.push('间隔 ' + (before.interval || '默认') + ' → ' + (after.interval || '默认'))
-    if (before.rules.length !== after.rules.length) fields.push('数量 ' + before.rules.length + ' → ' + after.rules.length)
+    if (before.name !== after.name) fields.push(msg('名称') + ' ' + before.name + ' → ' + after.name)
+    if (before.interval !== after.interval)
+      fields.push(msg('间隔') + ' ' + (before.interval || msg('默认')) + ' → ' + (after.interval || msg('默认')))
+    if (before.rules.length !== after.rules.length) fields.push(msg('数量') + ' ' + before.rules.length + ' → ' + after.rules.length)
     const rules = after.rules.filter((r) => JSON.stringify(r) !== JSON.stringify(before.rules.find((old) => old.id === r.id)))
-    if (rules.length) fields.push('已编辑规则 ' + rules.map((r) => r.name || '未命名').join('、'))
-    changes.push('组 ' + before.name + ' · ' + fields.join(' · '))
+    if (rules.length) fields.push(msg('已编辑规则') + ' ' + rules.map((r) => r.name || msg('未命名')).join(msg('、')))
+    changes.push(msg('组') + ' ' + before.name + ' · ' + fields.join(' · '))
   }
-  for (const group of current) if (!initial.some((item) => item.id === group.id)) changes.push('新增组 ' + group.name)
+  for (const group of current) if (!initial.some((item) => item.id === group.id)) changes.push(msg('新增组') + ' ' + group.name)
   return changes
 }
 
 /** Builds the PrometheusRule spec, keeping a group's interval and a rule's metadata. */
 export function prometheusRuleSpec(groups: EditableGroup[]): { groups: Array<Record<string, unknown>> } {
-  if (groups.some((group) => !group.name.trim())) throw new Error('规则组名称不能为空')
+  if (groups.some((group) => !group.name.trim())) throw new Error(msg('规则组名称不能为空'))
   return {
     groups: groups.map((group) => ({
       name: group.name.trim(),
       ...(group.interval.trim() ? { interval: group.interval.trim() } : {}),
       rules: group.rules.map((rule) => {
         const expr = rule.kind === 'alert' && rule.mode === 'normal' ? normalRuleExpression(rule.normal) : rule.expr.trim()
-        if (!rule.name.trim() || !expr.trim()) throw new Error(`规则“${rule.name || group.name}”缺少名称或表达式`)
+        if (!rule.name.trim() || !expr.trim()) throw new Error(msg('规则“{{0}}”缺少名称或表达式', rule.name || group.name))
         const labels = rulePairs(rule.labelsText, rule.labels, rule.kind === 'alert' ? ['severity'] : [], 'Labels')
         const annotations: Record<string, string> = {
           ...(rule.kind === 'alert' && rule.summary.trim() ? { summary: rule.summary.trim() } : {}),

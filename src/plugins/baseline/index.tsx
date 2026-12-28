@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Boxes, FolderKanban, Package, Workflow } from 'lucide-react'
 import { useMemo } from 'react'
@@ -24,9 +25,33 @@ const baselineViews: Array<{
   path: string
   order: number
 }> = [
-  { view: 'projects', label: '项目库', icon: Package, path: BASELINE_PROJECTS_PATH, order: 10 },
-  { view: 'applications', label: '应用编排', icon: Workflow, path: BASELINE_APPLICATIONS_PATH, order: 20 },
-  { view: 'environments', label: '应用环境', icon: Boxes, path: BASELINE_ENVIRONMENTS_PATH, order: 30 },
+  {
+    view: 'projects',
+    get label() {
+      return msg('项目库')
+    },
+    icon: Package,
+    path: BASELINE_PROJECTS_PATH,
+    order: 10,
+  },
+  {
+    view: 'applications',
+    get label() {
+      return msg('应用编排')
+    },
+    icon: Workflow,
+    path: BASELINE_APPLICATIONS_PATH,
+    order: 20,
+  },
+  {
+    view: 'environments',
+    get label() {
+      return msg('应用环境')
+    },
+    icon: Boxes,
+    path: BASELINE_ENVIRONMENTS_PATH,
+    order: 30,
+  },
 ]
 
 function BaselineStandalonePage({ ctx, view }: { ctx: Context; view: BaselineView }) {
@@ -68,7 +93,7 @@ export const baselinePlugin: Plugin.Object<void> = {
       id: 'ctrl-baseline',
       order: 24,
       area: 'workspace',
-      component: (navProps) => <NavGroup navProps={navProps} label="基准环境" icon={FolderKanban} />,
+      component: (navProps) => <NavGroup navProps={navProps} label={msg('基准环境')} icon={FolderKanban} />,
     })
 
     for (const item of baselineViews) {

@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 // Write/deletion outcome states (implementation plan §8.4). The HTTP status never decides
 // what happened: the response body says it, and the UI renders that machine state verbatim.
 // `unknown` must never be presented as success or as "not written".
@@ -21,9 +22,9 @@ import type {
 
 /** A missing side of an external IP change is an empty set. All ports has its own sentinel. */
 export function externalPortLabel(ports: PortRange[]) {
-  if (!ports.length) return '无'
-  if (ports.some((port) => port.from === 0 && port.to === 65535)) return '全部端口'
-  return ports.map(formatPortRange).join('、')
+  if (!ports.length) return msg('无')
+  if (ports.some((port) => port.from === 0 && port.to === 65535)) return msg('全部端口')
+  return ports.map(formatPortRange).join(msg('、'))
 }
 
 function permits(before: PortRange[], after: PortRange[]) {
@@ -116,9 +117,9 @@ export function previewBlockReasons(preview: ImpactResponse, request: ImpactRequ
   }
   const { operation } = request
   if (!preview.candidateDigest || !preview.effectiveCandidateDigest || !preview.semanticInputDigest || !preview.impactDigest)
-    reasons.push('预览缺少必要摘要，请重新预览。')
+    reasons.push(msg('预览缺少必要摘要，请重新预览。'))
   if (operation !== 'delete' && (!preview.commitObjectDigest || !matches(preview.commitObject)))
-    reasons.push('预览缺少完整提交对象或对象与目标不一致。')
+    reasons.push(msg('预览缺少完整提交对象或对象与目标不一致。'))
   if (
     operation !== 'create' &&
     (!preview.targetObjectDigest ||
@@ -128,7 +129,7 @@ export function previewBlockReasons(preview: ImpactResponse, request: ImpactRequ
       preview.targetUID !== request.editorTargetUID ||
       preview.targetResourceVersion !== request.editorTargetResourceVersion)
   ) {
-    reasons.push('预览没有匹配的变更前对象和版本，请重新读取策略。')
+    reasons.push(msg('预览没有匹配的变更前对象和版本，请重新读取策略。'))
   }
   return reasons
 }
@@ -157,15 +158,15 @@ export function describeWriteOutcome(response: WriteResponse, operation: Operati
   }
   if (response.writeState === 'not-written') {
     const reason = typeof response.details.reason === 'string' ? classifyFailure(response.details) : undefined
-    return { ...base, tone: 'danger', title: '未写入', message: reason?.message || '服务端明确拒绝本次变更。' }
+    return { ...base, tone: 'danger', title: msg('未写入'), message: reason?.message || msg('服务端明确拒绝本次变更。') }
   }
   if (operation === 'delete') {
     if (response.writeState !== 'written' || !['deleted', 'deletion-accepted'].includes(response.deletionState))
       return {
         ...base,
         tone: 'danger',
-        title: '删除结果未知',
-        message: '无法确认删除是否完成，请刷新列表并读取目标对象确认。',
+        title: msg('删除结果未知'),
+        message: msg('无法确认删除是否完成，请刷新列表并读取目标对象确认。'),
         mustVerify: true,
         retryUnsafe: true,
       }
@@ -174,15 +175,15 @@ export function describeWriteOutcome(response: WriteResponse, operation: Operati
         return {
           ...base,
           tone: 'success',
-          title: '目标已删除',
-          message: '已通过读取确认目标对象不存在。',
+          title: msg('目标已删除'),
+          message: msg('已通过读取确认目标对象不存在。'),
         }
       case 'deletion-accepted':
         return {
           ...base,
           tone: 'info',
-          title: '删除已受理',
-          message: '删除请求已受理，但对象仍有 finalizer 或删除标记，当前仍然存在，请稍后确认。',
+          title: msg('删除已受理'),
+          message: msg('删除请求已受理，但对象仍有 finalizer 或删除标记，当前仍然存在，请稍后确认。'),
           mustVerify: true,
         }
     }
@@ -192,15 +193,15 @@ export function describeWriteOutcome(response: WriteResponse, operation: Operati
       return {
         ...base,
         tone: 'success',
-        title: '已写入',
-        message: '对象已按预览的有效对象写入，可重新读取列表确认。',
+        title: msg('已写入'),
+        message: msg('对象已按预览的有效对象写入，可重新读取列表确认。'),
       }
     case 'written-with-difference':
       return {
         ...base,
         tone: 'warning',
-        title: '已写入，但与预览存在差异',
-        message: '请求已经持久化，但服务端返回的对象与预览的有效对象不一致，请立即检查目标对象并人工确认。',
+        title: msg('已写入，但与预览存在差异'),
+        message: msg('请求已经持久化，但服务端返回的对象与预览的有效对象不一致，请立即检查目标对象并人工确认。'),
         mustVerify: true,
         retryUnsafe: true,
       }
@@ -208,8 +209,8 @@ export function describeWriteOutcome(response: WriteResponse, operation: Operati
       return {
         ...base,
         tone: 'danger',
-        title: '写入结果未知',
-        message: '请求可能已经到达服务端，但无法确认结果。不要重复提交，请先读取目标对象确认当前状态。',
+        title: msg('写入结果未知'),
+        message: msg('请求可能已经到达服务端，但无法确认结果。不要重复提交，请先读取目标对象确认当前状态。'),
         mustVerify: true,
         retryUnsafe: true,
       }

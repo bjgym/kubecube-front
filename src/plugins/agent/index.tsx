@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Alert } from 'antd'
 import { Boxes, ClipboardCheck, KeyRound, Shield, ShieldCheck } from 'lucide-react'
@@ -29,10 +30,42 @@ const AGENT_SURFACES: Array<{
   icon: typeof Boxes
   policy: { feature: 'mcp'; requiresManager?: boolean }
 }> = [
-  { tab: 'sessions', path: AGENT_SESSIONS_PATH, label: '会话管理', icon: KeyRound, policy: { feature: 'mcp' } },
-  { tab: 'groups', path: AGENT_GROUPS_PATH, label: '资源组', icon: Boxes, policy: { feature: 'mcp' } },
-  { tab: 'approvals', path: AGENT_APPROVALS_PATH, label: '审批', icon: ClipboardCheck, policy: { feature: 'mcp' } },
-  { tab: 'policies', path: AGENT_POLICIES_PATH, label: '策略', icon: Shield, policy: { feature: 'mcp', requiresManager: true } },
+  {
+    tab: 'sessions',
+    path: AGENT_SESSIONS_PATH,
+    get label() {
+      return msg('会话管理')
+    },
+    icon: KeyRound,
+    policy: { feature: 'mcp' },
+  },
+  {
+    tab: 'groups',
+    path: AGENT_GROUPS_PATH,
+    get label() {
+      return msg('资源组')
+    },
+    icon: Boxes,
+    policy: { feature: 'mcp' },
+  },
+  {
+    tab: 'approvals',
+    path: AGENT_APPROVALS_PATH,
+    get label() {
+      return msg('审批')
+    },
+    icon: ClipboardCheck,
+    policy: { feature: 'mcp' },
+  },
+  {
+    tab: 'policies',
+    path: AGENT_POLICIES_PATH,
+    get label() {
+      return msg('策略')
+    },
+    icon: Shield,
+    policy: { feature: 'mcp', requiresManager: true },
+  },
 ]
 
 /** The router's current location, so URL query state re-renders its readers. */
@@ -112,6 +145,8 @@ function AgentNavItem({ navProps, tab }: { navProps: NavMenuProps; tab: AgentTab
 
 /** Keep old session links working and select the requested group in the workspace. */
 function ResourceGroupDetailRoute({ ctx, namespace, name }: { ctx: Context; namespace: string; name: string }) {
+  const msg = useMessage()
+
   const scope = useScopeState()
   const { query } = useRouterLocation(ctx)
   const legacySessions = new URLSearchParams(query).get('focus') === 'sessions'
@@ -124,8 +159,8 @@ function ResourceGroupDetailRoute({ ctx, namespace, name }: { ctx: Context; name
       <Alert
         type="warning"
         showIcon
-        title="请先选择集群"
-        description="资源组在所选集群的空间内；请用页面顶部的范围选择器选择集群，或从资源组列表进入。"
+        title={msg('请先选择集群')}
+        description={msg('资源组在所选集群的空间内；请用页面顶部的范围选择器选择集群，或从资源组列表进入。')}
       />
     )
   }
@@ -141,7 +176,7 @@ export const agentPlugin: Plugin.Object<void> = {
       order: 91,
       area: 'workspace',
       label: '智能体申请中心',
-      component: (navProps) => <NavGroup navProps={navProps} label="智能体申请中心" icon={ShieldCheck} />,
+      component: (navProps) => <NavGroup navProps={navProps} label={msg('智能体申请中心')} icon={ShieldCheck} />,
     })
 
     AGENT_SURFACES.forEach((surface, index) => {

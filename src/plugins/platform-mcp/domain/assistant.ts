@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { agentGroupSessionsPath } from '@/plugins/agent/paths'
 import type { PlatformMcpGrant, PlatformMcpNavigation, PlatformMcpTool, PlatformMcpToolOutcome } from './types'
 
@@ -105,7 +106,7 @@ export const planPlatformAssistant: (input: AssistantPlannerInput) => AssistantI
   const explicit = parseToolCommand(text)
   if (explicit) {
     if (explicit.kind === 'invalid') return [{ kind: 'message', text: explicit.text }]
-    if (!names.has(explicit.tool)) return [{ kind: 'message', text: `当前平台没有提供工具 ${explicit.tool}。` }]
+    if (!names.has(explicit.tool)) return [{ kind: 'message', text: msg('当前平台没有提供工具 {{0}}。', explicit.tool) }]
     return [explicit]
   }
 
@@ -116,7 +117,9 @@ export const planPlatformAssistant: (input: AssistantPlannerInput) => AssistantI
   const lower = subject.toLowerCase()
   const matches = rules.filter((candidate) => names.has(candidate.tool) && candidate.test(subject, lower))
   if (matches.length > 1)
-    return [{ kind: 'message', text: '识别到多个查询目标，请在工具目录分别核对范围：' + matches.map((m) => m.tool).join('、') }]
+    return [
+      { kind: 'message', text: msg('识别到多个查询目标，请在工具目录分别核对范围：{{0}}', matches.map((m) => m.tool).join(msg('、'))) },
+    ]
   const rule = matches[0]
   if (rule && names.has(rule.tool)) {
     return [{ kind: 'tool', tool: rule.tool, arguments: rule.args(text) }]
@@ -125,7 +128,9 @@ export const planPlatformAssistant: (input: AssistantPlannerInput) => AssistantI
   return [
     {
       kind: 'message',
-      text: '我目前只能调用平台已声明的工具。可以试试“查看集群”“查看租户”“查看项目”“查看命名空间”“查看资源组”“查看权限申请”，或使用 /tool <工具名> <JSON 参数> 直接调用。',
+      text: msg(
+        '我目前只能调用平台已声明的工具。可以试试“查看集群”“查看租户”“查看项目”“查看命名空间”“查看资源组”“查看权限申请”，或使用 /tool <工具名> <JSON 参数> 直接调用。',
+      ),
     },
   ]
 }
@@ -153,7 +158,7 @@ export function toolLabel(tool: PlatformMcpTool | undefined, fallback: string): 
 
 export function describeToolOutcome(outcome: PlatformMcpToolOutcome): string {
   if (!outcome.ok) {
-    return `工具 ${outcome.tool} 执行失败：${outcome.error?.message || '平台拒绝了该调用'}`
+    return msg('工具 {{0}} 执行失败：{{1}}', outcome.tool, outcome.error?.message || msg('平台拒绝了该调用'))
   }
   const confirmation = confirmationOf(outcome.result)
   if (confirmation) return describeConfirmation(confirmation)
@@ -167,17 +172,17 @@ export function describeToolOutcome(outcome: PlatformMcpToolOutcome): string {
         return typeof name === 'string' ? name : ''
       })
       .filter(Boolean)
-    const named = names.length ? `：${names.slice(0, 5).join('、')}${names.length > 5 ? ' 等' : ''}` : ''
-    return `已返回 ${items.length} 项${named}。`
+    const named = names.length ? msg('：{{0}}{{1}}', names.slice(0, 5).join(msg('、')), names.length > 5 ? ' ' + msg('等') : '') : ''
+    return msg('已返回 {{0}} 项{{1}}。', items.length, named)
   }
   if (typeof result.user === 'string') {
-    return `当前平台用户：${result.user}${typeof result.mode === 'string' ? `（${result.mode}）` : ''}。`
+    return msg('当前平台用户：{{0}}{{1}}。', result.user, typeof result.mode === 'string' ? msg('（{{0}}）', result.mode) : '')
   }
   if (typeof result.path === 'string') {
-    return `目标页面 · ${typeof result.label === 'string' && result.label ? result.label : result.path}。`
+    return msg('目标页面 · {{0}}。', typeof result.label === 'string' && result.label ? result.label : result.path)
   }
   if (typeof outcome.result === 'string') return outcome.result
-  return '平台工具已返回结果。'
+  return msg('平台工具已返回结果。')
 }
 
 /**
@@ -223,8 +228,8 @@ export function assistantTarget(navigation: PlatformMcpNavigation | undefined, c
 }
 
 export function describeConfirmation(confirmation: PlatformConfirmation): string {
-  const what = confirmation.summary || confirmation.action || '该平台操作'
-  return `${what}需要人工确认，助手不会自行执行；请在控制台表单中核对并提交。`
+  const what = confirmation.summary || confirmation.action || msg('该平台操作')
+  return msg('{{0}}需要人工确认，助手不会自行执行；请在控制台表单中核对并提交。', what)
 }
 
 export function formatToolOutcomeDetail(outcome: PlatformMcpToolOutcome): string {
@@ -255,10 +260,10 @@ function parseToolCommand(text: string): Extract<AssistantIntent, { kind: 'tool'
   if (!rawArgs) return { kind: 'tool', tool, arguments: {} }
   try {
     const parsed = JSON.parse(rawArgs) as unknown
-    if (!isRecord(parsed)) return { kind: 'invalid', text: '工具参数必须是 JSON 对象。' }
+    if (!isRecord(parsed)) return { kind: 'invalid', text: msg('工具参数必须是 JSON 对象。') }
     return { kind: 'tool', tool, arguments: parsed }
   } catch {
-    return { kind: 'invalid', text: `工具参数不是有效 JSON。示例：/tool ${tool} {"name":"web"}` }
+    return { kind: 'invalid', text: msg('工具参数不是有效 JSON。示例：/tool {{0}} {"name":"web"}', tool) }
   }
 }
 
@@ -268,7 +273,7 @@ function navigationIntent(text: string, names: Set<string>): AssistantIntent | n
   if (!match) return null
   const path = match[1].replace(/[),，。;；]+$/, '')
   if (!isInternalConsolePath(path)) return null
-  return { kind: 'tool', tool: 'navigate', arguments: { path }, label: '打开控制台页面' }
+  return { kind: 'tool', tool: 'navigate', arguments: { path }, label: msg('打开控制台页面') }
 }
 
 function isInternalConsolePath(path: string): boolean {

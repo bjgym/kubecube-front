@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 // Logseer's response shape, normalized for the console.
 //
 // Two things a page must not get wrong live here: the hit list arrives under
@@ -122,7 +123,7 @@ export function normalizeHits(response: unknown): NormalizedLogs {
   const items = candidates.map((raw, index) => {
     const wrapper = record(raw)
     const source = record(wrapper._source || wrapper.source || wrapper)
-    const message = text(source.message ?? source.log ?? source.msg ?? wrapper.message) || '（空日志内容）'
+    const message = text(source.message ?? source.log ?? source.msg ?? wrapper.message) || msg('（空日志内容）')
     return {
       id: text(wrapper._id || wrapper.id || source.id) || `${index}-${message.slice(0, 16)}`,
       timestamp: timestampOf(source),

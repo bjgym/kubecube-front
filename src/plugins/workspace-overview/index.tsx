@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Alert, Button, Input, Select, Table, Tag, Tooltip, Typography } from 'antd'
@@ -33,7 +34,7 @@ interface OverviewData {
   namespaces: OverviewNamespace[]
   quotas: KubeResource[]
   quotaFailed: boolean
-  error: string | null
+  error: string[] | null
 }
 
 function clusterLabel(cluster: ClusterInfo): string {
@@ -41,7 +42,7 @@ function clusterLabel(cluster: ClusterInfo): string {
 }
 
 function resourceLabel(resource: KubeResource | undefined): string {
-  if (!resource) return '未选择'
+  if (!resource) return msg('未选择')
   const spec = resource.spec as Record<string, unknown> | undefined
   return String(spec?.displayName || resource.metadata.name)
 }
@@ -124,11 +125,13 @@ async function loadOverview(scope: ScopeState): Promise<OverviewData> {
     namespaces,
     quotas,
     quotaFailed,
-    error: namespaceErrors.length ? `部分空间加载失败：${namespaceErrors.join('；')}` : null,
+    error: namespaceErrors.length ? namespaceErrors : null,
   }
 }
 
 export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
+  const msg = useMessage()
+
   const compact = useCompactLayout(760)
   const auth = useAuthState()
   const scope = useScopeState()
@@ -179,7 +182,7 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
   const status = (row: OverviewNamespace) => <StatusBadge status={row.status?.phase}>{statusLabel(row.status?.phase)}</StatusBadge>
   const columns: TableColumnsType<OverviewNamespace> = [
     {
-      title: '空间',
+      title: msg('空间'),
       key: 'name',
       render: (_value, row) => (
         <div className="grid gap-1 [overflow-wrap:anywhere]">
@@ -193,8 +196,8 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
               {compact && <ArrowRight size={15} className="shrink-0" aria-hidden />}
             </button>
             {row.restricted && (
-              <Tooltip title={CLUSTER_RESTRICTED_HINT}>
-                <Tag color="warning">{CLUSTER_RESTRICTED_LABEL}</Tag>
+              <Tooltip title={msg(CLUSTER_RESTRICTED_HINT)}>
+                <Tag color="warning">{msg(CLUSTER_RESTRICTED_LABEL)}</Tag>
               </Tooltip>
             )}
           </div>
@@ -207,18 +210,23 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
         </div>
       ),
     },
-    { title: '集群', key: 'cluster', hidden: compact, render: (_value, row) => row.clusterLabel },
-    { title: '租户', key: 'tenant', hidden: compact, render: (_value, row) => (row.restricted ? '—' : tenantOf(row) || scope.tenant) },
-    { title: '项目', key: 'project', hidden: compact, render: (_value, row) => (row.restricted ? '—' : projectOf(row) || scope.project) },
-    { title: '状态', key: 'status', hidden: compact, width: 90, render: (_value, row) => status(row) },
+    { title: msg('集群'), key: 'cluster', hidden: compact, render: (_value, row) => row.clusterLabel },
+    { title: msg('租户'), key: 'tenant', hidden: compact, render: (_value, row) => (row.restricted ? '—' : tenantOf(row) || scope.tenant) },
     {
-      title: '操作',
+      title: msg('项目'),
+      key: 'project',
+      hidden: compact,
+      render: (_value, row) => (row.restricted ? '—' : projectOf(row) || scope.project),
+    },
+    { title: msg('状态'), key: 'status', hidden: compact, width: 90, render: (_value, row) => status(row) },
+    {
+      title: msg('操作'),
       key: 'actions',
       width: 156,
       hidden: compact,
       render: (_value, row) => (
         <Button type="link" size="small" icon={<ArrowRight size={13} />} onClick={() => enter(row)}>
-          进入资源控制台
+          {msg('进入资源控制台')}
         </Button>
       ),
     },
@@ -227,26 +235,28 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
   return (
     <div>
       <PageHeader
-        breadcrumbs={['工作空间']}
-        title="空间总览"
-        description={compact ? undefined : '集中查看可见集群、空间与租户配额。'}
+        breadcrumbs={[msg('工作空间')]}
+        title={msg('空间总览')}
+        description={compact ? undefined : msg('集中查看可见集群、空间与租户配额。')}
         actions={
           <Button icon={<RefreshCw size={14} />} loading={query.isFetching} onClick={() => void query.refetch()}>
-            刷新
+            {msg('刷新')}
           </Button>
         }
       />
       {query.isError && data ? (
         <div className="mb-4">
           <ErrorState
-            title="空间总览刷新失败，当前仍显示上次成功加载的数据。"
+            title={msg('空间总览刷新失败，当前仍显示上次成功加载的数据。')}
             description={query.error instanceof Error ? query.error.message : String(query.error)}
             onRetry={() => void query.refetch()}
           />
         </div>
       ) : null}
-      {data?.error ? <Alert className="mb-4" type="warning" showIcon message={data.error} /> : null}
-      <MetricGroup className={compact ? 'mb-4 [&>div]:!grid-cols-2' : 'mb-5'} aria-label="工作空间摘要">
+      {data?.error ? (
+        <Alert className="mb-4" type="warning" showIcon title={msg('部分空间加载失败：{{0}}', data.error.join(msg('；')))} />
+      ) : null}
+      <MetricGroup className={compact ? 'mb-4 [&>div]:!grid-cols-2' : 'mb-5'} aria-label={msg('工作空间摘要')}>
         {compact ? (
           <div className="col-span-full grid gap-1 bg-surface px-4 py-3 [overflow-wrap:anywhere]">
             <strong>
@@ -256,37 +266,37 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
               {data
                 ? overviewQuota(data.quotas, scope.tenant, clusterFilter || scope.cluster, data.quotaFailed)
                 : query.isError
-                  ? '配额读取失败'
-                  : '配额加载中'}
+                  ? msg('配额读取失败')
+                  : msg('配额加载中')}
             </span>
           </div>
         ) : (
           <>
             <Metric
-              label="当前租户"
+              label={msg('当前租户')}
               value={resourceLabel(currentTenant)}
               icon={<Building2 size={15} />}
               caption={
                 data
                   ? overviewQuota(data.quotas, scope.tenant, clusterFilter || scope.cluster, data.quotaFailed)
                   : query.isError
-                    ? '配额读取失败'
-                    : '配额加载中'
+                    ? msg('配额读取失败')
+                    : msg('配额加载中')
               }
             />
-            <Metric label="当前项目" value={resourceLabel(currentProject)} icon={<FolderKanban size={15} />} />
+            <Metric label={msg('当前项目')} value={resourceLabel(currentProject)} icon={<FolderKanban size={15} />} />
           </>
         )}
         <Metric
           className={compact ? '!p-3' : undefined}
-          label="可见集群"
+          label={msg('可见集群')}
           value={data?.filterClusters.length || 0}
           icon={!compact && <Layers3 size={15} />}
           loading={query.isLoading}
         />
         <Metric
           className={compact ? '!p-3' : undefined}
-          label="可见空间"
+          label={msg('可见空间')}
           value={namespaces.length}
           icon={!compact && <Boxes size={15} />}
           loading={query.isLoading}
@@ -296,9 +306,11 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
         <PanelToolbar
           start={
             <>
-              <SectionTitle>可见空间</SectionTitle>
+              <SectionTitle>{msg('可见空间')}</SectionTitle>
               <Typography.Text type="secondary">
-                {visible.length === namespaces.length ? `${namespaces.length} 个空间` : `${visible.length} / ${namespaces.length} 个空间`}
+                {visible.length === namespaces.length
+                  ? msg('{{0}} 个空间', namespaces.length)
+                  : msg('{{0}} / {{1}} 个空间', visible.length, namespaces.length)}
               </Typography.Text>
             </>
           }
@@ -308,8 +320,8 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
                 <Input
                   allowClear
                   prefix={<Search size={14} />}
-                  aria-label="搜索空间、集群或集群别名"
-                  placeholder={compact ? '搜索空间或集群' : '搜索空间、集群或集群别名'}
+                  aria-label={msg('搜索空间、集群或集群别名')}
+                  placeholder={compact ? msg('搜索空间或集群') : msg('搜索空间、集群或集群别名')}
                   value={keyword}
                   onChange={(event) => setKeyword(event.target.value)}
                 />
@@ -317,7 +329,7 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
               <Select
                 allowClear
                 className="min-w-0 flex-[1_1_140px]"
-                placeholder="全部集群"
+                placeholder={msg('全部集群')}
                 value={clusterFilter || undefined}
                 options={clusters}
                 onChange={(value) => setClusterFilter(value || '')}
@@ -337,18 +349,18 @@ export function WorkspaceOverviewPage({ ctx }: { ctx: Context }) {
             emptyText:
               query.isError && !data ? (
                 <ErrorState
-                  title="空间总览加载失败"
+                  title={msg('空间总览加载失败')}
                   description={query.error instanceof Error ? query.error.message : String(query.error)}
                   onRetry={() => void query.refetch()}
                 />
               ) : hasFilters ? (
                 <EmptyState
-                  text="没有匹配的空间"
-                  hint="当前搜索词或集群筛选没有匹配的空间。"
-                  action={<Button onClick={clearFilters}>清空筛选</Button>}
+                  text={msg('没有匹配的空间')}
+                  hint={msg('当前搜索词或集群筛选没有匹配的空间。')}
+                  action={<Button onClick={clearFilters}>{msg('清空筛选')}</Button>}
                 />
               ) : (
-                <EmptyState text="暂无可查看的空间" hint="当前租户与项目范围内没有可查看的空间。" />
+                <EmptyState text={msg('暂无可查看的空间')} hint={msg('当前租户与项目范围内没有可查看的空间。')} />
               ),
           }}
         />

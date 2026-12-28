@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { FileSearch, Files, ScrollText } from 'lucide-react'
 import { getResourceConfig } from '@/config/resources'
@@ -13,7 +14,7 @@ export const logseerPlugin: Plugin.Object<void> = {
       id: 'ctrl-log-group',
       order: 80,
       area: 'control',
-      component: (navProps) => <NavGroup navProps={navProps} label="日志中心" icon={ScrollText} />,
+      component: (navProps) => <NavGroup navProps={navProps} label={msg('日志中心')} icon={ScrollText} />,
     })
     ctx.ui.place('nav.menu', {
       id: 'ctrl-logconfigs',
@@ -22,7 +23,7 @@ export const logseerPlugin: Plugin.Object<void> = {
       parentId: 'ctrl-log-group',
       label: '日志任务',
       path: '/control/logconfigs/list',
-      component: (navProps) => <NavItem navProps={navProps} path="/control/logconfigs/list" label="日志任务" icon={Files} />,
+      component: (navProps) => <NavItem navProps={navProps} path="/control/logconfigs/list" label={msg('日志任务')} icon={Files} />,
     })
     ctx.ui.place('nav.menu', {
       id: 'ctrl-log-search',
@@ -31,7 +32,7 @@ export const logseerPlugin: Plugin.Object<void> = {
       parentId: 'ctrl-log-group',
       label: '日志查询',
       path: '/control/lens/normal',
-      component: (navProps) => <NavItem navProps={navProps} path="/control/lens/normal" label="日志查询" icon={FileSearch} />,
+      component: (navProps) => <NavItem navProps={navProps} path="/control/lens/normal" label={msg('日志查询')} icon={FileSearch} />,
     })
 
     const logconfig = getResourceConfig('logconfigs')!

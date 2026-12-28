@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { AgentMemberCandidate, AgentMemberRef, AgentMemberView } from '@/types/agent'
 
 /**
@@ -65,7 +66,7 @@ export function memberCandidateKey(candidate: AgentMemberRef): string {
  */
 export function memberCandidateLabel(candidate: AgentMemberRef & MemberNameContext): string {
   if (candidate.kind === 'AgentEnvironment') {
-    return `环境锚点 / ${candidate.environmentName || candidate.name}`
+    return msg('环境锚点 / {{0}}', candidate.environmentName || candidate.name)
   }
   return `${candidate.kind} / ${candidate.name}`
 }
@@ -136,7 +137,7 @@ export function filterMemberRows<T extends Pick<AgentMemberView, 'kind' | 'name'
       row.name,
       row.environmentName || '',
       row.derivedFrom || '',
-      row.class === 'declared' ? '直接加入 手动添加' : '自动纳入',
+      row.class === 'declared' ? msg('直接加入 手动添加') : msg('自动纳入'),
     ]
       .join(' ')
       .toLowerCase()
@@ -199,15 +200,19 @@ export const DECLARE_MEMBER_PERMISSION = `${DECLARE_MEMBER_RESOURCE}/${DECLARE_M
 
 /** Why a declaration is unavailable even though the group itself is observed. */
 export function memberDeclarationDenied(namespace: string): string {
-  return `当前账号没有在命名空间 ${namespace || '—'} 添加资源组成员的权限（${DECLARE_MEMBER_PERMISSION}）。请联系平台管理员或该空间的管理员授予权限。`
+  return msg(
+    '当前账号没有在命名空间 {{0}} 添加资源组成员的权限（{{1}}）。请联系平台管理员或该空间的管理员授予权限。',
+    namespace || '—',
+    DECLARE_MEMBER_PERMISSION,
+  )
 }
 
 /** Kubernetes object names are DNS subdomain names: lowercase, digits, `-` and `.`. */
 export function validateMemberName(name: string): string | null {
   const trimmed = name.trim()
-  if (!trimmed) return '请输入对象名称'
-  if (trimmed.length > 253) return '对象名称不能超过 253 个字符'
-  if (!/^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/.test(trimmed)) return '对象名称只能包含小写字母、数字、- 和 .，并以字母或数字开头结尾'
+  if (!trimmed) return msg('请输入对象名称')
+  if (trimmed.length > 253) return msg('对象名称不能超过 253 个字符')
+  if (!/^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/.test(trimmed)) return msg('对象名称只能包含小写字母、数字、- 和 .，并以字母或数字开头结尾')
   return null
 }
 
@@ -251,7 +256,7 @@ export function memberRefsFromSelection(
       continue
     }
     if (!apiVersion || !kind) {
-      if (!missingForm) problems.push('请填写完整的 API 版本、资源类型与对象名称')
+      if (!missingForm) problems.push(msg('请填写完整的 API 版本、资源类型与对象名称'))
       missingForm = true
       continue
     }
@@ -260,7 +265,7 @@ export function memberRefsFromSelection(
     seenMembers.add(key)
     members.push({ apiVersion, kind, name })
   }
-  if (!members.length && !problems.length) problems.push('请选择或输入至少一个对象名称')
+  if (!members.length && !problems.length) problems.push(msg('请选择或输入至少一个对象名称'))
   return { members, problems }
 }
 
@@ -278,9 +283,9 @@ export function canRelease(memberClass: 'declared' | 'derived', _kind?: string):
 /** The message a release asks before it proceeds. */
 export function releaseMessage(kind: string, name: string): string {
   if (kind === 'AgentEnvironment') {
-    return `解除 ${kind}/${name} 与本组的绑定后，依赖本组的会话可能失去访问权限。环境及其资源不会被删除，之后可以重新绑定。`
+    return msg('解除 {{0}}/{{1}} 与本组的绑定后，依赖本组的会话可能失去访问权限。环境及其资源不会被删除，之后可以重新绑定。', kind, name)
   }
-  return `移出 ${kind}/${name} 后，依赖本组的会话可能失去访问权限。对象本身不会被删除。`
+  return msg('移出 {{0}}/{{1}} 后，依赖本组的会话可能失去访问权限。对象本身不会被删除。', kind, name)
 }
 
 /** The object name a member row shows; anchors carry their environment display name. */

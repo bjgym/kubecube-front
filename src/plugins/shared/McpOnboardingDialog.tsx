@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { Segmented, Alert, Button, Input, Modal, Tabs, Typography, message } from 'antd'
 import { Copy } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
@@ -15,9 +16,9 @@ export interface McpClientConfig {
 async function copyText(value: string) {
   try {
     await navigator.clipboard.writeText(value)
-    void message.success('已复制到剪贴板')
+    void message.success(msg('已复制到剪贴板'))
   } catch {
-    void message.error('复制失败，请手动选择文本复制')
+    void message.error(msg('复制失败，请手动选择文本复制'))
   }
 }
 
@@ -39,13 +40,15 @@ export function McpOnboardingDialog({
   configs: McpClientConfig[]
   onClose: () => void
 }) {
+  const msg = useMessage()
+
   const [shell, setShell] = useState('POSIX')
   const requestClose = () => {
     Modal.confirm({
-      title: '关闭后将无法再次查看令牌',
-      content: '请确认已经复制令牌和客户端配置。若尚未保存，请取消并继续复制。',
-      okText: '仍要关闭',
-      cancelText: '继续保存',
+      title: msg('关闭后将无法再次查看令牌'),
+      content: msg('请确认已经复制令牌和客户端配置。若尚未保存，请取消并继续复制。'),
+      okText: msg('仍要关闭'),
+      cancelText: msg('继续保存'),
       onOk: onClose,
     })
   }
@@ -59,13 +62,13 @@ export function McpOnboardingDialog({
       onCancel={requestClose}
       footer={
         <Button type="primary" onClick={onClose}>
-          我已妥善保存
+          {msg('我已妥善保存')}
         </Button>
       }
       data-test="mcp-onboarding"
     >
       <div className="grid min-w-0 gap-3">
-        <Alert type="warning" showIcon title="令牌仅显示这一次；包含令牌的配置也应按凭据妥善保管。" />
+        <Alert type="warning" showIcon title={msg('令牌仅显示这一次；包含令牌的配置也应按凭据妥善保管。')} />
         {description ? <Typography.Paragraph type="secondary">{description}</Typography.Paragraph> : null}
         <div>
           <Typography.Text strong>MCP Endpoint</Typography.Text>
@@ -76,16 +79,16 @@ export function McpOnboardingDialog({
           </div>
         </div>
         <div>
-          <Typography.Text strong>一次性令牌</Typography.Text>
+          <Typography.Text strong>{msg('一次性令牌')}</Typography.Text>
           <Input.TextArea
-            aria-label="MCP 令牌明文"
+            aria-label={msg('MCP 令牌明文')}
             className="mt-2 font-mono"
             value={token}
             autoSize={{ minRows: 2, maxRows: 4 }}
             readOnly
           />
           <Button className="mt-2" size="small" icon={<Copy size={13} />} onClick={() => void copyText(token)}>
-            复制令牌
+            {msg('复制令牌')}
           </Button>
         </div>
         <Segmented options={['POSIX', 'PowerShell']} value={shell} onChange={setShell} />
@@ -110,7 +113,7 @@ export function McpOnboardingDialog({
                     </div>
                   ) : null}
                   <Input.TextArea
-                    aria-label={`${config.label} 配置`}
+                    aria-label={msg('{{0}} 配置', config.label)}
                     className="font-mono"
                     value={config.value}
                     autoSize={{ minRows: 7, maxRows: 16 }}
@@ -118,7 +121,7 @@ export function McpOnboardingDialog({
                   />
                   <div>
                     <Button size="small" icon={<Copy size={13} />} onClick={() => void copyText(config.value)}>
-                      复制配置
+                      {msg('复制配置')}
                     </Button>
                   </div>
                 </div>

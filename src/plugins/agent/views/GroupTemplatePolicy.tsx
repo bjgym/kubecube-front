@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { AgentEnvApi } from '../../agentenv/domain/api'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Descriptions, Form, Modal, Tag, Typography, message } from 'antd'
@@ -23,6 +24,8 @@ interface GroupTemplatePolicyForm {
  * or changes an environment anchor.
  */
 export function TemplatePolicyFields() {
+  const msg = useMessage()
+
   const api = new AgentEnvApi('/api/v1/agentenv')
   const env = useQuery({ queryKey: ['group-templates', 'environments'], queryFn: () => api.listEnvTemplates(), retry: false })
   const middle = useQuery({ queryKey: ['group-templates', 'middleware'], queryFn: () => api.listMiddlewareTemplates(), retry: false })
@@ -47,7 +50,7 @@ export function TemplatePolicyFields() {
         <Alert
           className="col-span-full"
           type="warning"
-          title="部分模板目录无法读取，保留手动输入。请核对名称后保存。"
+          title={msg('部分模板目录无法读取，保留手动输入。请核对名称后保存。')}
           action={
             <Button
               onClick={() => {
@@ -55,7 +58,7 @@ export function TemplatePolicyFields() {
                 void middle.refetch()
               }}
             >
-              重试
+              {msg('重试')}
             </Button>
           }
         />
@@ -64,40 +67,44 @@ export function TemplatePolicyFields() {
         <Alert
           className="col-span-full"
           type="warning"
-          title={'当前可见目录未找到 ' + unknown.join('、') + '。请检查是否已删除或拼写有误，保存不会自动移除。'}
+          title={msg('当前可见目录未找到') + ' ' + unknown.join(msg('、')) + msg('。请检查是否已删除或拼写有误，保存不会自动移除。')}
         />
       ) : null}
-      <Form.Item name={['templatePolicy', 'allowedEnvironmentTemplates']} label="允许的环境模板" extra="留空表示不按环境模板名限制。">
+      <Form.Item
+        name={['templatePolicy', 'allowedEnvironmentTemplates']}
+        label={msg('允许的环境模板')}
+        extra={msg('留空表示不按环境模板名限制。')}
+      >
         <GroupTagSelect
-          placeholder="输入模板名后回车，如 builtin-agent-runtime"
+          placeholder={msg('输入模板名后回车，如 builtin-agent-runtime')}
           options={envOptions}
           data-test="template-policy-allowed-environment"
         />
       </Form.Item>
       <Form.Item
         name={['templatePolicy', 'deniedEnvironmentTemplates']}
-        label="禁止的环境模板"
-        extra="禁止优先于允许；允许和禁止不能同时列出同一个模板。"
+        label={msg('禁止的环境模板')}
+        extra={msg('禁止优先于允许；允许和禁止不能同时列出同一个模板。')}
       >
-        <GroupTagSelect placeholder="输入模板名后回车" options={envOptions} data-test="template-policy-denied-environment" />
+        <GroupTagSelect placeholder={msg('输入模板名后回车')} options={envOptions} data-test="template-policy-denied-environment" />
       </Form.Item>
       <Form.Item
         name={['templatePolicy', 'allowedMiddlewareTemplates']}
-        label="允许的中间件模板"
-        extra="留空表示不按中间件模板名限制；导入的 Kit 也是中间件模板。"
+        label={msg('允许的中间件模板')}
+        extra={msg('留空表示不按中间件模板名限制；导入的 Kit 也是中间件模板。')}
       >
         <GroupTagSelect
-          placeholder="输入模板名后回车，如 mysql"
+          placeholder={msg('输入模板名后回车，如 mysql')}
           options={middlewareOptions}
           data-test="template-policy-allowed-middleware"
         />
       </Form.Item>
       <Form.Item
         name={['templatePolicy', 'deniedMiddlewareTemplates']}
-        label="禁止的中间件模板"
-        extra="禁止优先于允许；这里列出的模板不能绑定或动态挂载到组内环境。"
+        label={msg('禁止的中间件模板')}
+        extra={msg('禁止优先于允许；这里列出的模板不能绑定或动态挂载到组内环境。')}
       >
-        <GroupTagSelect placeholder="输入模板名后回车" options={middlewareOptions} data-test="template-policy-denied-middleware" />
+        <GroupTagSelect placeholder={msg('输入模板名后回车')} options={middlewareOptions} data-test="template-policy-denied-middleware" />
       </Form.Item>
     </div>
   )
@@ -127,6 +134,8 @@ function PolicyTags({ names, empty }: { names: string[]; empty: string }) {
  * environments may use and which middleware templates they may attach.
  */
 export function GroupTemplatePolicy({ api, group, cluster }: { api: AgentApi; group: ResourceGroup; cluster: string }) {
+  const msg = useMessage()
+
   const queryClient = useQueryClient()
   const namespace = group.metadata.namespace || ''
   const name = group.metadata.name
@@ -138,7 +147,7 @@ export function GroupTemplatePolicy({ api, group, cluster }: { api: AgentApi; gr
   const save = useMutation({
     mutationFn: (policy: RequiredTemplatePolicy) => api.patchResourceGroup(namespace, name, { spec: { templatePolicy: policy } }, cluster),
     onSuccess: () => {
-      void message.success('模板策略已保存')
+      void message.success(msg('模板策略已保存'))
       void queryClient.invalidateQueries({ queryKey: ['agent', 'group'] })
       void queryClient.invalidateQueries({ queryKey: ['agent', 'groups'] })
       void queryClient.invalidateQueries({ queryKey: ['agent', 'member-candidates'] })
@@ -175,11 +184,13 @@ export function GroupTemplatePolicy({ api, group, cluster }: { api: AgentApi; gr
       <Panel className="mb-4" data-test="group-template-policy">
         <PanelBody>
           <Section
-            title="模板策略"
-            description="限制本组可绑定的环境模板和可使用的中间件模板（含 Kit）；允许列表留空表示不限制，禁止优先。模板定义由智能体环境维护，这里只记录名称。"
+            title={msg('模板策略')}
+            description={msg(
+              '限制本组可绑定的环境模板和可使用的中间件模板（含 Kit）；允许列表留空表示不限制，禁止优先。模板定义由智能体环境维护，这里只记录名称。',
+            )}
             extra={
               <Button type="primary" size="small" icon={<Pencil size={13} />} onClick={edit} data-test="edit-group-template-policy">
-                编辑模板策略
+                {msg('编辑模板策略')}
               </Button>
             }
           >
@@ -190,23 +201,23 @@ export function GroupTemplatePolicy({ api, group, cluster }: { api: AgentApi; gr
               items={[
                 {
                   key: 'allowed-environment',
-                  label: '允许的环境模板',
-                  children: <PolicyTags names={current.allowedEnvironmentTemplates} empty="不限制（允许全部）" />,
+                  label: msg('允许的环境模板'),
+                  children: <PolicyTags names={current.allowedEnvironmentTemplates} empty={msg('不限制（允许全部）')} />,
                 },
                 {
                   key: 'denied-environment',
-                  label: '禁止的环境模板',
-                  children: <PolicyTags names={current.deniedEnvironmentTemplates} empty="未禁止" />,
+                  label: msg('禁止的环境模板'),
+                  children: <PolicyTags names={current.deniedEnvironmentTemplates} empty={msg('未禁止')} />,
                 },
                 {
                   key: 'allowed-middleware',
-                  label: '允许的中间件模板',
-                  children: <PolicyTags names={current.allowedMiddlewareTemplates} empty="不限制（允许全部）" />,
+                  label: msg('允许的中间件模板'),
+                  children: <PolicyTags names={current.allowedMiddlewareTemplates} empty={msg('不限制（允许全部）')} />,
                 },
                 {
                   key: 'denied-middleware',
-                  label: '禁止的中间件模板',
-                  children: <PolicyTags names={current.deniedMiddlewareTemplates} empty="未禁止" />,
+                  label: msg('禁止的中间件模板'),
+                  children: <PolicyTags names={current.deniedMiddlewareTemplates} empty={msg('未禁止')} />,
                 },
               ]}
             />
@@ -217,17 +228,19 @@ export function GroupTemplatePolicy({ api, group, cluster }: { api: AgentApi; gr
         <Modal
           open
           width={640}
-          title={`编辑模板策略 · ${group.spec.displayName || name}`}
-          okText="保存"
-          cancelText="取消"
+          title={msg('编辑模板策略 · {{0}}', group.spec.displayName || name)}
+          okText={msg('保存')}
+          cancelText={msg('取消')}
           confirmLoading={save.isPending}
           onOk={() => void submit()}
           onCancel={() => setOpen(false)}
           data-test="edit-group-template-policy-modal"
         >
-          {error ? <Alert className="mb-3" type="error" showIcon title="模板策略未保存" description={error} /> : null}
+          {error ? <Alert className="mb-3" type="error" showIcon title={msg('模板策略未保存')} description={error} /> : null}
           <Typography.Paragraph type="secondary" className="!mb-3 text-xs">
-            模板名为“智能体环境”中的环境模板名或中间件模板名（导入的 Kit 同样是中间件模板）。允许列表留空表示允许全部，禁止列表优先。
+            {msg(
+              '模板名为“智能体环境”中的环境模板名或中间件模板名（导入的 Kit 同样是中间件模板）。允许列表留空表示允许全部，禁止列表优先。',
+            )}
           </Typography.Paragraph>
           <Form form={form} layout="vertical" initialValues={{ templatePolicy: current }}>
             <TemplatePolicyFields />

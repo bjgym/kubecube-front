@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { Alert, Input, Modal } from 'antd'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -34,12 +35,14 @@ export function useCrdRights(definition: ResourceDefinition | null) {
     staleTime: 15000,
   })
   const reason = query.isError
-    ? '无法核对权限，当前仅允许查看。'
+    ? msg('无法核对权限，当前仅允许查看。')
     : query.isLoading
-      ? '正在核对操作权限…'
+      ? msg('正在核对操作权限…')
       : !query.data
-        ? '请选择目标范围以核对操作权限。'
-        : [!query.data.create && '创建', !query.data.update && '编辑', !query.data.delete && '删除'].filter(Boolean).join('、')
+        ? msg('请选择目标范围以核对操作权限。')
+        : [!query.data.create && msg('创建'), !query.data.update && msg('编辑'), !query.data.delete && msg('删除')]
+            .filter(Boolean)
+            .join(msg('、'))
   return {
     ...query.data,
     notice: reason && (
@@ -47,7 +50,7 @@ export function useCrdRights(definition: ResourceDefinition | null) {
         type="info"
         showIcon
         className="mb-2"
-        message={query.data ? '当前账号无权执行' + reason + '操作，其余权限按目标范围核对。' : reason}
+        message={query.data ? msg('当前账号无权执行') + reason + msg('操作，其余权限按目标范围核对。') : reason}
       />
     ),
   }
@@ -63,6 +66,8 @@ export function DeleteCrd({
   cancel: () => void
   remove: () => Promise<unknown>
 }) {
+  const msg = useMessage()
+
   const [text, setText] = useState('')
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
@@ -85,10 +90,10 @@ export function DeleteCrd({
   return (
     <Modal
       open
-      title="删除自定义资源定义"
+      title={msg('删除自定义资源定义')}
       confirmLoading={pending}
-      okText="删除定义和全部实例"
-      cancelText="取消"
+      okText={msg('删除定义和全部实例')}
+      cancelText={msg('取消')}
       okButtonProps={{ disabled: text !== crd.metadata.name || count.isLoading, danger: true }}
       onCancel={cancel}
       onOk={async () => {
@@ -105,18 +110,18 @@ export function DeleteCrd({
       }}
     >
       <p>
-        集群 {cluster} · {crd.metadata.name}
+        {msg('集群')} {cluster} · {crd.metadata.name}
       </p>
-      <p>此操作会永久删除该定义和全部版本的实例，包括所有空间中的实例。</p>
+      <p>{msg('此操作会永久删除该定义和全部版本的实例，包括所有空间中的实例。')}</p>
       <p>
         {count.isLoading
-          ? '正在核实影响数量…'
+          ? msg('正在核实影响数量…')
           : count.data == null
-            ? '无法核实实例数量，请先确认影响范围。'
-            : '当前查询到 ' + count.data + ' 个实例，实际数量可能变化。'}
+            ? msg('无法核实实例数量，请先确认影响范围。')
+            : msg('当前查询到') + ' ' + count.data + (' ' + msg('个实例，实际数量可能变化。'))}
       </p>
       <label>
-        输入完整定义名称确认
+        {msg('输入完整定义名称确认')}
         <Input value={text} onChange={(e) => setText(e.target.value)} />
       </label>
       {error && <Alert type="error" message={error} />}

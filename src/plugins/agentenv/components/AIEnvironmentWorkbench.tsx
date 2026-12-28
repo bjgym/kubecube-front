@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Input, Modal, Select, Spin, Tag, Typography, message } from 'antd'
 import { Play } from 'lucide-react'
@@ -13,15 +14,25 @@ import type { AgentEnvContext } from '../domain/context'
 import { errorMessage } from '../domain/helpers'
 import { ToolchainStatusPanel } from './ToolchainStatusPanel'
 
-const quickTasks = ['检查开发工具', '查看当前目录']
-
 const runStatusLabel: Record<string, string> = {
-  queued: '排队中',
-  running: '进行中',
-  passed: '已完成',
-  failed: '失败',
-  timeout: '超时',
-  cancelled: '已取消',
+  get queued() {
+    return msg('排队中')
+  },
+  get running() {
+    return msg('进行中')
+  },
+  get passed() {
+    return msg('已完成')
+  },
+  get failed() {
+    return msg('失败')
+  },
+  get timeout() {
+    return msg('超时')
+  },
+  get cancelled() {
+    return msg('已取消')
+  },
 }
 
 const runStatusColor: Record<string, string> = {
@@ -46,6 +57,9 @@ export function AIEnvironmentWorkbench({
   record: AIEnvironmentRecord
   onClose: () => void
 }) {
+  const msg = useMessage()
+  const quickTasks = [msg('检查开发工具'), msg('查看当前目录')]
+
   const queryClient = useQueryClient()
   const [prompt, setPrompt] = useState('')
   const [activeRunId, setActiveRunId] = useState('')
@@ -86,7 +100,7 @@ export function AIEnvironmentWorkbench({
   })
 
   return (
-    <Modal open title="AI 工作台" onCancel={onClose} footer={null} width={760}>
+    <Modal open title={msg('AI 工作台')} onCancel={onClose} footer={null} width={760}>
       <div className="flex flex-col gap-4">
         <Typography.Text type="secondary">
           {record.cluster} / {record.namespace} / {record.name}
@@ -105,10 +119,10 @@ export function AIEnvironmentWorkbench({
                     return
                   }
                   Modal.confirm({
-                    title: '追加到已有提示词？',
+                    title: msg('追加到已有提示词？'),
                     content: task,
-                    okText: '追加',
-                    cancelText: '取消',
+                    okText: msg('追加'),
+                    cancelText: msg('取消'),
                     onOk: () => setPrompt((previous) => previous + '\n' + task),
                   })
                 }}
@@ -121,7 +135,7 @@ export function AIEnvironmentWorkbench({
             value={prompt}
             onChange={(event) => setPrompt(event.target.value)}
             rows={3}
-            placeholder="例如：检查当前环境中可用的开发工具和版本"
+            placeholder={msg('例如：检查当前环境中可用的开发工具和版本')}
             disabled={start.isPending}
           />
           <div className="mt-2 flex justify-end">
@@ -132,14 +146,14 @@ export function AIEnvironmentWorkbench({
               disabled={!prompt.trim()}
               onClick={() => start.mutate()}
             >
-              开始任务
+              {msg('开始任务')}
             </Button>
           </div>
         </div>
         {Boolean(tasks.data?.length) && (
           <Select
             id="ai-environment-task"
-            aria-label="任务历史"
+            aria-label={msg('任务历史')}
             value={latest?.id || activeRunId || undefined}
             onChange={setActiveRunId}
             options={tasks.data?.map((run) => ({
@@ -148,16 +162,16 @@ export function AIEnvironmentWorkbench({
             }))}
           />
         )}
-        {tasks.isError ? <Alert type="warning" showIcon title="任务记录加载失败" description={errorMessage(tasks.error)} /> : null}
+        {tasks.isError ? <Alert type="warning" showIcon title={msg('任务记录加载失败')} description={errorMessage(tasks.error)} /> : null}
         {activeRun.isError && (!selected || isLive(selected)) ? (
           <Alert
             type="warning"
             showIcon
-            title="任务状态读取失败"
+            title={msg('任务状态读取失败')}
             description={errorMessage(activeRun.error)}
             action={
               <Button size="small" loading={activeRun.isFetching} onClick={() => void activeRun.refetch()}>
-                重试
+                {msg('重试')}
               </Button>
             }
           />
@@ -170,7 +184,7 @@ export function AIEnvironmentWorkbench({
             </div>
             {isLive(latest) && !latest.log_summary ? (
               <div className="flex items-center gap-2 text-ink-weak">
-                <Spin size="small" /> AI 正在处理，请稍候…
+                <Spin size="small" /> {msg('AI 正在处理，请稍候…')}
               </div>
             ) : null}
             {latest.log_summary ? (
@@ -181,16 +195,16 @@ export function AIEnvironmentWorkbench({
             {latest.status === 'failed' || latest.status === 'timeout' || latest.status === 'cancelled' ? (
               <Typography.Text type="secondary">
                 {latest.status === 'timeout'
-                  ? '任务超过时限结束。'
+                  ? msg('任务超过时限结束。')
                   : latest.status === 'cancelled'
-                    ? '任务已取消。'
-                    : '任务没有完成，可查看上面的输出或重新发起。'}
+                    ? msg('任务已取消。')
+                    : msg('任务没有完成，可查看上面的输出或重新发起。')}
               </Typography.Text>
             ) : null}
           </div>
         ) : (
           <Typography.Text type="secondary">
-            还没有任务记录。输入任务后点“开始任务”，平台会启动 AI 并在这里显示执行过程与结果。
+            {msg('还没有任务记录。输入任务后点“开始任务”，平台会启动 AI 并在这里显示执行过程与结果。')}
           </Typography.Text>
         )}
       </div>

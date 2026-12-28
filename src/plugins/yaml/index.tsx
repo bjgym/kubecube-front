@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Alert, Button, Drawer, Space, Typography, Modal, Select, message } from 'antd'
 import { exampleYaml, runYamlBatch, yamlItems, yamlResultLink, type YamlOutcome } from '@/domain/yaml-create'
@@ -28,6 +29,8 @@ function YamlComposerSession({
   initialContent: string
   entry?: string
 }) {
+  const msg = useMessage()
+
   const [content, setContent] = useState(initialContent)
   const [opened] = useState(() => ({ cluster: scope.cluster, namespace: scope.namespace, search: ctx.router.search }))
   const [mode, setMode] = useState<'checking' | 'creating'>()
@@ -46,9 +49,9 @@ function YamlComposerSession({
   const confirm = (action: () => void, title: string) => {
     if (locked.current) return
     if (!dirty) return action()
-    modal.confirm({ title, okText: '放弃修改', cancelText: '继续编辑', onOk: action })
+    modal.confirm({ title, okText: msg('放弃修改'), cancelText: msg('继续编辑'), onOk: action })
   }
-  const close = () => confirm(() => controller.close(), '放弃未创建的 YAML 修改？')
+  const close = () => confirm(() => controller.close(), msg('放弃未创建的 YAML 修改？'))
   const change = (value: string) => {
     if (value === content || locked.current) return
     setContent(value)
@@ -77,7 +80,7 @@ function YamlComposerSession({
       )
       if (batch.every((row) => !row.error)) {
         if (dryRun) setChecked(true)
-        void message.success(dryRun ? 'Dry Run 校验通过' : '已创建 ' + batch.length + ' 个对象')
+        void message.success(dryRun ? msg('Dry Run 校验通过') : msg('已创建') + ' ' + batch.length + (' ' + msg('个对象')))
       }
     } finally {
       locked.current = false
@@ -90,7 +93,7 @@ function YamlComposerSession({
       open
       placement="right"
       width="min(980px, 96vw)"
-      title="YAML 编排"
+      title={msg('YAML 编排')}
       destroyOnHidden
       onClose={close}
       closable={!mode}
@@ -98,7 +101,7 @@ function YamlComposerSession({
       footer={
         <Space wrap className="w-full justify-end">
           <Button disabled={!!mode} onClick={close}>
-            {created.length && !pending.length ? '完成' : '取消'}
+            {created.length && !pending.length ? msg('完成') : msg('取消')}
           </Button>
           <Button
             icon={<ShieldCheck size={14} />}
@@ -106,7 +109,7 @@ function YamlComposerSession({
             disabled={!ready || !!mode || !valid}
             onClick={() => void run(true)}
           >
-            Dry Run 校验
+            {msg('Dry Run 校验')}
           </Button>
           <Button
             type="primary"
@@ -115,7 +118,10 @@ function YamlComposerSession({
             disabled={!ready || !!mode || !checked || !valid}
             onClick={() => void run(false)}
           >
-            {created.length ? '仅创建剩余对象' : '创建对象'}（{pending.length}）
+            {created.length ? msg('仅创建剩余对象') : msg('创建对象')}
+            {msg('（')}
+            {pending.length}
+            {msg('）')}
           </Button>
         </Space>
       }
@@ -123,34 +129,35 @@ function YamlComposerSession({
       <Space orientation="vertical" size={12} className="w-full">
         {holder}
         <Typography.Text type="secondary">
-          目标集群：{opened.cluster || '未选择'} · {opened.namespace || '全部空间，需逐项指定目标空间'}
-          。仅创建，不覆盖已有对象。先校验再创建，修改后需重新校验。
+          {msg('目标集群：')}
+          {opened.cluster || msg('未选择')} · {opened.namespace || msg('全部空间，需逐项指定目标空间')}
+          {msg('。仅创建，不覆盖已有对象。先校验再创建，修改后需重新校验。')}
         </Typography.Text>
-        {!ready && <Alert type="warning" showIcon message="目标已变化或未选集群。请先核对集群和空间，再重新打开编排。" />}
+        {!ready && <Alert type="warning" showIcon message={msg('目标已变化或未选集群。请先核对集群和空间，再重新打开编排。')} />}
         <Space wrap>
           <Select<string>
             style={{ width: 230 }}
             disabled={!!mode}
-            placeholder={'载入示例（当前入口 ' + (entry || 'YAML') + '）'}
+            placeholder={msg('载入示例（当前入口') + ' ' + (entry || 'YAML') + msg('）')}
             value={undefined}
-            options={resourceConfigs.filter((c) => c.canCreate || c.key === 'pods').map((c) => ({ label: c.title, value: c.key }))}
-            onChange={(value) => confirm(() => change(exampleYaml(value, opened.namespace)), '载入示例会替换当前草稿，是否继续？')}
+            options={resourceConfigs.filter((c) => c.canCreate || c.key === 'pods').map((c) => ({ label: msg(c.title), value: c.key }))}
+            onChange={(value) => confirm(() => change(exampleYaml(value, opened.namespace)), msg('载入示例会替换当前草稿，是否继续？'))}
           />
-          <Button disabled={!!mode} onClick={() => confirm(() => change(''), '确认清空草稿？')}>
-            清空编辑器
+          <Button disabled={!!mode} onClick={() => confirm(() => change(''), msg('确认清空草稿？'))}>
+            {msg('清空编辑器')}
           </Button>
         </Space>
         {created.length > 0 && (
           <div>
-            已创建（不会重复提交）
+            {msg('已创建（不会重复提交）')}
             {created.map(({ item }) => {
               const link = yamlResultLink(item, opened.search)
               return (
                 <div key={item.id}>
-                  {item.kind} · {item.namespace || '集群范围'} · {item.name}{' '}
+                  {item.kind} · {item.namespace || msg('集群范围')} · {item.name}{' '}
                   {link && (
                     <a target="_blank" rel="noreferrer" href={link}>
-                      查看详情
+                      {msg('查看详情')}
                     </a>
                   )}
                 </div>
@@ -158,7 +165,7 @@ function YamlComposerSession({
             })}
           </div>
         )}
-        {!items.length && <Alert type="info" message="请输入 YAML 内容或载入示例" />}
+        {!items.length && <Alert type="info" message={msg('请输入 YAML 内容或载入示例')} />}
         <div className="max-h-44 overflow-auto" aria-live="polite">
           {pending.map((item) => {
             const result = results.find((row) => row.item.id === item.id)
@@ -166,11 +173,11 @@ function YamlComposerSession({
             return (
               <div key={item.index}>
                 <Button type="link" onClick={() => setReveal({ line: item.line })}>
-                  文档 {item.index} · 第 {item.line} 行
+                  {msg('文档')} {item.index} {msg('· 第')} {item.line} {msg('行')}
                 </Button>
-                {item.kind} · {item.name} · {item.namespace || '未指定空间（核对集群级资源）'} ·{' '}
+                {item.kind} · {item.name} · {item.namespace || msg('未指定空间（核对集群级资源）')} ·{' '}
                 <Typography.Text type={problem ? 'danger' : result ? 'success' : 'secondary'}>
-                  {problem || (result ? '校验通过' : mode ? '处理中' : '待校验')}
+                  {problem || (result ? msg('校验通过') : mode ? msg('处理中') : msg('待校验'))}
                 </Typography.Text>
               </div>
             )
@@ -183,7 +190,7 @@ function YamlComposerSession({
           readOnly={!!mode}
           onChange={change}
           height="max(280px, calc(100vh - 385px))"
-          ariaLabel="YAML 编排编辑器"
+          ariaLabel={msg('YAML 编排编辑器')}
         />
       </Space>
     </Drawer>
@@ -225,7 +232,7 @@ export const yamlPlugin: Plugin.Object<void> = {
       order: 60,
       area: 'control',
       parentId: 'ctrl-cloud-env',
-      component: (navProps) => <NavActionItem navProps={navProps} ctx={ctx} action="yaml" label="YAML 编排" icon={FileCode2} />,
+      component: (navProps) => <NavActionItem navProps={navProps} ctx={ctx} action="yaml" label={msg('YAML 编排')} icon={FileCode2} />,
     })
     ctx.ui.place('floating', {
       id: 'yaml-composer',

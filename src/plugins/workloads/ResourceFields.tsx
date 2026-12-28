@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { AutoComplete, Button, Input, Select, Typography } from 'antd'
 import { useState } from 'react'
 import { Field, RowGrid, KeyValueEditor } from '@/shell/components/primitives'
@@ -10,22 +11,24 @@ import type { KubeResource } from '@/types/api'
 import { useResourceOptions } from './useResourceOptions'
 
 export function ServiceSelection({ service, onChange }: { service: ServiceForm; onChange: (next: ServiceForm) => void }) {
+  const msg = useMessage()
+
   const context = [useResourceOptions('deployments'), useResourceOptions('statefulsets'), useResourceOptions('daemonsets')]
   const pods = useResourceOptions('pods')
   const sources = context
     .flatMap((query) => query.data || [])
     .map((item) => ({
-      value: (item.kind || '工作负载') + '/' + item.metadata.name,
+      value: (item.kind || msg('工作负载')) + '/' + item.metadata.name,
       selector: serviceSelectorFromWorkload(item.spec || {}),
     }))
   const keys = service.serviceSelector.filter((row) => row.key)
   const count = pods.data?.filter((item) => keys.every((row) => item.metadata.labels?.[row.key] === row.value)).length
   return (
-    <Field label="Pod 选择器" full>
+    <Field label={msg('Pod 选择器')} full>
       <Select
         className="w-full mb-2"
         showSearch
-        placeholder="选择工作负载，导入其选择器"
+        placeholder={msg('选择工作负载，导入其选择器')}
         options={sources.map(({ value }) => ({ value }))}
         value={service.serviceTarget || undefined}
         onChange={(value) => {
@@ -33,26 +36,28 @@ export function ServiceSelection({ service, onChange }: { service: ServiceForm; 
           onChange({ ...service, serviceTarget: value, serviceSelector: Object.entries(selector).map(([key, value]) => ({ key, value })) })
         }}
       />
-      {context.some((q) => q.isError) && <p>部分工作负载无法读取，可手工填写标签。</p>}
+      {context.some((q) => q.isError) && <p>{msg('部分工作负载无法读取，可手工填写标签。')}</p>}
       <KeyValueEditor
         entries={service.serviceSelector}
         onChange={(serviceSelector) => onChange({ ...service, serviceSelector, serviceTarget: '' })}
-        keyPlaceholder="标签键"
-        valuePlaceholder="标签值"
+        keyPlaceholder={msg('标签键')}
+        valuePlaceholder={msg('标签值')}
       />
       <p>
         {!keys.length
-          ? '无选择器，不自动关联 Pod'
+          ? msg('无选择器，不自动关联 Pod')
           : pods.isError
-            ? '无法获取匹配数量，请检查权限'
+            ? msg('无法获取匹配数量，请检查权限')
             : pods.isLoading
-              ? '正在检查匹配范围…'
-              : '匹配当前空间的 ' + count + ' 个 Pod'}
+              ? msg('正在检查匹配范围…')
+              : msg('匹配当前空间的') + ' ' + count + (' ' + msg('个 Pod'))}
       </p>
     </Field>
   )
 }
 export function IngressBackend({ value, onChange, id }: { value: IngressPathForm; onChange: (next: IngressPathForm) => void; id: string }) {
+  const msg = useMessage()
+
   const services = useResourceOptions('services')
   const selected = services.data?.find((item) => item.metadata.name === value.serviceName)
   const ports = (selected?.spec?.ports ?? []) as Array<{ name?: string; port: number }>
@@ -66,13 +71,13 @@ export function IngressBackend({ value, onChange, id }: { value: IngressPathForm
         options={services.data?.map((item) => ({ value: item.metadata.name }))}
       />
       <AutoComplete
-        aria-label="服务端口或端口名"
-        placeholder="服务端口或端口名"
+        aria-label={msg('服务端口或端口名')}
+        placeholder={msg('服务端口或端口名')}
         options={ports.flatMap((p) => [String(p.port), ...(p.name ? [p.name] : [])]).map((value) => ({ value }))}
         value={String(value.servicePort)}
         onChange={(v) => onChange({ ...value, servicePort: namedOrNumericPort(v) })}
       />
-      {services.isError && <span>无法列举 Service，可手工输入名称和端口。</span>}
+      {services.isError && <span>{msg('无法列举 Service，可手工输入名称和端口。')}</span>}
     </>
   )
 }
@@ -88,6 +93,8 @@ export function DataFields({
   secret?: boolean
   onChange: (rows: DataRow[]) => void
 }) {
+  const msg = useMessage()
+
   const [shown, setShown] = useState<string>()
   return (
     <>
@@ -102,7 +109,7 @@ export function DataFields({
             <RowGrid>
               <Input
                 id={'data-' + i}
-                placeholder="键 / 文件名"
+                placeholder={msg('键 / 文件名')}
                 value={row.key}
                 status={error ? 'error' : undefined}
                 disabled={stored}
@@ -110,13 +117,13 @@ export function DataFields({
               />
               {stored && (
                 <Select
-                  aria-label={row.key + ' 的处理方式'}
+                  aria-label={row.key + (' ' + msg('的处理方式'))}
                   value={intent}
                   options={[
-                    { label: '保留', value: 'keep' },
-                    { label: '替换', value: 'replace' },
-                    { label: '置空', value: 'empty' },
-                    { label: '删除', value: 'delete' },
+                    { label: msg('保留'), value: 'keep' },
+                    { label: msg('替换'), value: 'replace' },
+                    { label: msg('置空'), value: 'empty' },
+                    { label: msg('删除'), value: 'delete' },
                   ]}
                   onChange={(intent) => {
                     setShown(undefined)
@@ -126,12 +133,12 @@ export function DataFields({
               )}
               {stored && intent === 'keep' && (
                 <Button onClick={() => setShown(shown === row.key ? undefined : row.key)}>
-                  {shown === row.key ? '隐藏' : '显示已配置值'}
+                  {shown === row.key ? msg('隐藏') : msg('显示已配置值')}
                 </Button>
               )}
               {!stored && (
                 <Button danger onClick={() => onChange(rows.filter((_, j) => j !== i))}>
-                  移除此行
+                  {msg('移除此行')}
                 </Button>
               )}
             </RowGrid>
@@ -143,23 +150,23 @@ export function DataFields({
                   id={'replacement-' + i}
                   autoComplete="new-password"
                   value={row.value}
-                  placeholder="输入新的值"
+                  placeholder={msg('输入新的值')}
                   onChange={(e) => change({ value: e.target.value })}
                 />
               ) : (
                 <Input.TextArea
                   autoSize={{ minRows: 3, maxRows: 16 }}
                   value={row.value}
-                  placeholder="值或多行文件内容"
+                  placeholder={msg('值或多行文件内容')}
                   onChange={(e) => change({ value: e.target.value })}
                 />
               ))}
-            {intent === 'delete' && <Typography.Text type="danger">提交后删除该键和值</Typography.Text>}
-            {intent === 'empty' && <p>保留键名并写入空字符串</p>}
+            {intent === 'delete' && <Typography.Text type="danger">{msg('提交后删除该键和值')}</Typography.Text>}
+            {intent === 'empty' && <p>{msg('保留键名并写入空字符串')}</p>}
           </div>
         )
       })}
-      <Button onClick={() => onChange([...rows, { key: '', value: '', fresh: true }])}>添加数据</Button>
+      <Button onClick={() => onChange([...rows, { key: '', value: '', fresh: true }])}>{msg('添加数据')}</Button>
     </>
   )
 }
@@ -172,19 +179,21 @@ export function TlsFields({
   existing?: KubeResource
   onChange: (next: SecretForm) => void
 }) {
+  const msg = useMessage()
+
   const mode = existing ? form.tlsMode || 'keep' : 'replace'
   const original = (key: string) =>
     (existing?.stringData as Record<string, string> | undefined)?.[key] ?? decodeBase64(existing?.data?.[key])
   return (
     <>
       {existing && (
-        <Field label="已配置证书和私钥" full>
+        <Field label={msg('已配置证书和私钥')} full>
           <Select
             value={mode}
             options={[
-              { label: '保留，不展示内容', value: 'keep' },
-              { label: '查看当前值', value: 'view' },
-              { label: '替换证书和私钥', value: 'replace' },
+              { label: msg('保留，不展示内容'), value: 'keep' },
+              { label: msg('查看当前值'), value: 'view' },
+              { label: msg('替换证书和私钥'), value: 'replace' },
             ]}
             onChange={(tlsMode) =>
               onChange({
@@ -199,7 +208,7 @@ export function TlsFields({
       )}
       {mode !== 'keep' && (
         <>
-          <Field label="证书 tls.crt" full>
+          <Field label={msg('证书 tls.crt')} full>
             <Input.TextArea
               id="tls-crt"
               rows={4}
@@ -208,7 +217,7 @@ export function TlsFields({
               onChange={(e) => onChange({ ...form, tlsCrt: e.target.value })}
             />
           </Field>
-          <Field label="私钥 tls.key" full>
+          <Field label={msg('私钥 tls.key')} full>
             <Input.TextArea
               rows={4}
               readOnly={mode === 'view'}
@@ -232,6 +241,8 @@ export function ClaimFields({
   editing: boolean
   onChange: (next: GuideState['pvc']) => void
 }) {
+  const msg = useMessage()
+
   const classes = useResourceOptions('storageclasses', true, {
     kind: 'StorageClass',
     plural: 'storageclasses',
@@ -244,7 +255,7 @@ export function ClaimFields({
   const expand = current ? current.allowVolumeExpansion === true : undefined
   return (
     <>
-      <Field label="申请容量">
+      <Field label={msg('申请容量')}>
         <Input
           id="pvc-storage"
           disabled={bound && expand === false}
@@ -252,23 +263,29 @@ export function ClaimFields({
           onChange={(e) => onChange({ ...value, storage: e.target.value })}
         />
         <p>
-          1Gi = 1024Mi。{bound ? '已绑定的卷不能缩容。' : ''}
-          {expand === true ? '存储类别允许扩容。' : expand === false ? '存储类别未开启扩容。' : '扩容能力未知，请核实存储类别。'}
+          1Gi = 1024Mi。{bound ? msg('已绑定的卷不能缩容。') : ''}
+          {expand === true
+            ? msg('存储类别允许扩容。')
+            : expand === false
+              ? msg('存储类别未开启扩容。')
+              : msg('扩容能力未知，请核实存储类别。')}
         </p>
       </Field>
-      <Field label="存储类别">
+      <Field label={msg('存储类别')}>
         <AutoComplete
           value={value.storageClass}
           disabled={editing}
           options={classes.data?.map((item) => ({ value: item.metadata.name }))}
-          placeholder="留空使用默认类别"
+          placeholder={msg('留空使用默认类别')}
           onChange={(storageClass) => onChange({ ...value, storageClass })}
         />
-        {classes.isError && <p>无法列举类别，请核对名称后手工输入。</p>}
+        {classes.isError && <p>{msg('无法列举类别，请核对名称后手工输入。')}</p>}
       </Field>
-      <Field label="访问模式">
+      <Field label={msg('访问模式')}>
         {editing ? (
-          <p>{((source?.spec?.accessModes as string[]) || []).join('、')} · 已有卷的类别和访问模式不可更改</p>
+          <p>
+            {((source?.spec?.accessModes as string[]) || []).join(msg('、'))} {msg('· 已有卷的类别和访问模式不可更改')}
+          </p>
         ) : (
           <Select
             value={value.accessMode}

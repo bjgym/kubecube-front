@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { Button, Input, Spin, Table, type TableProps } from 'antd'
 import { useCompactLayout } from '@/shell/use-media-query'
 
@@ -19,20 +20,22 @@ export function ApprovalTable<Row>({
   emptyText,
   ...table
 }: ApprovalTableProps<Row>) {
+  const msg = useMessage()
+
   const narrow = useCompactLayout(340)
   return (
     <>
       <div className="flex min-w-0 items-center gap-2 px-4 py-3">
         <Input
           allowClear
-          aria-label="按编号、空间或 UID 查找"
-          placeholder={narrow ? '搜索申请' : '按编号、空间或 UID 查找'}
+          aria-label={msg('按编号、空间或 UID 查找')}
+          placeholder={narrow ? msg('搜索申请') : msg('按编号、空间或 UID 查找')}
           className="min-w-0 max-w-72"
           value={keyword}
           onChange={(e) => onKeywordChange(e.target.value)}
         />
         <Button className="shrink-0" aria-pressed={mine} type={mine ? 'primary' : 'default'} onClick={() => onMineChange(!mine)}>
-          待我处理
+          {msg('待我处理')}
         </Button>
       </div>
       {table.dataSource?.length ? (

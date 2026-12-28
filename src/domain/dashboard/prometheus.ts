@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 /**
  * Pure Prometheus helpers for the KubeCube monitoring views: query construction,
  * escaping, step calculation and response conversion.
@@ -64,41 +65,45 @@ export function buildChartDefinitions(context: PrometheusContext): ChartDefiniti
     return [
       {
         key: 'cpu',
-        title: 'CPU 使用量',
-        description: '非空闲 CPU 时间汇总',
-        footer: '单位：Core',
+        title: msg('CPU 使用量'),
+        description: msg('非空闲 CPU 时间汇总'),
+        footer: msg('单位：Core'),
         unit: 'cpu',
-        queries: [{ name: 'CPU 使用', query: cpu, color: CHART_COLORS[0] }],
+        queries: [{ name: msg('CPU 使用'), query: cpu, color: CHART_COLORS[0] }],
       },
       {
         key: 'memory',
-        title: '内存使用量',
-        description: '总内存减去可用内存',
-        footer: '单位：字节',
+        title: msg('内存使用量'),
+        description: msg('总内存减去可用内存'),
+        footer: msg('单位：字节'),
         unit: 'memory',
-        queries: [{ name: '内存使用', query: memory, color: CHART_COLORS[1] }],
+        queries: [{ name: msg('内存使用'), query: memory, color: CHART_COLORS[1] }],
       },
       {
         key: 'network',
-        title: '网络吞吐',
-        description: '节点物理与业务网卡速率',
-        footer: '单位：字节 / 秒',
+        title: msg('网络吞吐'),
+        description: msg('节点物理与业务网卡速率'),
+        footer: msg('单位：字节 / 秒'),
         unit: 'bytesPerSecond',
         queries: [
-          { name: '接收', query: receive, color: CHART_COLORS[2] },
-          { name: '发送', query: transmit, color: CHART_COLORS[3] },
+          { name: msg('接收'), query: receive, color: CHART_COLORS[2] },
+          { name: msg('发送'), query: transmit, color: CHART_COLORS[3] },
         ],
       },
       {
         key: 'capacity',
-        title: 'CPU 容量',
-        description: '节点总容量与可分配容量',
-        footer: '单位：Core',
+        title: msg('CPU 容量'),
+        description: msg('节点总容量与可分配容量'),
+        footer: msg('单位：Core'),
         unit: 'cpu',
         queries: [
-          { name: '总容量', query: `sum(kube_node_status_capacity${prometheusLabels(context, 'resource="cpu"')})`, color: CHART_COLORS[4] },
           {
-            name: '可分配',
+            name: msg('总容量'),
+            query: `sum(kube_node_status_capacity${prometheusLabels(context, 'resource="cpu"')})`,
+            color: CHART_COLORS[4],
+          },
+          {
+            name: msg('可分配'),
             query: `sum(kube_node_status_allocatable${prometheusLabels(context, 'resource="cpu"')})`,
             color: CHART_COLORS[1],
           },
@@ -110,32 +115,34 @@ export function buildChartDefinitions(context: PrometheusContext): ChartDefiniti
     return [
       {
         key: 'cpu',
-        title: '进程 CPU 使用量',
-        description: '组件进程 CPU 时间速率',
-        footer: '单位：Core',
+        title: msg('进程 CPU 使用量'),
+        description: msg('组件进程 CPU 时间速率'),
+        footer: msg('单位：Core'),
         unit: 'cpu',
         queries: [
-          { name: 'CPU 使用', query: `sum(rate(process_cpu_seconds_total${prometheusLabels(context)}[5m]))`, color: CHART_COLORS[0] },
+          { name: msg('CPU 使用'), query: `sum(rate(process_cpu_seconds_total${prometheusLabels(context)}[5m]))`, color: CHART_COLORS[0] },
         ],
       },
       {
         key: 'memory',
-        title: '进程常驻内存',
-        description: '组件进程 Resident Set Size',
-        footer: '单位：字节',
+        title: msg('进程常驻内存'),
+        description: msg('组件进程 Resident Set Size'),
+        footer: msg('单位：字节'),
         unit: 'memory',
-        queries: [{ name: '常驻内存', query: `sum(process_resident_memory_bytes${prometheusLabels(context)})`, color: CHART_COLORS[1] }],
+        queries: [
+          { name: msg('常驻内存'), query: `sum(process_resident_memory_bytes${prometheusLabels(context)})`, color: CHART_COLORS[1] },
+        ],
       },
       {
         key: 'network',
-        title: '请求速率',
-        description: 'HTTP 总请求与 5xx 请求',
-        footer: '单位：请求 / 秒',
+        title: msg('请求速率'),
+        description: msg('HTTP 总请求与 5xx 请求'),
+        footer: msg('单位：请求 / 秒'),
         unit: 'requestsPerSecond',
         queries: [
-          { name: '全部请求', query: `sum(rate(http_requests_total${prometheusLabels(context)}[5m]))`, color: CHART_COLORS[2] },
+          { name: msg('全部请求'), query: `sum(rate(http_requests_total${prometheusLabels(context)}[5m]))`, color: CHART_COLORS[2] },
           {
-            name: '5xx 请求',
+            name: msg('5xx 请求'),
             query: `sum(rate(http_requests_total${prometheusLabels(context, 'code=~"5.."')}[5m]))`,
             color: CHART_COLORS[5],
           },
@@ -143,13 +150,13 @@ export function buildChartDefinitions(context: PrometheusContext): ChartDefiniti
       },
       {
         key: 'capacity',
-        title: '文件描述符',
-        description: '进程已打开与最大文件描述符',
-        footer: '单位：个',
+        title: msg('文件描述符'),
+        description: msg('进程已打开与最大文件描述符'),
+        footer: msg('单位：个'),
         unit: 'fileDescriptors',
         queries: [
-          { name: '已打开', query: `sum(process_open_fds${prometheusLabels(context)})`, color: CHART_COLORS[4] },
-          { name: '最大值', query: `sum(process_max_fds${prometheusLabels(context)})`, color: CHART_COLORS[3] },
+          { name: msg('已打开'), query: `sum(process_open_fds${prometheusLabels(context)})`, color: CHART_COLORS[4] },
+          { name: msg('最大值'), query: `sum(process_max_fds${prometheusLabels(context)})`, color: CHART_COLORS[3] },
         ],
       },
     ]
@@ -161,36 +168,36 @@ export function buildChartDefinitions(context: PrometheusContext): ChartDefiniti
   return [
     {
       key: 'cpu',
-      title: 'CPU 使用量',
-      description: '关联容器的 CPU 使用速率',
-      footer: '单位：Core',
+      title: msg('CPU 使用量'),
+      description: msg('关联容器的 CPU 使用速率'),
+      footer: msg('单位：Core'),
       unit: 'cpu',
-      queries: [{ name: 'CPU 使用', query: cpu, color: CHART_COLORS[0] }],
+      queries: [{ name: msg('CPU 使用'), query: cpu, color: CHART_COLORS[0] }],
     },
     {
       key: 'memory',
-      title: '内存使用量',
-      description: '容器 Working Set 内存汇总',
-      footer: '单位：字节',
+      title: msg('内存使用量'),
+      description: msg('容器 Working Set 内存汇总'),
+      footer: msg('单位：字节'),
       unit: 'memory',
-      queries: [{ name: '内存使用', query: memory, color: CHART_COLORS[1] }],
+      queries: [{ name: msg('内存使用'), query: memory, color: CHART_COLORS[1] }],
     },
     {
       key: 'network',
-      title: '网络吞吐',
-      description: '关联 Pod 网络接收与发送速率',
-      footer: '单位：字节 / 秒',
+      title: msg('网络吞吐'),
+      description: msg('关联 Pod 网络接收与发送速率'),
+      footer: msg('单位：字节 / 秒'),
       unit: 'bytesPerSecond',
       queries: [
-        { name: '接收', query: receive, color: CHART_COLORS[2] },
-        { name: '发送', query: transmit, color: CHART_COLORS[3] },
+        { name: msg('接收'), query: receive, color: CHART_COLORS[2] },
+        { name: msg('发送'), query: transmit, color: CHART_COLORS[3] },
       ],
     },
     {
       key: 'capacity',
       title: 'CPU Request / Limit',
-      description: '关联容器的 CPU 请求与限制',
-      footer: '单位：Core',
+      description: msg('关联容器的 CPU 请求与限制'),
+      footer: msg('单位：Core'),
       unit: 'cpu',
       queries: [
         {
@@ -221,19 +228,20 @@ export function buildMetricDefinitions(context: PrometheusContext, charts: Chart
       : context.contextKind === 'component'
         ? `sum(up${prometheusLabels(context)})`
         : `count(kube_pod_info${prometheusLabels(context)})`
-  const availableLabel = context.contextKind === 'cluster' ? '节点数量' : context.contextKind === 'component' ? '健康组件实例' : '关联 Pods'
+  const availableLabel =
+    context.contextKind === 'cluster' ? msg('节点数量') : context.contextKind === 'component' ? msg('健康组件实例') : msg('关联 Pods')
   return [
-    { key: 'cpu', label: 'CPU 当前用量', caption: '最近瞬时查询', unit: 'cpu', query: cpu, tone: 'brand' },
-    { key: 'memory', label: '内存当前用量', caption: '最近瞬时查询', unit: 'memory', query: memory, tone: 'success' },
+    { key: 'cpu', label: msg('CPU 当前用量'), caption: msg('最近瞬时查询'), unit: 'cpu', query: cpu, tone: 'brand' },
+    { key: 'memory', label: msg('内存当前用量'), caption: msg('最近瞬时查询'), unit: 'memory', query: memory, tone: 'success' },
     {
       key: 'network',
-      label: context.contextKind === 'component' ? '当前请求速率' : '当前网络吞吐',
-      caption: '接收与发送聚合',
+      label: context.contextKind === 'component' ? msg('当前请求速率') : msg('当前网络吞吐'),
+      caption: msg('接收与发送聚合'),
       unit: context.contextKind === 'component' ? 'requestsPerSecond' : 'bytesPerSecond',
       query: network,
       tone: 'info',
     },
-    { key: 'available', label: availableLabel, caption: '当前上下文资源计数', unit: 'count', query: available, tone: 'warning' },
+    { key: 'available', label: availableLabel, caption: msg('当前上下文资源计数'), unit: 'count', query: available, tone: 'warning' },
   ]
 }
 

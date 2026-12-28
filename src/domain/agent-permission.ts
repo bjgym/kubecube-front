@@ -1,19 +1,34 @@
+import { msg } from '@/shell/i18n/messages'
 import type { AgentPermission, AgentSession, ResourceGroup } from '@/types/agent'
 
 /** The annotation that records a person pausing a group's default read scope. */
 export const BASELINE_PAUSED_ANNOTATION = 'kubecube.io/agent-baseline-paused'
 
 export const PERMISSION_SOURCE_LABELS: Record<string, string> = {
-  Baseline: '组默认',
-  Manual: '手动添加',
-  Request: '申请生成',
+  get Baseline() {
+    return msg('组默认')
+  },
+  get Manual() {
+    return msg('手动添加')
+  },
+  get Request() {
+    return msg('申请生成')
+  },
 }
 
 export const PERMISSION_PHASE_LABELS: Record<string, string> = {
-  Active: '生效中',
-  Pending: '等待中',
-  Expired: '已过期',
-  Revoked: '已撤销',
+  get Active() {
+    return msg('生效中')
+  },
+  get Pending() {
+    return msg('等待中')
+  },
+  get Expired() {
+    return msg('已过期')
+  },
+  get Revoked() {
+    return msg('已撤销')
+  },
 }
 
 export function isBaselinePermission(permission: AgentPermission): boolean {

@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Segmented, Select, Typography } from 'antd'
 import { RefreshCw } from 'lucide-react'
@@ -21,18 +22,63 @@ import { EChart } from '@/shell/components/EChart.tsx'
 import { DashboardPanels } from './DashboardPanels'
 
 const RANGES = [
-  { label: '15 分钟', value: 15 },
-  { label: '1 小时', value: 60 },
-  { label: '6 小时', value: 360 },
-  { label: '24 小时', value: 1440 },
-  { label: '7 天', value: 10080 },
+  {
+    get label() {
+      return msg('15 分钟')
+    },
+    value: 15,
+  },
+  {
+    get label() {
+      return msg('1 小时')
+    },
+    value: 60,
+  },
+  {
+    get label() {
+      return msg('6 小时')
+    },
+    value: 360,
+  },
+  {
+    get label() {
+      return msg('24 小时')
+    },
+    value: 1440,
+  },
+  {
+    get label() {
+      return msg('7 天')
+    },
+    value: 10080,
+  },
 ]
 
 const REFRESH = [
-  { label: '关闭', value: 0 },
-  { label: '30 秒', value: 30_000 },
-  { label: '1 分钟', value: 60_000 },
-  { label: '5 分钟', value: 300_000 },
+  {
+    get label() {
+      return msg('关闭')
+    },
+    value: 0,
+  },
+  {
+    get label() {
+      return msg('30 秒')
+    },
+    value: 30_000,
+  },
+  {
+    get label() {
+      return msg('1 分钟')
+    },
+    value: 60_000,
+  },
+  {
+    get label() {
+      return msg('5 分钟')
+    },
+    value: 300_000,
+  },
 ]
 
 export function BuiltInDashboard({
@@ -44,6 +90,8 @@ export function BuiltInDashboard({
   rangeMinutes: number
   refreshMs: number
 }) {
+  const msg = useMessage()
+
   const charts = buildChartDefinitions(context)
   const metrics = buildMetricDefinitions(context, charts)
   const results = usePromTargets(
@@ -61,7 +109,7 @@ export function BuiltInDashboard({
 
   return (
     <>
-      <MetricGroup aria-label="核心指标">
+      <MetricGroup aria-label={msg('核心指标')}>
         {metrics.map((metric, i) => {
           const target = results[i]!
           const formatted = formatMetric(instantValue(target.data), metric.unit)
@@ -103,7 +151,7 @@ export function BuiltInDashboard({
                   {state.series.length ? (
                     <EChart option={chartOption(definition, state)} ariaLabel={definition.title} />
                   ) : seriesTargets.every((t) => !t.dataUpdatedAt) ? null : (
-                    <EmptyState text="暂无监控数据" minHeight={280} />
+                    <EmptyState text={msg('暂无监控数据')} minHeight={280} />
                   )}
                 </Section>
               </PanelBody>
@@ -116,6 +164,8 @@ export function BuiltInDashboard({
 }
 
 export function DashboardPage() {
+  const msg = useMessage()
+
   const scope = useScopeState()
   const service = useContext(ScopeContext)
   const queryClient = useQueryClient()
@@ -160,31 +210,32 @@ export function DashboardPage() {
   return (
     <div>
       <PageHeader
-        breadcrumbs={['资源控制台', '可观测性']}
-        title="资源监控"
+        breadcrumbs={[msg('资源控制台'), msg('可观测性')]}
+        title={msg('资源监控')}
         description={
           <span className="block text-balance">
-            {scope.namespace || (scope.allNamespaces ? '全部空间' : '当前空间')} · {scope.cluster || '未选择集群'}，查看资源用量与趋势。
+            {scope.namespace || (scope.allNamespaces ? msg('全部空间') : msg('当前空间'))} · {scope.cluster || msg('未选择集群')}
+            {msg('，查看资源用量与趋势。')}
           </span>
         }
         actions={
           <Button icon={<RefreshCw size={14} />} loading={refreshing} disabled={!ready} onClick={() => void refresh()}>
-            立即刷新
+            {msg('立即刷新')}
           </Button>
         }
       />
       <Panel className="mb-4">
         <PanelBody>
           <div className={compact ? 'grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2' : 'flex items-center gap-3'}>
-            <Typography.Text type="secondary">时间范围</Typography.Text>
+            <Typography.Text type="secondary">{msg('时间范围')}</Typography.Text>
             {compact ? (
-              <Select aria-label="时间范围" value={rangeMinutes} options={RANGES} onChange={setRangeMinutes} />
+              <Select aria-label={msg('时间范围')} value={rangeMinutes} options={RANGES} onChange={setRangeMinutes} />
             ) : (
               <Segmented value={rangeMinutes} options={RANGES} onChange={(value) => setRangeMinutes(Number(value))} />
             )}
-            <Typography.Text type="secondary">自动刷新</Typography.Text>
+            <Typography.Text type="secondary">{msg('自动刷新')}</Typography.Text>
             <Select
-              aria-label="自动刷新"
+              aria-label={msg('自动刷新')}
               className={compact ? 'w-full' : 'w-[130px]'}
               value={refreshMs}
               options={REFRESH}
@@ -194,21 +245,21 @@ export function DashboardPage() {
         </PanelBody>
       </Panel>
       {!scope.cluster ? (
-        <Alert className="mb-4" type="warning" showIcon message="请先选择集群与空间" />
+        <Alert className="mb-4" type="warning" showIcon message={msg('请先选择集群与空间')} />
       ) : !scope.namespace ? (
         <Alert
           className="mb-4"
           type="warning"
           showIcon
-          message="请选择一个空间查看资源监控"
+          message={msg('请选择一个空间查看资源监控')}
           description={
             <div>
-              指标按空间隔离，不提供全部空间汇总。切换空间将保留时间范围。
+              {msg('指标按空间隔离，不提供全部空间汇总。切换空间将保留时间范围。')}
               <Select
-                aria-label="选择监控空间"
+                aria-label={msg('选择监控空间')}
                 showSearch
                 className="w-full max-w-sm"
-                placeholder="选择监控空间"
+                placeholder={msg('选择监控空间')}
                 loading={scope.loading}
                 options={scope.namespaces.map((ns) => ({ label: ns.metadata.name, value: ns.metadata.name }))}
                 onChange={(value) => void service?.setNamespace(value)}

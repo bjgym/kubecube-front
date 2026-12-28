@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { useEffect, useMemo, useSyncExternalStore, useState, type ReactNode } from 'react'
 import { Alert, Button, Drawer, Result, Spin } from 'antd'
 import type { Context } from '@deepseek-ai/cordis'
@@ -61,7 +62,7 @@ export function App({ ctx }: { ctx: Context }) {
   const isDark = useTheme(ctx)
   const locale = useLocale(ctx)
   return (
-    <I18nProvider i18n={ctx.i18n}>
+    <I18nProvider i18n={ctx.i18n} locale={locale}>
       <AntdProvider isDark={isDark} locale={locale}>
         <QueryProvider identity={auth.user?.AccountId}>
           <AuthContext.Provider value={ctx.auth}>
@@ -80,6 +81,8 @@ export function App({ ctx }: { ctx: Context }) {
 }
 
 function AppContent({ ctx, auth }: { ctx: Context; auth: AuthState }) {
+  const msg = useMessage()
+
   const t = useT()
   const router = useRouter(ctx)
   const featureState = useFeatureState()
@@ -142,7 +145,7 @@ function AppContent({ ctx, auth }: { ctx: Context; auth: AuthState }) {
   // told apart.
   useEffect(() => {
     document.title = documentTitleFor(page?.label, router.path)
-  }, [page?.label, router.path])
+  }, [page?.label, router.path, t])
 
   // Keep the local form mounted while it waits for a login response. Once
   // credentials are accepted, identity discovery still runs behind the gate.
@@ -202,11 +205,11 @@ function AppContent({ ctx, auth }: { ctx: Context; auth: AuthState }) {
       {featureState.error ? (
         <Alert
           type="warning"
-          title="组件状态读取失败，部分入口暂不可用"
+          title={msg('组件状态读取失败，部分入口暂不可用')}
           description={featureState.error}
           action={
             <Button loading={featureState.loading} onClick={() => void ctx.features.load()}>
-              重新探测
+              {msg('重新探测')}
             </Button>
           }
         />
@@ -217,13 +220,13 @@ function AppContent({ ctx, auth }: { ctx: Context; auth: AuthState }) {
           className={compact ? '!flex-col gap-3 [overflow-wrap:anywhere]' : undefined}
           classNames={{ actions: compact ? '!ms-0' : undefined }}
           title={scopeState.error || scopeState.replacement}
-          description="核对目标后再继续。可通过顶栏选择其他范围。"
+          description={msg('核对目标后再继续。可通过顶栏选择其他范围。')}
           action={
             <div className="flex flex-wrap gap-2">
               <Button loading={scopeState.loading} onClick={() => void ctx.scope.refresh()}>
-                重新读取
+                {msg('重新读取')}
               </Button>
-              {scopeState.replacement ? <Button onClick={() => ctx.scope.acceptReplacement()}>确认当前范围</Button> : null}
+              {scopeState.replacement ? <Button onClick={() => ctx.scope.acceptReplacement()}>{msg('确认当前范围')}</Button> : null}
             </div>
           }
         />
@@ -403,6 +406,8 @@ function StatusPage({
   titleKey: string
   descriptionKey: string
 }) {
+  const msg = useMessage()
+
   const t = useT()
   return (
     <div className="shell-status-page">
@@ -414,20 +419,20 @@ function StatusPage({
             <>
               <p>{t(descriptionKey)}</p>
               <p>
-                账号 · {ctx.auth.user?.AccountId} / 当前身份 ·{' '}
+                {msg('账号 ·')} {ctx.auth.user?.AccountId} {msg('/ 当前身份 ·')}{' '}
                 {Object.entries(ctx.auth.list().identities)
                   .filter(([, active]) => active)
                   .map(([key]) => key)
-                  .join('、') || '普通用户'}
+                  .join(msg('、')) || msg('普通用户')}
               </p>
               <p>
-                未启用的组件 ·{' '}
+                {msg('未启用的组件 ·')}{' '}
                 {Object.entries(ctx.features.list().features)
                   .filter(([, enabled]) => !enabled)
                   .map(([key]) => key)
-                  .join('、') || '无'}
+                  .join(msg('、')) || msg('无')}
               </p>
-              <Button onClick={() => void ctx.features.load()}>重新探测组件</Button>
+              <Button onClick={() => void ctx.features.load()}>{msg('重新探测组件')}</Button>
             </>
           }
           extra={

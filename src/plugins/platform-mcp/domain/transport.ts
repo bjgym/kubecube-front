@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 export interface PlatformMcpRequestConfig {
   url: string
   method?: 'GET' | 'POST'
@@ -49,7 +50,7 @@ export function createPlatformMcpTransport(options: PlatformMcpTransportOptions 
     if (!response.ok) {
       if (response.status === 401) {
         options.onUnauthorized?.()
-        throw new Error('登录状态已失效，请重新登录')
+        throw new Error(msg('登录状态已失效，请重新登录'))
       }
       throw new Error(responseMessage(parsed, response.status))
     }
@@ -59,10 +60,10 @@ export function createPlatformMcpTransport(options: PlatformMcpTransportOptions 
 
 function responseMessage(parsed: unknown, status: number): string {
   if (typeof parsed === 'string' && parsed.trim()) {
-    return /^\s*</.test(parsed) ? `服务返回了异常响应（HTTP ${status}）` : parsed
+    return /^\s*</.test(parsed) ? msg('服务返回了异常响应（HTTP {{0}}）', status) : parsed
   }
   const record = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {}
   if (typeof record.message === 'string' && record.message) return record.message
   if (typeof record.error === 'string' && record.error) return record.error
-  return `请求失败（HTTP ${status}）`
+  return msg('请求失败（HTTP {{0}}）', status)
 }

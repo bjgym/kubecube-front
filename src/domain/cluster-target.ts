@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { ClusterInfo, NamespaceInfo } from '@/types/api'
 import { clusterStatusLabel } from '@/domain/cluster-status'
 
@@ -30,9 +31,11 @@ export function clusterTargetOption(cluster: ClusterInfo, label: string, now: nu
   const status = clusterStatusLabel(cluster, now)
   return {
     value: cluster.clusterName,
-    label: `${label}（${status}）`,
+    label: msg('{{0}}（{{1}}）', label, status),
     disabled: true,
-    title: cluster.statusReason ? `集群当前为「${status}」：${cluster.statusReason}` : `集群当前为「${status}」，暂不可选`,
+    title: cluster.statusReason
+      ? msg('集群当前为「{{0}}」：{{1}}', status, cluster.statusReason)
+      : msg('集群当前为「{{0}}」，暂不可选', status),
   }
 }
 
@@ -44,11 +47,11 @@ export function clusterTargetOption(cluster: ClusterInfo, label: string, now: nu
 export function namespaceTargetOption(namespace: NamespaceInfo, label: string = namespace.metadata.name): TargetOption {
   const phase = namespace.status?.phase
   if (!phase || phase === 'Active') return { value: namespace.metadata.name, label }
-  const status = phase === 'Terminating' ? '终止中' : phase
+  const status = phase === 'Terminating' ? msg('终止中') : phase
   return {
     value: namespace.metadata.name,
-    label: `${label}（${status}）`,
+    label: msg('{{0}}（{{1}}）', label, status),
     disabled: true,
-    title: `命名空间当前为「${status}」，暂不可选`,
+    title: msg('命名空间当前为「{{0}}」，暂不可选', status),
   }
 }

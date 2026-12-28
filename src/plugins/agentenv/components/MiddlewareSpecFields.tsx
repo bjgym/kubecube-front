@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { Form, Input, InputNumber, Select, Switch } from 'antd'
 import type { FormField } from '../domain/types'
 
@@ -11,11 +12,13 @@ export function middlewareSpecDefaults(fields: FormField[]): Record<string, unkn
 }
 
 export function DynamicField({ field }: { field: FormField }) {
+  const msg = useMessage()
+
   return (
     <Form.Item
       name={['spec', field.key]}
       label={field.label || field.key}
-      rules={field.required ? [{ required: true, message: `请输入 ${field.label || field.key}` }] : undefined}
+      rules={field.required ? [{ required: true, message: msg('请输入 {{0}}', field.label || field.key) }] : undefined}
       extra={field.help}
       valuePropName={field.type === 'bool' ? 'checked' : undefined}
     >

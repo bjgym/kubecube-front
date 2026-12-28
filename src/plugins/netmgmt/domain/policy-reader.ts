@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { KubeResource } from '@/types/api'
 import { asArray, asRecord, asString, asStrings } from './normalize'
 import type { RuleSummary, WorkloadRef } from './types'
@@ -7,7 +8,7 @@ type Labels = Record<string, string>
 function selectorConditions(raw: unknown) {
   const selector = asRecord(raw)
   const conditions: { text: string; matches: (labels: Labels) => boolean }[] = []
-  const unknown = { text: '无法解析的选择条件', matches: () => false }
+  const unknown = { text: msg('无法解析的选择条件'), matches: () => false }
   if ((raw != null && raw !== selector) || Object.keys(selector).some((key) => key !== 'matchLabels' && key !== 'matchExpressions'))
     return [unknown]
   const pairs = asRecord(selector.matchLabels)
@@ -22,7 +23,7 @@ function selectorConditions(raw: unknown) {
     const { key, operator, values } = asRecord(expression)
     if (typeof key !== 'string' || !key) return [unknown]
     const options = asStrings(values)
-    const list = options.map((value) => value || '""').join('、')
+    const list = options.map((value) => value || '""').join(msg('、'))
     switch (operator) {
       case 'In':
       case 'NotIn': {
@@ -30,8 +31,8 @@ function selectorConditions(raw: unknown) {
         const includes = (labels: Labels) => Object.hasOwn(labels, key) && options.includes(labels[key])
         conditions.push(
           operator === 'In'
-            ? { text: `${key} 属于（${list}）`, matches: includes }
-            : { text: `（${key} 不存在或不属于 ${list}）`, matches: (labels) => !includes(labels) },
+            ? { text: msg('{{0}} 属于（{{1}}）', key, list), matches: includes }
+            : { text: msg('（{{0}} 不存在或不属于 {{1}}）', key, list), matches: (labels) => !includes(labels) },
         )
         break
       }
@@ -39,7 +40,10 @@ function selectorConditions(raw: unknown) {
       case 'DoesNotExist': {
         if (values != null && (!Array.isArray(values) || values.length)) return [unknown]
         const present = operator === 'Exists'
-        conditions.push({ text: `${key} ${present ? '存在' : '不存在'}`, matches: (labels) => Object.hasOwn(labels, key) === present })
+        conditions.push({
+          text: `${key} ${present ? msg('存在') : msg('不存在')}`,
+          matches: (labels) => Object.hasOwn(labels, key) === present,
+        })
         break
       }
       default:
@@ -52,7 +56,7 @@ function selectorConditions(raw: unknown) {
 export function describeSelector(raw: unknown): string {
   return selectorConditions(raw)
     .map((c) => c.text)
-    .join(' 且 ')
+    .join(' ' + msg('且') + ' ')
 }
 
 export function compileSelector(raw: unknown) {
@@ -96,19 +100,26 @@ function describePeer(raw: unknown): string {
   if (peer.ipBlock) {
     const block = asRecord(peer.ipBlock)
     const except = asStrings(block.except)
-    return `${asString(block.cidr, '未知网段')}${except.length ? '（排除 ' + except.join('、') + '）' : ''}`
+    return `${asString(block.cidr, msg('未知网段'))}${except.length ? msg('（排除') + ' ' + except.join(msg('、')) + msg('）') : ''}`
   }
-  if (peer.podSelector == null && peer.namespaceSelector == null) return '无法解析的对端'
+  if (peer.podSelector == null && peer.namespaceSelector == null) return msg('无法解析的对端')
   const namespace = describeSelector(peer.namespaceSelector)
-  const scope = peer.namespaceSelector == null ? '本命名空间' : namespace ? `满足「${namespace}」的命名空间` : '所有命名空间'
+  const scope =
+    peer.namespaceSelector == null ? msg('本命名空间') : namespace ? msg('满足「{{0}}」的命名空间', namespace) : msg('所有命名空间')
   const pod = describeSelector(peer.podSelector)
-  return `${scope}中的${pod ? ' Pod「' + pod + '」' : '全部 Pod'}`
+  return pod ? msg('{{0}}中的 Pod「{{1}}」', scope, pod) : msg('{{0}}中的{{1}}', scope, msg('全部 Pod'))
 }
 
 function describePort(raw: unknown) {
   const { protocol, port, endPort } = asRecord(raw)
   const range =
-    port == null ? '全部端口' : typeof port === 'string' ? `命名端口 ${port}` : endPort != null ? `${port}–${endPort}` : String(port)
+    port == null
+      ? msg('全部端口')
+      : typeof port === 'string'
+        ? msg('命名端口 {{0}}', port)
+        : endPort != null
+          ? `${port}–${endPort}`
+          : String(port)
   return `${asString(protocol, 'TCP')} ${range}`
 }
 
@@ -118,8 +129,10 @@ function readRules(rules: unknown[], field: 'from' | 'to') {
     const peers = asArray<unknown>(rule[field]).map(describePeer)
     const ports = asArray<unknown>(rule.ports).map(describePort)
     return {
-      peers: peers.length ? peers : [field === 'from' ? '所有来源' : '所有目标'],
-      ports: ports.length ? ports : ['所有协议和端口'],
+      allPeers: !peers.length,
+      allPorts: !ports.length,
+      peers: peers.length ? peers : [field === 'from' ? msg('所有来源') : msg('所有目标')],
+      ports: ports.length ? ports : [msg('所有协议和端口')],
     }
   })
 }
@@ -129,8 +142,10 @@ export function readPolicy(object: Record<string, unknown>) {
   const ingress = asArray<unknown>(spec.ingress)
   const egress = asArray<unknown>(spec.egress)
   const directions = policyDirections(asStrings(spec.policyTypes), egress.length)
+  const selector = describeSelector(spec.podSelector)
   return {
-    target: describeSelector(spec.podSelector) || '本命名空间中的全部 Pod',
+    allPods: !selector,
+    target: selector || msg('本命名空间中的全部 Pod'),
     ingress: { active: directions.ingress, rules: readRules(ingress, 'from') },
     egress: { active: directions.egress, rules: readRules(egress, 'to') },
   }
@@ -140,21 +155,21 @@ export function readPolicy(object: Record<string, unknown>) {
 export function widePolicySummary(object: Record<string, unknown>) {
   const policy = readPolicy(object)
   const reasons: string[] = []
-  if (policy.target === '本命名空间中的全部 Pod') reasons.push('当前空间全部 Pod')
+  if (policy.allPods) reasons.push(msg('当前空间全部 Pod'))
   for (const [label, direction] of [
-    ['入站', policy.ingress],
-    ['出站', policy.egress],
+    [msg('入站'), policy.ingress],
+    [msg('出站'), policy.egress],
   ] as const) {
     if (!direction.active) continue
     if (!direction.rules.length) {
-      reasons.push(label + '无允许规则')
+      reasons.push(msg('{{0}}无允许规则', label))
       continue
     }
     for (const rule of direction.rules) {
-      const unrestricted = rule.peers.includes('所有来源') || rule.peers.includes('所有目标')
-      const ports = rule.ports.includes('所有协议和端口')
-      if (unrestricted || ports)
-        reasons.push(label + ' · ' + [unrestricted ? rule.peers[0] : null, ports ? '全部端口' : null].filter(Boolean).join('，'))
+      if (rule.allPeers || rule.allPorts)
+        reasons.push(
+          label + ' · ' + [rule.allPeers ? rule.peers[0] : null, rule.allPorts ? msg('全部端口') : null].filter(Boolean).join(msg('、')),
+        )
     }
   }
   return [...new Set(reasons)]

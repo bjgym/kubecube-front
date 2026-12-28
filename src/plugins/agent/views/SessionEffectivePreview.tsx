@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { Alert, Button, Tag, Typography } from 'antd'
 import { LoadingState, StatusBadge } from '@/shell/components/feedback.tsx'
 import type { AgentSessionPreview } from '@/types/agent-session-unified'
@@ -23,18 +24,20 @@ export function SessionEffectivePreview({
   error?: string
   onRetry?: () => void
 }) {
-  if (loading) return <LoadingState text="正在计算最终生效权限" />
+  const msg = useMessage()
+
+  if (loading) return <LoadingState text={msg('正在计算最终生效权限')} />
   if (error) {
     return (
       <Alert
         type="error"
         showIcon
-        title="生效权限预览失败"
+        title={msg('生效权限预览失败')}
         description={error}
         action={
           onRetry ? (
             <Button size="small" onClick={onRetry}>
-              重试
+              {msg('重试')}
             </Button>
           ) : undefined
         }
@@ -46,10 +49,11 @@ export function SessionEffectivePreview({
   if (!groups.length && !preview?.agentEnvGateway) {
     return (
       <Typography.Text type="secondary" data-test="session-preview-empty">
-        {preview?.truncated && <Tag color="warning">结果已截断，请缩小范围</Tag>}尚无生效权限预览结果，请确认配置。
+        {preview?.truncated && <Tag color="warning">{msg('结果已截断，请缩小范围')}</Tag>}
+        {msg('尚无生效权限预览结果，请确认配置。')}
         {onRetry && (
           <Button size="small" onClick={onRetry}>
-            重新计算
+            {msg('重新计算')}
           </Button>
         )}
       </Typography.Text>
@@ -59,9 +63,17 @@ export function SessionEffectivePreview({
     <div className="grid gap-3" data-test="session-preview">
       {preview?.scope || preview?.ttl || preview?.truncated ? (
         <div className="flex flex-wrap items-center gap-2 text-xs text-ink-weak">
-          {preview.scope ? <Tag>作用域 {preview.scope}</Tag> : null}
-          {preview.ttl ? <Tag>有效期 {sessionTtlLabel(preview.ttl)}</Tag> : null}
-          {preview.truncated ? <Tag color="warning">结果已截断</Tag> : null}
+          {preview.scope ? (
+            <Tag>
+              {msg('作用域')} {preview.scope}
+            </Tag>
+          ) : null}
+          {preview.ttl ? (
+            <Tag>
+              {msg('有效期')} {sessionTtlLabel(preview.ttl)}
+            </Tag>
+          ) : null}
+          {preview.truncated ? <Tag color="warning">{msg('结果已截断')}</Tag> : null}
         </div>
       ) : null}
       {preview?.agentEnvGateway && <GatewaySummary gateway={preview.agentEnvGateway} />}
@@ -74,7 +86,7 @@ export function SessionEffectivePreview({
           <div className="mb-2 flex items-center gap-2">
             <StatusBadge tone={group.tone}>{group.label}</StatusBadge>
             <Typography.Text type="secondary" className="text-xs">
-              {group.items.length} 项
+              {group.items.length} {msg('项')}
             </Typography.Text>
           </div>
           <ul className="m-0 grid gap-2 p-0">
@@ -86,7 +98,9 @@ export function SessionEffectivePreview({
                   <div className="mt-1 grid gap-1 text-xs text-ink-weak" data-test="session-preview-factors">
                     {item.factors.map((factor) => (
                       <div key={`${factor.label}-${factor.value}`}>
-                        {factor.label}：{factor.value}
+                        {factor.label}
+                        {msg('：')}
+                        {factor.value}
                       </div>
                     ))}
                   </div>

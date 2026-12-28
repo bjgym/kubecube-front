@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { quotaSummaryText } from '@/domain/governance'
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -83,22 +84,27 @@ function QuotaName({ name, id }: { name: string; id: string }) {
 }
 
 function QuotaUsage({ quota }: { quota?: KubeResource }) {
+  const msg = useMessage()
+
   const usage = quotaUsageRows(quota)
-  if (!usage.length) return <Typography.Text type="secondary">{quota ? '控制器还没有写入用量' : '—'}</Typography.Text>
+  if (!usage.length) return <Typography.Text type="secondary">{quota ? msg('控制器还没有写入用量') : '—'}</Typography.Text>
   const tight = usage.filter((entry) => quotaTight(entry))
   return (
     <div className="grid gap-1">
       {usage.map((entry) => (
         <span key={entry.key}>
-          <Typography.Text type="secondary">{entry.label}：</Typography.Text>
+          <Typography.Text type="secondary">
+            {entry.label}
+            {msg('：')}
+          </Typography.Text>
           <Typography.Text className="font-mono" type={quotaTight(entry) ? 'danger' : undefined}>
-            {entry.used === null ? `上限 ${record(record(quota?.spec).hard)[entry.key]} · 用量尚未上报` : entry.text}
+            {entry.used === null ? msg('上限 {{0}} · 用量尚未上报', record(record(quota?.spec).hard)[entry.key]) : entry.text}
           </Typography.Text>
         </span>
       ))}
       {tight.length ? (
         <Typography.Text type="danger" className="text-xs">
-          {tight.map((entry) => entry.label).join('、')} 已接近上限，再扩容前先调整配额。
+          {msg('{{0}} 已接近上限，再扩容前先调整配额。', tight.map((entry) => entry.label).join(msg('、')))}
         </Typography.Text>
       ) : null}
     </div>
@@ -106,6 +112,8 @@ function QuotaUsage({ quota }: { quota?: KubeResource }) {
 }
 
 export function QuotaManagePage({ ctx }: { ctx: Context }) {
+  const msg = useMessage()
+
   const compact = useCompactLayout(900)
   const stacked = useCompactLayout(280)
   const queryClient = useQueryClient()
@@ -152,7 +160,7 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
   )
   const saveMutation = useMutation({
     mutationFn: async (values: QuotaForm) => {
-      if (!editing) throw new Error('未选择配额')
+      if (!editing) throw new Error(msg('未选择配额'))
       const hard = hardValues(values)
       if (editing.quota) return scopeApi.patchQuota(control, editing.quota.metadata.name, { spec: { hard } })
       return scopeApi.createQuota(control, {
@@ -167,7 +175,7 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
       })
     },
     onSuccess: async () => {
-      void message.success('租户配额已保存')
+      void message.success(msg('租户配额已保存'))
       setOpen(false)
       await queryClient.invalidateQueries({ queryKey: ['quota-resources', control] })
     },
@@ -188,10 +196,12 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
     })
     setOpen(true)
   }
-  const state = (row: QuotaRow) => <StatusBadge tone={row.quota ? 'success' : 'neutral'}>{row.quota ? '已配置' : '未配置'}</StatusBadge>
+  const state = (row: QuotaRow) => (
+    <StatusBadge tone={row.quota ? 'success' : 'neutral'}>{row.quota ? msg('已配置') : msg('未配置')}</StatusBadge>
+  )
   const action = (row: QuotaRow) => (
     <Button type="link" className="!px-0" icon={<Pencil size={13} />} onClick={() => edit(row)}>
-      {row.quota ? '调整配额' : '配置配额'}
+      {row.quota ? msg('调整配额') : msg('配置配额')}
     </Button>
   )
   const columns: TableColumnsType<QuotaRow> = compact
@@ -203,7 +213,7 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
               <QuotaName name={row.tenantName} id={row.tenant} />
               <div className="justify-self-end">{state(row)}</div>
               <div className="text-ink-weak">
-                集群 {row.clusterName}
+                {msg('集群')} {row.clusterName}
                 {row.clusterName !== row.cluster && <span className="block">{row.cluster}</span>}
               </div>
               {action(row)}
@@ -218,27 +228,27 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
         },
       ]
     : [
-        { title: '租户', key: 'tenant', width: '16%', render: (_, row) => <QuotaName name={row.tenantName} id={row.tenant} /> },
-        { title: '集群', key: 'cluster', width: '16%', render: (_, row) => <QuotaName name={row.clusterName} id={row.cluster} /> },
-        { title: '状态', key: 'state', width: 100, render: (_, row) => state(row) },
-        { title: '配额摘要', key: 'summary', width: '23%', render: (_, row) => quotaSummary(row.quota) },
-        { title: '用量', key: 'usage', render: (_, row) => <QuotaUsage quota={row.quota} /> },
-        { title: '操作', key: 'actions', width: 112, render: (_, row) => action(row) },
+        { title: msg('租户'), key: 'tenant', width: '16%', render: (_, row) => <QuotaName name={row.tenantName} id={row.tenant} /> },
+        { title: msg('集群'), key: 'cluster', width: '16%', render: (_, row) => <QuotaName name={row.clusterName} id={row.cluster} /> },
+        { title: msg('状态'), key: 'state', width: 100, render: (_, row) => state(row) },
+        { title: msg('配额摘要'), key: 'summary', width: '23%', render: (_, row) => quotaSummary(row.quota) },
+        { title: msg('用量'), key: 'usage', render: (_, row) => <QuotaUsage quota={row.quota} /> },
+        { title: msg('操作'), key: 'actions', width: 112, render: (_, row) => action(row) },
       ]
 
   return (
     <div>
       <PageHeader
-        breadcrumbs={['平台治理', '资源管理']}
-        title="租户配额"
-        description="查看并调整各租户在业务集群中的 CPU、内存、GPU 与存储配额。"
+        breadcrumbs={[msg('平台治理'), msg('资源管理')]}
+        title={msg('租户配额')}
+        description={msg('查看并调整各租户在业务集群中的 CPU、内存、GPU 与存储配额。')}
         actions={
           <Button
             icon={<RefreshCw size={14} />}
             loading={quotasQuery.isFetching || clustersQuery.isFetching}
             onClick={() => void Promise.all([quotasQuery.refetch(), clustersQuery.refetch()])}
           >
-            刷新
+            {msg('刷新')}
           </Button>
         }
       />
@@ -264,11 +274,11 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
               }
             >
               <Select
-                aria-label="按租户筛选"
+                aria-label={msg('按租户筛选')}
                 className="min-w-0"
                 allowClear
                 value={tenantFilter || undefined}
-                placeholder="全部租户"
+                placeholder={msg('全部租户')}
                 options={tenants.map((tenant) => ({
                   label: String(record(tenant.spec).displayName || tenant.metadata.name),
                   value: tenant.metadata.name,
@@ -276,11 +286,11 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
                 onChange={(value) => setTenantFilter(value || '')}
               />
               <Select
-                aria-label="按集群筛选"
+                aria-label={msg('按集群筛选')}
                 className="min-w-0"
                 allowClear
                 value={clusterFilter || undefined}
-                placeholder="全部集群"
+                placeholder={msg('全部集群')}
                 options={clusters.map((cluster) => clusterTargetOption(cluster, clusterName(cluster)))}
                 onChange={(value) => setClusterFilter(value || '')}
                 popupMatchSelectWidth={false}
@@ -288,7 +298,7 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
               <div className={compact ? 'col-span-full' : undefined}>
                 <Input
                   prefix={<Search size={14} />}
-                  placeholder="搜索租户或集群"
+                  placeholder={msg('搜索租户或集群')}
                   value={keyword}
                   onChange={(event) => setKeyword(event.target.value)}
                 />
@@ -297,7 +307,7 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
           }
           end={
             <Typography.Text type="secondary">
-              {filtered.filter((row) => row.quota).length} / {filtered.length} 已配置
+              {filtered.filter((row) => row.quota).length} / {filtered.length} {msg('已配置')}
             </Typography.Text>
           }
         />
@@ -314,10 +324,10 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
       </Panel>
       <Modal
         open={open}
-        title={editing?.quota ? '调整租户配额' : '配置租户配额'}
+        title={editing?.quota ? msg('调整租户配额') : msg('配置租户配额')}
         width="min(720px, 95vw)"
-        okText="保存配额"
-        cancelText="取消"
+        okText={msg('保存配额')}
+        cancelText={msg('取消')}
         confirmLoading={saveMutation.isPending}
         destroyOnHidden
         onCancel={() => setOpen(false)}
@@ -325,11 +335,14 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
       >
         {editing?.quota && (
           <div className="mb-3">
-            <div>期望值 · {quotaSummary(editing.quota)}</div>
             <div>
-              控制器生效值 · {record(editing.quota.status).hard ? quotaSummaryText(record(record(editing.quota.status).hard)) : '尚未上报'}
+              {msg('期望值 ·')} {quotaSummary(editing.quota)}
             </div>
-            <Typography.Text type="secondary">表单以期望值为准。生效值不同表示仍待同步，请在保存后刷新核对。</Typography.Text>
+            <div>
+              {msg('控制器生效值 ·')}{' '}
+              {record(editing.quota.status).hard ? quotaSummaryText(record(record(editing.quota.status).hard)) : msg('尚未上报')}
+            </div>
+            <Typography.Text type="secondary">{msg('表单以期望值为准。生效值不同表示仍待同步，请在保存后刷新核对。')}</Typography.Text>
           </div>
         )}
         {editing ? (
@@ -342,11 +355,11 @@ export function QuotaManagePage({ ctx }: { ctx: Context }) {
             {[
               ['requestsCpu', 'CPU Request（Cores）'],
               ['limitsCpu', 'CPU Limit（Cores）'],
-              ['requestsMemory', '内存 Request（GiB）'],
-              ['limitsMemory', '内存 Limit（GiB）'],
-              ['requestsGpu', 'GPU Request（卡）'],
-              ['limitsGpu', 'GPU Limit（卡）'],
-              ['requestsStorage', '存储 Request（GiB）'],
+              ['requestsMemory', msg('内存 Request（GiB）')],
+              ['limitsMemory', msg('内存 Limit（GiB）')],
+              ['requestsGpu', msg('GPU Request（卡）')],
+              ['limitsGpu', msg('GPU Limit（卡）')],
+              ['requestsStorage', msg('存储 Request（GiB）')],
             ].map(([key, label]) => (
               <Form.Item key={key} name={key} label={label}>
                 <InputNumber min={0} precision={key.includes('Gpu') ? 0 : 2} className="w-full" />

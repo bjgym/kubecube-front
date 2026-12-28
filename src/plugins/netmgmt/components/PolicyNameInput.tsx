@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { Input } from 'antd'
 
 // Soft wrapping keeps a long DNS name visible without storing line breaks.
@@ -12,9 +13,11 @@ export function PolicyNameInput({
   placeholder?: string
   onChange: (name: string) => void
 }) {
+  const msg = useMessage()
+
   return (
     <Input.TextArea
-      aria-label="策略名称"
+      aria-label={msg('策略名称')}
       aria-multiline={false}
       autoSize
       disabled={disabled}

@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 // Keep graph geometry and node, edge and tooltip mapping testable without a canvas.
 import type { EChartsOption } from 'echarts'
 import { chartColor } from '@/domain/chart-tokens'
@@ -89,11 +90,11 @@ function tooltipHtml(params: GraphTooltipData): string {
     const path = data.path as NetworkPath
     return `${escapeHtml(pathSource(path))} → ${escapeHtml(formatWorkload(path.dst))}<br/>${pathLabels[pathKind(path)]} · ${escapeHtml(pathPorts(path))}`
   }
-  if (data.virtual) return 'Ingress / Route 发布入口（根据配置推导）'
+  if (data.virtual) return msg('Ingress / Route 发布入口（根据配置推导）')
   const workload = data.workload as WorkloadRef | undefined
   const replicas = typeof data.replicas === 'number' ? data.replicas : 0
-  const hostNetwork = data.hostNetwork === true ? '<br/>hostNetwork 端点' : ''
-  return `${escapeHtml(formatWorkload(workload))}<br/>副本：${replicas}${hostNetwork}`
+  const hostNetwork = data.hostNetwork === true ? msg('<br/>hostNetwork 端点') : ''
+  return msg('{{0}}<br/>副本：{{1}}{{2}}', escapeHtml(formatWorkload(workload)), replicas, hostNetwork)
 }
 
 /** Build the complete graph option: namespaces are categories, owner workloads are nodes. */
@@ -152,7 +153,7 @@ export function buildTopology(graph: GraphResponse, width: number, colors: Map<s
     ids.add(id)
     virtual.push({
       id,
-      name: 'Ingress / Route 入口',
+      name: msg('Ingress / Route 入口'),
       virtual: true,
       symbol: 'diamond',
       symbolSize: 32,
@@ -243,10 +244,10 @@ export function buildTopology(graph: GraphResponse, width: number, colors: Map<s
         data: data.map((node, i) => {
           const point = layout.points[i]
           if ('virtual' in node && fanOut) {
-            return { ...node, ...point, label: { position: 'left' as const, width: 28, formatter: '发布\n入口' } }
+            return { ...node, ...point, label: { position: 'left' as const, width: 28, formatter: msg('发布 入口') } }
           }
           if ('virtual' in node && layout.labelWidth < 150) {
-            return { ...node, ...point, label: { ...point.label, formatter: '发布入口' } }
+            return { ...node, ...point, label: { ...point.label, formatter: msg('发布入口') } }
           }
           if (node.name.length <= capacity || 'virtual' in node) return { ...node, ...point }
           // Preserve the identifying suffix of workloads with a shared prefix.

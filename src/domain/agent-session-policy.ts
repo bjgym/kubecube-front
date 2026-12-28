@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type {
   AgentMemberView,
   AgentModificationDefaultApprovedMember,
@@ -96,15 +97,15 @@ export function sessionPolicyDraftError(draft: SessionModificationPolicyDraft): 
   const timeoutError = modificationDecisionTimeoutError(draft.decisionTimeout)
   if (timeoutError) return timeoutError
   if (draft.defaultAction === 'Reject' && draft.members.length > 0) {
-    return '默认处理为立即拒绝时不能同时配置默认审批组员；请移除已添加的组员，或将默认处理改回人工审批。'
+    return msg('默认处理为立即拒绝时不能同时配置默认审批组员；请移除已添加的组员，或将默认处理改回人工审批。')
   }
-  if (draft.members.length > 32) return '默认审批组员最多配置 32 个。'
+  if (draft.members.length > 32) return msg('默认审批组员最多配置 32 个。')
   const seen = new Set<string>()
   for (const member of draft.members) {
     const memberError = modificationDefaultApprovedMemberError(member, draft.allowedTools)
     if (memberError) return memberError
     const key = defaultApprovalMemberKey(member)
-    if (seen.has(key)) return `默认审批组员 ${member.kind}/${member.name} 重复添加。`
+    if (seen.has(key)) return msg('默认审批组员 {{0}}/{{1}} 重复添加。', member.kind, member.name)
     seen.add(key)
   }
   return ''

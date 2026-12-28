@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { replicaLabel, jobPhase } from '@/domain/resource-facts'
 import type { ResourceDefinition } from '@/api/resource'
 import type { KubeResource } from '@/types/api'
@@ -126,7 +127,7 @@ export const resourceConfigs: ResourceConfig[] = [
         label: '状态',
         width: 120,
         kind: 'status',
-        format: (row) => (getByPath(row, 'spec.suspend') ? '已暂停' : '运行中'),
+        format: (row) => (getByPath(row, 'spec.suspend') ? msg('已暂停') : msg('运行中')),
       },
       dateColumn,
     ],
@@ -184,7 +185,7 @@ export const resourceConfigs: ResourceConfig[] = [
         format: (row) => {
           const count = (key: string) =>
             (getByPath(row, key) as Array<{ restartCount?: number }> | undefined)?.reduce((sum, c) => sum + (c.restartCount || 0), 0) || 0
-          return `业务 ${count('status.containerStatuses')} · Init ${count('status.initContainerStatuses')}`
+          return msg('业务 {{0}} · Init {{1}}', count('status.containerStatuses'), count('status.initContainerStatuses'))
         },
       },
       { prop: 'spec.nodeName', label: '节点', width: 106 },
@@ -276,7 +277,7 @@ export const resourceConfigs: ResourceConfig[] = [
     tabs: ['info'],
     columns: [
       nameColumn,
-      { prop: 'data', label: '配置项', width: 120, format: (row) => `${Object.keys(row.data || {}).length} 项` },
+      { prop: 'data', label: '配置项', width: 120, format: (row) => msg('{{0}} 项', Object.keys(row.data || {}).length) },
       dateColumn,
     ],
   },
@@ -294,7 +295,7 @@ export const resourceConfigs: ResourceConfig[] = [
     columns: [
       nameColumn,
       { prop: 'type', label: '类型', minWidth: 220, format: (row) => asText(row.type) },
-      { prop: 'data', label: '数据项', width: 120, format: (row) => `${Object.keys(row.data || {}).length} 项` },
+      { prop: 'data', label: '数据项', width: 120, format: (row) => msg('{{0}} 项', Object.keys(row.data || {}).length) },
       dateColumn,
     ],
   },
@@ -349,7 +350,7 @@ export const resourceConfigs: ResourceConfig[] = [
         prop: 'spec.groups',
         label: '规则组',
         width: 120,
-        format: (row) => `${((getByPath(row, 'spec.groups') as unknown[]) || []).length} 组`,
+        format: (row) => msg('{{0}} 组', ((getByPath(row, 'spec.groups') as unknown[]) || []).length),
       },
       dateColumn,
     ],

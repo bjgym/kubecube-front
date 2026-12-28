@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { useState } from 'react'
 import { Alert, InputNumber, Modal, Select } from 'antd'
 import { useQuery } from '@tanstack/react-query'
@@ -9,6 +10,8 @@ import { podContainerRows } from '@/domain/pod-containers'
 type Target = { cluster: string; namespace: string; kind: string; item: KubeResource }
 
 export function DeleteImpact({ cluster, namespace, kind, item }: Target) {
+  const msg = useMessage()
+
   const claim = kind === 'PersistentVolumeClaim'
   const users = useQuery({
     queryKey: ['claim-delete-impact', cluster, namespace, item.metadata.name],
@@ -23,10 +26,10 @@ export function DeleteImpact({ cluster, namespace, kind, item }: Target) {
       {claim ? (
         <div>
           {users.isFetching
-            ? '正在核对挂载 Pod…'
+            ? msg('正在核对挂载 Pod…')
             : users.isError
-              ? '无法确认挂载情况，请先检查使用方。'
-              : '使用此卷的 Pod · ' + (users.data?.pods?.map((pod) => pod.metadata.name).join('、') || '未发现')}
+              ? msg('无法确认挂载情况，请先检查使用方。')
+              : msg('使用此卷的 Pod ·') + ' ' + (users.data?.pods?.map((pod) => pod.metadata.name).join(msg('、')) || msg('未发现'))}
         </div>
       ) : null}
       {kind === 'Pod' ? <div>{podImpact(item)}</div> : null}
@@ -42,17 +45,19 @@ export function ScaleDialog({
   onClose,
   onSubmit,
 }: Target & { saving: boolean; onClose: () => void; onSubmit: (n: number) => void }) {
+  const msg = useMessage()
+
   const [replicas, setReplicas] = useState<number | null>(Number(item.spec?.replicas ?? 1))
   const [confirm, holder] = Modal.useModal()
   const submit = () => {
     if (!validReplicas(replicas) || saving) return
     if (replicas === 0)
       confirm.confirm({
-        title: '确认停止全部副本？',
-        content: objectIdentity(cluster, namespace, kind, item) + ' 的服务将停止，直到再次扩容。',
-        okText: '停止全部副本',
+        title: msg('确认停止全部副本？'),
+        content: objectIdentity(cluster, namespace, kind, item) + (' ' + msg('的服务将停止，直到再次扩容。')),
+        okText: msg('停止全部副本'),
         okButtonProps: { danger: true },
-        cancelText: '继续编辑',
+        cancelText: msg('继续编辑'),
         onOk: () => onSubmit(0),
       })
     else onSubmit(replicas)
@@ -60,9 +65,9 @@ export function ScaleDialog({
   return (
     <Modal
       open
-      title="调整副本数"
-      okText="确认调整"
-      cancelText="取消"
+      title={msg('调整副本数')}
+      okText={msg('确认调整')}
+      cancelText={msg('取消')}
       confirmLoading={saving}
       okButtonProps={{ disabled: !validReplicas(replicas) }}
       onCancel={onClose}
@@ -71,12 +76,12 @@ export function ScaleDialog({
       {holder}
       <p className="[overflow-wrap:anywhere]">{objectIdentity(cluster, namespace, kind, item)}</p>
       <label>
-        期望副本数 <InputNumber min={0} max={1000} value={replicas} onChange={setReplicas} />
+        {msg('期望副本数')} <InputNumber min={0} max={1000} value={replicas} onChange={setReplicas} />
       </label>
       {!validReplicas(replicas) ? (
-        <Alert type="error" message="请填写 0 到 1000 的整数" />
+        <Alert type="error" message={msg('请填写 0 到 1000 的整数')} />
       ) : replicas === 0 ? (
-        <Alert type="warning" message="缩至零会停止此应用的全部副本。" />
+        <Alert type="warning" message={msg('缩至零会停止此应用的全部副本。')} />
       ) : null}
     </Modal>
   )
@@ -90,6 +95,8 @@ export function TerminalDialog({
   onClose,
   onConnect,
 }: Omit<Target, 'kind'> & { preferred?: string; onClose: () => void; onConnect: (name: string) => void }) {
+  const msg = useMessage()
+
   const choices = podContainerRows(item).filter((row) => row.state === 'Running' || row.state === 'Unknown')
   const [name, setName] = useState(
     choices.find((row) => row.name === preferred)?.name ||
@@ -99,9 +106,9 @@ export function TerminalDialog({
   return (
     <Modal
       open
-      title="连接容器终端"
-      okText="连接"
-      cancelText="取消"
+      title={msg('连接容器终端')}
+      okText={msg('连接')}
+      cancelText={msg('取消')}
       onCancel={onClose}
       okButtonProps={{ disabled: !name }}
       onOk={() => {
@@ -115,13 +122,13 @@ export function TerminalDialog({
       {choices.length ? (
         <Select
           className="w-full"
-          aria-label="连接容器"
+          aria-label={msg('连接容器')}
           value={name}
           onChange={setName}
-          options={choices.map((row) => ({ label: row.kind + ' · ' + row.name + ' · ' + row.state, value: row.name }))}
+          options={choices.map((row) => ({ label: msg(row.kind) + ' · ' + row.name + ' · ' + row.state, value: row.name }))}
         />
       ) : (
-        <Alert type="warning" message="没有可连接的容器，请先检查 Pod 状态。" />
+        <Alert type="warning" message={msg('没有可连接的容器，请先检查 Pod 状态。')} />
       )}
     </Modal>
   )

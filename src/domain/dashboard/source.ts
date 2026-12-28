@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { DashboardSpec, DynamicPanel, DynamicRow } from './parser'
 
 /**
@@ -81,11 +82,11 @@ export function hasRenderablePanels(rows: DynamicRow[]): boolean {
 export function fallbackNotice(reason: 'missing' | 'empty' | 'failed', detail = ''): string {
   const base =
     reason === 'missing'
-      ? '当前对象没有对应的 Dashboard 定义'
+      ? msg('当前对象没有对应的 Dashboard 定义')
       : reason === 'empty'
-        ? 'Dashboard 定义没有可用的面板'
-        : `Dashboard 定义加载失败${detail ? `：${detail}` : ''}`
-  return `${base}，已降级为内置指标视图；点击刷新可重试。`
+        ? msg('Dashboard 定义没有可用的面板')
+        : msg('Dashboard 定义加载失败{{0}}', detail ? `：${detail}` : '')
+  return msg('{{0}}，已降级为内置指标视图；点击刷新可重试。', base)
 }
 
 export interface PanelQuery {

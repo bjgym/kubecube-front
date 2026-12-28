@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { Modal } from 'antd'
 import { LEAVE_CONFIRM_TITLE, LEAVE_DISCARD, LEAVE_KEEP_EDITING, LEAVE_PROMPT } from '@/domain/leave-guard'
 
@@ -13,11 +14,11 @@ import { LEAVE_CONFIRM_TITLE, LEAVE_DISCARD, LEAVE_KEEP_EDITING, LEAVE_PROMPT } 
 export function confirmLeave(): Promise<boolean> {
   return new Promise((resolve) => {
     Modal.confirm({
-      title: LEAVE_CONFIRM_TITLE,
-      content: LEAVE_PROMPT,
-      okText: LEAVE_DISCARD,
+      title: msg(LEAVE_CONFIRM_TITLE),
+      content: msg(LEAVE_PROMPT),
+      okText: msg(LEAVE_DISCARD),
       okButtonProps: { danger: true },
-      cancelText: LEAVE_KEEP_EDITING,
+      cancelText: msg(LEAVE_KEEP_EDITING),
       onOk: () => resolve(true),
       onCancel: () => resolve(false),
       afterClose: () => resolve(false),

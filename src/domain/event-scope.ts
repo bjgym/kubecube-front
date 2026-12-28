@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 /**
  * Which events an event tab shows.
  *
@@ -52,9 +53,24 @@ export function eventInScope(
 
 /** The event types a filter offers, with "all" as the default. */
 export const EVENT_TYPES = [
-  { value: '', label: '全部类型' },
-  { value: 'Warning', label: '仅 Warning' },
-  { value: 'Normal', label: '仅 Normal' },
+  {
+    value: '',
+    get label() {
+      return msg('全部类型')
+    },
+  },
+  {
+    value: 'Warning',
+    get label() {
+      return msg('仅 Warning')
+    },
+  },
+  {
+    value: 'Normal',
+    get label() {
+      return msg('仅 Normal')
+    },
+  },
 ] as const
 
 /** Keeps only the requested type; an empty filter keeps everything. */
@@ -65,10 +81,30 @@ export function filterEventType<T extends { type?: string }>(events: T[], type: 
 
 /** The refresh intervals the event list offers. */
 export const EVENT_REFRESH_INTERVALS = [
-  { label: '关闭', value: 0 },
-  { label: '10 秒', value: 10_000 },
-  { label: '30 秒', value: 30_000 },
-  { label: '1 分钟', value: 60_000 },
+  {
+    get label() {
+      return msg('关闭')
+    },
+    value: 0,
+  },
+  {
+    get label() {
+      return msg('10 秒')
+    },
+    value: 10_000,
+  },
+  {
+    get label() {
+      return msg('30 秒')
+    },
+    value: 30_000,
+  },
+  {
+    get label() {
+      return msg('1 分钟')
+    },
+    value: 60_000,
+  },
 ] as const
 
 /**
@@ -96,10 +132,30 @@ export function eventRowKey(event: { metadata?: { uid?: string; name?: string } 
 export type JobState = 'all' | 'completed' | 'running' | 'failed'
 
 export const JOB_STATES: Array<{ value: JobState; label: string }> = [
-  { value: 'all', label: '全部任务' },
-  { value: 'completed', label: '已完成' },
-  { value: 'running', label: '执行中' },
-  { value: 'failed', label: '失败' },
+  {
+    value: 'all',
+    get label() {
+      return msg('全部任务')
+    },
+  },
+  {
+    value: 'completed',
+    get label() {
+      return msg('已完成')
+    },
+  },
+  {
+    value: 'running',
+    get label() {
+      return msg('执行中')
+    },
+  },
+  {
+    value: 'failed',
+    get label() {
+      return msg('失败')
+    },
+  },
 ]
 
 /** Which bucket a task falls into, from the phase `jobPhase` reads. */
@@ -117,5 +173,5 @@ export function filterJobs<T extends Record<string, unknown>>(jobs: T[], state: 
 
 /** The confirmation a task deletion asks, which deletes history rather than work. */
 export function deleteJobMessage(jobName: string): string {
-  return `删除任务 ${jobName} 会同时删除它产生的 Pod 与执行记录，无法恢复；CronJob 仍会按计划创建下一次任务。确定删除吗？`
+  return msg('删除任务 {{0}} 会同时删除它产生的 Pod 与执行记录，无法恢复；CronJob 仍会按计划创建下一次任务。确定删除吗？', jobName)
 }

@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { replaceGrant } from '@/domain/governance'
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -42,6 +43,8 @@ function controlCluster(clusters: ClusterInfo[]): string {
 }
 
 export function MemberManagePage({ ctx }: { ctx: Context }) {
+  const msg = useMessage()
+
   const compact = useCompactLayout(860)
   const queryClient = useQueryClient()
   const [keyword, setKeyword] = useState('')
@@ -93,7 +96,7 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
   const selectedTenantName = memberScope === 'tenant' ? name(currentTenant) : currentProject ? projectTenant(currentProject) : ''
   const selectedProjectName = memberScope === 'project' ? name(currentProject) : ''
   const scopeName = memberScope === 'tenant' ? selectedTenantName : selectedProjectName
-  const scopeLabel = memberScope === 'tenant' ? '租户' : '项目'
+  const scopeLabel = memberScope === 'tenant' ? msg('租户') : msg('项目')
   // An empty scope has nothing to list, so the picker says 无 and the table
   // keeps its own empty state instead of offering an unusable selection.
   const noSelectableScope = memberScope === 'tenant' ? tenants.length === 0 : sortedProjects.length === 0
@@ -146,9 +149,9 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
       found = findBindingName(refreshed.data?.items || [], member.user, member.role)
     }
     if (found) return found
-    if (bindingsQuery.isLoading) throw new Error('正在读取该范围的授权绑定，请稍后重试')
-    if (bindingsQuery.isError) throw new Error('无法读取该范围的授权绑定，请检查权限后重试')
-    throw new Error(`未在${scopeLabel}“${member.scopeName}”中找到账号 ${member.user} 的角色 ${member.role} 对应绑定`)
+    if (bindingsQuery.isLoading) throw new Error(msg('正在读取该范围的授权绑定，请稍后重试'))
+    if (bindingsQuery.isError) throw new Error(msg('无法读取该范围的授权绑定，请检查权限后重试'))
+    throw new Error(msg('未在{{0}}“{{1}}”中找到账号 {{2}} 的角色 {{3}} 对应绑定', scopeLabel, member.scopeName, member.user, member.role))
   }
 
   const deleteBinding = async (member: MemberRow) => {
@@ -158,10 +161,10 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
 
   const addMemberMutation = useMutation({
     mutationFn: async (values: { user: string; role: string }) => {
-      if (!scopeName) throw new Error('请选择完整的成员授权范围')
-      if (!namespace) throw new Error('无法确定该范围的命名空间')
+      if (!scopeName) throw new Error(msg('请选择完整的成员授权范围'))
+      if (!namespace) throw new Error(msg('无法确定该范围的命名空间'))
       if (rows.some((row) => row.user === values.user && row.role === values.role)) {
-        throw new Error(`账号 ${values.user} 在${scopeLabel}“${scopeName}”中已持有角色 ${values.role}`)
+        throw new Error(msg('账号 {{0}} 在{{1}}“{{2}}”中已持有角色 {{3}}', values.user, scopeLabel, scopeName, values.role))
       }
       await userApi.createBinding(
         bindingFor(
@@ -174,7 +177,7 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
       )
     },
     onSuccess: async () => {
-      void message.success('成员添加成功')
+      void message.success(msg('成员添加成功'))
       setMemberOpen(false)
       await invalidateMembers()
     },
@@ -186,15 +189,15 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
   const changeRoleMutation = useMutation({
     mutationFn: async (values: { user: string; role: string; previousRole: string }) => {
       const member = editingMember
-      if (!member) throw new Error('未选择要修改的成员')
-      if (values.role === values.previousRole) throw new Error(`新角色与当前角色相同，无需修改`)
+      if (!member) throw new Error(msg('未选择要修改的成员'))
+      if (values.role === values.previousRole) throw new Error(msg('新角色与当前角色相同，无需修改'))
       if (rows.some((row) => row.user === values.user && row.role === values.role)) {
-        throw new Error(`账号 ${values.user} 在${scopeLabel}“${member.scopeName}”中已持有角色 ${values.role}`)
+        throw new Error(msg('账号 {{0}} 在{{1}}“{{2}}”中已持有角色 {{3}}', values.user, scopeLabel, member.scopeName, values.role))
       }
       // The backend has no verb that rewrites a binding's role, so a role change
       // is a revoke followed by a grant. Revoking first also means a failed
       // grant leaves the narrower state, never two roles at once.
-      if (member.scopeName !== scopeName || member.namespace !== namespace) throw new Error('成员范围已变化，请关闭后重新选择')
+      if (member.scopeName !== scopeName || member.namespace !== namespace) throw new Error(msg('成员范围已变化，请关闭后重新选择'))
       await replaceGrant(
         revokedRole,
         () => deleteBinding(member),
@@ -213,7 +216,7 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
       )
     },
     onSuccess: async () => {
-      void message.success('成员角色已修改')
+      void message.success(msg('成员角色已修改'))
       setRevokedRole(false)
       setEditingMember(undefined)
     },
@@ -222,7 +225,7 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
   const removeMemberMutation = useMutation({
     mutationFn: (member: MemberRow) => deleteBinding(member),
     onSuccess: async () => {
-      void message.success('成员已移除')
+      void message.success(msg('成员已移除'))
       await invalidateMembers()
     },
   })
@@ -238,7 +241,7 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
   const disableAccountMutation = useMutation({
     mutationFn: (user: KubeResource) => userApi.update(name(user), { spec: { state: userEnabled(user) ? 'forbidden' : 'normal' } }),
     onSuccess: async (_result, user) => {
-      void message.success(`账号 ${name(user)} 已${userEnabled(user) ? '禁用' : '启用'}`)
+      void message.success(msg('账号 {{0}} 已{{1}}', name(user), userEnabled(user) ? msg('禁用') : msg('启用')))
       await invalidateMembers()
     },
   })
@@ -265,11 +268,18 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
 
   const removeMember = (member: MemberRow) => {
     Modal.confirm({
-      title: '移除成员',
-      content: `确定将“${member.displayName}（${member.user}）”从${scopeLabel}“${member.scopeName}”中移除吗？撤销的是角色 ${member.role}。`,
-      okText: '确认移除',
+      title: msg('移除成员'),
+      content: msg(
+        '确定将“{{0}}（{{1}}）”从{{2}}“{{3}}”中移除吗？撤销的是角色 {{4}}。',
+        member.displayName,
+        member.user,
+        scopeLabel,
+        member.scopeName,
+        member.role,
+      ),
+      okText: msg('确认移除'),
       okButtonProps: { danger: true },
-      cancelText: '取消',
+      cancelText: msg('取消'),
       onOk: () => removeMemberMutation.mutateAsync(member),
     })
   }
@@ -277,24 +287,30 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
   const toggleAccount = (member: MemberRow) => {
     const user = userOf(member)
     if (!user) {
-      void message.error(`未找到账号 ${member.user}`)
+      void message.error(msg('未找到账号 {{0}}', member.user))
       return
     }
     const disabling = userEnabled(user)
     Modal.confirm({
-      title: disabling ? '禁用账号' : '启用账号',
+      title: disabling ? msg('禁用账号') : msg('启用账号'),
       content: disabling
-        ? `禁用后，账号“${member.displayName}（${member.user}）”将无法登录，并失去全部租户、项目与平台权限。这不只影响${scopeLabel}“${member.scopeName}”。确认继续吗？`
-        : `启用后，账号“${member.displayName}（${member.user}）”将恢复登录，并按当前授权绑定重新获得权限。确认继续吗？`,
-      okText: disabling ? '确认禁用' : '确认启用',
+        ? msg(
+            '禁用后，账号“{{0}}（{{1}}）”将无法登录，并失去全部租户、项目与平台权限。这不只影响{{2}}“{{3}}”。确认继续吗？',
+            member.displayName,
+            member.user,
+            scopeLabel,
+            member.scopeName,
+          )
+        : msg('启用后，账号“{{0}}（{{1}}）”将恢复登录，并按当前授权绑定重新获得权限。确认继续吗？', member.displayName, member.user),
+      okText: disabling ? msg('确认禁用') : msg('确认启用'),
       okButtonProps: { danger: disabling },
-      cancelText: '取消',
+      cancelText: msg('取消'),
       onOk: () => disableAccountMutation.mutateAsync(user),
     })
   }
 
   const status = (member: MemberRow) => (
-    <StatusBadge status={member.enabled ? 'enabled' : 'forbidden'}>{member.enabled ? '启用' : '禁用'}</StatusBadge>
+    <StatusBadge status={member.enabled ? 'enabled' : 'forbidden'}>{member.enabled ? msg('启用') : msg('禁用')}</StatusBadge>
   )
   const role = (member: MemberRow) => <Tag className="max-w-full !whitespace-normal [overflow-wrap:anywhere]">{member.role}</Tag>
   const actions = (member: MemberRow) => (
@@ -307,19 +323,19 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
           editRoleForm.setFieldsValue({ role: member.role })
         }}
       >
-        修改角色
+        {msg('修改角色')}
       </Button>
       <Button type="link" size="small" onClick={() => toggleAccount(member)}>
-        {member.enabled ? '禁用账号' : '启用账号'}
+        {member.enabled ? msg('禁用账号') : msg('启用账号')}
       </Button>
       <Button type="link" size="small" danger onClick={() => removeMember(member)}>
-        移除成员
+        {msg('移除成员')}
       </Button>
     </Space>
   )
   const columns: TableColumnsType<MemberRow> = [
     {
-      title: '成员账号',
+      title: msg('成员账号'),
       key: 'user',
       render: (_value, member) => (
         <div className="grid grid-cols-1 justify-items-start gap-1">
@@ -331,9 +347,11 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
                 {status(member)}
                 {role(member)}
               </div>
-              <span className="text-xs text-ink-weak">所属租户 · {member.tenant}</span>
               <span className="text-xs text-ink-weak">
-                {member.scopeType === 'project' ? '所属项目 · ' + member.project : '命名空间 · ' + member.namespace}
+                {msg('所属租户 ·')} {member.tenant}
+              </span>
+              <span className="text-xs text-ink-weak">
+                {member.scopeType === 'project' ? msg('所属项目 ·') + ' ' + member.project : msg('命名空间 ·') + ' ' + member.namespace}
               </span>
               {actions(member)}
             </>
@@ -341,24 +359,24 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
         </div>
       ),
     },
-    { title: '角色', key: 'role', render: (_, member) => role(member) },
+    { title: msg('角色'), key: 'role', render: (_, member) => role(member) },
     {
-      title: '账号状态',
+      title: msg('账号状态'),
       key: 'enabled',
       width: 92,
       render: (_, member) => status(member),
     },
     {
-      title: '授权范围',
+      title: msg('授权范围'),
       key: 'scope',
-      render: (_value, member) => `${member.scopeType === 'tenant' ? '租户' : '项目'} / ${member.scopeName}`,
+      render: (_value, member) => `${member.scopeType === 'tenant' ? msg('租户') : msg('项目')} / ${member.scopeName}`,
     },
-    { title: '所属租户', dataIndex: 'tenant', key: 'tenant' },
+    { title: msg('所属租户'), dataIndex: 'tenant', key: 'tenant' },
     memberScope === 'project'
-      ? { title: '所属项目', dataIndex: 'project', key: 'project' }
-      : { title: '命名空间', dataIndex: 'namespace', key: 'namespace' },
+      ? { title: msg('所属项目'), dataIndex: 'project', key: 'project' }
+      : { title: msg('命名空间'), dataIndex: 'namespace', key: 'namespace' },
     {
-      title: '操作',
+      title: msg('操作'),
       key: 'actions',
       width: 250,
       render: (_, member) => actions(member),
@@ -371,9 +389,9 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
   return (
     <div>
       <PageHeader
-        breadcrumbs={['平台治理', '组织管理']}
-        title="成员管理"
-        description={`${control ? `管控集群：${control}` : '正在加载管控集群'}，按租户或项目维护成员与角色。`}
+        breadcrumbs={[msg('平台治理'), msg('组织管理')]}
+        title={msg('成员管理')}
+        description={msg('{{0}}，按租户或项目维护成员与角色。', control ? msg('管控集群：{{0}}', control) : msg('正在加载管控集群'))}
         actions={
           <>
             <Button
@@ -381,7 +399,7 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
               loading={tenantsQuery.isFetching || projectsQuery.isFetching || usersQuery.isFetching}
               onClick={() => void refresh()}
             >
-              刷新
+              {msg('刷新')}
             </Button>
             <Button
               type="primary"
@@ -393,7 +411,7 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
                 setMemberOpen(true)
               }}
             >
-              添加成员
+              {msg('添加成员')}
             </Button>
           </>
         }
@@ -404,7 +422,7 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
           className="mb-3"
           type="error"
           showIcon
-          message="角色绑定读取失败，暂时不能修改角色或移除成员。"
+          message={msg('角色绑定读取失败，暂时不能修改角色或移除成员。')}
           description={bindingProblem}
         />
       ) : null}
@@ -413,8 +431,8 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
           className="mb-3"
           type="warning"
           showIcon
-          action={<Button onClick={() => void rolesQuery.refetch()}>重试角色列表</Button>}
-          message="角色选项加载失败，请重试后授权。"
+          action={<Button onClick={() => void rolesQuery.refetch()}>{msg('重试角色列表')}</Button>}
+          message={msg('角色选项加载失败，请重试后授权。')}
         />
       ) : null}
       <Panel>
@@ -423,11 +441,11 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
             className={`mb-3 grid gap-2 ${compact ? 'grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))]' : 'grid-cols-[8rem_minmax(0,12rem)_minmax(0,12rem)_minmax(0,18rem)]'}`}
           >
             <Select
-              aria-label="成员范围"
+              aria-label={msg('成员范围')}
               value={memberScope}
               options={[
-                { label: '租户成员', value: 'tenant' },
-                { label: '项目成员', value: 'project' },
+                { label: msg('租户成员'), value: 'tenant' },
+                { label: msg('项目成员'), value: 'project' },
               ]}
               onChange={(value) => {
                 setMemberScope(value)
@@ -438,9 +456,9 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
               <Select
                 showSearch
                 disabled={noSelectableScope}
-                aria-label="成员所属租户"
+                aria-label={msg('成员所属租户')}
                 value={name(currentTenant) || undefined}
-                placeholder={noSelectableScope ? '无' : '选择租户'}
+                placeholder={noSelectableScope ? msg('无') : msg('选择租户')}
                 optionFilterProp="label"
                 options={tenants.map((tenant) => ({ label: displayName(tenant), value: name(tenant) }))}
                 onChange={setSelectedTenant}
@@ -449,18 +467,18 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
               <Select
                 showSearch
                 disabled={noSelectableScope}
-                aria-label="成员所属项目"
+                aria-label={msg('成员所属项目')}
                 value={name(currentProject) || undefined}
-                placeholder={noSelectableScope ? '无' : '选择项目'}
+                placeholder={noSelectableScope ? msg('无') : msg('选择项目')}
                 optionFilterProp="label"
                 options={sortedProjects.map((project) => ({ label: displayName(project), value: name(project) }))}
                 onChange={setSelectedProject}
               />
             )}
             <Select
-              aria-label="按角色筛选"
+              aria-label={msg('按角色筛选')}
               value={roleFilter || undefined}
-              placeholder="全部角色"
+              placeholder={msg('全部角色')}
               allowClear
               optionFilterProp="label"
               options={memberRoleOptions.map((role) => ({ label: role, value: role }))}
@@ -469,7 +487,7 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
             <Input
               className={compact ? 'col-span-full' : undefined}
               prefix={<Search size={14} />}
-              placeholder="搜索成员账号或角色"
+              placeholder={msg('搜索成员账号或角色')}
               value={keyword}
               onChange={(event) => setKeyword(event.target.value)}
             />
@@ -487,11 +505,11 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
                 <span className="block text-balance text-ink-weak">
                   {noSelectableScope
                     ? memberScope === 'project'
-                      ? '暂无项目，请先在“租户与项目”中创建项目'
-                      : '暂无租户，请先在“租户与项目”中创建租户'
+                      ? msg('暂无项目，请先在“租户与项目”中创建项目')
+                      : msg('暂无租户，请先在“租户与项目”中创建租户')
                     : keyword || roleFilter
-                      ? '没有符合筛选条件的成员，请调整角色或关键字'
-                      : `当前${scopeLabel}暂无成员，可点击“添加成员”授权第一个账号`}
+                      ? msg('没有符合筛选条件的成员，请调整角色或关键字')
+                      : msg('当前{{0}}暂无成员，可点击“添加成员”授权第一个账号', scopeLabel)}
                 </span>
               ),
             }}
@@ -501,9 +519,9 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
 
       <Modal
         open={memberOpen}
-        title="添加成员"
-        okText="确认添加"
-        cancelText="取消"
+        title={msg('添加成员')}
+        okText={msg('确认添加')}
+        cancelText={msg('取消')}
         confirmLoading={addMemberMutation.isPending}
         destroyOnHidden
         onCancel={() => setMemberOpen(false)}
@@ -511,32 +529,32 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
         onOk={() => addForm.submit()}
       >
         <Form form={addForm} layout="vertical" onFinish={(values) => addMemberMutation.mutate(values)}>
-          <Form.Item label="授权范围">
-            <Input value={`${scopeLabel} / ${scopeName || '未选择'}`} disabled />
+          <Form.Item label={msg('授权范围')}>
+            <Input value={`${scopeLabel} / ${scopeName || msg('未选择')}`} disabled />
           </Form.Item>
-          <Form.Item name="user" label="成员账号" rules={[{ required: true, message: '请选择成员账号' }]}>
-            <Select showSearch optionFilterProp="label" placeholder="选择成员账号" options={userOptions(users)} />
+          <Form.Item name="user" label={msg('成员账号')} rules={[{ required: true, message: msg('请选择成员账号') }]}>
+            <Select showSearch optionFilterProp="label" placeholder={msg('选择成员账号')} options={userOptions(users)} />
           </Form.Item>
-          <Form.Item name="role" label="角色" rules={[{ required: true, message: '请选择角色' }]}>
+          <Form.Item name="role" label={msg('角色')} rules={[{ required: true, message: msg('请选择角色') }]}>
             <Select
               showSearch
               optionFilterProp="label"
-              placeholder="选择角色"
+              placeholder={msg('选择角色')}
               options={roleOptions.map((role) => ({ label: role, value: role }))}
             />
           </Form.Item>
           <Typography.Paragraph>
-            将向 {grantUser || '待选账号'} 授予 {scopeLabel} {scopeName} 的 {grantRole || '待选角色'}
+            {msg('将向 {{0}} 授予 {{1}} {{2}} 的 {{3}}', grantUser || msg('待选账号'), scopeLabel, scopeName, grantRole || msg('待选角色'))}
           </Typography.Paragraph>
         </Form>
       </Modal>
 
       <Modal
         open={Boolean(editingMember)}
-        title="修改成员角色"
-        okText={revokedRole ? '仅重试新授权' : '确认修改'}
+        title={msg('修改成员角色')}
+        okText={revokedRole ? msg('仅重试新授权') : msg('确认修改')}
         okButtonProps={{ disabled: rolesQuery.isError || bindingsQuery.isError }}
-        cancelText="取消"
+        cancelText={msg('取消')}
         confirmLoading={changeRoleMutation.isPending}
         destroyOnHidden
         onCancel={() => {
@@ -558,28 +576,28 @@ export function MemberManagePage({ ctx }: { ctx: Context }) {
             })
           }
         >
-          <Form.Item label="成员账号">
+          <Form.Item label={msg('成员账号')}>
             <Input value={`${editingMember?.displayName || ''}（${editingMember?.user || ''}）`} disabled />
           </Form.Item>
-          <Form.Item label="授权范围">
+          <Form.Item label={msg('授权范围')}>
             <Input value={`${scopeLabel} / ${editingMember?.scopeName || ''}`} disabled />
           </Form.Item>
           {revokedRole && changeRoleMutation.isError && (
             <Alert
               type="error"
               showIcon
-              message="原角色已撤销，新角色未确认授予"
-              description={'已请求重新读取成员。核对后可仅重试新授权。' + userFacingError(changeRoleMutation.error)}
+              message={msg('原角色已撤销，新角色未确认授予')}
+              description={msg('已请求重新读取成员。核对后可仅重试新授权。') + ' ' + userFacingError(changeRoleMutation.error)}
             />
           )}
-          <Form.Item label={revokedRole ? '已撤销角色' : '当前角色'}>
+          <Form.Item label={revokedRole ? msg('已撤销角色') : msg('当前角色')}>
             <Input value={editingMember?.role || ''} disabled />
           </Form.Item>
           <Form.Item
             name="role"
-            label="新角色"
-            rules={[{ required: true, message: '请选择新角色' }]}
-            extra="修改后，该成员在此范围的角色会替换为新角色。"
+            label={msg('新角色')}
+            rules={[{ required: true, message: msg('请选择新角色') }]}
+            extra={msg('修改后，该成员在此范围的角色会替换为新角色。')}
           >
             <Select showSearch optionFilterProp="label" options={roleOptions.map((role) => ({ label: role, value: role }))} />
           </Form.Item>

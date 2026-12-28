@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Collapse, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Typography, message } from 'antd'
@@ -46,6 +47,8 @@ function defaultReceiver(item: KubeResource) {
 }
 
 function ReceiverTags({ item, compact = false }: { item: KubeResource; compact?: boolean }) {
+  const msg = useMessage()
+
   const receivers = record(item.spec).receivers
   if (!Array.isArray(receivers) || !receivers.length) return compact ? null : '—'
   const tags = (
@@ -61,13 +64,19 @@ function ReceiverTags({ item, compact = false }: { item: KubeResource; compact?:
   if (receivers.length === 1 && record(receivers[0]).name === defaultReceiver(item)) return null
   return (
     <details>
-      <summary className="cursor-pointer py-1 text-ink-weak">查看全部接收人（{receivers.length}）</summary>
+      <summary className="cursor-pointer py-1 text-ink-weak">
+        {msg('查看全部接收人（')}
+        {receivers.length}
+        {msg('）')}
+      </summary>
       {tags}
     </details>
   )
 }
 
 function ChannelCheck({ target, channel, source }: { target: AlertTarget; channel: AlertReceiverForm; source?: Record<string, unknown> }) {
+  const msg = useMessage()
+
   const [checking, setChecking] = useState(false)
   const [result, setResult] = useState<{ message: string; ok: boolean; at: string }>()
   const check = async () => {
@@ -101,9 +110,9 @@ function ChannelCheck({ target, channel, source }: { target: AlertTarget; channe
           spec,
         },
       })
-      complete('服务端配置校验通过 · ' + (channel.sendResolved ? '发送告警和恢复通知' : '仅发送告警'), true)
+      complete(msg('服务端配置校验通过 ·') + ' ' + (channel.sendResolved ? msg('发送告警和恢复通知') : msg('仅发送告警')), true)
     } catch (error) {
-      complete('服务端未通过预检，检查渠道字段、引用和创建权限。' + (record(error).status ? ' HTTP ' + record(error).status : ''))
+      complete(msg('服务端未通过预检，检查渠道字段、引用和创建权限。') + (record(error).status ? ' HTTP ' + record(error).status : ''))
     } finally {
       setChecking(false)
     }
@@ -112,20 +121,22 @@ function ChannelCheck({ target, channel, source }: { target: AlertTarget; channe
     <div className="mt-3 grid gap-2">
       <div>
         <Button size="small" disabled={target.refreshing} loading={checking} onClick={() => void check()}>
-          预检此渠道
+          {msg('预检此渠道')}
         </Button>
-        <Typography.Text type="secondary"> 检查格式、凭据引用与集群接纳规则。不会保存或试发，无法验证实际投递。</Typography.Text>
+        <Typography.Text type="secondary"> {msg('检查格式、凭据引用与集群接纳规则。不会保存或试发，无法验证实际投递。')}</Typography.Text>
       </div>
-      {result && <Alert type={result.ok ? 'success' : 'error'} message={result.message} description={'最近验证 ' + result.at} />}
+      {result && <Alert type={result.ok ? 'success' : 'error'} message={result.message} description={msg('最近验证') + ' ' + result.at} />}
     </div>
   )
 }
 
 function AlertmanagerList({ platform, target }: { platform: boolean; target: AlertTarget }) {
+  const msg = useMessage()
+
   const { cluster: targetCluster, namespace, refreshing } = target
   const compact = useCompactLayout(800)
-  const label = platform ? '配置' : '策略组'
-  const resourceLabel = `告警${label}`
+  const label = platform ? msg('配置') : msg('策略组')
+  const resourceLabel = msg('告警{{0}}', label)
   const queryClient = useQueryClient()
   const [deleting, setDeleting] = useState<KubeResource>()
   const [keyword, setKeyword] = useState('')
@@ -267,7 +278,9 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
           key: 'summary',
           render: (_value, item) => (
             <CompactAlertRow name={item.metadata.name} disabled={refreshing} onEdit={() => edit(item)} onDelete={() => setDeleting(item)}>
-              <div>默认接收人 · {defaultReceiver(item)}</div>
+              <div>
+                {msg('默认接收人 ·')} {defaultReceiver(item)}
+              </div>
               <ReceiverTags item={item} compact />
               {testButton(item)}
             </CompactAlertRow>
@@ -276,26 +289,31 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
       ]
     : [
         {
-          title: `${label}名称`,
+          title: msg('{{0}}名称', label),
           key: 'name',
           className: '[overflow-wrap:anywhere]',
           render: (_value, item) => <strong>{item.metadata.name}</strong>,
         },
-        { title: '默认接收人', key: 'receiver', className: '[overflow-wrap:anywhere]', render: (_value, item) => defaultReceiver(item) },
-        { title: '接收人', key: 'receivers', render: (_value, item) => <ReceiverTags item={item} /> },
-        { title: '集群', key: 'cluster', className: '[overflow-wrap:anywhere]', render: () => targetCluster },
         {
-          title: '操作',
+          title: msg('默认接收人'),
+          key: 'receiver',
+          className: '[overflow-wrap:anywhere]',
+          render: (_value, item) => defaultReceiver(item),
+        },
+        { title: msg('接收人'), key: 'receivers', render: (_value, item) => <ReceiverTags item={item} /> },
+        { title: msg('集群'), key: 'cluster', className: '[overflow-wrap:anywhere]', render: () => targetCluster },
+        {
+          title: msg('操作'),
           key: 'actions',
           width: 208,
           render: (_value, item) => (
             <Space size={0}>
               <Button type="link" size="small" disabled={refreshing} onClick={() => edit(item)}>
-                编辑
+                {msg('编辑')}
               </Button>
               {testButton(item)}
               <Button type="link" danger size="small" disabled={refreshing} onClick={() => setDeleting(item)}>
-                删除
+                {msg('删除')}
               </Button>
             </Space>
           ),
@@ -305,8 +323,8 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
   return (
     <div>
       <PageHeader
-        breadcrumbs={platform ? ['平台治理', '告警管理'] : ['资源控制台', '告警管理']}
-        title={platform ? '全局告警配置' : '告警策略组'}
+        breadcrumbs={platform ? [msg('平台治理'), msg('告警管理')] : [msg('资源控制台'), msg('告警管理')]}
+        title={platform ? msg('全局告警配置') : msg('告警策略组')}
         description={target.description}
         actions={
           <>
@@ -317,7 +335,7 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
               loading={configsQuery.isFetching}
               onClick={() => void configsQuery.refetch()}
             >
-              刷新
+              {msg('刷新')}
             </Button>
             <Button
               type="primary"
@@ -326,7 +344,8 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
               disabled={!targetCluster || refreshing || configsQuery.isLoading}
               onClick={create}
             >
-              新增{resourceLabel}
+              {msg('新增')}
+              {resourceLabel}
             </Button>
           </>
         }
@@ -334,7 +353,7 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
       {configsQuery.isError && configsQuery.data ? (
         <div className="mb-3">
           <ErrorState
-            title={`${resourceLabel}读取失败`}
+            title={msg('{{0}}读取失败', resourceLabel)}
             description={userFacingError(configsQuery.error)}
             onRetry={() => void configsQuery.refetch()}
           />
@@ -346,7 +365,7 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
             <div className="w-80 max-w-full">
               <Input
                 prefix={<Search size={14} />}
-                placeholder={`搜索${label}名称`}
+                placeholder={msg('搜索{{0}}名称', label)}
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
               />
@@ -357,7 +376,8 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
               <>
                 <Bell size={14} />
                 <Typography.Text type="secondary">
-                  {configs.length} 个{resourceLabel}
+                  {configs.length} {msg('个')}
+                  {resourceLabel}
                 </Typography.Text>
               </>
             )
@@ -374,28 +394,29 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
           locale={{
             emptyText: failedWithoutData ? (
               <AlertListFailure
-                title={`${resourceLabel}加载失败`}
+                title={msg('{{0}}加载失败', resourceLabel)}
                 description={
                   record(configsQuery.error).status === 403
-                    ? '无权查看此范围，请联系管理员授予查看通知配置的权限，或切换有权限的集群。'
+                    ? msg('无权查看此范围，请联系管理员授予查看通知配置的权限，或切换有权限的集群。')
                     : userFacingError(configsQuery.error)
                 }
                 onRetry={() => void configsQuery.refetch()}
               />
             ) : term ? (
               <EmptyState
-                text={`没有匹配的${resourceLabel}`}
-                hint={`未找到与“${term}”匹配的${label}名称。`}
-                action={<Button onClick={() => setKeyword('')}>清空筛选</Button>}
+                text={msg('没有匹配的{{0}}', resourceLabel)}
+                hint={msg('未找到与“{{0}}”匹配的{{1}}名称。', term, label)}
+                action={<Button onClick={() => setKeyword('')}>{msg('清空筛选')}</Button>}
               />
             ) : (
               <EmptyState
-                text={`暂无${resourceLabel}`}
-                hint={targetCluster ? `新增${resourceLabel}后，可在此管理路由与接收人。` : '请先选择集群。'}
+                text={msg('暂无{{0}}', resourceLabel)}
+                hint={targetCluster ? msg('新增{{0}}后，可在此管理路由与接收人。', resourceLabel) : msg('请先选择集群。')}
                 action={
                   targetCluster && !configsQuery.isLoading ? (
                     <Button onClick={create} disabled={refreshing}>
-                      新增第一个{label}
+                      {msg('新增第一个')}
+                      {label}
                     </Button>
                   ) : null
                 }
@@ -405,7 +426,7 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
         />
       </Panel>
       <AlertDeleteDialog
-        title={`删除${resourceLabel}`}
+        title={msg('删除{{0}}', resourceLabel)}
         target={target}
         name={deleting?.metadata.name}
         pending={deleteMutation.isPending}
@@ -414,7 +435,7 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
           if (deleting)
             deleteMutation.mutate(deleting, {
               onSuccess: () => {
-                void message.success(`${resourceLabel}已删除`)
+                void message.success(msg('{{0}}已删除', resourceLabel))
                 setDeleting(undefined)
               },
             })
@@ -422,11 +443,11 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
       />
       <Modal
         open={open}
-        title={`${editing ? '编辑' : '新增'}${resourceLabel}`}
+        title={`${editing ? msg('编辑') : msg('新增')}${resourceLabel}`}
         width="min(860px, 96vw)"
-        okText={`保存${label}`}
+        okText={msg('保存{{0}}', label)}
         okButtonProps={{ disabled: refreshing }}
-        cancelText="取消"
+        cancelText={msg('取消')}
         confirmLoading={saveMutation.isPending}
         destroyOnHidden
         onCancel={() => setOpen(false)}
@@ -462,7 +483,7 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
               { ...values, route, channels },
               {
                 onSuccess: () => {
-                  void message.success(`${resourceLabel}${editing ? '已更新' : '已创建'}`)
+                  void message.success(`${resourceLabel}${editing ? msg('已更新') : msg('已创建')}`)
                   setOpen(false)
                   form.resetFields()
                 },
@@ -478,65 +499,68 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
           <FieldGrid>
             <Form.Item
               name="name"
-              label={`${label}名称`}
+              label={msg('{{0}}名称', label)}
               rules={[
-                { required: true, message: `请输入${label}名称` },
-                { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '请使用小写字母、数字或中划线' },
+                { required: true, message: msg('请输入{{0}}名称', label) },
+                { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: msg('请使用小写字母、数字或中划线') },
               ]}
             >
               <Input disabled={Boolean(editing)} />
             </Form.Item>
-            <Form.Item name="receiverName" label="接收人名称" rules={[{ required: true, message: '请输入接收人名称' }]}>
+            <Form.Item name="receiverName" label={msg('接收人名称')} rules={[{ required: true, message: msg('请输入接收人名称') }]}>
               <Input disabled={Boolean(editing)} />
             </Form.Item>
-            <Form.Item name="routeReceiver" label="默认路由接收人" rules={[{ required: true, message: '请选择路由接收人' }]}>
+            <Form.Item name="routeReceiver" label={msg('默认路由接收人')} rules={[{ required: true, message: msg('请选择路由接收人') }]}>
               <Select
                 showSearch
                 optionFilterProp="label"
-                placeholder="选择接收人"
+                placeholder={msg('选择接收人')}
                 options={routeReceiverOptions.map((name) => ({ label: name, value: name }))}
               />
             </Form.Item>
           </FieldGrid>
           <Alert
             type={routeName !== receiverNameValue ? 'warning' : 'info'}
-            message={'正在编辑接收人 ' + receiverNameValue + ' · ' + channelSummary(draftChannels || [])}
+            message={msg('正在编辑接收人') + ' ' + receiverNameValue + ' · ' + channelSummary(draftChannels || [])}
             description={
               <div>
                 <div>
-                  默认路由发往 {routeName || '未指定'} · {channelSummary(routed || [])}
+                  {msg('默认路由发往')} {routeName || msg('未指定')} · {channelSummary(routed || [])}
                 </div>
                 {routeName !== receiverNameValue && (
                   <div>
-                    切换默认路由不会切换下方编辑对象。保存只更新 {receiverNameValue} 的渠道，保留 {routeName} 原有渠道。
+                    {msg('切换默认路由不会切换下方编辑对象。保存只更新')} {receiverNameValue} {msg('的渠道，保留')} {routeName}{' '}
+                    {msg('原有渠道。')}
                   </div>
                 )}
               </div>
             }
           />
-          {saveMutation.isError && <Alert type="error" message="保存通知配置失败" description={userFacingError(saveMutation.error)} />}
+          {saveMutation.isError && (
+            <Alert type="error" message={msg('保存通知配置失败')} description={userFacingError(saveMutation.error)} />
+          )}
 
           <Collapse
             size="small"
             items={[
               {
                 key: 'route',
-                label: '路由分组与时间（可选）',
+                label: msg('路由分组与时间（可选）'),
                 children: (
                   <FieldGrid>
-                    <Form.Item name={['route', 'groupBy']} label="分组键 groupBy">
-                      <Select mode="tags" tokenSeparators={[',', '，', '\n']} placeholder="输入后回车，如 alertname" />
+                    <Form.Item name={['route', 'groupBy']} label={msg('分组键 groupBy')}>
+                      <Select mode="tags" tokenSeparators={[',', '，', '\n']} placeholder={msg('输入后回车，如 alertname')} />
                     </Form.Item>
-                    <Form.Item name={['route', 'matchers']} label="匹配条件 matchers">
-                      <Select mode="tags" tokenSeparators={[',', '，', '\n']} placeholder="输入后回车，如 kube_io_owner=platform" />
+                    <Form.Item name={['route', 'matchers']} label={msg('匹配条件 matchers')}>
+                      <Select mode="tags" tokenSeparators={[',', '，', '\n']} placeholder={msg('输入后回车，如 kube_io_owner=platform')} />
                     </Form.Item>
-                    <Form.Item name={['route', 'groupWait']} label="首次等待 groupWait">
+                    <Form.Item name={['route', 'groupWait']} label={msg('首次等待 groupWait')}>
                       <Input placeholder="30s" />
                     </Form.Item>
-                    <Form.Item name={['route', 'groupInterval']} label="分组间隔 groupInterval">
+                    <Form.Item name={['route', 'groupInterval']} label={msg('分组间隔 groupInterval')}>
                       <Input placeholder="5m" />
                     </Form.Item>
-                    <Form.Item name={['route', 'repeatInterval']} label="重复间隔 repeatInterval">
+                    <Form.Item name={['route', 'repeatInterval']} label={msg('重复间隔 repeatInterval')}>
                       <Input placeholder="4h" />
                     </Form.Item>
                   </FieldGrid>
@@ -552,12 +576,12 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
                     <PanelToolbar
                       start={
                         <Typography.Text strong>
-                          {receiverNameValue} · 通知渠道 {index + 1}
+                          {receiverNameValue} {msg('· 通知渠道')} {index + 1}
                         </Typography.Text>
                       }
                       end={
                         <Button type="text" danger icon={<Trash2 size={13} />} onClick={() => remove(field.name)}>
-                          移除
+                          {msg('移除')}
                         </Button>
                       }
                     />
@@ -567,19 +591,19 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
                           <Alert
                             className="col-span-full"
                             type="warning"
-                            message="原凭据不是有效的 Secret 引用，已隐藏原值。请补全名称和键后再保存。"
+                            message={msg('原凭据不是有效的 Secret 引用，已隐藏原值。请补全名称和键后再保存。')}
                           />
                         ) : null}
-                        <Form.Item name={[field.name, 'type']} label="渠道类型">
+                        <Form.Item name={[field.name, 'type']} label={msg('渠道类型')}>
                           <Select
                             options={[
-                              { label: '企业微信', value: 'wechat' },
-                              { label: '邮件', value: 'email' },
+                              { label: msg('企业微信'), value: 'wechat' },
+                              { label: msg('邮件'), value: 'email' },
                               { label: 'Webhook', value: 'webhook' },
                             ]}
                           />
                         </Form.Item>
-                        <Form.Item name={[field.name, 'sendResolved']} label="发送恢复通知" valuePropName="checked">
+                        <Form.Item name={[field.name, 'sendResolved']} label={msg('发送恢复通知')} valuePropName="checked">
                           <Switch />
                         </Form.Item>
                         <Form.Item noStyle shouldUpdate>
@@ -589,13 +613,13 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
                             if (type === 'wechat')
                               return (
                                 <>
-                                  <Form.Item name={[field.name, 'toUser']} label="企业微信成员（toUser）">
-                                    <Input placeholder="多个成员用 | 分隔" />
+                                  <Form.Item name={[field.name, 'toUser']} label={msg('企业微信成员（toUser）')}>
+                                    <Input placeholder={msg('多个成员用 | 分隔')} />
                                   </Form.Item>
-                                  <Form.Item name={[field.name, 'toParty']} label="部门（toParty）">
+                                  <Form.Item name={[field.name, 'toParty']} label={msg('部门（toParty）')}>
                                     <Input />
                                   </Form.Item>
-                                  <Form.Item name={[field.name, 'toTag']} label="标签（toTag）">
+                                  <Form.Item name={[field.name, 'toTag']} label={msg('标签（toTag）')}>
                                     <Input />
                                   </Form.Item>
                                   <Form.Item name={[field.name, 'apiURL']} label="API URL">
@@ -607,10 +631,10 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
                                   <Form.Item name={[field.name, 'agentID']} label="AgentID">
                                     <Input />
                                   </Form.Item>
-                                  <Form.Item name={[field.name, 'apiSecret', 'name']} label="凭据 Secret 名称（apiSecret）">
+                                  <Form.Item name={[field.name, 'apiSecret', 'name']} label={msg('凭据 Secret 名称（apiSecret）')}>
                                     <Input />
                                   </Form.Item>
-                                  <Form.Item name={[field.name, 'apiSecret', 'key']} label="凭据 Secret 键">
+                                  <Form.Item name={[field.name, 'apiSecret', 'key']} label={msg('凭据 Secret 键')}>
                                     <Input />
                                   </Form.Item>
                                 </>
@@ -618,51 +642,57 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
                             if (type === 'email')
                               return (
                                 <>
-                                  <Form.Item name={[field.name, 'to']} label="收件人（to）">
+                                  <Form.Item name={[field.name, 'to']} label={msg('收件人（to）')}>
                                     <Input placeholder="ops@example.com" />
                                   </Form.Item>
-                                  <Form.Item name={[field.name, 'from']} label="发件人（from）">
+                                  <Form.Item name={[field.name, 'from']} label={msg('发件人（from）')}>
                                     <Input placeholder="alert@example.com" />
                                   </Form.Item>
-                                  <Form.Item name={[field.name, 'smarthost']} label="SMTP 服务器（smarthost）">
+                                  <Form.Item name={[field.name, 'smarthost']} label={msg('SMTP 服务器（smarthost）')}>
                                     <Input placeholder="smtp.example.com:465" />
                                   </Form.Item>
-                                  <Form.Item name={[field.name, 'authUsername']} label="SMTP 用户名">
+                                  <Form.Item name={[field.name, 'authUsername']} label={msg('SMTP 用户名')}>
                                     <Input />
                                   </Form.Item>
                                   <p className="col-span-full">
-                                    请引用当前命名空间已有的 Secret。密码和 CRAM-MD5 凭据分别设置，不要输入密码原文。
+                                    {msg('请引用当前命名空间已有的 Secret。密码和 CRAM-MD5 凭据分别设置，不要输入密码原文。')}
                                   </p>
-                                  <Form.Item name={[field.name, 'authPassword', 'name']} label="SMTP 密码 Secret 名称（authPassword）">
+                                  <Form.Item
+                                    name={[field.name, 'authPassword', 'name']}
+                                    label={msg('SMTP 密码 Secret 名称（authPassword）')}
+                                  >
                                     <Input />
                                   </Form.Item>
-                                  <Form.Item name={[field.name, 'authPassword', 'key']} label="SMTP 密码 Secret 键">
+                                  <Form.Item name={[field.name, 'authPassword', 'key']} label={msg('SMTP 密码 Secret 键')}>
                                     <Input />
                                   </Form.Item>
-                                  <Form.Item name={[field.name, 'authSecret', 'name']} label="CRAM-MD5 凭据 Secret 名称（authSecret）">
+                                  <Form.Item
+                                    name={[field.name, 'authSecret', 'name']}
+                                    label={msg('CRAM-MD5 凭据 Secret 名称（authSecret）')}
+                                  >
                                     <Input />
                                   </Form.Item>
-                                  <Form.Item name={[field.name, 'authSecret', 'key']} label="凭据 Secret 键">
+                                  <Form.Item name={[field.name, 'authSecret', 'key']} label={msg('凭据 Secret 键')}>
                                     <Input />
                                   </Form.Item>
                                 </>
                               )
                             return (
                               <>
-                                <Form.Item name={[field.name, 'urlSource']} label="Webhook 地址来源">
+                                <Form.Item name={[field.name, 'urlSource']} label={msg('Webhook 地址来源')}>
                                   <Select
                                     options={[
-                                      { label: '直接输入 URL', value: 'url' },
-                                      { label: '引用 Secret', value: 'urlSecret' },
+                                      { label: msg('直接输入 URL'), value: 'url' },
+                                      { label: msg('引用 Secret'), value: 'urlSecret' },
                                     ]}
                                   />
                                 </Form.Item>
                                 {channel?.urlSource === 'urlSecret' ? (
                                   <>
-                                    <Form.Item name={[field.name, 'urlSecret', 'name']} label="Webhook Secret 名称（urlSecret）">
+                                    <Form.Item name={[field.name, 'urlSecret', 'name']} label={msg('Webhook Secret 名称（urlSecret）')}>
                                       <Input />
                                     </Form.Item>
-                                    <Form.Item name={[field.name, 'urlSecret', 'key']} label="Webhook Secret 键">
+                                    <Form.Item name={[field.name, 'urlSecret', 'key']} label={msg('Webhook Secret 键')}>
                                       <Input />
                                     </Form.Item>
                                   </>
@@ -675,7 +705,7 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
                                     />
                                   </Form.Item>
                                 )}
-                                <Form.Item name={[field.name, 'maxAlerts']} label="最大告警数">
+                                <Form.Item name={[field.name, 'maxAlerts']} label={msg('最大告警数')}>
                                   <InputNumber min={0} className="!w-full" />
                                 </Form.Item>
                               </>
@@ -690,14 +720,14 @@ function AlertmanagerList({ platform, target }: { platform: boolean; target: Ale
                   </Panel>
                 ))}
                 <Button type="dashed" icon={<Plus size={13} />} onClick={() => add(newAlertReceiver('webhook'))}>
-                  添加通知渠道
+                  {msg('添加通知渠道')}
                 </Button>
                 {fields.length ? null : (
                   <Alert
                     type="warning"
                     showIcon
-                    title="至少添加一个通知渠道"
-                    description={`添加渠道后才能保存${resourceLabel}并发送通知。`}
+                    title={msg('至少添加一个通知渠道')}
+                    description={msg('添加渠道后才能保存{{0}}并发送通知。', resourceLabel)}
                   />
                 )}
               </div>

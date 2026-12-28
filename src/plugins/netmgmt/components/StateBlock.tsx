@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { ReactNode } from 'react'
 import { EmptyState, ErrorState, LoadingState, type Tone } from '@/shell/components/feedback.tsx'
 import { failureAlertType, type FailureInfo } from '../domain/reasons'
@@ -23,8 +24,8 @@ export function StateBlock({
   loading,
   error,
   empty,
-  emptyText = '暂无数据',
-  loadingText = '正在加载',
+  emptyText = msg('暂无数据'),
+  loadingText = msg('正在加载'),
   minHeight = 240,
   onRetry,
   children,

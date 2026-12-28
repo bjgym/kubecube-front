@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { createPlatformMcpTransport, type PlatformMcpTransport } from './transport'
 import type {
   PlatformMcpNavigation,
@@ -95,8 +96,8 @@ export class PlatformMcpClient {
       },
       headers,
     })
-    if (!response) throw new Error('平台 MCP 返回了空响应')
-    if (response.error) throw new Error(response.error.message || `平台 MCP 返回错误 ${response.error.code}`)
+    if (!response) throw new Error(msg('平台 MCP 返回了空响应'))
+    if (response.error) throw new Error(response.error.message || msg('平台 MCP 返回错误 {{0}}', response.error.code))
     return response.result as T
   }
 }
@@ -108,11 +109,11 @@ export class PlatformMcpClient {
  */
 export function platformMcpEndpoint(value: string = PLATFORM_MCP_ENDPOINT): string {
   const raw = value.trim()
-  if (!raw) throw new Error('平台 MCP 地址不能为空')
+  if (!raw) throw new Error(msg('平台 MCP 地址不能为空'))
   const parsed = new URL(raw, window.location.origin)
-  if (parsed.origin !== window.location.origin) throw new Error('平台 MCP 只能使用控制台同源地址')
+  if (parsed.origin !== window.location.origin) throw new Error(msg('平台 MCP 只能使用控制台同源地址'))
   if (parsed.pathname !== PLATFORM_MCP_ENDPOINT) {
-    throw new Error(`平台 MCP 地址必须是 ${PLATFORM_MCP_ENDPOINT}，不能使用资源 MCP 地址`)
+    throw new Error(msg('平台 MCP 地址必须是 {{0}}，不能使用资源 MCP 地址', PLATFORM_MCP_ENDPOINT))
   }
   return `${parsed.pathname}${parsed.search}`
 }
@@ -131,7 +132,7 @@ export function parseToolCallResult(
   if (result?.isError) {
     const payload = asRecord(parseJson(text))
     const code = typeof payload.code === 'number' ? payload.code : undefined
-    const message = typeof payload.message === 'string' && payload.message ? payload.message : text || '平台拒绝了该工具调用'
+    const message = typeof payload.message === 'string' && payload.message ? payload.message : text || msg('平台拒绝了该工具调用')
     return {
       ok: false,
       tool,

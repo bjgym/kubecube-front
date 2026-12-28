@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { Alert, Button, Input, Table, Tag, Typography } from 'antd'
 import { RefreshCw, Search } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -42,6 +43,8 @@ export function GraphView({
   cluster: string
   selectedNamespace: string
 }) {
+  const msg = useMessage()
+
   const effectiveNamespace = selectedNamespace
   const queryClient = useQueryClient()
 
@@ -56,8 +59,8 @@ export function GraphView({
     <section className="grid grid-cols-1 gap-3" data-testid="graph-view">
       <div className="flex flex-wrap items-center gap-2">
         <Typography.Text type="secondary">
-          当前图范围 · {effectiveNamespace || '整个集群'} ·{' '}
-          {effectiveNamespace ? '仅展示当前命名空间内的路径。' : '当前展示集群级派生连通关系。'}
+          {msg('当前图范围 ·')} {effectiveNamespace || msg('整个集群')} ·{' '}
+          {effectiveNamespace ? msg('仅展示当前命名空间内的路径。') : msg('当前展示集群级派生连通关系。')}
         </Typography.Text>
         <Button
           className="ml-auto"
@@ -69,17 +72,19 @@ export function GraphView({
             void queryClient.invalidateQueries({ queryKey: ['netmgmt', 'exposure', cluster, query.scope, query.namespace] })
           }}
         >
-          刷新
+          {msg('刷新')}
         </Button>
       </div>
-      {graph.data && error ? <Alert type="warning" title="刷新失败，保留上次的分析结果" description={error.message} showIcon /> : null}
+      {graph.data && error ? (
+        <Alert type="warning" title={msg('刷新失败，保留上次的分析结果')} description={error.message} showIcon />
+      ) : null}
       {graph.data ? <CoverageBanner coverage={graph.data.coverage} /> : null}
       <StateBlock
         loading={graph.isLoading}
         error={graph.data ? null : error}
         empty={!!graph.data && graph.data.nodes.length === 0}
-        emptyText="当前作用域下没有可作为端点的工作负载"
-        loadingText="正在派生连通关系"
+        emptyText={msg('当前作用域下没有可作为端点的工作负载')}
+        loadingText={msg('正在派生连通关系')}
         minHeight={260}
         onRetry={() => void graph.refetch()}
       >
@@ -92,6 +97,8 @@ export function GraphView({
 }
 
 function GraphExplorer({ graph, onDiagnose, onPolicies }: PathActions & { graph: GraphResponse }) {
+  const msg = useMessage()
+
   const compact = useCompactLayout(780)
   const [kind, setKind] = useState<PathKind | 'all'>('all')
   const [keyword, setKeyword] = useState('')
@@ -107,10 +114,10 @@ function GraphExplorer({ graph, onDiagnose, onPolicies }: PathActions & { graph:
   // Never sample or drop rows when the graph exceeds the rendering limit.
   const tooManyNodes = visible.nodes.length > 120
   const filters = [
-    { key: 'all', label: '全部路径', count: stats.edgeCount + stats.deniedCount },
-    { key: 'allowed', label: '允许', count: stats.edgeCount - stats.publishedCount },
-    { key: 'denied', label: '拒绝', count: stats.deniedCount },
-    { key: 'published', label: '发布路径', count: stats.publishedCount },
+    { key: 'all', label: msg('全部路径'), count: stats.edgeCount + stats.deniedCount },
+    { key: 'allowed', label: msg('允许'), count: stats.edgeCount - stats.publishedCount },
+    { key: 'denied', label: msg('拒绝'), count: stats.deniedCount },
+    { key: 'published', label: msg('发布路径'), count: stats.publishedCount },
   ] as const
 
   const focusNode = (id: string) => {
@@ -137,11 +144,11 @@ function GraphExplorer({ graph, onDiagnose, onPolicies }: PathActions & { graph:
     const seed = pathDiagnosis(path)
     return seed ? (
       <Button type="link" size="small" onClick={() => onDiagnose(seed)}>
-        诊断路径
+        {msg('诊断路径')}
       </Button>
     ) : (
       <Button type="link" size="small" onClick={() => focusNode(nodeId(path.dst))}>
-        聚焦目标
+        {msg('聚焦目标')}
       </Button>
     )
   }
@@ -149,8 +156,12 @@ function GraphExplorer({ graph, onDiagnose, onPolicies }: PathActions & { graph:
     <div className="grid grid-cols-1 gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex flex-wrap gap-2">
-          <Tag>工作负载 {stats.nodeCount}</Tag>
-          <Tag>命名空间 {stats.namespaceCount}</Tag>
+          <Tag>
+            {msg('工作负载')} {stats.nodeCount}
+          </Tag>
+          <Tag>
+            {msg('命名空间')} {stats.namespaceCount}
+          </Tag>
         </div>
         <div className={compact ? 'grid w-full grid-cols-2 gap-2' : 'flex flex-wrap gap-2'}>
           {filters.map((filter) => (
@@ -172,9 +183,9 @@ function GraphExplorer({ graph, onDiagnose, onPolicies }: PathActions & { graph:
           <Input
             size="small"
             allowClear
-            aria-label="筛选连通路径"
+            aria-label={msg('筛选连通路径')}
             prefix={<Search size={14} />}
-            placeholder={compact ? '来源、目标或端口' : '来源、目标或端口，空格分隔'}
+            placeholder={compact ? msg('来源、目标或端口') : msg('来源、目标或端口，空格分隔')}
             value={keyword}
             onChange={(event) => {
               setKeyword(event.target.value)
@@ -186,25 +197,27 @@ function GraphExplorer({ graph, onDiagnose, onPolicies }: PathActions & { graph:
       {node ? (
         <div className="flex flex-wrap items-center gap-2">
           <Tag className="max-w-full !whitespace-normal [overflow-wrap:anywhere]" closable onClose={() => focusNode('')}>
-            聚焦 {formatWorkload(node.workload)}
+            {msg('聚焦')} {formatWorkload(node.workload)}
           </Tag>
-          <Typography.Text type="secondary">副本 {node.replicas}</Typography.Text>
-          {node.hostNetwork ? <StatusBadge tone="warning">宿主机网络 · 无法推导连通性</StatusBadge> : null}
+          <Typography.Text type="secondary">
+            {msg('副本')} {node.replicas}
+          </Typography.Text>
+          {node.hostNetwork ? <StatusBadge tone="warning">{msg('宿主机网络 · 无法推导连通性')}</StatusBadge> : null}
           <Button size="small" onClick={() => onDiagnose({ from: node.workload })}>
-            作为来源
+            {msg('作为来源')}
           </Button>
           <Button size="small" onClick={() => onDiagnose({ to: node.workload })}>
-            作为目标
+            {msg('作为目标')}
           </Button>
           {onPolicies ? (
             <Button size="small" onClick={() => onPolicies(node.namespace)}>
-              查看空间策略
+              {msg('查看空间策略')}
             </Button>
           ) : null}
         </div>
       ) : null}
       {tooManyNodes ? (
-        <Alert showIcon type="info" title="节点较多，全部路径已保留在下方列表。选择命名空间或搜索工作负载以显示拓扑。" />
+        <Alert showIcon type="info" title={msg('节点较多，全部路径已保留在下方列表。选择命名空间或搜索工作负载以显示拓扑。')} />
       ) : null}
       {!tooManyNodes && visible.nodes.length ? (
         <Topology
@@ -231,7 +244,7 @@ function GraphExplorer({ graph, onDiagnose, onPolicies }: PathActions & { graph:
         </div>
       ) : null}
       <Section
-        title={'连通路径 · ' + paths.length}
+        title={msg('连通路径 ·') + ' ' + paths.length}
         extra={
           keyword || activeFocus || kind !== 'all' ? (
             <Button
@@ -243,7 +256,7 @@ function GraphExplorer({ graph, onDiagnose, onPolicies }: PathActions & { graph:
                 setKind('all')
               }}
             >
-              清除筛选
+              {msg('清除筛选')}
             </Button>
           ) : null
         }
@@ -254,19 +267,19 @@ function GraphExplorer({ graph, onDiagnose, onPolicies }: PathActions & { graph:
           dataSource={paths}
           pagination={{ pageSize: 12, hideOnSinglePage: true, showSizeChanger: false, simple: compact }}
           scroll={compact ? undefined : { x: 760 }}
-          locale={{ emptyText: '当前条件下没有匹配的路径' }}
+          locale={{ emptyText: msg('当前条件下没有匹配的路径') }}
           columns={
             compact
               ? [
                   {
                     key: 'path',
-                    title: '来源 → 目标',
+                    title: msg('来源 → 目标'),
                     render: (_, path) => (
                       <div className="grid grid-cols-1 gap-1 [overflow-wrap:anywhere]">
                         <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-1">
-                          <span className="text-xs text-ink-weak">来源</span>
+                          <span className="text-xs text-ink-weak">{msg('来源')}</span>
                           {source(path)}
-                          <span className="text-xs text-ink-weak">目标</span>
+                          <span className="text-xs text-ink-weak">{msg('目标')}</span>
                           {endpoint(path.dst)}
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
@@ -279,11 +292,11 @@ function GraphExplorer({ graph, onDiagnose, onPolicies }: PathActions & { graph:
                   },
                 ]
               : [
-                  { title: '状态', key: 'status', width: 98, render: (_, path) => <PathBadge path={path} /> },
-                  { title: '来源', key: 'src', render: (_, path) => source(path) },
-                  { title: '目标', key: 'dst', render: (_, path) => endpoint(path.dst) },
-                  { title: '允许端口', key: 'ports', width: 172, render: (_, path) => pathPorts(path) },
-                  { title: '操作', key: 'actions', fixed: 'right', width: 100, render: (_, path) => pathAction(path) },
+                  { title: msg('状态'), key: 'status', width: 98, render: (_, path) => <PathBadge path={path} /> },
+                  { title: msg('来源'), key: 'src', render: (_, path) => source(path) },
+                  { title: msg('目标'), key: 'dst', render: (_, path) => endpoint(path.dst) },
+                  { title: msg('允许端口'), key: 'ports', width: 172, render: (_, path) => pathPorts(path) },
+                  { title: msg('操作'), key: 'actions', fixed: 'right', width: 100, render: (_, path) => pathAction(path) },
                 ]
           }
         />

@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { useQueries } from '@tanstack/react-query'
 import { Alert, Button, Typography } from 'antd'
 import { monitorApi } from '@/api/observability'
@@ -25,7 +26,7 @@ export function usePromTargets(prefix: string[], targets: Target[], rangeMinutes
           ? monitorApi.query({ query: target.query, time: end })
           : monitorApi.queryRange({ query: target.query, start, end, step: queryStep(rangeMinutes * 60000) }))
         const payload = result as { status?: string; error?: string }
-        if (payload?.status === 'error') throw new Error(payload.error || '指标查询失败')
+        if (payload?.status === 'error') throw new Error(payload.error || msg('指标查询失败'))
         return result
       },
       enabled,
@@ -36,6 +37,8 @@ export function usePromTargets(prefix: string[], targets: Target[], rangeMinutes
 }
 export type TargetResult = ReturnType<typeof usePromTargets>[number]
 export function TargetStatus({ target, label, showLabel = true }: { target: TargetResult; label: string; showLabel?: boolean }) {
+  const msg = useMessage()
+
   return (
     <>
       {target.isError ? (
@@ -44,11 +47,11 @@ export function TargetStatus({ target, label, showLabel = true }: { target: Targ
           classNames={{ actions: 'basis-full !ms-0 text-right' }}
           type="warning"
           showIcon
-          message={label + ' 加载失败'}
+          message={label + (' ' + msg('加载失败'))}
           description={userFacingError(target.error)}
           action={
             <Button size="small" loading={target.isFetching} onClick={() => void target.refetch()}>
-              仅重试此项
+              {msg('仅重试此项')}
             </Button>
           }
         />
@@ -56,10 +59,10 @@ export function TargetStatus({ target, label, showLabel = true }: { target: Targ
       <Typography.Text className="block !text-xs [overflow-wrap:anywhere]" type="secondary">
         {showLabel ? label + ' · ' : ''}
         {target.dataUpdatedAt
-          ? '上次成功 ' + formatDate(new Date(target.dataUpdatedAt).toISOString(), true)
+          ? msg('上次成功') + ' ' + formatDate(new Date(target.dataUpdatedAt).toISOString(), true)
           : target.isPending
-            ? '加载中'
-            : '尚无成功数据'}
+            ? msg('加载中')
+            : msg('尚无成功数据')}
       </Typography.Text>
     </>
   )

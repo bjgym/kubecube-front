@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { RoleIdentities } from '@/types/api'
 
 export type AgentTab = 'sessions' | 'groups' | 'approvals' | 'policies'
@@ -21,10 +22,30 @@ export interface AgentTabOptions {
 }
 
 export const AGENT_TAB_OPTIONS: readonly AgentTabOption[] = [
-  { value: 'sessions', label: '会话管理' },
-  { value: 'groups', label: '资源组' },
-  { value: 'approvals', label: '审批' },
-  { value: 'policies', label: '策略' },
+  {
+    value: 'sessions',
+    get label() {
+      return msg('会话管理')
+    },
+  },
+  {
+    value: 'groups',
+    get label() {
+      return msg('资源组')
+    },
+  },
+  {
+    value: 'approvals',
+    get label() {
+      return msg('审批')
+    },
+  },
+  {
+    value: 'policies',
+    get label() {
+      return msg('策略')
+    },
+  },
 ]
 
 const ALL_TABS: AgentTab[] = AGENT_TAB_OPTIONS.map((option) => option.value)

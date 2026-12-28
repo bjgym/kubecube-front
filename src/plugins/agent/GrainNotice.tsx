@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { Alert, Button, Typography } from 'antd'
 import { ArrowLeft } from 'lucide-react'
 
@@ -11,31 +12,33 @@ import { ArrowLeft } from 'lucide-react'
  * operator does not go looking for an authorization that would change nothing.
  */
 export function AgentGrainNotice({ cluster, namespace }: { cluster?: string; namespace?: string }) {
+  const msg = useMessage()
+
   return (
     <Alert
       className="!mb-4 [overflow-wrap:anywhere]"
       type="warning"
       showIcon
       data-test="agent-grain-reading-only-notice"
-      title="受限工作空间仅支持只读智能体会话"
+      title={msg('受限工作空间仅支持只读智能体会话')}
       description={
         <div>
           <div>
             {cluster ? (
               <>
-                当前工作空间 <Typography.Text code>{cluster}</Typography.Text>
+                {msg('当前工作空间')} <Typography.Text code>{cluster}</Typography.Text>
                 {namespace ? (
                   <>
                     {' / '}
                     <Typography.Text code>{namespace}</Typography.Text>
                   </>
                 ) : null}{' '}
-                属于命名空间粒度成员（受限）。
+                {msg('属于命名空间粒度成员（受限）。')}
               </>
             ) : null}
-            不支持 sandbox 写会话、变更请求、手动追加授权、权限申请和审批，也不能创建环境或绑定、解绑环境锚点。
+            {msg('不支持 sandbox 写会话、变更请求、手动追加授权、权限申请和审批，也不能创建环境或绑定、解绑环境锚点。')}
           </div>
-          <div className="mt-1">这些限制来自工作空间，不是账号缺少授权。只读会话的读取范围仍由资源组与组默认授权决定。</div>
+          <div className="mt-1">{msg('这些限制来自工作空间，不是账号缺少授权。只读会话的读取范围仍由资源组与组默认授权决定。')}</div>
         </div>
       }
     />
@@ -56,21 +59,23 @@ export function AgentGrainUnsupportedTabNotice({
   tab?: 'approvals' | 'policies'
   onBackToGroups: () => void
 }) {
+  const msg = useMessage()
+
   const policies = tab === 'policies'
   return (
     <Alert
       type="info"
       showIcon
       data-test="agent-grain-unsupported-tab"
-      title={policies ? '受限工作空间不支持管理员保护策略' : '受限工作空间不支持权限申请与审批'}
+      title={policies ? msg('受限工作空间不支持管理员保护策略') : msg('受限工作空间不支持权限申请与审批')}
       description={
         <>
           {policies
-            ? '当前工作空间不提供管理员保护策略或会话审批策略。只读会话的读取范围由资源组与组默认授权决定。'
-            : '当前工作空间不提供手动追加授权、权限申请、变更请求与审批。请切换到完整集群工作空间处理申请。'}
+            ? msg('当前工作空间不提供管理员保护策略或会话审批策略。只读会话的读取范围由资源组与组默认授权决定。')
+            : msg('当前工作空间不提供手动追加授权、权限申请、变更请求与审批。请切换到完整集群工作空间处理申请。')}
           <div className="mt-3">
             <Button icon={<ArrowLeft size={14} />} data-test="agent-grain-back-to-groups" onClick={onBackToGroups}>
-              返回资源组
+              {msg('返回资源组')}
             </Button>
           </div>
         </>

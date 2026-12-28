@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { ClusterInfo, CredentialKind, OnboardCapabilities, OnboardMode } from '@/types/api'
 import { clusterAccessScope } from '@/domain/cluster-grain'
 
@@ -7,20 +8,36 @@ export { clusterStatusLabel, clusterStatusTone, onboardingStuck, ONBOARDING_STUC
 export type OnboardPath = 'push' | 'register' | 'namespace'
 
 const MODE_LABEL: Record<OnboardPath, string> = {
-  push: '平台推送',
-  register: '成员自注册',
-  namespace: '命名空间接入',
+  get push() {
+    return msg('平台推送')
+  },
+  get register() {
+    return msg('成员自注册')
+  },
+  get namespace() {
+    return msg('命名空间接入')
+  },
 }
 
 const MODE_HINT: Record<OnboardPath, string> = {
-  push: '平台把 warden 等组件安装进目标集群，需要该集群的管理员 KubeConfig',
-  register: '在目标集群执行安装命令，由该集群的 warden 主动注册，平台不收管理员凭据',
-  namespace: '只接入你的一个命名空间：凭据需要读取该空间对象和在空间内创建组件的权限，平台不管理其余部分',
+  get push() {
+    return msg('平台把 warden 等组件安装进目标集群，需要该集群的管理员 KubeConfig')
+  },
+  get register() {
+    return msg('在目标集群执行安装命令，由该集群的 warden 主动注册，平台不收管理员凭据')
+  },
+  get namespace() {
+    return msg('只接入你的一个命名空间：凭据需要读取该空间对象和在空间内创建组件的权限，平台不管理其余部分')
+  },
 }
 
 const CREDENTIAL_LABEL: Record<Exclude<CredentialKind, ''>, string> = {
-  admin: '集群管理员 KubeConfig',
-  serviceaccount: '受限 ServiceAccount',
+  get admin() {
+    return msg('集群管理员 KubeConfig')
+  },
+  get serviceaccount() {
+    return msg('受限 ServiceAccount')
+  },
 }
 
 /**
@@ -38,7 +55,7 @@ export function onboardPath(value: OnboardMode | undefined): OnboardPath | '' {
 
 export function onboardPathLabel(value: OnboardMode | OnboardPath | undefined): string {
   const path = value === 'namespace' ? value : onboardPath(value)
-  return path ? MODE_LABEL[path] : '未记录'
+  return path ? MODE_LABEL[path] : msg('未记录')
 }
 
 export function onboardPathHint(path: OnboardPath): string {
@@ -79,7 +96,7 @@ export function clusterSpaceCountLabel(cluster: ClusterInfo): string {
 }
 
 export function credentialLabel(kind: CredentialKind | undefined): string {
-  return kind === 'admin' || kind === 'serviceaccount' ? CREDENTIAL_LABEL[kind] : '未记录'
+  return kind === 'admin' || kind === 'serviceaccount' ? CREDENTIAL_LABEL[kind] : msg('未记录')
 }
 
 /**

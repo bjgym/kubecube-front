@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import type { Context } from '@deepseek-ai/cordis'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Form, Input, InputNumber, Select, Space, Steps, Typography, message } from 'antd'
@@ -43,6 +44,8 @@ function projectTenant(project: KubeResource): string {
 }
 
 export function QuickStartPage({ ctx }: { ctx: Context }) {
+  const msg = useMessage()
+
   const queryClient = useQueryClient()
   const [active, setActive] = useState(0)
   const [completed, setCompleted] = useState<Record<string, boolean>>({})
@@ -91,13 +94,13 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
   const targetKey = (key: StepKey, t = selectedTenantName, p = selectedProjectName, c = currentCluster) => scopeStep(key, t, p, c)
   const steps = useMemo(
     () => [
-      { key: 'tenant' as const, title: '创建租户', description: '建立组织与资源边界' },
-      { key: 'tenantQuota' as const, title: '分配租户配额', description: '为租户分配集群资源' },
-      { key: 'project' as const, title: '创建项目', description: '组织业务与研发团队' },
-      { key: 'namespaceQuota' as const, title: '创建空间配额', description: '创建空间与 ResourceQuota' },
-      { key: 'member' as const, title: '绑定项目成员', description: '授予项目角色' },
+      { key: 'tenant' as const, title: msg('创建租户'), description: msg('建立组织与资源边界') },
+      { key: 'tenantQuota' as const, title: msg('分配租户配额'), description: msg('为租户分配集群资源') },
+      { key: 'project' as const, title: msg('创建项目'), description: msg('组织业务与研发团队') },
+      { key: 'namespaceQuota' as const, title: msg('创建空间配额'), description: msg('创建空间与 ResourceQuota') },
+      { key: 'member' as const, title: msg('绑定项目成员'), description: msg('授予项目角色') },
     ],
-    [],
+    [msg],
   )
   const current = steps[active]!
 
@@ -123,7 +126,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
         spec: { displayName: values.displayName.trim() },
       })
       pickTenant(values.name.trim())
-      complete('tenant', '租户创建成功', targetKey('tenant', values.name.trim()))
+      complete('tenant', msg('租户创建成功'), targetKey('tenant', values.name.trim()))
       setActive(1)
       tenantForm.resetFields()
       await refresh()
@@ -135,7 +138,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
   const saveTenantQuota = async (values: TenantQuotaForm) => {
     try {
       if (!selectedTenantName || !currentCluster || !quotaQuery.isSuccess || quotaQuery.isFetching)
-        throw new Error('请先成功读取当前目标配额')
+        throw new Error(msg('请先成功读取当前目标配额'))
       const name = tenantQuotaHelmName(currentCluster, selectedTenantName)
       // The patch lands on the object the form was opened on, not on the five
       // keys this form happens to show: a merge patch replaces `hard` whole, so
@@ -143,7 +146,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
       const existing = (await scopeApi.quotas(control)).items.find((quota) => quota.metadata.name === name)
       if (existing) await scopeApi.patchQuota(control, name, { spec: { hard: mergeTenantQuotaHard(existing, values) } })
       else await scopeApi.createQuota(control, tenantQuotaResource(currentCluster, selectedTenantName, values))
-      complete('tenantQuota', '租户配额已保存')
+      complete('tenantQuota', msg('租户配额已保存'))
     } catch (error) {
       void message.error(userFacingError(error))
     }
@@ -176,7 +179,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
       })
       setSelectedTenant(values.tenant)
       setSelectedProject(values.name.trim())
-      complete('project', '项目创建成功', targetKey('project', values.tenant, values.name.trim()))
+      complete('project', msg('项目创建成功'), targetKey('project', values.tenant, values.name.trim()))
       projectForm.resetFields()
       await refresh()
     } catch (error) {
@@ -194,7 +197,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
     }
     try {
       const project = projectsInTenant.find((item) => resourceName(item) === selectedProjectName)
-      if (!project) throw new Error('请先选择项目')
+      if (!project) throw new Error(msg('请先选择项目'))
       const quotaName = `${values.cluster}.${selectedTenantName}.${selectedProjectName}.${values.namespace.trim()}`
       await namespaceApi.createQuota({
         cluster: values.cluster,
@@ -215,7 +218,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
         }),
       })
       setSelectedCluster(values.cluster)
-      complete('namespaceQuota', '空间与配额创建成功')
+      complete('namespaceQuota', msg('空间与配额创建成功'))
       namespaceForm.setFieldValue('namespace', '')
     } catch (error) {
       void message.error(userFacingError(error))
@@ -225,7 +228,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
   const bindMember = async (values: { user: string; role: string }) => {
     try {
       const project = projectsInTenant.find((item) => resourceName(item) === selectedProjectName)
-      if (!project) throw new Error('请先选择项目')
+      if (!project) throw new Error(msg('请先选择项目'))
       const namespace = String(record(project.spec).namespace || `kubecube-project-${selectedProjectName}`)
       await userApi.createBinding({
         apiVersion: 'rbac.authorization.k8s.io/v1',
@@ -239,7 +242,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
         roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: values.role },
         subjects: [{ kind: 'User', name: values.user }],
       })
-      complete('member', '项目成员绑定成功')
+      complete('member', msg('项目成员绑定成功'))
     } catch (error) {
       void message.error(userFacingError(error))
     }
@@ -256,12 +259,12 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
   return (
     <div>
       <PageHeader
-        breadcrumbs={['平台治理', '组织管理']}
-        title="快速向导"
-        description="按步骤完成租户、配额、项目、空间和项目成员配置。"
+        breadcrumbs={[msg('平台治理'), msg('组织管理')]}
+        title={msg('快速向导')}
+        description={msg('按步骤完成租户、配额、项目、空间和项目成员配置。')}
         actions={
           <Button icon={<ExternalLink size={14} />} onClick={() => void ctx.router.navigate(managementPath())}>
-            前往管理页
+            {msg('前往管理页')}
           </Button>
         }
       />
@@ -279,12 +282,12 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
             current={active}
             items={steps.map((step) => ({
               title: step.title,
-              description: completed[targetKey(step.key)] ? '已完成' : step.description,
+              description: completed[targetKey(step.key)] ? msg('已完成') : step.description,
               status: completed[targetKey(step.key)] ? 'finish' : undefined,
             }))}
             onChange={(next) => {
               if (next > 0 && !selectedTenantName) {
-                void message.warning('请先创建或明确选择租户')
+                void message.warning(msg('请先创建或明确选择租户'))
                 return
               }
               setActive(next)
@@ -300,40 +303,46 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
             showIcon
             message={
               <div className="flex flex-wrap gap-x-4 max-sm:flex-col">
-                <span>租户 {selectedTenantName || '未选择'}</span>
-                <span>集群 {currentCluster || '未选择'}</span>
-                <span>项目 {selectedProjectName || '未选择'}</span>
+                <span>
+                  {msg('租户')} {selectedTenantName || msg('未选择')}
+                </span>
+                <span>
+                  {msg('集群')} {currentCluster || msg('未选择')}
+                </span>
+                <span>
+                  {msg('项目')} {selectedProjectName || msg('未选择')}
+                </span>
               </div>
             }
           />
           <Section title={current.title} description={current.description}>
             {current.key === 'tenant' ? (
               <Form form={tenantForm} layout="vertical" className="max-w-[680px]" onFinish={(values) => void createTenant(values)}>
-                <Form.Item label="使用已有租户">
+                <Form.Item label={msg('使用已有租户')}>
                   <Select
                     showSearch
                     allowClear
                     value={selectedTenantName || undefined}
-                    placeholder="明确选择要继续配置的租户"
+                    placeholder={msg('明确选择要继续配置的租户')}
                     options={tenants.map((t) => ({ label: displayName(t) + ' / ' + resourceName(t), value: resourceName(t) }))}
                     onChange={(t) => pickTenant(t || '')}
                   />
                 </Form.Item>
-                <Form.Item name="displayName" label="租户名称" rules={[{ required: true, message: '请输入租户名称' }]}>
-                  <Input maxLength={63} placeholder="例如：数字零售事业部" />
+                <Form.Item name="displayName" label={msg('租户名称')} rules={[{ required: true, message: msg('请输入租户名称') }]}>
+                  <Input maxLength={63} placeholder={msg('例如：数字零售事业部')} />
                 </Form.Item>
                 <Form.Item
                   name="name"
-                  label="租户标识"
+                  label={msg('租户标识')}
                   rules={[
-                    { required: true, message: '请输入租户标识' },
-                    { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '请使用小写字母、数字或中划线' },
+                    { required: true, message: msg('请输入租户标识') },
+                    { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: msg('请使用小写字母、数字或中划线') },
                   ]}
                 >
-                  <Input maxLength={63} placeholder="例如：digital-retail" />
+                  <Input maxLength={63} placeholder={msg('例如：digital-retail')} />
                 </Form.Item>
                 <Button type="primary" htmlType="submit" disabled={!control}>
-                  创建租户并继续
+                  {msg('创建租户并继续')}
                 </Button>
               </Form>
             ) : null}
@@ -344,14 +353,14 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                   <Select
                     showSearch
                     value={selectedTenantName || undefined}
-                    placeholder="选择租户"
+                    placeholder={msg('选择租户')}
                     options={tenants.map((tenant) => ({ label: displayName(tenant), value: resourceName(tenant) }))}
                     onChange={pickTenant}
                   />
                   <Select
                     showSearch
                     value={currentCluster || undefined}
-                    placeholder="选择成员集群"
+                    placeholder={msg('选择成员集群')}
                     options={memberClusters.map((cluster) =>
                       clusterTargetOption(cluster, cluster.clusterDisplayName || cluster.clusterName),
                     )}
@@ -365,11 +374,16 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                 </Space>
                 {quotaQuery.isLoading ? (
                   <Typography.Text type="secondary" className="mb-3 block">
-                    正在读取该租户已有的配额…
+                    {msg('正在读取该租户已有的配额…')}
                   </Typography.Text>
                 ) : null}
                 {quotaQuery.isError ? (
-                  <Alert className="mb-3" type="error" showIcon message={`租户配额读取失败：${userFacingError(quotaQuery.error)}`} />
+                  <Alert
+                    className="mb-3"
+                    type="error"
+                    showIcon
+                    message={msg('租户配额读取失败：{{0}}', userFacingError(quotaQuery.error))}
+                  />
                 ) : null}
                 <FieldGrid>
                   {TENANT_QUOTA_FIELDS.map((entry) => (
@@ -385,10 +399,10 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                     loading={quotaQuery.isFetching}
                     disabled={!selectedTenantName || !currentCluster || !quotaQuery.isSuccess || quotaQuery.isFetching}
                   >
-                    保存租户配额
+                    {msg('保存租户配额')}
                   </Button>
                   <Button disabled={!selectedTenantName || !currentCluster} onClick={() => void quotaQuery.refetch()}>
-                    重新读取
+                    {msg('重新读取')}
                   </Button>
                 </Space>
               </Form>
@@ -401,7 +415,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                 layout="vertical"
                 onFinish={(values) => void createProject(values)}
               >
-                <Form.Item name="tenant" label="所属租户" rules={[{ required: true, message: '请选择租户' }]}>
+                <Form.Item name="tenant" label={msg('所属租户')} rules={[{ required: true, message: msg('请选择租户') }]}>
                   <Select
                     showSearch
                     onChange={pickTenant}
@@ -409,25 +423,25 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                   />
                 </Form.Item>
                 <FieldGrid>
-                  <Form.Item name="displayName" label="项目名称" rules={[{ required: true, message: '请输入项目名称' }]}>
+                  <Form.Item name="displayName" label={msg('项目名称')} rules={[{ required: true, message: msg('请输入项目名称') }]}>
                     <Input maxLength={63} />
                   </Form.Item>
                   <Form.Item
                     name="name"
-                    label="项目标识"
+                    label={msg('项目标识')}
                     rules={[
-                      { required: true, message: '请输入项目标识' },
-                      { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '请使用小写字母、数字或中划线' },
+                      { required: true, message: msg('请输入项目标识') },
+                      { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: msg('请使用小写字母、数字或中划线') },
                     ]}
                   >
                     <Input maxLength={63} />
                   </Form.Item>
                 </FieldGrid>
-                <Form.Item name="description" label="项目描述">
+                <Form.Item name="description" label={msg('项目描述')}>
                   <Input.TextArea rows={3} maxLength={128} showCount />
                 </Form.Item>
                 <Button type="primary" htmlType="submit" disabled={!tenants.length}>
-                  创建项目
+                  {msg('创建项目')}
                 </Button>
               </Form>
             ) : null}
@@ -440,7 +454,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                 onFinish={(values) => void createNamespace(values)}
               >
                 <FieldGrid>
-                  <Form.Item name="cluster" label="目标集群" rules={[{ required: true, message: '请选择目标集群' }]}>
+                  <Form.Item name="cluster" label={msg('目标集群')} rules={[{ required: true, message: msg('请选择目标集群') }]}>
                     <Select
                       showSearch
                       options={memberClusters.map((cluster) =>
@@ -456,10 +470,10 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                   </Form.Item>
                   <Form.Item
                     name="namespace"
-                    label="空间名称"
+                    label={msg('空间名称')}
                     rules={[
-                      { required: true, message: '请输入空间名称' },
-                      { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '请使用小写字母、数字或中划线' },
+                      { required: true, message: msg('请输入空间名称') },
+                      { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: msg('请使用小写字母、数字或中划线') },
                     ]}
                   >
                     <Input maxLength={63} />
@@ -467,26 +481,26 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                   <Form.Item name="cpu" label="CPU Request（Cores）" initialValue={QUICK_START_QUOTA_DEFAULTS.cpu}>
                     <InputNumber min={0} className="w-full" />
                   </Form.Item>
-                  <Form.Item name="memory" label="内存 Request（GiB）" initialValue={QUICK_START_QUOTA_DEFAULTS.memory}>
+                  <Form.Item name="memory" label={msg('内存 Request（GiB）')} initialValue={QUICK_START_QUOTA_DEFAULTS.memory}>
                     <InputNumber min={0} className="w-full" />
                   </Form.Item>
-                  <Form.Item name="storage" label="存储 Request（GiB）" initialValue={QUICK_START_QUOTA_DEFAULTS.storage}>
+                  <Form.Item name="storage" label={msg('存储 Request（GiB）')} initialValue={QUICK_START_QUOTA_DEFAULTS.storage}>
                     <InputNumber min={0} className="w-full" />
                   </Form.Item>
-                  <Form.Item name="gpu" label="GPU（卡，留空表示不申请）" initialValue={0}>
+                  <Form.Item name="gpu" label={msg('GPU（卡，留空表示不申请）')} initialValue={0}>
                     <InputNumber min={0} className="w-full" />
                   </Form.Item>
                 </FieldGrid>
                 <Space className="mb-4" wrap>
                   <Select
                     value={selectedTenantName || undefined}
-                    placeholder="选择租户"
+                    placeholder={msg('选择租户')}
                     options={tenants.map((tenant) => ({ label: displayName(tenant), value: resourceName(tenant) }))}
                     onChange={pickTenant}
                   />
                   <Select
                     value={selectedProjectName || undefined}
-                    placeholder="选择项目"
+                    placeholder={msg('选择项目')}
                     options={projectsInTenant.map((project) => ({ label: displayName(project), value: resourceName(project) }))}
                     onChange={setSelectedProject}
                   />
@@ -496,7 +510,7 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                   htmlType="submit"
                   disabled={!selectedTenantName || !selectedProjectName || !selectableMemberClusters.length}
                 >
-                  创建空间与配额
+                  {msg('创建空间与配额')}
                 </Button>
               </Form>
             ) : null}
@@ -506,27 +520,27 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
                 <Space wrap className="mb-4">
                   <Select
                     value={selectedTenantName || undefined}
-                    placeholder="选择租户"
+                    placeholder={msg('选择租户')}
                     options={tenants.map((tenant) => ({ label: displayName(tenant), value: resourceName(tenant) }))}
                     onChange={pickTenant}
                   />
                   <Select
                     value={selectedProjectName || undefined}
-                    placeholder="选择项目"
+                    placeholder={msg('选择项目')}
                     options={projectsInTenant.map((project) => ({ label: displayName(project), value: resourceName(project) }))}
                     onChange={setSelectedProject}
                   />
                 </Space>
                 <FieldGrid>
-                  <Form.Item name="user" label="账号" rules={[{ required: true, message: '请选择账号' }]}>
+                  <Form.Item name="user" label={msg('账号')} rules={[{ required: true, message: msg('请选择账号') }]}>
                     <Select showSearch options={userOptions(users)} />
                   </Form.Item>
-                  <Form.Item name="role" label="角色" rules={[{ required: true, message: '请选择角色' }]}>
+                  <Form.Item name="role" label={msg('角色')} rules={[{ required: true, message: msg('请选择角色') }]}>
                     <Select showSearch options={roles.map((role) => ({ label: displayName(role), value: resourceName(role) }))} />
                   </Form.Item>
                 </FieldGrid>
                 <Button type="primary" htmlType="submit" disabled={!selectedTenantName || !selectedProjectName}>
-                  绑定项目成员
+                  {msg('绑定项目成员')}
                 </Button>
               </Form>
             ) : null}
@@ -535,10 +549,10 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
       </Panel>
       <footer className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <Button icon={<ChevronLeft size={14} />} disabled={active === 0} onClick={() => setActive((value) => Math.max(0, value - 1))}>
-          上一步
+          {msg('上一步')}
         </Button>
         <Typography.Text type="secondary" className="max-sm:order-last max-sm:w-full max-sm:text-center">
-          选定租户后可点击步骤切换。
+          {msg('选定租户后可点击步骤切换。')}
         </Typography.Text>
         {active < steps.length - 1 ? (
           <Button
@@ -546,11 +560,11 @@ export function QuickStartPage({ ctx }: { ctx: Context }) {
             disabled={active === 0 && !selectedTenantName}
             onClick={() => setActive((value) => Math.min(steps.length - 1, value + 1))}
           >
-            下一步 <ChevronRight size={14} />
+            {msg('下一步')} <ChevronRight size={14} />
           </Button>
         ) : (
           <Button type="primary" icon={<Check size={14} />} onClick={() => void ctx.router.navigate('/platform/member')}>
-            查看成员
+            {msg('查看成员')}
           </Button>
         )}
       </footer>

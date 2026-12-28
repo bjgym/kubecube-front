@@ -1,3 +1,4 @@
+import { msg as currentMessage, useMessage } from '@/shell/i18n/messages'
 import { useConsoleDraft, dismissDraft } from '@/domain/console-draft'
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -40,7 +41,7 @@ const phaseTone: Record<string, Tone> = { Ready: 'success', Pending: 'warning', 
 
 function sessionExpiry(session: AgentSession) {
   const { label, expiresAt } = sessionLifetime(session)
-  return expiresAt ? '到期 ' + fromNow(expiresAt) : label
+  return expiresAt ? currentMessage('到期') + ' ' + fromNow(expiresAt) : label
 }
 
 /** Group-level session actions, including read-only access in restricted workspaces. */
@@ -62,6 +63,8 @@ export function SessionsView({
   restricted?: boolean
   ctx?: Context
 }) {
+  const msg = useMessage()
+
   const queryClient = useQueryClient()
   const [revealed, setRevealed] = useState<{ name: string; token: string } | null>(null)
   const [createDialog, setCreateDialog] = useState<{
@@ -113,7 +116,7 @@ export function SessionsView({
   const revoke = useMutation({
     mutationFn: (session: AgentSession) => api.revokeSession(namespace, session.metadata.name, groupCluster),
     onSuccess: () => {
-      void message.success('会话已撤销，已放入回收站')
+      void message.success(msg('会话已撤销，已放入回收站'))
       void queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', groupCluster, namespace, name] })
     },
     onError: (error) => void message.error(userFacingError(error)),
@@ -124,11 +127,11 @@ export function SessionsView({
     setSessionView('active')
     if (createdMode === 'create') {
       setAutoOnboard(session.metadata.name)
-      void message.success(`会话 ${session.metadata.name} 已创建，就绪后将自动打开接入向导`)
+      void message.success(msg('会话 {{0}} 已创建，就绪后将自动打开接入向导', session.metadata.name))
     } else if (createdMode === 'clone') {
-      void message.success(`会话 ${session.metadata.name} 已克隆创建，源会话保持不变`)
+      void message.success(msg('会话 {{0}} 已克隆创建，源会话保持不变', session.metadata.name))
     } else {
-      void message.success(`会话 ${session.metadata.name} 已重建，旧同名会话记录已被替换`)
+      void message.success(msg('会话 {{0}} 已重建，旧同名会话记录已被替换', session.metadata.name))
     }
     void queryClient.invalidateQueries({ queryKey: ['agent', 'sessions', groupCluster, namespace, name] })
   }
@@ -137,7 +140,7 @@ export function SessionsView({
     if (!autoOnboard) return
     const timer = window.setTimeout(() => {
       setAutoOnboard('')
-      void message.warning(`等待会话 ${autoOnboard} 就绪超时，请检查资源组状态后手动刷新`)
+      void message.warning(currentMessage('等待会话 {{0}} 就绪超时，请检查资源组状态后手动刷新', autoOnboard))
     }, 35_000)
     return () => window.clearTimeout(timer)
   }, [autoOnboard])
@@ -158,13 +161,13 @@ export function SessionsView({
       return
     }
     Modal.confirm({
-      title: `重新接入会话 ${session.metadata.name}？`,
+      title: msg('重新接入会话 {{0}}？', session.metadata.name),
       content:
         [session.spec.groupRef?.cluster, session.metadata.namespace, session.metadata.name].join(' / ') +
-        ' 的旧令牌会立即失效，正在使用旧令牌的 AI 客户端需要更新配置。',
-      okText: '重新接入',
+        (' ' + msg('的旧令牌会立即失效，正在使用旧令牌的 AI 客户端需要更新配置。')),
+      okText: msg('重新接入'),
       okButtonProps: { danger: true },
-      cancelText: '取消',
+      cancelText: msg('取消'),
       onOk: () => issueToken.mutate(session),
     })
   }
@@ -188,7 +191,7 @@ export function SessionsView({
         disabled={Boolean(blockedReason) || issueToken.isPending}
         onClick={() => requestIssueToken(record)}
       >
-        {record.status?.tokenJTI ? '重新签发' : '接入 AI'}
+        {record.status?.tokenJTI ? msg('重新签发') : msg('接入 AI')}
       </Button>
     )
     return (
@@ -208,7 +211,7 @@ export function SessionsView({
             data-test={`session-policy-${record.metadata.name}`}
             onClick={() => setPolicySession(record)}
           >
-            审批策略
+            {msg('审批策略')}
           </Button>
         ) : null}
         {!restricted && ownedByCaller ? (
@@ -221,7 +224,7 @@ export function SessionsView({
             title={createBlockedReason || undefined}
             onClick={() => openCreateFor('clone', record)}
           >
-            克隆会话
+            {msg('克隆会话')}
           </Button>
         ) : null}
         {!restricted && ownedByCaller && isSessionTerminal(record.status?.phase) ? (
@@ -234,7 +237,7 @@ export function SessionsView({
             title={createBlockedReason || undefined}
             onClick={() => openCreateFor('rebuild', record)}
           >
-            重建会话
+            {msg('重建会话')}
           </Button>
         ) : null}
         {!restricted ? (
@@ -244,19 +247,19 @@ export function SessionsView({
             data-test={`session-permissions-${record.metadata.name}`}
             onClick={() => setPermissionSession(record)}
           >
-            {grantCount > 0 ? `额外授权 (${grantCount})` : '额外授权'}
+            {grantCount > 0 ? msg('额外授权 ({{0}})', grantCount) : msg('额外授权')}
           </Button>
         ) : null}
         {!isSessionTerminal(record.status?.phase) ? (
           <Popconfirm
-            title={`撤销会话 ${record.metadata.name}？`}
-            description="撤销后该会话的令牌立即失效；记录会放入回收站保留用于审计。"
-            okText="撤销"
-            cancelText="取消"
+            title={msg('撤销会话 {{0}}？', record.metadata.name)}
+            description={msg('撤销后该会话的令牌立即失效；记录会放入回收站保留用于审计。')}
+            okText={msg('撤销')}
+            cancelText={msg('取消')}
             onConfirm={() => revoke.mutate(record)}
           >
             <Button size="small" type="link" danger icon={<RotateCcw size={13} />}>
-              撤销
+              {msg('撤销')}
             </Button>
           </Popconfirm>
         ) : null}
@@ -271,7 +274,7 @@ export function SessionsView({
     const count = sessionDefaultApprovalCount(record)
     return (
       <Tag color={toneTagColor('info')} className="ml-1" data-test={`session-policy-tag-${record.metadata.name}`}>
-        {count > 0 ? `默认审批 ${count} 项` : '审批策略已配置'}
+        {count > 0 ? msg('默认审批 {{0}} 项', count) : msg('审批策略已配置')}
       </Tag>
     )
   }
@@ -281,21 +284,21 @@ export function SessionsView({
   const staleOnly = !sessions.isLoading && sessionView === 'active' && activeSessions.length === 0 && trashedSessions.length > 0
   const emptyText =
     sessionView === 'trash'
-      ? '回收站为空'
+      ? msg('回收站为空')
       : trashedSessions.length > 0
-        ? '暂无进行中的会话，已撤销或过期的记录在回收站'
-        : '该资源组下暂无会话'
+        ? msg('暂无进行中的会话，已撤销或过期的记录在回收站')
+        : msg('该资源组下暂无会话')
 
   return (
     <div>
       {sessions.isError ? (
-        <Alert type="error" showIcon title="会话列表加载失败" description={userFacingError(sessions.error)} className="mb-3" />
+        <Alert type="error" showIcon title={msg('会话列表加载失败')} description={userFacingError(sessions.error)} className="mb-3" />
       ) : null}
       {prepared ? (
         <Alert
           type="info"
-          title={'会话草稿 · ' + (prepared.fields.session || name)}
-          description="仅带入名称、可用模式和有效时限。请人工核对权限、工具与审批规则。"
+          title={msg('会话草稿 ·') + ' ' + (prepared.fields.session || name)}
+          description={msg('仅带入名称、可用模式和有效时限。请人工核对权限、工具与审批规则。')}
           action={
             <Button
               disabled={createDenied || createPermission.isFetching || !!createDialog}
@@ -304,7 +307,7 @@ export function SessionsView({
                 dismissDraft(prepared)
               }}
             >
-              核对会话草稿
+              {msg('核对会话草稿')}
             </Button>
           }
         />
@@ -314,11 +317,11 @@ export function SessionsView({
           className="mb-3"
           type="warning"
           showIcon
-          title="没有新建会话的权限"
+          title={msg('没有新建会话的权限')}
           description={sessionCreateDenied(namespace)}
           action={
             <Button size="small" loading={createPermission.isFetching} onClick={() => void createPermission.refetch()}>
-              重新检查
+              {msg('重新检查')}
             </Button>
           }
         />
@@ -328,8 +331,8 @@ export function SessionsView({
           className="mb-3"
           type="info"
           showIcon
-          title={`正在等待会话 ${autoOnboard} 就绪`}
-          description="页面会自动刷新，就绪后签发一次性令牌并打开接入向导，最长等待 35 秒。"
+          title={msg('正在等待会话 {{0}} 就绪', autoOnboard)}
+          description={msg('页面会自动刷新，就绪后签发一次性令牌并打开接入向导，最长等待 35 秒。')}
         />
       ) : null}
       {staleOnly ? (
@@ -337,11 +340,11 @@ export function SessionsView({
           className="mb-3"
           type="info"
           showIcon
-          title="当前没有可接入的会话"
+          title={msg('当前没有可接入的会话')}
           description={
             createDenied
-              ? '当前没有进行中的会话；回收站中的会话已过期或已被撤销，不能再签发令牌；当前账号也没有新建会话的权限，请联系管理员。'
-              : '当前没有进行中的会话；回收站中的会话已过期或已被撤销，不能再签发令牌。可切换到「回收站」查看，或点击「新建会话」。'
+              ? msg('当前没有进行中的会话；回收站中的会话已过期或已被撤销，不能再签发令牌；当前账号也没有新建会话的权限，请联系管理员。')
+              : msg('当前没有进行中的会话；回收站中的会话已过期或已被撤销，不能再签发令牌。可切换到「回收站」查看，或点击「新建会话」。')
           }
         />
       ) : null}
@@ -349,15 +352,21 @@ export function SessionsView({
         <PanelToolbar
           start={
             <div className="min-w-0">
-              <SectionTitle>AI 会话与接入</SectionTitle>
+              <SectionTitle>{msg('AI 会话与接入')}</SectionTitle>
               <Typography.Text type="secondary">
                 {restricted
-                  ? '一个只读会话对应一份 AI 接入配置：新建只读会话并等待就绪，再点「接入 AI」获取一次性令牌，按向导把 MCP 配置复制到 Claude Code 或 Codex。'
-                  : '一个会话对应一份 AI 接入配置：新建会话并等待就绪，再点「接入 AI」获取一次性令牌，按向导把 MCP 配置复制到 Claude Code 或 Codex。'}
+                  ? msg(
+                      '一个只读会话对应一份 AI 接入配置：新建只读会话并等待就绪，再点「接入 AI」获取一次性令牌，按向导把 MCP 配置复制到 Claude Code 或 Codex。',
+                    )
+                  : msg(
+                      '一个会话对应一份 AI 接入配置：新建会话并等待就绪，再点「接入 AI」获取一次性令牌，按向导把 MCP 配置复制到 Claude Code 或 Codex。',
+                    )}
               </Typography.Text>
               {!restricted ? (
                 <div className="mt-1 text-xs text-ink-weak" data-test="session-policy-hint">
-                  每个会话的审批策略独立配置并保存在该会话上：可在会话行点击「审批策略」设置默认审批组员、允许工具和决策时限，或新建、克隆、重建会话时继承已有会话的策略。命中后跳过人工审批，以会话所有者身份执行一次；管理员保护策略仍会收紧或拒绝。只有会话所有者本人可以配置。
+                  {msg(
+                    '每个会话的审批策略独立配置并保存在该会话上：可在会话行点击「审批策略」设置默认审批组员、允许工具和决策时限，或新建、克隆、重建会话时继承已有会话的策略。命中后跳过人工审批，以会话所有者身份执行一次；管理员保护策略仍会收紧或拒绝。只有会话所有者本人可以配置。',
+                  )}
                 </div>
               ) : null}
             </div>
@@ -365,7 +374,7 @@ export function SessionsView({
           end={
             <>
               <Button icon={<RefreshCw size={14} />} onClick={() => void sessions.refetch()} loading={sessions.isFetching}>
-                刷新
+                {msg('刷新')}
               </Button>
               <Button
                 type="primary"
@@ -377,7 +386,7 @@ export function SessionsView({
                   setCreateDialog({ mode: 'create' })
                 }}
               >
-                新建会话
+                {msg('新建会话')}
               </Button>
             </>
           }
@@ -386,16 +395,16 @@ export function SessionsView({
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft px-3 py-2">
             <Typography.Text type="secondary" className="text-xs">
               {sessionView === 'trash'
-                ? '回收站中的会话已撤销或过期，不能再接入；记录保留用于审计，不会出现在进行中列表。'
-                : '已撤销或过期的会话已放入回收站，保留用于审计，不影响进行中的会话。'}
+                ? msg('回收站中的会话已撤销或过期，不能再接入；记录保留用于审计，不会出现在进行中列表。')
+                : msg('已撤销或过期的会话已放入回收站，保留用于审计，不影响进行中的会话。')}
             </Typography.Text>
             <Segmented
               size="small"
               data-test="session-trash-filter"
               value={sessionView}
               options={[
-                { label: `进行中 (${activeSessions.length})`, value: 'active' },
-                { label: `回收站 (${trashedSessions.length})`, value: 'trash' },
+                { label: msg('进行中 ({{0}})', activeSessions.length), value: 'active' },
+                { label: msg('回收站 ({{0}})', trashedSessions.length), value: 'trash' },
               ]}
               onChange={(value) => setSessionView(value === 'trash' ? 'trash' : 'active')}
             />
@@ -403,7 +412,7 @@ export function SessionsView({
         ) : null}
         <div className="p-3 sm:hidden">
           {sessions.isLoading ? (
-            <LoadingState text="正在读取会话" />
+            <LoadingState text={msg('正在读取会话')} />
           ) : visibleSessions.length === 0 ? (
             <EmptyState text={emptyText} />
           ) : (
@@ -446,7 +455,7 @@ export function SessionsView({
             locale={{ emptyText }}
             columns={[
               {
-                title: '会话',
+                title: msg('会话'),
                 key: 'session',
                 render: (_, record) => (
                   <div className="min-w-0">
@@ -467,7 +476,7 @@ export function SessionsView({
                 ),
               },
               {
-                title: '状态',
+                title: msg('状态'),
                 key: 'phase',
                 width: 80,
                 render: (_, record) => {
@@ -480,7 +489,7 @@ export function SessionsView({
                 },
               },
               {
-                title: restricted ? '到期' : '沙箱与到期',
+                title: restricted ? msg('到期') : msg('沙箱与到期'),
                 key: 'sandbox',
                 width: 160,
                 render: (_, record) => {
@@ -496,21 +505,23 @@ export function SessionsView({
                 },
               },
               {
-                title: '使用情况',
+                title: msg('使用情况'),
                 key: 'usage',
                 width: 140,
                 render: (_, record) => (
                   <div>
-                    <div>调用 {record.status?.actions ?? 0} 次</div>
+                    <div>
+                      {msg('调用')} {record.status?.actions ?? 0} {msg('次')}
+                    </div>
                     <div className="text-xs text-ink-weak">
-                      {record.status?.lastUsedAt ? `最近 ${fromNow(record.status.lastUsedAt)}` : '尚未使用'}
+                      {record.status?.lastUsedAt ? msg('最近 {{0}}', fromNow(record.status.lastUsedAt)) : msg('尚未使用')}
                     </div>
                   </div>
                 ),
               },
-              { title: '创建时间', key: 'created', width: 150, render: (_, record) => formatDate(record.metadata.creationTimestamp) },
+              { title: msg('创建时间'), key: 'created', width: 150, render: (_, record) => formatDate(record.metadata.creationTimestamp) },
               {
-                title: '操作',
+                title: msg('操作'),
                 key: 'actions',
                 width: 450,
                 render: (_, record) => sessionActions(record),
@@ -522,8 +533,8 @@ export function SessionsView({
       {revealed ? (
         <McpOnboardingDialog
           open
-          title={`接入 AI · ${revealed.name}`}
-          description="令牌只属于当前会话；平台只保存 jti，关闭后不能恢复明文。"
+          title={msg('接入 AI · {{0}}', revealed.name)}
+          description={msg('令牌只属于当前会话；平台只保存 jti，关闭后不能恢复明文。')}
           endpoint={agentMcpEndpoint(window.location.origin)}
           token={revealed.token}
           configs={agentMcpClientConfigs(agentMcpEndpoint(window.location.origin), revealed.token)}

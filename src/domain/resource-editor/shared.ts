@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { ResourceDefinition } from '@/api/resource'
 import type { KubeResource } from '@/types/api'
 import type { KeyValue, ResourceFormBase } from './types'
@@ -26,8 +27,8 @@ export function keyValuePairs(rows: KeyValue[]): Record<string, string> {
 }
 
 export function validateResourceName(name: string): string[] {
-  if (!name) return ['请输入资源名称']
-  if (!RESOURCE_NAME_PATTERN.test(name)) return ['仅支持小写字母、数字和中划线，且不能以中划线开头或结尾']
+  if (!name) return [msg('请输入资源名称')]
+  if (!RESOURCE_NAME_PATTERN.test(name)) return [msg('仅支持小写字母、数字和中划线，且不能以中划线开头或结尾')]
   return []
 }
 

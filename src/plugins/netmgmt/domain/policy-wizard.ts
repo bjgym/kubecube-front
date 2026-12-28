@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { asArray, asRecord, asStrings } from './normalize'
 import { nodeId } from './paths'
 import {
@@ -56,16 +57,16 @@ function rank(key: string) {
 // Select every current replica of this workload and no other Pod in its namespace.
 // Never fall back to an empty selector or to a single member of a rolling update.
 export function selectWorkload(ref: WorkloadRef | undefined, items: WorkloadItem[]) {
-  if (!ref) return { error: '请选择工作负载。' }
+  if (!ref) return { error: msg('请选择工作负载。') }
   const own = items.find((item) => nodeId(item.workload) === nodeId(ref))
   if (!own?.pods.length)
     return {
       error:
         ref.kind === 'Deployment' || ref.kind === 'CronJob'
-          ? '请按当前 Pod 的直接属主选择对应的 ' + (ref.kind === 'Deployment' ? 'ReplicaSet' : 'Job') + '，并核对实际副本。'
-          : '未找到可选的 Pod，请刷新或检查副本。',
+          ? msg('请按当前 Pod 的直接属主选择对应的 {{0}}，并核对实际副本。', ref.kind === 'Deployment' ? 'ReplicaSet' : 'Job')
+          : msg('未找到可选的 Pod，请刷新或检查副本。'),
     }
-  if (own.pods.some((pod) => pod.hostNetwork)) return { error: '包含主机网络 Pod，无法用向导确定作用范围。' }
+  if (own.pods.some((pod) => pod.hostNetwork)) return { error: msg('包含主机网络 Pod，无法用向导确定作用范围。') }
   const shared = Object.entries(own.pods[0].labels)
     .filter(([key, value]) => key && !volatileLabels.has(key) && own.pods.every((pod) => pod.labels[key] === value))
     .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
@@ -78,7 +79,7 @@ export function selectWorkload(ref: WorkloadRef | undefined, items: WorkloadItem
     if (!matching.length) return { item: own, labels }
     others = matching
   }
-  return { error: '没有能单独选中全部副本的共同标签，请检查 Pod 标签或使用表单模式。' }
+  return { error: msg('没有能单独选中全部副本的共同标签，请检查 Pod 标签或使用表单模式。') }
 }
 
 export function wizardPlan(namespace: string, values: WizardValues, items: WorkloadItem[]) {
@@ -89,11 +90,12 @@ export function wizardPlan(namespace: string, values: WizardValues, items: Workl
   const subject = selectWorkload(ingress ? to : from, items)
   const peer = isolate ? undefined : selectWorkload(ingress ? from : to, items)
   const errors: string[] = []
-  if (subject.error) errors.push((ingress ? '目标' : '来源') + '工作负载 · ' + subject.error)
-  if (peer?.error) errors.push((ingress ? '来源' : '目标') + '工作负载 · ' + peer.error)
-  if (subject.item && subject.item.workload.namespace !== namespace) errors.push('受限制的工作负载必须位于当前命名空间。')
-  if (isolate && !ingress) errors.push('入站隔离仅适用于目标工作负载。')
-  if (!isolate && portProblem(port)) errors.push('目标端口' + portProblem(port))
+  if (subject.error) errors.push((ingress ? msg('目标工作负载') : msg('来源工作负载')) + ' · ' + subject.error)
+  if (peer?.error) errors.push((ingress ? msg('来源工作负载') : msg('目标工作负载')) + ' · ' + peer.error)
+  if (subject.item && subject.item.workload.namespace !== namespace) errors.push(msg('受限制的工作负载必须位于当前命名空间。'))
+  if (isolate && !ingress) errors.push(msg('入站隔离仅适用于目标工作负载。'))
+  const problem = !isolate && portProblem(port, msg('目标端口'))
+  if (problem) errors.push(problem)
   const name = isolate ? 'isolate-' + (to?.name ?? '') : ['allow', from?.name, 'to', to?.name, protocol.toLowerCase(), port].join('-')
   const draft: PolicyDraft = {
     ...emptyDraft(namespace),
@@ -210,9 +212,7 @@ export function replacementOptions(plan: WizardPlan, direction: RuleDirection, p
         label:
           name +
           ' · ' +
-          (direction === 'ingress' ? '入站' : '出站') +
-          '规则 ' +
-          (index + 1) +
+          (direction === 'ingress' ? msg('入站规则 {{0}}', index + 1) : msg('出站规则 {{0}}', index + 1)) +
           ' · ' +
           rule.peers[0] +
           ' · ' +

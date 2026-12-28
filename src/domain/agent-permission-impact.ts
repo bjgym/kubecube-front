@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { AgentModificationTarget, AgentPermissionOptionObject, AgentTargetObject, AgentTool } from '@/types/agent'
 import { permissionKindValue, type PermissionDraft } from './agent-permission-draft'
 
@@ -39,7 +40,11 @@ export function directRequirements(draft: PermissionDraft, tools?: readonly Agen
   return draft.operations.flatMap((operation) => {
     const tool = directTools[operation]
     if (!tool) return []
-    return [tool + '：' + (!tools ? '逐个核对会话工具清单' : tools.includes(tool) ? '会话已选' : '会话未选，单独追加授权不能启用')]
+    return [
+      tool +
+        msg('：') +
+        (!tools ? msg('逐个核对会话工具清单') : tools.includes(tool) ? msg('会话已选') : msg('会话未选，单独追加授权不能启用')),
+    ]
   })
 }
 

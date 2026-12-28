@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Collapse, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tag, message } from 'antd'
 import { FileCode2, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
@@ -75,11 +76,11 @@ function projectFormValue(project: ProjectRepo): ProjectForm {
 }
 
 function localDockerfilePreview(values: Partial<ProjectForm> | undefined): string {
-  if (!values) return '选择工程类型并填写部署参数后生成预览。'
+  if (!values) return msg('选择工程类型并填写部署参数后生成预览。')
   const deploy: Partial<DeploySpecForm> = values.deploy_spec ?? {}
   if (deploy.dockerfile_mode === 'inline' && deploy.inline_dockerfile?.trim()) return deploy.inline_dockerfile
   if (deploy.dockerfile_mode === 'repo') {
-    return `构建器将直接使用仓库中的 ${deploy.dockerfile_path || 'Dockerfile'}。\n构建上下文由 project.subdir 与构建器参数决定。`
+    return msg('构建器将直接使用仓库中的 {{0}}。 构建上下文由 project.subdir 与构建器参数决定。', deploy.dockerfile_path || 'Dockerfile')
   }
   switch (values.project_type) {
     case 'java':
@@ -123,9 +124,9 @@ function localDockerfilePreview(values: Partial<ProjectForm> | undefined): strin
         'CMD ["python", "app.py"]',
       ].join('\n')
     case 'dockerfile':
-      return `构建器将使用仓库中的 ${deploy.dockerfile_path || 'Dockerfile'}。`
+      return msg('构建器将使用仓库中的 {{0}}。', deploy.dockerfile_path || 'Dockerfile')
     default:
-      return '等待选择工程类型。'
+      return msg('等待选择工程类型。')
   }
 }
 
@@ -164,8 +165,8 @@ function toProjectPayload(values: ProjectForm, context: AgentEnvContext, editing
       name: spec.name || source?.name,
       image: spec.image || source?.image,
       enabled: stage.enabled !== false,
-      params: parseObjectJSON(params_json, `阶段 ${stage.name || stage.id} 参数`),
-      env: parseStringMapJSON(env_json, `阶段 ${stage.name || stage.id} 环境变量`),
+      params: parseObjectJSON(params_json, msg('阶段 {{0}} 参数', stage.name || stage.id)),
+      env: parseStringMapJSON(env_json, msg('阶段 {{0}} 环境变量', stage.name || stage.id)),
     }
   })
   return {
@@ -186,6 +187,8 @@ function toProjectPayload(values: ProjectForm, context: AgentEnvContext, editing
 }
 
 export function ProjectsView({ context }: { context: AgentEnvContext }) {
+  const msg = useMessage()
+
   const queryClient = useQueryClient()
   const [editorOpen, setEditorOpen] = useState(false)
   const [editingProject, setEditingProject] = useState<ProjectRepo | null>(null)
@@ -244,11 +247,18 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
       return
     }
     Modal.confirm({
-      title: `应用预设「${preset.display_name}」？`,
-      content: `将替换全部阶段和部署规格，包括自定义脚本。阶段 ${form.getFieldValue('stages')?.length ?? 0} → ${preset.stages.length}，容器端口 ${form.getFieldValue(['deploy_spec', 'container_port']) || '-'} → ${preset.deploy_spec.container_port}，Dockerfile 模式 ${preset.deploy_spec.dockerfile_mode}。`,
-      okText: '替换',
+      title: msg('应用预设「{{0}}」？', preset.display_name),
+      content: msg(
+        '将替换全部阶段和部署规格，包括自定义脚本。阶段 {{0}} → {{1}}，容器端口 {{2}} → {{3}}，Dockerfile 模式 {{4}}。',
+        form.getFieldValue('stages')?.length ?? 0,
+        preset.stages.length,
+        form.getFieldValue(['deploy_spec', 'container_port']) || '-',
+        preset.deploy_spec.container_port,
+        preset.deploy_spec.dockerfile_mode,
+      ),
+      okText: msg('替换'),
       okButtonProps: { danger: true },
-      cancelText: '取消',
+      cancelText: msg('取消'),
       onOk: () => applyPresetValues(preset),
     })
   }
@@ -264,7 +274,7 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
       setDialogError('')
       form.resetFields()
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'baseline', 'projects'] })
-      void message.success(`项目 ${project.name} 已保存`)
+      void message.success(msg('项目 {{0}} 已保存', project.name))
     },
     onError: (error) => setDialogError(errorMessage(error)),
   })
@@ -273,11 +283,11 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
     onSuccess: async () => {
       setDeleteError('')
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'baseline', 'projects'] })
-      void message.success('项目已删除')
+      void message.success(msg('项目已删除'))
     },
     onError: (error, id) => {
       const text = errorMessage(error)
-      const feedback = error instanceof ApiError && error.status === 409 ? '该项目仍被应用编排引用，请先移除引用后再删除。' : text
+      const feedback = error instanceof ApiError && error.status === 409 ? msg('该项目仍被应用编排引用，请先移除引用后再删除。') : text
       setDeleteError(feedback)
       setProjectInUse(error instanceof ApiError && error.status === 409 ? id : undefined)
       void message.error(feedback)
@@ -333,14 +343,14 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
     try {
       if (editingProject) {
         const rendered = await context.api.renderProjectDockerfile(editingProject.id, toProjectPayload(values, context, editingProject))
-        if (!rendered.dockerfile) throw new Error('服务端未返回内容')
+        if (!rendered.dockerfile) throw new Error(msg('服务端未返回内容'))
         const extra = Object.entries(rendered.extra_files ?? {})
           .map(([name, content]) => `# ${name}\n${content}`)
           .join('\n\n')
-        setPreview({ draft: snapshot, at, text: [rendered.dockerfile, extra].filter(Boolean).join('\n\n'), source: '服务端草稿预览' })
-      } else setPreview({ draft: snapshot, at, text: localDockerfilePreview(values), source: '本地草稿估算' })
+        setPreview({ draft: snapshot, at, text: [rendered.dockerfile, extra].filter(Boolean).join('\n\n'), source: msg('服务端草稿预览') })
+      } else setPreview({ draft: snapshot, at, text: localDockerfilePreview(values), source: msg('本地草稿估算') })
     } catch {
-      setPreview({ draft: snapshot, at, text: localDockerfilePreview(values), source: '服务端预览失败，本地草稿估算' })
+      setPreview({ draft: snapshot, at, text: localDockerfilePreview(values), source: msg('服务端预览失败，本地草稿估算') })
     } finally {
       setPreviewLoading(false)
     }
@@ -348,43 +358,47 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
   const current = preview?.draft === JSON.stringify(draft) ? preview : undefined
   const credentialHint = (count: number) =>
     credentials.isLoading ? (
-      '正在读取凭据'
+      msg('正在读取凭据')
     ) : credentials.error ? (
       <span>
-        {credentials.error instanceof ApiError && credentials.error.status === 403 ? '无权读取凭据' : errorMessage(credentials.error)}
+        {credentials.error instanceof ApiError && credentials.error.status === 403 ? msg('无权读取凭据') : errorMessage(credentials.error)}
         <Button type="link" onClick={() => void credentials.refetch()}>
-          重试
+          {msg('重试')}
         </Button>
       </span>
     ) : !count ? (
       <a target="_blank" rel="noreferrer" href={`/control/agentenv/credentials${window.location.search}`}>
-        尚无此类型凭据，前往集成凭据添加
+        {msg('尚无此类型凭据，前往集成凭据添加')}
       </a>
     ) : undefined
 
   return (
     <section className="grid min-w-0 gap-3" data-testid="baseline-projects-view">
       <ViewHeader
-        title="项目库"
-        description="维护可复用的 Git 工程、流水线阶段和默认部署规格。"
+        title={msg('项目库')}
+        description={msg('维护可复用的 Git 工程、流水线阶段和默认部署规格。')}
         actions={
           <>
             <Button icon={<RefreshCw size={14} />} loading={projects.isFetching} onClick={() => void projects.refetch()}>
-              刷新
+              {msg('刷新')}
             </Button>
             <Button disabled={!context.scope.tenant} type="primary" icon={<Plus size={14} />} onClick={openCreate}>
-              新建项目
+              {msg('新建项目')}
             </Button>
           </>
         }
       />
       <Alert
         type={context.scope.tenant ? 'info' : 'warning'}
-        title={context.scope.tenant ? `租户 ${context.scope.tenant} · 项目 ${context.scope.project || '全部'}` : '请先选择租户和项目'}
+        title={
+          context.scope.tenant
+            ? msg('租户 {{0}} · 项目 {{1}}', context.scope.tenant, context.scope.project || msg('全部'))
+            : msg('请先选择租户和项目')
+        }
         description={
           <>
-            从 Git 仓库创建工程后，前往<a href={`/control/baseline/applications${window.location.search}`}>应用编排</a>
-            添加服务，再创建应用环境。
+            {msg('从 Git 仓库创建工程后，前往')} <a href={`/control/baseline/applications${window.location.search}`}>{msg('应用编排')}</a>{' '}
+            {msg('添加服务，再创建应用环境。')}
           </>
         }
       />
@@ -393,7 +407,7 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
           type="error"
           showIcon
           closable
-          title="项目删除失败"
+          title={msg('项目删除失败')}
           description={
             <>
               {deleteError}
@@ -413,11 +427,11 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
           }}
         />
       ) : null}
-      {projects.error ? <Alert type="error" showIcon title="项目库加载失败" description={errorMessage(projects.error)} /> : null}
+      {projects.error ? <Alert type="error" showIcon title={msg('项目库加载失败')} description={errorMessage(projects.error)} /> : null}
       <StateBlock
         loading={projects.isLoading}
         empty={!projects.isLoading && !projects.error && (projects.data?.items.length ?? 0) === 0}
-        emptyText="当前作用域暂无项目"
+        emptyText={msg('当前作用域暂无项目')}
       >
         <AgentEnvTable<ProjectRepo>
           rowKey="id"
@@ -427,7 +441,7 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
           scroll={{ x: 1120 }}
           columns={[
             {
-              title: '项目',
+              title: msg('项目'),
               key: 'name',
               width: 220,
               fixed: 'left',
@@ -440,46 +454,46 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
               ),
             },
             {
-              title: '工程类型',
+              title: msg('工程类型'),
               dataIndex: 'project_type',
               width: 110,
               render: (value: ProjectType) => <Tag color={toneTagColor('info')}>{projectTypeLabel(value)}</Tag>,
             },
             {
-              title: '仓库',
+              title: msg('仓库'),
               dataIndex: 'repo_url',
               minWidth: 260,
               ellipsis: true,
               render: (value: string) => <span className="font-mono">{value}</span>,
             },
-            { title: '默认分支', dataIndex: 'default_branch', width: 130 },
+            { title: msg('默认分支'), dataIndex: 'default_branch', width: 130 },
             {
-              title: '流水线阶段',
+              title: msg('流水线阶段'),
               key: 'stages',
               width: 140,
               render: (_value, row) => `${row.stages.filter((stage) => stage.enabled).length}/${row.stages.length}`,
             },
-            { title: '更新时间', dataIndex: 'updated_at', width: 190 },
+            { title: msg('更新时间'), dataIndex: 'updated_at', width: 190 },
             {
-              title: '操作',
+              title: msg('操作'),
               key: 'actions',
               width: 180,
               fixed: 'right',
               render: (_value, row) => (
                 <Space size={0}>
                   <Button type="link" size="small" icon={<Pencil size={13} />} onClick={() => openEdit(row)}>
-                    编辑
+                    {msg('编辑')}
                   </Button>
                   <Popconfirm
-                    title={`删除项目 ${row.name}？`}
-                    description="被应用编排引用时后端会拒绝删除。"
-                    okText="删除"
-                    cancelText="取消"
+                    title={msg('删除项目 {{0}}？', row.name)}
+                    description={msg('被应用编排引用时后端会拒绝删除。')}
+                    okText={msg('删除')}
+                    cancelText={msg('取消')}
                     okButtonProps={{ danger: true }}
                     onConfirm={() => remove.mutate(row.id)}
                   >
                     <Button type="link" danger size="small" icon={<Trash2 size={13} />}>
-                      删除
+                      {msg('删除')}
                     </Button>
                   </Popconfirm>
                 </Space>
@@ -491,12 +505,12 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
 
       <Modal
         open={editorOpen}
-        title={editingProject ? `编辑项目：${editingProject.name}` : '新建项目'}
+        title={editingProject ? msg('编辑项目：{{0}}', editingProject.name) : msg('新建项目')}
         width="min(1180px, 98vw)"
         styles={{ body: { maxHeight: 'calc(100vh - 190px)', overflowY: 'auto' } }}
         destroyOnHidden
-        okText={editingProject ? '保存项目' : '创建项目'}
-        cancelText="取消"
+        okText={editingProject ? msg('保存项目') : msg('创建项目')}
+        cancelText={msg('取消')}
         confirmLoading={save.isPending}
         onCancel={() => {
           setEditorOpen(false)
@@ -517,7 +531,7 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
           }}
           onFinish={(values) => save.mutate(values)}
         >
-          <Form.Item label="工程类型预制" required>
+          <Form.Item label={msg('工程类型预制')} required>
             <div className="agentenv-preset-grid">
               {(presets.data?.items ?? []).map((preset) => (
                 <button
@@ -533,59 +547,59 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
               ))}
             </div>
           </Form.Item>
-          {presets.error ? <Alert type="error" showIcon title="工程预制加载失败" description={errorMessage(presets.error)} /> : null}
+          {presets.error ? <Alert type="error" showIcon title={msg('工程预制加载失败')} description={errorMessage(presets.error)} /> : null}
 
           <div className="grid gap-3 md:grid-cols-2">
             <Form.Item
               name="name"
-              label="项目标识"
+              label={msg('项目标识')}
               rules={[
                 {
                   required: true,
                   pattern: /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/,
-                  message: '请输入 1–63 位小写字母、数字和连字符，首尾不能为连字符',
+                  message: msg('请输入 1–63 位小写字母、数字和连字符，首尾不能为连字符'),
                 },
               ]}
             >
               <Input placeholder="order-service" />
             </Form.Item>
-            <Form.Item name="display_name" label="显示名称">
-              <Input placeholder="订单服务" />
+            <Form.Item name="display_name" label={msg('显示名称')}>
+              <Input placeholder={msg('订单服务')} />
             </Form.Item>
             <Form.Item
               name="project_type"
-              label="工程类型"
-              extra="仅修改类型，保留阶段与部署规格。若需替换，请选择上方预制。"
+              label={msg('工程类型')}
+              extra={msg('仅修改类型，保留阶段与部署规格。若需替换，请选择上方预制。')}
               rules={[{ required: true }]}
             >
               <Select options={projectTypeOptions} />
             </Form.Item>
-            <Form.Item name="default_branch" label="默认分支" rules={[{ required: true, message: '请输入默认分支' }]}>
+            <Form.Item name="default_branch" label={msg('默认分支')} rules={[{ required: true, message: msg('请输入默认分支') }]}>
               <Input placeholder="main" />
             </Form.Item>
           </div>
 
           <Form.Item
             name="repo_url"
-            label="Git 仓库地址"
+            label={msg('Git 仓库地址')}
             rules={[
               {
                 required: true,
                 pattern: /^(?:(?:https?|ssh|git):\/\/[^/\s]+\/[^\s]+|[^@\s]+@[^:\s]+:[^\s]+)$/,
-                message: '请输入完整 HTTPS 或 SSH 地址，如 git@host:team/repo.git',
+                message: msg('请输入完整 HTTPS 或 SSH 地址，如 git@host:team/repo.git'),
               },
             ]}
           >
             <Input className="font-mono" placeholder="https://git.example.com/group/repo.git" />
           </Form.Item>
           <div className="grid gap-3 md:grid-cols-2">
-            <Form.Item name="subdir" label="Monorepo 子目录">
+            <Form.Item name="subdir" label={msg('Monorepo 子目录')}>
               <Input className="font-mono" placeholder="services/order" />
             </Form.Item>
-            <Form.Item name="description" label="说明">
+            <Form.Item name="description" label={msg('说明')}>
               <Input />
             </Form.Item>
-            <Form.Item name="git_credential_id" label="Git 凭据" extra={credentialHint(gitCredentials.length)}>
+            <Form.Item name="git_credential_id" label={msg('Git 凭据')} extra={credentialHint(gitCredentials.length)}>
               <Select
                 allowClear
                 loading={credentials.isLoading}
@@ -596,18 +610,18 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
                 }))}
               />
             </Form.Item>
-            <Form.Item name="registry_cred_id" label="镜像仓库凭据" extra={credentialHint(registryCredentials.length)}>
+            <Form.Item name="registry_cred_id" label={msg('镜像仓库凭据')} extra={credentialHint(registryCredentials.length)}>
               <Select
                 allowClear
                 loading={credentials.isLoading}
                 optionFilterProp="label"
-                placeholder="留空使用平台默认或内置仓库"
+                placeholder={msg('留空使用平台默认或内置仓库')}
                 options={registryCredentials.map((item) => ({ value: item.id, label: item.name }))}
               />
             </Form.Item>
           </div>
 
-          <Section title="流水线阶段" description="可启停标准阶段，并插入自定义脚本节点。">
+          <Section title={msg('流水线阶段')} description={msg('可启停标准阶段，并插入自定义脚本节点。')}>
             <Form.List name="stages">
               {(fields, { add, remove }) => (
                 <div className="grid gap-3">
@@ -625,23 +639,31 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
                               </Form.Item>
                               <span>{(index + 1).toString().padStart(2, '0')}</span>
                               <Form.Item noStyle shouldUpdate>
-                                {() => `${form.getFieldValue(['stages', field.name, 'name']) || '未命名阶段'}`}
+                                {() => `${form.getFieldValue(['stages', field.name, 'name']) || msg('未命名阶段')}`}
                               </Form.Item>
                               <Form.Item name={[field.name, 'enabled']} valuePropName="checked" noStyle>
-                                <Switch size="small" checkedChildren="启用" unCheckedChildren="停用" />
+                                <Switch size="small" checkedChildren={msg('启用')} unCheckedChildren={msg('停用')} />
                               </Form.Item>
                             </span>
                           ),
                           children: (
                             <div className="grid gap-3">
                               <div className="agentenv-stage-grid">
-                                <Form.Item name={[field.name, 'id']} label="阶段 ID" rules={[{ required: true, message: '请输入阶段 ID' }]}>
+                                <Form.Item
+                                  name={[field.name, 'id']}
+                                  label={msg('阶段 ID')}
+                                  rules={[{ required: true, message: msg('请输入阶段 ID') }]}
+                                >
                                   <Input className="font-mono" />
                                 </Form.Item>
-                                <Form.Item name={[field.name, 'name']} label="名称" rules={[{ required: true, message: '请输入阶段名称' }]}>
+                                <Form.Item
+                                  name={[field.name, 'name']}
+                                  label={msg('名称')}
+                                  rules={[{ required: true, message: msg('请输入阶段名称') }]}
+                                >
                                   <Input />
                                 </Form.Item>
-                                <Form.Item name={[field.name, 'kind']} label="类型">
+                                <Form.Item name={[field.name, 'kind']} label={msg('类型')}>
                                   <Select
                                     options={['git', 'build', 'test', 'image_build', 'hook', 'deploy', 'custom_script'].map((value) => ({
                                       value,
@@ -649,16 +671,16 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
                                     }))}
                                   />
                                 </Form.Item>
-                                <Form.Item name={[field.name, 'image']} label="执行镜像">
-                                  <Input className="font-mono" placeholder="留空使用工程类型默认镜像" />
+                                <Form.Item name={[field.name, 'image']} label={msg('执行镜像')}>
+                                  <Input className="font-mono" placeholder={msg('留空使用工程类型默认镜像')} />
                                 </Form.Item>
-                                <Form.Item name={[field.name, 'timeout_sec']} label="超时（秒）">
+                                <Form.Item name={[field.name, 'timeout_sec']} label={msg('超时（秒）')}>
                                   <InputNumber min={0} className="w-full" />
                                 </Form.Item>
                                 <Button
                                   type="text"
                                   danger
-                                  aria-label={`删除阶段 ${index + 1}`}
+                                  aria-label={msg('删除阶段 {{0}}', index + 1)}
                                   icon={<Trash2 size={14} />}
                                   onClick={() => remove(field.name)}
                                 />
@@ -666,12 +688,12 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
                               <div className="grid gap-3 md:grid-cols-2">
                                 <Form.Item
                                   name={[field.name, 'params_json']}
-                                  label="结构化参数 JSON"
-                                  extra={'示例 {"port":8080}'}
+                                  label={msg('结构化参数 JSON')}
+                                  extra={msg('示例 {"port":8080}')}
                                   rules={[
                                     {
                                       validator: async (_, v) => {
-                                        parseObjectJSON(v, `第 ${index + 1} 阶段参数`)
+                                        parseObjectJSON(v, msg('第 {{0}} 阶段参数', index + 1))
                                       },
                                     },
                                   ]}
@@ -680,12 +702,12 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
                                 </Form.Item>
                                 <Form.Item
                                   name={[field.name, 'env_json']}
-                                  label="环境变量 JSON"
-                                  extra={'示例 {"PORT":"8080"}'}
+                                  label={msg('环境变量 JSON')}
+                                  extra={msg('示例 {"PORT":"8080"}')}
                                   rules={[
                                     {
                                       validator: async (_, v) => {
-                                        parseStringMapJSON(v, `第 ${index + 1} 阶段环境变量`)
+                                        parseStringMapJSON(v, msg('第 {{0}} 阶段环境变量', index + 1))
                                       },
                                     },
                                   ]}
@@ -693,8 +715,8 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
                                   <Input.TextArea className="font-mono" rows={4} />
                                 </Form.Item>
                               </div>
-                              <Form.Item name={[field.name, 'custom_script']} label="自定义 / 覆盖 Shell 脚本">
-                                <Input.TextArea className="font-mono" rows={4} placeholder="留空使用阶段默认脚本" />
+                              <Form.Item name={[field.name, 'custom_script']} label={msg('自定义 / 覆盖 Shell 脚本')}>
+                                <Input.TextArea className="font-mono" rows={4} placeholder={msg('留空使用阶段默认脚本')} />
                               </Form.Item>
                             </div>
                           ),
@@ -708,7 +730,7 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
                     onClick={() =>
                       add({
                         id: `custom_script_${Date.now()}`,
-                        name: '自定义脚本',
+                        name: msg('自定义脚本'),
                         kind: 'custom_script',
                         enabled: true,
                         image: '',
@@ -719,7 +741,7 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
                       })
                     }
                   >
-                    添加自定义脚本
+                    {msg('添加自定义脚本')}
                   </Button>
                 </div>
               )}
@@ -728,38 +750,38 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
 
           <Section className="mt-3">
             <div className="grid gap-3 md:grid-cols-2">
-              <Form.Item name={['deploy_spec', 'container_port']} label="容器端口">
+              <Form.Item name={['deploy_spec', 'container_port']} label={msg('容器端口')}>
                 <InputNumber min={1} max={65535} className="w-full" />
               </Form.Item>
-              <Form.Item name={['deploy_spec', 'readiness_path']} label="就绪探针路径">
+              <Form.Item name={['deploy_spec', 'readiness_path']} label={msg('就绪探针路径')}>
                 <Input placeholder="/healthz" />
               </Form.Item>
-              <Form.Item name={['deploy_spec', 'dockerfile_mode']} label="Dockerfile 模式">
+              <Form.Item name={['deploy_spec', 'dockerfile_mode']} label={msg('Dockerfile 模式')}>
                 <Select
                   options={[
-                    { value: 'auto', label: '自动生成' },
-                    { value: 'repo', label: '使用仓库 Dockerfile' },
-                    { value: 'inline', label: '内联 Dockerfile' },
+                    { value: 'auto', label: msg('自动生成') },
+                    { value: 'repo', label: msg('使用仓库 Dockerfile') },
+                    { value: 'inline', label: msg('内联 Dockerfile') },
                   ]}
                 />
               </Form.Item>
-              <Form.Item name={['deploy_spec', 'dockerfile_path']} label="Dockerfile 路径">
+              <Form.Item name={['deploy_spec', 'dockerfile_path']} label={msg('Dockerfile 路径')}>
                 <Input className="font-mono" placeholder="Dockerfile" />
               </Form.Item>
             </div>
-            <Form.Item name={['deploy_spec', 'inline_dockerfile']} label="内联 Dockerfile">
+            <Form.Item name={['deploy_spec', 'inline_dockerfile']} label={msg('内联 Dockerfile')}>
               <Input.TextArea className="font-mono" rows={5} />
             </Form.Item>
             {projectType === 'web_spa' ? (
-              <Form.Item label="Nginx API 反代规则">
+              <Form.Item label={msg('Nginx API 反代规则')}>
                 <Form.List name={['deploy_spec', 'spa_api_proxy_rules']}>
                   {(fields, { add, remove }) => (
                     <div className="agentenv-route-editor">
                       {fields.length ? (
                         <div className="agentenv-spa-proxy-grid agentenv-model-grid-header">
-                          <span>路径前缀</span>
-                          <span>目标服务</span>
-                          <span>目标端口</span>
+                          <span>{msg('路径前缀')}</span>
+                          <span>{msg('目标服务')}</span>
+                          <span>{msg('目标端口')}</span>
                           <span />
                         </div>
                       ) : null}
@@ -777,14 +799,14 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
                           <Button
                             type="text"
                             danger
-                            aria-label="删除反代规则"
+                            aria-label={msg('删除反代规则')}
                             icon={<Trash2 size={14} />}
                             onClick={() => remove(field.name)}
                           />
                         </div>
                       ))}
                       <Button type="dashed" icon={<Plus size={14} />} onClick={() => add({ path_prefix: '/api', target_port: 8080 })}>
-                        添加反代规则
+                        {msg('添加反代规则')}
                       </Button>
                     </div>
                   )}
@@ -795,14 +817,14 @@ export function ProjectsView({ context }: { context: AgentEnvContext }) {
 
           <Section
             className="mt-3"
-            title="Dockerfile / Nginx 预览"
+            title={msg('Dockerfile / Nginx 预览')}
             extra={
               <Button size="small" icon={<FileCode2 size={13} />} loading={previewLoading} onClick={() => void refreshPreview()}>
-                刷新预览
+                {msg('刷新预览')}
               </Button>
             }
           >
-            <div>{current ? `${current.source} · ${current.at}` : '本地草稿估算 · 随输入更新'}</div>
+            <div>{current ? `${current.source} · ${current.at}` : msg('本地草稿估算 · 随输入更新')}</div>
             <CodeBlock data-testid="baseline-project-dockerfile-preview">{current?.text || localDockerfilePreview(draft)}</CodeBlock>
             {projectType === 'web_spa' ? (
               <CodeBlock className="mt-2" data-testid="baseline-project-nginx-preview">

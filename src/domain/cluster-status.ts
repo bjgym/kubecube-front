@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { ClusterInfo } from '@/types/api'
 
 /**
@@ -27,20 +28,20 @@ export function onboardingStuck(cluster: ClusterInfo, now: number = Date.now()):
  * actions and the raw status cannot tell them apart.
  */
 export function clusterStatusLabel(cluster: ClusterInfo, now: number = Date.now()): string {
-  if (onboardingStuck(cluster, now)) return '接入停滞'
+  if (onboardingStuck(cluster, now)) return msg('接入停滞')
   return (
     (
       {
-        normal: '正常',
-        abnormal: '异常',
-        processing: '接入中',
-        deleting: '删除中',
-        initFailed: '初始化失败',
-        reconnectedFailed: '重连失败',
+        normal: msg('正常'),
+        abnormal: msg('异常'),
+        processing: msg('接入中'),
+        deleting: msg('删除中'),
+        initFailed: msg('初始化失败'),
+        reconnectedFailed: msg('重连失败'),
       } as Record<string, string>
     )[cluster.status || ''] ||
     cluster.status ||
-    '未知'
+    msg('未知')
   )
 }
 

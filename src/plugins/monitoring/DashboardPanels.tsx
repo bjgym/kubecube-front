@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { Alert, Button, Segmented, Select, Statistic, Table, Typography } from 'antd'
 import { Check, Minus } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
@@ -95,6 +96,8 @@ export function DashboardPanels({
   fallback?: ReactNode
   componentSource?: { dashboard: unknown; retry: () => void }
 }) {
+  const msg = useMessage()
+
   const resource = dashboardResourceName({ contextKind, workload, component })
   const compact = useCompactLayout(640)
   const definition = useQuery({
@@ -181,7 +184,7 @@ export function DashboardPanels({
     }),
   }))
 
-  if (definition.isLoading) return <LoadingState text="正在加载 Dashboard 定义" minHeight={200} />
+  if (definition.isLoading) return <LoadingState text={msg('正在加载 Dashboard 定义')} minHeight={200} />
   if (definition.isError || !spec || !hasDashboardRows(rows)) {
     const reason = definition.isError ? 'failed' : !spec ? 'missing' : 'empty'
     return (
@@ -198,7 +201,7 @@ export function DashboardPanels({
                 loading={definition.isFetching}
                 onClick={() => (componentSource ? componentSource.retry() : void definition.refetch())}
               >
-                重试加载定义
+                {msg('重试加载定义')}
               </Button>
             }
           />
@@ -234,11 +237,11 @@ export function DashboardPanels({
       {variableQuery.isError && (
         <Alert
           type="warning"
-          message="看板变量加载失败，请检查筛选范围"
-          action={<Button onClick={() => void variableQuery.refetch()}>重试变量</Button>}
+          message={msg('看板变量加载失败，请检查筛选范围')}
+          action={<Button onClick={() => void variableQuery.refetch()}>{msg('重试变量')}</Button>}
         />
       )}
-      {variableQuery.isLoading && <LoadingState text="正在读取看板变量" minHeight={60} />}
+      {variableQuery.isLoading && <LoadingState text={msg('正在读取看板变量')} minHeight={60} />}
       {variables.length ? (
         <Panel className="mb-4">
           <PanelBody>
@@ -256,7 +259,7 @@ export function DashboardPanels({
                       aria-label={variable.label || variable.name}
                       value={values[variable.name]}
                       disabled={!options.length}
-                      placeholder={options.length ? '请选择' : '暂无可选值'}
+                      placeholder={options.length ? msg('请选择') : msg('暂无可选值')}
                       options={options.map((option) => ({ value: option, label: option }))}
                       onChange={(next) => setSelected((current) => ({ ...current, [variable.name]: next }))}
                     />
@@ -271,7 +274,7 @@ export function DashboardPanels({
         {panels.length > 6 ? (
           <details>
             <summary className="cursor-pointer text-ink-weak">
-              选择面板 · 已显示 {panels.filter((panel) => hiddenPanels[panel.id] !== false).length} / {panels.length}
+              {msg('选择面板 · 已显示')} {panels.filter((panel) => hiddenPanels[panel.id] !== false).length} / {panels.length}
             </summary>
             <div className="mt-2">{switches}</div>
           </details>
@@ -289,10 +292,12 @@ export function DashboardPanels({
 // Query status describes the entire target. Template variables are resolved only on each individual series.
 function targetLabel(target: DashboardTarget, index: number) {
   const label = target.legend || target.name
-  return label.includes('{{') ? `序列 ${index + 1}` : label
+  return label.includes('{{') ? msg('序列 {{0}}', index + 1) : label
 }
 
 function PanelStatus({ panel, results }: { panel: DynamicPanel; results: TargetResult[] }) {
+  const msg = useMessage()
+
   const first = results[0]
   if (!first) return null
   const statuses = results.map((result, index) => (
@@ -310,7 +315,9 @@ function PanelStatus({ panel, results }: { panel: DynamicPanel; results: TargetR
   const latest = Math.max(...results.map((result) => result.dataUpdatedAt))
   return (
     <details className="mb-2">
-      <summary className="cursor-pointer text-xs text-ink-weak">上次成功 {formatDate(new Date(latest).toISOString(), true)}</summary>
+      <summary className="cursor-pointer text-xs text-ink-weak">
+        {msg('上次成功')} {formatDate(new Date(latest).toISOString(), true)}
+      </summary>
       <div className="mt-1">{statuses}</div>
     </details>
   )
@@ -327,6 +334,8 @@ function RowPanels({
   values: Record<string, string>
   byPanel: Map<string, TargetResult[]>
 }) {
+  const msg = useMessage()
+
   const compact = useCompactLayout(760)
   return (
     <div className="mb-4">
@@ -360,7 +369,7 @@ function RowPanels({
                         ariaLabel={panel.title}
                       />
                     ) : (
-                      <EmptyState text="暂无监控数据" minHeight={220} />
+                      <EmptyState text={msg('暂无监控数据')} minHeight={220} />
                     )
                   ) : panel.type === 'table' ? (
                     <DashTable panel={panel} values={values} compact={compact} />
@@ -378,7 +387,9 @@ function RowPanels({
 }
 
 function DashTable({ panel, values, compact }: { panel: DynamicPanel; values: Record<string, string>; compact: boolean }) {
-  if (compact && !panel.tableRows.length) return <EmptyState text="暂无监控数据" minHeight={120} />
+  const msg = useMessage()
+
+  if (compact && !panel.tableRows.length) return <EmptyState text={msg('暂无监控数据')} minHeight={120} />
   const cell = (column: string, row: Record<string, unknown>) => {
     const text = tableCell(panel, column, row)
     const href = tableLink(panel, column, row, values)
@@ -424,13 +435,15 @@ function DashTable({ panel, values, compact }: { panel: DynamicPanel; values: Re
               render: (_, { cells }) => cell(column, cells),
             }))
       }
-      locale={{ emptyText: '暂无数据' }}
+      locale={{ emptyText: msg('暂无数据') }}
     />
   )
 }
 
 function DashStats({ panel, values }: { panel: DynamicPanel; values: Record<string, string> }) {
-  if (!panel.stats.length) return <EmptyState text="暂无监控数据" minHeight={120} />
+  const msg = useMessage()
+
+  if (!panel.stats.length) return <EmptyState text={msg('暂无监控数据')} minHeight={120} />
   return (
     <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-3">
       {panel.stats.map((stat) => {
@@ -439,7 +452,7 @@ function DashStats({ panel, values }: { panel: DynamicPanel; values: Record<stri
         const body = (
           <Statistic
             title={panel.stats.length === 1 && (stat.name === panel.title || !panel.targets[0]?.legend) ? undefined : stat.name}
-            value={stat.value === null ? '无数据' : formatted.value}
+            value={stat.value === null ? msg('无数据') : formatted.value}
             suffix={stat.value === null ? undefined : formatted.unit}
           />
         )

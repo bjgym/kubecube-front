@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { parseAllDocuments } from 'yaml'
 import { getResourceConfig, resourceConfigs, defaultResourceYaml } from '@/config/resources'
 import { formObject, guideState, GUIDED_KEYS } from '@/domain/guided-editor'
@@ -55,7 +56,7 @@ export function yamlItems(content: string, namespace: string): YamlItem[] {
         typeof object?.metadata?.name !== 'string' ||
         !object.metadata.name.trim()
       )
-        throw new Error('请填写 apiVersion、kind 和 metadata.name')
+        throw new Error(msg('请填写 apiVersion、kind 和 metadata.name'))
       item.kind = object.kind
       item.name = object.metadata.name
       const group = object.apiVersion.includes('/') ? object.apiVersion.split('/')[0] : ''
@@ -63,10 +64,10 @@ export function yamlItems(content: string, namespace: string): YamlItem[] {
       item.key = config?.key
       if (config?.namespaced && !object.metadata.namespace && namespace) object.metadata.namespace = namespace
       item.namespace = object.metadata.namespace
-      if (config?.namespaced && !item.namespace) throw new Error('请明确填写 metadata.namespace，全部空间不会自动写入 default')
-      if (item.namespace && typeof item.namespace !== 'string') throw new Error('命名空间需为字符串')
+      if (config?.namespaced && !item.namespace) throw new Error(msg('请明确填写 metadata.namespace，全部空间不会自动写入 default'))
+      if (item.namespace && typeof item.namespace !== 'string') throw new Error(msg('命名空间需为字符串'))
       item.id = JSON.stringify([group, item.kind, item.namespace || '', item.name])
-      if (ids.has(item.id)) throw new Error('同一文档中存在重复目标')
+      if (ids.has(item.id)) throw new Error(msg('同一文档中存在重复目标'))
       ids.add(item.id)
       item.object = object
     } catch (reason) {
@@ -96,7 +97,7 @@ export async function runYamlBatch(
       await send(item.object, dryRun)
       result.created = !dryRun
     } catch (reason) {
-      result.error = (reason instanceof Error ? reason.message : String(reason)) || '请求失败，请先核对资源是否已创建'
+      result.error = (reason instanceof Error ? reason.message : String(reason)) || msg('请求失败，请先核对资源是否已创建')
     }
     results.push(result)
     onResult?.(result)

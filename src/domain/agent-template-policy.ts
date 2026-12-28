@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { AgentTemplatePolicy } from '@/types/agent'
 
 export type RequiredTemplatePolicy = Required<AgentTemplatePolicy>
@@ -33,12 +34,12 @@ export function cleanTemplatePolicy(policy?: AgentTemplatePolicy | null): Requir
 export function templatePolicyProblem(policy: RequiredTemplatePolicy): string | null {
   for (const list of policy.allowedEnvironmentTemplates) {
     if (policy.deniedEnvironmentTemplates.includes(list)) {
-      return `环境模板「${list}」同时出现在允许和禁止列表中；每个模板只能在一侧。`
+      return msg('环境模板「{{0}}」同时出现在允许和禁止列表中；每个模板只能在一侧。', list)
     }
   }
   for (const list of policy.allowedMiddlewareTemplates) {
     if (policy.deniedMiddlewareTemplates.includes(list)) {
-      return `中间件模板「${list}」同时出现在允许和禁止列表中；每个模板只能在一侧。`
+      return msg('中间件模板「{{0}}」同时出现在允许和禁止列表中；每个模板只能在一侧。', list)
     }
   }
   return null
@@ -55,19 +56,19 @@ export function templatePolicyIsEmpty(policy?: RequiredTemplatePolicy | null): b
 }
 
 function listSummary(label: string, allowed: string[], denied: string[]): string {
-  if (!allowed.length && !denied.length) return `${label}不限`
+  if (!allowed.length && !denied.length) return msg('{{0}}不限', label)
   const parts: string[] = []
-  if (allowed.length) parts.push(`允许 ${allowed.join('、')}`)
-  if (denied.length) parts.push(`禁止 ${denied.join('、')}`)
-  return `${label}：${parts.join('；')}`
+  if (allowed.length) parts.push(msg('允许 {{0}}', allowed.join(msg('、'))))
+  if (denied.length) parts.push(msg('禁止 {{0}}', denied.join(msg('、'))))
+  return `${label}：${parts.join(msg('；'))}`
 }
 
 /** One line for the group overview; the detail panel shows the full lists. */
 export function templatePolicySummary(policy?: AgentTemplatePolicy | null): string {
   const cleaned = cleanTemplatePolicy(policy)
-  if (templatePolicyIsEmpty(cleaned)) return '不限'
+  if (templatePolicyIsEmpty(cleaned)) return msg('不限')
   return [
-    listSummary('环境模板', cleaned.allowedEnvironmentTemplates, cleaned.deniedEnvironmentTemplates),
-    listSummary('中间件模板', cleaned.allowedMiddlewareTemplates, cleaned.deniedMiddlewareTemplates),
-  ].join('；')
+    listSummary(msg('环境模板'), cleaned.allowedEnvironmentTemplates, cleaned.deniedEnvironmentTemplates),
+    listSummary(msg('中间件模板'), cleaned.allowedMiddlewareTemplates, cleaned.deniedMiddlewareTemplates),
+  ].join(msg('；'))
 }

@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { resourceApi, type ResourceContext, type ResourceDefinition } from '@/api/resource'
 import type { KubeResource } from '@/types/api'
 
@@ -21,7 +22,7 @@ export async function readResourcePages(definition: ResourceDefinition, context:
       (!batch.length ||
         (rows[0]?.metadata.name === batch[0]?.metadata.name && rows[0]?.metadata.namespace === batch[0]?.metadata.namespace))
     )
-      throw new Error('分页结果不完整，请刷新后重试')
+      throw new Error(msg('分页结果不完整，请刷新后重试'))
     rows.push(...batch)
     if (rows.length >= (page.total ?? rows.length)) return rows
   }

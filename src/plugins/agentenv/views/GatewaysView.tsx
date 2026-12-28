@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, AutoComplete, Button, Checkbox, Form, Input, InputNumber, Modal, Select, Space, Tag, message } from 'antd'
 import { deploymentLabel, legacyRoute, listedPorts, routePlan } from '../domain/route-plan'
@@ -37,6 +38,8 @@ interface RouteForm {
 type Action = { kind: '下线' | '部署' | '删除网关'; gateway: GatewayItem } | { kind: '激活' | '删除路由'; route: NetworkRouteItem }
 
 export function GatewaysView({ context }: { context: AgentEnvContext }) {
+  const msg = useMessage()
+
   const queryClient = useQueryClient()
   const [gatewayOpen, setGatewayOpen] = useState(false)
   const [routeOpen, setRouteOpen] = useState(false)
@@ -134,7 +137,7 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
       setDialogError('')
       gatewayForm.resetFields()
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'gateways'] })
-      void message.success(editGateway ? '网关配置已更新，请重新部署' : '网关已创建')
+      void message.success(editGateway ? msg('网关配置已更新，请重新部署') : msg('网关已创建'))
     },
     onError: (error) => setDialogError(errorMessage(error)),
   })
@@ -154,7 +157,7 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
       }),
     onSuccess: async (_result, gateway) => {
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'gateways'] })
-      void message.success(`网关 ${gateway.name} 已部署`)
+      void message.success(msg('网关 {{0}} 已部署', gateway.name))
     },
     onError: clearError('gateways'),
   })
@@ -169,7 +172,7 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
       ),
     onSuccess: async (_result, gateway) => {
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'gateways'] })
-      void message.success(`网关 ${gateway.name} 已下线`)
+      void message.success(msg('网关 {{0}} 已下线', gateway.name))
     },
     onError: clearError('gateways'),
   })
@@ -177,7 +180,7 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
     mutationFn: (id: number) => context.api.deleteGateway(id, legacyChecked),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'gateways'] })
-      void message.success('网关记录已删除，已登记资源清理完成')
+      void message.success(msg('网关记录已删除，已登记资源清理完成'))
     },
     onError: clearError('gateways'),
   })
@@ -198,7 +201,7 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
       setDialogError('')
       routeForm.resetFields()
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'networks'] })
-      void message.success(editRoute ? '端点记录已修改，运行中的网络配置保持原状' : '跨集群路由已创建')
+      void message.success(editRoute ? msg('端点记录已修改，运行中的网络配置保持原状') : msg('跨集群路由已创建'))
     },
     onError: (error) => setDialogError(errorMessage(error)),
   })
@@ -207,8 +210,8 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
       context.api.activateNetwork(row.id, { namespace: routePlan(row, gatewayByID(row.gateway_id)).namespace }),
     onSuccess: async (result) => {
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'networks'] })
-      if (result.status === 'active') void message.success('路由已应用，请验证端点连通性')
-      else void message.warning('仅部分方向已应用，请查看状态及失败原因')
+      if (result.status === 'active') void message.success(msg('路由已应用，请验证端点连通性'))
+      else void message.warning(msg('仅部分方向已应用，请查看状态及失败原因'))
     },
     onError: clearError('networks'),
   })
@@ -218,8 +221,8 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'networks'] })
       const directions = [result.deployments?.primary, result.deployments?.reverse].filter(Boolean)
       if (directions.length > 0 && directions.every((item) => item?.connectivity === 'endpoints_ready'))
-        void message.success('已部署方向的 Kubernetes 服务端点均已就绪，业务协议仍需单独验证')
-      else void message.warning('部分方向未就绪或未能核对，请查看各方向的检查时间与原因')
+        void message.success(msg('已部署方向的 Kubernetes 服务端点均已就绪，业务协议仍需单独验证'))
+      else void message.warning(msg('部分方向未就绪或未能核对，请查看各方向的检查时间与原因'))
     },
     onError: clearError('networks'),
   })
@@ -227,12 +230,12 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
     mutationFn: (id: number) => context.api.deleteNetwork(id, legacyChecked),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'networks'] })
-      void message.success('路由记录已删除，已登记的主向和反向资源清理完成')
+      void message.success(msg('路由记录已删除，已登记的主向和反向资源清理完成'))
     },
     onError: clearError('networks'),
   })
 
-  if (!context.scope.cluster) return <Alert type="info" showIcon title="选择集群后管理网关与路由。" />
+  if (!context.scope.cluster) return <Alert type="info" showIcon title={msg('选择集群后管理网关与路由。')} />
 
   const openGateway = (row?: GatewayItem) => {
     setDialogError('')
@@ -313,8 +316,8 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
       <Alert
         key={i}
         type="warning"
-        title={['集群', '命名空间', '服务'][i] + '目录读取失败，可手填或重试'}
-        action={<Button onClick={() => void query.refetch()}>重试</Button>}
+        title={msg('{{0}}目录读取失败，可手填或重试', [msg('集群'), msg('命名空间'), msg('服务')][i])}
+        action={<Button onClick={() => void query.refetch()}>{msg('重试')}</Button>}
       />
     ) : null,
   )
@@ -322,9 +325,9 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
     <section className="grid min-w-0 gap-3" data-testid="agentenv-gateways-view">
       <Modal
         open={Boolean(item)}
-        title={item?.kind}
-        cancelText="取消"
-        okText={historic ? '确认已手动清理并继续' : item?.kind}
+        title={item && msg(item.kind)}
+        cancelText={msg('取消')}
+        okText={historic ? msg('确认已手动清理并继续') : item && msg(item.kind)}
         okButtonProps={{ danger: item?.kind !== '激活' && item?.kind !== '部署', disabled: scopeChanged || (historic && !legacyChecked) }}
         confirmLoading={busy}
         onCancel={() => {
@@ -336,70 +339,79 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
           {selectedGateway && (
             <>
               <strong>
-                {selectedGateway.name} · 部署到 {selectedGateway.source_cluster}/
+                {selectedGateway.name} {msg('· 部署到')} {selectedGateway.source_cluster}/
                 {selectedGateway.deployment?.namespace || specString(selectedGateway, 'namespace') || context.scope.namespace || 'default'}{' '}
-                · 目标 {formatGatewayTarget(selectedGateway)}
+                {msg('· 目标')} {formatGatewayTarget(selectedGateway)}
               </strong>
               <span>{deploymentLabel(selectedGateway.deployment)}</span>
               <span>
-                关联路由{' '}
+                {msg('关联路由')}{' '}
                 {associated(selectedGateway.id)
                   .map((r) => '#' + r.id)
-                  .join('、') || '无'}
+                  .join(msg('、')) || msg('无')}
               </span>
             </>
           )}
           {selectedRoute && (
             <>
               <strong>
-                路由 #{selectedRoute.id} · {routePlan(selectedRoute, source).description}
+                {msg('路由 #')}
+                {selectedRoute.id} · {routePlan(selectedRoute, source).description}
               </strong>
               {selectedRoute.instance_id > 0 && (
                 <span>
-                  实例 #{selectedRoute.instance_id} ·{' '}
-                  {instance ? instance.cluster + '/' + instance.namespace : '不在当前集群列表，请核对原实例'}
+                  {msg('实例 #')}
+                  {selectedRoute.instance_id} ·{' '}
+                  {instance ? instance.cluster + '/' + instance.namespace : msg('不在当前集群列表，请核对原实例')}
                 </span>
               )}
-              <span>主向 {deploymentLabel(selectedRoute.deployments?.primary)}</span>
-              {selectedRoute.deployments?.reverse && <span>反向 {deploymentLabel(selectedRoute.deployments.reverse)}</span>}
+              <span>
+                {msg('主向')} {deploymentLabel(selectedRoute.deployments?.primary)}
+              </span>
+              {selectedRoute.deployments?.reverse && (
+                <span>
+                  {msg('反向')} {deploymentLabel(selectedRoute.deployments.reverse)}
+                </span>
+              )}
             </>
           )}
           {item && item.kind !== '激活' && item.kind !== '部署' && (
             <Alert
               type="warning"
-              title="清理上述已登记的资源，访问将中断。失败后保留记录，可重新清理。"
-              description={item.kind === '下线' ? '保留网关配置。' : '资源清理成功后删除记录。'}
+              title={msg('清理上述已登记的资源，访问将中断。失败后保留记录，可重新清理。')}
+              description={item.kind === '下线' ? msg('保留网关配置。') : msg('资源清理成功后删除记录。')}
             />
           )}
           {historic && (
             <Checkbox checked={legacyChecked} onChange={(e) => setLegacyChecked(e.target.checked)}>
-              旧版记录缺少资源清单。我已检查并手动清理历史目标空间中对应的 Services、Deployments 和 Ingresses（含
-              -reverse）。本次仅更新记录。
+              {msg(
+                '旧版记录缺少资源清单。我已检查并手动清理历史目标空间中对应的 Services、Deployments 和 Ingresses（含 -reverse）。本次仅更新记录。',
+              )}
             </Checkbox>
           )}
-          {scopeChanged && <Alert type="error" title="工作空间已切换，请取消后重新核对。" />}
+          {scopeChanged && <Alert type="error" title={msg('工作空间已切换，请取消后重新核对。')} />}
         </div>
       </Modal>
       <Panel>
         <PanelToolbar
-          start={<SectionTitle>socat 跨集群网关</SectionTitle>}
+          start={<SectionTitle>{msg('socat 跨集群网关')}</SectionTitle>}
           end={
             <>
               <Button icon={<RefreshCw size={14} />} loading={gateways.isFetching} onClick={() => void gateways.refetch()}>
-                刷新
+                {msg('刷新')}
               </Button>
               <Button type="primary" icon={<Plus size={14} />} onClick={() => openGateway()}>
-                新建网关
+                {msg('新建网关')}
               </Button>
             </>
           }
         />
         <PanelBody>
-          {gateways.error ? <Alert type="error" showIcon title="网关加载失败" description={errorMessage(gateways.error)} /> : null}
+          {gateways.error ? <Alert type="error" showIcon title={msg('网关加载失败')} description={errorMessage(gateways.error)} /> : null}
           <StateBlock
             loading={gateways.isLoading}
             empty={!gateways.isLoading && !gateways.error && (gateways.data?.items.length ?? 0) === 0}
-            emptyText="暂无网关"
+            emptyText={msg('暂无网关')}
             minHeight={160}
           >
             <AgentEnvTable<GatewayItem>
@@ -410,31 +422,31 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
               scroll={{ x: 1240 }}
               columns={[
                 { title: 'ID', dataIndex: 'id', width: 70 },
-                { title: '网关名', dataIndex: 'name', minWidth: 150 },
-                { title: '类型', dataIndex: 'type', width: 110, render: (value: string) => gatewayTypeLabel(value) },
-                { title: '方向', dataIndex: 'direction', width: 120, render: (value: string) => directionLabel(value) },
+                { title: msg('网关名'), dataIndex: 'name', minWidth: 150 },
+                { title: msg('类型'), dataIndex: 'type', width: 110, render: (value: string) => gatewayTypeLabel(value) },
+                { title: msg('方向'), dataIndex: 'direction', width: 120, render: (value: string) => directionLabel(value) },
                 {
-                  title: '源服务与端口',
+                  title: msg('源服务与端口'),
                   key: 'target',
                   minWidth: 240,
                   render: (_value, row) => <span className="font-mono">{formatGatewayTarget(row)}</span>,
                 },
                 {
-                  title: '部署记录与关联路由',
+                  title: msg('部署记录与关联路由'),
                   width: 300,
                   render: (_, row) => (
                     <div className="whitespace-normal [overflow-wrap:anywhere]">
                       {deploymentLabel(row.deployment)}
                       <div>
                         {associated(row.id)
-                          .map((r) => '路由 #' + r.id)
-                          .join('、') || '无关联路由'}
+                          .map((r) => msg('路由 #') + r.id)
+                          .join(msg('、')) || msg('无关联路由')}
                       </div>
                     </div>
                   ),
                 },
                 {
-                  title: '操作',
+                  title: msg('操作'),
                   key: 'actions',
                   width: 254,
                   fixed: 'right',
@@ -445,9 +457,9 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
                         size="small"
                         onClick={() => openGateway(row)}
                         disabled={Boolean(row.deployment?.resource_refs?.length || associated(row.id).length)}
-                        title="有关联路由或已部署时，请先删除关联路由并下线"
+                        title={msg('有关联路由或已部署时，请先删除关联路由并下线')}
                       >
-                        修改
+                        {msg('修改')}
                       </Button>
                       <Button
                         type="link"
@@ -456,7 +468,7 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
                         disabled={undeploy.isPending && undeploy.variables?.id === row.id}
                         onClick={() => confirm({ kind: '部署', gateway: row })}
                       >
-                        部署
+                        {msg('部署')}
                       </Button>
                       <Button
                         type="link"
@@ -465,18 +477,18 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
                         disabled={deploy.isPending && deploy.variables?.id === row.id}
                         onClick={() => confirm({ kind: '下线', gateway: row })}
                       >
-                        下线
+                        {msg('下线')}
                       </Button>
                       <Button
                         type="link"
                         danger
                         size="small"
                         disabled={Boolean(associated(row.id).length)}
-                        title="有关联路由时，请先删除路由"
+                        title={msg('有关联路由时，请先删除路由')}
                         icon={<Trash2 size={13} />}
                         onClick={() => confirm({ kind: '删除网关', gateway: row })}
                       >
-                        删除
+                        {msg('删除')}
                       </Button>
                     </Space>
                   ),
@@ -489,24 +501,24 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
 
       <Panel>
         <PanelToolbar
-          start={<SectionTitle>跨集群网络路由</SectionTitle>}
+          start={<SectionTitle>{msg('跨集群网络路由')}</SectionTitle>}
           end={
             <>
               <Button icon={<RefreshCw size={14} />} loading={routes.isFetching} onClick={() => void routes.refetch()}>
-                刷新
+                {msg('刷新')}
               </Button>
               <Button type="primary" icon={<Link2 size={14} />} onClick={() => openRoute()}>
-                新建路由
+                {msg('新建路由')}
               </Button>
             </>
           }
         />
         <PanelBody>
-          {routes.error ? <Alert type="error" showIcon title="网络路由加载失败" description={errorMessage(routes.error)} /> : null}
+          {routes.error ? <Alert type="error" showIcon title={msg('网络路由加载失败')} description={errorMessage(routes.error)} /> : null}
           <StateBlock
             loading={routes.isLoading}
             empty={!routes.isLoading && !routes.error && (routes.data?.items.length ?? 0) === 0}
-            emptyText="暂无跨集群路由"
+            emptyText={msg('暂无跨集群路由')}
             minHeight={160}
           >
             <AgentEnvTable<NetworkRouteItem>
@@ -516,11 +528,11 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
               pagination={false}
               scroll={{ x: 1310 }}
               columns={[
-                { title: '路由 ID', dataIndex: 'id', width: 85 },
-                { title: '网关 ID', dataIndex: 'gateway_id', width: 85 },
-                { title: '实例 ID', dataIndex: 'instance_id', width: 85 },
+                { title: msg('路由 ID'), dataIndex: 'id', width: 85 },
+                { title: msg('网关 ID'), dataIndex: 'gateway_id', width: 85 },
+                { title: msg('实例 ID'), dataIndex: 'instance_id', width: 85 },
                 {
-                  title: '源网关、目标空间与端点',
+                  title: msg('源网关、目标空间与端点'),
                   width: 300,
                   render: (_, row) => (
                     <span className="whitespace-normal [overflow-wrap:anywhere]">
@@ -528,28 +540,38 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
                     </span>
                   ),
                 },
-                { title: '方向', width: 115, render: (_, row) => directionLabel(gatewayByID(row.gateway_id)?.direction || row.direction) },
                 {
-                  title: '状态',
+                  title: msg('方向'),
+                  width: 115,
+                  render: (_, row) => directionLabel(gatewayByID(row.gateway_id)?.direction || row.direction),
+                },
+                {
+                  title: msg('状态'),
                   dataIndex: 'status',
                   width: 300,
                   render: (value: string, row) => (
                     <div className="whitespace-normal [overflow-wrap:anywhere]">
                       <Tag color={value === 'active' ? 'success' : value === 'failed' ? 'error' : 'warning'}>{routeStatusLabel(value)}</Tag>
-                      <div>主向 {deploymentLabel(row.deployments?.primary)}</div>
-                      {row.deployments?.reverse && <div>反向 {deploymentLabel(row.deployments.reverse)}</div>}
+                      <div>
+                        {msg('主向')} {deploymentLabel(row.deployments?.primary)}
+                      </div>
+                      {row.deployments?.reverse && (
+                        <div>
+                          {msg('反向')} {deploymentLabel(row.deployments.reverse)}
+                        </div>
+                      )}
                     </div>
                   ),
                 },
                 {
-                  title: '操作',
+                  title: msg('操作'),
                   key: 'actions',
                   width: 298,
                   fixed: 'right',
                   render: (_value, row) => (
                     <Space size={0}>
                       <Button type="link" size="small" onClick={() => openRoute(row)}>
-                        修改
+                        {msg('修改')}
                       </Button>
                       <Button
                         type="link"
@@ -558,7 +580,7 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
                         loading={activate.isPending && activate.variables?.id === row.id}
                         onClick={() => confirm({ kind: '激活', route: row })}
                       >
-                        {row.status === 'active' ? '已应用' : row.status === 'partial' ? '重试反向' : '激活'}
+                        {row.status === 'active' ? msg('已应用') : row.status === 'partial' ? msg('重试反向') : msg('激活')}
                       </Button>
                       <Button
                         type="link"
@@ -566,12 +588,12 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
                         loading={health.isPending && health.variables?.id === row.id}
                         disabled={busy || row.deployments?.primary?.status !== 'applied' || !['partial', 'active'].includes(row.status)}
                         onClick={() => health.mutate(row)}
-                        title="只读取已部署方向的 Kubernetes 服务端点就绪状态"
+                        title={msg('只读取已部署方向的 Kubernetes 服务端点就绪状态')}
                       >
-                        检查端点
+                        {msg('检查端点')}
                       </Button>
                       <Button type="link" danger size="small" onClick={() => confirm({ kind: '删除路由', route: row })}>
-                        {row.status === 'cleanup_pending' ? '重试清理' : '删除'}
+                        {row.status === 'cleanup_pending' ? msg('重试清理') : msg('删除')}
                       </Button>
                     </Space>
                   ),
@@ -584,11 +606,11 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
 
       <Modal
         open={gatewayOpen}
-        title={editGateway ? '修改网关（保存后重新部署生效）' : '创建 socat 网关'}
+        title={editGateway ? msg('修改网关（保存后重新部署生效）') : msg('创建 socat 网关')}
         width="min(620px, 96vw)"
         destroyOnHidden
-        okText={editGateway ? '保存' : '创建'}
-        cancelText="取消"
+        okText={editGateway ? msg('保存') : msg('创建')}
+        cancelText={msg('取消')}
         confirmLoading={createGateway.isPending}
         onCancel={() => setGatewayOpen(false)}
         onOk={() => gatewayForm.submit()}
@@ -609,10 +631,10 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
           }}
         >
           <div className="grid gap-3 md:grid-cols-2">
-            <Form.Item name="name" label="网关名称" rules={[{ required: true, message: '请输入网关名称' }]}>
-              <Input placeholder="小写 DNS 名称" />
+            <Form.Item name="name" label={msg('网关名称')} rules={[{ required: true, message: msg('请输入网关名称') }]}>
+              <Input placeholder={msg('小写 DNS 名称')} />
             </Form.Item>
-            <Form.Item name="source_cluster" label="网关集群" rules={[{ required: true }]}>
+            <Form.Item name="source_cluster" label={msg('网关集群')} rules={[{ required: true }]}>
               <AutoComplete
                 options={clusterOptions}
                 onChange={() =>
@@ -625,7 +647,7 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
                 }
               />
             </Form.Item>
-            <Form.Item name="namespace" label="部署命名空间" rules={[{ required: true, message: '请输入命名空间' }]}>
+            <Form.Item name="namespace" label={msg('部署命名空间')} rules={[{ required: true, message: msg('请输入命名空间') }]}>
               <AutoComplete
                 options={namespaceOptions}
                 onChange={(value) =>
@@ -633,7 +655,7 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
                 }
               />
             </Form.Item>
-            <Form.Item name="type" label="网关类型">
+            <Form.Item name="type" label={msg('网关类型')}>
               <Select
                 onChange={() =>
                   gatewayForm.setFieldsValue({
@@ -651,28 +673,37 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
                 ]}
               />
             </Form.Item>
-            <Form.Item name="direction" label="流量方向">
+            <Form.Item name="direction" label={msg('流量方向')}>
               <Select
                 options={[
-                  { value: 'b_to_a', label: '消费侧 → 服务侧' },
-                  { value: 'a_to_b', label: '服务侧 → 消费侧' },
-                  { value: 'bidirectional', label: '双向' },
+                  { value: 'b_to_a', label: msg('消费侧 → 服务侧') },
+                  { value: 'a_to_b', label: msg('服务侧 → 消费侧') },
+                  { value: 'bidirectional', label: msg('双向') },
                 ]}
               />
             </Form.Item>
             {gatewayType === 'proxy' ? (
-              <Form.Item name="proxy_remote_host" label="远端主机" rules={[{ required: true, message: '请输入远端主机' }]}>
+              <Form.Item name="proxy_remote_host" label={msg('远端主机')} rules={[{ required: true, message: msg('请输入远端主机') }]}>
                 <Input placeholder="192.0.2.21" />
               </Form.Item>
             ) : (
               <>
-                <Form.Item name="target_service_ns" label="Service 命名空间" extra="支持网关集群内跨空间访问" rules={[{ required: true }]}>
+                <Form.Item
+                  name="target_service_ns"
+                  label={msg('Service 命名空间')}
+                  extra={msg('支持网关集群内跨空间访问')}
+                  rules={[{ required: true }]}
+                >
                   <AutoComplete
                     options={namespaceOptions}
                     onChange={() => gatewayForm.setFieldsValue({ target_service_name: undefined, target_port: undefined })}
                   />
                 </Form.Item>
-                <Form.Item name="target_service_name" label="目标 Service" rules={[{ required: true, message: '请输入目标 Service' }]}>
+                <Form.Item
+                  name="target_service_name"
+                  label={msg('目标 Service')}
+                  rules={[{ required: true, message: msg('请输入目标 Service') }]}
+                >
                   <AutoComplete
                     options={options(services.data?.items.map((s) => String(s.name)) ?? [])}
                     onChange={() => gatewayForm.setFieldValue('target_port', undefined)}
@@ -681,7 +712,7 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
                 </Form.Item>
               </>
             )}
-            <Form.Item name="target_port" label="目标端口" rules={[{ required: true, message: '请输入目标端口' }]}>
+            <Form.Item name="target_port" label={msg('目标端口')} rules={[{ required: true, message: msg('请输入目标端口') }]}>
               {ports.length && gatewayType !== 'proxy' ? (
                 <Select options={ports.map((port) => ({ value: port, label: 'TCP ' + port }))} />
               ) : (
@@ -689,12 +720,12 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
               )}
             </Form.Item>
             {gatewayType === 'nodeport' ? (
-              <Form.Item name="node_port" label="指定 NodePort">
-                <InputNumber min={30000} max={32767} className="w-full" placeholder="自动分配" />
+              <Form.Item name="node_port" label={msg('指定 NodePort')}>
+                <InputNumber min={30000} max={32767} className="w-full" placeholder={msg('自动分配')} />
               </Form.Item>
             ) : null}
             {gatewayType === 'ingress' ? (
-              <Form.Item name="ingress_host" label="Ingress Host" rules={[{ required: true, message: '请输入 Ingress Host' }]}>
+              <Form.Item name="ingress_host" label="Ingress Host" rules={[{ required: true, message: msg('请输入 Ingress Host') }]}>
                 <Input placeholder="db.example.local" />
               </Form.Item>
             ) : null}
@@ -704,18 +735,18 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
 
       <Modal
         open={routeOpen}
-        title={editRoute ? '修改路由端点记录' : '创建跨集群网络路由'}
+        title={editRoute ? msg('修改路由端点记录') : msg('创建跨集群网络路由')}
         width="min(620px, 96vw)"
         destroyOnHidden
-        okText={editRoute ? '保存' : '创建'}
-        cancelText="取消"
+        okText={editRoute ? msg('保存') : msg('创建')}
+        cancelText={msg('取消')}
         confirmLoading={createRoute.isPending}
         onCancel={() => setRouteOpen(false)}
         onOk={() => routeForm.submit()}
       >
         {dialogError ? <Alert className="mb-3" type="error" showIcon title={dialogError} /> : null}
         {editRoute ? (
-          <Alert type="info" title="修改端点仅更新连接信息，不会重新部署。更改集群、协议或方向需要重建路由。" />
+          <Alert type="info" title={msg('修改端点仅更新连接信息，不会重新部署。更改集群、协议或方向需要重建路由。')} />
         ) : (
           directoryErrors[0]
         )}
@@ -724,18 +755,18 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
           layout="vertical"
           onFinish={(values) => {
             if (!values.gateway_id) {
-              setDialogError('请选择网关')
+              setDialogError(msg('请选择网关'))
               return
             }
             if (!values.service_cluster?.trim() || !values.endpoint?.trim()) {
-              setDialogError('目标集群和访问端点不能为空')
+              setDialogError(msg('目标集群和访问端点不能为空'))
               return
             }
             setDialogError('')
             createRoute.mutate(values)
           }}
         >
-          <Form.Item name="gateway_id" label="关联网关" rules={[{ required: true, message: '请选择网关' }]}>
+          <Form.Item name="gateway_id" label={msg('关联网关')} rules={[{ required: true, message: msg('请选择网关') }]}>
             <Select
               disabled={Boolean(editRoute)}
               options={(gateways.data?.items ?? []).map((item) => ({
@@ -746,8 +777,8 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
           </Form.Item>
           <Form.Item
             name="instance_id"
-            label="关联中间件实例"
-            rules={[{ required: !editRoute && linked?.direction === 'bidirectional', message: '双向网关需要中间件实例' }]}
+            label={msg('关联中间件实例')}
+            rules={[{ required: !editRoute && linked?.direction === 'bidirectional', message: msg('双向网关需要中间件实例') }]}
           >
             <Select
               disabled={Boolean(editRoute)}
@@ -759,17 +790,19 @@ export function GatewaysView({ context }: { context: AgentEnvContext }) {
             />
           </Form.Item>
           <div className="grid gap-3 md:grid-cols-2">
-            <Form.Item name="service_cluster" label="目标集群" rules={[{ required: true, message: '请输入目标集群' }]}>
+            <Form.Item name="service_cluster" label={msg('目标集群')} rules={[{ required: true, message: msg('请输入目标集群') }]}>
               <AutoComplete disabled={Boolean(editRoute)} options={clusterOptions} />
             </Form.Item>
             <div>
-              按网关方向应用 · {directionLabel(linked?.direction || '请选择网关')}
-              <div>部署空间 {linked ? specString(linked, 'namespace') || '默认空间' : '—'}</div>
+              {msg('按网关方向应用 ·')} {directionLabel(linked?.direction || msg('请选择网关'))}
+              <div>
+                {msg('部署空间')} {linked ? specString(linked, 'namespace') || msg('默认空间') : '—'}
+              </div>
             </div>
-            <Form.Item name="endpoint" label="访问端点" rules={[{ required: true, message: '请输入访问端点' }]}>
+            <Form.Item name="endpoint" label={msg('访问端点')} rules={[{ required: true, message: msg('请输入访问端点') }]}>
               <Input placeholder="192.0.2.21:31000" />
             </Form.Item>
-            <Form.Item name="protocol" label="协议">
+            <Form.Item name="protocol" label={msg('协议')}>
               <Select disabled={Boolean(editRoute)} options={[{ value: 'tcp' }, { value: 'http' }, { value: 'https' }]} />
             </Form.Item>
           </div>
@@ -786,21 +819,24 @@ function specString(gateway: GatewayItem, key: string): string {
 
 function directionLabel(direction: string): string {
   return direction === 'b_to_a'
-    ? '消费侧 → 服务侧'
+    ? msg('消费侧 → 服务侧')
     : direction === 'a_to_b'
-      ? '服务侧 → 消费侧'
+      ? msg('服务侧 → 消费侧')
       : direction === 'bidirectional'
-        ? '双向'
+        ? msg('双向')
         : direction
 }
 
 function routeStatusLabel(status: string): string {
   return (
     (
-      { active: '已应用', partial: '主向已应用，反向未完成', cleanup_pending: '待清理', failed: '激活失败', pending: '待激活' } as Record<
-        string,
-        string
-      >
+      {
+        active: msg('已应用'),
+        partial: msg('主向已应用，反向未完成'),
+        cleanup_pending: msg('待清理'),
+        failed: msg('激活失败'),
+        pending: msg('待激活'),
+      } as Record<string, string>
     )[status] ?? status
   )
 }
@@ -818,10 +854,10 @@ function formatGatewayTarget(gateway: GatewayItem): string {
 }
 
 function validateGateway(values: GatewayForm): string {
-  if (!values.name?.trim()) return '网关名称不能为空'
-  if (!values.namespace?.trim()) return '部署命名空间不能为空'
-  if (values.type === 'proxy' && !values.proxy_remote_host?.trim()) return 'Proxy 网关需要远端主机'
-  if (values.type !== 'proxy' && !values.target_service_name?.trim()) return '目标 Service 不能为空'
-  if (values.type === 'ingress' && !values.ingress_host?.trim()) return 'Ingress 网关需要 Host'
+  if (!values.name?.trim()) return msg('网关名称不能为空')
+  if (!values.namespace?.trim()) return msg('部署命名空间不能为空')
+  if (values.type === 'proxy' && !values.proxy_remote_host?.trim()) return msg('Proxy 网关需要远端主机')
+  if (values.type !== 'proxy' && !values.target_service_name?.trim()) return msg('目标 Service 不能为空')
+  if (values.type === 'ingress' && !values.ingress_host?.trim()) return msg('Ingress 网关需要 Host')
   return ''
 }

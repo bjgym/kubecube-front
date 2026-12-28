@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { KubeResource } from '@/types/api'
 
 /**
@@ -91,7 +92,7 @@ function sumOf(items: KubeResource[], pick: (item: KubeResource) => number): num
 
 /** The label the filter offers for a revision; the current one is named. */
 export function revisionLabel(row: RevisionRow): string {
-  return row.state === 'current' ? `当前版本 r${row.revision}` : `历史版本 r${row.revision}`
+  return row.state === 'current' ? msg('当前版本 r{{0}}', row.revision) : msg('历史版本 r{{0}}', row.revision)
 }
 
 /** Keeps only the Pods of the chosen revision; `all` keeps every Pod. */

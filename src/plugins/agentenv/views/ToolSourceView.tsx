@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Form, Input, Progress, Select, Space, Switch, Tabs, Tag, Typography, message } from 'antd'
 import { ArrowDown, ArrowUp, Plus, RefreshCw, RotateCcw, Trash2, Upload } from 'lucide-react'
@@ -31,22 +32,22 @@ interface SettingsFormValues {
 }
 
 function operationLabel(operation?: string): string {
-  if (operation === 'sync') return '同步'
-  if (operation === 'import') return '导入'
-  if (operation === 'export') return '导出'
-  if (operation === 'verify') return '校验'
-  if (operation === 'prune') return '清理'
-  if (operation === 'reconcile') return '修复目录与缓存'
+  if (operation === 'sync') return msg('同步')
+  if (operation === 'import') return msg('导入')
+  if (operation === 'export') return msg('导出')
+  if (operation === 'verify') return msg('校验')
+  if (operation === 'prune') return msg('清理')
+  if (operation === 'reconcile') return msg('修复目录与缓存')
   return operation || '—'
 }
 
 function jobStatusLabel(status?: string): string {
-  if (status === 'queued') return '排队中'
-  if (status === 'running') return '执行中'
-  if (status === 'verifying') return '校验中'
-  if (status === 'published' || status === 'succeeded') return '已完成'
-  if (status === 'failed') return '失败'
-  if (status === 'cancelled') return '已取消'
+  if (status === 'queued') return msg('排队中')
+  if (status === 'running') return msg('执行中')
+  if (status === 'verifying') return msg('校验中')
+  if (status === 'published' || status === 'succeeded') return msg('已完成')
+  if (status === 'failed') return msg('失败')
+  if (status === 'cancelled') return msg('已取消')
   return status || '—'
 }
 
@@ -59,8 +60,8 @@ function jobStatusTone(status?: string): 'success' | 'warning' | 'danger' | 'inf
 }
 
 function modeLabel(mode?: string): string {
-  if (mode === 'online') return '在线'
-  if (mode === 'offline') return '离线'
+  if (mode === 'online') return msg('在线')
+  if (mode === 'offline') return msg('离线')
   return mode || '—'
 }
 
@@ -70,13 +71,15 @@ function jobFailureText(job: ToolSourceJob): string {
   return failures
     .map((failure) => {
       const target = [failure.tool, failure.version, failure.arch, failure.target].filter(Boolean).join('@')
-      const reason = failure.message || failure.error || failure.code || '失败'
+      const reason = failure.message || failure.error || failure.code || msg('失败')
       return target ? `${target}: ${reason}` : reason
     })
-    .join('；')
+    .join(msg('；'))
 }
 
 export function ToolSourceView({ context }: { context: AgentEnvContext }) {
+  const msg = useMessage()
+
   const admin = Boolean(context.platformAdmin)
   const [page, setPage] = useState(1)
   const [failedOnly, setFailedOnly] = useState(false)
@@ -159,7 +162,7 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
       setSavedAt(Date.now())
       queryClient.setQueryData(['agentenv', 'tool-source', 'settings'], updated)
       await invalidate()
-      void message.success('工具源配置已保存')
+      void message.success(msg('工具源配置已保存'))
     },
     onError: (error) => void message.error(errorMessage(error)),
   })
@@ -180,13 +183,13 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
       setLastJob(job.id)
       if (input.upload_id) {
         setCompletedUpload('')
-        setUploadMessage('已提交导入任务 ' + job.id)
+        setUploadMessage(msg('已提交导入任务') + ' ' + job.id)
       }
       await invalidate()
-      void message.success(`任务 ${job.id} 已提交`)
+      void message.success(msg('任务 {{0}} 已提交', job.id))
     },
     onError: (error, input) => {
-      if (input.upload_id) setUploadMessage('上传已完成，导入任务提交失败 · ' + errorMessage(error))
+      if (input.upload_id) setUploadMessage(msg('上传已完成，导入任务提交失败 ·') + ' ' + errorMessage(error))
       void message.error(errorMessage(error))
     },
   })
@@ -195,18 +198,18 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
     onSuccess: async (job) => {
       setLastJob(job.id)
       await invalidate()
-      void message.success(`任务 ${job.id} 已重试`)
+      void message.success(msg('任务 {{0}} 已重试', job.id))
     },
     onError: (error) => void message.error(errorMessage(error)),
   })
   const uploadArchive = useMutation({
     mutationFn: async (file: File) => {
       setCompletedUpload('')
-      setUploadMessage('正在计算离线包和分片摘要…')
+      setUploadMessage(msg('正在计算离线包和分片摘要…'))
       const uploaded = await context.api.uploadToolSourceArchive(file, {
-        onProgress: ({ partNumber, totalParts }) => setUploadMessage(`正在上传分片 ${partNumber}/${totalParts}…`),
+        onProgress: ({ partNumber, totalParts }) => setUploadMessage(msg('正在上传分片 {{0}}/{{1}}…', partNumber, totalParts)),
       })
-      setUploadMessage(`上传完成（${uploaded.parts} 个分片），正在提交导入任务…`)
+      setUploadMessage(msg('上传完成（{{0}} 个分片），正在提交导入任务…', uploaded.parts))
       return uploaded.upload.id
     },
     onSuccess: (id) => {
@@ -214,7 +217,7 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
       createJob.mutate({ operation: 'import', upload_id: id })
     },
     onError: (error) => {
-      setUploadMessage(`上传失败：${errorMessage(error)}`)
+      setUploadMessage(msg('上传失败：{{0}}', errorMessage(error)))
       void message.error(errorMessage(error))
     },
   })
@@ -272,8 +275,8 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
   return (
     <section className="grid min-w-0 grid-cols-1 gap-3" data-testid="agentenv-tool-source-view">
       <ViewHeader
-        title="开发工具源"
-        description="系统级，共享给所有环境。切换集群不会切换制品库；所有环境共享同一份已发布清单。"
+        title={msg('开发工具源')}
+        description={msg('系统级，共享给所有环境。切换集群不会切换制品库；所有环境共享同一份已发布清单。')}
         actions={
           <Button
             icon={<RefreshCw size={14} />}
@@ -286,7 +289,7 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
               void jobs.refetch()
             }}
           >
-            刷新
+            {msg('刷新')}
           </Button>
         }
       />
@@ -295,7 +298,7 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
           {lastJob && (
             <Alert
               type="info"
-              title={`任务 ${lastJob} 已提交`}
+              title={msg('任务 {{0}} 已提交', lastJob)}
               action={
                 <Button
                   onClick={() => {
@@ -303,16 +306,16 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                     void jobs.refetch()
                   }}
                 >
-                  查看任务
+                  {msg('查看任务')}
                 </Button>
               }
             />
           )}
-          {status.error ? <Alert type="error" showIcon title="制品源状态读取失败" description={errorMessage(status.error)} /> : null}
+          {status.error ? <Alert type="error" showIcon title={msg('制品源状态读取失败')} description={errorMessage(status.error)} /> : null}
           <Panel>
             <PanelBody>
               <Space size={[8, 8]} wrap>
-                {status.data && <Tag color={toneTagColor('success')}>服务可访问</Tag>}
+                {status.data && <Tag color={toneTagColor('success')}>{msg('服务可访问')}</Tag>}
                 {status.data?.readiness && (
                   <Tag color={toneTagColor(status.data.readiness === 'ready' ? 'success' : 'warning')}>{readinessLabel(status.data)}</Tag>
                 )}
@@ -321,14 +324,20 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                     {row.platform} {row.ready}/{row.target}
                   </Tag>
                 ))}
-                {failures.length > 0 && <Button onClick={() => setFailedOnly(!failedOnly)}>失败项 {failures.length}</Button>}
-                <Tag>当前清单 {status.data?.revision || '—'}</Tag>
-                <Tag>{modeLabel(status.data?.mode)}模式</Tag>
+                {failures.length > 0 && (
+                  <Button onClick={() => setFailedOnly(!failedOnly)}>
+                    {msg('失败项')} {failures.length}
+                  </Button>
+                )}
+                <Tag>
+                  {msg('当前清单')} {status.data?.revision || '—'}
+                </Tag>
+                <Tag>{msg('{{0}}模式', modeLabel(status.data?.mode))}</Tag>
                 <Tag color={toneTagColor(status.data?.allow_on_demand ? 'success' : 'neutral')}>
-                  {status.data?.allow_on_demand ? '允许回源' : '已关闭回源'}
+                  {status.data?.allow_on_demand ? msg('允许回源') : msg('已关闭回源')}
                 </Tag>
                 <Typography.Text type="secondary">
-                  已用 {formatBytes(status.data?.used_bytes, 'B')} / 总容量 {formatBytes(status.data?.total_bytes, 'B')}
+                  {msg('已用')} {formatBytes(status.data?.used_bytes, 'B')} {msg('/ 总容量')} {formatBytes(status.data?.total_bytes, 'B')}
                 </Typography.Text>
               </Space>
             </PanelBody>
@@ -339,8 +348,8 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
               title={status.data.catalog_error}
               action={
                 <Space>
-                  <Button onClick={() => void status.refetch()}>刷新状态</Button>
-                  <Button onClick={() => submitOperation('reconcile')}>发起修复任务</Button>
+                  <Button onClick={() => void status.refetch()}>{msg('刷新状态')}</Button>
+                  <Button onClick={() => submitOperation('reconcile')}>{msg('发起修复任务')}</Button>
                 </Space>
               }
             />
@@ -349,14 +358,14 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
             <Panel>
               <PanelBody>
                 <Button loading={createJob.isPending} onClick={() => retryFailures(failures)}>
-                  重试全部失败项
+                  {msg('重试全部失败项')}
                 </Button>
                 {failures.map((t) => (
                   <div className="flex items-center gap-2" key={t.platform + t.spec}>
                     <Typography.Text code>{t.spec}</Typography.Text>
-                    {t.platform} · 已尝试 {t.attempts} 次 · {t.message}
+                    {t.platform} {msg('· 已尝试')} {t.attempts} {msg('次 ·')} {t.message}
                     <Button type="link" onClick={() => retryFailures([t])}>
-                      重试
+                      {msg('重试')}
                     </Button>
                   </div>
                 ))}
@@ -371,15 +380,15 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
         items={[
           {
             key: 'catalog',
-            label: admin ? '工具目录' : '已就绪工具目录',
+            label: admin ? msg('工具目录') : msg('已就绪工具目录'),
             children: (
               <div className="grid min-w-0 grid-cols-1 gap-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <Input
                     allowClear
-                    aria-label="工具筛选"
+                    aria-label={msg('工具筛选')}
                     className="w-56 max-w-full"
-                    placeholder="按工具过滤"
+                    placeholder={msg('按工具过滤')}
                     value={toolFilter}
                     onChange={(event) => {
                       setPage(1)
@@ -388,9 +397,9 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                   />
                   <Select
                     allowClear
-                    aria-label="架构筛选"
+                    aria-label={msg('架构筛选')}
                     className="w-40"
-                    placeholder="全部架构"
+                    placeholder={msg('全部架构')}
                     value={archFilter}
                     onChange={(value: string | undefined) => {
                       setPage(1)
@@ -400,26 +409,28 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                   />
                   {admin && (
                     <Space className="ml-auto" wrap>
-                      <span>下列操作针对系统目录，筛选仅影响表格。</span>
+                      <span>{msg('下列操作针对系统目录，筛选仅影响表格。')}</span>
                       <Button disabled={offline} loading={createJob.isPending} onClick={() => submitOperation('sync')}>
-                        同步
+                        {msg('同步')}
                       </Button>
                       <Button
                         loading={createJob.isPending}
                         onClick={() => (status.data?.import_configured ? submitOperation('import') : setTab('jobs'))}
                       >
-                        {status.data?.import_configured ? '导入已配置文件' : '上传离线包并导入'}
+                        {status.data?.import_configured ? msg('导入已配置文件') : msg('上传离线包并导入')}
                       </Button>
                       <Button loading={createJob.isPending} onClick={() => submitOperation('export')}>
-                        导出
+                        {msg('导出')}
                       </Button>
                       <Button loading={createJob.isPending} onClick={() => submitOperation('verify')}>
-                        校验
+                        {msg('校验')}
                       </Button>
                     </Space>
                   )}
                 </div>
-                {tools.error ? <Alert type="error" showIcon title="工具目录读取失败" description={errorMessage(tools.error)} /> : null}
+                {tools.error ? (
+                  <Alert type="error" showIcon title={msg('工具目录读取失败')} description={errorMessage(tools.error)} />
+                ) : null}
                 <AgentEnvTable
                   rowKey={(row) => `${row.tool}-${row.version}-${row.os ?? 'linux'}-${row.arch}-${row.sha256}`}
                   size="small"
@@ -435,17 +446,17 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                   }}
                   scroll={{ x: 1080 }}
                   columns={[
-                    { title: '工具', dataIndex: 'tool', width: 120 },
-                    { title: '精确版本', dataIndex: 'version', width: 120 },
+                    { title: msg('工具'), dataIndex: 'tool', width: 120 },
+                    { title: msg('精确版本'), dataIndex: 'version', width: 120 },
                     {
-                      title: '架构',
+                      title: msg('架构'),
                       dataIndex: 'arch',
                       width: 110,
                       render: (value: string, row) => [row.os, value].filter(Boolean).join('/'),
                     },
-                    { title: '规格', dataIndex: 'spec', width: 140, render: (value?: string) => value || '—' },
-                    { title: '大小', dataIndex: 'size', width: 100, render: (value: number) => formatBytes(value, 'B') },
-                    { title: '来源别名', dataIndex: 'source', width: 130, render: (value?: string) => value || '—' },
+                    { title: msg('规格'), dataIndex: 'spec', width: 140, render: (value?: string) => value || '—' },
+                    { title: msg('大小'), dataIndex: 'size', width: 100, render: (value: number) => formatBytes(value, 'B') },
+                    { title: msg('来源别名'), dataIndex: 'source', width: 130, render: (value?: string) => value || '—' },
                     {
                       title: 'SHA-256',
                       dataIndex: 'sha256',
@@ -460,7 +471,7 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                         ),
                     },
                     {
-                      title: '缓存状态',
+                      title: msg('缓存状态'),
                       key: 'cache',
                       width: 110,
                       render: (_value, row) => {
@@ -475,40 +486,42 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
           },
           {
             key: 'settings',
-            label: '上游与策略',
+            label: msg('上游与策略'),
             children: (
               <div className="grid min-w-0 grid-cols-1 gap-3">
                 {offline ? (
                   <Alert
                     type="warning"
                     showIcon
-                    title="当前离线模式"
-                    description="离线模式优先于回源开关；平台不会向上游发起请求，开关不可用。"
+                    title={msg('当前离线模式')}
+                    description={msg('离线模式优先于回源开关；平台不会向上游发起请求，开关不可用。')}
                   />
                 ) : null}
                 {settings.error ? (
-                  <Alert type="error" showIcon title="工具源配置读取失败" description={errorMessage(settings.error)} />
+                  <Alert type="error" showIcon title={msg('工具源配置读取失败')} description={errorMessage(settings.error)} />
                 ) : null}
                 <Form form={settingsForm} layout="vertical" onFinish={(values) => saveSettings.mutate(values)}>
                   <div className="grid gap-3 md:grid-cols-2">
                     <Form.Item
                       name="allow_on_demand"
-                      label="允许回源（按需下载）"
+                      label={msg('允许回源（按需下载）')}
                       valuePropName="checked"
-                      extra={offline ? '离线模式优先于回源开关，当前不可开启。' : '关闭后仅使用已缓存制品，缺失项会明确提示离线缺失。'}
+                      extra={
+                        offline ? msg('离线模式优先于回源开关，当前不可开启。') : msg('关闭后仅使用已缓存制品，缺失项会明确提示离线缺失。')
+                      }
                     >
                       <Switch disabled={offline || status.data?.limits?.allow_on_demand === false} />
                     </Form.Item>
-                    <Form.Item name="allow_public" label="允许白名单公网回源" valuePropName="checked" hidden={!status.data?.limits}>
+                    <Form.Item name="allow_public" label={msg('允许白名单公网回源')} valuePropName="checked" hidden={!status.data?.limits}>
                       <Switch disabled={offline || !status.data?.limits?.allow_public} />
                     </Form.Item>
-                    <Form.Item label="当前配置修订号">
+                    <Form.Item label={msg('当前配置修订号')}>
                       <Input value={settings.data?.revision || status.data?.revision || '—'} readOnly />
                     </Form.Item>
                   </div>
                   <Section
-                    title="只读上游"
-                    description="按优先级读取已配置的只读来源。凭据只保存授权别名，凭据内容不会进入配置、响应或审计。"
+                    title={msg('只读上游')}
+                    description={msg('按优先级读取已配置的只读来源。凭据只保存授权别名，凭据内容不会进入配置、响应或审计。')}
                   >
                     <Form.List name="upstreams">
                       {(fields, { add, remove, move }) => (
@@ -522,30 +535,30 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                                 <div className="grid gap-3 md:grid-cols-3">
                                   <Form.Item
                                     name={[field.name, 'id']}
-                                    label="来源 ID"
-                                    rules={[{ required: true, message: '请输入来源 ID' }]}
+                                    label={msg('来源 ID')}
+                                    rules={[{ required: true, message: msg('请输入来源 ID') }]}
                                   >
                                     <Input placeholder="corp" />
                                   </Form.Item>
                                   <Form.Item
                                     name={[field.name, 'base_url']}
-                                    label="只读地址"
-                                    rules={[{ required: true, message: '请输入只读地址' }]}
+                                    label={msg('只读地址')}
+                                    rules={[{ required: true, message: msg('请输入只读地址') }]}
                                   >
                                     <Input placeholder="https://tools.example.internal/" />
                                   </Form.Item>
-                                  <Form.Item name={[field.name, 'credentials_secret']} label="凭据别名">
-                                    <Input placeholder="agentenv-tools-read（不含凭据内容）" />
+                                  <Form.Item name={[field.name, 'credentials_secret']} label={msg('凭据别名')}>
+                                    <Input placeholder={msg('agentenv-tools-read（不含凭据内容）')} />
                                   </Form.Item>
                                 </div>
                                 <Space wrap>
                                   {health ? (
                                     <Tag color={toneTagColor(health.healthy ? 'success' : 'danger')}>
-                                      {health.healthy ? '连通正常' : '连通异常'}
+                                      {health.healthy ? msg('连通正常') : msg('连通异常')}
                                       {health.message ? `：${health.message}` : ''}
                                     </Tag>
                                   ) : (
-                                    <Tag>尚未检查</Tag>
+                                    <Tag>{msg('尚未检查')}</Tag>
                                   )}
                                   <Button
                                     size="small"
@@ -553,7 +566,7 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                                     disabled={index === 0}
                                     onClick={() => move(index, index - 1)}
                                   >
-                                    上移
+                                    {msg('上移')}
                                   </Button>
                                   <Button
                                     size="small"
@@ -561,20 +574,20 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                                     disabled={index === fields.length - 1}
                                     onClick={() => move(index, index + 1)}
                                   >
-                                    下移
+                                    {msg('下移')}
                                   </Button>
                                   <Button
                                     size="small"
                                     loading={checkUpstream.isPending && checkUpstream.variables === id}
                                     disabled={Boolean(reason)}
-                                    title={reason || `测试已保存地址 ${watchedUpstreams[index]?.base_url}`}
+                                    title={reason || msg('测试已保存地址 {{0}}', watchedUpstreams[index]?.base_url)}
                                     onClick={() => checkUpstream.mutate(id)}
                                   >
-                                    测试连通性
+                                    {msg('测试连通性')}
                                   </Button>
                                   {reason && <Typography.Text type="secondary">{reason}</Typography.Text>}
                                   <Button danger size="small" icon={<Trash2 size={13} />} onClick={() => remove(field.name)}>
-                                    移除
+                                    {msg('移除')}
                                   </Button>
                                 </Space>
                               </Card>
@@ -586,14 +599,14 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                             icon={<Plus size={13} />}
                             onClick={() => add({ id: '', base_url: '', credentials_secret: '' })}
                           >
-                            添加上游
+                            {msg('添加上游')}
                           </Button>
                         </>
                       )}
                     </Form.List>
                   </Section>
                   <Button type="primary" htmlType="submit" loading={saveSettings.isPending}>
-                    保存工具源配置
+                    {msg('保存工具源配置')}
                   </Button>
                 </Form>
                 {saveSettings.isSuccess && (
@@ -610,25 +623,25 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
           },
           {
             key: 'jobs',
-            label: '任务记录',
+            label: msg('任务记录'),
             children: (
               <div className="grid min-w-0 grid-cols-1 gap-3">
                 <Panel>
                   <PanelToolbar
                     start={
                       <div className="grid gap-1">
-                        <SectionTitle>离线包上传</SectionTitle>
+                        <SectionTitle>{msg('离线包上传')}</SectionTitle>
                         <Typography.Text type="secondary">
-                          浏览器按 8 MiB 二进制分片上传，支持断点续传；完成后自动提交导入任务。
+                          {msg('浏览器按 8 MiB 二进制分片上传，支持断点续传；完成后自动提交导入任务。')}
                         </Typography.Text>
                       </div>
                     }
                     end={
                       <label className="flex cursor-pointer items-center gap-2 text-xs text-ink-sub">
                         <Upload size={14} />
-                        <span>上传离线包</span>
+                        <span>{msg('上传离线包')}</span>
                         <input
-                          aria-label="上传离线包"
+                          aria-label={msg('上传离线包')}
                           className="max-w-56"
                           type="file"
                           accept=".tar.gz,.tgz"
@@ -644,15 +657,15 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                   />
                   {uploadMessage ? (
                     <PanelBody>
-                      <Typography.Text type={uploadMessage.includes('失败') ? 'danger' : 'secondary'}>{uploadMessage}</Typography.Text>
+                      <Typography.Text type={uploadMessage.includes(msg('失败')) ? 'danger' : 'secondary'}>{uploadMessage}</Typography.Text>
                       {completedUpload && (
                         <div>
-                          已上传 · {completedUpload}
+                          {msg('已上传 ·')} {completedUpload}
                           <Button
                             disabled={createJob.isPending}
                             onClick={() => createJob.mutate({ operation: 'import', upload_id: completedUpload })}
                           >
-                            仅重试提交导入任务
+                            {msg('仅重试提交导入任务')}
                           </Button>
                           <Button
                             disabled={createJob.isPending}
@@ -661,14 +674,14 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                               setUploadMessage('')
                             }}
                           >
-                            清除上传记录
+                            {msg('清除上传记录')}
                           </Button>
                         </div>
                       )}
                     </PanelBody>
                   ) : null}
                 </Panel>
-                {jobs.error ? <Alert type="error" showIcon title="任务记录读取失败" description={errorMessage(jobs.error)} /> : null}
+                {jobs.error ? <Alert type="error" showIcon title={msg('任务记录读取失败')} description={errorMessage(jobs.error)} /> : null}
                 <AgentEnvTable<ToolSourceJob>
                   rowKey="id"
                   size="small"
@@ -677,9 +690,10 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                   expandable={{
                     expandedRowRender: (row) => (
                       <div>
-                        工具与版本 {row.targets?.join('、') || '全量'} · 平台 {row.platforms?.join('、') || '全部'} · 修订{' '}
-                        {row.target_revision || row.revision || '-'} · 进度 {row.progress || 0}% · 上传 {row.upload_id || '无'} ·{' '}
-                        {jobFailureText(row) || row.error || '无失败项'}
+                        {msg('工具与版本')} {row.targets?.join(msg('、')) || msg('全量')} {msg('· 平台')}{' '}
+                        {row.platforms?.join(msg('、')) || msg('全部')} {msg('· 修订')} {row.target_revision || row.revision || '-'}{' '}
+                        {msg('· 进度')} {row.progress || 0}
+                        {msg('% · 上传')} {row.upload_id || msg('无')} · {jobFailureText(row) || row.error || msg('无失败项')}
                         {row.operation === 'prune' && row.preview && (
                           <Button
                             onClick={() => {
@@ -687,7 +701,7 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                               setTab('storage')
                             }}
                           >
-                            查看清理预览
+                            {msg('查看清理预览')}
                           </Button>
                         )}
                       </div>
@@ -697,25 +711,25 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                   scroll={{ x: 900 }}
                   columns={[
                     {
-                      title: '任务 ID',
+                      title: msg('任务 ID'),
                       dataIndex: 'id',
                       width: 180,
                       render: (value: string) => <span className="font-mono">{value}</span>,
                     },
                     {
-                      title: '操作',
+                      title: msg('操作'),
                       dataIndex: 'operation',
                       width: 100,
                       render: (value: string) => operationLabel(value),
                     },
                     {
-                      title: '状态',
+                      title: msg('状态'),
                       dataIndex: 'status',
                       width: 110,
                       render: (value: string) => <Tag color={toneTagColor(jobStatusTone(value))}>{jobStatusLabel(value)}</Tag>,
                     },
                     {
-                      title: '失败原因',
+                      title: msg('失败原因'),
                       key: 'error',
                       minWidth: 240,
                       render: (_value, row) => {
@@ -724,13 +738,13 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                       },
                     },
                     {
-                      title: '创建时间',
+                      title: msg('创建时间'),
                       dataIndex: 'created_at',
                       width: 170,
                       render: (value: string) => formatDate(value, true),
                     },
                     {
-                      title: '操作',
+                      title: msg('操作'),
                       key: 'actions',
                       width: 130,
                       render: (_value, row) => (
@@ -743,11 +757,11 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                               loading={retryJob.isPending && retryJob.variables === row.id}
                               onClick={() => retryJob.mutate(row.id)}
                             >
-                              重试
+                              {msg('重试')}
                             </Button>
                           ) : null}
                           {row.operation === 'export' && (row.status === 'succeeded' || row.status === 'published') ? (
-                            <a href={context.api.toolSourceJobArchiveUrl(row.id)}>下载归档</a>
+                            <a href={context.api.toolSourceJobArchiveUrl(row.id)}>{msg('下载归档')}</a>
                           ) : null}
                         </Space>
                       ),
@@ -759,30 +773,44 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
           },
           {
             key: 'storage',
-            label: '存储',
+            label: msg('存储'),
             children: (
               <div className="grid min-w-0 gap-3">
                 <MetricGroup>
-                  <Metric label="当前清单" value={status.data?.revision || '—'} />
-                  <Metric label="运行模式" value={modeLabel(status.data?.mode)} />
+                  <Metric label={msg('当前清单')} value={status.data?.revision || '—'} />
+                  <Metric label={msg('运行模式')} value={modeLabel(status.data?.mode)} />
                   <Metric
-                    label="已用容量"
+                    label={msg('已用容量')}
                     value={formatBytes(status.data?.used_bytes, 'B')}
                     suffix={`/ ${formatBytes(status.data?.total_bytes, 'B')}`}
                   />
-                  <Metric label="回源策略" value={status.data?.allow_on_demand ? '允许回源' : '已关闭回源'} />
+                  <Metric label={msg('回源策略')} value={status.data?.allow_on_demand ? msg('允许回源') : msg('已关闭回源')} />
                 </MetricGroup>
                 <Panel>
                   <PanelBody>
-                    <Section title="容量使用">
+                    <Section title={msg('容量使用')}>
                       <Progress percent={usedPercent} />
                       <Space size={[8, 8]} wrap>
-                        <Tag>已用 {formatBytes(status.data?.used_bytes, 'B')}</Tag>
-                        <Tag>总容量 {formatBytes(status.data?.total_bytes, 'B')}</Tag>
-                        {status.data?.staging_bytes ? <Tag>暂存 {formatBytes(status.data.staging_bytes, 'B')}</Tag> : null}
-                        {status.data?.preset_bytes ? <Tag>预置 {formatBytes(status.data.preset_bytes, 'B')}</Tag> : null}
+                        <Tag>
+                          {msg('已用')} {formatBytes(status.data?.used_bytes, 'B')}
+                        </Tag>
+                        <Tag>
+                          {msg('总容量')} {formatBytes(status.data?.total_bytes, 'B')}
+                        </Tag>
+                        {status.data?.staging_bytes ? (
+                          <Tag>
+                            {msg('暂存')} {formatBytes(status.data.staging_bytes, 'B')}
+                          </Tag>
+                        ) : null}
+                        {status.data?.preset_bytes ? (
+                          <Tag>
+                            {msg('预置')} {formatBytes(status.data.preset_bytes, 'B')}
+                          </Tag>
+                        ) : null}
                         {status.data?.reclaimable_bytes !== undefined ? (
-                          <Tag>可回收 {formatBytes(status.data.reclaimable_bytes, 'B')}</Tag>
+                          <Tag>
+                            {msg('可回收')} {formatBytes(status.data.reclaimable_bytes, 'B')}
+                          </Tag>
                         ) : null}
                       </Space>
                     </Section>
@@ -790,26 +818,31 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                 </Panel>
                 <Panel>
                   <PanelBody>
-                    <Section title="回收清理" description="清理前先预览影响版本与预计释放空间；确认时会重新校验当前清单修订号和活动下载。">
+                    <Section
+                      title={msg('回收清理')}
+                      description={msg('清理前先预览影响版本与预计释放空间；确认时会重新校验当前清单修订号和活动下载。')}
+                    >
                       <Space wrap>
                         <Button loading={createJob.isPending} disabled={!status.data?.revision} onClick={runPrunePreview}>
-                          预览清理影响
+                          {msg('预览清理影响')}
                         </Button>
                       </Space>
-                      {previewQuery.isLoading && <span>正在读取预览任务…</span>}
+                      {previewQuery.isLoading && <span>{msg('正在读取预览任务…')}</span>}
                       {previewQuery.error && (
                         <Alert
                           type="error"
                           title={errorMessage(previewQuery.error)}
-                          action={<Button onClick={() => void previewQuery.refetch()}>重试</Button>}
+                          action={<Button onClick={() => void previewQuery.refetch()}>{msg('重试')}</Button>}
                         />
                       )}
                       {prunePreview ? (
                         <Card className="mt-3" tone="sunken">
                           <div className="grid gap-2">
-                            <Typography.Text strong>清理预览任务 {prunePreview.id}</Typography.Text>
+                            <Typography.Text strong>
+                              {msg('清理预览任务')} {prunePreview.id}
+                            </Typography.Text>
                             <Typography.Text type="secondary">
-                              预览修订 {prunePreview.revision} · 当前修订 {status.data?.revision || '—'} · 状态{' '}
+                              {msg('预览修订')} {prunePreview.revision} {msg('· 当前修订')} {status.data?.revision || '—'} {msg('· 状态')}{' '}
                               {jobStatusLabel(prunePreview.status)}
                               {prunePreview.error ? `；${prunePreview.error}` : ''}
                             </Typography.Text>
@@ -819,22 +852,22 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                             {prunePreview.status === 'succeeded' && (
                               <>
                                 <div>
-                                  未被目录和缓存引用的制品 · {prunePreview.prune_candidates?.length || 0} 个，预计释放{' '}
+                                  {msg('未被目录和缓存引用的制品 ·')} {prunePreview.prune_candidates?.length || 0} {msg('个，预计释放')}{' '}
                                   {formatBytes(prunePreview.reclaimable_bytes ?? 0, 'B')}
                                 </div>
                                 <pre className="max-h-48 overflow-auto">
-                                  {prunePreview.prune_candidates?.join('\n') || '无可确认清理的候选'}
+                                  {prunePreview.prune_candidates?.join('\n') || msg('无可确认清理的候选')}
                                 </pre>
                                 {prunePreview.revision !== status.data?.revision && (
-                                  <Alert type="warning" title="修订号已变化，请重新预览。" />
+                                  <Alert type="warning" title={msg('修订号已变化，请重新预览。')} />
                                 )}
                               </>
                             )}
                             <Space wrap>
                               <Button danger loading={createJob.isPending} onClick={confirmPrune} disabled={!confirmed}>
-                                按修订号 {prunePreview.revision || '—'} 确认清理
+                                {msg('按修订号')} {prunePreview.revision || '—'} {msg('确认清理')}
                               </Button>
-                              <Button onClick={() => setPruneId('')}>取消</Button>
+                              <Button onClick={() => setPruneId('')}>{msg('取消')}</Button>
                             </Space>
                           </div>
                         </Card>

@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type {
   AgentModificationDefaultApprovedMember,
   AgentModificationPolicySpec,
@@ -13,31 +14,69 @@ import type {
  * delete. Labels describe the reviewed action, not the wire tool name.
  */
 export const MODIFICATION_TOOL_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: 'request_scale_workload', label: '调整工作负载副本数' },
-  { value: 'request_set_container_image', label: '更换容器镜像' },
-  { value: 'request_restart_workload', label: '重启工作负载' },
-  { value: 'request_delete_workload', label: '删除工作负载' },
+  {
+    value: 'request_scale_workload',
+    get label() {
+      return msg('调整工作负载副本数')
+    },
+  },
+  {
+    value: 'request_set_container_image',
+    get label() {
+      return msg('更换容器镜像')
+    },
+  },
+  {
+    value: 'request_restart_workload',
+    get label() {
+      return msg('重启工作负载')
+    },
+  },
+  {
+    value: 'request_delete_workload',
+    get label() {
+      return msg('删除工作负载')
+    },
+  },
 ]
 
 export function modificationToolLabel(tool: string | undefined): string {
-  if (tool === 'request_create_deployment') return '创建 Deployment'
-  return MODIFICATION_TOOL_OPTIONS.find((option) => option.value === tool)?.label || tool || '修改工作负载'
+  if (tool === 'request_create_deployment') return msg('创建 Deployment')
+  return MODIFICATION_TOOL_OPTIONS.find((option) => option.value === tool)?.label || tool || msg('修改工作负载')
 }
 
 export const MODIFICATION_PHASE_LABELS: Record<string, string> = {
-  PendingUser: '待所有者同意',
-  PendingAuthority: '待管理员审批',
-  Executing: '执行中',
-  Applied: '已执行',
-  Rejected: '已拒绝',
-  TimedOut: '已超时',
-  Cancelled: '已取消',
-  Failed: '执行失败',
-  Unknown: '执行结果未知',
+  get PendingUser() {
+    return msg('待所有者同意')
+  },
+  get PendingAuthority() {
+    return msg('待管理员审批')
+  },
+  get Executing() {
+    return msg('执行中')
+  },
+  get Applied() {
+    return msg('已执行')
+  },
+  get Rejected() {
+    return msg('已拒绝')
+  },
+  get TimedOut() {
+    return msg('已超时')
+  },
+  get Cancelled() {
+    return msg('已取消')
+  },
+  get Failed() {
+    return msg('执行失败')
+  },
+  get Unknown() {
+    return msg('执行结果未知')
+  },
 }
 
 export function modificationPhaseLabel(phase: string | undefined): string {
-  return (phase && MODIFICATION_PHASE_LABELS[phase]) || phase || '待所有者同意'
+  return (phase && MODIFICATION_PHASE_LABELS[phase]) || phase || msg('待所有者同意')
 }
 
 export const MODIFICATION_PHASE_TONES: Record<string, 'success' | 'warning' | 'danger' | 'info' | 'neutral'> = {
@@ -53,16 +92,22 @@ export const MODIFICATION_PHASE_TONES: Record<string, 'success' | 'warning' | 'd
 }
 
 export function modificationEnvironmentLabel(environment: AgentModificationRequestStatus['environment']): string {
-  if (environment === 'prod') return '生产'
-  if (environment === 'staging') return '预发'
-  if (environment === 'dev') return '开发'
-  return environment || '生产'
+  if (environment === 'prod') return msg('生产')
+  if (environment === 'staging') return msg('预发')
+  if (environment === 'dev') return msg('开发')
+  return environment || msg('生产')
 }
 
 export const MODIFICATION_POLICY_SCOPE_LABELS: Record<string, string> = {
-  tenant: '租户',
-  project: '项目',
-  platform: '平台',
+  get tenant() {
+    return msg('租户')
+  },
+  get project() {
+    return msg('项目')
+  },
+  get platform() {
+    return msg('平台')
+  },
 }
 
 export function modificationPolicyScopeLabel(spec: AgentModificationPolicySpec | undefined): string {
@@ -139,9 +184,9 @@ export function modificationDecisionTimeoutError(value: string): string {
   const trimmed = value.trim()
   if (!trimmed) return ''
   const duration = modificationDurationMs(trimmed)
-  if (duration === null) return '决策时限格式需为 1m–24h，例如 10m、1h；留空使用默认 15 分钟。'
+  if (duration === null) return msg('决策时限格式需为 1m–24h，例如 10m、1h；留空使用默认 15 分钟。')
   if (duration < MODIFICATION_MIN_TIMEOUT_MS || duration > MODIFICATION_MAX_TIMEOUT_MS) {
-    return '决策时限必须在 1 分钟到 24 小时之间。'
+    return msg('决策时限必须在 1 分钟到 24 小时之间。')
   }
   return ''
 }
@@ -158,23 +203,23 @@ export function modificationDefaultApprovedMemberError(
   member: AgentModificationDefaultApprovedMember,
   allowedTools: readonly AgentTool[] = [],
 ): string {
-  const label = `${member.kind || '工作负载'}/${member.name || '未命名'}`
+  const label = `${member.kind || msg('工作负载')}/${member.name || msg('未命名')}`
   if (!member.cluster || !member.namespace || !member.kind || !member.name) {
-    return `默认审批组员 ${label} 缺少集群、命名空间、类型或名称。`
+    return msg('默认审批组员 {{0}} 缺少集群、命名空间、类型或名称。', label)
   }
   if (!isModificationDefaultApprovalKind(member.kind)) {
-    return `默认审批组员 ${label} 的类型不受支持；仅支持 Deployment、StatefulSet 与 DaemonSet。`
+    return msg('默认审批组员 {{0}} 的类型不受支持；仅支持 Deployment、StatefulSet 与 DaemonSet。', label)
   }
-  if (!member.tools.length) return `默认审批组员 ${label} 至少需要授权一个修改工具。`
+  if (!member.tools.length) return msg('默认审批组员 {{0}} 至少需要授权一个修改工具。', label)
   const validTools = modificationToolsForKind(member.kind)
   const seen = new Set<string>()
   for (const tool of member.tools) {
-    if (!isModificationTool(tool)) return `默认审批组员 ${label} 包含非修改工具：${tool}。`
-    if (seen.has(tool)) return `默认审批组员 ${label} 重复列出工具「${modificationToolLabel(tool)}」。`
+    if (!isModificationTool(tool)) return msg('默认审批组员 {{0}} 包含非修改工具：{{1}}。', label, tool)
+    if (seen.has(tool)) return msg('默认审批组员 {{0}} 重复列出工具「{{1}}」。', label, modificationToolLabel(tool))
     seen.add(tool)
-    if (!validTools.includes(tool)) return `默认审批组员 ${label} 不支持工具「${modificationToolLabel(tool)}」。`
+    if (!validTools.includes(tool)) return msg('默认审批组员 {{0}} 不支持工具「{{1}}」。', label, modificationToolLabel(tool))
     if (allowedTools.length && !allowedTools.includes(tool)) {
-      return `默认审批组员 ${label} 的工具「${modificationToolLabel(tool)}」不在允许的修改工具内。`
+      return msg('默认审批组员 {{0}} 的工具「{{1}}」不在允许的修改工具内。', label, modificationToolLabel(tool))
     }
   }
   return ''
@@ -204,25 +249,57 @@ export function modificationViewActions(actions: string[] | undefined): Modifica
  * unchanged, so the console never invents or rewrites a decision's reason.
  */
 const MODIFICATION_REASON_ZH: Record<string, string> = {
-  OwnerRequested: '会话所有者确认向管理员申请',
-  "waiting for the session owner's consent": '等待会话所有者同意',
-  'you have already approved this request; waiting for other approvers': '你已审批该申请，等待其他审批人',
-  'you do not hold the live modification RBAC for this exact operation': '你当前不具备该精确操作所需的实时成员集群 RBAC',
-  'platform administrators are read-only for tenant-targeted modification requests': '平台管理员对租户目标的修改申请只读，不能参与审批',
-  'waiting for a target authority administrator to decide': '等待目标范围管理员审批',
-  'waiting for target authority approval': '等待目标范围管理员审批',
-  'the final approval claimed the one execution attempt': '最终审批已占用唯一执行尝试，正在执行',
-  'the Kubernetes write was accepted; this does not claim rollout completion': 'Kubernetes 已接受写入，不代表滚动或就绪完成',
-  'the write definitely failed; a retry needs a fresh request': '写入明确失败；需要重新提交申请',
-  'the write outcome is unknown; inspect the target and submit a fresh request if needed': '写入结果未知；请核对目标，必要时重新提交申请',
-  'the request was rejected': '申请已被拒绝',
-  'the decision deadline passed': '决策期限已到',
-  'the request was withdrawn': '申请已取消',
-  'the decision deadline passed before the required approvals were reached': '决策期限已到，未达到所需审批人数',
-  'the execution claim stopped reporting before a result was recorded; the outcome is unknown':
-    '执行尝试在记录结果前停止上报，结果未知；平台不会自动重试',
-  'read-only server-generated snapshot; it is evidence for review only, never execution input':
-    '以只读方式展示提交时由服务端生成的技术快照，仅用于审阅，不是执行输入。',
+  get OwnerRequested() {
+    return msg('会话所有者确认向管理员申请')
+  },
+  get "waiting for the session owner's consent"() {
+    return msg('等待会话所有者同意')
+  },
+  get 'you have already approved this request; waiting for other approvers'() {
+    return msg('你已审批该申请，等待其他审批人')
+  },
+  get 'you do not hold the live modification RBAC for this exact operation'() {
+    return msg('你当前不具备该精确操作所需的实时成员集群 RBAC')
+  },
+  get 'platform administrators are read-only for tenant-targeted modification requests'() {
+    return msg('平台管理员对租户目标的修改申请只读，不能参与审批')
+  },
+  get 'waiting for a target authority administrator to decide'() {
+    return msg('等待目标范围管理员审批')
+  },
+  get 'waiting for target authority approval'() {
+    return msg('等待目标范围管理员审批')
+  },
+  get 'the final approval claimed the one execution attempt'() {
+    return msg('最终审批已占用唯一执行尝试，正在执行')
+  },
+  get 'the Kubernetes write was accepted; this does not claim rollout completion'() {
+    return msg('Kubernetes 已接受写入，不代表滚动或就绪完成')
+  },
+  get 'the write definitely failed; a retry needs a fresh request'() {
+    return msg('写入明确失败；需要重新提交申请')
+  },
+  get 'the write outcome is unknown; inspect the target and submit a fresh request if needed'() {
+    return msg('写入结果未知；请核对目标，必要时重新提交申请')
+  },
+  get 'the request was rejected'() {
+    return msg('申请已被拒绝')
+  },
+  get 'the decision deadline passed'() {
+    return msg('决策期限已到')
+  },
+  get 'the request was withdrawn'() {
+    return msg('申请已取消')
+  },
+  get 'the decision deadline passed before the required approvals were reached'() {
+    return msg('决策期限已到，未达到所需审批人数')
+  },
+  get 'the execution claim stopped reporting before a result was recorded; the outcome is unknown'() {
+    return msg('执行尝试在记录结果前停止上报，结果未知；平台不会自动重试')
+  },
+  get 'read-only server-generated snapshot; it is evidence for review only, never execution input'() {
+    return msg('以只读方式展示提交时由服务端生成的技术快照，仅用于审阅，不是执行输入。')
+  },
 }
 
 export function modificationReasonLabel(reason: string | undefined): string {
@@ -231,13 +308,13 @@ export function modificationReasonLabel(reason: string | undefined): string {
   if (known) return known
   const defaultApproval = /^default-approved by session policy (\S+); executing once as (.+)$/.exec(reason)
   if (defaultApproval) {
-    return `已由会话策略 ${defaultApproval[1]} 默认审批通过；以所有者 ${defaultApproval[2]} 身份执行一次绑定写入`
+    return msg('已由会话策略 {{0}} 默认审批通过；以所有者 {{1}} 身份执行一次绑定写入', defaultApproval[1], defaultApproval[2])
   }
   const memberWrite = /^member write by (.+) was accepted by Kubernetes; rollout or dependent completion is not claimed$/.exec(reason)
   if (memberWrite) {
-    return `成员写入已由 ${memberWrite[1]} 执行并被 Kubernetes 接受；不代表工作负载已完成滚动或就绪`
+    return msg('成员写入已由 {{0}} 执行并被 Kubernetes 接受；不代表工作负载已完成滚动或就绪', memberWrite[1])
   }
   const policyReject = /^rejected by modification approval policy (.+)$/.exec(reason)
-  if (policyReject) return `已被修改审批策略 ${policyReject[1]} 拒绝`
+  if (policyReject) return msg('已被修改审批策略 {{0}} 拒绝', policyReject[1])
   return reason
 }

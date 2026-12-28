@@ -1,3 +1,5 @@
+import { msg } from '@/shell/i18n/messages'
+import { labelsByValue } from './agent-labels'
 import type { AgentHelmReleaseBinding, AgentTargetObject, AgentTool } from '@/types/agent'
 import type {
   AgentChangeApprovalPolicySpec,
@@ -35,31 +37,77 @@ export { durationSeconds } from './agent-session'
  */
 
 export const SESSION_SCOPE_LEVELS: ReadonlyArray<{ value: AgentSessionScopeLevel; label: string; hint: string }> = [
-  { value: 'Tenant', label: '租户级', hint: '覆盖一个租户内获得授权的资源，适合巡检、诊断与申请' },
-  { value: 'Project', label: '项目级', hint: '覆盖一个项目内获得授权的资源，适合项目级排查与申请' },
-  { value: 'ResourceGroup', label: '资源组级', hint: '覆盖一个资源组内选定的资源，可精细配置操作与审批' },
+  {
+    value: 'Tenant',
+    get label() {
+      return msg('租户级')
+    },
+    get hint() {
+      return msg('覆盖一个租户内获得授权的资源，适合巡检、诊断与申请')
+    },
+  },
+  {
+    value: 'Project',
+    get label() {
+      return msg('项目级')
+    },
+    get hint() {
+      return msg('覆盖一个项目内获得授权的资源，适合项目级排查与申请')
+    },
+  },
+  {
+    value: 'ResourceGroup',
+    get label() {
+      return msg('资源组级')
+    },
+    get hint() {
+      return msg('覆盖一个资源组内选定的资源，可精细配置操作与审批')
+    },
+  },
 ]
 
 export const SESSION_SCOPE_LEVEL_LABELS: Record<AgentSessionScopeLevel, string> = {
-  Tenant: '租户级',
-  Project: '项目级',
-  ResourceGroup: '资源组级',
+  get Tenant() {
+    return msg('租户级')
+  },
+  get Project() {
+    return msg('项目级')
+  },
+  get ResourceGroup() {
+    return msg('资源组级')
+  },
 }
 
 export const SESSION_SELECTION_MODE_LABELS: Record<AgentSessionSelectionMode, string> = {
-  All: '继承作用域内全部资源',
-  Explicit: '仅允许指定资源',
-  Dynamic: '按条件动态匹配',
+  get All() {
+    return msg('继承作用域内全部资源')
+  },
+  get Explicit() {
+    return msg('仅允许指定资源')
+  },
+  get Dynamic() {
+    return msg('按条件动态匹配')
+  },
 }
 
 export const SESSION_CAPABILITY_LABELS: Record<AgentSessionCapability, string> = {
   kubernetes: 'Kubernetes',
-  environment: '智能体环境',
+  get environment() {
+    return msg('智能体环境')
+  },
   helm: 'Helm',
-  sandbox: '沙箱',
-  database: '数据库',
-  network: '网络',
-  pipeline: '流水线',
+  get sandbox() {
+    return msg('沙箱')
+  },
+  get database() {
+    return msg('数据库')
+  },
+  get network() {
+    return msg('网络')
+  },
+  get pipeline() {
+    return msg('流水线')
+  },
 }
 
 export const SESSION_APPROVAL_ACTION_OPTIONS: ReadonlyArray<{
@@ -67,44 +115,130 @@ export const SESSION_APPROVAL_ACTION_OPTIONS: ReadonlyArray<{
   label: string
   hint: string
 }> = [
-  { value: 'Auto', label: '免审批', hint: '满足授权后直接执行，不再逐次人工确认' },
-  { value: 'Manual', label: '人工审批', hint: '提交修改申请，由人工确认后执行' },
-  { value: 'ChangeRequest', label: '变更单审批', hint: '进入平台变更单流程，按环境所需人数审批' },
-  { value: 'Deny', label: '禁止', hint: '明确禁止该操作，更具体的规则也不能解除' },
+  {
+    value: 'Auto',
+    get label() {
+      return msg('免审批')
+    },
+    get hint() {
+      return msg('满足授权后直接执行，不再逐次人工确认')
+    },
+  },
+  {
+    value: 'Manual',
+    get label() {
+      return msg('人工审批')
+    },
+    get hint() {
+      return msg('提交修改申请，由人工确认后执行')
+    },
+  },
+  {
+    value: 'ChangeRequest',
+    get label() {
+      return msg('变更单审批')
+    },
+    get hint() {
+      return msg('进入平台变更单流程，按环境所需人数审批')
+    },
+  },
+  {
+    value: 'Deny',
+    get label() {
+      return msg('禁止')
+    },
+    get hint() {
+      return msg('明确禁止该操作，更具体的规则也不能解除')
+    },
+  },
 ]
 
 export const SESSION_APPROVAL_ACTION_LABELS: Record<AgentSessionApprovalAction, string> = {
-  Auto: '免审批',
-  Manual: '人工审批',
-  ChangeRequest: '变更单审批',
-  Deny: '禁止',
+  get Auto() {
+    return msg('免审批')
+  },
+  get Manual() {
+    return msg('人工审批')
+  },
+  get ChangeRequest() {
+    return msg('变更单审批')
+  },
+  get Deny() {
+    return msg('禁止')
+  },
 }
 
 export const SESSION_APPROVAL_OPERATION_LABELS: Record<AgentSessionApprovalOperation, string> = {
-  get: '查看',
-  list: '列出',
-  events: '查看事件',
-  logs: '查看日志',
-  yaml: '查看 YAML',
-  apply: '修改',
-  delete: '删除',
+  get get() {
+    return msg('查看')
+  },
+  get list() {
+    return msg('列出')
+  },
+  get events() {
+    return msg('查看事件')
+  },
+  get logs() {
+    return msg('查看日志')
+  },
+  get yaml() {
+    return msg('查看 YAML')
+  },
+  get apply() {
+    return msg('修改')
+  },
+  get delete() {
+    return msg('删除')
+  },
   exec: 'Exec',
-  scale: '扩缩容',
-  restart: '重启',
-  set_image: '修改镜像',
-  render: '渲染',
-  validate: '校验',
-  chart_versions: '查看 Chart 版本',
-  install: '安装',
-  upgrade: '升级',
-  rollback: '回滚',
-  uninstall: '卸载',
-  reset: '重置环境',
-  mount_middleware: '挂载中间件',
-  file_read: '读取文件',
-  file_write: '修改文件',
-  shell: '执行 Shell',
-  browser: '使用浏览器',
+  get scale() {
+    return msg('扩缩容')
+  },
+  get restart() {
+    return msg('重启')
+  },
+  get set_image() {
+    return msg('修改镜像')
+  },
+  get render() {
+    return msg('渲染')
+  },
+  get validate() {
+    return msg('校验')
+  },
+  get chart_versions() {
+    return msg('查看 Chart 版本')
+  },
+  get install() {
+    return msg('安装')
+  },
+  get upgrade() {
+    return msg('升级')
+  },
+  get rollback() {
+    return msg('回滚')
+  },
+  get uninstall() {
+    return msg('卸载')
+  },
+  get reset() {
+    return msg('重置环境')
+  },
+  get mount_middleware() {
+    return msg('挂载中间件')
+  },
+  get file_read() {
+    return msg('读取文件')
+  },
+  get file_write() {
+    return msg('修改文件')
+  },
+  get shell() {
+    return msg('执行 Shell')
+  },
+  get browser() {
+    return msg('使用浏览器')
+  },
 }
 
 export const SESSION_PREVIEW_OUTCOMES: ReadonlyArray<{
@@ -112,16 +246,44 @@ export const SESSION_PREVIEW_OUTCOMES: ReadonlyArray<{
   label: string
   tone: 'success' | 'warning' | 'info' | 'danger' | 'neutral'
 }> = [
-  { value: 'Allowed', label: '可以直接执行', tone: 'success' },
-  { value: 'ApprovalRequired', label: '需要人工审批', tone: 'warning' },
-  { value: 'ChangeRequired', label: '需要变更单', tone: 'info' },
-  { value: 'PermissionRequired', label: '可申请临时权限', tone: 'warning' },
-  { value: 'Denied', label: '禁止执行', tone: 'danger' },
+  {
+    value: 'Allowed',
+    get label() {
+      return msg('可以直接执行')
+    },
+    tone: 'success',
+  },
+  {
+    value: 'ApprovalRequired',
+    get label() {
+      return msg('需要人工审批')
+    },
+    tone: 'warning',
+  },
+  {
+    value: 'ChangeRequired',
+    get label() {
+      return msg('需要变更单')
+    },
+    tone: 'info',
+  },
+  {
+    value: 'PermissionRequired',
+    get label() {
+      return msg('可申请临时权限')
+    },
+    tone: 'warning',
+  },
+  {
+    value: 'Denied',
+    get label() {
+      return msg('禁止执行')
+    },
+    tone: 'danger',
+  },
 ]
 
-export const SESSION_PREVIEW_OUTCOME_LABELS: Record<AgentSessionPreviewOutcome, string> = Object.fromEntries(
-  SESSION_PREVIEW_OUTCOMES.map((outcome) => [outcome.value, outcome.label]),
-) as Record<AgentSessionPreviewOutcome, string>
+export const SESSION_PREVIEW_OUTCOME_LABELS: Record<AgentSessionPreviewOutcome, string> = labelsByValue(SESSION_PREVIEW_OUTCOMES)
 
 export const ENVIRONMENT_CAPABILITY_OPTIONS: ReadonlyArray<{
   value: AgentEnvironmentCapability
@@ -129,19 +291,136 @@ export const ENVIRONMENT_CAPABILITY_OPTIONS: ReadonlyArray<{
   hint: string
   defaultEnabled: boolean
 }> = [
-  { value: 'status', label: '查看状态', hint: '查看环境及其运行时状态', defaultEnabled: true },
-  { value: 'access', label: '查看访问地址', hint: '查看环境的访问入口与地址', defaultEnabled: true },
-  { value: 'file_read', label: '读取文件', hint: '读取环境内允许路径的文件', defaultEnabled: true },
-  { value: 'file_write', label: '修改文件', hint: '写入环境内文件；可与只读文件能力分开授权', defaultEnabled: false },
-  { value: 'shell', label: '执行 Shell', hint: '高权限能力：可执行任意命令并可能间接修改文件、启动进程', defaultEnabled: false },
-  { value: 'process', label: '管理进程', hint: '查看或管理环境内运行的进程', defaultEnabled: false },
-  { value: 'browser', label: '使用浏览器', hint: '操作环境内浏览器进行页面验证', defaultEnabled: false },
-  { value: 'middleware_status', label: '查看中间件状态', hint: '查看环境已挂载中间件的运行状态', defaultEnabled: false },
-  { value: 'middleware_query', label: '查询中间件数据', hint: '查询已挂载中间件的数据', defaultEnabled: false },
-  { value: 'middleware_mount', label: '挂载中间件', hint: '按环境模板挂载中间件', defaultEnabled: false },
-  { value: 'reset', label: '重置环境', hint: '将环境恢复到模板初始状态', defaultEnabled: false },
-  { value: 'delete', label: '删除环境', hint: '删除整个环境及其运行时资源', defaultEnabled: false },
-  { value: 'expose_port', label: '暴露外部访问端口', hint: '开放环境端口供外部访问', defaultEnabled: false },
+  {
+    value: 'status',
+    get label() {
+      return msg('查看状态')
+    },
+    get hint() {
+      return msg('查看环境及其运行时状态')
+    },
+    defaultEnabled: true,
+  },
+  {
+    value: 'access',
+    get label() {
+      return msg('查看访问地址')
+    },
+    get hint() {
+      return msg('查看环境的访问入口与地址')
+    },
+    defaultEnabled: true,
+  },
+  {
+    value: 'file_read',
+    get label() {
+      return msg('读取文件')
+    },
+    get hint() {
+      return msg('读取环境内允许路径的文件')
+    },
+    defaultEnabled: true,
+  },
+  {
+    value: 'file_write',
+    get label() {
+      return msg('修改文件')
+    },
+    get hint() {
+      return msg('写入环境内文件；可与只读文件能力分开授权')
+    },
+    defaultEnabled: false,
+  },
+  {
+    value: 'shell',
+    get label() {
+      return msg('执行 Shell')
+    },
+    get hint() {
+      return msg('高权限能力：可执行任意命令并可能间接修改文件、启动进程')
+    },
+    defaultEnabled: false,
+  },
+  {
+    value: 'process',
+    get label() {
+      return msg('管理进程')
+    },
+    get hint() {
+      return msg('查看或管理环境内运行的进程')
+    },
+    defaultEnabled: false,
+  },
+  {
+    value: 'browser',
+    get label() {
+      return msg('使用浏览器')
+    },
+    get hint() {
+      return msg('操作环境内浏览器进行页面验证')
+    },
+    defaultEnabled: false,
+  },
+  {
+    value: 'middleware_status',
+    get label() {
+      return msg('查看中间件状态')
+    },
+    get hint() {
+      return msg('查看环境已挂载中间件的运行状态')
+    },
+    defaultEnabled: false,
+  },
+  {
+    value: 'middleware_query',
+    get label() {
+      return msg('查询中间件数据')
+    },
+    get hint() {
+      return msg('查询已挂载中间件的数据')
+    },
+    defaultEnabled: false,
+  },
+  {
+    value: 'middleware_mount',
+    get label() {
+      return msg('挂载中间件')
+    },
+    get hint() {
+      return msg('按环境模板挂载中间件')
+    },
+    defaultEnabled: false,
+  },
+  {
+    value: 'reset',
+    get label() {
+      return msg('重置环境')
+    },
+    get hint() {
+      return msg('将环境恢复到模板初始状态')
+    },
+    defaultEnabled: false,
+  },
+  {
+    value: 'delete',
+    get label() {
+      return msg('删除环境')
+    },
+    get hint() {
+      return msg('删除整个环境及其运行时资源')
+    },
+    defaultEnabled: false,
+  },
+  {
+    value: 'expose_port',
+    get label() {
+      return msg('暴露外部访问端口')
+    },
+    get hint() {
+      return msg('开放环境端口供外部访问')
+    },
+    defaultEnabled: false,
+  },
 ]
 
 const KUBERNETES_APPROVAL_KINDS = ['Deployment', 'StatefulSet', 'DaemonSet', 'Service', 'ConfigMap', 'Pod'] as const
@@ -362,9 +641,15 @@ export type AgentQuickConfigId =
   'inspect' | 'troubleshoot' | 'change' | 'operate' | 'sandbox' | 'environment' | 'gateway' | 'helm' | 'custom'
 
 export const GATEWAY_SCOPE_LABELS: Record<AgentEnvGateway['scope'], string> = {
-  user: '个人',
-  ci: 'CI 流水线',
-  env: '固定环境',
+  get user() {
+    return msg('个人')
+  },
+  get ci() {
+    return msg('CI 流水线')
+  },
+  get env() {
+    return msg('固定环境')
+  },
 }
 
 export type AgentAccessMigration =
@@ -397,8 +682,12 @@ export interface AgentQuickConfigDefinition {
 export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = [
   {
     id: 'inspect',
-    label: '只读巡检',
-    description: '查看资源、事件与日志；写操作保持禁止。',
+    get label() {
+      return msg('只读巡检')
+    },
+    get description() {
+      return msg('查看资源、事件与日志；写操作保持禁止。')
+    },
     levels: ['Tenant', 'Project', 'ResourceGroup'],
     selectionMode: 'All',
     capabilities: ['kubernetes'],
@@ -408,8 +697,12 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
   },
   {
     id: 'troubleshoot',
-    label: '故障排查',
-    description: '增加 request_permission 临时申请。可在申请与审批中跟踪回执。',
+    get label() {
+      return msg('故障排查')
+    },
+    get description() {
+      return msg('增加 request_permission 临时申请。可在申请与审批中跟踪回执。')
+    },
     levels: ['Tenant', 'Project', 'ResourceGroup'],
     selectionMode: 'All',
     capabilities: ['kubernetes'],
@@ -419,8 +712,12 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
   },
   {
     id: 'change',
-    label: '变更申请',
-    description: '提交工作负载修改申请，最终审批通过后可立即执行。变更单另有流程。',
+    get label() {
+      return msg('变更申请')
+    },
+    get description() {
+      return msg('提交工作负载修改申请，最终审批通过后可立即执行。变更单另有流程。')
+    },
     levels: ['Tenant', 'Project', 'ResourceGroup'],
     selectionMode: 'All',
     capabilities: ['kubernetes'],
@@ -430,8 +727,12 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
   },
   {
     id: 'operate',
-    label: '日常运维',
-    description: '仅预设 Deployment 扩缩容免审批。StatefulSet 按审批规则处理。',
+    get label() {
+      return msg('日常运维')
+    },
+    get description() {
+      return msg('仅预设 Deployment 扩缩容免审批。StatefulSet 按审批规则处理。')
+    },
     levels: ['ResourceGroup'],
     selectionMode: 'All',
     capabilities: ['kubernetes', 'environment'],
@@ -448,8 +749,12 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
   },
   {
     id: 'sandbox',
-    label: '沙箱验证',
-    description: '在独立沙箱内试跑变更，验证通过后提交变更单。',
+    get label() {
+      return msg('沙箱验证')
+    },
+    get description() {
+      return msg('在独立沙箱内试跑变更，验证通过后提交变更单。')
+    },
     levels: ['ResourceGroup'],
     selectionMode: 'All',
     capabilities: ['kubernetes', 'sandbox'],
@@ -462,8 +767,12 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
   },
   {
     id: 'environment',
-    label: '环境开发',
-    description: '只针对所选智能体环境，按环境能力逐项授权。',
+    get label() {
+      return msg('环境开发')
+    },
+    get description() {
+      return msg('只针对所选智能体环境，按环境能力逐项授权。')
+    },
     levels: ['ResourceGroup'],
     selectionMode: 'Explicit',
     capabilities: ['environment'],
@@ -480,8 +789,12 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
   },
   {
     id: 'gateway',
-    label: '智能体环境网关',
-    description: '按工具授权环境、工程、应用和流水线操作。授权通过后直接执行，不逐次审批。',
+    get label() {
+      return msg('智能体环境网关')
+    },
+    get description() {
+      return msg('按工具授权环境、工程、应用和流水线操作。授权通过后直接执行，不逐次审批。')
+    },
     levels: ['Tenant', 'Project'],
     selectionMode: 'All',
     capabilities: ['environment'],
@@ -491,8 +804,12 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
   },
   {
     id: 'helm',
-    label: 'Helm 管理',
-    description: '查询与渲染所选 Release；升级、回滚与卸载按变更单审批；安装默认不可用。',
+    get label() {
+      return msg('Helm 管理')
+    },
+    get description() {
+      return msg('查询与渲染所选 Release；升级、回滚与卸载按变更单审批；安装默认不可用。')
+    },
     levels: ['ResourceGroup'],
     selectionMode: 'Explicit',
     capabilities: ['helm'],
@@ -509,8 +826,12 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
   },
   {
     id: 'custom',
-    label: '自定义配置',
-    description: '从 Kubernetes 读取工具开始，可调整工具、资源范围与审批规则。',
+    get label() {
+      return msg('自定义配置')
+    },
+    get description() {
+      return msg('从 Kubernetes 读取工具开始，可调整工具、资源范围与审批规则。')
+    },
     levels: ['Tenant', 'Project', 'ResourceGroup'],
     selectionMode: 'All',
     capabilities: ['kubernetes'],
@@ -966,8 +1287,8 @@ export function buildClonedUnifiedSpec(draft: SessionWizardDraft, user: string, 
 
 export function sessionNameProblem(name: string): string | null {
   const trimmed = name.trim()
-  if (!trimmed) return '请填写会话名称'
-  if (!/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(trimmed)) return '会话名称请使用小写字母、数字或中划线'
+  if (!trimmed) return msg('请填写会话名称')
+  if (!/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(trimmed)) return msg('会话名称请使用小写字母、数字或中划线')
   return null
 }
 
@@ -978,58 +1299,62 @@ export function wizardStepProblem(draft: SessionWizardDraft, step: number, group
     const ttlProblem = sessionTtlProblem(draft.ttl.trim(), groupLimit)
     if (ttlProblem) return ttlProblem
     if (draft.level === 'Tenant') {
-      if (!draft.tenant.trim()) return '请选择所属租户'
-      if (!draft.tenantUID.trim()) return '未能解析所属租户的 UID；请重新选择租户后再创建会话'
+      if (!draft.tenant.trim()) return msg('请选择所属租户')
+      if (!draft.tenantUID.trim()) return msg('未能解析所属租户的 UID；请重新选择租户后再创建会话')
     } else if (draft.level === 'Project') {
-      if (!draft.project.trim()) return '请选择所属项目'
-      if (!draft.projectUID.trim()) return '未能解析所属项目的 UID；请重新选择项目后再创建会话'
+      if (!draft.project.trim()) return msg('请选择所属项目')
+      if (!draft.projectUID.trim()) return msg('未能解析所属项目的 UID；请重新选择项目后再创建会话')
     } else {
-      if (!draft.groupName.trim()) return '请选择资源组'
-      if (!draft.groupUID.trim()) return '未能解析资源组的 UID；请刷新资源组后重试'
+      if (!draft.groupName.trim()) return msg('请选择资源组')
+      if (!draft.groupUID.trim()) return msg('未能解析资源组的 UID；请刷新资源组后重试')
     }
     return null
   }
   if (step === 1) {
     const config = quickConfigById(draft.quickConfig)
-    if (!config.levels.includes(draft.level)) return '当前会话级别不支持所选的快捷配置'
-    if (config.target === 'environment' && draft.environmentTargets.length === 0) return '请至少选择一个智能体环境'
-    if (config.target === 'helm' && draft.helmTargets.length === 0) return '请至少选择一个 Helm Release'
+    if (!config.levels.includes(draft.level)) return msg('当前会话级别不支持所选的快捷配置')
+    if (config.target === 'environment' && draft.environmentTargets.length === 0) return msg('请至少选择一个智能体环境')
+    if (config.target === 'helm' && draft.helmTargets.length === 0) return msg('请至少选择一个 Helm Release')
     return null
   }
   if (step === 2) {
     if (draft.quickConfig === 'gateway') {
       const gateway = draft.agentEnvGateway
-      if (!draft.groupCluster.trim()) return '请先选择目标集群'
-      if (gateway?.scope === 'env' && !gateway.environmentID?.trim()) return '请填写固定环境 ID'
-      if (!gateway?.tools.length) return '请至少选择一个网关工具'
+      if (!draft.groupCluster.trim()) return msg('请先选择目标集群')
+      if (gateway?.scope === 'env' && !gateway.environmentID?.trim()) return msg('请填写固定环境 ID')
+      if (!gateway?.tools.length) return msg('请至少选择一个网关工具')
     }
     const explicitResources = resourcesForDraft(draft)
     if (draft.selectionMode === 'Explicit') {
       if (!explicitResources.length) {
-        return '仅允许指定资源时，请至少选择一个资源；空列表不会回退为全部资源'
+        return msg('仅允许指定资源时，请至少选择一个资源；空列表不会回退为全部资源')
       }
       const incomplete = explicitResources.find((resource) => !resource.uid || !resource.kind || !resource.name)
       if (incomplete) {
-        return `指定资源 ${incomplete.kind || '资源'}/${incomplete.name || '未命名'} 缺少对象 UID、类型或名称，无法按 UID 绑定范围`
+        return msg(
+          '指定资源 {{0}}/{{1}} 缺少对象 UID、类型或名称，无法按 UID 绑定范围',
+          incomplete.kind || msg('资源'),
+          incomplete.name || msg('未命名'),
+        )
       }
       const seenUids = new Set<string>()
       for (const resource of explicitResources) {
-        if (seenUids.has(resource.uid || '')) return `指定资源重复列出 UID ${resource.uid}`
+        if (seenUids.has(resource.uid || '')) return msg('指定资源重复列出 UID {{0}}', resource.uid)
         seenUids.add(resource.uid || '')
       }
     }
     for (const rule of draft.kindRules) {
-      if (!rule.kind) return '审批规则缺少资源类型'
-      if (!rule.operations?.length) return `请为 ${rule.kind} 指定至少一个操作`
+      if (!rule.kind) return msg('审批规则缺少资源类型')
+      if (!rule.operations?.length) return msg('请为 {{0}} 指定至少一个操作', rule.kind)
       if (!SESSION_APPROVAL_ACTION_OPTIONS.some((option) => option.value === rule.action)) {
-        return `资源类型 ${rule.kind} 的审批动作不合法`
+        return msg('资源类型 {{0}} 的审批动作不合法', rule.kind)
       }
     }
     for (const rule of draft.resourceRules) {
-      if (!rule.uid.trim()) return '具体资源审批规则需要填写对象 UID'
-      if (!rule.operations?.length) return '具体资源审批规则请至少选择一个操作'
+      if (!rule.uid.trim()) return msg('具体资源审批规则需要填写对象 UID')
+      if (!rule.operations?.length) return msg('具体资源审批规则请至少选择一个操作')
       if (!SESSION_APPROVAL_ACTION_OPTIONS.some((option) => option.value === rule.action)) {
-        return '具体资源审批规则的审批动作不合法'
+        return msg('具体资源审批规则的审批动作不合法')
       }
     }
     if (
@@ -1037,7 +1362,7 @@ export function wizardStepProblem(draft: SessionWizardDraft, step: number, group
       draft.sandboxTtl.trim() &&
       (durationSeconds(draft.sandboxTtl) <= 0 || durationSeconds(draft.sandboxTtl) > 86400)
     ) {
-      return '沙箱有效期请填写 30m、2h、8h 等时长，最长 24 小时'
+      return msg('沙箱有效期请填写 30m、2h、8h 等时长，最长 24 小时')
     }
     return null
   }
@@ -1090,38 +1415,40 @@ export function sessionScopeText(session: AgentSessionUnified): string {
 export function sessionSelectionText(session: AgentSessionUnified): string {
   const gateway = session.spec.agentEnvGateway
   if (gateway)
-    return [GATEWAY_SCOPE_LABELS[gateway.scope], gateway.environmentID, `${gateway.tools.length} 个工具`].filter(Boolean).join(' · ')
+    return [GATEWAY_SCOPE_LABELS[gateway.scope], gateway.environmentID, msg('{{0}} 个工具', gateway.tools.length)]
+      .filter(Boolean)
+      .join(' · ')
   const selection = session.spec.selection
   const mode = selection?.mode || 'All'
   if (mode === 'Explicit') {
     const resources = selection?.resources || []
-    if (!resources.length) return '仅指定资源（空）'
-    return `仅指定 ${resources.length} 个资源`
+    if (!resources.length) return msg('仅指定资源（空）')
+    return msg('仅指定 {{0}} 个资源', resources.length)
   }
-  if (mode === 'Dynamic') return '动态匹配'
-  return '继承作用域内全部资源'
+  if (mode === 'Dynamic') return msg('动态匹配')
+  return msg('继承作用域内全部资源')
 }
 
 export function sessionApprovalRuleSummary(approval?: AgentSessionApproval): string {
   const summary: string[] = []
-  if (approval?.kindRules?.length) summary.push(`类型规则 ${approval.kindRules.length} 条`)
-  if (approval?.resourceRules?.length) summary.push(`具体资源规则 ${approval.resourceRules.length} 条`)
+  if (approval?.kindRules?.length) summary.push(msg('类型规则 {{0}} 条', approval.kindRules.length))
+  if (approval?.resourceRules?.length) summary.push(msg('具体资源规则 {{0}} 条', approval.resourceRules.length))
   return summary.join(' · ')
 }
 
-export function sessionScenarioText(session: AgentSessionUnified): string {
-  if (session.spec.agentEnvGateway) return '智能体环境网关'
+export function sessionScenarioText(session: AgentSessionUnified, translate = msg): string {
+  if (session.spec.agentEnvGateway) return translate('智能体环境网关')
   const capabilities = session.spec.capabilities || []
-  if (capabilities.includes('helm')) return 'Helm 管理'
-  if (capabilities.includes('environment') && session.spec.selection?.mode === 'Explicit') return '环境开发'
-  if (capabilities.includes('sandbox') || session.spec.mode === 'sandbox') return '沙箱验证'
-  if (capabilities.includes('environment')) return '日常运维'
+  if (capabilities.includes('helm')) return translate('Helm 管理')
+  if (capabilities.includes('environment') && session.spec.selection?.mode === 'Explicit') return translate('环境开发')
+  if (capabilities.includes('sandbox') || session.spec.mode === 'sandbox') return translate('沙箱验证')
+  if (capabilities.includes('environment')) return translate('日常运维')
   const tools = new Set(session.spec.tools || [])
-  if (REQUEST_TOOLS.some((tool) => tools.has(tool))) return '变更申请'
+  if (REQUEST_TOOLS.some((tool) => tools.has(tool))) return translate('变更申请')
   if ((session.spec.approval?.defaultAction || 'Manual') === 'Deny') {
-    return tools.has('request_permission') ? '故障排查' : '只读巡检'
+    return tools.has('request_permission') ? translate('故障排查') : translate('只读巡检')
   }
-  return '自定义配置'
+  return translate('自定义配置')
 }
 
 export function sessionOwnerOf(session: AgentSessionUnified): string {
@@ -1147,9 +1474,24 @@ export function splitSessionBuckets<T extends AgentSessionUnified>(sessions: rea
 /* ------------------------------------------------------------------------- */
 
 export const CHANGE_ENVIRONMENT_OPTIONS: ReadonlyArray<{ value: AgentDeploymentEnvironment; label: string }> = [
-  { value: 'dev', label: '开发环境' },
-  { value: 'staging', label: '预发布环境' },
-  { value: 'prod', label: '生产环境' },
+  {
+    value: 'dev',
+    get label() {
+      return msg('开发环境')
+    },
+  },
+  {
+    value: 'staging',
+    get label() {
+      return msg('预发布环境')
+    },
+  },
+  {
+    value: 'prod',
+    get label() {
+      return msg('生产环境')
+    },
+  },
 ]
 
 export type ChangeApproverCounts = Record<AgentDeploymentEnvironment, number>
@@ -1166,7 +1508,7 @@ export function changeApprovalCountsProblem(counts: ChangeApproverCounts): strin
   for (const environment of CHANGE_ENVIRONMENT_OPTIONS) {
     const value = counts[environment.value]
     if (!Number.isInteger(value) || value < 0 || value > MAX_CHANGE_APPROVERS) {
-      return `${environment.label}所需审批人数必须是 0 到 ${MAX_CHANGE_APPROVERS} 的整数`
+      return msg('{{0}}所需审批人数必须是 0 到 {{1}} 的整数', environment.label, MAX_CHANGE_APPROVERS)
     }
   }
   return null

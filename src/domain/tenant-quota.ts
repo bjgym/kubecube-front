@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { KubeResource } from '@/types/api'
 
 /**
@@ -44,11 +45,41 @@ const fields: Field[] = [
 export const TENANT_QUOTA_FIELDS: ReadonlyArray<{ field: keyof TenantQuotaForm; label: string; precision: 0 | 2 }> = [
   { field: 'requestsCpu', label: 'CPU Request（Cores）', precision: 2 },
   { field: 'limitsCpu', label: 'CPU Limit（Cores）', precision: 2 },
-  { field: 'requestsMemory', label: '内存 Request（GiB）', precision: 2 },
-  { field: 'limitsMemory', label: '内存 Limit（GiB）', precision: 2 },
-  { field: 'requestsGpu', label: 'GPU Request（卡）', precision: 0 },
-  { field: 'limitsGpu', label: 'GPU Limit（卡）', precision: 0 },
-  { field: 'requestsStorage', label: '存储 Request（GiB）', precision: 2 },
+  {
+    field: 'requestsMemory',
+    get label() {
+      return msg('内存 Request（GiB）')
+    },
+    precision: 2,
+  },
+  {
+    field: 'limitsMemory',
+    get label() {
+      return msg('内存 Limit（GiB）')
+    },
+    precision: 2,
+  },
+  {
+    field: 'requestsGpu',
+    get label() {
+      return msg('GPU Request（卡）')
+    },
+    precision: 0,
+  },
+  {
+    field: 'limitsGpu',
+    get label() {
+      return msg('GPU Limit（卡）')
+    },
+    precision: 0,
+  },
+  {
+    field: 'requestsStorage',
+    get label() {
+      return msg('存储 Request（GiB）')
+    },
+    precision: 2,
+  },
 ]
 
 function record(value: unknown): Record<string, any> {
@@ -136,5 +167,14 @@ export function tenantQuotaResource(cluster: string, tenant: string, form: Tenan
 
 /** A summary of what the wizard is about to change, shown before the step saves. */
 export function tenantQuotaSummary(form: TenantQuotaForm): string {
-  return `CPU ${form.requestsCpu}/${form.limitsCpu} · 内存 ${form.requestsMemory}/${form.limitsMemory}GiB · GPU ${form.requestsGpu}/${form.limitsGpu} · 存储 ${form.requestsStorage}GiB`
+  return msg(
+    'CPU {{0}}/{{1}} · 内存 {{2}}/{{3}}GiB · GPU {{4}}/{{5}} · 存储 {{6}}GiB',
+    form.requestsCpu,
+    form.limitsCpu,
+    form.requestsMemory,
+    form.limitsMemory,
+    form.requestsGpu,
+    form.limitsGpu,
+    form.requestsStorage,
+  )
 }

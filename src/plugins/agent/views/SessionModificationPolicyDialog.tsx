@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Modal, Popconfirm, Space, Tag, Typography, message } from 'antd'
 import { ShieldCheck, Trash2 } from 'lucide-react'
@@ -41,6 +42,8 @@ export function SessionModificationPolicyDialog({
   session: AgentSession
   onClose: () => void
 }) {
+  const msg = useMessage()
+
   const queryClient = useQueryClient()
   const groupNamespace = group.metadata.namespace || session.metadata.namespace || ''
   const groupName = group.metadata.name
@@ -68,7 +71,9 @@ export function SessionModificationPolicyDialog({
       api.updateSessionModificationApproval(context.namespace, context.name, spec, context.cluster),
     onSuccess: (_session, spec) => {
       invalidate()
-      void message.success(sessionModificationApprovalIsEmpty(spec) ? '已清除会话审批策略，修改申请恢复人工审批流程' : '会话审批策略已更新')
+      void message.success(
+        sessionModificationApprovalIsEmpty(spec) ? msg('已清除会话审批策略，修改申请恢复人工审批流程') : msg('会话审批策略已更新'),
+      )
       onClose()
     },
     onError: (error) => setSaveError(userFacingError(error)),
@@ -78,7 +83,7 @@ export function SessionModificationPolicyDialog({
     mutationFn: () => api.updateSessionModificationApproval(context.namespace, context.name, {}, context.cluster),
     onSuccess: () => {
       invalidate()
-      void message.success('已清除会话审批策略，修改申请恢复人工审批流程')
+      void message.success(msg('已清除会话审批策略，修改申请恢复人工审批流程'))
       onClose()
     },
     onError: (error) => setSaveError(userFacingError(error)),
@@ -100,16 +105,19 @@ export function SessionModificationPolicyDialog({
     const proposed = sessionPolicySpecFromDraft(draft)
     if (draft.members.length && JSON.stringify(draft.members) !== JSON.stringify(baseDraft.members)) {
       Modal.confirm({
-        title: '确认自动执行的默认审批 · ' + context.name,
+        title: msg('确认自动执行的默认审批 ·') + ' ' + context.name,
         content: (
           <div>
-            <p>以下成员及工具命中后可跳过人工确认。决策时限 {draft.decisionTimeout || '按平台规则'}，管理员保护规则仍优先。</p>
+            <p>
+              {msg('以下成员及工具命中后可跳过人工确认。决策时限')} {draft.decisionTimeout || msg('按平台规则')}
+              {msg('，管理员保护规则仍优先。')}
+            </p>
             <pre className="max-h-64 overflow-auto whitespace-pre-wrap">{JSON.stringify(proposed.defaultApprovedMembers, null, 2)}</pre>
           </div>
         ),
-        okText: '确认默认审批',
+        okText: msg('确认默认审批'),
         okButtonProps: { danger: true },
-        cancelText: '返回修改',
+        cancelText: msg('返回修改'),
         onOk: () => save.mutateAsync(proposed),
       })
     } else save.mutate(proposed)
@@ -118,7 +126,7 @@ export function SessionModificationPolicyDialog({
   return (
     <Modal
       open
-      title={`会话审批策略 · ${session.metadata.name}`}
+      title={msg('会话审批策略 · {{0}}', session.metadata.name)}
       onCancel={close}
       closable={!busy}
       mask={{ closable: !busy }}
@@ -131,18 +139,18 @@ export function SessionModificationPolicyDialog({
           <div>
             {hasPolicy ? (
               <Popconfirm
-                title="清除当前会话的审批策略？"
+                title={msg('清除当前会话的审批策略？')}
                 description={
                   <div>
-                    清除后本会话的默认审批组员、允许工具与决策时限全部失效，修改申请恢复人工审批流程；管理员保护策略仍继续生效。
+                    {msg('清除后本会话的默认审批组员、允许工具与决策时限全部失效，修改申请恢复人工审批流程；管理员保护策略仍继续生效。')}
                     <div className="mt-1 break-all">
-                      会话：
+                      {msg('会话：')}
                       <Typography.Text code>{`${context.namespace}/${context.name}`}</Typography.Text>
                     </div>
                   </div>
                 }
-                okText="确认清除"
-                cancelText="取消"
+                okText={msg('确认清除')}
+                cancelText={msg('取消')}
                 onConfirm={() => clear.mutate()}
               >
                 <Button
@@ -152,14 +160,14 @@ export function SessionModificationPolicyDialog({
                   disabled={save.isPending}
                   data-test="clear-session-policy"
                 >
-                  清除策略
+                  {msg('清除策略')}
                 </Button>
               </Popconfirm>
             ) : null}
           </div>
           <Space>
             <Button disabled={busy} onClick={close}>
-              取消
+              {msg('取消')}
             </Button>
             <Button
               type="primary"
@@ -168,7 +176,7 @@ export function SessionModificationPolicyDialog({
               data-test="save-session-policy"
               onClick={submit}
             >
-              保存策略
+              {msg('保存策略')}
             </Button>
           </Space>
         </div>
@@ -179,25 +187,27 @@ export function SessionModificationPolicyDialog({
           type="info"
           showIcon
           icon={<ShieldCheck size={14} />}
-          title="审批策略随会话保存"
-          description="这里配置当前会话的默认审批策略，保存在该会话上。新建、克隆或重建会话时可继承已有会话的策略；命中默认审批的修改申请会跳过所有者同意与管理员审批，以会话所有者身份执行一次绑定写入，但仍校验组成员资格、目标 UID 与实时集群 RBAC；管理员保护策略中的立即拒绝、允许工具与更短期限始终优先。"
+          title={msg('审批策略随会话保存')}
+          description={msg(
+            '这里配置当前会话的默认审批策略，保存在该会话上。新建、克隆或重建会话时可继承已有会话的策略；命中默认审批的修改申请会跳过所有者同意与管理员审批，以会话所有者身份执行一次绑定写入，但仍校验组成员资格、目标 UID 与实时集群 RBAC；管理员保护策略中的立即拒绝、允许工具与更短期限始终优先。',
+          )}
         />
         <div className="flex flex-wrap items-center gap-2 text-xs text-ink-weak">
           <span>
-            会话 <Typography.Text code>{session.metadata.name}</Typography.Text>
+            {msg('会话')} <Typography.Text code>{session.metadata.name}</Typography.Text>
           </span>
           <span>
-            · 所有者 <Typography.Text code>{context.owner || '—'}</Typography.Text>
+            {msg('· 所有者')} <Typography.Text code>{context.owner || '—'}</Typography.Text>
           </span>
           <span>
-            · 范围 <Typography.Text code>{context.namespace}</Typography.Text>
+            {msg('· 范围')} <Typography.Text code>{context.namespace}</Typography.Text>
           </span>
           {hasPolicy ? (
             <Tag color={toneTagColor('info')} className="ml-1">
-              已配置
+              {msg('已配置')}
             </Tag>
           ) : (
-            <Tag className="ml-1">尚未配置</Tag>
+            <Tag className="ml-1">{msg('尚未配置')}</Tag>
           )}
         </div>
         <SessionModificationPolicyFields
@@ -211,10 +221,10 @@ export function SessionModificationPolicyDialog({
           draftError={draftError}
         />
         {saveError ? (
-          <Alert type="error" showIcon data-test="session-policy-save-error" title="保存或清除未完成" description={saveError} />
+          <Alert type="error" showIcon data-test="session-policy-save-error" title={msg('保存或清除未完成')} description={saveError} />
         ) : null}
         <div className="text-xs text-ink-weak">
-          保存会整体替换当前会话上的策略：移除的默认审批组员、清空的允许工具或决策时限都不会保留；全部清空后保存等同于清除策略。
+          {msg('保存会整体替换当前会话上的策略：移除的默认审批组员、清空的允许工具或决策时限都不会保留；全部清空后保存等同于清除策略。')}
         </div>
       </div>
     </Modal>

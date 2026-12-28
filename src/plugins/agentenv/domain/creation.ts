@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { EnvironmentVariable, MiddlewarePreset } from './types'
 
 interface VariableDraft {
@@ -18,24 +19,23 @@ export function environmentInputs(values: VariableDraft, schema: EnvironmentVari
     if (!line || line.startsWith('#')) continue
     const sep = line.indexOf('=')
     const key = line.slice(0, sep).trim()
-    const where = '第 ' + (index + 1) + ' 行'
-    if (sep < 1 || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) errors.push(where + ' 请使用 KEY=VALUE 格式')
-    else if (reserved.has(key)) errors.push(where + ' ' + key + ' 已在模板定义，请在实例参数中修改')
-    else if (entries.has(key)) errors.push(where + ' ' + key + ' 重复')
+    if (sep < 1 || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) errors.push(msg('第 {{0}} 行 请使用 KEY=VALUE 格式', index + 1))
+    else if (reserved.has(key)) errors.push(msg('第 {{0}} 行 {{1}} 已在模板定义，请在实例参数中修改', index + 1, key))
+    else if (entries.has(key)) errors.push(msg('第 {{0}} 行 {{1}} 重复', index + 1, key))
     else entries.set(key, line.slice(sep + 1).trim())
   }
-  if (errors.length) throw new Error(errors.join('。'))
+  if (errors.length) throw new Error(errors.join(msg('。')))
   for (const variable of schema) {
     const { group, key } = variable
     if (group && !values.env_groups?.includes(group)) continue
     if (variable.type === 'secret' && variable.credential_type && values.env_secret_sources?.[key] !== 'manual') {
       const id = values.env_credential_refs?.[key]
       if (id) credentialRefs[key] = id
-      else if (variable.required) throw new Error('请为 ' + key + ' 选择凭据')
+      else if (variable.required) throw new Error(msg('请为 {{0}} 选择凭据', key))
     } else {
       const text = values.env_values?.[key]?.trim()
       if (text) entries.set(key, text)
-      else if (variable.required) throw new Error('请填写 ' + key)
+      else if (variable.required) throw new Error(msg('请填写 {{0}}', key))
     }
   }
   return { overrides: Object.fromEntries(entries), credentialRefs }

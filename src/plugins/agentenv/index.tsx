@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Alert } from 'antd'
 import { Bot, Boxes, BrainCircuit, Database, KeyRound, LayoutTemplate, Network, Package, ScrollText, Sparkles, Wrench } from 'lucide-react'
@@ -17,16 +18,86 @@ const agentEnvViews: Array<{
   icon: typeof Boxes
   order: number
 }> = [
-  { view: 'environments', label: '运行时实例', icon: Boxes, order: 10 },
-  { view: 'ai-environments', label: 'AI 工作环境', icon: Sparkles, order: 15 },
-  { view: 'templates', label: '运行时模版', icon: LayoutTemplate, order: 20 },
-  { view: 'tool-source', label: '开发工具源', icon: Wrench, order: 25 },
-  { view: 'middleware-templates', label: '中间件模板', icon: Package, order: 30 },
-  { view: 'middleware-instances', label: '中间件实例', icon: Database, order: 40 },
-  { view: 'gateways', label: '网关与路由', icon: Network, order: 50 },
-  { view: 'llm', label: 'LLM配置', icon: BrainCircuit, order: 55 },
-  { view: 'credentials', label: 'MCP 与集成凭据', icon: KeyRound, order: 60 },
-  { view: 'runs', label: 'E2E 执行记录', icon: ScrollText, order: 70 },
+  {
+    view: 'environments',
+    get label() {
+      return msg('运行时实例')
+    },
+    icon: Boxes,
+    order: 10,
+  },
+  {
+    view: 'ai-environments',
+    get label() {
+      return msg('AI 工作环境')
+    },
+    icon: Sparkles,
+    order: 15,
+  },
+  {
+    view: 'templates',
+    get label() {
+      return msg('运行时模版')
+    },
+    icon: LayoutTemplate,
+    order: 20,
+  },
+  {
+    view: 'tool-source',
+    get label() {
+      return msg('开发工具源')
+    },
+    icon: Wrench,
+    order: 25,
+  },
+  {
+    view: 'middleware-templates',
+    get label() {
+      return msg('中间件模板')
+    },
+    icon: Package,
+    order: 30,
+  },
+  {
+    view: 'middleware-instances',
+    get label() {
+      return msg('中间件实例')
+    },
+    icon: Database,
+    order: 40,
+  },
+  {
+    view: 'gateways',
+    get label() {
+      return msg('网关与路由')
+    },
+    icon: Network,
+    order: 50,
+  },
+  {
+    view: 'llm',
+    get label() {
+      return msg('LLM配置')
+    },
+    icon: BrainCircuit,
+    order: 55,
+  },
+  {
+    view: 'credentials',
+    get label() {
+      return msg('MCP 与集成凭据')
+    },
+    icon: KeyRound,
+    order: 60,
+  },
+  {
+    view: 'runs',
+    get label() {
+      return msg('E2E 执行记录')
+    },
+    icon: ScrollText,
+    order: 70,
+  },
 ]
 
 function isAgentEnvView(value: string | undefined): value is AgentEnvView {
@@ -42,6 +113,8 @@ function useRouterLocation(ctx: Context): { path: string; query: string } {
 }
 
 export function AgentEnvStandalonePage({ ctx, view }: { ctx: Context; view?: string }) {
+  const msg = useMessage()
+
   const auth = useAuthState()
   const scope = useScopeState()
   const router = useRouterLocation(ctx)
@@ -54,10 +127,10 @@ export function AgentEnvStandalonePage({ ctx, view }: { ctx: Context; view?: str
     [ctx],
   )
   if (!scope.cluster && view !== 'tool-source') {
-    return <Alert type="warning" showIcon title="请先选择集群" description="智能体环境控制台需要明确的目标集群。" />
+    return <Alert type="warning" showIcon title={msg('请先选择集群')} description={msg('智能体环境控制台需要明确的目标集群。')} />
   }
   if (!isAgentEnvView(view)) {
-    return <Alert type="warning" showIcon title="智能体环境页面不存在" />
+    return <Alert type="warning" showIcon title={msg('智能体环境页面不存在')} />
   }
   return (
     <AgentEnvConsole
@@ -102,7 +175,7 @@ export const agentenvPlugin: Plugin.Object<void> = {
       id: 'ctrl-agentenv',
       order: 25,
       area: 'workspace',
-      component: (navProps) => <NavGroup navProps={navProps} label="智能体环境" icon={Bot} />,
+      component: (navProps) => <NavGroup navProps={navProps} label={msg('智能体环境')} icon={Bot} />,
     })
 
     for (const item of agentEnvViews) {

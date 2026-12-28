@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { Table, Modal, Typography, type TableProps } from 'antd'
 import { MoveHorizontal } from 'lucide-react'
 import { useState } from 'react'
@@ -9,7 +10,7 @@ function ellipsisColumns<RecordType>(
 ): TableProps<RecordType>['columns'] {
   return columns?.map((column) => {
     if ('children' in column) return { ...column, children: ellipsisColumns(column.children, open) ?? [] }
-    if (column.key === 'actions' || column.title === '操作' || column.ellipsis === false) return column
+    if (column.key === 'actions' || column.title === msg('操作') || column.ellipsis === false) return column
 
     const getCellProps = column.onCell
     return {
@@ -20,7 +21,7 @@ function ellipsisColumns<RecordType>(
         return {
           ...cellProps,
           tabIndex: cellProps?.tabIndex ?? 0,
-          title: cellProps?.title ?? '按 Enter 或点击查看并复制完整内容',
+          title: cellProps?.title ?? msg('按 Enter 或点击查看并复制完整内容'),
           onKeyDown: (event) => {
             cellProps?.onKeyDown?.(event)
             if (!event.defaultPrevented && event.key === 'Enter' && event.target === event.currentTarget)
@@ -47,6 +48,8 @@ function ellipsisColumns<RecordType>(
 }
 
 export function AgentEnvTable<RecordType>({ className, columns, tableLayout = 'fixed', ...props }: TableProps<RecordType>) {
+  const msg = useMessage()
+
   const [detail, setDetail] = useState('')
   const compact = useCompactLayout(720)
   const scrollWidth = props.scroll?.x
@@ -58,7 +61,7 @@ export function AgentEnvTable<RecordType>({ className, columns, tableLayout = 'f
       {compact && widerThanPanel && Boolean(props.dataSource?.length) && (
         <div className="flex items-center gap-1 px-2 py-1 text-xs text-ink-weak">
           <MoveHorizontal size={14} aria-hidden />
-          左右滑动查看更多列
+          {msg('左右滑动查看更多列')}
         </div>
       )}
       <Table<RecordType>
@@ -70,7 +73,7 @@ export function AgentEnvTable<RecordType>({ className, columns, tableLayout = 'f
         }
         tableLayout={tableLayout}
       />
-      <Modal open={Boolean(detail)} title="单元格完整内容" footer={null} onCancel={() => setDetail('')}>
+      <Modal open={Boolean(detail)} title={msg('单元格完整内容')} footer={null} onCancel={() => setDetail('')}>
         <Typography.Paragraph className="whitespace-pre-wrap [overflow-wrap:anywhere]" copyable>
           {detail}
         </Typography.Paragraph>

@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import type { Context } from '@deepseek-ai/cordis'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Input, Modal, Select, Table, Typography, message } from 'antd'
@@ -35,12 +36,24 @@ interface AuditRow {
 }
 
 const EXTRA_FILTERS = {
-  requestId: 'MCP 请求 ID',
-  tool: '工具',
-  sessionUID: '助手会话 UID',
-  groupUID: '资源组 UID',
-  terminalSession: '终端会话',
-  sourceIpAddress: '来源 IP',
+  get requestId() {
+    return msg('MCP 请求 ID')
+  },
+  get tool() {
+    return msg('工具')
+  },
+  get sessionUID() {
+    return msg('助手会话 UID')
+  },
+  get groupUID() {
+    return msg('资源组 UID')
+  },
+  get terminalSession() {
+    return msg('终端会话')
+  },
+  get sourceIpAddress() {
+    return msg('来源 IP')
+  },
 }
 type ExtraFilters = Partial<Record<keyof typeof EXTRA_FILTERS, string>>
 const extraKeys = Object.keys(EXTRA_FILTERS) as (keyof typeof EXTRA_FILTERS)[]
@@ -111,7 +124,7 @@ export function normalizeAudit(response: unknown): { items: AuditRow[]; total: n
             const item = record(report)
             return [item.ResourceType, item.ResourceName].filter(Boolean).join(' / ')
           })
-          .join('；')
+          .join(msg('；'))
       : [value(event, 'resourceType'), value(event, 'resourceName')].filter(Boolean).join(' / ') || '—'
     const status = value(event, 'ResponseStatus', 'status')
     const numericStatus = Number(status)
@@ -126,7 +139,7 @@ export function normalizeAudit(response: unknown): { items: AuditRow[]; total: n
       status: status === undefined ? 'unknown' : String(status),
       statusLabel:
         Number.isFinite(numericStatus) && numericStatus >= 200
-          ? `${numericStatus} ${numericStatus < 400 ? '成功' : '失败'}`
+          ? `${numericStatus} ${numericStatus < 400 ? msg('成功') : msg('失败')}`
           : displayStatus(status),
       raw: event,
     }
@@ -170,6 +183,8 @@ export function auditLinkFilters(search: string) {
   return { filters, custom, ascending: get('sortAsc') === 'true' }
 }
 function AuditSearch({ search }: { search: string }) {
+  const msg = useMessage()
+
   const compact = useCompactLayout(1042)
   const [{ filters, custom, ascending }] = useState(() => auditLinkFilters(search))
   const [userName, setUserName] = useState(filters.userName)
@@ -195,14 +210,16 @@ function AuditSearch({ search }: { search: string }) {
   const dirty = JSON.stringify(auditFilterParams(draft)) !== JSON.stringify(auditFilterParams(applied)) || rangeKey !== applied.rangeKey
   const windowText =
     formatDate(new Date(bounds.startTime! * 1000).toISOString(), true) +
-    ' 至 ' +
+    (' ' + msg('至') + ' ') +
     formatDate(new Date(bounds.endTime! * 1000).toISOString(), true)
   const appliedFields = [
-    '账号 ' + (applied.userName || '全部'),
-    '资源 ' + (applied.resourceName || '全部'),
-    '操作 ' + (applied.eventName || '全部'),
-    '状态 ' + (applied.status === 'success' ? '成功' : applied.status === 'failed' ? '失败' : applied.status || '全部'),
-    '审计请求 ID ' + (applied.eventRequestId || '全部'),
+    msg('账号') + ' ' + (applied.userName || msg('全部')),
+    msg('资源') + ' ' + (applied.resourceName || msg('全部')),
+    msg('操作') + ' ' + (applied.eventName || msg('全部')),
+    msg('状态') +
+      ' ' +
+      (applied.status === 'success' ? msg('成功') : applied.status === 'failed' ? msg('失败') : applied.status || msg('全部')),
+    msg('审计请求 ID') + ' ' + (applied.eventRequestId || msg('全部')),
     ...extraKeys.filter((k) => applied.extra?.[k]?.trim()).map((k) => EXTRA_FILTERS[k] + ' ' + applied.extra![k]),
   ]
   const details = appliedFields.join(' · ')
@@ -218,24 +235,26 @@ function AuditSearch({ search }: { search: string }) {
     try {
       const preview = await auditApi.preview({ ...appliedParams, ...auditSort(sortAsc) })
       if (!Number.isFinite(preview?.total) || !Number.isFinite(preview?.exported))
-        throw new Error('无法确认导出条数，请检查审计服务是否支持预览。')
-      if (!preview.exported) throw new Error('当前范围没有可导出的审计记录')
+        throw new Error(msg('无法确认导出条数，请检查审计服务是否支持预览。'))
+      if (!preview.exported) throw new Error(msg('当前范围没有可导出的审计记录'))
       const ok = await modal.confirm({
-        title: '确认导出审计记录？',
+        title: msg('确认导出审计记录？'),
         content: (
           <>
             <p>{details}</p>
             <p>
-              {windowText} · {sortAsc ? '最早优先' : '最新优先'}
+              {windowText} · {sortAsc ? msg('最早优先') : msg('最新优先')}
             </p>
             <p>
-              命中 {preview.total} 条，将从首页开始导出 {preview.exported} 条。
+              {msg('命中')} {preview.total} {msg('条，将从首页开始导出')} {preview.exported} {msg('条。')}
             </p>
-            {preview.truncated && <Alert type="warning" message={'超出 ' + preview.limit + ' 条限制，请缩短范围分批导出。'} />}
+            {preview.truncated && (
+              <Alert type="warning" message={msg('超出') + ' ' + preview.limit + (' ' + msg('条限制，请缩短范围分批导出。'))} />
+            )}
           </>
         ),
-        okText: '下载 CSV',
-        cancelText: '返回筛选',
+        okText: msg('下载 CSV'),
+        cancelText: msg('返回筛选'),
       })
       if (!ok) return
       const response = await auditApi.export({
@@ -252,14 +271,14 @@ function AuditSearch({ search }: { search: string }) {
         contentDisposition: String(response.headers?.['content-disposition'] || ''),
         contentType: String(response.headers?.['content-type'] || ''),
       })
-      if (!csv) throw new Error('导出服务未返回可用的 CSV 内容')
+      if (!csv) throw new Error(msg('导出服务未返回可用的 CSV 内容'))
       download(
         new Blob([csv], { type: 'text/csv;charset=utf-8' }),
         auditExportFilename(String(response.headers?.['content-disposition'] || '')),
       )
       if (response.headers?.['x-audit-truncated'] === 'true')
-        void message.warning('仅导出了前 ' + response.headers?.['x-audit-exported'] + ' 条，请缩小范围后再次查询。')
-      else void message.success('CSV 已导出')
+        void message.warning(msg('仅导出了前') + ' ' + response.headers?.['x-audit-exported'] + (' ' + msg('条，请缩小范围后再次查询。')))
+      else void message.success(msg('CSV 已导出'))
     } catch (error) {
       void message.error(userFacingError(error))
     } finally {
@@ -300,7 +319,7 @@ function AuditSearch({ search }: { search: string }) {
             setBounds(windowFor(rangeKey))
           }}
         >
-          追踪请求
+          {msg('追踪请求')}
         </Button>
       </div>
     ) : (
@@ -309,7 +328,7 @@ function AuditSearch({ search }: { search: string }) {
   const statusBadge = (row: AuditRow) => <StatusBadge status={row.status}>{row.statusLabel}</StatusBadge>
   const compactColumns: TableColumnsType<AuditRow> = [
     {
-      title: '操作与来源',
+      title: msg('操作与来源'),
       key: 'event',
       render: (_, row) => (
         <div className="grid grid-cols-1 gap-1 [overflow-wrap:anywhere]">
@@ -319,20 +338,34 @@ function AuditSearch({ search }: { search: string }) {
             {statusBadge(row)}
           </div>
           <span className="text-xs text-ink-weak">{formatDate(row.timestamp, true)}</span>
-          <span>账号 {row.user}</span>
-          <span>来源 IP {row.sourceIp}</span>
-          <span>资源 {row.resource}</span>
-          <div>请求 ID {requestLink(row)}</div>
+          <span>
+            {msg('账号')} {row.user}
+          </span>
+          <span>
+            {msg('来源 IP')} {row.sourceIp}
+          </span>
+          <span>
+            {msg('资源')} {row.resource}
+          </span>
+          <div>
+            {msg('请求 ID')} {requestLink(row)}
+          </div>
         </div>
       ),
     },
   ]
   const columns: TableColumnsType<AuditRow> = [
-    { title: '账号', dataIndex: 'user', key: 'user', width: 140 },
-    { title: '时间', dataIndex: 'timestamp', key: 'timestamp', width: 178, render: (timestamp: string) => formatDate(timestamp, true) },
-    { title: '来源 IP', dataIndex: 'sourceIp', key: 'sourceIp', width: 140 },
+    { title: msg('账号'), dataIndex: 'user', key: 'user', width: 140 },
     {
-      title: '操作',
+      title: msg('时间'),
+      dataIndex: 'timestamp',
+      key: 'timestamp',
+      width: 178,
+      render: (timestamp: string) => formatDate(timestamp, true),
+    },
+    { title: msg('来源 IP'), dataIndex: 'sourceIp', key: 'sourceIp', width: 140 },
+    {
+      title: msg('操作'),
       key: 'action',
       minWidth: 180,
       render: (_value, row) => (
@@ -342,15 +375,15 @@ function AuditSearch({ search }: { search: string }) {
         </span>
       ),
     },
-    { title: '资源', dataIndex: 'resource', key: 'resource', minWidth: 240 },
+    { title: msg('资源'), dataIndex: 'resource', key: 'resource', minWidth: 240 },
     {
-      title: '状态',
+      title: msg('状态'),
       key: 'status',
       width: 120,
       render: (_value, row) => statusBadge(row),
     },
     {
-      title: '请求 ID',
+      title: msg('请求 ID'),
       dataIndex: 'id',
       key: 'id',
       minWidth: 190,
@@ -362,13 +395,13 @@ function AuditSearch({ search }: { search: string }) {
     <div>
       {holder}
       <PageHeader
-        breadcrumbs={['平台治理', '操作审计']}
-        title="操作审计"
-        description="查询平台操作事件、来源与响应状态，并按当前条件导出 CSV。"
+        breadcrumbs={[msg('平台治理'), msg('操作审计')]}
+        title={msg('操作审计')}
+        description={msg('查询平台操作事件、来源与响应状态，并按当前条件导出 CSV。')}
         actions={
           <>
             <Button icon={<Download size={14} />} disabled={!canExport} loading={exporting} onClick={() => void exportCsv()}>
-              导出 CSV
+              {msg('导出 CSV')}
             </Button>
             <Button
               icon={<RefreshCw size={14} />}
@@ -382,7 +415,7 @@ function AuditSearch({ search }: { search: string }) {
                 }
               }}
             >
-              刷新
+              {msg('刷新')}
             </Button>
           </>
         }
@@ -392,41 +425,41 @@ function AuditSearch({ search }: { search: string }) {
           className="mb-3"
           type="error"
           showIcon
-          message={query.data ? '审计数据刷新失败，当前显示同一范围上次成功加载的数据。' : '审计数据加载失败'}
-          action={<Button onClick={() => void query.refetch()}>重试</Button>}
+          message={query.data ? msg('审计数据刷新失败，当前显示同一范围上次成功加载的数据。') : msg('审计数据加载失败')}
+          action={<Button onClick={() => void query.refetch()}>{msg('重试')}</Button>}
           description={userFacingError(query.error)}
         />
       ) : null}
       <Panel className="mb-4">
         <PanelBody>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            <Field label="账号">
-              <Input value={userName} onChange={(event) => setUserName(event.target.value)} placeholder="操作用户账号" />
+            <Field label={msg('账号')}>
+              <Input value={userName} onChange={(event) => setUserName(event.target.value)} placeholder={msg('操作用户账号')} />
             </Field>
-            <Field label="资源名称">
-              <Input value={resourceName} onChange={(event) => setResourceName(event.target.value)} placeholder="资源名称关键词" />
+            <Field label={msg('资源名称')}>
+              <Input value={resourceName} onChange={(event) => setResourceName(event.target.value)} placeholder={msg('资源名称关键词')} />
             </Field>
-            <Field label="操作">
-              <Input value={eventName} onChange={(event) => setEventName(event.target.value)} placeholder="操作名称关键词" />
+            <Field label={msg('操作')}>
+              <Input value={eventName} onChange={(event) => setEventName(event.target.value)} placeholder={msg('操作名称关键词')} />
             </Field>
-            <Field label="审计请求 ID">
-              <Input value={eventRequestId} onChange={(e) => setRequestId(e.target.value)} placeholder="输入完整请求 ID" />
+            <Field label={msg('审计请求 ID')}>
+              <Input value={eventRequestId} onChange={(e) => setRequestId(e.target.value)} placeholder={msg('输入完整请求 ID')} />
             </Field>
-            <Field label="状态">
+            <Field label={msg('状态')}>
               <Select
                 allowClear
                 value={status}
-                placeholder="全部状态"
+                placeholder={msg('全部状态')}
                 options={[
                   {
-                    label: '结果类别',
+                    label: msg('结果类别'),
                     options: [
-                      { label: '成功（200–399）', value: 'success' },
-                      { label: '失败（400 及以上）', value: 'failed' },
+                      { label: msg('成功（200–399）'), value: 'success' },
+                      { label: msg('失败（400 及以上）'), value: 'failed' },
                     ],
                   },
                   {
-                    label: 'HTTP 状态码',
+                    label: msg('HTTP 状态码'),
                     options: [200, 201, 202, 204, 301, 302, 400, 401, 403, 404, 409, 422, 429, 500, 502, 503, 504].map((code) => ({
                       value: String(code),
                       label: String(code),
@@ -436,33 +469,33 @@ function AuditSearch({ search }: { search: string }) {
                 onChange={setStatus}
               />
             </Field>
-            <Field label="时间范围">
+            <Field label={msg('时间范围')}>
               <Select
                 value={rangeKey}
                 options={[
                   ...AUDIT_RANGES.map((entry) => ({ label: entry.label, value: entry.key })),
-                  ...(custom ? [{ label: '链接指定时段', value: 'custom' }] : []),
+                  ...(custom ? [{ label: msg('链接指定时段'), value: 'custom' }] : []),
                 ]}
                 onChange={setRangeKey}
               />
             </Field>
             <div className="col-span-full flex flex-wrap items-center gap-2">
               <Button icon={<Search size={14} />} type="primary" onClick={submit}>
-                查询
+                {msg('查询')}
               </Button>
-              <Button onClick={reset}>重置</Button>
+              <Button onClick={reset}>{msg('重置')}</Button>
               <Button
                 onClick={() => {
                   setSortAsc((v) => !v)
                   setPage(1)
                 }}
               >
-                {sortAsc ? '切换为最新优先' : '切换为最早优先'}
+                {sortAsc ? msg('切换为最新优先') : msg('切换为最早优先')}
               </Button>
             </div>
           </div>
           <details className="my-3" open={Object.keys(applied.extra ?? {}).length > 0}>
-            <summary className="cursor-pointer">助手与来源筛选</summary>
+            <summary className="cursor-pointer">{msg('助手与来源筛选')}</summary>
             <div className="mt-2 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
               {extraKeys.map((k) => (
                 <Field key={k} label={EXTRA_FILTERS[k]}>
@@ -475,17 +508,17 @@ function AuditSearch({ search }: { search: string }) {
               ))}
             </div>
           </details>
-          {dirty && <Alert type="warning" message="筛选有待应用的修改。请点击查询后再导出。" />}
+          {dirty && <Alert type="warning" message={msg('筛选有待应用的修改。请点击查询后再导出。')} />}
           <div className="mt-3 grid grid-cols-1 gap-1 text-xs leading-5 text-ink-weak [overflow-wrap:anywhere]">
             <div className="flex flex-wrap gap-x-3">
-              <strong className="text-ink">已应用</strong>
+              <strong className="text-ink">{msg('已应用')}</strong>
               {appliedFields.map((field) => (
                 <span key={field}>{field}</span>
               ))}
             </div>
             <div className="flex flex-wrap gap-x-3">
               <span className="text-balance">{windowText}</span>
-              <span>{sortAsc ? '当前最早优先' : '当前最新优先'}</span>
+              <span>{sortAsc ? msg('当前最早优先') : msg('当前最新优先')}</span>
             </div>
           </div>
         </PanelBody>
@@ -493,8 +526,12 @@ function AuditSearch({ search }: { search: string }) {
       {(!query.isError || query.data) && (
         <Panel>
           <PanelToolbar
-            start={<SectionTitle>审计事件</SectionTitle>}
-            end={<Typography.Text type="secondary">共 {query.data?.total ?? 0} 条记录</Typography.Text>}
+            start={<SectionTitle>{msg('审计事件')}</SectionTitle>}
+            end={
+              <Typography.Text type="secondary">
+                {msg('共')} {query.data?.total ?? 0} {msg('条记录')}
+              </Typography.Text>
+            }
           />
           <Table
             rowKey="id"
@@ -517,7 +554,7 @@ function AuditSearch({ search }: { search: string }) {
                 setPageSize(nextSize)
               },
             }}
-            locale={{ emptyText: '当前筛选条件下没有审计记录' }}
+            locale={{ emptyText: msg('当前筛选条件下没有审计记录') }}
           />
         </Panel>
       )}

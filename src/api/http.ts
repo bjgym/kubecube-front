@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import axios, { AxiosError, type AxiosRequestConfig, type AxiosResponse } from 'axios'
 import { message } from 'antd'
 import { storage } from '@/utils/storage'
@@ -44,17 +45,17 @@ function isHtmlDocument(value: string): boolean {
 
 function gatewayMessage(error: AxiosError): string {
   const status = error.response?.status
-  if (status === 502 || status === 503 || status === 504) return `服务暂时不可用（HTTP ${status}），请稍后重试`
-  return status ? `服务返回了异常页面（HTTP ${status}），请稍后重试` : '服务返回了异常响应，请稍后重试'
+  if (status === 502 || status === 503 || status === 504) return msg('服务暂时不可用（HTTP {{0}}），请稍后重试', status)
+  return status ? msg('服务返回了异常页面（HTTP {{0}}），请稍后重试', status) : msg('服务返回了异常响应，请稍后重试')
 }
 
 function errorMessage(error: AxiosError): string {
   const data = error.response?.data as { message?: string } | string | undefined
   if (typeof data === 'string' && data) return isHtmlDocument(data) ? gatewayMessage(error) : data
   if (data && typeof data === 'object' && data.message) return isHtmlDocument(data.message) ? gatewayMessage(error) : data.message
-  if (error.code === 'ECONNABORTED') return '请求超时，请检查网络后重试'
-  if (!error.response) return '无法连接服务，请检查网络或后端服务状态'
-  return error.message || '请求失败，请稍后重试'
+  if (error.code === 'ECONNABORTED') return msg('请求超时，请检查网络后重试')
+  if (!error.response) return msg('无法连接服务，请检查网络或后端服务状态')
+  return error.message || msg('请求失败，请稍后重试')
 }
 
 http.interceptors.response.use(undefined, (error: AxiosError) => {
@@ -71,7 +72,7 @@ http.interceptors.response.use(undefined, (error: AxiosError) => {
       window.dispatchEvent(new CustomEvent('kubecube:unauthorized', { detail: current }))
     }
   } else if (!config?.noAlert && !config?.silent) {
-    const text = status === 403 ? '您没有执行此操作的权限，请联系管理员' : errorMessage(error)
+    const text = status === 403 ? msg('您没有执行此操作的权限，请联系管理员') : errorMessage(error)
     void message.error(text)
   }
 

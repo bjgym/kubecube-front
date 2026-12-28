@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { RoleIdentities } from '@/types/api'
 
 /**
@@ -26,13 +27,13 @@ export interface PlatformLanding {
  * identity lands on the directory rather than a page it cannot open.
  */
 export function platformLanding(roles: RoleIdentities): PlatformLanding | null {
-  if (roles.platformAdmin) return { path: '/platform/user/list', reason: '平台管理员：先管理平台账号' }
-  if (roles.tenantAdmin) return { path: '/platform/tenant/tenant', reason: '租户管理员：先管理租户与项目' }
-  if (roles.projectAdmin) return { path: '/platform/tenant/project', reason: '项目管理员：先管理所属项目' }
+  if (roles.platformAdmin) return { path: '/platform/user/list', reason: msg('平台管理员：先管理平台账号') }
+  if (roles.tenantAdmin) return { path: '/platform/tenant/tenant', reason: msg('租户管理员：先管理租户与项目') }
+  if (roles.projectAdmin) return { path: '/platform/tenant/project', reason: msg('项目管理员：先管理所属项目') }
   // A reviewer sees the permission-request queue, which lives in the
   // application centre, not on a platform page; it is the one identity that is
   // sent elsewhere on purpose.
-  if (roles.reviewer) return { path: '/control/agent/approvals', reason: '审批人：先处理权限申请' }
+  if (roles.reviewer) return { path: '/control/agent/approvals', reason: msg('审批人：先处理权限申请') }
   return null
 }
 

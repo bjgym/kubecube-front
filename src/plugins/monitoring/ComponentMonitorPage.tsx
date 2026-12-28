@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Input, Select, Typography } from 'antd'
 import { RefreshCw, Search } from 'lucide-react'
@@ -25,6 +26,8 @@ async function loadComponentDashboards(cluster: string): Promise<KubeResource[]>
 }
 
 export function ComponentMonitorPage() {
+  const msg = useMessage()
+
   const scope = useScopeState()
   const compact = useCompactLayout(760)
   const queryClient = useQueryClient()
@@ -71,22 +74,22 @@ export function ComponentMonitorPage() {
   return (
     <div>
       <PageHeader
-        breadcrumbs={['平台治理', '监控']}
-        title="组件监控"
-        description="查看 KubeCube 监控组件 Dashboard 与 Prometheus 指标。"
+        breadcrumbs={[msg('平台治理'), msg('监控')]}
+        title={msg('组件监控')}
+        description={msg('查看 KubeCube 监控组件 Dashboard 与 Prometheus 指标。')}
         actions={
           <>
             <Select
               className="w-[190px] max-w-full"
-              aria-label="选择管控集群"
+              aria-label={msg('选择管控集群')}
               value={targetCluster || undefined}
-              placeholder="选择管控集群"
+              placeholder={msg('选择管控集群')}
               options={clusters.map((item) => clusterTargetOption(item, item.clusterDisplayName || item.clusterName))}
               onChange={setCluster}
               popupMatchSelectWidth={false}
             />
             <Button icon={<RefreshCw size={14} />} loading={refreshing} onClick={() => void refresh()}>
-              刷新
+              {msg('刷新')}
             </Button>
           </>
         }
@@ -94,7 +97,7 @@ export function ComponentMonitorPage() {
       {dashboardsQuery.isError ? (
         <div className="mb-3">
           <ErrorState
-            title="组件监控数据加载失败"
+            title={msg('组件监控数据加载失败')}
             description={userFacingError(dashboardsQuery.error)}
             onRetry={() => void dashboardsQuery.refetch()}
           />
@@ -105,27 +108,29 @@ export function ComponentMonitorPage() {
           <div className={compact ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-[minmax(0,320px)_minmax(0,1fr)_auto] items-center gap-3'}>
             <Input
               prefix={<Search size={14} />}
-              placeholder="搜索组件"
+              placeholder={msg('搜索组件')}
               value={keyword}
               onChange={(event) => setKeyword(event.target.value)}
             />
             <Select
               className="w-full min-w-0"
-              aria-label="选择组件 Dashboard"
+              aria-label={msg('选择组件 Dashboard')}
               disabled={!filtered.length}
               value={active?.metadata.name}
-              placeholder="选择组件 Dashboard"
+              placeholder={msg('选择组件 Dashboard')}
               options={filtered.map((dashboard) => ({
                 label: String(record(dashboard.spec).title || dashboard.metadata.name),
                 value: dashboard.metadata.name,
               }))}
               onChange={setSelected}
             />
-            <Typography.Text type="secondary">{filtered.length} 个 Dashboard</Typography.Text>
+            <Typography.Text type="secondary">
+              {filtered.length} {msg('个 Dashboard')}
+            </Typography.Text>
           </div>
           {active ? (
             <div className="mt-2 text-xs text-ink-weak [overflow-wrap:anywhere]">
-              {String(record(active.spec).description || '当前看板')} · {active.metadata.name}
+              {String(record(active.spec).description || msg('当前看板'))} · {active.metadata.name}
             </div>
           ) : null}
         </PanelBody>
@@ -155,9 +160,9 @@ export function ComponentMonitorPage() {
         <Panel>
           <PanelBody className="grid min-h-[260px] place-items-center">
             {dashboardsQuery.isLoading ? (
-              <LoadingState text="正在加载组件 Dashboard" />
+              <LoadingState text={msg('正在加载组件 Dashboard')} />
             ) : (
-              <EmptyState text={keyword ? '没有匹配的组件，请修改搜索词' : '暂无组件 Dashboard'} />
+              <EmptyState text={keyword ? msg('没有匹配的组件，请修改搜索词') : msg('暂无组件 Dashboard')} />
             )}
           </PanelBody>
         </Panel>

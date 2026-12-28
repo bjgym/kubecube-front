@@ -2,6 +2,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import i18next, { type i18n as I18nInstance } from 'i18next'
 import { initReactI18next } from 'react-i18next'
 import en from './locales/en.json'
+import messages from './locales/messages.en.json'
 import zhHans from './locales/zh-Hans.json'
 
 export type Locale = 'zh-Hans' | 'en'
@@ -11,7 +12,7 @@ export const LOCALE_STORAGE_KEY = 'kubecube-cordis.locale'
 
 const resources = {
   'zh-Hans': { translation: zhHans },
-  en: { translation: en },
+  en: { translation: en, messages },
 } as const
 
 function detectLocale(): Locale {

@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Form, Input, Modal, Select, message } from 'antd'
 import { useState } from 'react'
@@ -7,6 +8,8 @@ import { aiEnvironmentQueryKey, aiEnvironmentTtlChoices } from '@/domain/agent-e
 import { dnsHint, dnsLabel, errorMessage } from '../domain/helpers'
 
 export function AIEnvironmentDialog({ cluster, namespaces, onClose }: { cluster: string; namespaces: string[]; onClose: () => void }) {
+  const msg = useMessage()
+
   const queryClient = useQueryClient()
   const [namespace, setNamespace] = useState(namespaces.length === 1 ? namespaces[0] : '')
   const [name, setName] = useState('')
@@ -38,14 +41,15 @@ export function AIEnvironmentDialog({ cluster, namespaces, onClose }: { cluster:
         ? item.value === modelKey
         : !template.model_required && item.provider_id === template.llm_provider_id && item.model === template.llm_model,
     )
-  const modelHint = model && modelKey ? '手动选择' : template?.model_hint || (model ? '使用默认模型' : '请选择当前空间可用的模型。')
+  const modelHint =
+    model && modelKey ? msg('手动选择') : template?.model_hint || (model ? msg('使用默认模型') : msg('请选择当前空间可用的模型。'))
   const choices = data ? aiEnvironmentTtlChoices(data.maxTTLSeconds, data.unlimitedAllowed === true) : []
   const defaultDuration =
     data && template ? Math.min(template.default_ttl_minutes * 60 || data.defaultTTLSeconds, data.maxTTLSeconds) : undefined
   // A template may define a lifetime outside the standard presets.
   for (const seconds of [defaultDuration, duration]) {
     if (data && seconds && seconds > 0 && seconds <= data.maxTTLSeconds && !choices.some((item) => item.seconds === seconds)) {
-      choices.unshift({ seconds, label: `${seconds / 60} 分钟` })
+      choices.unshift({ seconds, label: msg('{{0}} 分钟', seconds / 60) })
     }
   }
   const ttlSeconds = choices.find((choice) => choice.seconds === (duration ?? defaultDuration))?.seconds
@@ -55,7 +59,7 @@ export function AIEnvironmentDialog({ cluster, namespaces, onClose }: { cluster:
     mutationFn: (input: Parameters<typeof createAIEnvironment>[0]) => createAIEnvironment(input),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: aiEnvironmentQueryKey(cluster, namespace) })
-      void message.success('正在准备 AI 工作环境')
+      void message.success(msg('正在准备 AI 工作环境'))
       onClose()
     },
     onError: (error) => void message.error(errorMessage(error)),
@@ -76,11 +80,11 @@ export function AIEnvironmentDialog({ cluster, namespaces, onClose }: { cluster:
   return (
     <Modal
       open
-      title="新建 AI 工作环境"
+      title={msg('新建 AI 工作环境')}
       onCancel={onClose}
       onOk={submit}
-      okText="创建"
-      cancelText="取消"
+      okText={msg('创建')}
+      cancelText={msg('取消')}
       confirmLoading={create.isPending}
       okButtonProps={{ disabled: !canCreate }}
       data-test="ai-environment-dialog"
@@ -88,36 +92,36 @@ export function AIEnvironmentDialog({ cluster, namespaces, onClose }: { cluster:
       <Form layout="vertical" disabled={create.isPending} onFinish={submit}>
         <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-weak">
           <span>
-            集群 <strong>{cluster}</strong>
+            {msg('集群')} <strong>{cluster}</strong>
           </span>
           {namespaces.length === 1 ? (
             <span>
-              命名空间 <strong>{namespace}</strong>
+              {msg('命名空间')} <strong>{namespace}</strong>
             </span>
           ) : null}
         </div>
         <Form.Item
-          label="环境名称"
+          label={msg('环境名称')}
           htmlFor="ai-environment-name"
           required
           validateStatus={name && !validName ? 'error' : undefined}
-          help={name && !validName ? dnsHint : undefined}
+          help={name && !validName ? msg(dnsHint) : undefined}
         >
           <Input
             id="ai-environment-name"
-            aria-label="环境名称"
+            aria-label={msg('环境名称')}
             data-test="ai-environment-name"
             value={name}
-            placeholder="例如 ai-dev"
+            placeholder={msg('例如 ai-dev')}
             onChange={(event) => setName(event.target.value)}
           />
         </Form.Item>
         {namespaces.length > 1 ? (
-          <Form.Item label="命名空间" htmlFor="ai-environment-namespace" required>
+          <Form.Item label={msg('命名空间')} htmlFor="ai-environment-namespace" required>
             <Select
               id="ai-environment-namespace"
               value={namespace || undefined}
-              placeholder="请选择命名空间"
+              placeholder={msg('请选择命名空间')}
               options={namespaces.map((value) => ({ value, label: value }))}
               onChange={(value) => {
                 setNamespace(value)
@@ -133,11 +137,11 @@ export function AIEnvironmentDialog({ cluster, namespaces, onClose }: { cluster:
             type="error"
             showIcon
             className="mb-4"
-            title={denied ? '当前空间无法创建 AI 工作环境' : '无法加载创建选项'}
+            title={denied ? msg('当前空间无法创建 AI 工作环境') : msg('无法加载创建选项')}
             description={errorMessage(options.error)}
             action={
               <Button size="small" loading={options.isFetching} onClick={() => void options.refetch()}>
-                重试
+                {msg('重试')}
               </Button>
             }
           />
@@ -146,32 +150,34 @@ export function AIEnvironmentDialog({ cluster, namespaces, onClose }: { cluster:
             type="warning"
             showIcon
             className="mb-4"
-            title="暂无可用的运行时模板"
+            title={msg('暂无可用的运行时模板')}
             description={
               templates.length
-                ? [...new Set(templates.map((item) => item.disabled_reason))].join('。')
-                : '请联系管理员为当前空间配置运行时模板。'
+                ? [...new Set(templates.map((item) => item.disabled_reason))].join(msg('。'))
+                : msg('请联系管理员为当前空间配置运行时模板。')
             }
           />
         ) : null}
         <Form.Item
-          label="运行时模板"
+          label={msg('运行时模板')}
           htmlFor="ai-environment-template"
           required
           extra={
             template ? (
               <div className="mt-1 flex flex-col gap-1 break-all text-xs text-ink-weak">
                 {template.description ? <div>{template.description}</div> : null}
-                <div>镜像 {template.runtime_image}</div>
-                {template.browser_enabled ? <div>已启用浏览器</div> : null}
+                <div>
+                  {msg('镜像')} {template.runtime_image}
+                </div>
+                {template.browser_enabled ? <div>{msg('已启用浏览器')}</div> : null}
               </div>
             ) : undefined
           }
         >
           <Select
             id="ai-environment-template"
-            aria-label="运行时模板"
-            placeholder={namespace ? '请选择运行时模板' : '请先选择命名空间'}
+            aria-label={msg('运行时模板')}
+            placeholder={namespace ? msg('请选择运行时模板') : msg('请先选择命名空间')}
             value={template?.id}
             loading={options.isFetching}
             disabled={!templates.length || create.isPending}
@@ -186,11 +192,16 @@ export function AIEnvironmentDialog({ cluster, namespaces, onClose }: { cluster:
             }}
           />
         </Form.Item>
-        <Form.Item label="运行模型" htmlFor="ai-environment-model" required extra={template && models.length ? modelHint : undefined}>
+        <Form.Item
+          label={msg('运行模型')}
+          htmlFor="ai-environment-model"
+          required
+          extra={template && models.length ? modelHint : undefined}
+        >
           <Select
             id="ai-environment-model"
-            aria-label="运行模型"
-            placeholder={template ? '请选择运行模型' : '请先选择运行时模板'}
+            aria-label={msg('运行模型')}
+            placeholder={template ? msg('请选择运行模型') : msg('请先选择运行时模板')}
             value={model?.value}
             showSearch={{ optionFilterProp: 'label' }}
             disabled={!template || !models.length || create.isPending}
@@ -203,21 +214,21 @@ export function AIEnvironmentDialog({ cluster, namespaces, onClose }: { cluster:
             type="warning"
             showIcon
             className="mb-4"
-            title="当前空间暂无可用模型"
-            description="请联系管理员在「LLM配置」中为当前空间启用模型。"
+            title={msg('当前空间暂无可用模型')}
+            description={msg('请联系管理员在「LLM配置」中为当前空间启用模型。')}
           />
         ) : null}
         <Form.Item
-          label="有效期"
+          label={msg('有效期')}
           htmlFor="ai-environment-ttl"
           required
-          extra={ttlSeconds && ttlSeconds > 0 ? '到期后自动停用并回收运行环境。' : undefined}
+          extra={ttlSeconds && ttlSeconds > 0 ? msg('到期后自动停用并回收运行环境。') : undefined}
         >
           <Select
             id="ai-environment-ttl"
             value={ttlSeconds}
             loading={options.isLoading}
-            placeholder="请先选择运行时模板"
+            placeholder={msg('请先选择运行时模板')}
             disabled={!template || create.isPending}
             options={choices.map((choice) => ({ value: choice.seconds, label: choice.label }))}
             onChange={setDuration}

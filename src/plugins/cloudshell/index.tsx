@@ -1,3 +1,4 @@
+import { msg as sessionMessage, useMessage } from '@/shell/i18n/messages'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Button, Drawer, Space, Typography } from 'antd'
 import { RefreshCw, TerminalSquare } from 'lucide-react'
@@ -55,6 +56,8 @@ function CloudShellSession({
   controller: ReturnType<typeof createOverlayController<ShellPayload>>
   session: Required<Pick<ShellPayload, 'cluster' | 'namespace' | 'pod' | 'container'>>
 }) {
+  const msg = useMessage()
+
   const hostRef = useRef<HTMLDivElement>(null)
   const [status, setStatus] = useState<Status>('connecting')
   // Set when the drawer is closed on purpose, so the socket's close handler
@@ -101,7 +104,7 @@ function CloudShellSession({
       setStatus('connecting')
       setError('')
       try {
-        if (!session.cluster) throw new Error('请先选择集群')
+        if (!session.cluster) throw new Error(sessionMessage('请先选择集群'))
         const [xterm, fitModule, socketModule] = await Promise.all([
           import('@xterm/xterm'),
           import('@xterm/addon-fit'),
@@ -110,7 +113,7 @@ function CloudShellSession({
         ])
         if (cancelled) return
         const container = hostRef.current
-        if (!container) throw new Error('终端容器尚未就绪')
+        if (!container) throw new Error(sessionMessage('终端容器尚未就绪'))
         terminal = new xterm.Terminal({
           cursorBlink: true,
           fontSize: 13,
@@ -136,7 +139,7 @@ function CloudShellSession({
           : await webconsoleApi.cloudShell(session.cluster, ctx.auth.user?.AccountId)
         if (cancelled) return
         const id = sessionId(response)
-        if (!id) throw new Error('WebConsole 未返回会话 ID')
+        if (!id) throw new Error(sessionMessage('WebConsole 未返回会话 ID'))
 
         const SockJS = socketModule.default as unknown as new (url: string) => SocketLike
         socket = new SockJS(`/webconsole/api/sockjs?${encodeURIComponent(id)}`)
@@ -208,7 +211,7 @@ function CloudShellSession({
       title={
         <Space wrap>
           <TerminalSquare size={16} />
-          <span>{session.pod ? '容器终端' : 'Cloud Shell'}</span>
+          <span>{session.pod ? msg('容器终端') : 'Cloud Shell'}</span>
           <Typography.Text type="secondary" className="!text-xs">
             {[session.cluster, session.namespace, session.pod, session.container].filter(Boolean).join(' / ')}
           </Typography.Text>
@@ -234,7 +237,7 @@ function CloudShellSession({
               setGeneration((value) => value + 1)
             }}
           >
-            重新连接
+            {msg('重新连接')}
           </Button>
           <Button
             size="small"
@@ -243,7 +246,7 @@ function CloudShellSession({
               controller.close()
             }}
           >
-            关闭
+            {msg('关闭')}
           </Button>
         </Space>
       }
@@ -257,9 +260,10 @@ function CloudShellSession({
         ) : null}
         <div className="terminal-drawer-host" ref={hostRef} />
         <div className="terminal-drawer-footer">
-          <span>Ctrl + C 中断命令 · Ctrl + L 清屏</span>
+          <span>{msg('Ctrl + C 中断命令 · Ctrl + L 清屏')}</span>
           <span>
-            {attempt ? '自动重连 ' + attempt + '/' + SHELL_RETRIES + ' · ' : ''}关闭或断线后原命令结果未知，请先核对任务状态再执行。
+            {attempt ? msg('自动重连') + ' ' + attempt + '/' + SHELL_RETRIES + ' · ' : ''}
+            {msg('关闭或断线后原命令结果未知，请先核对任务状态再执行。')}
           </span>
         </div>
       </div>

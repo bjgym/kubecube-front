@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import type { ResourceConfig } from '@/config/resources'
 import { buildBaseResource, newResourceFormBase, resourceFormBase } from '@/domain/resource-editor/shared'
 import type { ResourceFormBase } from '@/domain/resource-editor/types'
@@ -7,7 +8,7 @@ import { mergeIngressSpec, type IngressRuleForm, type IngressTlsForm } from '@/d
 import { containerToForm, newContainer, podFormFromSpec, type ContainerForm, type WorkloadPodForm } from '@/domain/workload'
 import { buildWorkloadSpec, isWorkloadKey } from '@/domain/workload-spec'
 import { validBackendPort } from './service'
-import { logConfigFormFromResource, logConfigSpec, logConfigProblem } from '@/domain/logconfig-form'
+import { logConfigFormFromResource, logConfigSpec, logConfigIssue } from '@/domain/logconfig-form'
 import type { LogConfigForm } from '@/domain/logconfig-form'
 import type { KubeResource } from '@/types/api'
 import { applyFormChanges } from './resource-draft'
@@ -200,14 +201,14 @@ function buildGuidedResource(
 }
 export function readEditorSource(config: ResourceConfig, content: string, namespace: string, existing?: KubeResource) {
   const value = fromYAML<KubeResource>(content)
-  if (!value?.metadata?.name || typeof value.metadata.name !== 'string') throw new Error('资源必须包含 metadata.name')
+  if (!value?.metadata?.name || typeof value.metadata.name !== 'string') throw new Error(msg('资源必须包含 metadata.name'))
   if (existing) return validateObjectEdit(existing, value)
   const version = config.group ? config.group + '/' + config.version : config.version
   if (value.kind !== config.kind || value.apiVersion !== version)
-    throw new Error('需要 ' + version + ' 的 ' + config.kind + ' 对象，其他类型请通过 YAML 创建入口提交')
+    throw new Error(msg('需要 {{0}} 的 {{1}} 对象，其他类型请通过 YAML 创建入口提交', version, config.kind))
   if (config.namespaced) {
     if (!namespace || (value.metadata.namespace && value.metadata.namespace !== namespace))
-      throw new Error('命名空间与当前空间不一致，请核对目标')
+      throw new Error(msg('命名空间与当前空间不一致，请核对目标'))
     value.metadata.namespace = namespace
   }
   return value
@@ -232,40 +233,29 @@ export function formObject(config: ResourceConfig, state: GuideState, source?: K
 
 export function rowProblem(rows: Array<{ key: string }>, index: number) {
   const key = rows[index]?.key
-  if (!key || !/^[A-Za-z0-9._-]+$/.test(key) || key === '.' || key.startsWith('..')) return '请填写有效的键名'
-  if (rows.some((row, i) => i !== index && row.key === key)) return '键名重复，不能覆盖另一行'
+  if (!key || !/^[A-Za-z0-9._-]+$/.test(key) || key === '.' || key.startsWith('..')) return msg('请填写有效的键名')
+  if (rows.some((row, i) => i !== index && row.key === key)) return msg('键名重复，不能覆盖另一行')
 }
 export function guideIssue(config: ResourceConfig, state: GuideState, source?: KubeResource): GuideIssue | undefined {
   const name = state.base.name
   if (!/^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/.test(name) || name.length > 253 || name.includes('..'))
-    return { message: '资源名称需为合法的小写 DNS 名称', target: 'resource-name' }
+    return { message: msg('资源名称需为合法的小写 DNS 名称'), target: 'resource-name' }
   for (const [type, rows] of [
     ['resource', state.base.labels],
     ['pod', state.podLabels],
   ] as const) {
     if (rows.some((v, i) => !v.key.trim() || rows.findIndex((item) => item.key === v.key) !== i))
-      return { message: '标签键不能为空或重复', target: type + '-labels' }
+      return { message: msg('标签键不能为空或重复'), target: type + '-labels' }
   }
   if (config.key === 'logconfigs') {
-    const message = logConfigProblem(state.logConfig)
-    if (message)
-      return {
-        message,
-        target: message.includes('路径')
-          ? 'log-file'
-          : message.includes('正则')
-            ? 'log-pattern'
-            : message.includes('时长')
-              ? 'log-duration'
-              : 'log-fields',
-      }
+    return logConfigIssue(state.logConfig) ?? undefined
   }
   if (config.key === 'services' && state.service) {
     const svc = state.service
     if (svc.serviceType === 'ExternalName') {
-      if (!svc.serviceExternalName.trim()) return { message: '请填写 ExternalName 对应的 DNS 名称', target: 'external-name' }
+      if (!svc.serviceExternalName.trim()) return { message: msg('请填写 ExternalName 对应的 DNS 名称'), target: 'external-name' }
     } else {
-      if (!svc.servicePorts.length) return { message: '请至少配置一条服务端口映射', target: 'add-port' }
+      if (!svc.servicePorts.length) return { message: msg('请至少配置一条服务端口映射'), target: 'add-port' }
       for (const [i, p] of svc.servicePorts.entries()) {
         if (
           !validBackendPort(p.port) ||
@@ -276,7 +266,7 @@ export function guideIssue(config: ResourceConfig, state: GuideState, source?: K
           )
         )
           return {
-            message: '映射第 ' + (i + 1) + ' 行需填写独立端口名称、1–65535 服务端口和有效的数字或命名目标端口',
+            message: msg('映射第 {{0}} 行需填写独立端口名称、1–65535 服务端口和有效的数字或命名目标端口', i + 1),
             target: 'service-port-' + i,
           }
       }
@@ -291,28 +281,28 @@ export function guideIssue(config: ResourceConfig, state: GuideState, source?: K
           (!path.path.startsWith('/') && path.pathType !== 'ImplementationSpecific')
         )
           return {
-            message: '规则 ' + (i + 1) + ' 第 ' + (j + 1) + ' 条路径需补全服务和命名或数字端口，路径以 / 开头',
+            message: msg('规则 {{0}} 第 {{1}} 条路径需补全服务和命名或数字端口，路径以 / 开头', i + 1, j + 1),
             target: 'route-' + i + '-' + j,
           }
     }
     const missing = state.ingress.tls.findIndex((tls) => tls.hosts.trim() && !tls.secretName.trim())
-    if (missing >= 0) return { message: 'TLS 第 ' + (missing + 1) + ' 行缺少证书', target: 'tls-' + missing }
+    if (missing >= 0) return { message: msg('TLS 第 {{0}} 行缺少证书', missing + 1), target: 'tls-' + missing }
   }
   if (config.key === 'persistentvolumeclaims' && !/^\d+(?:\.\d+)?(?:[EPTGMK]i?|[mk])?$/.test(state.pvc.storage))
-    return { message: '请填写存储容量，如 20Gi', target: 'pvc-storage' }
+    return { message: msg('请填写存储容量，如 20Gi'), target: 'pvc-storage' }
   if (config.key === 'configmaps' || (config.key === 'secrets' && state.secret?.secretType === 'Opaque')) {
     const rows = config.key === 'secrets' ? state.secret!.data : state.data
     for (const [i, row] of rows.entries()) {
       const error = rowProblem(rows, i)
-      if (error) return { message: '第 ' + (i + 1) + ' 行' + error, target: 'data-' + i }
+      if (error) return { message: msg('第 {{0}} 行{{1}}', i + 1, error), target: 'data-' + i }
       if ('intent' in row && row.intent === 'replace' && !row.value)
-        return { message: '替换值不能为空，如需空值请选择置空', target: 'replacement-' + i }
+        return { message: msg('替换值不能为空，如需空值请选择置空'), target: 'replacement-' + i }
     }
   }
   if (config.key === 'secrets' && state.secret) {
     const s = state.secret
     if (s.secretType === 'kubernetes.io/tls' && (!source || s.tlsMode === 'replace') && (!s.tlsCrt.trim() || !s.tlsKey.trim()))
-      return { message: '请输入完整证书与私钥', target: 'tls-crt' }
+      return { message: msg('请输入完整证书与私钥'), target: 'tls-crt' }
     if (s.secretType === 'kubernetes.io/dockerconfigjson' && !s.registryUnsupported) {
       const server = s.registryServer.trim()
       if (
@@ -321,7 +311,7 @@ export function guideIssue(config: ResourceConfig, state: GuideState, source?: K
         !s.registryUsername ||
         !s.registryPassword
       )
-        return { message: '请填写唯一仓库地址、用户名和密码', target: 'registry-server' }
+        return { message: msg('请填写唯一仓库地址、用户名和密码'), target: 'registry-server' }
     }
   }
   if (isWorkloadKey(config.key)) {
@@ -330,10 +320,10 @@ export function guideIssue(config: ResourceConfig, state: GuideState, source?: K
       !cronPreview(state.schedule, record(source?.spec).timeZone) &&
       record(source?.spec).schedule !== state.schedule
     )
-      return { message: '请输入有效的五段 Cron 表达式，如 0 2 * * *', target: 'schedule' }
+      return { message: msg('请输入有效的五段 Cron 表达式，如 0 2 * * *'), target: 'schedule' }
     const selector = record(state.selector).matchLabels
     if (selector && Object.entries(selector).some(([key, value]) => !state.podLabels.some((row) => row.key === key && row.value === value)))
-      return { message: 'Pod 标签必须匹配工作负载的选择器', target: 'pod-labels' }
+      return { message: msg('Pod 标签必须匹配工作负载的选择器'), target: 'pod-labels' }
     return workloadIssue(config.key, state.containers, state.pod)
   }
 }

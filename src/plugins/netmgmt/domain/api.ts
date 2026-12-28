@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 // Same-origin API client (implementation plan §9.5). The component never sees a token: the
 // browser sends the HttpOnly session cookie, `credentials: 'same-origin'` keeps it on this
 // origin, and every mutating request carries the two headers the backend requires. Errors
@@ -132,7 +133,7 @@ async function requestRaw(
   try {
     return JSON.parse(text) as unknown
   } catch {
-    throw new ApiError(response.status, 'UPSTREAM_HEADER_INVALID', '服务返回了非 JSON 响应，无法安全解释', {})
+    throw new ApiError(response.status, 'UPSTREAM_HEADER_INVALID', msg('服务返回了非 JSON 响应，无法安全解释'), {})
   }
 }
 
@@ -148,7 +149,7 @@ async function errorFromResponse(response: Response): Promise<ApiError> {
   const write = typeof body?.writeState === 'string' ? body : undefined
   const rawReason = body?.reason || write?.details?.reason
   const reason = typeof rawReason === 'string' && rawReason ? rawReason : 'HTTP_ERROR'
-  const message = typeof body?.message === 'string' && body.message ? body.message : `请求失败（HTTP ${response.status}）`
+  const message = typeof body?.message === 'string' && body.message ? body.message : msg('请求失败（HTTP {{0}}）', response.status)
   const rawDetails = write ?? body?.details
   const details = rawDetails !== null && typeof rawDetails === 'object' ? (rawDetails as Record<string, unknown>) : {}
   return new ApiError(response.status, reason, message, details)

@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Modal } from 'antd'
 import { PolicyReader } from './PolicyReader'
@@ -30,10 +31,12 @@ export function PolicyDialog({
   onDiagnose,
   onEdit,
   onDelete,
-  editLabel = '编辑并预览',
+  editLabel = msg('编辑并预览'),
   api,
   object,
 }: PolicyDialogProps) {
+  const msg = useMessage()
+
   const { namespace, name } = policy
   const detail = useQuery({
     queryKey: ['netmgmt', 'policy-detail', cluster, namespace, name],
@@ -78,10 +81,10 @@ export function PolicyDialog({
         <div className="flex flex-wrap justify-end gap-2 max-sm:[&_.ant-btn]:!px-2">
           {onDelete ? (
             <Button className="mr-auto" danger onClick={onDelete} disabled={!current || detail.isError}>
-              删除并预览
+              {msg('删除并预览')}
             </Button>
           ) : null}
-          <Button onClick={onClose}>关闭</Button>
+          <Button onClick={onClose}>{msg('关闭')}</Button>
           {onEdit ? (
             <Button type="primary" onClick={onEdit} disabled={!current || detail.isError}>
               {editLabel}
@@ -95,7 +98,7 @@ export function PolicyDialog({
         error={detail.error ? classifyFailure(detail.error) : null}
         onRetry={() => void detail.refetch()}
         empty={!current}
-        emptyText="当前清单中未找到该策略，请刷新后重试"
+        emptyText={msg('当前清单中未找到该策略，请刷新后重试')}
         minHeight={160}
       >
         {current ? (
@@ -105,9 +108,9 @@ export function PolicyDialog({
                 {paths.map((line, i) => (
                   <div key={i} className="flex min-w-0 flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
                     <AccessPath line={line} />
-                    <span className="text-xs text-ink-sub">{line.ports.join(' 或 ')}</span>
+                    <span className="text-xs text-ink-sub">{line.ports.join(' ' + msg('或') + ' ')}</span>
                     <Button className="ml-auto" size="small" onClick={() => onDiagnose?.(line.seed!)}>
-                      检查此连接
+                      {msg('检查此连接')}
                     </Button>
                   </div>
                 ))}

@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { Plugin } from '@deepseek-ai/cordis'
 
@@ -60,15 +61,15 @@ export class RuntimePluginService extends Service {
     try {
       loaded = await this.loader(normalized)
     } catch (error) {
-      throw new Error(`插件加载失败：${errorMessage(error)}`, { cause: error })
+      throw new Error(msg('插件加载失败：{{0}}', errorMessage(error)), { cause: error })
     }
     const plugin = extractPlugin(loaded)
     validatePlugin(plugin)
 
     const rootPlugins = this.ctx.root.plugins
-    if (sameUrl && plugin.name !== sameUrl.name) throw new Error('更新插件名称不匹配，保留原插件 ' + sameUrl.name)
+    if (sameUrl && plugin.name !== sameUrl.name) throw new Error(msg('更新插件名称不匹配，保留原插件') + ' ' + sameUrl.name)
     if ((rootPlugins.has(plugin.name) && !previous) || this.items.some((entry) => entry !== sameUrl && entry.name === plugin.name)) {
-      throw new Error(`插件名冲突：${plugin.name} 已存在`)
+      throw new Error(msg('插件名冲突：{{0}} 已存在', plugin.name))
     }
 
     const entry: InstalledPlugin = {
@@ -88,7 +89,7 @@ export class RuntimePluginService extends Service {
         rootPlugins.declare([{ name: sameUrl.name, label: sameUrl.label, plugin: previous }])
         if (wasActive) await rootPlugins.activate(sameUrl.name)
       }
-      throw new Error(`插件激活失败：${errorMessage(error)}`, { cause: error })
+      throw new Error(msg('插件激活失败：{{0}}', errorMessage(error)), { cause: error })
     }
     this.modules.set(entry.name, plugin)
     if (sameUrl) this.items.splice(this.items.indexOf(sameUrl), 1, entry)
@@ -115,14 +116,14 @@ export class RuntimePluginService extends Service {
       if (this.modules.has(entry.name)) continue
       let registered = false
       try {
-        if (rootPlugins.has(entry.name)) throw new Error('已有同名插件，未覆盖 ' + entry.name)
+        if (rootPlugins.has(entry.name)) throw new Error(msg('已有同名插件，未覆盖') + ' ' + entry.name)
         const loaded = await this.loader(entry.url)
         const plugin = extractPlugin(loaded)
         validatePlugin(plugin)
         if (plugin.name !== entry.name) {
-          throw new Error(`插件格式不匹配：期望 name='${entry.name}'`)
+          throw new Error(msg("插件格式不匹配：期望 name='{{0}}'", entry.name))
         }
-        if (rootPlugins.has(entry.name)) throw new Error('已有同名插件，未覆盖 ' + entry.name)
+        if (rootPlugins.has(entry.name)) throw new Error(msg('已有同名插件，未覆盖') + ' ' + entry.name)
         rootPlugins.declare([{ name: entry.name, label: entry.label, plugin }])
         registered = true
         await rootPlugins.activate(entry.name)
@@ -183,19 +184,19 @@ export class RuntimePluginService extends Service {
 }
 
 function extractPlugin(module: unknown): Plugin {
-  if (!module || typeof module !== 'object') throw new Error('插件格式无效：需导出 Cordis plugin')
+  if (!module || typeof module !== 'object') throw new Error(msg('插件格式无效：需导出 Cordis plugin'))
   const record = module as Record<string, unknown>
   if (record.default && typeof record.default === 'object') return record.default as Plugin
   if (record.plugin && typeof record.plugin === 'object') return record.plugin as Plugin
   if (typeof record.apply === 'function' && typeof record.name === 'string') return record as unknown as Plugin
-  throw new Error('插件格式无效：需导出 { name, inject?, apply }')
+  throw new Error(msg('插件格式无效：需导出 { name, inject?, apply }'))
 }
 
 type NamedObjectPlugin = Plugin.Object & { name: string }
 
 function validatePlugin(plugin: Plugin): asserts plugin is NamedObjectPlugin {
   if (typeof plugin !== 'object' || typeof plugin.name !== 'string' || !plugin.name || typeof plugin.apply !== 'function') {
-    throw new Error('插件格式无效：需导出 { name, inject?, apply }')
+    throw new Error(msg('插件格式无效：需导出 { name, inject?, apply }'))
   }
 }
 

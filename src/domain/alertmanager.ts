@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 type ChannelType = 'wechat' | 'email' | 'webhook'
 type Credential = 'apiSecret' | 'authPassword' | 'authSecret' | 'urlSecret'
 interface SecretRef {
@@ -59,14 +60,15 @@ function credentialFields(channel: AlertReceiverForm): Credential[] {
 function referenceProblem(channel: AlertReceiverForm): string | null {
   for (const field of credentialFields(channel)) {
     const ref = channel[field]
-    if (ref !== undefined && (!ref || typeof ref !== 'object' || Array.isArray(ref))) return field + ' 请使用 Secret 引用'
+    if (ref !== undefined && (!ref || typeof ref !== 'object' || Array.isArray(ref))) return field + (' ' + msg('请使用 Secret 引用'))
     const name = ref?.name || '',
       key = ref?.key || ''
     if (!name && !key) {
-      if (field === 'urlSecret' || channel.origin?.invalid.includes(field)) return field + ' 需要填写 Secret 名称和键，无法直接使用原有值'
+      if (field === 'urlSecret' || channel.origin?.invalid.includes(field))
+        return field + (' ' + msg('需要填写 Secret 名称和键，无法直接使用原有值'))
       continue
     }
-    if (!name || !key) return field + ' 的 Secret 名称和键需要一起填写'
+    if (!name || !key) return field + (' ' + msg('的 Secret 名称和键需要一起填写'))
     if (
       name.length > 253 ||
       name.split('.').some((part) => !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(part)) ||
@@ -75,7 +77,7 @@ function referenceProblem(channel: AlertReceiverForm): string | null {
       key === '.' ||
       key.startsWith('..')
     )
-      return field + ' 的 Secret 名称或键格式无效'
+      return field + (' ' + msg('的 Secret 名称或键格式无效'))
   }
   return null
 }
@@ -94,9 +96,9 @@ export async function checkChannelReferences(
     try {
       const keys = seen.get(ref.name) ?? (await readKeys(ref.name))
       seen.set(ref.name, keys)
-      if (!keys.has(ref.key)) return field + ' · Secret 中找不到指定的有效键，请核对名称、键和空间。'
+      if (!keys.has(ref.key)) return field + (' ' + msg('· Secret 中找不到指定的有效键，请核对名称、键和空间。'))
     } catch {
-      return field + ' · 无法读取引用的 Secret，请确认其存在并检查当前空间的读取权限。'
+      return field + (' ' + msg('· 无法读取引用的 Secret，请确认其存在并检查当前空间的读取权限。'))
     }
   }
   return null
@@ -301,60 +303,63 @@ const emailAddress = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/
 export function channelProblem(channel: AlertReceiverForm): string | null {
   const issue = referenceProblem(channel)
   if (issue) return issue
-  if (!channelIsDeliverable(channel)) return '缺少目标，请填写接收人或地址'
+  if (!channelIsDeliverable(channel)) return msg('缺少目标，请填写接收人或地址')
   if (channel.type === 'webhook') {
-    if (channel.urlSource !== 'urlSecret' && !validAddress(channel.url)) return '请输入完整的 HTTP 或 HTTPS Webhook 地址'
+    if (channel.urlSource !== 'urlSecret' && !validAddress(channel.url)) return msg('请输入完整的 HTTP 或 HTTPS Webhook 地址')
     if (channel.maxAlerts !== null && channel.maxAlerts !== undefined && (!Number.isInteger(channel.maxAlerts) || channel.maxAlerts < 0))
-      return '最大告警数必须是非负整数'
+      return msg('最大告警数必须是非负整数')
     return null
   }
 
   if (channel.type === 'email') {
-    if (channel.to.split(',').some((address) => !emailAddress.test(address.trim()))) return '收件人邮箱格式无效，多个地址请用英文逗号分隔'
-    if (channel.from && !emailAddress.test(channel.from)) return '发件人邮箱格式无效'
+    if (channel.to.split(',').some((address) => !emailAddress.test(address.trim())))
+      return msg('收件人邮箱格式无效，多个地址请用英文逗号分隔')
+    if (channel.from && !emailAddress.test(channel.from)) return msg('发件人邮箱格式无效')
     if (channel.smarthost) {
       const parts = /^(?:[^\s:]+|\[[a-f0-9:]+\]):(\d+)$/i.exec(channel.smarthost)
-      if (!parts || Number(parts[1]) < 1 || Number(parts[1]) > 65535) return '请填写 SMTP 主机和有效端口，例如 smtp.example.com:465'
+      if (!parts || Number(parts[1]) < 1 || Number(parts[1]) > 65535) return msg('请填写 SMTP 主机和有效端口，例如 smtp.example.com:465')
     }
-    if ((channel.authPassword?.name || channel.authSecret?.name) && !channel.authUsername?.trim()) return '使用 SMTP 凭据时请填写用户名'
+    if ((channel.authPassword?.name || channel.authSecret?.name) && !channel.authUsername?.trim())
+      return msg('使用 SMTP 凭据时请填写用户名')
   } else {
-    if (channel.apiURL && !validAddress(channel.apiURL)) return '企业微信 API URL 必须是完整的 HTTP 或 HTTPS 地址'
+    if (channel.apiURL && !validAddress(channel.apiURL)) return msg('企业微信 API URL 必须是完整的 HTTP 或 HTTPS 地址')
     for (const value of [channel.toUser, channel.toParty, channel.toTag])
-      if (value && value.split('|').some((item) => !item.trim())) return '接收人列表中存在空项'
-    if ([channel.toParty, channel.toTag].some((ids) => ids && !/^\d+(?:\|\d+)*$/.test(ids))) return '部门和标签 ID 请用数字，多项用 | 分隔'
-    if (channel.agentID && !/^\d+$/.test(channel.agentID)) return 'AgentID 必须为数字'
+      if (value && value.split('|').some((item) => !item.trim())) return msg('接收人列表中存在空项')
+    if ([channel.toParty, channel.toTag].some((ids) => ids && !/^\d+(?:\|\d+)*$/.test(ids)))
+      return msg('部门和标签 ID 请用数字，多项用 | 分隔')
+    if (channel.agentID && !/^\d+$/.test(channel.agentID)) return msg('AgentID 必须为数字')
     if (
       [channel.corpID, channel.agentID, channel.apiSecret?.name].some(Boolean) &&
       !(channel.corpID?.trim() && channel.agentID && channel.apiSecret?.name)
     )
-      return '自定义企业应用需同时填写 CorpID、AgentID 和 Secret'
+      return msg('自定义企业应用需同时填写 CorpID、AgentID 和 Secret')
   }
   return null
 }
 
 export function channelSummary(channels: AlertReceiverForm[]) {
-  const labels = { wechat: '企业微信', email: '邮件', webhook: 'Webhook' }
+  const labels = { wechat: msg('企业微信'), email: msg('邮件'), webhook: 'Webhook' }
   return channels.length
-    ? channels.map((c) => labels[c.type] + (c.sendResolved ? '（含恢复）' : '（仅告警）')).join('、')
-    : '无受支持的通知渠道'
+    ? channels.map((c) => labels[c.type] + (c.sendResolved ? msg('（含恢复）') : msg('（仅告警）'))).join(msg('、'))
+    : msg('无受支持的通知渠道')
 }
 
 /** The reason a save is refused, or null when the configuration can notify. */
 export function receiverProblem(channels: AlertReceiverForm[]): string | null {
-  if (!channels.length) return '至少添加一个通知渠道，否则该配置不会发出任何告警'
+  if (!channels.length) return msg('至少添加一个通知渠道，否则该配置不会发出任何告警')
   for (const [i, c] of channels.entries()) {
     const issue = referenceProblem(c)
-    if (issue) return '渠道 ' + (i + 1) + ' · ' + issue
+    if (issue) return msg('渠道') + ' ' + (i + 1) + ' · ' + issue
   }
   const deliverable = channels.filter(channelIsDeliverable)
-  if (!deliverable.length) return '所有通知渠道都缺少目标，请至少填写一个接收人或地址'
+  if (!deliverable.length) return msg('所有通知渠道都缺少目标，请至少填写一个接收人或地址')
   // An undeliverable channel next to a working one is still a silent loss:
   // the operator configured a channel and expects it to fire.
   const empty = channels.length - deliverable.length
-  if (empty) return `有 ${empty} 个渠道没有填写目标，保存后不会生效；请补全或移除它们`
+  if (empty) return msg('有 {{0}} 个渠道没有填写目标，保存后不会生效；请补全或移除它们', empty)
   for (const [index, channel] of channels.entries()) {
     const problem = channelProblem(channel)
-    if (problem) return '渠道 ' + (index + 1) + ' · ' + problem
+    if (problem) return msg('渠道') + ' ' + (index + 1) + ' · ' + problem
   }
   return null
 }

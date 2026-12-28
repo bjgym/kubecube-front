@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { allBindings } from '@/domain/governance'
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -48,9 +49,24 @@ interface PermissionRow extends CatalogueItem {
 type PermissionDraft = Record<string, { read: boolean; write: boolean }>
 
 const identities: Array<{ value: RoleIdentity; label: string }> = [
-  { value: 'platform', label: '平台角色' },
-  { value: 'tenant', label: '租户角色' },
-  { value: 'project', label: '项目角色' },
+  {
+    value: 'platform',
+    get label() {
+      return msg('平台角色')
+    },
+  },
+  {
+    value: 'tenant',
+    get label() {
+      return msg('租户角色')
+    },
+  },
+  {
+    value: 'project',
+    get label() {
+      return msg('项目角色')
+    },
+  },
 ]
 
 function roleName(role: KubeResource): string {
@@ -83,6 +99,8 @@ function parseDetail(value: unknown): RoleDetail {
 }
 
 export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: string }) {
+  const msg = useMessage()
+
   const compact = useCompactLayout(640)
   const stacked = useCompactLayout(960)
   const currentIdentity = (identities.some((item) => item.value === identity) ? identity : 'platform') as RoleIdentity
@@ -162,7 +180,7 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
       await userApi.saveRoleItems(payload.roleName, { scope: payload.identity, items })
     },
     onSuccess: async (_result, payload) => {
-      void message.success('角色权限已保存')
+      void message.success(msg('角色权限已保存'))
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['roles', payload.identity] }),
         queryClient.invalidateQueries({ queryKey: ['role-detail', payload.roleName] }),
@@ -179,16 +197,16 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
     const before = detail?.items[key]
     return (['read', 'write'] as const)
       .filter((k) => (before === k || before === 'all') !== permissions[k])
-      .map((k) => (permissions[k] ? '增加 ' : '撤销 ') + key + ' ' + (k === 'read' ? '读' : '写'))
+      .map((k) => (permissions[k] ? msg('增加') + ' ' : msg('撤销') + ' ') + key + ' ' + (k === 'read' ? msg('读') : msg('写')))
   })
   const createMutation = useMutation({
     mutationFn: async (values: { name: string; mode: 'empty' | 'inherit' }) => {
       const items = values.mode === 'inherit' ? template : {}
-      if (!items) throw new Error('尚未读取管理员权限')
+      if (!items) throw new Error(msg('尚未读取管理员权限'))
       await userApi.saveRoleItems(values.name, { scope: currentIdentity, items })
     },
     onSuccess: async (_result, values) => {
-      void message.success('角色创建成功')
+      void message.success(msg('角色创建成功'))
       setCreateOpen(false)
       createForm.resetFields()
       setSelected(values.name)
@@ -200,7 +218,7 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
   const deleteMutation = useMutation({
     mutationFn: (name: string) => userApi.deleteRole(name),
     onSuccess: async () => {
-      void message.success('角色已删除')
+      void message.success(msg('角色已删除'))
       setSelected('')
       setDraft({ role: '', items: {} })
       await queryClient.invalidateQueries({ queryKey: ['roles', currentIdentity] })
@@ -213,7 +231,7 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
     return { ...item, ...permission }
   })
   const permissionToggle = (row: PermissionRow, key: 'read' | 'write') => {
-    const label = key === 'read' ? '读取' : '写入'
+    const label = key === 'read' ? msg('读取') : msg('写入')
     return (
       <Checkbox
         aria-label={row.name + ' ' + label}
@@ -233,7 +251,7 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
   const columns: TableColumnsType<PermissionRow> = compact
     ? [
         {
-          title: '权限项',
+          title: msg('权限项'),
           key: 'name',
           render: (_, row) => (
             <div className="grid grid-cols-1 gap-1">
@@ -248,18 +266,18 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
         },
       ]
     : [
-        { title: '权限项', dataIndex: 'name', key: 'name', width: 210 },
-        { title: '资源', key: 'resources', render: (_, row) => resources(row) },
-        { title: '读取', key: 'read', width: 72, align: 'center', render: (_, row) => permissionToggle(row, 'read') },
-        { title: '写入', key: 'write', width: 72, align: 'center', render: (_, row) => permissionToggle(row, 'write') },
+        { title: msg('权限项'), dataIndex: 'name', key: 'name', width: 210 },
+        { title: msg('资源'), key: 'resources', render: (_, row) => resources(row) },
+        { title: msg('读取'), key: 'read', width: 72, align: 'center', render: (_, row) => permissionToggle(row, 'read') },
+        { title: msg('写入'), key: 'write', width: 72, align: 'center', render: (_, row) => permissionToggle(row, 'write') },
       ]
 
   return (
     <div>
       <PageHeader
-        breadcrumbs={['平台治理', '组织管理']}
-        title="角色管理"
-        description="按平台、租户和项目层级维护角色与权限。"
+        breadcrumbs={[msg('平台治理'), msg('组织管理')]}
+        title={msg('角色管理')}
+        description={msg('按平台、租户和项目层级维护角色与权限。')}
         actions={
           <Button
             type="primary"
@@ -271,12 +289,12 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
               })
             }
           >
-            新建角色
+            {msg('新建角色')}
           </Button>
         }
       />
       {ctx.auth.identities.platformAdmin ? null : (
-        <Alert className="mb-3" type="info" showIcon message="角色权限仍受服务端授权范围约束。" />
+        <Alert className="mb-3" type="info" showIcon message={msg('角色权限仍受服务端授权范围约束。')} />
       )}
       {rolesQuery.isError || catalogueQuery.isError || detailQuery.isError ? (
         <Alert
@@ -285,7 +303,9 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
           showIcon
           message={userFacingError(rolesQuery.error || catalogueQuery.error || detailQuery.error)}
           action={
-            <Button onClick={() => void Promise.all([rolesQuery.refetch(), catalogueQuery.refetch(), detailQuery.refetch()])}>重试</Button>
+            <Button onClick={() => void Promise.all([rolesQuery.refetch(), catalogueQuery.refetch(), detailQuery.refetch()])}>
+              {msg('重试')}
+            </Button>
           }
         />
       ) : null}
@@ -293,10 +313,10 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
         <Alert
           type="warning"
           showIcon
-          message="角色绑定尚未完整核实，不能删除角色"
+          message={msg('角色绑定尚未完整核实，不能删除角色')}
           action={
             <Button onClick={() => void bindingsQuery.refetch()} disabled={!control}>
-              重试
+              {msg('重试')}
             </Button>
           }
         />
@@ -322,14 +342,14 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
             start={
               <Input.Search
                 allowClear
-                placeholder="搜索角色"
+                placeholder={msg('搜索角色')}
                 value={keyword}
                 onChange={(event) => review(() => setKeyword(event.target.value))}
               />
             }
             end={
               <Button
-                aria-label="刷新角色"
+                aria-label={msg('刷新角色')}
                 icon={<RefreshCw size={14} />}
                 loading={rolesQuery.isFetching}
                 onClick={() => void rolesQuery.refetch()}
@@ -361,12 +381,12 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                       <strong className="block">{display}</strong>
                       {display !== roleName(role) && <Typography.Text type="secondary">{roleName(role)}</Typography.Text>}
                     </span>
-                    {roleBuiltIn(role, undefined) ? <Tag>内置</Tag> : <Tag color={toneTagColor('info')}>自定义</Tag>}
+                    {roleBuiltIn(role, undefined) ? <Tag>{msg('内置')}</Tag> : <Tag color={toneTagColor('info')}>{msg('自定义')}</Tag>}
                   </button>
                 )
               })
             ) : (
-              <EmptyState text="暂无角色" />
+              <EmptyState text={msg('暂无角色')} />
             )}
           </div>
         </Panel>
@@ -380,12 +400,12 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                     <Space size={6} wrap>
                       <Typography.Text type="secondary">
                         {roleBuiltIn(selectedRole, detail)
-                          ? '内置角色只读'
+                          ? msg('内置角色只读')
                           : verified
                             ? subjectSummary(selectedSubjects)
-                            : '绑定情况待核实'}
+                            : msg('绑定情况待核实')}
                       </Typography.Text>
-                      {hasDraft ? <Tag color={toneTagColor('warning')}>未保存</Tag> : null}
+                      {hasDraft ? <Tag color={toneTagColor('warning')}>{msg('未保存')}</Tag> : null}
                     </Space>
                   </div>
                 }
@@ -399,21 +419,21 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                         loading={deleteMutation.isPending}
                         onClick={() => {
                           Modal.confirm({
-                            title: '删除角色',
-                            content: `确定删除角色“${roleName(selectedRole)}”吗？`,
-                            okText: '确认删除',
+                            title: msg('删除角色'),
+                            content: msg('确定删除角色“{{0}}”吗？', roleName(selectedRole)),
+                            okText: msg('确认删除'),
                             okButtonProps: { danger: true },
-                            cancelText: '取消',
+                            cancelText: msg('取消'),
                             onOk: async () => {
                               const fresh = await bindingsQuery.refetch()
                               if (!fresh.isSuccess || subjectsOfRole(fresh.data.items, roleName(selectedRole)).length)
-                                throw new Error('无法确认没有绑定，请重新核查')
+                                throw new Error(msg('无法确认没有绑定，请重新核查'))
                               await deleteMutation.mutateAsync(roleName(selectedRole))
                             },
                           })
                         }}
                       >
-                        删除
+                        {msg('删除')}
                       </Button>
                     ) : null}
                     <Button
@@ -422,7 +442,7 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                       loading={saveMutation.isPending}
                       onClick={() => setNextStep({ go: () => {}, saveOnly: true })}
                     >
-                      保存权限
+                      {msg('保存权限')}
                     </Button>
                   </Space>
                 }
@@ -434,12 +454,12 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                 tableLayout="fixed"
                 columns={columns}
                 pagination={false}
-                locale={{ emptyText: '权限目录为空' }}
+                locale={{ emptyText: msg('权限目录为空') }}
               />
               <PanelBody>
-                <Typography.Text strong>当前持有成员</Typography.Text>
+                <Typography.Text strong>{msg('当前持有成员')}</Typography.Text>
                 <Typography.Paragraph type="secondary" className="!mb-2 text-xs">
-                  删除角色前，需要先移除下列成员。
+                  {msg('删除角色前，需要先移除下列成员。')}
                 </Typography.Paragraph>
                 <Table
                   size="small"
@@ -448,29 +468,33 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
                   dataSource={selectedSubjects}
                   tableLayout="fixed"
                   pagination={false}
-                  locale={{ emptyText: '还没有绑定主体' }}
+                  locale={{ emptyText: msg('还没有绑定主体') }}
                   columns={
                     compact
                       ? [
                           {
-                            title: '主体',
+                            title: msg('主体'),
                             key: 'name',
                             render: (_, subject) => (
                               <div className="grid grid-cols-1 gap-1">
                                 <strong>
                                   {subject.kind} · {subject.name}
                                 </strong>
-                                <span>绑定对象 · {subject.binding}</span>
-                                <span>命名空间 · {subject.namespace || '集群级'}</span>
+                                <span>
+                                  {msg('绑定对象 ·')} {subject.binding}
+                                </span>
+                                <span>
+                                  {msg('命名空间 ·')} {subject.namespace || msg('集群级')}
+                                </span>
                               </div>
                             ),
                           },
                         ]
                       : [
-                          { title: '类型', dataIndex: 'kind', width: 150 },
-                          { title: '主体', dataIndex: 'name' },
-                          { title: '绑定对象', dataIndex: 'binding' },
-                          { title: '命名空间', dataIndex: 'namespace', render: (value: string) => value || '集群级' },
+                          { title: msg('类型'), dataIndex: 'kind', width: 150 },
+                          { title: msg('主体'), dataIndex: 'name' },
+                          { title: msg('绑定对象'), dataIndex: 'binding' },
+                          { title: msg('命名空间'), dataIndex: 'namespace', render: (value: string) => value || msg('集群级') },
                         ]
                   }
                 />
@@ -478,18 +502,18 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
             </>
           ) : (
             <PanelBody className="p-8">
-              <EmptyState text="请选择角色" />
+              <EmptyState text={msg('请选择角色')} />
             </PanelBody>
           )}
         </Panel>
       </div>
 
       <Modal
-        title={'核对权限变更 · ' + effectiveSelected}
+        title={msg('核对权限变更 ·') + ' ' + effectiveSelected}
         open={!!nextStep}
         confirmLoading={saveMutation.isPending}
-        okText={nextStep?.saveOnly ? '保存权限' : '保存并切换'}
-        cancelText="继续编辑"
+        okText={nextStep?.saveOnly ? msg('保存权限') : msg('保存并切换')}
+        cancelText={msg('继续编辑')}
         onCancel={() => {
           if (!saveMutation.isPending) setNextStep(undefined)
         }}
@@ -507,8 +531,10 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
             )
         }}
       >
-        <p>{changes.join('、') || '权限无变化'}</p>
-        <p>受影响主体 · {verified ? subjectSummary(selectedSubjects) : '绑定情况待核实'}</p>
+        <p>{changes.join(msg('、')) || msg('权限无变化')}</p>
+        <p>
+          {msg('受影响主体 ·')} {verified ? subjectSummary(selectedSubjects) : msg('绑定情况待核实')}
+        </p>
         {!nextStep?.saveOnly && (
           <Button
             danger
@@ -519,16 +545,16 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
               setNextStep(undefined)
             }}
           >
-            丢弃并切换
+            {msg('丢弃并切换')}
           </Button>
         )}
       </Modal>
       <Modal
         okButtonProps={{ disabled: copyAdmin && (!template || adminQuery.isError || adminQuery.isFetching) }}
         open={createOpen}
-        title="新建角色"
-        okText="创建角色"
-        cancelText="取消"
+        title={msg('新建角色')}
+        okText={msg('创建角色')}
+        cancelText={msg('取消')}
         confirmLoading={createMutation.isPending}
         destroyOnHidden
         onCancel={() => setCreateOpen(false)}
@@ -537,32 +563,34 @@ export function RoleManagePage({ ctx, identity }: { ctx: Context; identity: stri
         <Form form={createForm} layout="vertical" initialValues={{ mode: 'empty' }} onFinish={(values) => createMutation.mutate(values)}>
           <Form.Item
             name="name"
-            label="角色名称"
+            label={msg('角色名称')}
             rules={[
-              { required: true, message: '请输入角色名称' },
-              { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: '请使用小写字母、数字或中划线' },
+              { required: true, message: msg('请输入角色名称') },
+              { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: msg('请使用小写字母、数字或中划线') },
             ]}
           >
-            <Input maxLength={63} placeholder="例如 platform-operator" />
+            <Input maxLength={63} placeholder={msg('例如 platform-operator')} />
           </Form.Item>
-          <Form.Item name="mode" label="初始权限">
+          <Form.Item name="mode" label={msg('初始权限')}>
             <Segmented
               options={[
-                { label: '空权限', value: 'empty' },
-                { label: `复制 ${currentIdentity}-admin 当前权限`, value: 'inherit' },
+                { label: msg('空权限'), value: 'empty' },
+                { label: msg('复制 {{0}}-admin 当前权限', currentIdentity), value: 'inherit' },
               ]}
             />
           </Form.Item>
           <details>
-            <summary>管理员权限清单（{template ? Object.keys(template).length : '待加载'} 项），复制后不会自动同步</summary>
+            <summary>
+              {msg('管理员权限清单（{{0}} 项），复制后不会自动同步', template ? Object.keys(template).length : msg('待加载'))}
+            </summary>
             {template ? (
               Object.entries(template).map(([k, v]) => (
                 <div key={k}>
-                  {k} · {v === 'all' ? '读写' : v === 'read' ? '读' : '写'}
+                  {k} · {v === 'all' ? msg('读写') : v === 'read' ? msg('读') : msg('写')}
                 </div>
               ))
             ) : (
-              <Button onClick={() => void adminQuery.refetch()}>重新读取</Button>
+              <Button onClick={() => void adminQuery.refetch()}>{msg('重新读取')}</Button>
             )}
           </details>
         </Form>

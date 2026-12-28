@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { Button, Divider, Input, Skeleton, Space, Typography } from 'antd'
 import { Plus, X } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -317,9 +318,9 @@ export function KeyValueEditor({
   entries,
   onChange,
   disabled = false,
-  keyPlaceholder = '键',
-  valuePlaceholder = '值',
-  addLabel = '添加',
+  keyPlaceholder = msg('键'),
+  valuePlaceholder = msg('值'),
+  addLabel = msg('添加'),
   size = 'middle',
 }: {
   entries: Array<{ key: string; value: string }>
@@ -330,6 +331,8 @@ export function KeyValueEditor({
   addLabel?: string
   size?: 'small' | 'middle'
 }) {
+  const msg = useMessage()
+
   return (
     <div className="grid gap-2">
       {entries.map((entry, index) => (
@@ -358,7 +361,7 @@ export function KeyValueEditor({
             danger
             icon={<X size={14} />}
             disabled={disabled}
-            aria-label={`移除${addLabel}`}
+            aria-label={msg('移除{{0}}', addLabel)}
             onClick={() => onChange(entries.filter((_item, current) => current !== index))}
           />
         </RowGrid>

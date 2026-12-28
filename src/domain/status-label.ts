@@ -1,3 +1,4 @@
+import { msg } from '@/shell/i18n/messages'
 /**
  * Human labels for the status words the console receives from Kubernetes and
  * from its own services. Unknown words stay untouched: a kubelet reason such as
@@ -57,5 +58,5 @@ const STATUS_LABELS: Record<string, string> = {
 
 export function statusLabel(value: unknown): string {
   const raw = value === undefined || value === null ? '' : String(value)
-  return STATUS_LABELS[raw] || raw || '—'
+  return Object.hasOwn(STATUS_LABELS, raw) ? msg(STATUS_LABELS[raw]) : raw || '—'
 }
