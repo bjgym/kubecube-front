@@ -13,12 +13,16 @@ import {
 describe('NetworkPolicy reader', () => {
   it('distinguishes isolation with zero rules, an unrestricted rule and an inactive direction', () => {
     expect(readPolicy({ spec: { podSelector: {} } })).toEqual({
+      allPods: true,
       target: '本命名空间中的全部 Pod',
       ingress: { active: true, rules: [] },
       egress: { active: false, rules: [] },
     })
     const object = { spec: { egress: [{}] } }
-    expect(readPolicy(object).egress).toEqual({ active: true, rules: [{ peers: ['所有目标'], ports: ['所有协议和端口'] }] })
+    expect(readPolicy(object).egress).toEqual({
+      active: true,
+      rules: [{ allPeers: true, allPorts: true, peers: ['所有目标'], ports: ['所有协议和端口'] }],
+    })
     const summary = summarizePolicy(object)
     expect(policyDirections(summary.policyTypes, summary.egressRuleCount)).toEqual({ ingress: true, egress: true })
     expect(policyDirections(['Egress'], 0)).toEqual({ ingress: false, egress: true })
@@ -48,10 +52,17 @@ describe('NetworkPolicy reader', () => {
       '满足「team=ops」的命名空间中的 Pod「app=web」',
     ])
     expect(ingress.rules[1]).toEqual({
+      allPeers: false,
+      allPorts: false,
       peers: ['10.0.0.0/8（排除 10.1.0.0/16）'],
       ports: ['TCP 80–90', 'TCP 命名端口 https', 'UDP 全部端口'],
     })
-    expect(ingress.rules[2]).toEqual({ peers: ['所有来源'], ports: ['所有协议和端口'] })
+    expect(ingress.rules[2]).toEqual({
+      allPeers: true,
+      allPorts: true,
+      peers: ['所有来源'],
+      ports: ['所有协议和端口'],
+    })
   })
   it('evaluates all label requirements conjunctively including missing and empty labels', () => {
     const selector = {
