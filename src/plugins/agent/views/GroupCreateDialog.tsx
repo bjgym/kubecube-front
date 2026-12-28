@@ -4,7 +4,6 @@ import { Alert, Button, Collapse, Form, Input, Modal, Select, message } from 'an
 import type { AgentApi } from '@/api/agent'
 import { namespaceApi } from '@/api/cluster'
 import { groupCreateDenied } from '@/domain/agent-access'
-import { sessionModeLabel } from '@/domain/agent-session'
 import { cleanTemplatePolicy, templatePolicyIsEmpty, templatePolicyProblem } from '@/domain/agent-template-policy'
 import { useState } from 'react'
 import type { ResourceGroup } from '@/types/agent'
@@ -18,7 +17,6 @@ interface GroupForm {
   displayName?: string
   description?: string
   cluster: string
-  defaultMode?: 'readonly' | 'sandbox'
   templatePolicy?: {
     allowedEnvironmentTemplates?: string[]
     deniedEnvironmentTemplates?: string[]
@@ -94,7 +92,6 @@ export function GroupCreateDialog({
         displayName: values.displayName,
         description: values.description,
         cluster: restricted ? scope.cluster : values.cluster || scope.cluster,
-        defaultMode: restricted ? 'readonly' : values.defaultMode || 'readonly',
         templatePolicy: templatePolicyIsEmpty(policy) ? undefined : policy,
       })
       void message.success(msg('资源组 {{0}} 已创建', values.name))
@@ -126,7 +123,6 @@ export function GroupCreateDialog({
     >
       <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-ink-weak">
         <span data-test={restricted ? 'group-cluster-fixed' : undefined}>{selectedCluster}</span> / {scope.namespace}
-        {restricted ? <span data-test="group-default-mode-fixed">{msg('只读（readonly）')}</span> : null}
       </div>
       {createPermission.isError || (crossCluster && blocked) ? (
         <Alert
@@ -159,12 +155,7 @@ export function GroupCreateDialog({
         />
       ) : null}
 
-      <Form
-        form={form}
-        layout="vertical"
-        initialValues={{ ...initialValues, cluster: scope.cluster, defaultMode: 'readonly' }}
-        disabled={saving}
-      >
+      <Form form={form} layout="vertical" initialValues={{ ...initialValues, cluster: scope.cluster }} disabled={saving}>
         <Form.Item name="name" label={msg('资源组名称')} rules={[{ required: true, whitespace: true, message: msg('资源组名称不能为空') }]}>
           <Input placeholder={msg('如 shop-web')} />
         </Form.Item>
@@ -188,14 +179,6 @@ export function GroupCreateDialog({
                     <>
                       <Form.Item name="cluster" label={msg('集群')} rules={[{ required: true }]}>
                         <Select options={scope.clusters} placeholder={msg('选择集群')} popupMatchSelectWidth={false} />
-                      </Form.Item>
-                      <Form.Item name="defaultMode" label={msg('默认会话模式')}>
-                        <Select
-                          options={[
-                            { value: 'readonly', label: `${sessionModeLabel('readonly')}（readonly）` },
-                            { value: 'sandbox', label: msg('沙箱（sandbox）') },
-                          ]}
-                        />
                       </Form.Item>
                       <Collapse
                         size="small"

@@ -11,7 +11,6 @@ import {
   groupConditions,
   groupHasFailure,
   groupIsEmpty,
-  groupModeLabel,
   groupOverview,
   groupPhaseLabel,
   groupStatus,
@@ -35,7 +34,6 @@ describe('group overview', () => {
       '集群',
       '环境',
       '组 UID',
-      '默认会话模式',
       '会话最长有效期',
       '模板策略',
       '手动添加',
@@ -56,17 +54,12 @@ describe('group overview', () => {
     expect(facts.find((fact) => fact.label === '手动添加')?.value).toBe('0')
   })
 
-  it('labels the environment and the mode in the console words', () => {
+  it('labels the environment in the console words', () => {
     expect(environmentLabel('prod')).toBe('生产')
     expect(environmentLabel('staging')).toBe('预发')
     expect(environmentLabel('dev')).toBe('开发')
     expect(environmentLabel('edge-zone')).toBe('edge-zone')
     expect(environmentLabel(undefined)).toBe('—')
-    expect(groupModeLabel('sandbox')).toBe('沙箱')
-    expect(groupModeLabel(undefined)).toBe('读取与申请')
-    expect(groupModeLabel('readonly', true)).toBe('只读')
-    const restrictedFacts = groupOverview(group({ spec: { cluster: 'pivot-cluster', agent: { defaultMode: 'readonly' } } }), true)
-    expect(restrictedFacts.find((fact) => fact.label === '默认会话模式')?.value).toBe('只读')
   })
 
   it('labels the phase', () => {

@@ -1,7 +1,6 @@
 import { msg } from '@/shell/i18n/messages'
 import type { AgentCondition, ResourceGroup } from '@/types/agent'
 import { groupInventoryCounts } from './agent-group-inventory'
-import { sessionModeLabel } from './agent-session'
 import { templatePolicySummary } from './agent-template-policy'
 
 export interface GroupOverviewFact {
@@ -104,11 +103,6 @@ export function groupTitle(group: ResourceGroup): string {
   return group.spec.displayName?.trim() || group.metadata.name
 }
 
-/** The mode word, with read-only as the platform's default. */
-export function groupModeLabel(mode: string | undefined, restricted = false): string {
-  return sessionModeLabel(mode, restricted)
-}
-
 /**
  * The overview facts.
  *
@@ -116,8 +110,11 @@ export function groupModeLabel(mode: string | undefined, restricted = false): st
  * missing group UID is shown as `—` rather than omitted, because "the controller
  * has not observed this group" is itself information the operator needs before
  * declaring members.
+ *
+ * The caller's restricted flag is kept in the signature so positional callers
+ * do not change, but no fact depends on it any more.
  */
-export function groupOverview(group: ResourceGroup, restricted = false): GroupOverviewFact[] {
+export function groupOverview(group: ResourceGroup, _restricted = false): GroupOverviewFact[] {
   const status = group.status || {}
   const spec = group.spec || { cluster: '' }
   const statusMembers = status.members
@@ -127,7 +124,6 @@ export function groupOverview(group: ResourceGroup, restricted = false): GroupOv
     { label: msg('集群'), value: spec.cluster || '—' },
     { label: msg('环境'), value: environmentLabel(status.environment) },
     { label: msg('组 UID'), value: status.groupUID || '—' },
-    { label: msg('默认会话模式'), value: groupModeLabel(spec.agent?.defaultMode, restricted) },
     { label: msg('会话最长有效期'), value: spec.agent?.maxSessionTTL || '—' },
     { label: msg('模板策略'), value: templatePolicySummary(spec.templatePolicy) },
     { label: msg('手动添加'), value: String(declared) },

@@ -59,6 +59,8 @@ export type AgentSessionApprovalOperation =
   | 'logs'
   | 'yaml'
   | 'apply'
+  | 'create'
+  | 'update'
   | 'delete'
   | 'exec'
   | 'scale'
@@ -97,6 +99,8 @@ export interface AgentSessionResourceRule {
 
 export interface AgentSessionApproval {
   defaultAction?: AgentSessionApprovalAction
+  /** Overrides the decision window of every modification request this session submits. */
+  decisionTimeout?: string
   kindRules?: AgentSessionKindRule[]
   resourceRules?: AgentSessionResourceRule[]
 }
@@ -162,8 +166,14 @@ export interface AgentSessionListParams {
   phase?: string
 }
 
+/** Null explicitly resets the session's decision timeout so it inherits again. */
+type AgentSessionWriteApproval = Omit<AgentSessionApproval, 'decisionTimeout'> & { decisionTimeout?: string | null }
+
 /** Null explicitly resets the TTL. Omission preserves it on a patch or rebuild. */
-type AgentSessionWriteSpec = Omit<AgentSessionUnifiedSpec, 'ttl'> & { ttl?: string | null }
+type AgentSessionWriteSpec = Omit<AgentSessionUnifiedSpec, 'ttl' | 'approval'> & {
+  ttl?: string | null
+  approval?: AgentSessionWriteApproval
+}
 
 export interface AgentSessionCreateInput {
   name: string

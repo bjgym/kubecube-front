@@ -187,6 +187,12 @@ export const SESSION_APPROVAL_OPERATION_LABELS: Record<AgentSessionApprovalOpera
   get apply() {
     return msg('修改')
   },
+  get create() {
+    return msg('创建')
+  },
+  get update() {
+    return msg('更新')
+  },
   get delete() {
     return msg('删除')
   },
@@ -425,26 +431,50 @@ export const ENVIRONMENT_CAPABILITY_OPTIONS: ReadonlyArray<{
 
 const KUBERNETES_APPROVAL_KINDS = ['Deployment', 'StatefulSet', 'DaemonSet', 'Service', 'ConfigMap', 'Pod'] as const
 
+/** The five resource verbs every listable kind has. `apply` stays its own tool. */
+const ORDINARY_KIND_OPERATIONS: AgentSessionApprovalOperation[] = ['create', 'update', 'delete', 'get', 'list']
+
+/** Kinds that differ from the ordinary verbs; everything else falls back. */
 const KIND_OPERATIONS: Record<string, AgentSessionApprovalOperation[]> = {
-  Deployment: ['scale', 'restart', 'set_image', 'delete'],
-  StatefulSet: ['scale', 'restart', 'set_image', 'delete'],
-  DaemonSet: ['restart', 'set_image', 'delete'],
-  Service: ['apply', 'delete'],
-  ConfigMap: ['apply', 'delete'],
-  Pod: ['exec', 'delete'],
-  Ingress: ['apply', 'delete'],
-  AgentEnvironment: ['reset', 'mount_middleware', 'delete'],
+  Deployment: [...ORDINARY_KIND_OPERATIONS, 'scale', 'restart', 'set_image'],
+  StatefulSet: [...ORDINARY_KIND_OPERATIONS, 'scale', 'restart', 'set_image'],
+  DaemonSet: [...ORDINARY_KIND_OPERATIONS, 'restart', 'set_image'],
+  Pod: [...ORDINARY_KIND_OPERATIONS, 'exec', 'logs'],
+  AgentEnvironment: ['reset', 'mount_middleware', 'delete', 'file_read', 'file_write', 'shell', 'browser'],
   HelmRelease: ['install', 'upgrade', 'rollback', 'uninstall'],
 }
 
-export function approvalKindsForCapabilities(capabilities: readonly AgentSessionCapability[]): string[] {
-  const kinds: string[] = []
+/** Kind-specific kinds never join the discovered custom-resource path. */
+const CAPABILITY_ONLY_KINDS = ['AgentEnvironment', 'HelmRelease']
+
+/**
+ * The kinds the approval table shows: the session's built-in kinds plus the
+ * custom resources it discovered or selected. Unknown kinds are ordinary.
+ */
+export function approvalKindsForCapabilities(
+  capabilities: readonly AgentSessionCapability[],
+  discoveredKinds: readonly string[] = [],
+  draft?: Pick<SessionWizardDraft, 'dynamicSelection' | 'selectionResources'>,
+): string[] {
+  const kinds = new Set<string>()
   if (capabilities.includes('kubernetes') || capabilities.includes('sandbox')) {
-    kinds.push(...KUBERNETES_APPROVAL_KINDS)
+    for (const kind of KUBERNETES_APPROVAL_KINDS) kinds.add(kind)
+    const named = [...discoveredKinds, ...(draft?.dynamicSelection?.kinds || [])]
+    for (const resource of draft?.selectionResources || []) {
+      if (resource.kind) named.push(resource.kind)
+    }
+    for (const raw of named) {
+      const kind = raw.trim().split('/').pop() || ''
+      if (kind && !CAPABILITY_ONLY_KINDS.includes(kind)) kinds.add(kind)
+    }
   }
-  if (capabilities.includes('environment')) kinds.push('AgentEnvironment')
-  if (capabilities.includes('helm')) kinds.push('HelmRelease')
-  return [...new Set(kinds)]
+  if (capabilities.includes('environment')) kinds.add('AgentEnvironment')
+  if (capabilities.includes('helm')) kinds.add('HelmRelease')
+  return [...kinds]
+}
+
+export function operationsForApprovalKind(kind: string): AgentSessionApprovalOperation[] {
+  return KIND_OPERATIONS[kind] || ORDINARY_KIND_OPERATIONS
 }
 
 export function approvalActionsForKindOperation(kind: string, operation: AgentSessionApprovalOperation): AgentSessionApprovalAction[] {
@@ -460,10 +490,10 @@ export interface ApprovalRow {
   actions: AgentSessionApprovalAction[]
 }
 
-export function approvalRows(draft: SessionWizardDraft): ApprovalRow[] {
+export function approvalRows(draft: SessionWizardDraft, discoveredKinds: readonly string[] = []): ApprovalRow[] {
   const rows: ApprovalRow[] = []
-  for (const kind of approvalKindsForCapabilities(draft.capabilities)) {
-    for (const operation of KIND_OPERATIONS[kind] || []) {
+  for (const kind of approvalKindsForCapabilities(draft.capabilities, discoveredKinds, draft)) {
+    for (const operation of operationsForApprovalKind(kind)) {
       rows.push({
         kind,
         operation,
@@ -495,7 +525,15 @@ export function setKindRuleAction(
   operation: AgentSessionApprovalOperation,
   action: AgentSessionApprovalAction,
 ): SessionWizardDraft {
-  const remaining = draft.kindRules.filter((rule) => !(rule.kind === kind && rule.operations?.includes(operation)))
+  // Editing one operation must not discard the other operations that rule
+  // already carries: remove only this operation and keep the rest. A rule left
+  // with no operation would read as the wildcard (no-operations) rule, so it
+  // is dropped instead; an existing wildcard rule is never touched.
+  const remaining = draft.kindRules.flatMap((rule) => {
+    if (rule.kind !== kind || !rule.operations?.includes(operation)) return [rule]
+    const otherOperations = rule.operations.filter((entry) => entry !== operation)
+    return otherOperations.length ? [{ ...rule, operations: otherOperations }] : []
+  })
   const next: SessionWizardDraft = { ...draft, kindRules: remaining }
   const fallback = effectiveKindAction(next, kind, operation)
   if (action !== fallback) {
@@ -875,6 +913,8 @@ export interface SessionWizardDraft {
   environmentCapabilities: AgentEnvironmentCapability[]
   tools: AgentTool[]
   approvalDefault: AgentSessionApprovalAction
+  /** Optional override of the session's modification decision window; empty inherits. */
+  decisionTimeout?: string
   kindRules: AgentSessionKindRule[]
   resourceRules: AgentSessionResourceRule[]
   environmentTargets: AgentTargetObject[]
@@ -960,6 +1000,7 @@ export function emptySessionWizardDraft(seed: SessionWizardSeed = {}): SessionWi
     environmentCapabilities: [],
     tools: [],
     approvalDefault: 'Manual',
+    decisionTimeout: '',
     kindRules: [],
     resourceRules: [],
     environmentTargets: [...environmentTargets],
@@ -1039,6 +1080,7 @@ export function draftFromSession(session: AgentSessionUnified): SessionWizardDra
     tools: [...(session.spec.tools || [])],
     agentEnvGateway: session.spec.agentEnvGateway && { ...session.spec.agentEnvGateway, tools: [...session.spec.agentEnvGateway.tools] },
     approvalDefault: session.spec.approval?.defaultAction || 'Manual',
+    decisionTimeout: session.spec.approval?.decisionTimeout || '',
     kindRules: (session.spec.approval?.kindRules || []).map((rule) => ({
       ...rule,
       ...(rule.operations ? { operations: [...rule.operations] } : {}),
@@ -1248,8 +1290,10 @@ function compactResourceRules(rules: readonly AgentSessionResourceRule[]): Agent
 }
 
 export function buildUnifiedSpec(draft: SessionWizardDraft, user: string): AgentSessionUnifiedSpec {
+  const decisionTimeout = (draft.decisionTimeout || '').trim()
   const approval: AgentSessionApproval = {
     defaultAction: draft.approvalDefault,
+    ...(decisionTimeout ? { decisionTimeout } : {}),
     kindRules: compactKindRules(draft.kindRules, draft.approvalDefault),
     resourceRules: compactResourceRules(draft.resourceRules),
   }
@@ -1277,12 +1321,13 @@ export function buildUnifiedSpec(draft: SessionWizardDraft, user: string): Agent
   }
 }
 
-export function buildClonedUnifiedSpec(draft: SessionWizardDraft, user: string, source: AgentSessionUnified): AgentSessionUnifiedSpec {
-  const spec = buildUnifiedSpec(draft, user)
-  if (source.spec.modificationApproval && !draft.agentEnvGateway) {
-    spec.modificationApproval = source.spec.modificationApproval
-  }
-  return spec
+/**
+ * A clone rebuilds the whole spec from the draft, including the approval policy
+ * the operator edited there. The source's legacy `modificationApproval` is not
+ * copied: the unified approval block is the only policy a new session carries.
+ */
+export function buildClonedUnifiedSpec(draft: SessionWizardDraft, user: string, _source: AgentSessionUnified): AgentSessionUnifiedSpec {
+  return buildUnifiedSpec(draft, user)
 }
 
 export function sessionNameProblem(name: string): string | null {

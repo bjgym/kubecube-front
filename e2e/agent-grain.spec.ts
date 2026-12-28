@@ -74,16 +74,16 @@ test('a namespace-grain workspace opens the readonly agent centre instead of a w
 test('grain creates a group, adds a Deployment and connects a read-only session', async ({ page }) => {
   await login(page, grainPath)
 
-  // --- create a resource group: cluster fixed, default mode readonly only ---
+  // --- create a resource group: cluster fixed, no default session mode field ---
   await page.locator('[data-test="create-resource-group"]').click()
   const groupDialog = page.getByRole('dialog', { name: '新建资源组' })
   await expect(groupDialog).toBeVisible()
   await expect(groupDialog.locator('[data-test="group-cluster-fixed"]')).toHaveText('vendor-suzhou')
-  await expect(groupDialog.locator('[data-test="group-default-mode-fixed"]')).toHaveText('只读（readonly）')
+  await expect(groupDialog.locator('[data-test="group-default-mode-fixed"]')).toHaveCount(0)
   await expect(groupDialog).toContainText('vendor-prod')
   await expect(groupDialog.getByPlaceholder('说明资源组的用途')).toBeHidden()
   await groupDialog.getByText('更多选项', { exact: true }).click()
-  // Even after expanding the options the cluster and mode stay fixed.
+  // Even after expanding the options the cluster stays fixed.
   await expect(groupDialog.locator('.ant-select')).toHaveCount(0)
   await expect(groupDialog.getByText('模板策略（可选）')).toHaveCount(0)
   await expect(groupDialog.getByText('沙箱（sandbox）', { exact: false })).toHaveCount(0)
@@ -339,16 +339,15 @@ test('a normal cluster keeps the full agent centre with approvals, policies and 
   await expect(page.locator('[data-test="group-vendor-portal"]')).toHaveCount(0)
   await expect(page.locator('[data-test="member-list"] tr[data-row-key="AgentEnvironment/env-shop-web-prod"]')).toBeVisible()
 
-  // The normal group dialog still lets the operator pick a cluster and a
-  // sandbox default: grain restrictions did not leak into normal clusters.
+  // The normal group dialog still lets the operator pick a cluster: grain
+  // restrictions did not leak into normal clusters. A group no longer carries
+  // a default session mode, so the dialog offers no such control.
   await page.locator('[data-test="create-resource-group"]').click()
   const dialog = page.getByRole('dialog', { name: '新建资源组' })
   await expect(dialog.locator('[data-test="group-cluster-fixed"]')).toHaveCount(0)
   await expect(dialog.locator('.ant-select').first()).toBeHidden()
   await dialog.getByText('更多选项', { exact: true }).click()
   await expect(dialog.locator('.ant-select').first()).toBeVisible()
-  await dialog.getByLabel('默认会话模式').click()
-  await expect(page.locator('.ant-select-dropdown:visible').getByText('沙箱（sandbox）')).toBeVisible()
-  await page.keyboard.press('Escape')
+  await expect(dialog.getByLabel('默认会话模式')).toHaveCount(0)
   await dialog.getByRole('button', { name: /取\s*消/ }).click()
 })

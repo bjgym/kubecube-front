@@ -221,10 +221,8 @@ export function ModificationPoliciesView({
         className="mb-3"
         type="info"
         showIcon
-        title={msg('管理员保护策略只收紧；会话默认审批在会话行配置')}
-        description={msg(
-          '这里管理租户、项目与平台的保护策略：可立即拒绝、缩短决策期限或限定允许的修改工具，默认处理与 15 分钟兜底不会被放宽，同一申请适用的多条保护策略取最严格组合。默认审批组员、允许工具与决策时限等会话级设置，请在「会话管理」中选择资源组，再点击对应会话的「审批策略」进行配置；管理员保护策略不能配置默认审批组员，其拒绝与工具限制始终优先于会话默认审批。',
-        )}
+        title={msg('管理员设置默认审批与决策时限；会话可覆盖或继承')}
+        description={msg('管理员可以设置默认审批策略和决策时限。会话未设置时限时继承管理员配置，清空后恢复继承。')}
       />
       {policies.isError ? (
         policies.error instanceof ApiError && policies.error.status === 403 ? (
@@ -498,9 +496,7 @@ export function ModificationPoliciesView({
               onChange={(event) => setDraft((current) => ({ ...current, decisionTimeout: event.target.value }))}
             />
             <div className="mt-1 text-xs text-ink-weak">
-              {msg(
-                '格式如 1m、10m、1h，可选 1 分钟–24 小时。策略只收紧，超过 15 分钟的设置不会放宽平台默认期限；超时后申请自动进入 TimedOut。',
-              )}
+              {msg('可填 1 分钟到 24 小时，例如 30m、1h。管理员未设置时使用 15 分钟。会话可以缩短或延长该时限。')}
             </div>
           </div>
           <div>

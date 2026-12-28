@@ -33,7 +33,9 @@ import { userFacingError } from '../../shared'
 import type { ResourceGroup } from '@/types/agent'
 import { agentGroupSessionsPath, agentTabPath } from '../paths'
 import { agentGroupsQueryKey, listGroupsForScope, type AgentScope } from '../scope'
-import { SessionsView } from './SessionsView'
+import { useAgentAccess } from '../use-access'
+import { sessionCreateDenied } from '@/domain/agent-access'
+import { useConsoleDraft, dismissDraft } from '@/domain/console-draft'
 import { SessionEffectivePreview } from './SessionEffectivePreview'
 import { SessionWizard, type SessionWizardMode } from './SessionWizard'
 import { AgentEnvApi } from '../../agentenv/domain/api'
@@ -43,8 +45,22 @@ type SessionTab = 'mine' | 'managed' | 'trash'
 
 const PHASE_TONES: Record<string, Tone> = { Ready: 'success', Pending: 'warning', Expired: 'neutral', Revoked: 'danger' }
 
+/**
+ * The resource-group reference a session carries.
+ *
+ * A stored session may still only have `groupRef`; a `Tenant` or `Project`
+ * scope never falls back to it, so a scope-less record is the only case that
+ * reads the legacy field.
+ */
+function sessionGroupRefOf(session: AgentSessionUnified): { name: string; namespace?: string; cluster?: string; uid?: string } | undefined {
+  const scope = session.spec.scope
+  if (scope?.kind === 'Tenant' || scope?.kind === 'Project') return undefined
+  if (scope?.kind === 'ResourceGroup') return scope.ref
+  return session.spec.groupRef
+}
+
 function sessionClusterOf(session: AgentSessionUnified, fallback?: string): string | undefined {
-  return session.spec.scope?.ref.cluster || session.spec.groupRef?.cluster || fallback || undefined
+  return session.spec.scope?.ref.cluster || sessionGroupRefOf(session)?.cluster || fallback || undefined
 }
 
 /**
@@ -123,32 +139,22 @@ export function SessionsManagementView({
           {groupMode && !scope.restricted ? <Button onClick={showAll}>{msg('查看全部会话')}</Button> : null}
         </div>
       ) : null}
-      {groupMode ? (
-        !cluster || !namespace || !groupName ? (
-          <EmptyState text={cluster ? msg('请选择资源组以管理会话') : msg('请先选择集群')} />
-        ) : group.isError ? (
-          <ErrorState title={msg('资源组加载失败')} description={userFacingError(group.error)} onRetry={() => void group.refetch()} />
-        ) : group.data ? (
-          <SessionsView
-            key={[cluster, namespace, groupName, group.data.metadata.uid].join('/')}
-            api={api}
-            ctx={ctx}
-            group={group.data}
-            cluster={group.data.spec.cluster || cluster}
-            scopeNamespaces={scope.namespaces}
-            restricted={scope.restricted}
-          />
-        ) : (
-          <LoadingState text={msg('正在加载资源组')} />
-        )
+      {groupMode && (!cluster || !namespace || !groupName) ? (
+        <EmptyState text={cluster ? msg('请选择资源组以管理会话') : msg('请先选择集群')} />
+      ) : groupMode && group.isError ? (
+        <ErrorState title={msg('资源组加载失败')} description={userFacingError(group.error)} onRetry={() => void group.refetch()} />
+      ) : groupMode && !group.data ? (
+        <LoadingState text={msg('正在加载资源组')} />
       ) : (
         <UnifiedSessionsView
+          key={groupMode ? [cluster, namespace, groupName, group.data?.metadata.uid].join('/') : 'all'}
           api={api}
           gatewayApi={gatewayApi}
           scope={scope}
           searchParams={params}
+          restricted={Boolean(scope.restricted)}
           filterGroup={groupName ? { name: groupName, namespace } : undefined}
-          group={group.data}
+          group={groupMode ? group.data : undefined}
           onShowAll={showAll}
           onOpenGroup={openGroup}
         />
@@ -162,6 +168,7 @@ function UnifiedSessionsView({
   gatewayApi,
   scope,
   searchParams,
+  restricted = false,
   filterGroup,
   group,
   onShowAll,
@@ -171,6 +178,8 @@ function UnifiedSessionsView({
   gatewayApi: AgentEnvApi
   scope: AgentScope
   searchParams: URLSearchParams
+  /** A namespace-grain workspace: only its own groups, resource-group read-only sessions. */
+  restricted?: boolean
   filterGroup?: { namespace: string; name: string }
   group?: ResourceGroup
   onShowAll: () => void
@@ -186,7 +195,11 @@ function UnifiedSessionsView({
   const narrow = useCompactLayout(340)
   const targetUID = searchParams.get('sessionUID')
   const [search, setSearch] = useState(() => searchParams.get('session') || '')
-  const [wizard, setWizard] = useState<{ mode: SessionWizardMode; source?: AgentSessionUnified } | null>(null)
+  const [wizard, setWizard] = useState<{
+    mode: SessionWizardMode
+    source?: AgentSessionUnified
+    prepared?: { name?: string; ttl?: string; client?: string }
+  } | null>(null)
   const [previewSession, setPreviewSession] = useState<AgentSessionUnified | null>(null)
   const [policySession, setPolicySession] = useState<AgentSessionUnified | null>(null)
   const [recordSession, setRecordSession] = useState<AgentSessionUnified | null>(null)
@@ -194,8 +207,14 @@ function UnifiedSessionsView({
 
   const [waiting, setWaiting] = useState<{ name: string; namespace?: string; uid?: string; deadline: number }>()
   const sessionsQuery = useQuery({
-    queryKey: ['agent', 'unified-sessions'],
-    queryFn: () => api.listAgentSessions(),
+    queryKey: ['agent', 'unified-sessions', restricted ? scope.cluster : '', restricted ? scope.namespace : ''],
+    // A restricted workspace may only read the sessions of the one namespace it
+    // is bound to; asking for an unscoped collection would cross that boundary.
+    queryFn: () =>
+      api.listAgentSessions(restricted && scope.cluster && scope.namespace ? { cluster: scope.cluster, namespace: scope.namespace } : {}),
+    // Without both a cluster and a namespace a restricted workspace has no
+    // legitimate collection to read, so it never falls back to an unscoped call.
+    enabled: !restricted || Boolean(scope.cluster && scope.namespace),
     // The group view can change these sessions while this list is unmounted.
     staleTime: 0,
     refetchInterval: waiting ? 2500 : false,
@@ -227,14 +246,19 @@ function UnifiedSessionsView({
   const groupFiltered = useMemo(() => {
     if (!filterGroup?.name) return sessions
     const groupNamespace = filterGroup.namespace || scope.namespace || ''
+    // A group-scoped page also pins the cluster and UID when it knows them, so
+    // another cluster's same-name group cannot leak into the list.
+    const groupCluster = group?.spec.cluster || scope.cluster || ''
+    const groupUID = group?.metadata.uid || ''
     return sessions.filter((session) => {
-      const ref = session.spec.scope?.kind === 'ResourceGroup' ? session.spec.scope.ref : session.spec.groupRef
-      if (!ref) return false
-      if (ref.name !== filterGroup.name) return false
+      const ref = sessionGroupRefOf(session)
+      if (!ref?.name || ref.name !== filterGroup.name) return false
       if (groupNamespace && ref.namespace && ref.namespace !== groupNamespace) return false
+      if (groupCluster && ref.cluster && ref.cluster !== groupCluster) return false
+      if (groupUID && ref.uid && ref.uid !== groupUID) return false
       return true
     })
-  }, [sessions, filterGroup, scope.namespace])
+  }, [sessions, filterGroup, group, scope.namespace, scope.cluster])
 
   const searched = useMemo(() => {
     const keyword = search.trim().toLowerCase()
@@ -246,8 +270,8 @@ function UnifiedSessionsView({
         sessionClusterOf(session, ''),
         session.metadata.namespace,
         session.spec.scope?.ref.namespace,
-        session.spec.groupRef?.name,
         session.spec.scope?.ref.name || '',
+        session.spec.groupRef?.name || '',
         sessionScenarioText(session, msg),
       ]
         .join(' ')
@@ -302,7 +326,34 @@ function UnifiedSessionsView({
     return msg('只有就绪的会话可以接入 AI')
   }
 
-  const openWizard = (mode: SessionWizardMode, source?: AgentSessionUnified) => setWizard({ mode, source })
+  const createNamespace = filterGroup?.namespace || scope.namespace || ''
+  const createCluster = group?.spec.cluster || scope.cluster || ''
+  const createPermission = useAgentAccess({
+    cluster: createCluster,
+    namespace: createNamespace,
+    verb: 'create',
+    resource: 'agentsessions',
+  })
+  const createDenied = createPermission.data === false
+  // A staged assistant draft only applies to the group and workspace it was
+  // staged for; everything else is checked again inside the wizard.
+  const prepared = useConsoleDraft('agent_session_create', {
+    group: filterGroup?.name || '',
+    cluster: createCluster,
+    namespace: createNamespace,
+  })
+
+  const openWizard = (mode: SessionWizardMode, source?: AgentSessionUnified) => {
+    if (mode === 'create' && prepared) dismissDraft(prepared)
+    setWizard({
+      mode,
+      source,
+      prepared:
+        mode === 'create' && prepared
+          ? { name: prepared.fields.session, ttl: prepared.fields.ttl, client: prepared.fields.client }
+          : undefined,
+    })
+  }
 
   const tabOptions = [
     { value: 'mine', label: msg('我的会话 ({{0}})', mine.length) },
@@ -479,14 +530,44 @@ function UnifiedSessionsView({
               : msg('当前列表已按资源组筛选。')
           }
           action={
-            <Button
-              size="small"
-              onClick={() => {
-                setSearch('')
-                onShowAll()
-              }}
-            >
-              {msg('查看全部会话')}
+            restricted ? null : (
+              <Button
+                size="small"
+                onClick={() => {
+                  setSearch('')
+                  onShowAll()
+                }}
+              >
+                {msg('查看全部会话')}
+              </Button>
+            )
+          }
+        />
+      ) : null}
+      {createDenied ? (
+        <Alert
+          className="mb-3"
+          type="warning"
+          showIcon
+          title={msg('没有新建会话的权限')}
+          description={restricted ? msg('当前账号不能在该资源组中新建只读会话，请联系空间管理员。') : sessionCreateDenied(createNamespace)}
+          action={
+            <Button size="small" loading={createPermission.isFetching} onClick={() => void createPermission.refetch()}>
+              {msg('重新检查')}
+            </Button>
+          }
+        />
+      ) : null}
+      {prepared ? (
+        <Alert
+          className="mb-3"
+          type="info"
+          showIcon
+          title={msg('会话草稿 ·') + ' ' + (prepared.fields.session || filterGroup?.name || '')}
+          description={msg('仅带入名称、有效期与客户端。请人工核对范围、权限、工具与审批规则。')}
+          action={
+            <Button size="small" disabled={createDenied} onClick={() => openWizard('create')}>
+              {msg('核对会话草稿')}
             </Button>
           }
         />
@@ -537,7 +618,9 @@ function UnifiedSessionsView({
                 size="small"
                 type="primary"
                 icon={<Plus size={14} />}
-                data-test="open-session-wizard"
+                data-test="create-session"
+                disabled={createDenied}
+                title={createDenied ? msg('当前账号没有新建会话的权限') : undefined}
                 onClick={() => openWizard('create')}
               >
                 {msg('新建会话')}
@@ -618,36 +701,34 @@ function UnifiedSessionsView({
                 title: msg('级别 / 作用范围'),
                 key: 'scope',
                 width: 180,
-                render: (_, session) => (
-                  <div>
+                render: (_, session) => {
+                  const ref = sessionGroupRefOf(session)
+                  const refName = ref?.name || ''
+                  // A tenant or project session has no group reference but still
+                  // names its scope, so the level line reads the scope first.
+                  const scopeName = session.spec.scope?.ref.name || refName
+                  const refNamespace = ref?.namespace || session.metadata.namespace || ''
+                  return (
                     <div>
-                      {SESSION_SCOPE_LEVEL_LABELS[session.spec.scope?.kind || 'ResourceGroup']} ·{' '}
-                      {session.spec.scope?.ref.name || session.spec.groupRef?.name || '—'}
-                      {session.spec.scope?.kind === 'ResourceGroup' || (!session.spec.scope && session.spec.groupRef) ? (
-                        <Button
-                          size="small"
-                          type="link"
-                          onClick={() => {
-                            const ref = session.spec.scope?.ref || session.spec.groupRef
-                            if (ref?.name)
-                              onOpenGroup(
-                                ref.namespace || session.metadata.namespace || '',
-                                ref.name,
-                                sessionClusterOf(session, scope.cluster),
-                              )
-                          }}
-                        >
-                          {msg('管理组内会话')}
-                        </Button>
-                      ) : null}
                       <div>
-                        {sessionClusterOf(session, '') || msg('跨集群')} /{' '}
-                        {session.spec.scope?.ref.namespace || session.metadata.namespace || '—'}
+                        {SESSION_SCOPE_LEVEL_LABELS[session.spec.scope?.kind || 'ResourceGroup']} · {scopeName || '—'}
+                        {refName ? (
+                          <Button
+                            size="small"
+                            type="link"
+                            onClick={() => onOpenGroup(refNamespace, refName, sessionClusterOf(session, scope.cluster))}
+                          >
+                            {msg('管理组内会话')}
+                          </Button>
+                        ) : null}
+                        <div>
+                          {sessionClusterOf(session, '') || msg('跨集群')} / {refNamespace || '—'}
+                        </div>
                       </div>
+                      <div className="mt-1 text-xs text-ink-weak">{sessionSelectionText(session)}</div>
                     </div>
-                    <div className="mt-1 text-xs text-ink-weak">{sessionSelectionText(session)}</div>
-                  </div>
-                ),
+                  )
+                },
               },
               {
                 title: msg('使用场景 / 能力'),
@@ -719,10 +800,13 @@ function UnifiedSessionsView({
           group={group}
           mode={wizard.mode}
           sourceSession={wizard.source}
+          draftPrefill={wizard.prepared}
           existingNames={sessions.map((session) => session.metadata.name)}
           currentUser={currentUser}
           onClose={() => setWizard(null)}
           onCreated={(created) => {
+            // Creating a session never issues a token: the owner connects
+            // through the list action once it reports Ready.
             setWaiting({ ...created.metadata, deadline: Date.now() + 35000 })
             setWizard(null)
             invalidate()
@@ -817,7 +901,6 @@ function SessionApprovalPolicyDialog({ session, onClose }: { session: AgentSessi
   const approval = session.spec.approval
   const kindRules = approval?.kindRules || []
   const resourceRules = approval?.resourceRules || []
-  const legacy = session.spec.modificationApproval
   return (
     <Modal
       open
@@ -895,14 +978,12 @@ function SessionApprovalPolicyDialog({ session, onClose }: { session: AgentSessi
             </Typography.Text>
           )}
         </div>
-        {legacy && (legacy.defaultApprovedMembers?.length || legacy.allowedTools?.length || legacy.decisionTimeout) ? (
+        {approval?.decisionTimeout ? (
           <Alert
-            type="warning"
+            type="info"
             showIcon
-            title={msg('该会话保留存量修改申请默认审批策略')}
-            description={msg(
-              '存量默认审批组员、允许工具与决策时限仍参与判定；管理员保护策略与明确禁止优先。新建会话请使用资源类型与具体资源规则。',
-            )}
+            title={msg('决策时限 {{0}}', approval.decisionTimeout)}
+            description={msg('该时限覆盖本会话提交的每次修改申请；未设置时沿用管理员配置的时限。')}
           />
         ) : null}
       </div>

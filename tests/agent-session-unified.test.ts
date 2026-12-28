@@ -168,7 +168,7 @@ describe('three-level session quick configurations', () => {
     }
   })
 
-  it('copies the source session policy for a clone', () => {
+  it('rebuilds a clone from the draft and no longer copies the legacy approval', () => {
     const draft = emptySessionWizardDraft({ name: 'clone', group, quickConfig: 'inspect' })
     const source: AgentSessionUnified = {
       metadata: { name: 'source' },
@@ -177,8 +177,11 @@ describe('three-level session quick configurations', () => {
         modificationApproval: { defaultAction: 'Reject', allowedTools: ['request_restart_workload'] },
       },
     }
-    expect(buildClonedUnifiedSpec(draft, 'admin', source).modificationApproval).toEqual(source.spec.modificationApproval)
+    expect(buildClonedUnifiedSpec(draft, 'admin', source)).not.toHaveProperty('modificationApproval')
     expect(buildUnifiedSpec(draft, 'admin')).not.toHaveProperty('modificationApproval')
+    // An edited draft decision window travels on the clone in the unified block.
+    const edited = { ...draft, decisionTimeout: '5m' }
+    expect(buildClonedUnifiedSpec(edited, 'admin', source).approval).toMatchObject({ decisionTimeout: '5m' })
   })
 
   it('moves a single-selected environment into the environment preset target list', () => {
@@ -207,6 +210,43 @@ describe('session approval rules', () => {
     draft = setKindRuleAction(draft, 'Deployment', 'restart', 'Manual')
     expect(effectiveKindAction(draft, 'Deployment', 'restart')).toBe('Manual')
     expect(draft.kindRules.some((rule) => rule.operations?.includes('restart'))).toBe(false)
+  })
+
+  it('keeps the other operations of a rule when only one of them changes', () => {
+    let draft = emptySessionWizardDraft({ name: 'ops', group, quickConfig: 'operate' })
+    // One rule carries two operations; editing one must not drop the other.
+    // The default is pinned to Auto so "restart" really returns to the default
+    // instead of becoming a new explicit rule against operate's Manual default.
+    draft = {
+      ...draft,
+      approvalDefault: 'Auto',
+      kindRules: [{ kind: 'Deployment', operations: ['scale', 'restart'], action: 'Deny' }],
+    }
+    expect(effectiveKindAction(draft, 'Deployment', 'scale')).toBe('Deny')
+    expect(effectiveKindAction(draft, 'Deployment', 'restart')).toBe('Deny')
+
+    draft = setKindRuleAction(draft, 'Deployment', 'restart', 'Auto')
+    // restart now follows the default while scale keeps its Deny rule.
+    expect(effectiveKindAction(draft, 'Deployment', 'restart')).toBe('Auto')
+    expect(effectiveKindAction(draft, 'Deployment', 'scale')).toBe('Deny')
+    expect(draft.kindRules).toContainEqual({ kind: 'Deployment', operations: ['scale'], action: 'Deny' })
+    // No rule still carries the edited operation once it returned to default.
+    expect(draft.kindRules.some((rule) => rule.operations?.includes('restart'))).toBe(false)
+  })
+
+  it('leaves the no-operations wildcard rule untouched when one kind rule changes', () => {
+    let draft = emptySessionWizardDraft({ name: 'ops', group, quickConfig: 'operate' })
+    draft = {
+      ...draft,
+      kindRules: [
+        { kind: 'Deployment', action: 'Deny' },
+        { kind: 'Deployment', operations: ['restart', 'scale'], action: 'Auto' },
+      ],
+    }
+    draft = setKindRuleAction(draft, 'Deployment', 'restart', 'Manual')
+    expect(draft.kindRules).toContainEqual({ kind: 'Deployment', action: 'Deny' })
+    expect(effectiveKindAction(draft, 'Deployment', 'restart')).toBe('Manual')
+    expect(effectiveKindAction(draft, 'Deployment', 'scale')).toBe('Auto')
   })
 
   it('keeps concrete resource exceptions and compacts operations by target and action', () => {
@@ -244,10 +284,53 @@ describe('session approval rules', () => {
       ['AgentEnvironment', 'reset'],
       ['AgentEnvironment', 'mount_middleware'],
       ['AgentEnvironment', 'delete'],
+      ['AgentEnvironment', 'file_read'],
+      ['AgentEnvironment', 'file_write'],
+      ['AgentEnvironment', 'shell'],
+      ['AgentEnvironment', 'browser'],
     ])
-    expect(rows.map((row) => row.action)).toEqual(['Manual', 'Manual', 'Deny'])
+    expect(rows.map((row) => row.action)).toEqual(['Manual', 'Manual', 'Deny', 'Manual', 'Manual', 'Manual', 'Manual'])
     expect(defaultEnvironmentCapabilities()).toEqual(['status', 'access', 'file_read'])
     expect(SESSION_APPROVAL_ACTION_OPTIONS.map((option) => option.value)).toEqual(['Auto', 'Manual', 'ChangeRequest', 'Deny'])
+  })
+
+  it('gives ordinary kinds the five resource verbs and a Pod exec and logs', () => {
+    const draft = emptySessionWizardDraft({ name: 'ops', group, quickConfig: 'operate' })
+    const serviceRows = approvalRows(draft).filter((row) => row.kind === 'Service')
+    expect(serviceRows.map((row) => row.operation)).toEqual(['create', 'update', 'delete', 'get', 'list'])
+    const podRows = approvalRows(draft).filter((row) => row.kind === 'Pod')
+    expect(podRows.map((row) => row.operation)).toEqual(['create', 'update', 'delete', 'get', 'list', 'exec', 'logs'])
+    const deploymentRows = approvalRows(draft).filter((row) => row.kind === 'Deployment')
+    expect(deploymentRows.map((row) => row.operation)).toEqual([
+      'create',
+      'update',
+      'delete',
+      'get',
+      'list',
+      'scale',
+      'restart',
+      'set_image',
+    ])
+    // apply stays its own existing tool; it is not folded into create/update.
+    expect(deploymentRows.some((row) => row.operation === 'apply')).toBe(false)
+  })
+
+  it('adds discovered and selected custom resources to the approval table', () => {
+    const draft = emptySessionWizardDraft({ name: 'crd', group, quickConfig: 'custom' })
+    // Source 1: a discovered kind passed in by the caller.
+    const discoveredRows = approvalRows(draft, ['example.com/v1/Widget']).filter((row) => row.kind === 'Widget')
+    expect(discoveredRows.map((row) => row.operation)).toEqual(['create', 'update', 'delete', 'get', 'list'])
+    // Source 2: a kind the draft already selected, with no discovery argument.
+    const withSelection = {
+      ...draft,
+      selectionMode: 'Explicit' as const,
+      selectionResources: [{ apiVersion: 'example.com/v1', kind: 'Gadget', name: 'g', uid: 'gadget-uid' }],
+    }
+    const selectedRows = approvalRows(withSelection).filter((row) => row.kind === 'Gadget')
+    expect(selectedRows.map((row) => row.operation)).toEqual(['create', 'update', 'delete', 'get', 'list'])
+    // A kind-specific capability kind never slips into the custom path.
+    const mixed = approvalRows(draft, ['AgentEnvironment'])
+    expect(mixed.some((row) => row.kind === 'AgentEnvironment')).toBe(false)
   })
 })
 
