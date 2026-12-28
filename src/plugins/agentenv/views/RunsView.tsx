@@ -90,6 +90,14 @@ export function RunsView({
   const selectedEnvironment = environments.data?.items.find((item: EnvironmentInstance) => item.id === selectedEnvId)
   const deleted = selectedEnvironment?.status === 'deleted'
   const active = Boolean(environmentsRequest.enabled && selectedEnvironment && !environments.error && !deleted)
+  const missing = Boolean(
+    environmentsRequest.enabled &&
+      selectedEnvId &&
+      !environments.error &&
+      !environments.isLoading &&
+      environments.data &&
+      !selectedEnvironment,
+  )
   const ready = useQuery({
     queryKey: ['agentenv', 'environment-status', selectedEnvId],
     queryFn: ({ signal }) => context.api.getEnvironmentStatus(selectedEnvId, { signal }),
@@ -148,9 +156,9 @@ export function RunsView({
 
   useEffect(() => {
     const items = environments.data?.items
-    if (!items) return
-    if (!items.some((item) => item.id === selectedEnvId))
-      onSelectEnvironment(items.find((item) => item.status !== 'deleted')?.id ?? items[0]?.id ?? '')
+    if (!items || selectedEnvId) return
+    const first = items.find((item) => item.status !== 'deleted')?.id ?? items[0]?.id ?? ''
+    if (first) onSelectEnvironment(first)
   }, [environments.data?.items, onSelectEnvironment, selectedEnvId])
   const start = useMutation({
     mutationFn: (values: RunForm) =>
@@ -228,6 +236,9 @@ export function RunsView({
         </Button>
       </div>
       {!environmentsRequest.enabled ? <Alert type="warning" showIcon title={msg('请先选择集群和命名空间')} /> : null}
+      {missing ? (
+        <Alert type="warning" showIcon title={msg('当前范围无法使用环境 {{0}}，请重新选择目标环境。', selectedEnvId)} />
+      ) : null}
       {environments.error ? (
         <Alert
           type="error"
