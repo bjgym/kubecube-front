@@ -75,15 +75,7 @@ export function RunsView({
     omitTenancyWhenAllNamespaces: true,
   })
   const environments = useQuery({
-    queryKey: [
-      'agentenv',
-      'environments',
-      environmentsRequest.filter,
-      context.platformAdmin,
-      true,
-      true,
-      context.currentUser,
-    ],
+    queryKey: ['agentenv', 'environments', environmentsRequest.filter, context.platformAdmin, true, true, context.currentUser],
     queryFn: ({ signal }) => context.api.listEnvironments(environmentsRequest.filter, { signal }),
     enabled: environmentsRequest.enabled,
   })
@@ -92,11 +84,11 @@ export function RunsView({
   const active = Boolean(environmentsRequest.enabled && selectedEnvironment && !environments.error && !deleted)
   const missing = Boolean(
     environmentsRequest.enabled &&
-      selectedEnvId &&
-      !environments.error &&
-      !environments.isLoading &&
-      environments.data &&
-      !selectedEnvironment,
+    selectedEnvId &&
+    !environments.error &&
+    !environments.isLoading &&
+    environments.data &&
+    !selectedEnvironment,
   )
   const ready = useQuery({
     queryKey: ['agentenv', 'environment-status', selectedEnvId],
@@ -236,9 +228,7 @@ export function RunsView({
         </Button>
       </div>
       {!environmentsRequest.enabled ? <Alert type="warning" showIcon title={msg('请先选择集群和命名空间')} /> : null}
-      {missing ? (
-        <Alert type="warning" showIcon title={msg('当前范围无法使用环境 {{0}}，请重新选择目标环境。', selectedEnvId)} />
-      ) : null}
+      {missing ? <Alert type="warning" showIcon title={msg('当前范围无法使用环境 {{0}}，请重新选择目标环境。', selectedEnvId)} /> : null}
       {environments.error ? (
         <Alert
           type="error"
