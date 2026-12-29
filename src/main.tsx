@@ -25,6 +25,7 @@ import { consolePlugin } from './plugins/console.tsx'
 import { cloudShellPlugin } from './plugins/cloudshell/index.tsx'
 import { crdPlugin } from './plugins/crd/index.tsx'
 import { headerPlugin } from './plugins/header/index.tsx'
+import { helmPlugin } from './plugins/helm'
 import { logseerPlugin } from './plugins/logseer/index.tsx'
 import { monitoringPlugin } from './plugins/monitoring/index.tsx'
 import { navPlugin } from './plugins/nav.tsx'
@@ -50,6 +51,7 @@ export const MANIFEST: DeclaredPlugin[] = [
   { name: 'kubecube-monitoring', label: '监控告警', plugin: monitoringPlugin, feature: 'monitoring' },
   { name: 'kubecube-netmgmt', label: '网络管理', plugin: netmgmtPlugin, core: false, feature: 'netmgmt' },
   { name: 'kubecube-baseline', label: '应用交付', plugin: baselinePlugin, core: false, feature: 'agentenv' },
+  { name: 'kubecube-helm', label: 'Helm 管理', plugin: helmPlugin },
   { name: 'kubecube-agentenv', label: '智能体环境', plugin: agentenvPlugin, core: false, feature: 'agentenv' },
   { name: 'kubecube-agent', label: '智能体申请中心', plugin: agentPlugin, core: false, feature: 'mcp' },
   { name: 'kubecube-logseer', label: '日志中心', plugin: logseerPlugin, feature: 'logseer' },

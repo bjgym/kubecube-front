@@ -1,0 +1,117 @@
+.helm-root {
+  container: helm / inline-size;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.helm-row,
+.helm-bar,
+.helm-strip,
+.helm-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+.helm-bar,
+.helm-strip,
+.helm-summary {
+  padding: 12px 16px;
+  justify-content: space-between;
+}
+.helm-bar {
+  border-bottom: 1px solid var(--color-line-soft);
+}
+.helm-strip,
+.helm-summary {
+  background: var(--color-lane);
+  color: var(--color-text-weak);
+  border-top: 1px solid var(--color-line-soft);
+}
+.helm-summary {
+  border: 1px solid var(--color-line-soft);
+  border-radius: 8px;
+}
+.helm-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: 12px;
+}
+.helm-filters > :not(.helm-row) {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--color-text-weak);
+}
+.helm-split {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+  grid-template-columns: minmax(230px, 32%) minmax(0, 1fr);
+}
+.helm-paths {
+  display: grid;
+  gap: 4px;
+  max-height: 26rem;
+  overflow: auto;
+}
+.helm-paths button {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 10px;
+  padding: 10px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.helm-paths button:hover {
+  background: var(--color-hover);
+}
+.helm-paths button[aria-pressed='true'] {
+  border-color: var(--color-line);
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+.helm-paths button > span {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+.helm-paths small {
+  color: var(--color-text-weak);
+}
+.helm-root .ant-table-content {
+  overflow-x: auto;
+}
+.helm-root .ant-table-cell .ant-btn-link {
+  height: auto;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-inline: 0;
+  text-align: left;
+}
+.helm-root .ant-tabs-tab-btn {
+  display: flex;
+  align-items: center;
+}
+.helm-root > .ant-tabs > .ant-tabs-nav {
+  margin-bottom: 0;
+}
+@container helm (max-width: 760px) {
+  .helm-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .helm-paths {
+    max-height: 12rem;
+  }
+  .helm-root .ant-table-cell {
+    overflow-wrap: anywhere;
+  }
+}

@@ -35,6 +35,7 @@ export interface PolicyEntry {
 }
 
 export const baselinePolicies: Array<PolicyEntry> = [
+  { prefix: '/platform/helm/', policy: { roles: ['platformAdmin'] } },
   // The netmgmt tab of a cluster is the only cluster sub-page behind a feature.
   {
     prefix: '/platform/cluster/',

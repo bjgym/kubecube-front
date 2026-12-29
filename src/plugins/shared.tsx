@@ -70,15 +70,17 @@ export function NavGroup({
   navProps,
   label,
   icon: Icon = Boxes,
+  expandActive = false,
 }: {
   navProps: NavMenuProps
   label: string
   icon?: ComponentType<{ size?: number }>
+  expandActive?: boolean
 }) {
   const msg = useMessage()
   const [choice, setChoice] = useState<{ route: string; open: boolean }>()
   const open =
-    (navProps.area === 'platform' || navProps.area === 'control') && navProps.containsActive
+    (expandActive || navProps.area === 'platform' || navProps.area === 'control') && navProps.containsActive
       ? choice?.route === navProps.current
         ? choice.open
         : true

@@ -1,5 +1,7 @@
 # Unreleased
 
+- Manage Helm releases from the workspace. Browse Git, HTTPS, OCI and offline charts, review changes, submit for approval, compare revisions and roll back. Platform administrators can manage repositories, project grants and namespace approval rules.
+
 - Manage AI working environments and their runtimes in a single row under 智能体环境 → 运行时实例. Choose 新建环境 to create either kind of environment. Existing AI environment bookmarks open the combined list with the same workspace selection.
 
 # v1.3.23-amd64
