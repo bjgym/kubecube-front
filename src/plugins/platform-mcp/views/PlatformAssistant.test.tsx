@@ -1,37 +1,89 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { Modal } from 'antd'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { dismissDraft, matchingDraft } from '@/domain/console-draft'
 import type { PlatformMcpClient } from '../domain/client'
-import type { PlatformMcpTool } from '../domain/types'
+import type { AssistantRuntimeLike, AssistantRuntimeStatus, AssistantSession, AssistantSessionHandlers } from '../domain/runtime'
+import type { PlatformMcpTool, PlatformMcpToolResult } from '../domain/types'
 import { PlatformAssistant } from './PlatformAssistant'
 
 const tools: PlatformMcpTool[] = [
-  { name: 'list_clusters', title: '查询集群', annotations: { readOnlyHint: true } },
+  {
+    name: 'list_clusters',
+    title: '查询集群',
+    inputSchema: { type: 'object', properties: { cluster: { type: 'string' } } },
+    annotations: { readOnlyHint: true },
+  },
   { name: 'update_user', title: '修改用户', annotations: { readOnlyHint: false } },
 ]
 
+const rawResult: PlatformMcpToolResult = {
+  content: [{ type: 'text', text: '{"items":[]}' }],
+  isError: false,
+  structuredContent: { result: { items: [] } },
+}
+
 function fakeClient() {
-  const callTool = vi.fn(async (name: string, args: Record<string, unknown>) => {
+  const callToolWithResult = vi.fn(async (name: string, args: Record<string, unknown>) => {
     if (name === 'list_clusters') {
       return {
-        ok: true,
-        tool: name,
-        arguments: args,
-        result: { items: [{ name: 'cluster-a' }], total: 1 },
-        navigation: { path: '/platform/cluster/list', label: '集群列表' },
+        result: rawResult,
+        outcome: {
+          ok: true,
+          tool: name,
+          arguments: args,
+          result: { items: [{ name: 'cluster-a' }], total: 1 },
+          navigation: { path: '/platform/cluster/list', label: '集群列表' },
+        },
       }
     }
-    return { ok: true, tool: name, arguments: args, result: { ok: true } }
+    return {
+      result: rawResult,
+      outcome: { ok: true, tool: name, arguments: args, result: { ok: true } },
+    }
   })
   const client = {
     initialize: vi.fn(async () => undefined),
     listTools: vi.fn(async () => tools),
-    callTool,
+    callToolWithResult,
   } as unknown as PlatformMcpClient
-  return { client, callTool }
+  return { client, callToolWithResult }
+}
+
+const status: AssistantRuntimeStatus = {
+  available: true,
+  mode: 'llm',
+  planner: 'dsh',
+  provider: 'platform-openai',
+  model: 'gpt-4.1',
+  endpoint: '/v1/assistant',
+  resourceSession: false,
+  credentialToModel: false,
+  humanConfirmation: true,
+}
+
+function fakeRuntime(initial = status) {
+  let handlers: AssistantSessionHandlers | undefined
+  const session = {
+    sendPrompt: vi.fn(),
+    close: vi.fn(),
+  } as unknown as AssistantSession
+  const runtime: AssistantRuntimeLike = {
+    status: vi.fn(async () => initial),
+    connect: vi.fn((next) => {
+      handlers = next
+      return session
+    }),
+  }
+  return {
+    runtime,
+    session,
+    handlers: () => {
+      if (!handlers) throw new Error('the algorithm has not connected yet')
+      return handlers
+    },
+  }
 }
 
 function fakeContext(account = '') {
@@ -40,12 +92,25 @@ function fakeContext(account = '') {
   return { ctx, navigate }
 }
 
-async function openAssistant(client: PlatformMcpClient, ctx = fakeContext().ctx) {
-  render(<PlatformAssistant ctx={ctx} client={client} />)
+async function openAssistant(client: PlatformMcpClient, runtime: AssistantRuntimeLike, ctx = fakeContext().ctx) {
+  render(
+    <PlatformAssistant ctx={ctx} client={client} runtime={runtime} pageContext={() => ({ route: '/control/clusters', cluster: 'c1' })} />,
+  )
   fireEvent.click(screen.getByRole('button', { name: '打开 KubeCube 助手' }))
   await waitFor(() => expect(client.listTools).toHaveBeenCalled())
   await waitFor(() => expect((screen.getByRole('button', { name: '查看集群' }) as HTMLButtonElement).disabled).toBe(false))
   return await screen.findByLabelText('平台助手输入')
+}
+
+function sendQuestion(input: HTMLElement, text: string) {
+  fireEvent.change(input, { target: { value: text } })
+  fireEvent.click(screen.getByRole('button', { name: /发\s*送/ }))
+}
+
+function emitTool(runtime: ReturnType<typeof fakeRuntime>, id: string, name: string, args: Record<string, unknown> = {}) {
+  const reply = vi.fn()
+  runtime.handlers().onTool({ id, name, arguments: args }, reply)
+  return reply
 }
 
 afterEach(() => {
@@ -54,202 +119,171 @@ afterEach(() => {
 })
 
 describe('PlatformAssistant', () => {
-  it('calls the platform tool and opens the associated page', async () => {
-    const { client, callTool } = fakeClient()
+  it('connects on the first question, relays the raw MCP result and opens the page', async () => {
+    const { client, callToolWithResult } = fakeClient()
     const { ctx, navigate } = fakeContext()
-    render(<PlatformAssistant ctx={ctx} client={client} />)
-    fireEvent.click(screen.getByRole('button', { name: '打开 KubeCube 助手' }))
-    await waitFor(() => expect(client.listTools).toHaveBeenCalled())
-    await waitFor(() => expect((screen.getByRole('button', { name: '查看集群' }) as HTMLButtonElement).disabled).toBe(false))
-    const input = await screen.findByLabelText('平台助手输入')
+    const rt = fakeRuntime()
+    const input = await openAssistant(client, rt.runtime, ctx)
+    expect(rt.runtime.connect).not.toHaveBeenCalled()
 
-    fireEvent.change(input, { target: { value: '查看集群' } })
-    fireEvent.click(screen.getByRole('button', { name: /发\s*送/ }))
+    sendQuestion(input, '查看集群')
+    await waitFor(() => expect(rt.session.sendPrompt).toHaveBeenCalledTimes(1))
+    expect(rt.runtime.connect).toHaveBeenCalledTimes(1)
+    expect(rt.session.sendPrompt).toHaveBeenCalledWith('查看集群', { route: '/control/clusters', cluster: 'c1' }, tools)
 
-    await waitFor(() => expect(callTool).toHaveBeenCalledWith('list_clusters', {}))
+    const reply = emitTool(rt, 'call-1', 'list_clusters')
+    await waitFor(() => expect(callToolWithResult).toHaveBeenCalledWith('list_clusters', {}))
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/platform/cluster/list'))
+    await waitFor(() => expect(reply).toHaveBeenCalledWith(rawResult, false))
+
+    await act(async () => {
+      rt.handlers().onDone()
+    })
+    sendQuestion(input, '再查一次')
+    await waitFor(() => expect(rt.session.sendPrompt).toHaveBeenCalledTimes(2))
+    expect(rt.runtime.connect).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses a tool outside the discovered directory and returns an MCP error result', async () => {
+    const { client, callToolWithResult } = fakeClient()
+    const rt = fakeRuntime()
+    const input = await openAssistant(client, rt.runtime)
+    sendQuestion(input, '删除所有用户')
+    await waitFor(() => expect(rt.session.sendPrompt).toHaveBeenCalled())
+
+    const reply = emitTool(rt, 'call-1', 'delete_everything')
+    await waitFor(() => expect(reply).toHaveBeenCalled())
+    expect(callToolWithResult).not.toHaveBeenCalled()
+    expect(reply.mock.calls[0][1]).toBe(true)
+    expect(reply.mock.calls[0][0].isError).toBe(true)
+    expect(await screen.findByText(/当前平台没有提供工具/)).toBeTruthy()
   })
 
   it('confirms a non-read-only tool before calling the platform', async () => {
     const confirm = vi.spyOn(Modal, 'confirm')
-    const { client, callTool } = fakeClient()
-    const { ctx } = fakeContext()
-    render(<PlatformAssistant ctx={ctx} client={client} />)
-    fireEvent.click(screen.getByRole('button', { name: '打开 KubeCube 助手' }))
-    await waitFor(() => expect(client.listTools).toHaveBeenCalled())
-    await waitFor(() => expect((screen.getByRole('button', { name: '查看集群' }) as HTMLButtonElement).disabled).toBe(false))
-    const input = await screen.findByLabelText('平台助手输入')
+    const { client, callToolWithResult } = fakeClient()
+    const rt = fakeRuntime()
+    const input = await openAssistant(client, rt.runtime)
+    sendQuestion(input, '修改用户')
+    await waitFor(() => expect(rt.session.sendPrompt).toHaveBeenCalled())
 
-    fireEvent.change(input, { target: { value: '/tool update_user {"user":"alice"}' } })
-    fireEvent.click(screen.getByRole('button', { name: /发\s*送/ }))
-
+    const reply = emitTool(rt, 'call-1', 'update_user', { user: 'alice' })
     await waitFor(() => expect(confirm).toHaveBeenCalled())
-    expect(callTool).not.toHaveBeenCalled()
+    expect(callToolWithResult).not.toHaveBeenCalled()
     const config = confirm.mock.calls[0][0]
     expect(config.title).toBe('确认执行平台操作')
     await act(async () => {
-      await config.onOk?.()
+      config.onOk?.()
     })
-    await waitFor(() => expect(callTool).toHaveBeenCalledWith('update_user', { user: 'alice' }))
+    await waitFor(() => expect(callToolWithResult).toHaveBeenCalledWith('update_user', { user: 'alice' }))
+    await waitFor(() => expect(reply).toHaveBeenCalledWith(rawResult, false))
   })
 
-  it('lets a runtime-backed planner supply tool intents', async () => {
-    const planner = vi.fn(async () => [{ kind: 'tool' as const, tool: 'list_clusters', arguments: {} }])
-    const { client, callTool } = fakeClient()
-    const { ctx } = fakeContext()
-    render(<PlatformAssistant ctx={ctx} client={client} planner={planner} />)
-    fireEvent.click(screen.getByRole('button', { name: '打开 KubeCube 助手' }))
-    await waitFor(() => expect(client.listTools).toHaveBeenCalled())
-    await waitFor(() => expect((screen.getByRole('button', { name: '查看集群' }) as HTMLButtonElement).disabled).toBe(false))
-    const input = await screen.findByLabelText('平台助手输入')
+  it('disconnects and stops when the person declines confirmation', async () => {
+    const confirm = vi.spyOn(Modal, 'confirm')
+    const { client, callToolWithResult } = fakeClient()
+    const rt = fakeRuntime()
+    const input = await openAssistant(client, rt.runtime)
+    sendQuestion(input, '修改用户')
+    await waitFor(() => expect(rt.session.sendPrompt).toHaveBeenCalled())
 
-    fireEvent.change(input, { target: { value: '运行一次平台查询' } })
-    fireEvent.click(screen.getByRole('button', { name: /发\s*送/ }))
-
-    await waitFor(() => expect(planner).toHaveBeenCalledWith(expect.objectContaining({ message: '运行一次平台查询' })))
-    await waitFor(() => expect(callTool).toHaveBeenCalledWith('list_clusters', {}))
+    const reply = emitTool(rt, 'call-1', 'update_user', { user: 'alice' })
+    await waitFor(() => expect(confirm).toHaveBeenCalled())
+    await act(async () => {
+      confirm.mock.calls[0][0].onCancel?.()
+    })
+    await waitFor(() => expect(rt.session.close).toHaveBeenCalled())
+    expect(callToolWithResult).not.toHaveBeenCalled()
+    expect(reply).not.toHaveBeenCalled()
+    expect(await screen.findByText(/已取消调用.*助手连接已断开/)).toBeTruthy()
   })
 
-  it('reloads tools only after an explicit refresh', async () => {
-    const { client } = fakeClient()
-    const input = await openAssistant(client)
-    expect(input).toBeTruthy()
-    expect(client.listTools).toHaveBeenCalledTimes(1)
+  it('keeps the browser tool directory usable for a direct platform call', async () => {
+    const { client, callToolWithResult } = fakeClient()
+    const rt = fakeRuntime()
+    await openAssistant(client, rt.runtime)
+    fireEvent.click(screen.getByText('可用平台工具（2）'))
+    fireEvent.click(await screen.findByRole('button', { name: '查询集群' }))
+    await waitFor(() => expect(screen.getByText('核对参数 · list_clusters')).toBeTruthy())
+    fireEvent.change(screen.getByLabelText('cluster'), { target: { value: 'c1' } })
+    fireEvent.click(screen.getByRole('button', { name: /继\s*续/ }))
 
-    fireEvent.click(screen.getByRole('button', { name: '刷新工具' }))
-    await waitFor(() => expect(client.listTools).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(callToolWithResult).toHaveBeenCalledWith('list_clusters', { cluster: 'c1' }))
+    expect(rt.session.sendPrompt).not.toHaveBeenCalled()
   })
 
-  it('opens the console form a prepare_* tool returns and states it changed nothing', async () => {
-    const tools: PlatformMcpTool[] = [{ name: 'prepare_resource_group', title: '资源组表单', annotations: { readOnlyHint: true } }]
-    const callTool = vi.fn(async (name: string, args: Record<string, unknown>) => ({
-      ok: true,
-      tool: name,
-      arguments: args,
-      result: {
-        required: true,
-        action: 'resource_group_create',
-        summary: '资源组表单',
-        consolePath: '/control/agent/resource-groups',
-        prefill: { name: 'web' },
-        note: 'The form is completed by a human.',
-      },
-    }))
-    const client = {
-      initialize: vi.fn(async () => undefined),
-      listTools: vi.fn(async () => tools),
-      callTool,
-    } as unknown as PlatformMcpClient
-    const { ctx, navigate } = fakeContext()
-    const planner = vi.fn(async () => [{ kind: 'tool' as const, tool: 'prepare_resource_group', arguments: { name: 'web' } }])
-    render(<PlatformAssistant ctx={ctx} client={client} planner={planner} />)
-    fireEvent.click(screen.getByRole('button', { name: '打开 KubeCube 助手' }))
-    await waitFor(() => expect(client.listTools).toHaveBeenCalled())
-    const input = await screen.findByLabelText('平台助手输入')
-
-    fireEvent.change(input, { target: { value: '创建一个资源组' } })
-    fireEvent.click(screen.getByRole('button', { name: /发\s*送/ }))
-
-    await waitFor(() => expect(callTool).toHaveBeenCalledWith('prepare_resource_group', { name: 'web' }))
-    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/control/agent/resource-groups'))
-    await waitFor(() => expect(screen.getByText(/需要人工确认/)).toBeTruthy())
-  })
-
-  it('opens and stages a legacy session draft on the same standalone page as its action link', async () => {
-    const { client } = fakeClient()
-    const { ctx, navigate } = fakeContext('alice')
+  it('opens the console form a prepare_* tool returns and stages its draft', async () => {
     const tool = 'prepare_agent_session'
     const path = '/control/agent/resource-groups/demo/web?cluster=remote&tenant=shop'
     const scope = { namespace: 'demo', group: 'web', cluster: 'remote' }
     const action = 'agent_session_create'
+    const { client } = fakeClient()
     vi.mocked(client.listTools).mockResolvedValue([{ name: tool, annotations: { readOnlyHint: true } }])
-    vi.mocked(client.callTool).mockResolvedValue({
-      ok: true,
-      tool,
-      arguments: {},
-      navigation: { path },
-      result: { required: true, action, consolePath: path, prefill: { ...scope, session: 'staging' } },
+    vi.mocked(client.callToolWithResult).mockResolvedValue({
+      result: { content: [], isError: false },
+      outcome: {
+        ok: true,
+        tool,
+        arguments: {},
+        navigation: { path },
+        result: { required: true, action, consolePath: path, prefill: { ...scope, session: 'staging' } },
+      },
     })
-    const input = await openAssistant(client, ctx)
-    fireEvent.change(input, { target: { value: '/tool prepare_agent_session' } })
-    fireEvent.click(screen.getByRole('button', { name: /发\s*送/ }))
+    const { ctx, navigate } = fakeContext('alice')
+    const rt = fakeRuntime()
+    const input = await openAssistant(client, rt.runtime, ctx)
+    sendQuestion(input, '创建资源会话')
+    await waitFor(() => expect(rt.session.sendPrompt).toHaveBeenCalled())
 
-    const link = await screen.findByRole('button', { name: '打开目标页' })
+    emitTool(rt, 'call-1', tool)
     const destination = '/control/agent/sessions?cluster=remote&tenant=shop&view=group&namespace=demo&group=web'
-    expect(navigate).toHaveBeenCalledWith(destination)
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(destination))
+    await waitFor(() => expect(screen.getByText(/需要人工确认/)).toBeTruthy())
     const draft = matchingDraft('alice', '/control/agent/sessions', action, scope)
     expect(draft?.fields.session).toBe('staging')
     if (draft) dismissDraft(draft)
-    fireEvent.click(link)
+    fireEvent.click(await screen.findByRole('button', { name: '打开目标页' }))
     expect(navigate).toHaveBeenNthCalledWith(2, destination)
     expect(matchingDraft('alice', '/control/agent/sessions', action, scope)).toBeNull()
   })
 
-  it('shows which planner mode the runtime reported', async () => {
+  it('terminates and clears the conversation when the drawer closes', async () => {
     const { client } = fakeClient()
-    const runtime = {
-      status: vi.fn(async () => ({
-        available: true,
-        mode: 'manual' as const,
-        planner: 'kubecube-platform-assistant',
-        endpoint: '/v1/assistant/plan',
-        resourceSession: false,
-        credentialToModel: false,
-        humanConfirmation: true,
-      })),
-      plan: vi.fn(async () => ({ mode: 'manual' as const, planner: 'kubecube-platform-assistant', intents: [] })),
-    }
-    render(
-      <PlatformAssistant
-        ctx={fakeContext().ctx}
-        client={client}
-        runtime={runtime as unknown as ComponentProps<typeof PlatformAssistant>['runtime']}
-      />,
-    )
-    fireEvent.click(screen.getByRole('button', { name: '打开 KubeCube 助手' }))
-    await waitFor(() => expect(runtime.status).toHaveBeenCalled())
-    await waitFor(() => expect(screen.getByText('当前为本地规划模式')).toBeTruthy())
-    expect(screen.getByText(/未配置可用的平台 LLM/)).toBeTruthy()
+    const rt = fakeRuntime()
+    const input = await openAssistant(client, rt.runtime)
+    sendQuestion(input, 'first-question')
+    await waitFor(() => expect(rt.session.sendPrompt).toHaveBeenCalled())
+
+    const close = document.querySelector('.ant-drawer-close')
+    expect(close).not.toBeNull()
+    fireEvent.click(close as Element)
+    expect(rt.session.close).toHaveBeenCalled()
+    expect(screen.queryByText('first-question')).toBeNull()
+    expect(rt.session.sendPrompt).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      rt.handlers().onMessage('late-message')
+    })
+    expect(screen.queryByText('late-message')).toBeNull()
   })
-  it('preserves the new draft while a previous plan is pending', async () => {
+
+  it('shows the status interface without a local-planning fallback', async () => {
     const { client } = fakeClient()
-    let finish: () => void = () => {}
-    const waiting = new Promise<[]>((resolve) => {
-      finish = () => resolve([])
-    })
-    render(<PlatformAssistant ctx={fakeContext().ctx} client={client} planner={() => waiting} />)
-    fireEvent.click(screen.getByRole('button', { name: '打开 KubeCube 助手' }))
-    const submit = await screen.findByRole('button', { name: '查看集群' })
-    await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false))
-    fireEvent.click(submit)
-    const input = screen.getByLabelText('平台助手输入') as HTMLTextAreaElement
-    fireEvent.change(input, { target: { value: 'second' } })
-    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter', keyCode: 13 })
-    expect(input.value).toBe('second')
-    await act(async () => finish())
+    const rt = fakeRuntime({ ...status, mode: 'unavailable', planner: 'dsh' })
+    await openAssistant(client, rt.runtime)
+    await waitFor(() => expect(rt.runtime.status).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByText('当前未配置可用的平台模型')).toBeTruthy())
+    expect(screen.getByText(/手工平台操作不受影响/)).toBeTruthy()
+    expect(screen.queryByText(/本地规划/)).toBeNull()
   })
-  it.each([true, false])('resumes the plan only after a positive answer (%s)', async (approval) => {
-    const confirm = vi.spyOn(Modal, 'confirm').mockReturnValue({ destroy: vi.fn(), update: vi.fn() })
-    const { client, callTool } = fakeClient()
-    render(
-      <PlatformAssistant
-        ctx={fakeContext().ctx}
-        client={client}
-        planner={() => ['list_clusters', 'update_user', 'list_clusters'].map((tool) => ({ kind: 'tool' as const, tool, arguments: {} }))}
-      />,
-    )
-    fireEvent.click(screen.getByRole('button', { name: '打开 KubeCube 助手' }))
-    const submit = await screen.findByRole('button', { name: '查看集群' })
-    await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false))
-    fireEvent.click(submit)
-    await waitFor(() => expect(confirm).toHaveBeenCalled())
-    expect(callTool).toHaveBeenCalledTimes(1)
-    const config = confirm.mock.calls[0][0]
-    await act(async () => {
-      if (approval) await config.onOk?.()
-      else await config.onCancel?.()
-    })
-    expect(callTool).toHaveBeenCalledTimes(approval ? 3 : 1)
-    if (!approval) expect(await screen.findByText(/已取消调用.*后续 1 步未执行/)).toBeTruthy()
+
+  it('reloads tools only after an explicit refresh', async () => {
+    const { client } = fakeClient()
+    const rt = fakeRuntime()
+    await openAssistant(client, rt.runtime)
+    expect(client.listTools).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: '刷新工具' }))
+    await waitFor(() => expect(client.listTools).toHaveBeenCalledTimes(2))
   })
 })

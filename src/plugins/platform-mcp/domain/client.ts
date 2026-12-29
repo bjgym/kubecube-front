@@ -6,6 +6,7 @@ import type {
   PlatformMcpPageContext,
   PlatformMcpTool,
   PlatformMcpToolOutcome,
+  PlatformMcpToolResult,
 } from './types'
 
 export const PLATFORM_MCP_ENDPOINT = '/mcp/platform'
@@ -18,13 +19,6 @@ interface JsonRpcResponse<T> {
   id?: number
   result?: T
   error?: { code: number; message: string }
-}
-
-interface McpToolCallResult {
-  content?: Array<{ type?: string; text?: string }>
-  isError?: boolean
-  structuredContent?: unknown
-  _meta?: Record<string, unknown>
 }
 
 export interface PlatformMcpClientOptions {
@@ -73,8 +67,17 @@ export class PlatformMcpClient {
   }
 
   async callTool(name: string, args: Record<string, unknown> = {}): Promise<PlatformMcpToolOutcome> {
-    const result = await this.rpc<McpToolCallResult>('tools/call', { name, arguments: args })
-    return parseToolCallResult(name, args, result)
+    return (await this.callToolWithResult(name, args)).outcome
+  }
+
+  /** Keeps the raw MCP result so the assistant runtime can relay it unchanged. */
+  async callToolWithResult(
+    name: string,
+    args: Record<string, unknown> = {},
+  ): Promise<{ result: PlatformMcpToolResult; outcome: PlatformMcpToolOutcome }> {
+    const response = await this.rpc<PlatformMcpToolResult>('tools/call', { name, arguments: args })
+    const result = response ?? { content: [] }
+    return { result, outcome: parseToolCallResult(name, args, result) }
   }
 
   private async rpc<T>(method: string, params?: unknown): Promise<T> {
@@ -121,7 +124,7 @@ export function platformMcpEndpoint(value: string = PLATFORM_MCP_ENDPOINT): stri
 export function parseToolCallResult(
   tool: string,
   args: Record<string, unknown>,
-  result: McpToolCallResult | undefined,
+  result: PlatformMcpToolResult | undefined,
 ): PlatformMcpToolOutcome {
   const content = Array.isArray(result?.content) ? result.content : []
   const text = content.map((part) => (typeof part?.text === 'string' ? part.text : '')).join('')

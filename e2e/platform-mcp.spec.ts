@@ -219,9 +219,8 @@ test('the assistant uses only the platform MCP, opens associated pages and confi
     if (path === '/mcp' || (path.startsWith('/mcp/') && path !== '/mcp/platform')) resourceRequests.push(path)
   })
 
-  // The user-level assistant runtime is deliberately unavailable here: the
-  // console must fall back to its deterministic planner instead of going dark.
-  // That is the "no LLM" acceptance case, exercised over the real transport.
+  // The drawer uses the model-only WebSocket path; no deterministic planner is
+  // available anymore, so the test server must drive every tool call.
   await page.route('**/api/v1/agentenv/v1/assistant', async (route: Route) => {
     assistantCalls.push(`GET ${new URL(route.request().url()).pathname}`)
     return route.fulfill({
@@ -229,18 +228,41 @@ test('the assistant uses only the platform MCP, opens associated pages and confi
       contentType: 'application/json',
       body: JSON.stringify({
         available: true,
-        mode: 'manual',
-        planner: 'kubecube-platform-assistant',
-        endpoint: '/v1/assistant/plan',
+        mode: 'unavailable',
+        planner: 'dsh',
+        endpoint: '/v1/assistant',
         resourceSession: false,
         credentialToModel: false,
         humanConfirmation: true,
       }),
     })
   })
-  await page.route('**/api/v1/agentenv/v1/assistant/plan', async (route: Route) => {
-    assistantCalls.push(`POST ${new URL(route.request().url()).pathname}`)
-    return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ code: 'ASSISTANT_NOT_CONFIGURED' }) })
+  const assistantWire: Array<Record<string, unknown>> = []
+  let assistantCallId = 0
+  await page.routeWebSocket('**/api/v1/agentenv/v1/assistant', (ws) => {
+    ws.onMessage((raw) => {
+      const frame = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8')) as Record<string, unknown>
+      assistantWire.push(frame)
+      if (frame.type === 'start') return
+      if (frame.type === 'prompt') {
+        const text = typeof frame.text === 'string' ? frame.text : ''
+        assistantCallId += 1
+        const name = text.includes('修改用户') ? 'update_user' : 'list_clusters'
+        ws.send(
+          JSON.stringify({
+            type: 'tool',
+            id: `e2e-${assistantCallId}`,
+            name,
+            arguments: name === 'update_user' ? { user: 'alice' } : {},
+          }),
+        )
+        return
+      }
+      if (frame.type === 'result') {
+        ws.send(JSON.stringify({ type: 'message', text: '平台工具已返回结果。' }))
+        ws.send(JSON.stringify({ type: 'done' }))
+      }
+    })
   })
 
   await page.route('**/mcp/platform', async (route: Route) => {
@@ -331,10 +353,9 @@ test('the assistant uses only the platform MCP, opens associated pages and confi
   await page.getByRole('button', { name: '打开 KubeCube 助手', exact: true }).click()
   const assistant = page.locator('[data-test="platform-assistant"]')
   await expect(assistant).toBeVisible()
-  // The drawer states the live planner mode; with the runtime refusing, it must
-  // say it fell back and must not claim a model is answering.
-  await expect(page.locator('[data-test="platform-assistant-runtime"]')).toContainText('当前为本地规划模式')
-  await expect(page.locator('[data-test="platform-assistant-runtime"]')).not.toContainText('已接入平台 LLM')
+  // The status API is preserved; it no longer implies a local-planning fallback.
+  await expect(page.locator('[data-test="platform-assistant-runtime"]')).toContainText('当前未配置可用的平台模型')
+  await expect(page.locator('[data-test="platform-assistant-runtime"]')).not.toContainText('已接入平台模型')
 
   const quickClusters = page.getByRole('button', { name: '查看集群', exact: true })
   await expect(quickClusters).toBeEnabled()
@@ -350,10 +371,14 @@ test('the assistant uses only the platform MCP, opens associated pages and confi
   expect(rpcCalls.every((call) => call.path === '/mcp/platform')).toBe(true)
   expect(rpcCalls.every((call) => call.authorization === undefined)).toBe(true)
   expect(resourceRequests).toEqual([])
-  // The assistant asked the runtime, it refused, and the local planner answered.
-  expect(assistantCalls).toEqual(['GET /api/v1/agentenv/v1/assistant', 'POST /api/v1/agentenv/v1/assistant/plan'])
+  // The first prompt carries start before prompt, and the tool call is relayed
+  // from the browser's MCP result.
+  expect(assistantWire[0]?.type).toBe('start')
+  expect(assistantWire[1]?.type).toBe('prompt')
+  expect(assistantWire.some((frame) => frame.type === 'result')).toBe(true)
+  expect(assistantCalls).toEqual(['GET /api/v1/agentenv/v1/assistant'])
 
-  await page.getByLabel('平台助手输入').fill('/tool update_user {"user":"alice"}')
+  await page.getByLabel('平台助手输入').fill('修改用户')
   await page.getByRole('button', { name: /发\s*送/ }).click()
   const confirm = page.getByRole('dialog').filter({ hasText: '确认执行平台操作' })
   await expect(confirm).toBeVisible()

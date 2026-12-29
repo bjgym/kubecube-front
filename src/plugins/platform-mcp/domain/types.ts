@@ -79,6 +79,15 @@ export interface PlatformMcpNavigationResource {
   cluster?: string
 }
 
+/** The raw MCP `tools/call` result object relayed to the assistant runtime. */
+export interface PlatformMcpToolResult {
+  content?: Array<{ type?: string; text?: string }>
+  isError?: boolean
+  structuredContent?: unknown
+  _meta?: Record<string, unknown>
+  [key: string]: unknown
+}
+
 /** The page a console-mode tool was associated with, returned beside the result. */
 export interface PlatformMcpNavigation {
   path: string

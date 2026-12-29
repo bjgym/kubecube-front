@@ -66,6 +66,27 @@ describe('platform MCP client', () => {
     expect(outcome.navigation).toEqual({ path: '/platform/cluster/list', label: '集群列表', prefill: { replicas: 2 } })
   })
 
+  it('keeps the raw MCP result object for the assistant protocol', async () => {
+    const raw = {
+      content: [{ type: 'text', text: '{"items":[]}' }],
+      isError: false,
+      structuredContent: { result: { items: [] } },
+    }
+    const { transport } = recordingTransport([
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        result: raw,
+      },
+    ])
+    const client = new PlatformMcpClient({ transport, pageContext: () => ({}) })
+
+    const { result, outcome } = await client.callToolWithResult('list_clusters', {})
+
+    expect(result).toEqual(raw)
+    expect(outcome.ok).toBe(true)
+  })
+
   it('keeps a refusal as a tool outcome rather than an exception', async () => {
     const { transport } = recordingTransport([
       {

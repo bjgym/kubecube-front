@@ -1,27 +1,13 @@
 import { msg } from '@/shell/i18n/messages'
-import { planPlatformAssistant, type AssistantHistoryMessage, type AssistantIntent, type PlatformAssistantPlanner } from './assistant'
 import { createPlatformMcpTransport, type PlatformMcpTransport } from './transport'
-import type { PlatformMcpPageContext, PlatformMcpTool } from './types'
+import type { PlatformMcpPageContext, PlatformMcpTool, PlatformMcpToolResult } from './types'
 
 const base = '/api/v1/agentenv/v1/assistant'
 
-/**
- * The user-level assistant runtime behind the console planner.
- *
- * It only plans: the runtime returns tool intents and this plugin still owns
- * confirmation, navigation and the platform MCP credential. The console JWT
- * rides in the HttpOnly cookie (same origin), exactly like the platform MCP
- * call; no `Authorization` header is set here, and no model prompt carries a
- * credential.
- *
- * The runtime needs no agent environment and no resource session. With no LLM
- * provider configured it answers `mode: "manual"` and the deterministic local
- * planner keeps working, so manual platform management never depends on a
- * model.
- */
+/** The runtime's status surface, kept for the existing status UI. */
 export interface AssistantRuntimeStatus {
   available: boolean
-  mode: 'llm' | 'manual'
+  mode: 'llm' | 'unavailable'
   planner: string
   provider?: string
   model?: string
@@ -31,39 +17,61 @@ export interface AssistantRuntimeStatus {
   humanConfirmation: boolean
 }
 
-export interface AssistantPlanResponse {
-  mode: 'llm' | 'manual'
-  planner: string
-  text?: string
-  intents: AssistantIntent[]
-  note?: string
+export interface AssistantToolRequest {
+  id: string
+  name: string
+  arguments: Record<string, unknown>
 }
 
-export interface AssistantPlanInput {
-  message: string
-  history?: AssistantHistoryMessage[]
-  tools?: PlatformMcpTool[]
-  pageContext?: PlatformMcpPageContext
+export type AssistantToolReply = (result: PlatformMcpToolResult, isError: boolean) => void
+
+export interface AssistantSessionHandlers {
+  onTool: (call: AssistantToolRequest, reply: AssistantToolReply) => void | Promise<void>
+  onMessage: (text: string) => void
+  onDone: () => void
+  onError: (text: string) => void
+  onClose?: () => void
 }
 
-/** The small surface the drawer needs, so a test can stand in for the runtime. */
+/**
+ * One drawer's conversation. The socket opens lazily on the first prompt, then
+ * stays open for later turns; only the browser holds the MCP credential and
+ * executes a tool the server names.
+ */
+export interface AssistantSession {
+  sendPrompt(text: string, context: PlatformMcpPageContext, tools: PlatformMcpTool[]): void
+  close(): void
+}
+
 export interface AssistantRuntimeLike {
   status(signal?: AbortSignal): Promise<AssistantRuntimeStatus>
-  plan(input: AssistantPlanInput, signal?: AbortSignal): Promise<AssistantPlanResponse>
+  connect(handlers: AssistantSessionHandlers): AssistantSession
+}
+
+export type AssistantSocketFactory = (url: string) => WebSocket
+
+/** Same-origin socket URL. An arbitrary host or a plan endpoint is refused. */
+export function assistantSocketUrl(value: string = base): string {
+  const raw = value.trim()
+  if (!raw) throw new Error(msg('助手地址不能为空'))
+  const parsed = new URL(raw, window.location.origin)
+  if (parsed.origin !== window.location.origin) throw new Error(msg('助手只能使用控制台同源地址'))
+  if (parsed.pathname !== base) throw new Error(msg('助手地址必须是 {{0}}', base))
+  parsed.protocol = parsed.protocol === 'https:' ? 'wss:' : 'ws:'
+  return parsed.toString()
 }
 
 export class AssistantRuntime implements AssistantRuntimeLike {
-  private readonly transport: PlatformMcpTransport
-
-  constructor(transport: PlatformMcpTransport = createPlatformMcpTransport()) {
-    this.transport = transport
-  }
+  constructor(
+    private readonly transport: PlatformMcpTransport = createPlatformMcpTransport(),
+    private readonly socketFactory: AssistantSocketFactory = (url: string) => new WebSocket(url),
+  ) {}
 
   async status(signal?: AbortSignal): Promise<AssistantRuntimeStatus> {
-    const answer = await this.transport<AssistantRuntimeStatus>({ url: base, method: 'GET', signal })
+    const answer = await this.transport<Partial<AssistantRuntimeStatus>>({ url: base, method: 'GET', signal })
     return {
       available: answer?.available === true,
-      mode: answer?.mode === 'llm' ? 'llm' : 'manual',
+      mode: answer?.mode === 'llm' ? 'llm' : 'unavailable',
       planner: typeof answer?.planner === 'string' ? answer.planner : '',
       ...(typeof answer?.provider === 'string' && answer.provider ? { provider: answer.provider } : {}),
       ...(typeof answer?.model === 'string' && answer.model ? { model: answer.model } : {}),
@@ -74,98 +82,152 @@ export class AssistantRuntime implements AssistantRuntimeLike {
     }
   }
 
-  async plan(input: AssistantPlanInput, signal?: AbortSignal): Promise<AssistantPlanResponse> {
-    const answer = await this.transport<AssistantPlanResponse>({
-      url: `${base}/plan`,
-      method: 'POST',
-      signal,
-      data: {
-        message: input.message,
-        history: (input.history ?? []).map((turn) => ({ role: turn.role, text: turn.text })),
-        tools: (input.tools ?? []).map((tool) => ({
-          name: tool.name,
-          title: tool.title,
-          description: tool.description,
-          inputSchema: tool.inputSchema,
-        })),
-        pageContext: input.pageContext && {
-          ...input.pageContext,
-          route: input.pageContext.route?.split(/[?#]/, 1)[0],
-        },
-      },
-    })
-    return {
-      mode: answer?.mode === 'llm' ? 'llm' : 'manual',
-      planner: typeof answer?.planner === 'string' ? answer.planner : '',
-      ...(typeof answer?.text === 'string' && answer.text ? { text: answer.text } : {}),
-      ...(typeof answer?.note === 'string' && answer.note ? { note: answer.note } : {}),
-      intents: Array.isArray(answer?.intents) ? answer.intents : [],
-    }
+  connect(handlers: AssistantSessionHandlers): AssistantSession {
+    return createAssistantSession(this.socketFactory, handlers)
   }
 }
 
-/**
- * Replaces the deterministic planner at the `PlatformAssistant` seam with the
- * real runtime, keeping a local fallback.
- *
- * A runtime answer is narrowed twice before it reaches the shell: an intent
- * must name a tool the console actually discovered, and the model can never
- * widen that catalogue. If the runtime is unavailable or refuses, the
- * deterministic plan answers instead, so the assistant degrades to manual mode
- * instead of going dark.
- */
-export function createAssistantPlanner(options: {
-  runtime: AssistantRuntimeLike
-  pageContext?: () => PlatformMcpPageContext
-  fallback?: PlatformAssistantPlanner
-}): PlatformAssistantPlanner {
-  const fallback = options.fallback ?? planPlatformAssistant
-  return async (input) => {
-    let plan: AssistantPlanResponse
-    try {
-      plan = await options.runtime.plan({
-        message: input.message,
-        history: input.history,
-        tools: input.tools,
-        pageContext: options.pageContext?.(),
-      })
-    } catch {
-      input.onSource?.(msg('运行时不可用，已回退到本地规划'))
-      return fallback(input)
+export function createAssistantSession(socketFactory: AssistantSocketFactory, handlers: AssistantSessionHandlers): AssistantSession {
+  let socket: WebSocket | null = null
+  let closed = false
+  let started = false
+  let turnActive = false
+  let startTools: PlatformMcpTool[] = []
+  let pendingPrompt: { text: string; context: PlatformMcpPageContext } | null = null
+
+  const replyTo =
+    (next: WebSocket, id: string): AssistantToolReply =>
+    (result, isError) => {
+      if (closed || socket !== next || next.readyState !== 1) return
+      next.send(JSON.stringify({ type: 'result', id, result, isError }))
     }
-    const declared = new Set(input.tools.map((tool) => tool.name))
-    const intents: AssistantIntent[] = []
-    for (const intent of plan.intents) {
-      if (intent?.kind === 'message') {
-        // The runtime repeats its headline in both `text` and a message intent;
-        // keep one bubble.
-        if (typeof intent.text === 'string' && intent.text && intent.text !== plan.text) {
-          intents.push({ kind: 'message', text: intent.text })
-        }
-        continue
-      }
-      if (intent?.kind !== 'tool') continue
-      if (typeof intent.tool !== 'string' || !declared.has(intent.tool)) continue
-      intents.push({
-        kind: 'tool',
-        tool: intent.tool,
-        arguments: isRecord(intent.arguments) ? intent.arguments : {},
-        ...(typeof intent.label === 'string' && intent.label ? { label: intent.label } : {}),
-      })
-    }
-    const out: AssistantIntent[] = []
-    if (plan.note) out.push({ kind: 'message', text: plan.note })
-    if (plan.text && !intents.some((intent) => intent.kind === 'message' && intent.text === plan.text)) {
-      out.push({ kind: 'message', text: plan.text })
-    }
-    out.push(...intents)
-    if (!out.length) {
-      input.onSource?.(msg('本地规划'))
-      return fallback(input)
-    }
-    input.onSource?.(plan.mode === 'llm' ? msg('平台模型') : msg('本地规划'))
-    return out
+
+  const send = (next: WebSocket, payload: unknown) => {
+    if (closed || socket !== next || next.readyState !== 1) return
+    next.send(JSON.stringify(payload))
   }
+
+  const connect = () => {
+    if (closed || socket) return
+    let next: WebSocket
+    try {
+      next = socketFactory(assistantSocketUrl())
+    } catch (error) {
+      turnActive = false
+      pendingPrompt = null
+      handlers.onError(error instanceof Error ? error.message : msg('助手连接失败'))
+      return
+    }
+    socket = next
+
+    next.onopen = () => {
+      if (closed || socket !== next) return
+      started = true
+      send(next, { type: 'start', tools: assistantTools(startTools) })
+      const prompt = pendingPrompt
+      pendingPrompt = null
+      if (prompt) sendPromptNow(next, prompt)
+    }
+
+    next.onmessage = (event) => {
+      if (closed || socket !== next || typeof event.data !== 'string') return
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(event.data) as unknown
+      } catch {
+        return
+      }
+      if (!isRecord(parsed)) return
+      if (parsed.type === 'tool') {
+        if (typeof parsed.id !== 'string' || typeof parsed.name !== 'string') return
+        const call: AssistantToolRequest = {
+          id: parsed.id,
+          name: parsed.name,
+          arguments: isRecord(parsed.arguments) ? parsed.arguments : {},
+        }
+        void Promise.resolve(handlers.onTool(call, replyTo(next, call.id))).catch((error) => {
+          if (closed || socket !== next) return
+          handlers.onError(error instanceof Error ? error.message : msg('助手工具调用失败'))
+        })
+        return
+      }
+      if (parsed.type === 'message' && typeof parsed.text === 'string') {
+        handlers.onMessage(parsed.text)
+        return
+      }
+      if (parsed.type === 'done') {
+        turnActive = false
+        handlers.onDone()
+        return
+      }
+      if (parsed.type === 'error') {
+        turnActive = false
+        handlers.onError(typeof parsed.text === 'string' ? parsed.text : msg('助手返回错误'))
+      }
+    }
+
+    next.onerror = () => {
+      // The close event that follows reports the failure to the drawer.
+    }
+
+    next.onclose = () => {
+      if (socket === next) socket = null
+      started = false
+      pendingPrompt = null
+      if (closed) return
+      if (turnActive) {
+        turnActive = false
+        handlers.onError(msg('助手连接已中断'))
+      } else {
+        handlers.onClose?.()
+      }
+    }
+  }
+
+  const sendPromptNow = (next: WebSocket, prompt: { text: string; context: PlatformMcpPageContext }) => {
+    send(next, { type: 'prompt', text: prompt.text, context: promptContext(prompt.context) })
+  }
+
+  return {
+    sendPrompt(text, context, tools) {
+      if (closed) return
+      turnActive = true
+      pendingPrompt = { text, context }
+      if (!socket) {
+        startTools = tools
+        connect()
+        return
+      }
+      if (socket.readyState === 1 && started) {
+        const prompt = pendingPrompt
+        pendingPrompt = null
+        if (prompt) sendPromptNow(socket, prompt)
+      }
+    },
+    close() {
+      if (closed) return
+      closed = true
+      turnActive = false
+      pendingPrompt = null
+      startTools = []
+      const current = socket
+      socket = null
+      current?.close()
+    },
+  }
+}
+
+function assistantTools(tools: PlatformMcpTool[]) {
+  return tools.map((tool) => ({
+    name: tool.name,
+    description: tool.description ?? '',
+    inputSchema: tool.inputSchema ?? { type: 'object', properties: {} },
+  }))
+}
+
+function promptContext(context: PlatformMcpPageContext): PlatformMcpPageContext {
+  const route = context.route?.replace(/[?#].*$/, '')
+  return { ...context, ...(route === undefined ? {} : { route }) }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -4,22 +4,25 @@ import { ToolArgumentsDialog } from './ToolArgumentsDialog'
 import type { Context } from '@deepseek-ai/cordis'
 import { Alert, Button, Collapse, Drawer, Input, Modal, Space, Typography } from 'antd'
 import { ArrowRight, Bot, RefreshCw } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   assistantTarget,
   confirmationOf,
   describeToolOutcome,
   formatToolOutcomeDetail,
-  planPlatformAssistant,
   toolLabel,
   toolNeedsConfirmation,
-  type AssistantHistoryMessage,
-  type AssistantIntent,
-  type PlatformAssistantPlanner,
 } from '../domain/assistant'
 import type { PlatformMcpClient } from '../domain/client'
-import type { AssistantRuntimeLike, AssistantRuntimeStatus } from '../domain/runtime'
-import type { PlatformMcpTool } from '../domain/types'
+import type {
+  AssistantRuntimeLike,
+  AssistantRuntimeStatus,
+  AssistantSession,
+  AssistantSessionHandlers,
+  AssistantToolReply,
+  AssistantToolRequest,
+} from '../domain/runtime'
+import type { PlatformMcpPageContext, PlatformMcpTool, PlatformMcpToolResult } from '../domain/types'
 
 interface AssistantMessage {
   id: string
@@ -40,7 +43,7 @@ const welcome: AssistantMessage = {
   tone: 'info',
   get text() {
     return msg(
-      '我是 KubeCube 平台助手。我可以按当前登录用户的平台 RBAC 查询平台对象，并在需要时自动打开对应页面。试试“查看集群”“查看资源组”或“查看权限申请”。也可以输入 /tool <工具名> <JSON 参数> 直接调用平台工具。',
+      '我是 KubeCube 平台助手。我会按当前登录用户的平台 RBAC 查询平台对象，需要写入时先请你确认，返回页面信息时会打开对应页面。也可以从下方“可用平台工具”直接选择工具。',
     )
   },
 }
@@ -55,6 +58,10 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+function mcpErrorResult(text: string): PlatformMcpToolResult {
+  return { content: [{ type: 'text', text }], isError: true }
+}
+
 function bubbleTone(tone: AssistantMessage['tone']): string {
   if (tone === 'error') return 'border-danger-border bg-danger-soft text-ink'
   if (tone === 'success') return 'border-online-border bg-online-soft text-ink'
@@ -64,13 +71,13 @@ function bubbleTone(tone: AssistantMessage['tone']): string {
 export function PlatformAssistant({
   ctx,
   client,
-  planner = planPlatformAssistant,
   runtime,
+  pageContext,
 }: {
   ctx: Context
   client: PlatformMcpClient
-  planner?: PlatformAssistantPlanner
-  runtime?: AssistantRuntimeLike
+  runtime: AssistantRuntimeLike
+  pageContext?: () => PlatformMcpPageContext
 }) {
   const msg = useMessage()
 
@@ -86,8 +93,20 @@ export function PlatformAssistant({
   const [runtimeStatus, setRuntimeStatus] = useState<AssistantRuntimeStatus | null>(null)
   const [runtimeError, setRuntimeError] = useState<string | null>(null)
 
+  const sessionRef = useRef<AssistantSession | null>(null)
+  const openRef = useRef(false)
+  const epochRef = useRef(0)
+  const toolsRef = useRef<PlatformMcpTool[]>([])
+  const modalRef = useRef<ReturnType<typeof Modal.confirm> | null>(null)
+  const confirmResolveRef = useRef<((approved: boolean) => void) | null>(null)
   useEffect(() => {
-    if (!open || !runtime) return
+    toolsRef.current = tools
+  }, [tools])
+
+  const isCurrent = (epoch: number) => openRef.current && epochRef.current === epoch
+
+  useEffect(() => {
+    if (!open) return
     let cancelled = false
     void runtime
       .status()
@@ -95,8 +114,6 @@ export function PlatformAssistant({
         if (!cancelled) setRuntimeStatus(status)
       })
       .catch((error) => {
-        // A missing runtime is not an error the person must act on: the local
-        // planner answers and manual platform management keeps working.
         if (!cancelled) setRuntimeError(errorMessage(error))
       })
     return () => {
@@ -124,23 +141,87 @@ export function PlatformAssistant({
     }
   }, [open, client, toolRevision])
 
+  useEffect(
+    () => () => {
+      openRef.current = false
+      epochRef.current += 1
+      confirmResolveRef.current?.(false)
+      confirmResolveRef.current = null
+      modalRef.current?.destroy()
+      modalRef.current = null
+      sessionRef.current?.close()
+      sessionRef.current = null
+    },
+    [],
+  )
+
   const append = (message: Omit<AssistantMessage, 'id'>) => {
     setMessages((current) => [...current, { ...message, id: nextMessageId() }])
   }
 
-  const refreshTools = () => {
-    setToolsError(null)
-    setToolsLoading(true)
-    setToolRevision((value) => value + 1)
+  const closeSession = () => {
+    sessionRef.current?.close()
+    sessionRef.current = null
   }
 
-  const invokeTool = async (intent: Extract<AssistantIntent, { kind: 'tool' }>) => {
+  const dismissConfirmation = () => {
+    modalRef.current?.destroy()
+    modalRef.current = null
+    const resolve = confirmResolveRef.current
+    confirmResolveRef.current = null
+    resolve?.(false)
+  }
+
+  const confirmTool = (tool: PlatformMcpTool, args: Record<string, unknown>) => {
+    return new Promise<boolean>((resolve) => {
+      modalRef.current?.destroy()
+      confirmResolveRef.current?.(false)
+      const finish = (approved: boolean) => {
+        confirmResolveRef.current = null
+        modalRef.current = null
+        resolve(approved)
+      }
+      confirmResolveRef.current = finish
+      modalRef.current = Modal.confirm({
+        title: msg('确认执行平台操作'),
+        content: (
+          <div className="grid gap-2">
+            <Typography.Text>{msg('工具：{{0}}（{{1}}）', toolLabel(tool, tool.name), tool.name)}</Typography.Text>
+            {tool.description ? <Typography.Text type="secondary">{tool.description}</Typography.Text> : null}
+            <Typography.Text>{msg('参数')}</Typography.Text>
+            <pre className="max-h-[180px] overflow-auto rounded-sm bg-lane p-2 font-mono text-xs">{JSON.stringify(args, null, 2)}</pre>
+            <Typography.Text type="secondary">
+              {msg('该工具没有声明为只读；平台仍会按当前用户的实时 RBAC 进行授权。确认后才会调用。')}
+            </Typography.Text>
+          </div>
+        ),
+        okText: msg('确认执行'),
+        cancelText: msg('取消'),
+        okButtonProps: { danger: true },
+        onOk: () => finish(true),
+        onCancel: () => finish(false),
+      })
+    })
+  }
+
+  const stopForRejection = (toolName: string, epoch: number) => {
+    if (!isCurrent(epoch)) return
+    closeSession()
+    append({ role: 'assistant', text: msg('已取消调用 {{0}}，助手连接已断开。', toolName), tone: 'info' })
+    setSending(false)
+  }
+
+  const executeTool = async (
+    tool: PlatformMcpTool,
+    args: Record<string, unknown>,
+    epoch: number,
+  ): Promise<{ result: PlatformMcpToolResult; isError: boolean }> => {
+    const account = ctx.auth?.user?.AccountId
     try {
-      const args = { ...intent.arguments }
-      if (intent.tool === 'list_namespaces' && !args.cluster && ctx.scope?.cluster) args.cluster = ctx.scope.cluster
-      const account = ctx.auth?.user?.AccountId
-      const outcome = await client.callTool(intent.tool, args)
-      if (account !== ctx.auth?.user?.AccountId) return
+      const { result, outcome } = await client.callToolWithResult(tool.name, args)
+      if (!isCurrent(epoch) || account !== ctx.auth?.user?.AccountId) {
+        return { result, isError: !outcome.ok }
+      }
       const summary = describeToolOutcome(outcome)
       const confirmation = outcome.ok ? confirmationOf(outcome.result) : null
       let navigationText = ''
@@ -152,8 +233,9 @@ export function PlatformAssistant({
       const prefill = outcome.navigation?.prefill ?? confirmation?.prefill
       if (outcome.ok && target) {
         opened = await ctx.router.navigate(target.path)
+        if (!isCurrent(epoch)) return { result, isError: !outcome.ok }
         if (opened && account && account === ctx.auth?.user?.AccountId && (prefill || confirmation))
-          stageDraft(account, target.path, confirmation?.action || intent.tool, prefill || {})
+          stageDraft(account, target.path, confirmation?.action || tool.name, prefill || {})
         navigationText = opened
           ? target.label
             ? msg('已自动打开「{{0}}」。', target.label)
@@ -163,8 +245,8 @@ export function PlatformAssistant({
       append({
         role: 'assistant',
         text: [
-          !outcome.ok ? msg('当前账号') + ' ' + (ctx.auth?.user?.AccountId || msg('未识别')) + (' ' + msg('· 平台 RBAC 实时校验')) : '',
-          args.cluster ? msg('查询集群 ·') + ' ' + String(args.cluster) : '',
+          !outcome.ok ? msg('当前账号 {{0}} · 平台 RBAC 实时校验', ctx.auth?.user?.AccountId || msg('未识别')) : '',
+          args.cluster ? msg('查询集群 · {{0}}', String(args.cluster)) : '',
           summary,
           navigationText,
           confirmation ? (opened ? msg('表单入口已打开，待补全和人工提交。') : msg('草稿待核对，尚未提交。')) : '',
@@ -173,96 +255,115 @@ export function PlatformAssistant({
           .join(' '),
         path: target?.path,
         prefill,
-        filters: /permission|audit/.test(intent.tool) ? JSON.stringify(args) : undefined,
+        filters: /permission|audit/.test(tool.name) ? JSON.stringify(args) : undefined,
         tone: outcome.ok ? (target || confirmation ? 'success' : 'info') : 'error',
         detail: formatToolOutcomeDetail(outcome),
       })
+      return { result, isError: !outcome.ok }
     } catch (error) {
-      append({ role: 'assistant', text: msg('平台 MCP 调用失败：{{0}}', errorMessage(error)), tone: 'error' })
+      const text = msg('平台 MCP 调用失败：{{0}}', errorMessage(error))
+      if (isCurrent(epoch)) append({ role: 'assistant', text, tone: 'error' })
+      return { result: mcpErrorResult(text), isError: true }
     }
   }
 
-  const confirmDangerous = (intent: Extract<AssistantIntent, { kind: 'tool' }>, tool: PlatformMcpTool) => {
-    return new Promise<boolean>((resolve) => {
-      Modal.confirm({
-        title: msg('确认执行平台操作'),
-        content: (
-          <div className="grid gap-2">
-            <Typography.Text>{msg('工具：{{0}}（{{1}}）', toolLabel(tool, intent.tool), intent.tool)}</Typography.Text>
-            {tool.description ? <Typography.Text type="secondary">{tool.description}</Typography.Text> : null}
-            <Typography.Text>{msg('参数')}</Typography.Text>
-            <pre className="max-h-[180px] overflow-auto rounded-sm bg-lane p-2 font-mono text-xs">
-              {JSON.stringify(intent.arguments, null, 2)}
-            </pre>
-            <Typography.Text type="secondary">
-              {msg('该工具没有声明为只读；平台仍会按当前用户的实时 RBAC 进行授权。确认后才会调用。')}
-            </Typography.Text>
-          </div>
-        ),
-        okText: msg('确认执行'),
-        cancelText: msg('取消'),
-        okButtonProps: { danger: true },
-        onOk: () => {
-          resolve(true)
-        },
-        onCancel: () => {
-          resolve(false)
-        },
-      })
-    })
+  const handleServerTool = async (call: AssistantToolRequest, reply: AssistantToolReply, epoch: number) => {
+    if (!isCurrent(epoch)) return
+    const tool = toolsRef.current.find((item) => item.name === call.name)
+    if (!tool) {
+      const text = msg('当前平台没有提供工具 {{0}}。', call.name)
+      append({ role: 'assistant', text, tone: 'error' })
+      reply(mcpErrorResult(text), true)
+      return
+    }
+    if (toolNeedsConfirmation(tool)) {
+      append({ role: 'assistant', text: msg('待确认 · {{0}}（{{1}}）', toolLabel(tool, call.name), call.name) })
+      const approved = await confirmTool(tool, call.arguments)
+      if (!isCurrent(epoch)) return
+      if (!approved) {
+        stopForRejection(tool.name, epoch)
+        return
+      }
+    }
+    const executed = await executeTool(tool, call.arguments, epoch)
+    if (!isCurrent(epoch)) return
+    reply(executed.result, executed.isError)
   }
 
-  const sendMessage = async (raw: string) => {
+  const sendMessage = (raw: string) => {
     const text = raw.trim()
     if (!text || sending || toolsLoading || !tools.length) return
     setMessages((current) => [...current, { id: nextMessageId(), role: 'user', text }])
     setSending(true)
-    try {
-      const history: AssistantHistoryMessage[] = messages.map((message) => ({ role: message.role, text: message.text }))
-      let source = planner === planPlatformAssistant ? msg('本地规划') : msg('自定义规划')
-      const intents = await planner({
-        message: text,
-        tools,
-        history,
-        onSource: (value) => {
-          source = value
+    const epoch = epochRef.current
+    let session = sessionRef.current
+    if (!session) {
+      const handlers: AssistantSessionHandlers = {
+        onTool: (call, reply) => {
+          void handleServerTool(call, reply, epoch)
         },
-      })
-      append({ role: 'assistant', text: msg('本轮 · {{0}} · {{1}} 步', source, intents.length) })
-      for (const [index, intent] of intents.entries()) {
-        if (intent.kind === 'message') {
-          append({ role: 'assistant', text: intent.text, tone: 'info' })
-          continue
-        }
-        const tool = tools.find((item) => item.name === intent.tool)
-        if (!tool) {
-          append({ role: 'assistant', text: msg('当前平台没有提供工具 {{0}}。', intent.tool), tone: 'error' })
-          continue
-        }
-        if (toolNeedsConfirmation(tool)) {
-          append({
-            role: 'assistant',
-            text: msg('第 {{0}} 步待确认 · {{1}}，后续 {{2}} 步尚未执行', index + 1, intent.tool, intents.length - index - 1),
-          })
-          if (!(await confirmDangerous(intent, tool))) {
-            append({ role: 'assistant', text: msg('已取消调用 {{0}}。后续 {{1}} 步未执行。', intent.tool, intents.length - index - 1) })
-            return
-          }
-        }
-        await invokeTool(intent)
+        onMessage: (message) => {
+          if (isCurrent(epoch) && message) append({ role: 'assistant', text: message, tone: 'info' })
+        },
+        onDone: () => {
+          if (isCurrent(epoch)) setSending(false)
+        },
+        onError: (message) => {
+          if (!isCurrent(epoch)) return
+          append({ role: 'assistant', text: message, tone: 'error' })
+          setSending(false)
+        },
+        onClose: () => {
+          if (isCurrent(epoch)) setSending(false)
+        },
       }
-    } catch (error) {
-      append({ role: 'assistant', text: msg('平台助手处理失败：{{0}}', errorMessage(error)), tone: 'error' })
+      session = runtime.connect(handlers)
+      sessionRef.current = session
+    }
+    session.sendPrompt(text, pageContext?.() ?? {}, tools)
+  }
+
+  const runSelectedTool = async (tool: PlatformMcpTool, args: Record<string, unknown>) => {
+    if (sending) return
+    const epoch = epochRef.current
+    setSending(true)
+    try {
+      if (toolNeedsConfirmation(tool)) {
+        append({ role: 'assistant', text: msg('待确认 · {{0}}（{{1}}）', toolLabel(tool, tool.name), tool.name) })
+        const approved = await confirmTool(tool, args)
+        if (!isCurrent(epoch)) return
+        if (!approved) {
+          stopForRejection(tool.name, epoch)
+          return
+        }
+      }
+      await executeTool(tool, args, epoch)
     } finally {
-      setSending(false)
+      if (isCurrent(epoch)) setSending(false)
     }
   }
 
-  const submitComposer = () => {
-    if (sending || toolsLoading || !tools.length || !input.trim()) return
-    const text = input
+  const closeDrawer = () => {
+    openRef.current = false
+    epochRef.current += 1
+    dismissConfirmation()
+    closeSession()
+    setOpen(false)
+    setMessages([welcome])
     setInput('')
-    void sendMessage(text)
+    setSelectedTool(undefined)
+    setSending(false)
+    setTools([])
+    setToolsError(null)
+    setToolsLoading(false)
+    setRuntimeStatus(null)
+    setRuntimeError(null)
+  }
+
+  const refreshTools = () => {
+    setToolsError(null)
+    setToolsLoading(true)
+    setToolRevision((value) => value + 1)
   }
 
   return (
@@ -277,6 +378,8 @@ export function PlatformAssistant({
         className={open ? '!hidden' : 'shadow-card'}
         onClick={() => {
           if (open) return
+          openRef.current = true
+          epochRef.current += 1
           setToolsError(null)
           setToolsLoading(true)
           setOpen(true)
@@ -285,7 +388,7 @@ export function PlatformAssistant({
       />
       <Drawer
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={closeDrawer}
         title={
           <Space>
             <Bot size={16} />
@@ -304,28 +407,26 @@ export function PlatformAssistant({
             type="info"
             showIcon
             title={msg('平台 MCP')}
-            description={msg('助手使用当前登录用户的平台 RBAC，不创建或使用资源 MCP 会话，也不使用资源组会话权限。')}
+            description={msg('助手使用当前登录用户的平台 RBAC，只调用工具目录中的平台工具，写入操作会先请求确认。')}
           />
-          {runtime ? (
-            <div data-test="platform-assistant-runtime">
-              <Alert
-                type={runtimeStatus?.mode === 'llm' ? 'success' : 'warning'}
-                showIcon
-                title={runtimeStatus?.mode === 'llm' ? msg('助手运行时已接入平台 LLM') : msg('当前为本地规划模式')}
-                description={
-                  runtimeStatus?.mode === 'llm'
-                    ? msg(
-                        '模型由平台统一配置（{{0}}{{1}}）；模型只看到平台工具目录与页面上下文，不会收到任何凭据。',
-                        runtimeStatus.provider || msg('平台模型'),
-                        runtimeStatus.model ? ` / ${runtimeStatus.model}` : '',
-                      )
-                    : runtimeError
-                      ? msg('助手运行时暂不可用，已使用本地规划；手工平台操作不受影响。')
-                      : msg('未配置可用的平台 LLM。助手仍可按平台工具目录工作，手工平台操作不受影响。')
-                }
-              />
-            </div>
-          ) : null}
+          <div data-test="platform-assistant-runtime">
+            <Alert
+              type={runtimeStatus?.mode === 'llm' ? 'success' : 'warning'}
+              showIcon
+              title={runtimeStatus?.mode === 'llm' ? msg('助手已接入平台模型') : msg('当前未配置可用的平台模型')}
+              description={
+                runtimeStatus?.mode === 'llm'
+                  ? msg(
+                      '模型由平台统一配置（{{0}}{{1}}）；模型只看到平台工具目录与页面上下文，不会收到任何凭据。',
+                      runtimeStatus.provider || msg('平台模型'),
+                      runtimeStatus.model ? ` / ${runtimeStatus.model}` : '',
+                    )
+                  : runtimeError
+                    ? msg('助手状态获取失败：{{0}}。手工平台操作不受影响。', runtimeError)
+                    : msg('助手连接后将由平台决定是否可用；工具目录与手工平台操作不受影响。')
+              }
+            />
+          </div>
           {toolsLoading ? <Typography.Text role="status">{msg('正在加载平台工具…')}</Typography.Text> : null}
           {toolsError ? (
             <Alert
@@ -393,7 +494,7 @@ export function PlatformAssistant({
                 key={prompt}
                 size="small"
                 disabled={sending || toolsLoading || !tools.length}
-                onClick={() => void sendMessage(msg(prompt))}
+                onClick={() => sendMessage(msg(prompt))}
               >
                 {msg(prompt)}
               </Button>
@@ -410,18 +511,27 @@ export function PlatformAssistant({
               onPressEnter={(event) => {
                 if (!event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault()
-                  submitComposer()
+                  if (!sending && !toolsLoading && tools.length && input.trim()) {
+                    const text = input
+                    setInput('')
+                    sendMessage(text)
+                  }
                 }
               }}
             />
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <Typography.Text type="secondary">{msg('Shift+回车换行；/tool <工具名> <JSON 参数> 可直接调用。')}</Typography.Text>
+              <Typography.Text type="secondary">{msg('Enter 发送，Shift+回车换行；也可以从工具目录直接选择工具。')}</Typography.Text>
               <Button
                 type="primary"
                 icon={<ArrowRight size={14} />}
                 loading={sending}
-                disabled={!input.trim() || toolsLoading || !tools.length}
-                onClick={submitComposer}
+                disabled={!input.trim() || sending || toolsLoading || !tools.length}
+                onClick={() => {
+                  if (sending || toolsLoading || !tools.length || !input.trim()) return
+                  const text = input
+                  setInput('')
+                  sendMessage(text)
+                }}
               >
                 {msg('发送')}
               </Button>
@@ -435,7 +545,7 @@ export function PlatformAssistant({
               onSubmit={(args) => {
                 const tool = selectedTool
                 setSelectedTool(undefined)
-                void sendMessage('/tool ' + tool.name + ' ' + JSON.stringify(args))
+                void runSelectedTool(tool, args)
               }}
             />
           ) : null}

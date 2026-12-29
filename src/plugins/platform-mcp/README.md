@@ -3,64 +3,55 @@
 This plugin owns two surfaces. They share the platform MCP client but never
 touch the resource MCP.
 
-| Surface             | Where                                          | Server contract                                  |
-| ------------------- | ---------------------------------------------- | ------------------------------------------------ |
-| KubeCube assistant  | global floating drawer                         | `POST /mcp/platform` with the console JWT cookie |
-| Platform MCP grants | `/settings/platform-mcp` (个人中心 → MCP 接入) | `/api/v1/cube/platformmcp`                       |
+| Surface             | Where                                          | Server contract                                                        |
+| ------------------- | ---------------------------------------------- | ---------------------------------------------------------------------- |
+| KubeCube assistant  | global floating drawer                         | `GET /api/v1/agentenv/v1/assistant` (status), same-origin assistant WS |
+| Platform MCP grants | `/settings/platform-mcp` (个人中心 → MCP 接入) | `/api/v1/cube/platformmcp`                                             |
 
-The assistant calls only `/mcp/platform`. It sends the current route and
-workspace scope through `X-KubeCube-Page-Context` and sends no `Authorization`
-header; the HttpOnly console cookie is the credential. A tool result that
-carries `structuredContent.navigation` (or `_meta["kubecube.io/navigation"]`)
-opens the associated console page automatically. It never calls `/mcp`,
-`/api/v1/cube/agentsessions/.../token`, or any agentenv endpoint.
+The assistant discovers its tool directory from the browser's `/mcp/platform`
+`tools/list`, then opens the same-origin WebSocket at
+`/api/v1/agentenv/v1/assistant` on the first question of each drawer open. It
+sends `start` with `{name, description, inputSchema}` for every discovered tool
+before the first `prompt`, which carries the message and page context. The
+console JWT continues to ride in the HttpOnly cookie; no `Authorization` header
+is added and no credential reaches the prompt.
 
-A tool is confirmed before execution when its MCP annotations do not declare
-it read-only, or when it carries `destructiveHint` / a mutation-shaped name.
-The shell still relies on the platform server's live RBAC check; the
-confirmation is a console-side guard, not the authorization boundary.
+The server can only ask for a tool by `{type: "tool", id, name, arguments}`.
+The browser checks `name` against the actual directory before doing anything,
+answers an unknown tool with an MCP error result and never executes it. A tool
+is confirmed before execution when its MCP annotations do not declare it
+read-only, or when it carries `destructiveHint` / a mutation-shaped name. The
+browser calls `/mcp/platform` and relays the raw MCP `tools/call` result object
+as `{type: "result", id, result, isError}`. The platform server still performs
+the live RBAC check; confirmation is a console-side guard, not the authorization
+boundary.
+
+A tool result that carries `structuredContent.navigation` (or
+`_meta["kubecube.io/navigation"]`) opens the associated console page and stages
+its draft. Declining a confirmation closes the assistant connection and stops
+the turn. Closing the drawer closes the connection and clears the conversation,
+tool directory and transient confirmation state. The old `/plan` protocol,
+deterministic planner and local fallback are removed; the assistant does not
+have a plan-based degradation path. The status `GET` interface remains for the
+drawer's model/invariant display.
 
 The personal-centre page lists only the caller's platform grants, creates a
 grant with a one-time token, shows the client configuration through the shared
 onboarding dialog, and revokes a grant. It links to the normal agent
 environment and resource-group management pages without replacing them.
 
-## Assistant runtime integration point
-
-`PlatformAssistant` accepts a `PlatformAssistantPlanner`:
-
-```ts
-type PlatformAssistantPlanner = (input: {
-  message: string
-  tools: PlatformMcpTool[]
-  history: AssistantHistoryMessage[]
-}) => AssistantIntent[] | Promise<AssistantIntent[]>
-```
-
-`index.tsx` now wires the real user-level runtime at this seam:
-`createAssistantPlanner({ runtime: new AssistantRuntime(transport) })` posts the
-message, the discovered tool catalogue and the page context to
-`/api/v1/agentenv/v1/assistant/plan` and returns the same `AssistantIntent`
-contract. The component still executes the intents through
-`PlatformMcpClient`, applies the danger confirmation and follows navigation
-metadata, so the runtime never holds the credential and never executes a tool.
-
-`AssistantRuntime` shares the cookie transport, sets no `Authorization` header
-and refuses a non-platform endpoint. The runtime requires no agent environment,
-no resource group and no resource session; with no LLM provider configured it
-answers `mode: "manual"` and the deterministic planner keeps working, and any
-runtime failure falls back to `planPlatformAssistant`. The drawer shows which
-mode is live so a person can tell whether a model is answering.
-
-Backend contract: `kubecube-agentenv/backend/pkg/api/ASSISTANT_PROTOCOL.md`.
+The assistant never calls `/mcp`, `/api/v1/cube/agentsessions/.../token` or any
+resource-side agentenv endpoint. Its only agentenv path is the assistant
+WebSocket/status pair above.
 
 ## Required wiring outside this plugin
 
-`src/main.tsx` declares the plugin. `vite.config.ts` routes `/mcp/platform` to
-cube before the `/mcp` prefix. The console chart's nginx configuration owns the
-production route; it serves an exact `/mcp/platform` location to cube before
-the resource MCP's `/mcp` location. The `/api/v1/cube/platformmcp/` routes are
-covered by the existing `/api/v1/cube/` location.
+`src/main.tsx` declares the plugin and `index.tsx` owns the runtime plus browser
+MCP client. `vite.config.ts` routes `/mcp/platform` to cube before the `/mcp`
+prefix. The console chart's nginx configuration owns the production route; it
+serves an exact `/mcp/platform` location to cube before the resource MCP's `/mcp`
+location. The `/api/v1/cube/platformmcp/` routes are covered by the existing
+`/api/v1/cube/` location, and `/api/v1/agentenv/` already routes to agentenv.
 
 ## Verification
 
@@ -78,5 +69,6 @@ npx playwright test e2e/platform-mcp.spec.ts
 ```
 
 The Playwright spec intercepts both the platform grant API and `/mcp/platform`,
-so it exercises the real transport, automatic navigation, tool confirmation,
-grant creation and revocation without a cluster.
+and mocks the assistant WebSocket, so it exercises the browser transport,
+tool confirmation, automatic navigation, grant creation and revocation without
+a cluster or a live model.

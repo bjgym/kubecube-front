@@ -1,13 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  assistantTarget,
-  confirmationOf,
-  describeConfirmation,
-  describeToolOutcome,
-  grantStatus,
-  planPlatformAssistant,
-  toolNeedsConfirmation,
-} from './assistant'
+import { assistantTarget, confirmationOf, describeConfirmation, describeToolOutcome, grantStatus, toolNeedsConfirmation } from './assistant'
 import type { PlatformMcpTool } from './types'
 
 const tools: PlatformMcpTool[] = [
@@ -23,47 +15,7 @@ const tools: PlatformMcpTool[] = [
   { name: 'update_user', annotations: { readOnlyHint: false } },
 ]
 
-describe('platform assistant planner', () => {
-  it('maps common Chinese requests to declared platform tools', () => {
-    expect(planPlatformAssistant({ message: '查看集群', tools, history: [] })).toEqual([
-      { kind: 'tool', tool: 'list_clusters', arguments: {} },
-    ])
-    expect(planPlatformAssistant({ message: '查看资源组', tools, history: [] })).toEqual([
-      { kind: 'tool', tool: 'list_resource_groups', arguments: {} },
-    ])
-    expect(planPlatformAssistant({ message: '查看权限申请', tools, history: [] })).toEqual([
-      { kind: 'tool', tool: 'list_permission_requests', arguments: {} },
-    ])
-    expect(planPlatformAssistant({ message: '我是谁', tools, history: [] })).toEqual([{ kind: 'tool', tool: 'whoami', arguments: {} }])
-  })
-
-  it('extracts optional filters from a request', () => {
-    expect(planPlatformAssistant({ message: '查看项目 tenant=digital-retail', tools, history: [] })).toEqual([
-      { kind: 'tool', tool: 'list_projects', arguments: { tenant: 'digital-retail' } },
-    ])
-    expect(planPlatformAssistant({ message: '查看命名空间 cluster=production', tools, history: [] })).toEqual([
-      { kind: 'tool', tool: 'list_namespaces', arguments: { cluster: 'production' } },
-    ])
-    expect(planPlatformAssistant({ message: '查看资源会话 namespace=dev group=web', tools, history: [] })).toEqual([
-      { kind: 'tool', tool: 'list_agent_sessions', arguments: { namespace: 'dev', group: 'web' } },
-    ])
-  })
-
-  it('accepts an explicit tool command and rejects malformed JSON', () => {
-    expect(planPlatformAssistant({ message: '/tool list_clusters {"cluster":"c1"}', tools, history: [] })).toEqual([
-      { kind: 'tool', tool: 'list_clusters', arguments: { cluster: 'c1' } },
-    ])
-    const invalid = planPlatformAssistant({ message: '/tool list_clusters nope', tools, history: [] })
-    expect(invalid[0].kind).toBe('message')
-    if (invalid[0].kind === 'message') expect(invalid[0].text).toContain('不是有效 JSON')
-  })
-
-  it('turns an internal console path into an explicit navigate call', () => {
-    expect(planPlatformAssistant({ message: '打开 /platform/cluster/list', tools, history: [] })).toEqual([
-      { kind: 'tool', tool: 'navigate', arguments: { path: '/platform/cluster/list' }, label: '打开控制台页面' },
-    ])
-  })
-
+describe('tool confirmation', () => {
   it('requires confirmation for tools that are not explicitly read-only', () => {
     expect(toolNeedsConfirmation(tools[1])).toBe(false)
     expect(toolNeedsConfirmation(tools[8])).toBe(false)
