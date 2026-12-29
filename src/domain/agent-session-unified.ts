@@ -992,6 +992,38 @@ export function gatewayPreviewMatches(requested: AgentEnvGateway, preview?: Agen
   )
 }
 
+/**
+ * Keeps the tools a fixed environment can still execute. The fixed-environment
+ * catalogue is narrower than the user catalogue; ordinary Kubernetes tools stay
+ * selected because the environment scope does not govern them.
+ */
+export function compatibleAgentEnvTools(tools: readonly AgentTool[], available: readonly string[]): AgentTool[] {
+  const supported = new Set(available)
+  return tools.filter((tool) => !isAgentEnvNativeTool(tool) || supported.has(tool))
+}
+
+/**
+ * Confirms the server preview saw the same ordinary AgentEnv tools the wizard
+ * is about to submit. A gateway session has its own, stricter check.
+ */
+export function ordinaryAgentEnvPreviewMatches(
+  spec: Pick<AgentSessionUnifiedSpec, 'agentEnvGateway' | 'tools' | 'selection'>,
+  preview?: AgentSessionPreview,
+): boolean {
+  if (spec.agentEnvGateway) return true
+  const nativeTools = (spec.tools || []).filter(isAgentEnvNativeTool)
+  const fixedEnvironment = Boolean(
+    spec.selection?.mode === 'Explicit' && (spec.selection.resources || []).some((resource) => resource.kind === 'AgentEnvironment'),
+  )
+  if (!nativeTools.length && !fixedEnvironment) return true
+  if (!preview || preview.truncated) return false
+  // Older preview payloads omit the tool list; only a provided list can be
+  // compared, and the gateway check above remains the stricter counterpart.
+  if (!preview.tools) return true
+  const expected = new Set(spec.tools || [])
+  return preview.tools.length === expected.size && preview.tools.every((tool) => expected.has(tool))
+}
+
 export interface AgentQuickConfigDefinition {
   id: AgentQuickConfigId
   label: string

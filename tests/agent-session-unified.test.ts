@@ -12,11 +12,13 @@ import {
   changeApprovalCountsOf,
   changeApprovalCountsProblem,
   changeApprovalSpecFromCounts,
+  compatibleAgentEnvTools,
   defaultEnvironmentCapabilities,
   draftFromSession,
   effectiveKindAction,
   emptySessionWizardDraft,
   helmTargetSelectionResources,
+  ordinaryAgentEnvPreviewMatches,
   permissionRowsForDraft,
   previewGroups,
   quickConfigsForLevel,
@@ -29,6 +31,7 @@ import {
   setKindRuleAction,
   wizardStepProblem,
 } from '@/domain/agent-session-unified'
+import type { AgentTool } from '@/types/agent'
 import type { AgentSessionKindRule, AgentSessionResourceRule, AgentSessionUnified, SessionPermissions } from '@/types/agent-session-unified'
 import { AGENT_ENV_USER_TOOLS, groupAgentEnvTools } from '@/domain/agent-env-tools'
 
@@ -260,6 +263,30 @@ describe('three-level session quick configurations', () => {
     // An edited draft decision window travels on the clone in the unified block.
     const edited = { ...draft, decisionTimeout: '5m' }
     expect(buildClonedUnifiedSpec(edited, 'admin', source).approval).toMatchObject({ decisionTimeout: '5m' })
+  })
+
+  it('keeps fixed-environment compatible tools and verifies ordinary AgentEnv previews', () => {
+    const tools: AgentTool[] = ['get_resource', 'file_read', 'env_describe', 'project_create']
+    expect(compatibleAgentEnvTools(tools, ['file_read', 'env_describe'])).toEqual(['get_resource', 'file_read', 'env_describe'])
+    const draft = {
+      ...emptySessionWizardDraft({
+        name: 'tenant-env',
+        level: 'Tenant',
+        tenant: 'digital-retail',
+        tenantUID: 'tenant-uid',
+        quickConfig: 'inspect',
+      }),
+      capabilities: ['kubernetes', 'environment'] as const,
+      tools,
+      selectionMode: 'Explicit' as const,
+      environmentTargets: [envTarget],
+    }
+    const spec = buildUnifiedSpec({ ...draft, capabilities: [...draft.capabilities], tools: [...draft.tools] }, 'admin')
+    expect(ordinaryAgentEnvPreviewMatches(spec, { items: [], tools: [...tools] })).toBe(true)
+    expect(ordinaryAgentEnvPreviewMatches(spec, { items: [] })).toBe(true)
+    expect(ordinaryAgentEnvPreviewMatches(spec, { items: [], tools: tools.filter((tool) => tool !== 'project_create') })).toBe(false)
+    expect(ordinaryAgentEnvPreviewMatches(spec, undefined)).toBe(false)
+    expect(ordinaryAgentEnvPreviewMatches({ ...spec, agentEnvGateway: { scope: 'user', tools: ['env_list'] } }, { items: [] })).toBe(true)
   })
 
   it('moves a single-selected environment into the environment preset target list', () => {

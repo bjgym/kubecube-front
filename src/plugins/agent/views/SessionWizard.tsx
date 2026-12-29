@@ -32,10 +32,12 @@ import {
   draftFromSession,
   emptySessionWizardDraft,
   enrichWizardDraft,
+  compatibleAgentEnvTools,
   gatewayPreviewMatches,
   helmTargetSelectionResources,
   permissionRowsForDraft,
   quickConfigsForLevel,
+  ordinaryAgentEnvPreviewMatches,
   removeResourceRule,
   resourceRuleKey,
   resourcesForDraft,
@@ -558,6 +560,15 @@ export function SessionWizard({
   const ordinaryAgentEnv = !gateway && (draft.level === 'Tenant' || draft.level === 'Project')
   const fixedEnvironmentTarget = draft.environmentTargets[0]
   const agentEnvScope = fixedEnvironmentTarget ? 'env' : 'user'
+  const sourceFixedEnvironment = Boolean(
+    sourceSession &&
+    (sourceSession.spec.agentEnvGateway?.scope === 'env' ||
+      (!sourceSession.spec.agentEnvGateway &&
+        (sourceSession.spec.scope?.kind === 'Tenant' || sourceSession.spec.scope?.kind === 'Project') &&
+        sourceSession.spec.selection?.mode === 'Explicit' &&
+        (sourceSession.spec.selection.resources || []).some((resource) => resource.kind === 'AgentEnvironment'))),
+  )
+  const fixedEnvironmentLocked = mode === 'edit' && sourceFixedEnvironment
   const agentEnvCatalogue = useQuery({
     queryKey: ['agentenv', 'gateway-tools', agentEnvScope, currentUser],
     queryFn: ({ signal }) => gatewayApi!.listGatewayTools(agentEnvScope, { signal }),
@@ -605,12 +616,17 @@ export function SessionWizard({
     if (!environment) {
       updateDraft((current) => ({
         ...current,
-        selectionMode: current.selectionMode === 'Explicit' ? 'All' : current.selectionMode,
         environmentTargets: [],
         capabilities: current.tools.some(isAgentEnvNativeTool)
           ? current.capabilities
           : current.capabilities.filter((capability) => capability !== 'environment'),
       }))
+      return
+    }
+    if (!gatewayApi) return
+    const fixed = await gatewayApi.listGatewayTools('env').catch(() => undefined)
+    if (!fixed) {
+      setSubmitError(msg('固定环境工具目录加载失败，请重试'))
       return
     }
     let uid = environment.uid || environment.anchor_uid
@@ -635,10 +651,8 @@ export function SessionWizard({
     updateDraft((current) => ({
       ...current,
       selectionMode: 'Explicit',
-      selectionResources: [],
-      helmTargets: [],
       environmentTargets: [target],
-      tools: current.tools.filter((tool) => !isAgentEnvNativeTool(tool)),
+      tools: compatibleAgentEnvTools(current.tools, fixed.items),
       capabilities: [...new Set([...current.capabilities, 'environment' as const])],
     }))
   }
@@ -847,8 +861,18 @@ export function SessionWizard({
       if (gateway.tools.some((tool) => !gatewayCatalogue.data.items.includes(tool)))
         return msg('白名单含当前目录不支持的工具，请先移除这些工具')
     }
+    if (i === 2 && fixedEnvironmentLocked && ordinaryAgentEnv) {
+      const sourceFixed = sourceSession?.spec.selection?.resources?.find((resource) => resource.kind === 'AgentEnvironment')
+      if ((draft.environmentTargets[0]?.name || '') !== (sourceFixed?.name || '')) return msg('固定环境需重建会话后更换')
+    }
+    if (i === 2 && ordinaryAgentEnv && fixedEnvironmentTarget && gatewayApi) {
+      if (agentEnvCatalogue.isError) return msg('固定环境工具目录加载失败，请重试')
+      if (!agentEnvCatalogue.isSuccess) return msg('正在读取固定环境工具目录，请稍候')
+    }
     if (i === 3 && gateway && previewQuery.isSuccess && !gatewayPreviewMatches(gateway, previewQuery.data.agentEnvGateway))
       return msg('服务端预览未确认相同的网关范围和工具白名单，请核对版本和授权后重试')
+    if (i === 3 && !gateway && previewQuery.isSuccess && !ordinaryAgentEnvPreviewMatches(previewSpec, previewQuery.data))
+      return msg('服务端预览未确认相同的普通 AgentEnv 工具或固定环境，请核对后重试')
     if (i === 2 && migration?.kind === 'environment' && !draft.tools.length) return msg('原凭据中没有受支持的环境工具')
     if (i === 0 && permanent && needsGroup) return msg('请先选择资源组并确认会话有效期上限')
     if (i === 2 && draft.sandboxEnabled && draft.sandboxTtl && ttlLimit && durationSeconds(draft.sandboxTtl) > durationSeconds(ttlLimit))
@@ -1180,7 +1204,7 @@ export function SessionWizard({
                   (config) =>
                     (migration
                       ? migration.kind === config.id
-                      : ['inspect', 'troubleshoot', 'operate', 'custom'].includes(config.id) ||
+                      : ['inspect', 'troubleshoot', 'operate', 'custom', 'gateway'].includes(config.id) ||
                         (mode !== 'create' && draft.quickConfig === config.id)) &&
                     (config.id !== 'gateway' || (gatewayApi && (mode !== 'edit' || Boolean(sourceSession?.spec.agentEnvGateway)))) &&
                     (!(mode === 'edit' && sourceSession?.spec.agentEnvGateway) || config.id === 'gateway'),
@@ -1378,6 +1402,7 @@ export function SessionWizard({
                     allowClear
                     aria-label={msg('固定环境')}
                     loading={environmentDirectory.isFetching}
+                    disabled={fixedEnvironmentLocked}
                     value={fixedEnvironmentTarget?.name || undefined}
                     placeholder={msg('不固定；调用时按 env_id 选择')}
                     options={(environmentDirectory.data?.items || []).map((environment) => ({
@@ -1396,7 +1421,11 @@ export function SessionWizard({
                       description={userFacingError(environmentDirectory.error)}
                     />
                   ) : null}
-                  <div className="mt-1 text-xs text-ink-weak">{msg('选定环境后，会话只能操作该环境。留空时可在调用时指定环境。')}</div>
+                  <div className="mt-1 text-xs text-ink-weak">
+                    {fixedEnvironmentLocked
+                      ? msg('固定环境在编辑时保持不变；如需更换或清除，请重建会话。')
+                      : msg('选定环境后，会话只能操作该环境。留空时可在调用时指定环境。')}
+                  </div>
                 </div>
                 <div className="mt-3">
                   <Typography.Text strong>{msg(agentEnvScope === 'env' ? '固定环境权限' : '本人资源权限')}</Typography.Text>

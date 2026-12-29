@@ -13,7 +13,7 @@ import {
 } from '@/domain/agent-session-unified'
 import { SessionWizard } from '@/plugins/agent/views/SessionWizard'
 import { environmentSelection, migrateEnvironmentAccess, migrateGatewayAccess } from '@/plugins/agentenv/domain/session-migration'
-import type { ResourceGroup } from '@/types/agent'
+import type { AgentTargetObject, ResourceGroup } from '@/types/agent'
 import type { EnvironmentInstance, MCPGatewayToken } from '@/plugins/agentenv/domain/types'
 import type { AgentEnvGateway, AgentSessionUnified, AgentSessionUnifiedSpec } from '@/types/agent-session-unified'
 
@@ -67,9 +67,53 @@ it('shows the shared approval controls when editing a gateway session while keep
   )
   fireEvent.click(screen.getByText('下一步'))
   fireEvent.click(screen.getByText('下一步'))
-  await waitFor(() => expect(document.querySelector('[data-test="wizard-approval-AgentEnvironment-shell"]')).not.toBeNull())
+  await waitFor(() => expect(document.querySelector('[data-test="wizard-approval-AgentEnvironment-shell_exec"]')).not.toBeNull())
   expect((screen.getByRole('radio', { name: '个人' }) as HTMLInputElement).disabled).toBe(true)
   expect(screen.getByText('默认审批方式')).toBeTruthy()
+})
+
+it('keeps a fixed ordinary AgentEnv environment locked when editing and asks for a rebuild', async () => {
+  const fixed: AgentTargetObject = {
+    apiVersion: 'app.kubecube.io/v1',
+    kind: 'AgentEnvironment',
+    name: 'work',
+    namespace: 'shop-dev',
+    uid: 'work-uid',
+  }
+  const sourceSession: AgentSessionUnified = {
+    metadata: { name: 'fixed-edit', namespace: 'shop-dev', uid: 'fixed-edit-uid' },
+    spec: {
+      owner: { user: 'alice' },
+      scope: { kind: 'Project', ref: { name: project.name, uid: project.uid, cluster: 'dev' } },
+      selection: { mode: 'Explicit', resources: [fixed] },
+      capabilities: ['kubernetes', 'environment'],
+      environmentCapabilities: ['status'],
+      tools: ['get_resource', 'env_describe'],
+      approval: {},
+    },
+  }
+  const gatewayApi = {
+    listGatewayTools: vi.fn().mockResolvedValue({ items: ['get_resource', 'env_describe'], total: 2 }),
+    listEnvironments: vi.fn().mockResolvedValue({ items: [{ ...env, name: 'work', namespace: 'shop-dev' }] }),
+  }
+  const previewAgentSession = vi.fn(async (spec: AgentSessionUnifiedSpec) => ({ items: [], tools: spec.tools }))
+  const api = { previewAgentSession } as unknown as AgentApi
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SessionWizard
+        scope={scope}
+        api={api}
+        gatewayApi={gatewayApi}
+        currentUser="alice"
+        sourceSession={sourceSession}
+        mode="edit"
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  )
+  fireEvent.click(screen.getByText('下一步'))
+  fireEvent.click(screen.getByText('下一步'))
+  await screen.findByText('固定环境在编辑时保持不变；如需更换或清除，请重建会话。')
 })
 
 it('keeps gateway names separate from resource tools through create, clone and preset changes', () => {
