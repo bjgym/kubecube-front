@@ -588,7 +588,7 @@ function UnifiedSessionsView({
             <div className="min-w-0">
               <Typography.Text strong>{msg('会话管理')}</Typography.Text>
               <div className="text-xs text-ink-weak">
-                {msg('向导设置分级规则。组内会话的默认审批策略单独保存，管理员保护规则优先，克隆或重建后请核对新会话。')}
+                {msg('会话默认继承管理员策略。可以在向导中覆盖审批规则和决策时限，清空后恢复继承。')}
               </div>
               <div className="text-xs text-ink-weak">
                 {tab === 'trash'
@@ -925,14 +925,12 @@ function SessionApprovalPolicyDialog({ session, onClose }: { session: AgentSessi
           type="info"
           showIcon
           title={msg('策略按资源类型与具体资源拆分，规则优先级固定')}
-          description={msg(
-            '明确禁止与强制审批不可降级；具体资源 + 操作规则优先于资源类型规则，资源类型规则优先于会话默认规则，最后回到平台默认人工审批。',
-          )}
+          description={msg('在权限和强制限制内，依次匹配具体资源、资源类型、会话默认和管理员策略。匹配的禁止规则优先。')}
         />
         <div className="flex flex-wrap items-center gap-2">
           <Typography.Text strong>{msg('默认审批方式')}</Typography.Text>
           <StatusBadge tone="info">
-            {SESSION_APPROVAL_ACTION_LABELS[approval?.defaultAction || 'Manual'] || approval?.defaultAction || msg('人工审批')}
+            {approval?.defaultAction ? SESSION_APPROVAL_ACTION_LABELS[approval.defaultAction] : msg('继承管理员默认')}
           </StatusBadge>
           <Tag>{SESSION_SCOPE_LEVEL_LABELS[session.spec.scope?.kind || 'ResourceGroup']}</Tag>
           <Tag>{sessionScopeText(session)}</Tag>

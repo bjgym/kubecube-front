@@ -993,19 +993,11 @@ export const agentSessions: AgentSession[] = [
       groupRef: agentGroupRef,
       mode: 'readonly',
       tools: ['list_group_resources', 'list_permissions', 'describe_group', 'get_resource', 'get_events', 'get_logs'],
-      modificationApproval: {
+      approval: {
         defaultAction: 'Manual',
         decisionTimeout: '10m',
-        allowedTools: ['request_scale_workload', 'request_set_container_image', 'request_restart_workload', 'request_delete_workload'],
-        defaultApprovedMembers: [
-          {
-            cluster: agentCluster,
-            namespace: agentNamespace,
-            kind: 'Deployment',
-            name: 'shop-web',
-            uid: 'deployment-shop-web',
-            tools: ['request_scale_workload', 'request_set_container_image'],
-          },
+        resourceRules: [
+          { uid: 'deployment-shop-web', kind: 'Deployment', name: 'shop-web', operations: ['scale', 'set_image'], action: 'Auto' },
         ],
       },
     },
@@ -2340,6 +2332,7 @@ export const agentUnifiedSessions: AgentSessionUnified[] = [
       environmentCapabilities: ['status', 'access', 'file_read'],
       tools: ['list_group_resources', 'list_permissions', 'describe_group', 'agent_environment'],
       approval: {
+        decisionTimeout: '10m',
         defaultAction: 'Manual',
         kindRules: [
           { kind: 'AgentEnvironment', operations: ['reset', 'mount_middleware'], action: 'Manual' },

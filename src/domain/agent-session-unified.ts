@@ -629,6 +629,7 @@ export const AGENT_TOOL_CAPABILITY: Record<AgentTool, AgentSessionCapability | '
   request_set_container_image: 'kubernetes',
   request_restart_workload: 'kubernetes',
   request_delete_workload: 'kubernetes',
+  request_create_deployment: 'kubernetes',
   agent_environment: 'environment',
   helm_list_releases: 'helm',
   helm_get_release: 'helm',

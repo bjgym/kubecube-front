@@ -94,6 +94,7 @@ function confirmDescription(action: ModificationViewAction, view: AgentModificat
     )
   }
   if (action === 'consent' || action === 'approve') {
+    if (!view.request.spec.operation.tool.startsWith('request_')) return msg('同意后，原请求将继续执行一次。拒绝或超时不会执行。')
     if (view.willExecute) {
       return msg(
         '确认后会记录你的决定，并立即以你的身份对目标执行一次已绑定的 Kubernetes 写入。平台不会自动重试。写入成功后，工作负载可能仍在滚动更新。',
@@ -421,7 +422,7 @@ function RequestDetail({ api, view }: { api: AgentApi; view: AgentModificationRe
                 : msg('管理员策略 {{0}}', policyRefLabel(ref)),
             )
             .join(msg('、'))
-        : msg('无（默认人工审批，决策期限 15 分钟）'),
+        : msg('无匹配的管理员策略'),
     },
     { key: 'rejectedBy', label: msg('策略拒绝来源'), children: status.rejectedByPolicy ? policyRefLabel(status.rejectedByPolicy) : '—' },
     {
@@ -679,7 +680,9 @@ export function ModificationRequestsView({
       setActionError('')
       const phaseNow = updated.request.status?.phase
       const execution = updated.request.status?.execution
-      if (phaseNow === 'Applied') {
+      if (phaseNow === 'Applied' && !updated.request.spec.operation.tool.startsWith('request_')) {
+        void message.success(msg('操作已执行'))
+      } else if (phaseNow === 'Applied') {
         void message.success(
           msg('已执行：{{0}} 的写入已被 Kubernetes 接受；不代表工作负载已完成滚动', execution?.executor || msg('最终审批人')),
         )

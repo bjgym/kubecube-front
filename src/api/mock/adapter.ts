@@ -683,6 +683,7 @@ const MODIFICATION_REQUEST_TOOLS: readonly AgentTool[] = [
   'request_set_container_image',
   'request_restart_workload',
   'request_delete_workload',
+  'request_create_deployment',
 ]
 const MODIFICATION_TERMINAL_PHASES = ['Applied', 'Rejected', 'TimedOut', 'Cancelled', 'Failed', 'Unknown']
 const MODIFICATION_POLICY_SCOPE_TEXT: Record<AgentModificationPolicySpec['scope'], string> = {
@@ -1006,6 +1007,8 @@ function validateModificationPolicySpec(input: unknown): { spec: AgentModificati
   }
   const typedScope = scope as AgentModificationPolicySpec['scope']
   const spec: AgentModificationPolicySpec = { scope: typedScope }
+  if (Array.isArray(raw.kindRules)) spec.kindRules = raw.kindRules
+  if (Array.isArray(raw.resourceRules)) spec.resourceRules = raw.resourceRules
   const tenant = text(raw.tenant)
   const project = text(raw.project)
   if (typedScope === 'tenant') {
@@ -1020,8 +1023,8 @@ function validateModificationPolicySpec(input: unknown): { spec: AgentModificati
     return { error: '平台策略不能填写 tenant 或 project。' }
   }
   const action = text(raw.defaultAction)
-  if (action && action !== 'Manual' && action !== 'Reject') {
-    return { error: `默认处理必须是 Manual 或 Reject（收到 ${action}）。` }
+  if (action && action !== 'Manual' && action !== 'Reject' && action !== 'Auto') {
+    return { error: `默认处理必须是 Manual、Auto 或 Reject（收到 ${action}）。` }
   }
   if (action) spec.defaultAction = action as AgentModificationPolicyDefaultAction
   if (raw.decisionTimeout !== undefined && raw.decisionTimeout !== null && raw.decisionTimeout !== '') {
@@ -1117,18 +1120,6 @@ function derivedMembersOfGroup(group: ResourceGroup) {
   }
   return out
 }
-
-/**
- * Resolve a session's embedded policy against the group's live members.
- *
- * A group member is an environment anchor (declared) and every object reached
- * through its ownerReference closure (derived). Workloads a session may
- * default-approve are therefore usually derived; a legacy declared apps/v1
- * workload stays accepted for compatibility, but an anchor or a ConfigMap is
- * not a modification target.
- */
-
-/** The resource group a session belongs to, matched by name, namespace and UID/cluster. */
 
 const MOCK_SESSION_OPERATION_LABELS: Record<string, string> = {
   get: '查看',

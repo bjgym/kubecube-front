@@ -1,3 +1,11 @@
+import {
+  approvalKindsForCapabilities,
+  operationsForApprovalKind,
+  approvalActionsForKindOperation,
+  SESSION_APPROVAL_ACTION_LABELS,
+  SESSION_APPROVAL_OPERATION_LABELS,
+} from '@/domain/agent-session-unified'
+import type { AgentSessionApprovalAction, AgentSessionApprovalOperation } from '@/types/agent-session-unified'
 import { msg, useMessage } from '@/shell/i18n/messages'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Input, Modal, Popconfirm, Segmented, Select, Space, Table, Tag, Typography, message } from 'antd'
@@ -28,7 +36,7 @@ import { userFacingError } from '../../shared'
 /** Administrator guardrails only; session default approvals are embedded on the session row. */
 type AdminPolicyScope = AgentModificationPolicyScope
 
-interface PolicyDraft {
+interface PolicyDraft extends Pick<AgentModificationPolicySpec, 'kindRules' | 'resourceRules'> {
   scope: AdminPolicyScope
   tenant: string
   project: string
@@ -75,18 +83,17 @@ function draftForCreate(identities: RoleIdentities | undefined, tenant: string, 
 
 function draftFromPolicy(policy: AgentModificationPolicy): PolicyDraft {
   return {
+    kindRules: policy.spec.kindRules,
+    resourceRules: policy.spec.resourceRules,
     scope: isAdminScope(policy.spec.scope) ? policy.spec.scope : preferredScope(undefined),
     tenant: policy.spec.tenant || '',
     project: policy.spec.project || '',
     defaultAction: policy.spec.defaultAction || 'Manual',
     decisionTimeout: policy.spec.decisionTimeout || '',
-    allowedTools: (policy.spec.allowedTools || []).filter((tool): tool is AgentTool =>
-      MODIFICATION_TOOL_OPTIONS.some((option) => option.value === tool),
-    ),
+    allowedTools: policy.spec.allowedTools || [],
   }
 }
 
-/** Admin guardrails carry no default-approved members; the session editor owns those. */
 function draftToSpec(draft: PolicyDraft): AgentModificationPolicySpec {
   const spec: AgentModificationPolicySpec = {
     scope: draft.scope,
@@ -97,6 +104,8 @@ function draftToSpec(draft: PolicyDraft): AgentModificationPolicySpec {
   const timeout = draft.decisionTimeout.trim()
   if (timeout) spec.decisionTimeout = timeout
   if (draft.allowedTools.length) spec.allowedTools = draft.allowedTools
+  if (draft.kindRules?.length) spec.kindRules = draft.kindRules
+  if (draft.resourceRules?.length) spec.resourceRules = draft.resourceRules
   return spec
 }
 
@@ -166,7 +175,7 @@ export function ModificationPoliciesView({
       setEditing(null)
       setSaveError('')
       invalidate()
-      void message.success(msg('已保存管理员保护策略（{{0}}）', modificationPolicyScopeLabel(saved.spec)))
+      void message.success(msg('已保存会话审批策略（{{0}}）', modificationPolicyScopeLabel(saved.spec)))
     },
     onError: (error) => setSaveError(userFacingError(error)),
   })
@@ -174,7 +183,7 @@ export function ModificationPoliciesView({
   const remove = useMutation({
     mutationFn: (policy: AgentModificationPolicy) => api.deleteModificationPolicy(policy.metadata.name),
     onSuccess: () => {
-      void message.success(msg('已删除管理员保护策略'))
+      void message.success(msg('已删除会话审批策略'))
       invalidate()
     },
     onError: (error) => void message.error(userFacingError(error)),
@@ -221,8 +230,8 @@ export function ModificationPoliciesView({
         className="mb-3"
         type="info"
         showIcon
-        title={msg('管理员设置默认审批与决策时限；会话可覆盖或继承')}
-        description={msg('管理员可以设置默认审批策略和决策时限。会话未设置时限时继承管理员配置，清空后恢复继承。')}
+        title={msg('会话审批策略')}
+        description={msg('会话默认继承管理员配置。具备相应权限的用户可以覆盖审批规则和决策时限，清空后恢复继承。')}
       />
       {policies.isError ? (
         policies.error instanceof ApiError && policies.error.status === 403 ? (
@@ -230,19 +239,11 @@ export function ModificationPoliciesView({
             className="mb-3"
             type="info"
             showIcon
-            title={msg('当前身份无权管理管理员保护策略')}
-            description={msg(
-              '租户、项目与平台保护策略分别由对应范围管理员管理；会话级默认审批请在「会话管理」中选择资源组，再点击对应会话的「审批策略」进行配置。',
-            )}
+            title={msg('当前身份无权管理会话审批策略')}
+            description={msg('请联系相应范围的管理员设置默认审批规则。')}
           />
         ) : (
-          <Alert
-            className="mb-3"
-            type="error"
-            showIcon
-            title={msg('管理员保护策略加载失败')}
-            description={userFacingError(policies.error)}
-          />
+          <Alert className="mb-3" type="error" showIcon title={msg('会话审批策略加载失败')} description={userFacingError(policies.error)} />
         )
       ) : null}
       {!canCreate ? (
@@ -251,18 +252,14 @@ export function ModificationPoliciesView({
           type="info"
           showIcon
           data-test="modification-policies-no-scope"
-          title={msg('当前身份没有可管理的管理员保护策略')}
-          description={msg(
-            '管理员保护策略由租户、项目与平台管理员按各自治理范围管理；会话级默认审批组员、允许工具与决策时限请在「会话管理」中选择资源组，再点击对应会话的「审批策略」进行配置。',
-          )}
+          title={msg('当前身份没有可管理的会话审批策略')}
+          description={msg('请联系相应范围的管理员设置默认审批规则。')}
         />
       ) : null}
       <Panel>
         <PanelToolbar
           start={
-            <Typography.Text type="secondary">
-              {msg('当前可管理的管理员保护策略来自服务端按治理范围过滤；会话级默认审批策略在对应会话行配置，不在本页管理。')}
-            </Typography.Text>
+            <Typography.Text type="secondary">{msg('按管理范围配置默认规则。未配置时使用人工审批，决策时限为 15 分钟。')}</Typography.Text>
           }
           end={
             <Space wrap>
@@ -271,7 +268,7 @@ export function ModificationPoliciesView({
               </Button>
               {canCreate ? (
                 <Button type="primary" icon={<Plus size={14} />} data-test="create-modification-policy" onClick={openCreate}>
-                  {msg('新建保护策略')}
+                  {msg('新建审批策略')}
                 </Button>
               ) : null}
             </Space>
@@ -285,8 +282,8 @@ export function ModificationPoliciesView({
           size="small"
           locale={{
             emptyText: canCreate
-              ? msg('尚未配置管理员保护策略；默认按人工审批与 15 分钟期限处理。')
-              : msg('当前身份没有可管理的管理员保护策略。'),
+              ? msg('尚未配置会话审批策略；默认按人工审批与 15 分钟期限处理。')
+              : msg('当前身份没有可管理的会话审批策略。'),
           }}
           columns={[
             {
@@ -310,7 +307,9 @@ export function ModificationPoliciesView({
               key: 'defaultAction',
               width: 130,
               render: (_, policy) =>
-                policy.spec.defaultAction === 'Reject' ? (
+                policy.spec.defaultAction === 'Auto' ? (
+                  <StatusBadge tone="neutral">{msg('免审批')}</StatusBadge>
+                ) : policy.spec.defaultAction === 'Reject' ? (
                   <StatusBadge tone="danger">{msg('立即拒绝')}</StatusBadge>
                 ) : (
                   <StatusBadge tone="neutral">{msg('人工审批')}</StatusBadge>
@@ -353,7 +352,7 @@ export function ModificationPoliciesView({
                     {msg('编辑')}
                   </Button>
                   <Popconfirm
-                    title={msg('删除管理员保护策略 {{0}}？', modificationPolicyScopeLabel(policy.spec))}
+                    title={msg('删除会话审批策略 {{0}}？', modificationPolicyScopeLabel(policy.spec))}
                     description={
                       <div>
                         {msg('删除后该保护策略立即失效，覆盖的申请按其余策略与默认流程处理。')}
@@ -385,7 +384,8 @@ export function ModificationPoliciesView({
         />
       </Panel>
       <Modal
-        title={editing ? msg('编辑管理员保护策略 · {{0}}', modificationPolicyScopeLabel(editing.spec)) : msg('新建管理员保护策略')}
+        destroyOnHidden
+        title={editing ? msg('编辑审批策略 · {{0}}', modificationPolicyScopeLabel(editing.spec)) : msg('新建审批策略')}
         open={editorOpen}
         onCancel={closeEditor}
         closable={!save.isPending}
@@ -426,7 +426,7 @@ export function ModificationPoliciesView({
             <div className="mt-1 text-xs text-ink-weak">
               {editing
                 ? msg('策略范围与对象创建后不可更改；如需覆盖其他对象，请新建策略。')
-                : msg('只列出当前身份有权管理的保护范围；同时适用的多条策略会取更严格的组合。会话级默认审批不在本页配置。')}
+                : msg('仅列出有权管理的范围。多个管理员策略同时匹配时，采用更严格的审批方式和更短的时限。')}
             </div>
           </div>
           {identityRequired ? (
@@ -457,12 +457,7 @@ export function ModificationPoliciesView({
               </div>
             </div>
           ) : (
-            <Alert
-              type="info"
-              showIcon
-              title={msg('平台保护策略')}
-              description={msg('平台保护策略覆盖未被更具体对象策略收紧的修改申请，例如归属于平台的空间；它不能配置默认审批组员。')}
-            />
+            <Alert type="info" showIcon title={msg('平台保护策略')} description={msg('平台默认规则适用于所有租户和项目。')} />
           )}
           <div>
             <Typography.Text strong>{msg('默认处理')}</Typography.Text>
@@ -472,16 +467,13 @@ export function ModificationPoliciesView({
                 value={draft.defaultAction}
                 options={[
                   { value: 'Manual', label: msg('人工审批（默认）') },
+                  { value: 'Auto', label: msg('免审批') },
                   { value: 'Reject', label: msg('立即拒绝') },
                 ]}
                 onChange={(value) => setDraft((current) => ({ ...current, defaultAction: value as AgentModificationPolicyDefaultAction }))}
               />
             </div>
-            <div className="mt-1 text-xs text-ink-weak">
-              {msg(
-                '立即拒绝会在提交时直接进入 Rejected，不记录所有者同意，也不会执行写入，且优先于会话默认审批；人工审批仍受绝对期限约束。',
-              )}
-            </div>
+            <div className="mt-1 text-xs text-ink-weak">{msg('会话明确配置的规则优先。免审批操作仍需通过权限校验。')}</div>
           </div>
           <div>
             <label htmlFor="modification-policy-timeout">
@@ -499,6 +491,7 @@ export function ModificationPoliciesView({
               {msg('可填 1 分钟到 24 小时，例如 30m、1h。管理员未设置时使用 15 分钟。会话可以缩短或延长该时限。')}
             </div>
           </div>
+          <PolicyRules draft={draft} update={setDraft} />
           <div>
             <Typography.Text strong>{msg('允许的修改工具（可选）')}</Typography.Text>
             <Select
@@ -513,9 +506,7 @@ export function ModificationPoliciesView({
               onChange={(tools) => setDraft((current) => ({ ...current, allowedTools: tools as AgentTool[] }))}
             />
             <div className="mt-1 text-xs text-ink-weak">
-              {msg(
-                '选中后，覆盖范围内只允许这些修改工具提交申请；未选中的工具会在提交时被拒绝。会话默认审批组员的工具也必须落在这个交集内。多条保护策略会取交集。',
-              )}
+              {msg('选中后，覆盖范围内只允许这些修改工具提交申请；未选中的工具会在提交时被拒绝。多条保护策略会取交集。')}
             </div>
           </div>
           {saveError ? <Alert type="error" showIcon title={msg('保存失败')} description={saveError} /> : null}
@@ -530,6 +521,86 @@ export function ModificationPoliciesView({
           ) : null}
         </div>
       </Modal>
+    </div>
+  )
+}
+
+function PolicyRules({ draft, update }: { draft: PolicyDraft; update: (value: PolicyDraft) => void }) {
+  const msg = useMessage()
+  const [kinds, setKinds] = useState<string[]>([])
+  const [ops, setOps] = useState<AgentSessionApprovalOperation[]>([])
+  const [action, setAction] = useState<AgentSessionApprovalAction>('Manual')
+  const [uid, setUid] = useState('')
+  const operations = (kinds.length ? operationsForApprovalKind(kinds[0]!) : []).filter((op) =>
+    kinds.every((k) => operationsForApprovalKind(k).includes(op)),
+  )
+  const actions = (Object.keys(SESSION_APPROVAL_ACTION_LABELS) as AgentSessionApprovalAction[]).filter((a) =>
+    kinds.every((k) => ops.every((op) => approvalActionsForKindOperation(k, op).includes(a))),
+  )
+  const add = () => {
+    const rule = { operations: ops, action }
+    if (uid.trim()) update({ ...draft, resourceRules: [...(draft.resourceRules || []), { ...rule, kind: kinds[0], uid: uid.trim() }] })
+    else update({ ...draft, kindRules: [...(draft.kindRules || []), ...kinds.map((kind) => ({ ...rule, kind }))] })
+    setKinds([])
+    setOps([])
+    setUid('')
+  }
+  return (
+    <div className="grid gap-2">
+      <Typography.Text strong>{msg('资源与操作规则')}</Typography.Text>
+      <Select
+        mode="tags"
+        aria-label={msg('资源类型')}
+        placeholder={msg('选择资源类型或输入自定义 Kind')}
+        options={approvalKindsForCapabilities(['kubernetes', 'environment', 'helm']).map((value) => ({ value }))}
+        value={kinds}
+        onChange={(values) => {
+          setKinds(values)
+          setOps([])
+          setUid('')
+        }}
+      />
+      <Select
+        mode="multiple"
+        aria-label={msg('操作类型')}
+        placeholder={msg('选择操作')}
+        value={ops}
+        disabled={!kinds.length}
+        options={operations.map((value) => ({ value, label: SESSION_APPROVAL_OPERATION_LABELS[value] }))}
+        onChange={setOps}
+      />
+      <Input
+        aria-label={msg('资源 UID')}
+        placeholder={msg('可选，填写 UID 仅匹配指定资源')}
+        disabled={kinds.length !== 1}
+        value={uid}
+        onChange={(e) => setUid(e.target.value)}
+      />
+      <Space wrap>
+        <Select
+          aria-label={msg('规则审批方式')}
+          value={actions.includes(action) ? action : undefined}
+          options={actions.map((value) => ({ value, label: SESSION_APPROVAL_ACTION_LABELS[value] }))}
+          onChange={setAction}
+        />
+        <Button data-test="add-admin-rule" disabled={!kinds.length || !ops.length || !actions.includes(action)} onClick={add}>
+          {msg('添加规则')}
+        </Button>
+      </Space>
+      {(['kindRules', 'resourceRules'] as const).map((key) =>
+        draft[key]?.map((r, i) => (
+          <div key={key + i} className="flex items-center justify-between gap-2">
+            <span>
+              {r.kind} {'uid' in r ? r.uid : ''} ·{' '}
+              {r.operations?.map((op) => SESSION_APPROVAL_OPERATION_LABELS[op] || op).join('、') || msg('全部操作')} ·{' '}
+              {SESSION_APPROVAL_ACTION_LABELS[r.action]}
+            </span>
+            <Button type="link" danger onClick={() => update({ ...draft, [key]: draft[key]?.filter((_, j) => j !== i) })}>
+              {msg('移除')}
+            </Button>
+          </div>
+        )),
+      )}
     </div>
   )
 }

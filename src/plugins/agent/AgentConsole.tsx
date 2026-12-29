@@ -23,6 +23,7 @@ import { AgentGrainNotice, AgentGrainUnsupportedTabNotice } from './GrainNotice'
 import { agentConsolePath, agentGroupDetailPath, agentGroupSessionsPath, agentTabPath } from './paths'
 import { agentListsAllNamespaces, type AgentScope } from './scope'
 import { ApprovalsView } from './views/ApprovalsView'
+import { ModificationPoliciesView } from './views/ModificationPoliciesView'
 import { ChangeApprovalPolicyView } from './views/ChangeApprovalPolicyView'
 import { ResourceGroupsView } from './views/ResourceGroupsView'
 import { SessionsManagementView } from './views/SessionsManagementView'
@@ -132,14 +133,14 @@ export function AgentConsole({
 
   const descriptions: Record<AgentTab, string> = {
     groups: msg('用资源组限定 AI 可读取的对象范围。'),
-    policies: msg('按部署环境配置变更单的审批人数。'),
+    policies: msg('配置会话默认审批策略、决策时限和变更单审批人数。'),
     sessions: restricted
       ? msg('选择资源组，管理只读会话和 AI 接入配置。')
       : manager
         ? msg('创建租户级、项目级或资源组级会话，配置权限并签发接入配置。')
         : msg('创建并接入自己的会话，配置默认审批、资源类型规则与具体资源例外。'),
     approvals: reviewerOnly
-      ? msg('处理自己会话的申请和其他所有者转交给你的读取权限申请。')
+      ? msg('处理自己会话的申请，以及其他所有者转交的权限和修改申请。')
       : msg('核对 AI 请求的范围与操作。有权限时可以直接决定，缺少权限时由你选择是否向管理员申请。'),
   }
 
@@ -229,7 +230,12 @@ export function AgentConsole({
               identities={auth.identities}
             />
           ) : null}
-          {!restricted && activeTab === 'policies' ? <ChangeApprovalPolicyView api={api} identities={auth.identities} /> : null}
+          {!restricted && activeTab === 'policies' ? (
+            <div className="grid min-w-0 grid-cols-1 gap-4">
+              <ModificationPoliciesView api={api} identities={auth.identities} tenant={scope.tenant} project={scope.project} />
+              <ChangeApprovalPolicyView api={api} identities={auth.identities} />
+            </div>
+          ) : null}
         </>
       )}
     </section>

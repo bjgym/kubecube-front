@@ -160,7 +160,8 @@ describe('three-level session quick configurations', () => {
 
   it('keeps every quick-configuration tool inside the capabilities it declares', () => {
     const tools = Object.keys(AGENT_TOOL_CAPABILITY)
-    expect(tools).toHaveLength(63)
+    expect(tools).toHaveLength(64)
+    expect(AGENT_TOOL_CAPABILITY.request_create_deployment).toBe('kubernetes')
     expect(tools).toEqual(expect.arrayContaining(['helm_upgrade', 'env_describe', 'middleware_mount']))
     for (const config of SESSION_QUICK_CONFIGS) {
       for (const tool of config.tools) {
@@ -172,7 +173,7 @@ describe('three-level session quick configurations', () => {
 
   it('rebuilds a clone from the draft and no longer copies the legacy approval', () => {
     const draft = emptySessionWizardDraft({ name: 'clone', group, quickConfig: 'inspect' })
-    const source: AgentSessionUnified = {
+    const source: AgentSessionUnified & { spec: { modificationApproval: unknown } } = {
       metadata: { name: 'source' },
       spec: {
         owner: { user: 'admin' },

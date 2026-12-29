@@ -50,6 +50,7 @@ export type AgentTool =
   | 'request_set_container_image'
   | 'request_restart_workload'
   | 'request_delete_workload'
+  | 'request_create_deployment'
   | 'agent_environment'
   | 'helm_list_releases'
   | 'helm_get_release'
@@ -374,23 +375,6 @@ export interface ResourceGroup {
   members?: AgentMemberRef[]
 }
 
-/**
- * The default-approval policy embedded on one AgentSession.
- *
- * It travels with the session: creating a session may configure it, a
- * clone/rebuild copies it by default, and deleting the session removes it. It
- * is the only policy that may pre-approve declared group members; administrator
- * guardrails still take precedence. An empty policy (or only the default
- * Manual action with no timeout, tool restriction or member) is normalized to
- * absent by the backend.
- */
-export interface AgentSessionModificationApproval {
-  defaultAction?: AgentModificationPolicyDefaultAction
-  decisionTimeout?: string
-  allowedTools?: AgentTool[]
-  defaultApprovedMembers?: AgentModificationDefaultApprovedMember[]
-}
-
 export interface AgentSessionSpec {
   owner: { user: string; client?: string }
   groupRef: AgentGroupRef
@@ -398,8 +382,7 @@ export interface AgentSessionSpec {
   tools?: AgentTool[]
   ttl?: string
   sandbox?: { ttl?: string; quotaCap?: Record<string, string> }
-  /** The session owner's standing modification-approval policy. */
-  modificationApproval?: AgentSessionModificationApproval
+  approval?: import('./agent-session-unified').AgentSessionApproval
 }
 
 export interface AgentSessionStatus {
@@ -658,24 +641,11 @@ export interface AgentModificationTechnical {
 }
 
 export type AgentModificationPolicyScope = 'tenant' | 'project' | 'platform'
-export type AgentModificationPolicyDefaultAction = 'Manual' | 'Reject'
-
-/**
- * One declared group member a session owner pre-approves for selected
- * request-only modification tools. The UID binds the grant to the object
- * instance; a create/update request may send an empty UID for a new entry and
- * the backend resolves the live declared member and returns its UID.
- */
-export interface AgentModificationDefaultApprovedMember {
-  cluster: string
-  namespace: string
-  kind: string
-  name: string
-  uid: string
-  tools: AgentTool[]
-}
+export type AgentModificationPolicyDefaultAction = 'Manual' | 'Reject' | 'Auto'
 
 export interface AgentModificationPolicySpec {
+  kindRules?: import('./agent-session-unified').AgentSessionKindRule[]
+  resourceRules?: import('./agent-session-unified').AgentSessionResourceRule[]
   scope: AgentModificationPolicyScope
   tenant?: string
   project?: string

@@ -80,7 +80,7 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
       <Alert
         type="info"
         showIcon
-        title={msg('平台策略只保留变更单审批人数')}
+        title={msg('变更单审批人数')}
         description={msg(
           '仅平台管理员可设置审批人数（0–5 人）。开发、预发布、生产环境默认分别为 0、1、2 人。修改仅对新变更单生效，不影响权限申请和修改申请。',
         )}

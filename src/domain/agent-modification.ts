@@ -1,11 +1,5 @@
 import { msg } from '@/shell/i18n/messages'
-import type {
-  AgentModificationDefaultApprovedMember,
-  AgentModificationPolicySpec,
-  AgentModificationRequestStatus,
-  AgentSessionModificationApproval,
-  AgentTool,
-} from '@/types/agent'
+import type { AgentModificationPolicySpec, AgentModificationRequestStatus } from '@/types/agent'
 
 /**
  * The request-only tools that can appear in a modification request or policy.
@@ -33,6 +27,12 @@ export const MODIFICATION_TOOL_OPTIONS: ReadonlyArray<{ value: string; label: st
     },
   },
   {
+    value: 'request_create_deployment',
+    get label() {
+      return msg('创建 Deployment')
+    },
+  },
+  {
     value: 'request_delete_workload',
     get label() {
       return msg('删除工作负载')
@@ -41,7 +41,12 @@ export const MODIFICATION_TOOL_OPTIONS: ReadonlyArray<{ value: string; label: st
 ]
 
 export function modificationToolLabel(tool: string | undefined): string {
-  if (tool === 'request_create_deployment') return msg('创建 Deployment')
+  if (tool === 'pod_exec') return msg('Pod 命令执行')
+  if (tool === 'shell_exec') return msg('环境 Shell')
+  if (tool === 'file_read') return msg('读取文件')
+  if (tool === 'file_write') return msg('写入文件')
+  if (tool === 'file_list') return msg('列出文件')
+  if (tool === 'browser_navigate') return msg('浏览器导航')
   return MODIFICATION_TOOL_OPTIONS.find((option) => option.value === tool)?.label || tool || msg('修改工作负载')
 }
 
@@ -117,46 +122,6 @@ export function modificationPolicyScopeLabel(spec: AgentModificationPolicySpec |
   return subject ? `${scope} · ${subject}` : scope
 }
 
-/**
- * Whether an embedded session policy has no effect.
- *
- * The backend normalizes a policy carrying no members, no allowed tools, no
- * decision timeout and an empty/Manual default action to absent (`null`). An
- * explicit `{ defaultAction: 'Reject' }` is meaningful and is not empty.
- */
-export function sessionModificationApprovalIsEmpty(approval: AgentSessionModificationApproval | null | undefined): boolean {
-  if (!approval) return true
-  if (approval.decisionTimeout?.trim() || approval.allowedTools?.length || approval.defaultApprovedMembers?.length) return false
-  return !approval.defaultAction || approval.defaultAction === 'Manual'
-}
-
-/** The four write requests are the only allowedTools a policy can name. */
-export function isModificationTool(value: string): value is AgentTool {
-  return MODIFICATION_TOOL_OPTIONS.some((option) => option.value === value)
-}
-
-/** The workload kinds a session policy may pre-approve as default-approved members. */
-export const MODIFICATION_DEFAULT_APPROVAL_KINDS = ['Deployment', 'StatefulSet', 'DaemonSet'] as const
-export type ModificationDefaultApprovalKind = (typeof MODIFICATION_DEFAULT_APPROVAL_KINDS)[number]
-
-export function isModificationDefaultApprovalKind(kind: string): kind is ModificationDefaultApprovalKind {
-  return (MODIFICATION_DEFAULT_APPROVAL_KINDS as readonly string[]).includes(kind)
-}
-
-/**
- * The request-only tools a default-approved member of one kind can carry.
- *
- * DaemonSet supports image replacement, restart and delete, but not scale:
- * the backend refuses a DaemonSet grant naming the scale tool, so the editor
- * filters it out instead of offering a save the server would reject.
- */
-export function modificationToolsForKind(kind: string): AgentTool[] {
-  if (!isModificationDefaultApprovalKind(kind)) return []
-  return MODIFICATION_TOOL_OPTIONS.map((option) => option.value as AgentTool).filter((tool) =>
-    kind === 'DaemonSet' ? tool !== 'request_scale_workload' : true,
-  )
-}
-
 const MODIFICATION_MIN_TIMEOUT_MS = 60_000
 const MODIFICATION_MAX_TIMEOUT_MS = 24 * 3_600_000
 
@@ -184,43 +149,9 @@ export function modificationDecisionTimeoutError(value: string): string {
   const trimmed = value.trim()
   if (!trimmed) return ''
   const duration = modificationDurationMs(trimmed)
-  if (duration === null) return msg('决策时限格式需为 1m–24h，例如 10m、1h；留空使用默认 15 分钟。')
+  if (duration === null) return msg('决策时限格式需为 1m–24h，例如 10m、1h。')
   if (duration < MODIFICATION_MIN_TIMEOUT_MS || duration > MODIFICATION_MAX_TIMEOUT_MS) {
     return msg('决策时限必须在 1 分钟到 24 小时之间。')
-  }
-  return ''
-}
-
-/**
- * Client-side check for one default-approved member entry.
- *
- * A new entry's UID may still be empty here: the backend resolves the live
- * declared member and returns its UID, so this only checks what the editor
- * itself controls (kind support, at least one tool, the per-kind tool set and
- * the policy's tool allowlist).
- */
-export function modificationDefaultApprovedMemberError(
-  member: AgentModificationDefaultApprovedMember,
-  allowedTools: readonly AgentTool[] = [],
-): string {
-  const label = `${member.kind || msg('工作负载')}/${member.name || msg('未命名')}`
-  if (!member.cluster || !member.namespace || !member.kind || !member.name) {
-    return msg('默认审批组员 {{0}} 缺少集群、命名空间、类型或名称。', label)
-  }
-  if (!isModificationDefaultApprovalKind(member.kind)) {
-    return msg('默认审批组员 {{0}} 的类型不受支持；仅支持 Deployment、StatefulSet 与 DaemonSet。', label)
-  }
-  if (!member.tools.length) return msg('默认审批组员 {{0}} 至少需要授权一个修改工具。', label)
-  const validTools = modificationToolsForKind(member.kind)
-  const seen = new Set<string>()
-  for (const tool of member.tools) {
-    if (!isModificationTool(tool)) return msg('默认审批组员 {{0}} 包含非修改工具：{{1}}。', label, tool)
-    if (seen.has(tool)) return msg('默认审批组员 {{0}} 重复列出工具「{{1}}」。', label, modificationToolLabel(tool))
-    seen.add(tool)
-    if (!validTools.includes(tool)) return msg('默认审批组员 {{0}} 不支持工具「{{1}}」。', label, modificationToolLabel(tool))
-    if (allowedTools.length && !allowedTools.includes(tool)) {
-      return msg('默认审批组员 {{0}} 的工具「{{1}}」不在允许的修改工具内。', label, modificationToolLabel(tool))
-    }
   }
   return ''
 }

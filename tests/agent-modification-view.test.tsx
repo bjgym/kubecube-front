@@ -694,7 +694,7 @@ describe('modification approval policies', () => {
 
     fireEvent.click(button('create-modification-policy'))
     const dialog = await screen.findByRole('dialog')
-    expect(dialog.textContent).toContain('新建管理员保护策略')
+    expect(dialog.textContent).toContain('新建审批策略')
     // A tenant admin only manages the tenant scope; the fixed scope select
     // displays that guardrail and carries no session/owner option.
     expect(dialog.textContent).toContain('租户策略')
@@ -778,7 +778,7 @@ describe('modification approval policies', () => {
   it('guards an identity with no administrator scope and shows no policy rows', async () => {
     const api = policyApi([policy('map-platform-guard', { spec: { scope: 'platform', defaultAction: 'Manual' } }), legacySessionPolicy()])
     render(withClient(queryClient(), <ModificationPoliciesView api={api as unknown as AgentApi} identities={{}} tenant="digital-retail" />))
-    expect(await screen.findByText('当前身份没有可管理的管理员保护策略')).toBeTruthy()
+    expect(await screen.findByText('当前身份没有可管理的会话审批策略')).toBeTruthy()
     expect(document.querySelector('[data-test="modification-policies-no-scope"]')).toBeTruthy()
     expect(document.querySelector('[data-test="create-modification-policy"]')).toBeNull()
     expect(screen.queryByText('平台')).toBeNull()
@@ -812,7 +812,7 @@ describe('modification approval policies', () => {
     expect(await screen.findByText('租户 · digital-retail')).toBeTruthy()
     fireEvent.click(button('edit-modification-policy-map-tenant-retail'))
     const editor = await screen.findByRole('dialog')
-    expect(editor.textContent).toContain('编辑管理员保护策略')
+    expect(editor.textContent).toContain('编辑审批策略')
     fireEvent.change(within(editor).getByLabelText(/决策时限/), { target: { value: '5m' } })
     fireEvent.click(button('save-modification-policy'))
     await waitFor(() =>
@@ -826,7 +826,7 @@ describe('modification approval policies', () => {
     )
 
     fireEvent.click(button('delete-modification-policy-map-tenant-retail'))
-    const confirmation = await screen.findByText(/删除管理员保护策略 租户 · digital-retail/)
+    const confirmation = await screen.findByText(/删除会话审批策略 租户 · digital-retail/)
     expect(confirmation.closest('.ant-popover')?.textContent).toContain('map-tenant-retail')
     fireEvent.click(screen.getByRole('button', { name: '确认删除' }))
     await waitFor(() => expect(api.deleteModificationPolicy).toHaveBeenCalledWith('map-tenant-retail'))

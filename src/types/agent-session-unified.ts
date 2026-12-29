@@ -1,5 +1,5 @@
 import type { KubeMetadata } from './api'
-import type { AgentGroupRef, AgentSessionModificationApproval, AgentTargetObject, AgentTool } from './agent'
+import type { AgentGroupRef, AgentTargetObject, AgentTool } from './agent'
 
 /**
  * The three-level resource MCP session contract.
@@ -132,8 +132,6 @@ export interface AgentSessionUnifiedSpec {
   approval?: AgentSessionApproval
   sandbox?: AgentSessionUnifiedSandbox
   ttl?: string
-  /** Legacy owner policy embedded on group sessions. */
-  modificationApproval?: AgentSessionModificationApproval
 }
 
 export interface AgentSessionUnifiedStatus {

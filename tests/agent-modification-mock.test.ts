@@ -4,7 +4,6 @@ import { http, request } from '@/api/http'
 import { mockAdapter } from '@/api/mock/adapter'
 import { agentModificationPolicies, agentModificationRequests, agentSessions } from '@/api/mock/fixtures'
 import type {
-  AgentModificationDefaultApprovedMember,
   AgentModificationPolicy,
   AgentModificationPolicySpec,
   AgentModificationRequest,
@@ -44,7 +43,7 @@ const policyNames = {
 const sessionRef = { namespace: 'online-shop', name: 'sess-audit-readonly', uid: 'sess-audit-readonly-uid' }
 const defaultApprovalMessage = 'default-approved by session policy online-shop/sess-audit-readonly; executing once as admin'
 
-const member = (overrides: Partial<AgentModificationDefaultApprovedMember> = {}): AgentModificationDefaultApprovedMember => ({
+const member = (overrides: { uid?: string } = {}) => ({
   cluster: 'production-shanghai',
   namespace: 'online-shop',
   kind: 'Deployment',
