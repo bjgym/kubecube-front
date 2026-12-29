@@ -1,3 +1,4 @@
+import { agentEnvToolPermission, isAgentEnvNativeTool } from './agent-env-tools'
 import { msg } from '@/shell/i18n/messages'
 import type { AgentModificationPolicySpec, AgentModificationRequestStatus } from '@/types/agent'
 
@@ -47,6 +48,10 @@ export function modificationToolLabel(tool: string | undefined): string {
   if (tool === 'file_write') return msg('写入文件')
   if (tool === 'file_list') return msg('列出文件')
   if (tool === 'browser_navigate') return msg('浏览器导航')
+  if (tool && isAgentEnvNativeTool(tool)) {
+    const { resource, operation } = agentEnvToolPermission(tool)
+    return resource + ' · ' + operation
+  }
   return MODIFICATION_TOOL_OPTIONS.find((option) => option.value === tool)?.label || tool || msg('修改工作负载')
 }
 

@@ -588,6 +588,8 @@ export interface EnvironmentInstance {
   cluster: string
   namespace: string
   group_uid?: string
+  uid?: string
+  anchor_uid?: string
   isolation_mode: 'space_shared' | 'dedicated_ns'
   owner_user: string
   status: string

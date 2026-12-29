@@ -4,7 +4,7 @@ import { Alert, Button, Checkbox, Input, Modal, Select, Segmented, Space, Steps,
 import { Plus, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
-import type { AgentMemberView, AgentTargetObject, ResourceGroup } from '@/types/agent'
+import type { AgentMemberView, AgentTargetObject, AgentTool, ResourceGroup } from '@/types/agent'
 import type { AgentSessionApprovalAction, AgentSessionApprovalOperation, AgentSessionUnified } from '@/types/agent-session-unified'
 import {
   ENVIRONMENT_CAPABILITY_OPTIONS,
@@ -42,6 +42,8 @@ import {
 } from '@/domain/agent-session-unified'
 import { PERMANENT_SESSION_TTL, sessionTtlLabel, sessionTtlOptions, suggestCloneSessionName } from '@/domain/agent-session'
 import { modificationDecisionTimeoutError } from '@/domain/agent-modification'
+import { groupAgentEnvTools, isAgentEnvNativeTool } from '@/domain/agent-env-tools'
+import { resourceApi } from '@/api/resource'
 import type { AgentScope } from '../scope'
 import { userFacingError } from '../../shared'
 import { SessionEffectivePreview } from './SessionEffectivePreview'
@@ -107,7 +109,7 @@ export function SessionWizard({
   onUpdated,
 }: {
   api: AgentApi
-  gatewayApi?: Pick<AgentEnvApi, 'listGatewayTools'>
+  gatewayApi?: Pick<AgentEnvApi, 'listGatewayTools'> & Partial<Pick<AgentEnvApi, 'listEnvironments'>>
   gatewayRoles?: { platformAdmin?: boolean; tenantAdmin?: boolean; projectAdmin?: boolean }
   migration?: AgentAccessMigration
   scope: AgentScope & { restricted?: boolean }
@@ -384,7 +386,10 @@ export function SessionWizard({
     const helmNames = new Set(helmChoices.map((choice) => choice.value))
     const filtered = {
       ...enriched,
-      environmentTargets: enriched.environmentTargets.filter((resource) => environmentNames.has(resource.name || '')),
+      environmentTargets:
+        draft.level === 'ResourceGroup'
+          ? enriched.environmentTargets.filter((resource) => environmentNames.has(resource.name || ''))
+          : enriched.environmentTargets,
       helmTargets: enriched.helmTargets.filter((resource) => helmNames.has(resource.name || '')),
     }
     return {
@@ -438,9 +443,92 @@ export function SessionWizard({
     retry: false,
   })
 
+  const ordinaryAgentEnv = !gateway && (draft.level === 'Tenant' || draft.level === 'Project')
+  const fixedEnvironmentTarget = draft.environmentTargets[0]
+  const agentEnvScope = fixedEnvironmentTarget ? 'env' : 'user'
+  const agentEnvCatalogue = useQuery({
+    queryKey: ['agentenv', 'gateway-tools', agentEnvScope, currentUser],
+    queryFn: ({ signal }) => gatewayApi!.listGatewayTools(agentEnvScope, { signal }),
+    enabled: Boolean(gatewayApi && ordinaryAgentEnv && step >= 2),
+    retry: false,
+  })
+  const environmentDirectory = useQuery({
+    queryKey: ['agentenv', 'environments', scope.cluster, scope.namespace, draft.tenant || scope.tenant, draft.project || scope.project],
+    queryFn: ({ signal }) =>
+      gatewayApi!.listEnvironments!(
+        {
+          cluster: scope.cluster,
+          namespace: scope.namespace,
+          tenant: draft.tenant || scope.tenant,
+          project: draft.project || scope.project,
+        },
+        { signal },
+      ),
+    enabled: Boolean(gatewayApi?.listEnvironments && ordinaryAgentEnv && step >= 2),
+    retry: false,
+  })
+
   const updateDraft = (updater: (current: SessionWizardDraft) => SessionWizardDraft) => {
     setSubmitError('')
     setDraft((current) => updater(current))
+  }
+
+  const updateAgentEnvTools = (tool: string, checked: boolean) => {
+    updateDraft((current) => {
+      const tools = checked
+        ? current.tools.includes(tool as AgentTool)
+          ? current.tools
+          : [...current.tools, tool as AgentTool]
+        : current.tools.filter((item) => item !== tool)
+      const needsEnvironment = tools.some(isAgentEnvNativeTool) || current.environmentTargets.length > 0
+      const capabilities = needsEnvironment
+        ? [...new Set([...current.capabilities, 'environment' as const])]
+        : current.capabilities.filter((capability) => capability !== 'environment')
+      return { ...current, tools, capabilities }
+    })
+  }
+
+  const chooseFixedEnvironment = async (environmentID?: string) => {
+    const environment = environmentDirectory.data?.items.find((item) => item.id === environmentID)
+    if (!environment) {
+      updateDraft((current) => ({
+        ...current,
+        selectionMode: current.selectionMode === 'Explicit' ? 'All' : current.selectionMode,
+        environmentTargets: [],
+        capabilities: current.tools.some(isAgentEnvNativeTool)
+          ? current.capabilities
+          : current.capabilities.filter((capability) => capability !== 'environment'),
+      }))
+      return
+    }
+    let uid = environment.uid || environment.anchor_uid
+    if (!uid) {
+      try {
+        const anchor = await resourceApi.get(
+          { plural: 'agentenvironments', kind: 'AgentEnvironment', group: 'app.kubecube.io', version: 'v1', namespaced: true },
+          { cluster: environment.cluster, namespace: environment.namespace, name: environment.id },
+        )
+        uid = (anchor.metadata as { uid?: string } | undefined)?.uid
+      } catch {
+        uid = undefined
+      }
+    }
+    const target: AgentTargetObject = {
+      apiVersion: 'app.kubecube.io/v1',
+      kind: 'AgentEnvironment',
+      name: environment.id,
+      namespace: environment.namespace,
+      ...(uid ? { uid } : {}),
+    }
+    updateDraft((current) => ({
+      ...current,
+      selectionMode: 'Explicit',
+      selectionResources: [],
+      helmTargets: [],
+      environmentTargets: [target],
+      tools: current.tools.filter((tool) => !isAgentEnvNativeTool(tool)),
+      capabilities: [...new Set([...current.capabilities, 'environment' as const])],
+    }))
   }
 
   // One update for the whole selection: every selected row gets the same action
@@ -1128,6 +1216,79 @@ export function SessionWizard({
         )}
         {step === 2 ? (
           <div className="grid gap-4" data-test="wizard-step-config">
+            {ordinaryAgentEnv ? (
+              <div className="rounded-md border border-line-soft p-3" data-test="wizard-agentenv">
+                <Typography.Text strong>{msg('AgentEnv 工具权限')}</Typography.Text>
+                <div className="mt-1 text-xs text-ink-weak">{msg('仅可操作本人在当前范围内有权访问的资源。')}</div>
+                <div className="mt-3">
+                  <Typography.Text strong>{msg('固定环境')}</Typography.Text>
+                  <Select
+                    className="mt-1 w-full"
+                    allowClear
+                    aria-label={msg('固定环境')}
+                    loading={environmentDirectory.isFetching}
+                    value={fixedEnvironmentTarget?.name || undefined}
+                    placeholder={msg('不固定；调用时按 env_id 选择')}
+                    options={(environmentDirectory.data?.items || []).map((environment) => ({
+                      value: environment.id,
+                      label: `${environment.name || environment.id} · ${environment.id}`,
+                    }))}
+                    onChange={(value) => void chooseFixedEnvironment(value as string | undefined)}
+                    data-test="wizard-fixed-environment"
+                  />
+                  {environmentDirectory.isError ? (
+                    <Alert
+                      className="mt-2"
+                      type="error"
+                      showIcon
+                      title={msg('环境目录加载失败')}
+                      description={userFacingError(environmentDirectory.error)}
+                    />
+                  ) : null}
+                  <div className="mt-1 text-xs text-ink-weak">{msg('选定环境后，会话只能操作该环境。留空时可在调用时指定环境。')}</div>
+                </div>
+                <div className="mt-3">
+                  <Typography.Text strong>{msg(agentEnvScope === 'env' ? '固定环境权限' : '本人资源权限')}</Typography.Text>
+                  {agentEnvCatalogue.isLoading ? (
+                    <div className="mt-1 text-xs text-ink-weak">{msg('正在读取工具目录')}</div>
+                  ) : agentEnvCatalogue.isError ? (
+                    <Alert
+                      className="mt-2"
+                      type="error"
+                      showIcon
+                      title={msg('AgentEnv 工具目录加载失败')}
+                      description={userFacingError(agentEnvCatalogue.error)}
+                      action={
+                        <Button size="small" onClick={() => void agentEnvCatalogue.refetch()}>
+                          {msg('重试')}
+                        </Button>
+                      }
+                    />
+                  ) : (
+                    <div className="mt-2 grid gap-2">
+                      {groupAgentEnvTools(agentEnvCatalogue.data?.items || []).map((group) => (
+                        <div key={group.key} data-test={`agentenv-resource-${group.key}`}>
+                          <Typography.Text strong>{group.resource}</Typography.Text>
+                          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+                            {group.tools.map((tool) => (
+                              <span key={tool.name} data-test={`agentenv-tool-${tool.name}`} title={tool.name}>
+                                <Checkbox
+                                  checked={draft.tools.includes(tool.name as AgentTool)}
+                                  disabled={Boolean(restricted)}
+                                  onChange={(event) => updateAgentEnvTools(tool.name, event.target.checked)}
+                                >
+                                  {tool.operation}
+                                </Checkbox>
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : null}
             {!gateway ? (
               <div>
                 {draft.selectionMode === 'Dynamic' && (
@@ -1664,6 +1825,18 @@ export function SessionWizard({
                     ))}
                   </span>
                 </div>
+                {draft.tools.some(isAgentEnvNativeTool) ? (
+                  <div data-test="wizard-agentenv-summary">
+                    <Typography.Text type="secondary">{msg('AgentEnv 工具：')}</Typography.Text>
+                    {groupAgentEnvTools(draft.tools.filter(isAgentEnvNativeTool)).map((group) => (
+                      <div key={group.key}>
+                        {group.resource}
+                        {msg('：')}
+                        {group.tools.map((tool) => tool.operation).join(msg('、'))}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             </div>
             <Typography.Text type="secondary" className="text-xs">

@@ -29,6 +29,7 @@ import {
   wizardStepProblem,
 } from '@/domain/agent-session-unified'
 import type { AgentSessionKindRule, AgentSessionResourceRule, AgentSessionUnified } from '@/types/agent-session-unified'
+import { AGENT_ENV_USER_TOOLS, groupAgentEnvTools } from '@/domain/agent-env-tools'
 
 const group = {
   name: 'shop-web',
@@ -82,6 +83,43 @@ describe('three-level session quick configurations', () => {
       'custom',
     ])
     expect(SESSION_QUICK_CONFIGS).toHaveLength(9)
+  })
+
+  it('combines Kubernetes and native AgentEnv tools in an ordinary tenant session without a gateway', () => {
+    const draft = {
+      ...emptySessionWizardDraft({
+        name: 'tenant-env',
+        level: 'Tenant',
+        tenant: 'digital-retail',
+        tenantUID: 'tenant-uid',
+        quickConfig: 'inspect',
+      }),
+      capabilities: ['kubernetes', 'environment'] as const,
+      tools: ['get_resource', 'app_list', 'env_describe'] as const,
+      selectionMode: 'Explicit' as const,
+      environmentTargets: [
+        { apiVersion: 'app.kubecube.io/v1', kind: 'AgentEnvironment', name: 'env-one', namespace: 'shop', uid: 'anchor-uid' },
+      ],
+    }
+    const spec = buildUnifiedSpec({ ...draft, capabilities: [...draft.capabilities], tools: [...draft.tools] }, 'admin')
+    expect(spec).not.toHaveProperty('agentEnvGateway')
+    expect(spec.capabilities).toEqual(expect.arrayContaining(['kubernetes', 'environment']))
+    expect(spec.tools).toEqual(expect.arrayContaining(['get_resource', 'app_list', 'env_describe']))
+    expect(spec.selection).toEqual({
+      mode: 'Explicit',
+      resources: [expect.objectContaining({ kind: 'AgentEnvironment', uid: 'anchor-uid' })],
+    })
+  })
+
+  it('presents all 57 user native tools by Chinese resource and operation', () => {
+    expect(AGENT_ENV_USER_TOOLS).toHaveLength(57)
+    const groups = groupAgentEnvTools(AGENT_ENV_USER_TOOLS)
+    expect(groups).toHaveLength(12)
+    expect(groups.find((group) => group.key === 'project')?.resource).toBe('工程')
+    expect(groups.find((group) => group.key === 'project')?.tools).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: 'project_create', operation: '创建' })]),
+    )
+    expect(groups.flatMap((group) => group.tools)).toHaveLength(57)
   })
 
   it('keeps the common operate preset valid in every scope and offers Pod Exec', () => {
@@ -196,7 +234,7 @@ describe('three-level session quick configurations', () => {
 
   it('keeps every quick-configuration tool inside the capabilities it declares', () => {
     const tools = Object.keys(AGENT_TOOL_CAPABILITY)
-    expect(tools).toHaveLength(64)
+    expect(tools).toHaveLength(97)
     expect(AGENT_TOOL_CAPABILITY.request_create_deployment).toBe('kubernetes')
     expect(tools).toEqual(expect.arrayContaining(['helm_upgrade', 'env_describe', 'middleware_mount']))
     for (const config of SESSION_QUICK_CONFIGS) {

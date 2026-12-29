@@ -23,6 +23,7 @@ import type {
 } from '@/types/agent-session-unified'
 import { CHANGE_APPROVAL_POLICY_NAME, DEFAULT_CHANGE_APPROVER_COUNTS, MAX_CHANGE_APPROVERS } from '@/types/agent-session-unified'
 import { durationSeconds, sessionTtlProblem } from './agent-session'
+import { isAgentEnvNativeTool } from './agent-env-tools'
 
 export { durationSeconds } from './agent-session'
 
@@ -440,12 +441,16 @@ const KIND_OPERATIONS: Record<string, AgentSessionApprovalOperation[]> = {
   StatefulSet: [...ORDINARY_KIND_OPERATIONS, 'scale', 'restart', 'set_image'],
   DaemonSet: [...ORDINARY_KIND_OPERATIONS, 'restart', 'set_image'],
   Pod: [...ORDINARY_KIND_OPERATIONS, 'exec', 'logs'],
-  AgentEnvironment: ['reset', 'mount_middleware', 'delete', 'file_read', 'file_write', 'shell', 'browser'],
+  AgentEnvironment: ['create', 'update', 'reset', 'mount_middleware', 'delete', 'file_read', 'file_write', 'shell', 'browser'],
+  ProjectRepo: ['create', 'update', 'delete'],
+  ApplicationBlueprint: ['create', 'update', 'delete'],
+  PipelineRun: ['update'],
   HelmRelease: ['install', 'upgrade', 'rollback', 'uninstall'],
 }
 
 /** Kind-specific kinds never join the discovered custom-resource path. */
-const CAPABILITY_ONLY_KINDS = ['AgentEnvironment', 'HelmRelease']
+const ENVIRONMENT_KINDS = ['AgentEnvironment', 'ProjectRepo', 'ApplicationBlueprint', 'PipelineRun']
+const CAPABILITY_ONLY_KINDS = [...ENVIRONMENT_KINDS, 'HelmRelease']
 
 /**
  * The kinds the approval table shows: the session's built-in kinds plus the
@@ -468,7 +473,9 @@ export function approvalKindsForCapabilities(
       if (kind && !CAPABILITY_ONLY_KINDS.includes(kind)) kinds.add(kind)
     }
   }
-  if (capabilities.includes('environment')) kinds.add('AgentEnvironment')
+  if (capabilities.includes('environment')) {
+    for (const kind of ENVIRONMENT_KINDS) kinds.add(kind)
+  }
   if (capabilities.includes('helm')) kinds.add('HelmRelease')
   return [...kinds]
 }
@@ -494,7 +501,11 @@ export interface ApprovalRow {
 export function approvalRows(draft: SessionWizardDraft, discoveredKinds: readonly string[] = []): ApprovalRow[] {
   const rows: ApprovalRow[] = []
   for (const kind of approvalKindsForCapabilities(draft.capabilities, discoveredKinds, draft)) {
+    if (kind === 'ProjectRepo' && !draft.tools.some((tool) => tool.startsWith('project_'))) continue
+    if (kind === 'ApplicationBlueprint' && !draft.tools.some((tool) => tool.startsWith('app_') && !tool.startsWith('app_env_'))) continue
+    if (kind === 'PipelineRun' && !draft.tools.includes('pipeline_run_cancel')) continue
     for (const operation of operationsForApprovalKind(kind)) {
+      if (kind === 'AgentEnvironment' && draft.level === 'ResourceGroup' && (operation === 'create' || operation === 'update')) continue
       rows.push({
         kind,
         operation,
@@ -664,10 +675,43 @@ export const AGENT_TOOL_CAPABILITY: Record<AgentTool, AgentSessionCapability | '
   browser_console: 'environment',
   browser_network: 'environment',
   browser_eval: 'environment',
+  browser_targets: 'environment',
+  browser_switch: 'environment',
+  browser_downloads: 'environment',
+  browser_cancel_download: 'environment',
+  browser_upload: 'environment',
   middleware_status: 'environment',
   middleware_query: 'environment',
   middleware_reset_seed: 'environment',
   middleware_mount: 'environment',
+  app_create: 'environment',
+  app_delete: 'environment',
+  app_env_create: 'environment',
+  app_env_delete: 'environment',
+  app_env_get: 'environment',
+  app_env_list: 'environment',
+  app_env_rebuild: 'environment',
+  app_env_runtime_start: 'environment',
+  app_env_runtime_stop: 'environment',
+  app_get: 'environment',
+  app_list: 'environment',
+  app_update: 'environment',
+  env_create: 'environment',
+  env_get: 'environment',
+  env_list: 'environment',
+  middleware_attach: 'environment',
+  middleware_catalog_list: 'environment',
+  middleware_create: 'environment',
+  middleware_detach: 'environment',
+  middleware_list: 'environment',
+  pipeline_run_cancel: 'environment',
+  pipeline_run_get: 'environment',
+  pipeline_run_logs: 'environment',
+  project_create: 'environment',
+  project_delete: 'environment',
+  project_get: 'environment',
+  project_list: 'environment',
+  project_update: 'environment',
 }
 
 function denyDeleteRules(kinds: readonly string[]): AgentSessionKindRule[] {
@@ -938,24 +982,44 @@ export interface SessionWizardSeed {
 
 export function applyQuickConfig(draft: SessionWizardDraft, id: AgentQuickConfigId, keepTargets = false): SessionWizardDraft {
   const config = quickConfigById(id)
+  // A tenant or project session may combine a Kubernetes preset with native
+  // AgentEnv tools and one fixed environment. Keep that independent selection
+  // while switching the Kubernetes preset; the legacy environment presets and
+  // Gateway remain separate.
+  const environmentScope = draft.level === 'ResourceGroup' || config.id === 'gateway'
+  const ordinaryAgentEnv = draft.level !== 'ResourceGroup' && !draft.agentEnvGateway && config.id !== 'gateway'
+  const preservedTools = ordinaryAgentEnv ? draft.tools.filter(isAgentEnvNativeTool) : []
+  const preservedTargets = ordinaryAgentEnv ? [...draft.environmentTargets] : []
+  const capabilities = config.capabilities.filter((capability) => environmentScope || capability !== 'environment')
+  const tools = [...config.tools.filter((tool) => environmentScope || AGENT_TOOL_CAPABILITY[tool] !== 'environment'), ...preservedTools]
+  if (preservedTools.length || preservedTargets.length) {
+    if (!capabilities.includes('environment')) capabilities.push('environment')
+  }
   const next: SessionWizardDraft = {
     ...draft,
     quickConfig: config.id,
     agentEnvGateway: config.id === 'gateway' ? { scope: 'user', tools: [] } : undefined,
-    selectionMode: config.selectionMode,
+    selectionMode: preservedTargets.length ? 'Explicit' : config.selectionMode,
     selectionResources: [],
-    capabilities: [...config.capabilities],
-    environmentCapabilities: config.target === 'environment' ? [...config.environmentCapabilities] : [],
-    tools: [...config.tools],
+    capabilities,
+    environmentCapabilities:
+      config.target === 'environment'
+        ? [...config.environmentCapabilities]
+        : preservedTools.length || preservedTargets.length
+          ? [...draft.environmentCapabilities]
+          : [],
+    tools,
     // A quick configuration only states a default when it really has one;
     // otherwise the session inherits the administrator's.
     approvalDefault: config.approval.defaultAction,
-    kindRules: (config.approval.kindRules || []).map((rule) => ({
-      ...rule,
-      ...(rule.operations ? { operations: [...rule.operations] } : {}),
-    })),
+    kindRules: (config.approval.kindRules || [])
+      .filter((rule) => environmentScope || rule.kind !== 'AgentEnvironment')
+      .map((rule) => ({
+        ...rule,
+        ...(rule.operations ? { operations: [...rule.operations] } : {}),
+      })),
     resourceRules: [],
-    environmentTargets: config.target === 'environment' && keepTargets ? [...draft.environmentTargets] : [],
+    environmentTargets: config.target === 'environment' && keepTargets ? [...draft.environmentTargets] : preservedTargets,
     helmTargets: config.target === 'helm' && keepTargets ? [...draft.helmTargets] : [],
     sandboxEnabled: config.capabilities.includes('sandbox'),
     sandboxTtl: config.capabilities.includes('sandbox') ? draft.sandboxTtl || '2h' : '',
@@ -1028,7 +1092,8 @@ function inferQuickConfig(session: AgentSessionUnified): AgentQuickConfigId {
   const capabilities = spec.capabilities || []
   const tools = new Set(spec.tools || [])
   if (capabilities.includes('helm')) return 'helm'
-  if (capabilities.includes('environment') && spec.selection?.mode === 'Explicit') return 'environment'
+  if (capabilities.includes('environment') && spec.selection?.mode === 'Explicit' && scopeLevelOf(session) === 'ResourceGroup')
+    return 'environment'
   if (capabilities.includes('sandbox') || spec.sandbox?.enabled === true) return 'sandbox'
   if (capabilities.includes('environment')) return 'operate'
   if ((spec.approval?.defaultAction || 'Manual') === 'Deny') {
@@ -1288,7 +1353,8 @@ function compactResourceRules(rules: readonly AgentSessionResourceRule[]): Agent
 
 export function scopeDraft(draft: SessionWizardDraft): SessionWizardDraft {
   const resourceGroup = draft.level === 'ResourceGroup'
-  const environment = resourceGroup || Boolean(draft.agentEnvGateway)
+  const environment =
+    resourceGroup || Boolean(draft.agentEnvGateway) || draft.tools.some(isAgentEnvNativeTool) || draft.environmentTargets.length > 0
   return {
     ...draft,
     capabilities: draft.capabilities.filter(
