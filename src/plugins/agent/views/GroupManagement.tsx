@@ -2,8 +2,9 @@ import { msg, useMessage } from '@/shell/i18n/messages'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Dropdown, Form, Input, Modal, Typography, message } from 'antd'
 import { Ellipsis, Pencil, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
+import { useAssistantSelection, useConsoleDraft, useOpenDraft } from '@/domain/console-draft'
 import { isBaselinePermission } from '@/domain/agent-permission'
 import type { AgentPermission, ResourceGroup } from '@/types/agent'
 import type { AgentSessionUnified } from '@/types/agent-session-unified'
@@ -120,10 +121,18 @@ export function GroupManagement(props: GroupManagementProps) {
   const available = Boolean(uid && cluster && namespace && group.spec.cluster === cluster && !group.metadata.deletionTimestamp)
   const canEdit = available && edit.isSuccess && edit.data && !edit.isFetching
   const canDelete = available && remove.isSuccess && remove.data && !remove.isFetching
-  const [dialog, setDialog] = useState<{ kind: 'edit' | 'delete'; uid: string; version?: string }>()
+  const [dialog, setDialog] = useState<{ kind: 'edit' | 'delete'; uid: string; version?: string; draftId?: string }>()
   const [displayName, setDisplayName] = useState('')
   const [description, setDescription] = useState('')
   const [confirmation, setConfirmation] = useState('')
+  const selection = useMemo(() => ({ group: name, groupUID: uid }), [name, uid])
+  useAssistantSelection(selection)
+  const updateDraft = useConsoleDraft('resource_group_update', {
+    cluster,
+    namespace,
+    name,
+    uid: uid || '',
+  })
   const deleting = dialog?.kind === 'delete' && dialog.uid === uid
   const review = useQuery({
     queryKey: ['agent', 'delete-group', cluster, namespace, name, uid, restricted],
@@ -133,6 +142,13 @@ export function GroupManagement(props: GroupManagementProps) {
     staleTime: 0,
   })
   const confirmed = canDelete && review.isSuccess && !review.isFetching && !review.data.blocked && confirmation === name
+  useOpenDraft(edit.isFetching ? null : updateDraft, (draft) => {
+    if (!uid || !canEdit || dialog) return
+    setDisplayName(draft.fields.displayName ?? group.spec.displayName ?? '')
+    setDescription(draft.fields.description ?? group.spec.description ?? '')
+    setConfirmation('')
+    setDialog({ kind: 'edit', draftId: draft.draftId, uid, version: group.metadata.resourceVersion })
+  })
   const save = useMutation({
     mutationFn: async () => {
       if (!dialog || !uid || uid !== dialog.uid) throw new Error(msg('请重新选择资源组。'))
@@ -148,15 +164,12 @@ export function GroupManagement(props: GroupManagementProps) {
         return 'delete'
       }
       if (!canEdit) throw new Error(msg('无法确认编辑权限，请稍后重试。'))
-      await api.patchResourceGroup(
-        namespace,
-        name,
-        {
-          metadata: { uid, resourceVersion: dialog.version },
-          spec: { displayName: displayName.trim() || null, description: description.trim() || null },
-        },
-        cluster,
-      )
+      const patch = {
+        metadata: { uid, resourceVersion: dialog.version },
+        spec: { displayName: displayName.trim() || null, description: description.trim() || null },
+      }
+      if (dialog.draftId) await api.patchResourceGroup(namespace, name, patch, cluster, dialog.draftId)
+      else await api.patchResourceGroup(namespace, name, patch, cluster)
       return 'edit'
     },
     onSuccess: (action) => {
@@ -218,7 +231,10 @@ export function GroupManagement(props: GroupManagementProps) {
         confirmLoading={save.isPending}
         cancelText={msg('取消')}
         cancelButtonProps={{ disabled: save.isPending }}
-        onCancel={() => !save.isPending && setDialog(undefined)}
+        onCancel={() => {
+          if (save.isPending) return
+          setDialog(undefined)
+        }}
         onOk={() => !save.isPending && save.mutate()}
         destroyOnHidden
       >

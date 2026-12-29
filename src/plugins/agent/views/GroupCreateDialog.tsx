@@ -30,6 +30,7 @@ export function GroupCreateDialog({
   scope,
   restricted,
   initialValues,
+  draftId,
   onClose,
   onCreated,
 }: {
@@ -37,6 +38,7 @@ export function GroupCreateDialog({
   scope: AgentScope
   restricted: boolean
   initialValues: Partial<GroupForm>
+  draftId?: string
   onClose: () => void
   onCreated: (group: ResourceGroup) => void
 }) {
@@ -86,14 +88,16 @@ export function GroupCreateDialog({
         return
       }
       setSaving(true)
-      const created = await api.createResourceGroup({
+      const input = {
         namespace: scope.namespace,
         name: values.name,
         displayName: values.displayName,
         description: values.description,
         cluster: restricted ? scope.cluster : values.cluster || scope.cluster,
         templatePolicy: templatePolicyIsEmpty(policy) ? undefined : policy,
-      })
+      }
+      const created = draftId ? await api.createResourceGroup(input, draftId) : await api.createResourceGroup(input)
+
       void message.success(msg('资源组 {{0}} 已创建', values.name))
       onCreated(created)
       void queryClient.invalidateQueries({ queryKey: ['agent', 'groups'] })
@@ -110,7 +114,11 @@ export function GroupCreateDialog({
       title={msg('新建资源组')}
       open
       onOk={submit}
-      onCancel={onClose}
+      onCancel={() => {
+        if (saving) return
+
+        onClose()
+      }}
       okText={msg('创建并选择资源')}
       cancelText={msg('取消')}
       confirmLoading={saving}

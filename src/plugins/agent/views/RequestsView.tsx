@@ -1,3 +1,4 @@
+import { useApprovalDraft } from '@/domain/console-draft'
 import { msg, useMessage } from '@/shell/i18n/messages'
 import { agentRequestFromSearch } from '@/domain/agent-navigation'
 import { matchRequest, queueDelay } from '@/domain/approval-search'
@@ -259,6 +260,7 @@ export function RequestsView({ api, search = '' }: { api: AgentApi; search?: str
     ? (rows.find((row) => (row.request.metadata.namespace || '') === detailKey.namespace && row.request.metadata.name === detailKey.name) ??
       null)
     : null
+  const draftId = useApprovalDraft('permission', detail?.request.metadata)
   const detailMissing = Boolean(detailKey && requests.data && !detail)
   const action = approvalAction(detail)
   const canDecideDetail = Boolean(action)
@@ -298,8 +300,15 @@ export function RequestsView({ api, search = '' }: { api: AgentApi; search?: str
   const approve = useMutation({
     mutationFn: ({ request, escalate }: { request: AgentPermissionRequest; escalate: boolean }) =>
       escalate
-        ? api.approvePermissionRequest(request.metadata.namespace || '', request.metadata.name, { escalate: true })
-        : api.approvePermissionRequest(request.metadata.namespace || '', request.metadata.name),
+        ? api.approvePermissionRequest(
+            request.metadata.namespace || '',
+            request.metadata.name,
+            { escalate: true },
+            ...(draftId ? ([draftId] as const) : []),
+          )
+        : draftId
+          ? api.approvePermissionRequest(request.metadata.namespace || '', request.metadata.name, undefined, draftId)
+          : api.approvePermissionRequest(request.metadata.namespace || '', request.metadata.name),
     onSuccess: (_, { escalate }) => {
       void message.success(escalate ? msg('已向管理员申请，等待处理') : msg('已记录同意，授权以申请状态为准'))
       invalidate()
@@ -313,7 +322,12 @@ export function RequestsView({ api, search = '' }: { api: AgentApi; search?: str
 
   const reject = useMutation({
     mutationFn: ({ request, reason }: { request: AgentPermissionRequest; reason: string }) =>
-      api.rejectPermissionRequest(request.metadata.namespace || '', request.metadata.name, reason.trim()),
+      api.rejectPermissionRequest(
+        request.metadata.namespace || '',
+        request.metadata.name,
+        reason.trim(),
+        ...(draftId ? ([draftId] as const) : []),
+      ),
     onSuccess: () => {
       void message.success(msg('已驳回'))
       invalidate()

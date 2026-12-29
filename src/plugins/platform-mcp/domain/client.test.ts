@@ -63,7 +63,7 @@ describe('platform MCP client', () => {
 
     expect(outcome.ok).toBe(true)
     expect(outcome.result).toEqual({ items: [{ name: 'cluster-a' }], total: 1 })
-    expect(outcome.navigation).toEqual({ path: '/platform/cluster/list', label: '集群列表', prefill: { replicas: 2 } })
+    expect(outcome.navigation).toEqual({ path: '/platform/cluster/list', label: '集群列表' })
   })
 
   it('keeps the raw MCP result object for the assistant protocol', async () => {

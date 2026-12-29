@@ -1,3 +1,4 @@
+import { draftAudit } from './http'
 import { request, requestResponse } from './http'
 import type { RoleIdentities, UserAccount, KubeResource, ListResponse } from '@/types/api'
 
@@ -22,7 +23,8 @@ export const authApi = {
 export const userApi = {
   list: (params?: Record<string, unknown>) =>
     request<ListResponse<KubeResource>>({ url: '/api/v1/cube/user', params, withCredentials: true }),
-  create: (data: unknown) => request<KubeResource>({ url: '/api/v1/cube/user', method: 'POST', data, withCredentials: true }),
+  create: (data: unknown, draftId?: string) =>
+    request<KubeResource>({ ...draftAudit(draftId), url: '/api/v1/cube/user', method: 'POST', data, withCredentials: true }),
   update: (user: string, data: unknown) =>
     request<KubeResource>({ url: `/api/v1/cube/user/${encodeURIComponent(user)}`, method: 'PUT', data, withCredentials: true }),
   changePassword: (data: unknown) => request<void>({ url: '/api/v1/cube/user/pwd', method: 'PUT', data }),

@@ -1,10 +1,12 @@
+import { stageDraft } from '@/domain/console-draft'
+import { createPlatformMcpTransport } from '../domain/transport'
 import { msg, useMessage } from '@/shell/i18n/messages'
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Modal, Space, Table, Typography, message } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { Bot, Boxes, Plus, RefreshCw } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useEffect } from 'react'
 import { absoluteMcpEndpoint, mcpClientConfigs } from '@/domain/mcp-client-configs'
 import { useAuthState } from '@/shell/auth-service'
 import { PageHeader } from '@/shell/components/PageHeader'
@@ -191,6 +193,27 @@ export function PlatformMcpPage({ ctx, api }: { ctx: Context; api?: PlatformMcpA
   const [createOpen, setCreateOpen] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const [created, setCreated] = useState<PlatformMcpCreatedGrant | null>(null)
+
+  useEffect(() => {
+    const account = auth.user?.AccountId
+    const ref = sessionStorage.getItem('platform-mcp-handoff')
+    if (!account || !ref) return
+    sessionStorage.removeItem('platform-mcp-handoff')
+    const consume = createPlatformMcpTransport()
+    void consume<{ draftId: string; action: string; consolePath: string; fields: Record<string, string>; target: Record<string, string> }>({
+      url: '/api/v1/cube/platformmcp/handoffs/consume',
+      method: 'POST',
+      data: { ref },
+    })
+      .then(async (draft) => {
+        if (ctx.auth.user?.AccountId !== account || location.pathname !== '/settings/platform-mcp') return
+        const path = draft.consolePath
+        if (!path?.startsWith('/') || path.startsWith('//')) throw new Error()
+        if ((await ctx.router.navigate(path, { preserveQuery: false })) && ctx.auth.user?.AccountId === account)
+          stageDraft(account, path, draft.action, { ...draft.target, ...draft.fields }, draft.draftId)
+      })
+      .catch(() => void message.error(msg('无法打开草稿，请检查登录账号、权限和链接有效期')))
+  }, [ctx, auth.user?.AccountId, msg])
 
   const grantsQuery = useQuery({
     queryKey: ['platformmcp', 'grants'],

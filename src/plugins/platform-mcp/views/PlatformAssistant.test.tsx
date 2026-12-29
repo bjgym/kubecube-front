@@ -214,7 +214,7 @@ describe('PlatformAssistant', () => {
 
   it('opens the console form a prepare_* tool returns and stages its draft', async () => {
     const tool = 'prepare_agent_session'
-    const path = '/control/agent/resource-groups/demo/web?cluster=remote&tenant=shop'
+    const path = '/control/agent/sessions?cluster=remote&tenant=shop&view=group&namespace=demo&group=web'
     const scope = { namespace: 'demo', group: 'web', cluster: 'remote' }
     const action = 'agent_session_create'
     const { client } = fakeClient()
@@ -226,7 +226,19 @@ describe('PlatformAssistant', () => {
         tool,
         arguments: {},
         navigation: { path },
-        result: { required: true, action, consolePath: path, prefill: { ...scope, session: 'staging' } },
+        result: {
+          draftId: 'draft-1',
+          action,
+          target: scope,
+          fields: { session: 'staging' },
+          missingFields: [],
+          permission: { allowed: true },
+          requiresHumanSubmit: true,
+          form: action,
+          summary: '资源会话表单',
+          note: 'The session form is completed by a human.',
+          consolePath: path,
+        },
       },
     })
     const { ctx, navigate } = fakeContext('alice')
@@ -240,6 +252,7 @@ describe('PlatformAssistant', () => {
     await waitFor(() => expect(navigate).toHaveBeenCalledWith(destination))
     await waitFor(() => expect(screen.getByText(/需要人工确认/)).toBeTruthy())
     const draft = matchingDraft('alice', '/control/agent/sessions', action, scope)
+    expect(draft?.draftId).toBe('draft-1')
     expect(draft?.fields.session).toBe('staging')
     if (draft) dismissDraft(draft)
     fireEvent.click(await screen.findByRole('button', { name: '打开目标页' }))

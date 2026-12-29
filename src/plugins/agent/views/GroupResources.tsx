@@ -1,11 +1,11 @@
 import { useMessage } from '@/shell/i18n/messages'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Dropdown, Form, Input, Modal, Select, Space, Table, Tooltip, Typography, message } from 'antd'
 import { ChevronDown, ChevronRight, CornerDownRight, Plus, Search } from 'lucide-react'
 import type { AgentApi } from '@/api/agent'
 import type { AgentMemberRef, ResourceGroup } from '@/types/agent'
-import { useConsoleDraft, dismissDraft } from '@/domain/console-draft'
+import { useAssistantSelection, useConsoleDraft, useOpenDraft } from '@/domain/console-draft'
 import { memberReleaseDenied } from '@/domain/agent-access'
 import { canDeclareMember } from '@/domain/agent-group'
 import { buildGroupInventory, filterGroupInventory, type GroupInventoryRow } from '@/domain/agent-group-inventory'
@@ -137,19 +137,26 @@ interface ResourceListProps {
   onAddOpened?: () => void
 }
 
-type Picker = Partial<AgentMemberRef> & { category?: 'kubernetes' | 'environment' }
+type Picker = Partial<AgentMemberRef> & { category?: 'kubernetes' | 'environment'; draftId?: string }
 
 export function MemberList({ api, group, cluster, restricted = false, onChanged, addOnOpen, helmOnOpen, onAddOpened }: ResourceListProps) {
   const msg = useMessage()
 
   const namespace = group.metadata.namespace || ''
   const groupCluster = cluster || group.spec.cluster || ''
+  const groupUID = group.metadata.uid || group.status?.groupUID || ''
+  const selection = useMemo(
+    () => ({ group: group.metadata.name, groupUID, namespace, cluster: groupCluster }),
+    [group.metadata.name, groupUID, namespace, groupCluster],
+  )
+  useAssistantSelection(selection)
   const queryClient = useQueryClient()
   const [memberQuery, setMemberQuery] = useState('')
   const [expandedMembers, setExpandedMembers] = useState<string[]>([])
   // Undefined until first use. Closing consumes the create-and-add request even if the URL has not changed yet.
   const [picker, setPicker] = useState<Picker | null>()
   const [bindOpen, setBindOpen] = useState(false)
+  const [releaseConfirming, setReleaseConfirming] = useState<string>()
   const compact = useCompactLayout(550)
   const members = useQuery({
     queryKey: ['agent', 'members', groupCluster, namespace, group.metadata.name, group.metadata.uid],
@@ -179,7 +186,18 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
   const helmDenied = restricted ? msg('受限工作空间仅支持查看关联') : patch.data === false ? msg('需要资源组编辑权限') : undefined
   const permissionDenied = permission.data === false
   const checkingPermission = membershipAllowed && permission.isLoading
-  const preparedMember = useConsoleDraft('resource_group_member_declare', { namespace, group: group.metadata.name, cluster: groupCluster })
+  const declareDraft = useConsoleDraft('resource_group_member_declare', {
+    namespace,
+    group: group.metadata.name,
+    cluster: groupCluster,
+    uid: groupUID,
+  })
+  const releaseDraft = useConsoleDraft('resource_group_member_release', {
+    namespace,
+    group: group.metadata.name,
+    cluster: groupCluster,
+    uid: groupUID,
+  })
   const blocked = !membershipAllowed || checkingPermission || permissionDenied
   const unavailableReason = !readiness.allowed ? readiness.reason : permissionDenied ? memberDeclarationDenied(namespace) : ''
   const unavailableTitle = readiness.allowed ? msg('没有添加成员的权限') : msg('暂时无法添加成员')
@@ -195,13 +213,19 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
   const hasDeclared = Boolean(members.data?.declared?.length)
 
   useEffect(() => {
-    if (!addOnOpen || picker !== undefined || blocked || preparedMember || permission.data !== true || permission.isFetching) return
+    if (!addOnOpen || picker !== undefined || blocked || declareDraft || releaseDraft || permission.data !== true || permission.isFetching)
+      return
     const task = window.setTimeout(() => {
       setPicker({})
       onAddOpened?.()
     }, 0)
     return () => window.clearTimeout(task)
-  }, [addOnOpen, picker, blocked, preparedMember, permission.data, permission.isFetching, onAddOpened])
+  }, [addOnOpen, picker, blocked, declareDraft, releaseDraft, permission.data, permission.isFetching, onAddOpened])
+
+  useOpenDraft(permission.isFetching ? null : declareDraft, ({ fields, draftId }) => {
+    if (!blocked && !picker && !releaseConfirming && !bindOpen && !helmOnOpen)
+      setPicker({ apiVersion: fields.apiVersion, kind: fields.kind, name: fields.name, draftId })
+  })
 
   const reload = async () => {
     await Promise.all([
@@ -222,9 +246,10 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
   const toggleChildren = (key: string) =>
     setExpandedMembers((keys) => (keys.includes(key) ? keys.filter((item) => item !== key) : [...keys, key]))
 
-  const confirmRelease = (row: GroupInventoryRow) => {
+  const confirmRelease = (row: GroupInventoryRow, requestedDraftId?: string) => {
     if (row.class !== 'declared' || releaseBlocked) return
     const children = row.children || []
+    setReleaseConfirming(memberCandidateKey(row))
     Modal.confirm({
       title: msg('从「{{0}}」移出资源', group.spec.displayName || group.metadata.name),
       content: (
@@ -249,9 +274,14 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
       okText: msg('确认移出'),
       cancelText: msg('取消'),
       okButtonProps: { danger: true },
+      afterClose: () => {
+        setReleaseConfirming(undefined)
+      },
       onOk: async () => {
         try {
-          await api.releaseMember(namespace, group.metadata.name, row.kind, row.name, row.apiVersion, groupCluster)
+          const draftId = requestedDraftId
+          if (draftId) await api.releaseMember(namespace, group.metadata.name, row.kind, row.name, row.apiVersion, groupCluster, draftId)
+          else await api.releaseMember(namespace, group.metadata.name, row.kind, row.name, row.apiVersion, groupCluster)
           void message.success(msg('已移除成员 {{0}}，控制器观测后状态会更新', memberCandidateKey(row)))
           await reload()
         } catch (error) {
@@ -260,6 +290,15 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
       },
     })
   }
+
+  useOpenDraft(releasePermission.isFetching || members.isLoading ? null : releaseDraft, ({ fields, draftId }) => {
+    if (releaseBlocked || !members.isSuccess || picker || releaseConfirming || bindOpen || helmOnOpen) return
+    const rows = inventory.searchRows.filter(
+      (item) =>
+        item.class === 'declared' && item.apiVersion === fields.apiVersion && item.kind === fields.kind && item.name === fields.name,
+    )
+    if (rows.length === 1) confirmRelease(rows[0], draftId)
+  })
 
   return (
     <div className="group-resources" data-test="member-list">
@@ -322,24 +361,6 @@ export function MemberList({ api, group, cluster, restricted = false, onChanged,
         </div>
       </div>
       {helmOnOpen && helmDenied ? <Alert className="mb-3" showIcon type="warning" title={helmDenied} /> : null}
-      {preparedMember ? (
-        <Alert
-          className="mb-3"
-          type="info"
-          title={msg('待添加 ·') + ' ' + preparedMember.fields.kind + '/' + preparedMember.fields.name}
-          action={
-            <Button
-              disabled={blocked || Boolean(picker)}
-              onClick={() => {
-                setPicker(preparedMember.fields)
-                dismissDraft(preparedMember)
-              }}
-            >
-              {msg('核对添加成员草稿')}
-            </Button>
-          }
-        />
-      ) : null}
       {unavailableReason ? (
         <Alert
           className="mb-3"
@@ -527,6 +548,7 @@ function ResourcePicker({
   const msg = useMessage()
 
   const namespace = group.metadata.namespace || ''
+
   const onlyEnvironment = initial.category === 'environment'
   const onlyKubernetes = restricted || initial.category === 'kubernetes'
   const matchesCategory = (kind: string) => (kind === 'AgentEnvironment' ? !onlyKubernetes : !onlyEnvironment)
@@ -605,7 +627,14 @@ function ResourcePicker({
     }
     setDeclaring(true)
     try {
-      const results = await Promise.allSettled(members.map((member) => api.declareMember(namespace, group.metadata.name, member, cluster)))
+      const draftId = initial.draftId
+      const results = await Promise.allSettled(
+        members.map((member) =>
+          draftId
+            ? api.declareMember(namespace, group.metadata.name, member, cluster, draftId)
+            : api.declareMember(namespace, group.metadata.name, member, cluster),
+        ),
+      )
       const added = members.filter((_, index) => results[index]?.status === 'fulfilled')
       const failed = members.flatMap((member, index) => {
         const result = results[index]

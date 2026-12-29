@@ -1,5 +1,4 @@
 import { msg } from '@/shell/i18n/messages'
-import { agentGroupSessionsPath } from '@/plugins/agent/paths'
 import type { PlatformMcpGrant, PlatformMcpNavigation, PlatformMcpTool, PlatformMcpToolOutcome } from './types'
 
 /**
@@ -27,8 +26,8 @@ export function describeToolOutcome(outcome: PlatformMcpToolOutcome): string {
   if (!outcome.ok) {
     return msg('工具 {{0}} 执行失败：{{1}}', outcome.tool, outcome.error?.message || msg('平台拒绝了该调用'))
   }
-  const confirmation = confirmationOf(outcome.result)
-  if (confirmation) return describeConfirmation(confirmation)
+  const draft = draftResultOf(outcome.result)
+  if (draft) return describeDraftResult(draft)
   const result = asRecord(outcome.result)
   const items = result.items
   if (Array.isArray(items)) {
@@ -53,49 +52,57 @@ export function describeToolOutcome(outcome: PlatformMcpToolOutcome): string {
 }
 
 /**
- * A `prepare_*` platform tool never performs the write. It answers a
- * `Confirmation` and the console path the human must open; the existing
- * RBAC-protected form does the work. The assistant says so instead of implying
- * that anything was changed.
+ * The server's normalized form result. It names the action and target the
+ * human may complete; the assistant only opens the existing form and never
+ * submits or accepts on the person's behalf.
  */
-export interface PlatformConfirmation {
-  required: boolean
-  action?: string
+export interface PlatformMcpDraftResult {
+  draftId: string
+  action: string
+  target: Record<string, unknown>
+  fields: Record<string, unknown>
+  missingFields: string[]
+  permission: { allowed: true }
+  requiresHumanSubmit: true
+  form: string
   summary?: string
-  consolePath: string
-  prefill?: Record<string, unknown>
   note?: string
+  consolePath: string
 }
 
-export function confirmationOf(result: unknown): PlatformConfirmation | null {
+export function draftResultOf(result: unknown): PlatformMcpDraftResult | null {
   const record = asRecord(result)
-  if (record.required !== true) return null
+  if (typeof record.draftId !== 'string' || !record.draftId) return null
+  if (typeof record.action !== 'string' || !record.action) return null
   if (typeof record.consolePath !== 'string' || !record.consolePath) return null
-  const confirmation: PlatformConfirmation = { required: true, consolePath: record.consolePath }
-  if (typeof record.action === 'string' && record.action) confirmation.action = record.action
-  if (typeof record.summary === 'string' && record.summary) confirmation.summary = record.summary
-  if (typeof record.note === 'string' && record.note) confirmation.note = record.note
-  if (isRecord(record.prefill)) confirmation.prefill = record.prefill
-  return confirmation
-}
-
-export function assistantTarget(navigation: PlatformMcpNavigation | undefined, confirmation: PlatformConfirmation | null) {
-  const target = navigation ?? (confirmation ? { path: confirmation.consolePath, label: confirmation.summary } : null)
-  if (!target || (confirmation?.action !== 'agent_session_create' && confirmation?.action !== 'agent_session_revoke')) return target
-
-  // Older servers point session forms at group details. Resolve the destination
-  // before navigation so the draft and the link in the conversation agree.
-  const legacy = target.path.match(/^\/control\/agent\/resource-groups\/([^/?#]+)\/([^/?#]+)(\?.*)?$/)
-  if (!legacy) return target
-  const [, namespace, group, search = ''] = legacy
-  return {
-    ...target,
-    path: agentGroupSessionsPath(search, decodeURIComponent(namespace), decodeURIComponent(group)),
+  if (!isRecord(record.target) || !isRecord(record.fields)) return null
+  if (!Array.isArray(record.missingFields) || !record.missingFields.every((value) => typeof value === 'string')) return null
+  const permission = asRecord(record.permission)
+  if (permission.allowed !== true) return null
+  if (record.requiresHumanSubmit !== true) return null
+  if (typeof record.form !== 'string' || record.form !== record.action) return null
+  const draft: PlatformMcpDraftResult = {
+    draftId: record.draftId,
+    action: record.action,
+    target: record.target,
+    fields: record.fields,
+    missingFields: record.missingFields,
+    permission: { allowed: true },
+    requiresHumanSubmit: true,
+    form: record.form,
+    consolePath: record.consolePath,
   }
+  if (typeof record.summary === 'string' && record.summary) draft.summary = record.summary
+  if (typeof record.note === 'string' && record.note) draft.note = record.note
+  return draft
 }
 
-export function describeConfirmation(confirmation: PlatformConfirmation): string {
-  const what = confirmation.summary || confirmation.action || msg('该平台操作')
+export function assistantTarget(navigation: PlatformMcpNavigation | undefined, draft: PlatformMcpDraftResult | null = null) {
+  return navigation ?? (draft ? { path: draft.consolePath, label: draft.summary } : null)
+}
+
+export function describeDraftResult(draft: PlatformMcpDraftResult): string {
+  const what = draft.summary || draft.action || msg('该平台操作')
   return msg('{{0}}需要人工确认，助手不会自行执行；请在控制台表单中核对并提交。', what)
 }
 

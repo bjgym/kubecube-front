@@ -1,5 +1,5 @@
 import { useMessage } from '@/shell/i18n/messages'
-import { useConsoleDraft, dismissDraft } from '@/domain/console-draft'
+import { useConsoleDraft, useOpenDraft } from '@/domain/console-draft'
 import type { Context } from '@deepseek-ai/cordis'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Dropdown, Form, Input, Modal, Space, Table, Typography, Upload, message } from 'antd'
@@ -56,6 +56,7 @@ export function UserListPage({ ctx }: { ctx: Context }) {
   const [search, setSearch] = useState('')
   const [pagination, setPagination] = useState({ pageNum: 1, pageSize: 10 })
   const [formOpen, setFormOpen] = useState(false)
+  const [draftId, setDraftId] = useState<string>()
   const [editing, setEditing] = useState<KubeResource>()
   const [importOpen, setImportOpen] = useState(false)
   const [importFile, setImportFile] = useState<UploadFile>()
@@ -83,10 +84,13 @@ export function UserListPage({ ctx }: { ctx: Context }) {
         phone: values.phone?.trim() || '',
       }
       if (editing) return userApi.update(userName(editing), { spec })
-      return userApi.create({
-        metadata: { name: values.name.trim() },
-        spec: { ...spec, password: values.password, state: 'normal', loginType: 'normal' },
-      })
+      return userApi.create(
+        {
+          metadata: { name: values.name.trim() },
+          spec: { ...spec, password: values.password, state: 'normal', loginType: 'normal' },
+        },
+        draftId,
+      )
     },
     onSuccess: async () => {
       void message.success(editing ? msg('用户信息已更新') : msg('用户创建成功'))
@@ -139,7 +143,16 @@ export function UserListPage({ ctx }: { ctx: Context }) {
     },
   })
 
+  useOpenDraft(prepared, (prepared) => {
+    if (formOpen || importOpen || resetTarget) return
+    setEditing(undefined)
+    setDraftId(prepared.draftId)
+    form.resetFields()
+    form.setFieldsValue({ name: prepared.fields.username })
+    setFormOpen(true)
+  })
   const openCreate = () => {
+    setDraftId(undefined)
     setEditing(undefined)
     form.resetFields()
     setFormOpen(true)
@@ -356,29 +369,6 @@ export function UserListPage({ ctx }: { ctx: Context }) {
           </Button>
         }
       />
-      {prepared ? (
-        <Alert
-          type="info"
-          title={msg('助手草稿 ·') + ' ' + (prepared.fields.username || msg('待填写账号'))}
-          description={msg('请核对账号，补全显示名与本地密码，再手动提交。')}
-          className={compact ? '!mb-3 !flex-col gap-2 [overflow-wrap:anywhere]' : '!mb-3'}
-          classNames={{ actions: compact ? '!ms-0' : undefined }}
-          action={
-            <Space wrap>
-              <Button
-                onClick={() => {
-                  openCreate()
-                  form.setFieldsValue({ name: prepared.fields.username })
-                  dismissDraft(prepared)
-                }}
-              >
-                {msg('填入新增用户表单')}
-              </Button>
-              <Button onClick={() => dismissDraft(prepared)}>{msg('放弃草稿')}</Button>
-            </Space>
-          }
-        />
-      ) : null}
       {usersQuery.isError && usersQuery.data ? (
         <div className="mb-3">
           <ErrorState

@@ -334,19 +334,19 @@ describe('unified session management', () => {
   it('prefills only the staged draft fields and keeps the group pinned', async () => {
     const { api } = createApi()
     const { navigate } = renderView(api, { search: GROUP_SEARCH })
-    stageDraft('admin', SCOPE_PATH, 'agent_session_create', {
-      session: 'sess-staged',
-      ttl: '1h',
-      client: 'Claude Code',
-      group: 'shop-web',
-      namespace: 'online-shop',
-    })
-
-    // Match the banner title exactly; the action button also contains the
-    // words 会话草稿, so a loose regex would match two nodes.
-    const banner = await screen.findByText('会话草稿 · sess-staged', { exact: true })
-    expect(banner.textContent).toContain('sess-staged')
-    fireEvent.click(screen.getByRole('button', { name: '核对会话草稿' }))
+    stageDraft(
+      'admin',
+      SCOPE_PATH,
+      'agent_session_create',
+      {
+        session: 'sess-staged',
+        ttl: '1h',
+        client: 'Claude Code',
+        group: 'shop-web',
+        namespace: 'online-shop',
+      },
+      'draft1',
+    )
     await waitForTest('session-wizard')
 
     expect(inputValue('wizard-name')).toBe('sess-staged')

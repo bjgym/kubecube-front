@@ -89,3 +89,8 @@ export async function requestResponse<T>(config: ApiRequestConfig): Promise<Axio
   const { silent: _silent, noAlert: _noAlert, ...axiosConfig } = config
   return http.request<T>({ ...axiosConfig, silent: config.silent, noAlert: config.noAlert } as AxiosRequestConfig)
 }
+
+// Only the form opened by the assistant carries this correlation ID.
+export function draftAudit(draftId?: string) {
+  return draftId ? { headers: { 'X-KubeCube-Draft-ID': draftId } } : {}
+}

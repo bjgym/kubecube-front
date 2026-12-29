@@ -171,7 +171,7 @@ export function SessionWizard({
   existingNames?: string[]
   currentUser?: string
   /** Non-secret fields a staged draft may prefill; never scope or permissions. */
-  draftPrefill?: { name?: string; ttl?: string; client?: string }
+  draftPrefill?: { draftId?: string; name?: string; ttl?: string; client?: string }
   onClose: () => void
   onCreated?: (session: AgentSessionUnified) => void
   onUpdated?: (session: AgentSessionUnified) => void
@@ -840,7 +840,8 @@ export function SessionWizard({
   }
 
   const createMutation = useMutation({
-    mutationFn: (input: Parameters<AgentApi['createAgentSession']>[0]) => api.createAgentSession(input),
+    mutationFn: (input: Parameters<AgentApi['createAgentSession']>[0]) =>
+      draftPrefill?.draftId ? api.createAgentSession(input, draftPrefill.draftId) : api.createAgentSession(input),
     onSuccess: (session) => {
       void message.success(msg('会话 {{0}} 已创建，就绪后可接入 AI', session.metadata.name))
       onCreated?.(session)
