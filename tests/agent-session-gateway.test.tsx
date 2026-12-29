@@ -16,8 +16,15 @@ import { environmentSelection, migrateEnvironmentAccess, migrateGatewayAccess } 
 import type { AgentTargetObject, ResourceGroup } from '@/types/agent'
 import type { EnvironmentInstance, MCPGatewayToken } from '@/plugins/agentenv/domain/types'
 import type { AgentEnvGateway, AgentSessionUnified, AgentSessionUnifiedSpec } from '@/types/agent-session-unified'
+import { SessionEffectivePreview } from '@/plugins/agent/views/SessionEffectivePreview'
 
 afterEach(cleanup)
+
+it('shows the effective AgentEnv tools even when there are no resource rows', () => {
+  render(<SessionEffectivePreview preview={sessionPreviewOf({ tools: ['list_permissions', 'shell_exec'] })} />)
+  expect(document.querySelector('[data-test="session-preview-agentenv"]')).toBeTruthy()
+  expect(document.querySelector('[data-test="session-preview-empty"]')).toBeNull()
+})
 
 const project = { name: 'shop', uid: 'shop-uid' }
 const scope = {

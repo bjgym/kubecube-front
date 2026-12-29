@@ -2,6 +2,7 @@ import { useMessage } from '@/shell/i18n/messages'
 import { Alert, Button, Tag, Typography } from 'antd'
 import { LoadingState, StatusBadge } from '@/shell/components/feedback.tsx'
 import type { AgentSessionPreview, AgentSessionApprovalOperation } from '@/types/agent-session-unified'
+import { groupAgentEnvTools, isAgentEnvNativeTool } from '@/domain/agent-env-tools'
 import { sessionTtlLabel } from '@/domain/agent-session'
 import {
   SESSION_APPROVAL_ACTION_LABELS,
@@ -52,7 +53,8 @@ export function SessionEffectivePreview({
   }
   const groups = previewGroups(preview)
   const permissionRows = preview?.permissions ?? []
-  if (!groups.length && !permissionRows.length && !preview?.agentEnvGateway) {
+  const nativeTools = preview?.agentEnvGateway ? [] : (preview?.tools ?? []).filter(isAgentEnvNativeTool)
+  if (!groups.length && !nativeTools.length && !permissionRows.length && !preview?.agentEnvGateway) {
     return (
       <Typography.Text type="secondary" data-test="session-preview-empty">
         {preview?.truncated && <Tag color="warning">{msg('结果已截断，请缩小范围')}</Tag>}
@@ -80,6 +82,18 @@ export function SessionEffectivePreview({
             </Tag>
           ) : null}
           {preview.truncated ? <Tag color="warning">{msg('结果已截断')}</Tag> : null}
+        </div>
+      ) : null}
+      {nativeTools.length ? (
+        <div data-test="session-preview-agentenv">
+          <Typography.Text type="secondary">{msg('AgentEnv 工具：')}</Typography.Text>
+          {groupAgentEnvTools(nativeTools).map((group) => (
+            <div key={group.key}>
+              {group.resource}
+              {msg('：')}
+              {group.tools.map((tool) => tool.operation).join(msg('、'))}
+            </div>
+          ))}
         </div>
       ) : null}
       {permissionRows.length ? (

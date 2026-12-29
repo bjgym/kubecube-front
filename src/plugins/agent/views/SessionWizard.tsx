@@ -2073,18 +2073,6 @@ export function SessionWizard({
                     ))}
                   </span>
                 </div>
-                {draft.tools.some(isAgentEnvNativeTool) ? (
-                  <div data-test="wizard-agentenv-summary">
-                    <Typography.Text type="secondary">{msg('AgentEnv 工具：')}</Typography.Text>
-                    {groupAgentEnvTools(draft.tools.filter(isAgentEnvNativeTool)).map((group) => (
-                      <div key={group.key}>
-                        {group.resource}
-                        {msg('：')}
-                        {group.tools.map((tool) => tool.operation).join(msg('、'))}
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
               </div>
             </div>
             <Typography.Text type="secondary" className="text-xs">
