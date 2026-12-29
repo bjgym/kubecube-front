@@ -40,6 +40,7 @@ import {
   type SessionWizardDraft,
 } from '@/domain/agent-session-unified'
 import { PERMANENT_SESSION_TTL, sessionTtlLabel, sessionTtlOptions, suggestCloneSessionName } from '@/domain/agent-session'
+import { modificationDecisionTimeoutError } from '@/domain/agent-modification'
 import type { AgentScope } from '../scope'
 import { userFacingError } from '../../shared'
 import { SessionEffectivePreview } from './SessionEffectivePreview'
@@ -99,6 +100,7 @@ export function SessionWizard({
   initialProject,
   existingNames = [],
   currentUser = '',
+  draftPrefill,
   onClose,
   onCreated,
   onUpdated,
@@ -118,6 +120,8 @@ export function SessionWizard({
   initialProject?: string
   existingNames?: string[]
   currentUser?: string
+  /** Non-secret fields a staged draft may prefill; never scope or permissions. */
+  draftPrefill?: { name?: string; ttl?: string; client?: string }
   onClose: () => void
   onCreated?: (session: AgentSessionUnified) => void
   onUpdated?: (session: AgentSessionUnified) => void
@@ -137,6 +141,8 @@ export function SessionWizard({
   const [ruleUid, setRuleUid] = useState('')
   const [ruleOperation, setRuleOperation] = useState<AgentSessionApprovalOperation>('scale')
   const [ruleAction, setRuleAction] = useState<AgentSessionApprovalAction>('Manual')
+  const [approvalSelection, setApprovalSelection] = useState<string[]>([])
+  const [batchApprovalAction, setBatchApprovalAction] = useState<AgentSessionApprovalAction>()
 
   const [draft, setDraft] = useState<SessionWizardDraft>(() => {
     if (sourceSession) {
@@ -150,7 +156,7 @@ export function SessionWizard({
     const tenant = initialTenant || scope.tenant || ''
     const project = initialProject || scope.project || ''
     const initial = emptySessionWizardDraft({
-      name: '',
+      name: draftPrefill?.name || '',
       level: level === 'Tenant' || level === 'Project' ? level : 'ResourceGroup',
       tenant,
       tenantUID: scope.tenants?.find((entry) => entry.name === tenant)?.uid || '',
@@ -165,7 +171,8 @@ export function SessionWizard({
           }
         : { name: '', namespace: scopeNamespace, uid: '', cluster: scopeCluster },
       cluster: scopeCluster,
-      ttl: '2h',
+      ttl: draftPrefill?.ttl || '2h',
+      client: draftPrefill?.client || '',
       quickConfig: restricted ? 'inspect' : migration?.kind || initialQuickConfig || 'inspect',
       agentEnvGateway: migration?.kind === 'gateway' ? migration.gateway : undefined,
       selectionResources: initialSelection,
@@ -210,21 +217,27 @@ export function SessionWizard({
   // returns UIDs, so ask it for the objects the group can reach when the caller
   // holds that permission; a refusal only leaves the member's own UID (or a
   // manual entry) in charge.
+  // The option read always answers every kind the caller may target; the kinds
+  // query only widens the object walk. Ask for the kinds a member row could not
+  // spell a UID for, so their objects are resolvable without naming a fixed
+  // list the backend would ignore for the kind picker anyway.
+  const memberKindTokens = useMemo(
+    () => [
+      ...new Set(
+        members
+          .filter((member) => !member.uid)
+          .map((member) => `${member.apiVersion}/${member.kind}`)
+          .filter((token) => token !== '/'),
+      ),
+    ],
+    [members],
+  )
   const permissionOptionsQuery = useQuery({
-    queryKey: ['agent', 'session-wizard-permission-options', groupCluster, groupNamespace, draft.groupName],
+    queryKey: ['agent', 'session-wizard-permission-options', groupCluster, groupNamespace, draft.groupName, memberKindTokens.join(',')],
     queryFn: () =>
       api.listPermissionOptions(draft.groupNamespace || groupNamespace, draft.groupName, {
         cluster: groupCluster,
-        kinds: [
-          'apps/v1/Deployment',
-          'apps/v1/StatefulSet',
-          'apps/v1/DaemonSet',
-          'v1/Service',
-          'v1/ConfigMap',
-          'v1/Pod',
-          'networking.k8s.io/v1/Ingress',
-          'app.kubecube.io/v1/AgentEnvironment',
-        ],
+        ...(memberKindTokens.length ? { kinds: memberKindTokens } : {}),
       }),
     enabled:
       draft.level === 'ResourceGroup' &&
@@ -394,7 +407,23 @@ export function SessionWizard({
     enabled: step === 3,
     retry: false,
   })
-  const approvalTableRows = approvalRows(effectiveDraft)
+  const approvalTableRows = approvalRows(
+    effectiveDraft,
+    permissionOptionsQuery.data?.kinds?.map((k) => k.kind),
+  )
+  const approvalRowKeyOf = (row: ApprovalRow) => `${row.kind}/${row.operation}`
+  // Selection may span resource kinds and operations. Only an action every
+  // selected row offers is choosable, so a batch write can never apply to part
+  // of the selection.
+  const selectedApprovalRows = approvalTableRows.filter((row) => approvalSelection.includes(approvalRowKeyOf(row)))
+  const batchApprovalActions: AgentSessionApprovalAction[] =
+    selectedApprovalRows.length === 0
+      ? []
+      : SESSION_APPROVAL_ACTION_OPTIONS.map((option) => option.value).filter((action) =>
+          selectedApprovalRows.every((row) => row.actions.includes(action)),
+        )
+  const batchApprovalActionUsable =
+    batchApprovalAction !== undefined && batchApprovalActions.includes(batchApprovalAction) && selectedApprovalRows.length > 0
   const gateway = draft.agentEnvGateway
   const canManageGateway = Boolean(
     gatewayRoles?.platformAdmin ||
@@ -411,6 +440,17 @@ export function SessionWizard({
   const updateDraft = (updater: (current: SessionWizardDraft) => SessionWizardDraft) => {
     setSubmitError('')
     setDraft((current) => updater(current))
+  }
+
+  // One update for the whole selection: every selected row gets the same action
+  // through `setKindRuleAction`, so the draft never holds a partially applied
+  // batch. The action is only offered when every row allows it.
+  const applyBatchApprovalAction = () => {
+    const action = batchApprovalAction
+    if (action === undefined || !selectedApprovalRows.length || !batchApprovalActions.includes(action)) return
+    updateDraft((current) =>
+      selectedApprovalRows.reduce<SessionWizardDraft>((next, row) => setKindRuleAction(next, row.kind, row.operation, action), current),
+    )
   }
 
   const chooseLevel = (level: string) => {
@@ -579,6 +619,10 @@ export function SessionWizard({
     if (i === 0 && permanent && needsGroup) return msg('请先选择资源组并确认会话有效期上限')
     if (i === 2 && draft.sandboxEnabled && draft.sandboxTtl && ttlLimit && durationSeconds(draft.sandboxTtl) > durationSeconds(ttlLimit))
       return msg('沙箱有效期超过资源组上限，请重新选择')
+    if (i === 2) {
+      const timeoutProblem = modificationDecisionTimeoutError(draft.decisionTimeout || '')
+      if (timeoutProblem) return timeoutProblem
+    }
     return wizardStepProblem(effectiveDraft, i, ttlLimit)
   }
   const goNext = () => {
@@ -619,11 +663,28 @@ export function SessionWizard({
         setSubmitError(msg('缺少会话命名空间，无法保存修改'))
         return
       }
+      // A patch is a merge patch, so a cleared value must be an explicit null
+      // while an unchanged empty value stays omitted. The policy and the
+      // decision window clear independently.
+      const cleared: Parameters<AgentApi['patchAgentSession']>[0]['spec'] = { ...spec }
+      if (sourceSession.spec.approval?.defaultAction && !draft.approvalDefault) {
+        cleared.approval = { ...cleared.approval, defaultAction: null }
+      }
+      if (sourceSession.spec.approval?.decisionTimeout && !draft.decisionTimeout?.trim()) {
+        cleared.approval = { ...cleared.approval, decisionTimeout: null }
+      }
+      if (
+        (sourceSession.spec.approval?.kindRules?.length || sourceSession.spec.approval?.resourceRules?.length) &&
+        !draft.kindRules.length &&
+        !draft.resourceRules.length
+      ) {
+        cleared.approval = { ...cleared.approval, kindRules: [], resourceRules: [] }
+      }
       updateMutation.mutate({
         namespace,
         name: sourceSession.metadata.name,
         ...(previewCluster ? { cluster: previewCluster } : {}),
-        spec,
+        spec: cleared,
       })
       return
     }
@@ -650,6 +711,8 @@ export function SessionWizard({
   const stepProblem = checkStep(step)
   const previewReady = Boolean(previewQuery.data) && !previewQuery.isFetching && !previewQuery.isError
   const nameLocked = mode === 'rebuild' || mode === 'edit'
+  // A restricted workspace only creates resource-group read-only sessions, and a
+  // group-scoped page pins the target group; both stay locked in the wizard.
   const groupSelectDisabled = mode === 'edit' || Boolean(group) || restricted
   const targetQuickConfig = selectedQuickConfig?.target
   const selectionLocked = targetQuickConfig === 'environment' || targetQuickConfig === 'helm'
@@ -1217,27 +1280,104 @@ export function SessionWizard({
               <Typography.Text strong>{msg('默认审批方式')}</Typography.Text>
               <Select
                 className="mt-1 w-full"
+                allowClear
                 aria-label={msg('默认审批方式')}
                 value={draft.approvalDefault}
+                placeholder={msg('继承管理员默认')}
                 options={SESSION_APPROVAL_ACTION_OPTIONS.map((option) => ({
                   value: option.value,
                   label: `${option.label}：${option.hint}`,
                 }))}
-                onChange={(value) => updateDraft((current) => setApprovalDefault(current, value as AgentSessionApprovalAction))}
+                onChange={(value) => updateDraft((current) => setApprovalDefault(current, value as AgentSessionApprovalAction | undefined))}
                 data-test="wizard-approval-default"
               />
               <div className="mt-1 text-xs text-ink-weak">
-                {msg('未命中资源类型或具体资源规则时使用；明确禁止与强制审批不可被更具体的规则降级。')}
+                {msg('未命中资源类型或具体资源规则时使用；留空继承管理员默认。显式规则可放宽或收紧。')}
               </div>
+              <div className="mt-3">
+                <Typography.Text strong>{msg('决策时限（可选）')}</Typography.Text>
+                <Input
+                  className="mt-1"
+                  allowClear
+                  aria-label={msg('决策时限')}
+                  placeholder={msg('例如 30m、1h；1 分钟到 24 小时')}
+                  value={draft.decisionTimeout || ''}
+                  onChange={(event) => updateDraft((current) => ({ ...current, decisionTimeout: event.target.value }))}
+                  data-test="wizard-decision-timeout"
+                />
+                <div className="mt-1 text-xs text-ink-weak">{msg('留空继承管理员配置的时限；填写后覆盖该时限，可缩短或延长。')}</div>
+              </div>
+              {draft.approvalDefault || draft.kindRules.length || draft.resourceRules.length ? (
+                <div className="mt-2 flex flex-wrap gap-2" data-test="wizard-approval-clear">
+                  <Button
+                    size="small"
+                    data-test="wizard-approval-clear-policy"
+                    onClick={() =>
+                      updateDraft((current) => ({
+                        ...current,
+                        approvalDefault: undefined,
+                        kindRules: [],
+                        resourceRules: [],
+                      }))
+                    }
+                  >
+                    {msg('清除会话策略，恢复继承')}
+                  </Button>
+                </div>
+              ) : null}
+              {draft.decisionTimeout ? (
+                <div className="mt-2">
+                  <Button
+                    size="small"
+                    data-test="wizard-approval-clear-timeout"
+                    onClick={() => updateDraft((current) => ({ ...current, decisionTimeout: '' }))}
+                  >
+                    {msg('仅清除决策时限')}
+                  </Button>
+                </div>
+              ) : null}
             </div>
             <div>
               <Typography.Text strong>{msg('按资源类型配置审批')}</Typography.Text>
+              <div className="mt-2 flex flex-wrap items-center gap-2" data-test="wizard-approval-batch">
+                <Typography.Text type="secondary">
+                  {msg('已选')} {selectedApprovalRows.length} {msg('行')}
+                </Typography.Text>
+                <Select
+                  size="small"
+                  allowClear
+                  className="!w-40"
+                  aria-label={msg('审批方式')}
+                  placeholder={msg('审批方式')}
+                  value={batchApprovalActionUsable ? batchApprovalAction : undefined}
+                  disabled={!selectedApprovalRows.length || !batchApprovalActions.length}
+                  options={batchApprovalActions.map((action) => ({
+                    value: action,
+                    label: SESSION_APPROVAL_ACTION_LABELS[action],
+                  }))}
+                  onChange={(value) => setBatchApprovalAction(value as AgentSessionApprovalAction | undefined)}
+                  data-test="wizard-approval-batch-action"
+                />
+                <Button
+                  size="small"
+                  type="primary"
+                  disabled={!batchApprovalActionUsable}
+                  onClick={applyBatchApprovalAction}
+                  data-test="wizard-approval-batch-apply"
+                >
+                  {msg('应用')}
+                </Button>
+              </div>
               <Table<ApprovalRow>
                 className="mt-2"
-                rowKey={(row) => `${row.kind}/${row.operation}`}
+                rowKey={approvalRowKeyOf}
                 dataSource={approvalTableRows}
                 pagination={false}
                 size="small"
+                rowSelection={{
+                  selectedRowKeys: approvalSelection,
+                  onChange: (keys) => setApprovalSelection(keys.map(String)),
+                }}
                 locale={{ emptyText: msg('当前能力没有可配置的资源类型') }}
                 columns={[
                   { title: msg('资源类型'), dataIndex: 'kind', width: 160 },
@@ -1252,7 +1392,9 @@ export function SessionWizard({
                             (rule) => rule.kind === row.kind && (!rule.operations?.length || rule.operations.includes(row.operation)),
                           )
                             ? msg('类型规则')
-                            : msg('默认规则')}{' '}
+                            : draft.approvalDefault
+                              ? msg('默认规则')
+                              : msg('继承管理员')}{' '}
                           {msg('· 禁止和管理员强制审批优先')}
                         </small>
                         {draft.resourceRules.some((rule) => rule.kind === row.kind && rule.operations?.includes(row.operation)) ? (
@@ -1269,7 +1411,9 @@ export function SessionWizard({
                         <Select
                           size="small"
                           className="!min-w-40"
+                          allowClear
                           aria-label={msg('{{0}} {{1}} 审批方式', row.kind, row.label)}
+                          placeholder={msg('继承')}
                           value={row.action}
                           options={row.actions.map((action) => ({
                             value: action,
@@ -1277,7 +1421,7 @@ export function SessionWizard({
                           }))}
                           onChange={(value) =>
                             updateDraft((current) =>
-                              setKindRuleAction(current, row.kind, row.operation, value as AgentSessionApprovalAction),
+                              setKindRuleAction(current, row.kind, row.operation, value as AgentSessionApprovalAction | undefined),
                             )
                           }
                         />
@@ -1486,6 +1630,16 @@ export function SessionWizard({
                   </Typography.Text>
                 </div>
                 <div>
+                  <Typography.Text type="secondary">{msg('默认审批方式：')}</Typography.Text>
+                  <Typography.Text>
+                    {draft.approvalDefault ? SESSION_APPROVAL_ACTION_LABELS[draft.approvalDefault] : msg('继承管理员默认')}
+                  </Typography.Text>
+                </div>
+                <div>
+                  <Typography.Text type="secondary">{msg('决策时限：')}</Typography.Text>
+                  <Typography.Text>{draft.decisionTimeout?.trim() || msg('继承管理员配置')}</Typography.Text>
+                </div>
+                <div>
                   <Typography.Text type="secondary">{msg('能力：')}</Typography.Text>
                   <span className="inline-flex flex-wrap gap-1 align-middle">
                     {draft.capabilities.map((capability) => (
@@ -1516,11 +1670,7 @@ export function SessionWizard({
           <Alert
             type="info"
             message={sourceSession.metadata.name + ' → ' + draft.name}
-            description={
-              (mode === 'rebuild' ? msg('将替换原终态会话。') : mode === 'clone' ? msg('保留原会话。') : msg('更新当前会话。')) +
-              (msg('修改审批策略 ·') + ' ') +
-              JSON.stringify(previewSpec.modificationApproval || msg('按新审批规则'))
-            }
+            description={mode === 'rebuild' ? msg('将替换原终态会话。') : mode === 'clone' ? msg('保留原会话。') : msg('更新当前会话。')}
           />
         )}
         {stepProblem ? (

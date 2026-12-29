@@ -1028,7 +1028,7 @@ test('resource information and controller conditions remain available on demand'
   await expect(page.getByText('组 UID', { exact: true })).toHaveCount(0)
   await page.locator('[data-test="group-info"]').click()
   const info = page.getByRole('dialog', { name: '资源组信息' })
-  for (const label of ['组 UID', '默认会话模式', '手动添加', '状态条件']) await expect(info.getByText(label, { exact: true })).toBeVisible()
+  for (const label of ['组 UID', '手动添加', '状态条件']) await expect(info.getByText(label, { exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await openGroupRules(page)
   await expect(resources).toBeHidden()

@@ -32,6 +32,7 @@ export function stageDraft(account: string, path: string, action: string, values
     'apiVersion',
     'mode',
     'session',
+    'client',
     'ttl',
     'tenant',
     'project',

@@ -10,7 +10,6 @@ import type {
   AgentModificationRequest,
   AgentModificationRequestView,
   AgentSession,
-  AgentSessionModificationApproval,
 } from '@/types/agent'
 
 const originalAdapter = http.defaults.adapter
@@ -34,8 +33,6 @@ const executingName = 'mr-78b7422ed86243ca'
 const foreignPendingName = 'mr-fe68749c59a417b0'
 const foreignNamespace = 'data-platform'
 const defaultApprovedName = 'mr-6f1c2a8d9e4b7f30'
-const grainNamespace = 'vendor-prod'
-const grainCluster = 'vendor-suzhou'
 
 const policyNames = {
   tenantDigitalRetail: 'map-tenant-b1cb3f6c2883',
@@ -386,7 +383,7 @@ describe('modification request mock', () => {
     })
   })
 
-  it('scopes views and guardrail management by the mock role override while the owner edits the embedded policy', async () => {
+  it('scopes views and guardrail management by the mock role override', async () => {
     window.localStorage.setItem('kubecube-mock-role', 'user')
     const ownerOnly = await listAll()
     // An ordinary owner sees their own requests only.
@@ -403,22 +400,15 @@ describe('modification request mock', () => {
     await expect(
       agentApi.createModificationPolicy({ scope: 'tenant', tenant: 'test-retail', defaultAction: 'Manual' }),
     ).rejects.toMatchObject({ status: 403 })
-    const own = await agentApi.updateSessionModificationApproval(
-      'online-shop',
-      'sess-audit-readonly',
-      {
-        defaultAction: 'Manual',
-        decisionTimeout: '8m',
-        allowedTools: ['request_scale_workload'],
-        defaultApprovedMembers: [{ ...member(), uid: 'deployment-shop-web', tools: ['request_scale_workload'] }],
-      },
-      'production-shanghai',
-    )
-    expect(own.spec.modificationApproval?.decisionTimeout).toBe('8m')
-    expect(own.spec.modificationApproval?.defaultApprovedMembers).toHaveLength(1)
+    // Guardrails stay separate from sessions: an ordinary account manages
+    // neither, and the session policy PUT route no longer exists.
     await expect(
-      agentApi.updateSessionModificationApproval('online-shop', 'sess-sandbox-deploy', { decisionTimeout: '8m' }, 'production-shanghai'),
-    ).rejects.toMatchObject({ status: 403 })
+      request({
+        url: '/api/v1/cube/agentsessions/online-shop/sess-audit-readonly/modification-approval',
+        method: 'PUT',
+        data: { spec: {} },
+      }),
+    ).rejects.toMatchObject({ status: 501 })
 
     window.localStorage.setItem('kubecube-mock-role', 'tenant')
     const tenantView = await listAll()
@@ -606,8 +596,8 @@ describe('administrator guardrail mock', () => {
       defaultApprovedMembers: [member({ uid: 'deployment-shop-web' })],
     }
     const invalid: Array<{ spec: unknown; message: string }> = [
-      { spec: sessionLike, message: 'AgentSession' },
-      { spec: { scope: 'session', defaultAction: 'Reject' }, message: 'AgentSession' },
+      { spec: sessionLike, message: '会话管理' },
+      { spec: { scope: 'session', defaultAction: 'Reject' }, message: '会话管理' },
       { spec: { scope: 'cluster', defaultAction: 'Manual' }, message: '范围' },
       { spec: { scope: 'owner', owner: 'admin', defaultAction: 'Manual' }, message: '范围' },
       { spec: { scope: 'tenant', defaultAction: 'Manual' }, message: '必须填写 tenant' },
@@ -667,380 +657,5 @@ describe('administrator guardrail mock', () => {
       agentApi.createModificationPolicy({ scope: 'tenant', tenant: 'test-retail', defaultAction: 'Manual' }),
     ).rejects.toMatchObject({ status: 403 })
     expect((await agentApi.listModificationPolicies()).items).toEqual([])
-  })
-})
-
-describe('embedded session modification approval mock', () => {
-  it('creates a session with an embedded policy and resolves declared member UIDs', async () => {
-    const created = await agentApi.createSession('online-shop', 'shop-web', {
-      name: 'sess-policy-create',
-      mode: 'readonly',
-      modificationApproval: {
-        defaultAction: 'Manual',
-        decisionTimeout: '9m',
-        allowedTools: ['request_scale_workload', 'request_set_container_image'],
-        defaultApprovedMembers: [
-          {
-            cluster: 'production-shanghai',
-            namespace: 'online-shop',
-            kind: 'Deployment',
-            name: 'shop-web',
-            uid: '',
-            tools: ['request_scale_workload'],
-          },
-        ],
-      },
-    })
-    expect(created.spec.modificationApproval).toEqual({
-      defaultAction: 'Manual',
-      decisionTimeout: '9m',
-      allowedTools: ['request_scale_workload', 'request_set_container_image'],
-      defaultApprovedMembers: [
-        {
-          cluster: 'production-shanghai',
-          namespace: 'online-shop',
-          kind: 'Deployment',
-          name: 'shop-web',
-          uid: 'deployment-shop-web',
-          tools: ['request_scale_workload'],
-        },
-      ],
-    })
-    expect(created.spec.modificationApproval).not.toHaveProperty('scope')
-    expect(created.spec.modificationApproval).not.toHaveProperty('owner')
-    expect(created.spec.modificationApproval).not.toHaveProperty('sessionRef')
-
-    const loaded = await agentApi.getSession('online-shop', 'sess-policy-create')
-    expect(loaded.spec.modificationApproval).toEqual(created.spec.modificationApproval)
-
-    // Default-only/empty policies normalize to absent; an explicit Reject and a
-    // timeout-only policy remain meaningful.
-    const empty = await agentApi.createSession('online-shop', 'shop-web', {
-      name: 'sess-policy-empty',
-      mode: 'readonly',
-      modificationApproval: {},
-    })
-    expect(empty.spec.modificationApproval).toBeUndefined()
-    const manualOnly = await agentApi.createSession('online-shop', 'shop-web', {
-      name: 'sess-policy-manual',
-      mode: 'readonly',
-      modificationApproval: { defaultAction: 'Manual' },
-    })
-    expect(manualOnly.spec.modificationApproval).toBeUndefined()
-    const reject = await agentApi.createSession('online-shop', 'shop-web', {
-      name: 'sess-policy-reject',
-      mode: 'readonly',
-      modificationApproval: { defaultAction: 'Reject' },
-    })
-    expect(reject.spec.modificationApproval).toEqual({ defaultAction: 'Reject' })
-  })
-
-  it('refuses invalid embedded policies on create without storing a session', async () => {
-    const before = (await agentApi.listSessions('online-shop', 'shop-web')).items.map((session) => session.metadata.name)
-    const invalid: Array<{ spec: unknown; status: number; message: string }> = [
-      { spec: { defaultAction: 'Approve' }, status: 400, message: '默认处理' },
-      { spec: { decisionTimeout: '30s' }, status: 400, message: '1 分钟' },
-      { spec: { decisionTimeout: '25h' }, status: 400, message: '24 小时' },
-      { spec: { decisionTimeout: 'soon' }, status: 400, message: '格式' },
-      { spec: { allowedTools: ['resource_apply'] }, status: 400, message: '非修改工具' },
-      { spec: { allowedTools: ['request_scale_workload', 'request_scale_workload'] }, status: 400, message: '重复' },
-      { spec: { scope: 'session', owner: 'admin', sessionRef, defaultAction: 'Reject' }, status: 400, message: '不支持字段 scope' },
-      { spec: { owner: 'admin', defaultAction: 'Reject' }, status: 400, message: '不支持字段 owner' },
-      { spec: { defaultAction: 'Reject', defaultApprovedMembers: [member()] }, status: 400, message: '不能配置默认审批组员' },
-      { spec: { defaultApprovedMembers: [member({ kind: 'ConfigMap' })] }, status: 400, message: '不受支持' },
-      {
-        spec: { defaultApprovedMembers: [member({ kind: 'DaemonSet', name: 'node-log-collector', tools: ['request_scale_workload'] })] },
-        status: 400,
-        message: '不支持工具',
-      },
-      { spec: { defaultApprovedMembers: [member({ tools: [] })] }, status: 400, message: '至少需要' },
-      {
-        spec: { allowedTools: ['request_restart_workload'], defaultApprovedMembers: [member()] },
-        status: 400,
-        message: '不在允许的修改工具内',
-      },
-      {
-        spec: {
-          defaultApprovedMembers: Array.from({ length: 33 }, (_, index) => member({ name: `shop-${index}` })),
-        },
-        status: 400,
-        message: '最多配置 32',
-      },
-      {
-        spec: { defaultApprovedMembers: [member({ name: 'not-declared' })] },
-        status: 400,
-        message: '不是会话所属资源组的工作负载成员',
-      },
-      { spec: { defaultApprovedMembers: [member({ cluster: 'other-cluster' })] }, status: 400, message: '集群或命名空间' },
-      { spec: { defaultApprovedMembers: [member({ uid: 'wrong-uid' })] }, status: 409, message: 'UID' },
-      {
-        spec: {
-          defaultApprovedMembers: [member(), member({ uid: 'deployment-shop-web' })],
-        },
-        status: 400,
-        message: '重复列出',
-      },
-      {
-        spec: { defaultApprovedMembers: [member({ kind: 'StatefulSet', name: 'redis-cart' })] },
-        status: 400,
-        message: '不是会话所属资源组的工作负载成员',
-      },
-    ]
-    for (const [index, entry] of invalid.entries()) {
-      const failure = await failureOf(
-        agentApi.createSession('online-shop', 'shop-web', {
-          name: `sess-invalid-${index}`,
-          mode: 'readonly',
-          modificationApproval: entry.spec as AgentSessionModificationApproval,
-        }),
-      )
-      expect(failure, JSON.stringify(entry.spec)).toMatchObject({ status: entry.status })
-      expect(String((failure as Error).message)).toContain(entry.message)
-    }
-    const after = (await agentApi.listSessions('online-shop', 'shop-web')).items.map((session) => session.metadata.name)
-    expect(after).toEqual(before)
-  })
-
-  it('updates and clears the embedded policy through the session PUT and refuses invalid callers', async () => {
-    const created = await agentApi.createSession('online-shop', 'shop-web', { name: 'sess-policy-put', mode: 'readonly' })
-    expect(created.spec.modificationApproval).toBeUndefined()
-
-    const updated = await agentApi.updateSessionModificationApproval(
-      'online-shop',
-      'sess-policy-put',
-      {
-        defaultAction: 'Manual',
-        decisionTimeout: '8m',
-        allowedTools: ['request_restart_workload'],
-        defaultApprovedMembers: [{ ...member({ tools: ['request_restart_workload'] }) }],
-      },
-      'production-shanghai',
-    )
-    expect(updated.metadata.name).toBe('sess-policy-put')
-    expect(updated.spec.modificationApproval).toEqual({
-      defaultAction: 'Manual',
-      decisionTimeout: '8m',
-      allowedTools: ['request_restart_workload'],
-      defaultApprovedMembers: [
-        {
-          cluster: 'production-shanghai',
-          namespace: 'online-shop',
-          kind: 'Deployment',
-          name: 'shop-web',
-          uid: 'deployment-shop-web',
-          tools: ['request_restart_workload'],
-        },
-      ],
-    })
-    expect((await agentApi.getSession('online-shop', 'sess-policy-put')).spec.modificationApproval).toEqual(
-      updated.spec.modificationApproval,
-    )
-
-    // Whole-value replacement: omitted optional fields clear.
-    const rejected = await agentApi.updateSessionModificationApproval(
-      'online-shop',
-      'sess-policy-put',
-      { defaultAction: 'Reject' },
-      'production-shanghai',
-    )
-    expect(rejected.spec.modificationApproval).toEqual({ defaultAction: 'Reject' })
-
-    const cleared = await agentApi.updateSessionModificationApproval('online-shop', 'sess-policy-put', {}, 'production-shanghai')
-    expect(cleared.spec.modificationApproval).toBeUndefined()
-    await agentApi.updateSessionModificationApproval('online-shop', 'sess-policy-put', { decisionTimeout: '7m' }, 'production-shanghai')
-    const clearedNull = await agentApi.updateSessionModificationApproval('online-shop', 'sess-policy-put', null, 'production-shanghai')
-    expect(clearedNull.spec.modificationApproval).toBeUndefined()
-
-    // Owner-only, and a failed update leaves the existing policy untouched.
-    const seededBefore = (await agentApi.getSession('online-shop', 'sess-audit-readonly')).spec.modificationApproval
-    await expect(
-      agentApi.updateSessionModificationApproval('online-shop', 'sess-sandbox-deploy', { decisionTimeout: '8m' }, 'production-shanghai'),
-    ).rejects.toMatchObject({ status: 403 })
-    await expect(
-      agentApi.updateSessionModificationApproval('online-shop', 'sess-missing', { decisionTimeout: '8m' }, 'production-shanghai'),
-    ).rejects.toMatchObject({ status: 404 })
-    const missingSpec = await failureOf(
-      request({
-        url: '/api/v1/cube/agentsessions/online-shop/sess-audit-readonly/modification-approval',
-        method: 'PUT',
-        params: { cluster: 'production-shanghai' },
-        data: {},
-        silent: true,
-      }),
-    )
-    expect(missingSpec).toMatchObject({ status: 400 })
-    expect(String((missingSpec as Error).message)).toContain('spec')
-    const legacy = await failureOf(
-      agentApi.updateSessionModificationApproval(
-        'online-shop',
-        'sess-audit-readonly',
-        { scope: 'session', owner: 'admin' } as unknown as AgentSessionModificationApproval,
-        'production-shanghai',
-      ),
-    )
-    expect(legacy).toMatchObject({ status: 400 })
-    expect(String((legacy as Error).message)).toContain('不支持字段 scope')
-    const badMember = await failureOf(
-      agentApi.updateSessionModificationApproval(
-        'online-shop',
-        'sess-audit-readonly',
-        { defaultApprovedMembers: [member({ name: 'not-declared' })] },
-        'production-shanghai',
-      ),
-    )
-    expect(badMember).toMatchObject({ status: 400 })
-    const mismatchedUid = await failureOf(
-      agentApi.updateSessionModificationApproval(
-        'online-shop',
-        'sess-audit-readonly',
-        { defaultApprovedMembers: [member({ uid: 'wrong-uid' })] },
-        'production-shanghai',
-      ),
-    )
-    expect(mismatchedUid).toMatchObject({ status: 409 })
-    expect((await agentApi.getSession('online-shop', 'sess-audit-readonly')).spec.modificationApproval).toEqual(seededBefore)
-
-    // Grain workspaces do not expose or accept a session approval policy.
-    const grainName = `grain-policy-${Date.now().toString(36)}`
-    await agentApi.createSession(grainNamespace, 'vendor-portal', { name: grainName, mode: 'readonly' }, grainCluster)
-    await expect(
-      agentApi.updateSessionModificationApproval(grainNamespace, grainName, { decisionTimeout: '8m' }, grainCluster),
-    ).rejects.toMatchObject({ status: 400 })
-  })
-
-  it('rebuilds a terminal same-name session, inherits its policy, keeps old records and returns a new UID', async () => {
-    const old = await agentApi.getSession('online-shop', 'sess-audit-readonly')
-    const oldPolicy = old.spec.modificationApproval
-    expect(oldPolicy?.defaultApprovedMembers?.[0]?.uid).toBe('deployment-shop-web')
-    await agentApi.revokeSession('online-shop', 'sess-audit-readonly')
-
-    const rebuilt = await agentApi.createSession('online-shop', 'shop-web', {
-      name: 'sess-audit-readonly',
-      mode: 'readonly',
-      recreate: true,
-    })
-    expect(rebuilt.metadata.uid).not.toBe(old.metadata.uid)
-    expect(rebuilt.status?.phase).toBe('Pending')
-    expect(rebuilt.spec.modificationApproval).toEqual(oldPolicy)
-
-    const sessions = (await agentApi.listSessions('online-shop', 'shop-web')).items
-    const sameName = sessions.filter((session) => session.metadata.name === 'sess-audit-readonly')
-    expect(sameName).toHaveLength(1)
-    expect(sameName[0]?.metadata.uid).toBe(rebuilt.metadata.uid)
-    expect((await agentApi.getSession('online-shop', 'sess-audit-readonly')).metadata.uid).toBe(rebuilt.metadata.uid)
-
-    // Old requests and grants remain; only the session record was replaced.
-    const requests = await agentApi.listModificationRequests()
-    expect(requests.total).toBe(10)
-    expect(requests.items.find((view) => view.request.metadata.name === defaultApprovedName)?.request.spec.sessionRef).toEqual(sessionRef)
-    const grants = await agentApi.listAgentPermissions('online-shop')
-    expect(grants.items.some((grant) => grant.spec.sessionRef?.uid === 'sess-sandbox-deploy-uid')).toBe(true)
-  })
-
-  it('overrides, clears, refuses and falls back on rebuild as the contract specifies', async () => {
-    // An active same-name session refuses recreation and stays untouched.
-    await expect(
-      agentApi.createSession('online-shop', 'shop-web', { name: 'sess-audit-readonly', mode: 'readonly', recreate: true }),
-    ).rejects.toMatchObject({ status: 409 })
-    expect((await agentApi.getSession('online-shop', 'sess-audit-readonly')).metadata.uid).toBe('sess-audit-readonly-uid')
-
-    // Another owner's terminal session cannot be rebuilt by this caller.
-    await agentApi.revokeSession('online-shop', 'sess-sandbox-deploy')
-    const foreign = await failureOf(
-      agentApi.createSession('online-shop', 'shop-web', { name: 'sess-sandbox-deploy', mode: 'readonly', recreate: true }),
-    )
-    expect(foreign).toMatchObject({ status: 409 })
-    expect((await agentApi.getSession('online-shop', 'sess-sandbox-deploy')).spec.owner?.user).toBe('ai-assistant')
-
-    // Explicit policy wins over the old one; omitted policy inherits; `{}` clears.
-    await agentApi.revokeSession('online-shop', 'sess-audit-readonly')
-    const overridden = await agentApi.createSession('online-shop', 'shop-web', {
-      name: 'sess-audit-readonly',
-      mode: 'readonly',
-      recreate: true,
-      modificationApproval: { defaultAction: 'Reject' },
-    })
-    expect(overridden.spec.modificationApproval).toEqual({ defaultAction: 'Reject' })
-
-    const withPolicy = await agentApi.createSession('online-shop', 'shop-web', {
-      name: 'sess-rebuild-clear',
-      mode: 'readonly',
-      modificationApproval: { defaultAction: 'Reject' },
-    })
-    expect(withPolicy.spec.modificationApproval).toEqual({ defaultAction: 'Reject' })
-    await agentApi.revokeSession('online-shop', 'sess-rebuild-clear')
-    const cleared = await agentApi.createSession('online-shop', 'shop-web', {
-      name: 'sess-rebuild-clear',
-      mode: 'readonly',
-      recreate: true,
-      modificationApproval: {},
-    })
-    expect(cleared.spec.modificationApproval).toBeUndefined()
-
-    // No old session with that name: normal create, no inheritance.
-    const fresh = await agentApi.createSession('online-shop', 'shop-web', {
-      name: 'sess-fresh-rebuild',
-      mode: 'readonly',
-      recreate: true,
-      modificationApproval: { decisionTimeout: '6m' },
-    })
-    expect(fresh.spec.modificationApproval).toEqual({ decisionTimeout: '6m' })
-
-    // A failed explicit policy on rebuild leaves the old record in place.
-    const invalidName = 'sess-invalid-rebuild'
-    await agentApi.createSession('online-shop', 'shop-web', {
-      name: invalidName,
-      mode: 'readonly',
-      modificationApproval: { defaultAction: 'Reject' },
-    })
-    await agentApi.revokeSession('online-shop', invalidName)
-    const invalid = await failureOf(
-      agentApi.createSession('online-shop', 'shop-web', {
-        name: invalidName,
-        mode: 'readonly',
-        recreate: true,
-        modificationApproval: { defaultApprovedMembers: [member({ name: 'not-declared' })] },
-      }),
-    )
-    expect(invalid).toMatchObject({ status: 400 })
-    const kept = await agentApi.getSession('online-shop', invalidName)
-    expect(kept.status?.phase).toBe('Revoked')
-    expect(kept.spec.modificationApproval).toEqual({ defaultAction: 'Reject' })
-  })
-
-  it('accepts an AI workbench create carrying a top-level modificationApproval', async () => {
-    const payload = await request<{ session: AgentSession; preset: string; defaultTTLSeconds: number; maxTTLSeconds: number }>({
-      url: '/api/v1/cube/resourcegroups/online-shop/shop-web/ai-sessions',
-      method: 'POST',
-      params: { cluster: 'production-shanghai' },
-      data: {
-        name: 'ai-sess-policy',
-        preset: 'analyze',
-        modificationApproval: {
-          defaultAction: 'Manual',
-          allowedTools: ['request_scale_workload'],
-          defaultApprovedMembers: [{ ...member(), tools: ['request_scale_workload'] }],
-        },
-      },
-      silent: true,
-    })
-    expect(payload.preset).toBe('analyze')
-    expect(payload.session.spec.owner).toEqual({ user: 'admin', client: 'ai-workbench' })
-    expect(payload.session.spec.modificationApproval).toMatchObject({
-      defaultAction: 'Manual',
-      allowedTools: ['request_scale_workload'],
-      defaultApprovedMembers: [
-        {
-          cluster: 'production-shanghai',
-          namespace: 'online-shop',
-          kind: 'Deployment',
-          name: 'shop-web',
-          uid: 'deployment-shop-web',
-          tools: ['request_scale_workload'],
-        },
-      ],
-    })
-    const loaded = await agentApi.getSession('online-shop', 'ai-sess-policy')
-    expect(loaded.spec.modificationApproval).toEqual(payload.session.spec.modificationApproval)
   })
 })

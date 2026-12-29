@@ -59,6 +59,8 @@ export type AgentSessionApprovalOperation =
   | 'logs'
   | 'yaml'
   | 'apply'
+  | 'create'
+  | 'update'
   | 'delete'
   | 'exec'
   | 'scale'
@@ -97,6 +99,8 @@ export interface AgentSessionResourceRule {
 
 export interface AgentSessionApproval {
   defaultAction?: AgentSessionApprovalAction
+  /** Overrides the decision window of every modification request this session submits. */
+  decisionTimeout?: string
   kindRules?: AgentSessionKindRule[]
   resourceRules?: AgentSessionResourceRule[]
 }
@@ -162,8 +166,22 @@ export interface AgentSessionListParams {
   phase?: string
 }
 
+/**
+ * Null explicitly resets a session-level approval value so it inherits again.
+ *
+ * A merge patch keeps an omitted field, so clearing the session default action
+ * or its decision window has to say so with `null` rather than by dropping it.
+ */
+type AgentSessionWriteApproval = Omit<AgentSessionApproval, 'decisionTimeout' | 'defaultAction'> & {
+  decisionTimeout?: string | null
+  defaultAction?: AgentSessionApprovalAction | null
+}
+
 /** Null explicitly resets the TTL. Omission preserves it on a patch or rebuild. */
-type AgentSessionWriteSpec = Omit<AgentSessionUnifiedSpec, 'ttl'> & { ttl?: string | null }
+type AgentSessionWriteSpec = Omit<AgentSessionUnifiedSpec, 'ttl' | 'approval'> & {
+  ttl?: string | null
+  approval?: AgentSessionWriteApproval
+}
 
 export interface AgentSessionCreateInput {
   name: string

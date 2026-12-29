@@ -30,7 +30,6 @@ import type { Subnamespace } from '@/api/cluster'
 import type {
   AgentApprovalRecord,
   AgentConsentRecord,
-  AgentModificationDefaultApprovedMember,
   AgentModificationPolicy,
   AgentModificationPolicyDefaultAction,
   AgentModificationPolicySpec,
@@ -40,7 +39,6 @@ import type {
   AgentPermissionRequest,
   AgentPermissionRequestView,
   AgentSession,
-  AgentSessionModificationApproval,
   AgentTool,
   ResourceGroup,
 } from '@/types/agent'
@@ -53,7 +51,6 @@ import type {
 import type { KubeResource, ListResponse } from '@/types/api'
 import type { AIEnvironmentOptions, AIEnvironmentRecord, AIEnvironmentTask } from '@/api/agent-environment'
 import { durationSeconds, PERMANENT_SESSION_TTL, sessionTtlProblem } from '@/domain/agent-session'
-import { sessionModificationApprovalIsEmpty } from '@/domain/agent-modification'
 import { auditEventTimeMillis } from '@/domain/audit-query'
 
 type MockConfig = Parameters<AxiosAdapter>[0]
@@ -981,9 +978,6 @@ function modificationTimeoutMs(value: string): number | null {
   return total
 }
 
-const MODIFICATION_DEFAULT_APPROVAL_KINDS = ['Deployment', 'StatefulSet', 'DaemonSet']
-const SESSION_APPROVAL_FIELDS = ['defaultAction', 'decisionTimeout', 'allowedTools', 'defaultApprovedMembers']
-
 /**
  * Validate and normalize one administrator guardrail spec.
  *
@@ -999,8 +993,7 @@ function validateModificationPolicySpec(input: unknown): { spec: AgentModificati
   const scope = text(raw.scope)
   if (scope === 'session') {
     return {
-      error:
-        '会话默认审批策略保存在 AgentSession 的 spec.modificationApproval 上，不再是独立策略；请通过会话的 modification-approval 接口或会话创建配置。',
+      error: '会话级审批不再是独立策略，请在「会话管理」中通过新版向导配置会话默认审批与决策时限。',
     }
   }
   if (!['tenant', 'project', 'platform'].includes(scope)) {
@@ -1052,110 +1045,6 @@ function validateModificationPolicySpec(input: unknown): { spec: AgentModificati
     if (tools.length) spec.allowedTools = tools
   }
   return { spec }
-}
-
-/**
- * Parse an embedded AgentSession policy.
- *
- * `undefined`/`null` and an empty/default-only policy normalize to absent; an
- * explicit `{ defaultAction: 'Reject' }` is meaningful. Session policy fields
- * (`scope`, `owner`, `sessionRef`) are refused instead of silently ignored so an
- * old client cannot turn a legacy request into an accidental clear. A new
- * member's empty UID is resolved later by
- * {@link resolveSessionModificationApproval}.
- */
-function parseSessionModificationApproval(
-  input: unknown,
-): { approval: AgentSessionModificationApproval | undefined } | { error: string; status?: number } {
-  if (input === undefined || input === null) return { approval: undefined }
-  if (typeof input !== 'object' || Array.isArray(input)) return { error: '会话审批策略必须是对象。' }
-  const raw = record(input)
-  for (const key of Object.keys(raw)) {
-    if (!SESSION_APPROVAL_FIELDS.includes(key)) {
-      return { error: `会话审批策略不支持字段 ${key}；策略保存在会话的 spec.modificationApproval 上。` }
-    }
-  }
-  const approval: AgentSessionModificationApproval = {}
-  const action = text(raw.defaultAction)
-  if (action && action !== 'Manual' && action !== 'Reject') {
-    return { error: `默认处理必须是 Manual 或 Reject（收到 ${action}）。` }
-  }
-  if (action) approval.defaultAction = action as AgentModificationPolicyDefaultAction
-  if (raw.decisionTimeout !== undefined && raw.decisionTimeout !== null && raw.decisionTimeout !== '') {
-    const timeout = text(raw.decisionTimeout).trim()
-    const duration = modificationTimeoutMs(timeout)
-    if (duration === null) return { error: `决策时限格式无效：${timeout}（例如 10m、1h）。` }
-    if (duration < 60_000 || duration > 24 * 3_600_000) return { error: '决策时限必须在 1 分钟到 24 小时之间。' }
-    approval.decisionTimeout = timeout
-  }
-  if (raw.allowedTools !== undefined && raw.allowedTools !== null) {
-    if (!Array.isArray(raw.allowedTools)) return { error: 'allowedTools 必须是修改工具数组。' }
-    const tools: AgentTool[] = []
-    for (const entry of raw.allowedTools) {
-      const tool = text(entry)
-      if (!MODIFICATION_REQUEST_TOOLS.includes(tool as AgentTool)) {
-        return { error: `allowedTools 包含非修改工具：${tool || '空'}。` }
-      }
-      if (tools.includes(tool as AgentTool)) return { error: `allowedTools 重复列出工具 ${tool}。` }
-      tools.push(tool as AgentTool)
-    }
-    if (tools.length) approval.allowedTools = tools
-  }
-  if (raw.defaultApprovedMembers !== undefined && raw.defaultApprovedMembers !== null) {
-    if (!Array.isArray(raw.defaultApprovedMembers)) return { error: 'defaultApprovedMembers 必须是默认审批组员数组。' }
-    if (raw.defaultApprovedMembers.length > 0) {
-      if (approval.defaultAction === 'Reject') {
-        return { error: '默认处理为立即拒绝的会话审批策略不能配置默认审批组员。' }
-      }
-      if (raw.defaultApprovedMembers.length > 32) return { error: '会话审批策略最多配置 32 个默认审批组员。' }
-      const members: AgentModificationDefaultApprovedMember[] = []
-      const seenMembers = new Set<string>()
-      for (const rawMember of raw.defaultApprovedMembers) {
-        if (!rawMember || typeof rawMember !== 'object' || Array.isArray(rawMember)) {
-          return { error: '默认审批组员必须是对象。' }
-        }
-        const entry = record(rawMember)
-        const cluster = text(entry.cluster)
-        const namespace = text(entry.namespace)
-        const kind = text(entry.kind)
-        const name = text(entry.name)
-        const uid = text(entry.uid)
-        if (!cluster || !namespace || !kind || !name) {
-          return { error: '默认审批组员必须填写 cluster、namespace、kind 与 name。' }
-        }
-        if (!MODIFICATION_DEFAULT_APPROVAL_KINDS.includes(kind)) {
-          return { error: `默认审批组员类型 ${kind} 不受支持；仅支持 Deployment、StatefulSet 与 DaemonSet。` }
-        }
-        if (entry.tools !== undefined && !Array.isArray(entry.tools)) {
-          return { error: `默认审批组员 ${kind}/${name} 的 tools 必须是修改工具数组。` }
-        }
-        const tools: AgentTool[] = []
-        for (const rawTool of Array.isArray(entry.tools) ? entry.tools : []) {
-          const tool = text(rawTool)
-          if (!MODIFICATION_REQUEST_TOOLS.includes(tool as AgentTool)) {
-            return { error: `默认审批组员 ${kind}/${name} 包含非修改工具：${tool || '空'}。` }
-          }
-          if (tools.includes(tool as AgentTool)) {
-            return { error: `默认审批组员 ${kind}/${name} 重复列出工具 ${tool}。` }
-          }
-          if (kind === 'DaemonSet' && tool === 'request_scale_workload') {
-            return { error: `默认审批组员 DaemonSet/${name} 不支持工具 request_scale_workload。` }
-          }
-          if (approval.allowedTools?.length && !approval.allowedTools.includes(tool as AgentTool)) {
-            return { error: `默认审批组员 ${kind}/${name} 的工具 ${tool} 不在允许的修改工具内。` }
-          }
-          tools.push(tool as AgentTool)
-        }
-        if (tools.length === 0) return { error: `默认审批组员 ${kind}/${name} 至少需要配置一个修改工具。` }
-        const key = `${cluster}\u0000${namespace}\u0000${kind}\u0000${name}\u0000${uid}`
-        if (seenMembers.has(key)) return { error: `默认审批组员 ${kind}/${name} 重复列出。` }
-        seenMembers.add(key)
-        members.push({ cluster, namespace, kind, name, uid, tools })
-      }
-      approval.defaultApprovedMembers = members
-    }
-  }
-  return { approval: sessionModificationApprovalIsEmpty(approval) ? undefined : approval }
 }
 
 /**
@@ -1238,62 +1127,8 @@ function derivedMembersOfGroup(group: ResourceGroup) {
  * workload stays accepted for compatibility, but an anchor or a ConfigMap is
  * not a modification target.
  */
-function resolveSessionModificationApproval(
-  approval: AgentSessionModificationApproval,
-  group: ResourceGroup,
-): { approval: AgentSessionModificationApproval } | { error: string; status?: number } {
-  if (!approval.defaultApprovedMembers?.length) return { approval: clone(approval) }
-  const declared = (group.members || []).map((item) => ({ ...item, class: 'declared' as const }))
-  const derived = derivedMembersOfGroup(group).map((item) => ({ ...item, class: 'derived' as const }))
-  const live = [...declared, ...derived]
-  const groupCluster = text(group.spec.cluster)
-  const groupNamespace = text(group.metadata.namespace)
-  const members: AgentModificationDefaultApprovedMember[] = []
-  for (const member of approval.defaultApprovedMembers) {
-    const label = `${member.kind}/${member.name}`
-    if (member.cluster !== groupCluster || member.namespace !== groupNamespace) {
-      return { error: `默认审批组员 ${label} 的集群或命名空间与资源组不一致。`, status: 400 }
-    }
-    const found = live.find((item) => item.kind === member.kind && item.name === member.name)
-    if (!found || found.apiVersion !== 'apps/v1') {
-      return { error: `默认审批组员 ${label} 不是会话所属资源组的工作负载成员。`, status: 400 }
-    }
-    const resolvedUid = text(record(found).uid) || `${member.kind.toLowerCase()}-${member.name}`
-    if (member.uid && member.uid !== resolvedUid) {
-      return { error: `默认审批组员 ${label} 的 UID 与组成员不一致（可能已被重建）；请重新选择成员。`, status: 409 }
-    }
-    members.push({ ...member, uid: resolvedUid, tools: [...member.tools] })
-  }
-  const resolved: AgentSessionModificationApproval = { ...clone(approval), defaultApprovedMembers: members }
-  // Re-validate after resolving UIDs, so two empty-UID entries naming the same
-  // declared member collapse into the duplicate refusal.
-  const revalidated = parseSessionModificationApproval(resolved)
-  if ('error' in revalidated) return revalidated
-  if (!revalidated.approval) return { approval: resolved }
-  return { approval: revalidated.approval }
-}
-
-function prepareSessionModificationApproval(
-  input: unknown,
-  group: ResourceGroup,
-): { approval: AgentSessionModificationApproval | undefined } | { error: string; status?: number } {
-  const parsed = parseSessionModificationApproval(input)
-  if ('error' in parsed) return parsed
-  if (!parsed.approval) return { approval: undefined }
-  return resolveSessionModificationApproval(parsed.approval, group)
-}
 
 /** The resource group a session belongs to, matched by name, namespace and UID/cluster. */
-function findSessionGroup(session: AgentSession): ResourceGroup | undefined {
-  const ref = session.spec.groupRef
-  if (!ref) return undefined
-  return resourceGroups.find(
-    (group) =>
-      group.metadata.name === ref.name &&
-      (group.metadata.namespace || '') === (ref.namespace || '') &&
-      (group.metadata.uid === ref.uid || group.status?.groupUID === ref.uid || text(group.spec.cluster) === ref.cluster),
-  )
-}
 
 const MOCK_SESSION_OPERATION_LABELS: Record<string, string> = {
   get: '查看',
@@ -3073,14 +2908,10 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       if (data.recreate !== undefined && typeof data.recreate !== 'boolean') fail(config, 400, 'recreate 必须是布尔值')
       const recreate = data.recreate === true
       const spec = record(data.spec)
-      const hasApprovalField = Object.prototype.hasOwnProperty.call(spec, 'modificationApproval') && spec.modificationApproval !== undefined
       const requestedMode = text(spec.mode)
       const requestedSandbox = record(spec.sandbox)
       const requestedTools = Array.isArray(spec.tools) ? spec.tools.map((tool) => text(tool)).filter(Boolean) : []
       if (grain) {
-        if (hasApprovalField) {
-          fail(config, 400, 'namespace-grain workspaces do not support session modification approval policies')
-        }
         if (requestedMode && requestedMode !== 'readonly')
           fail(config, 400, 'namespace-grain workspaces support readonly sessions only; sandbox is not available')
         if (Object.keys(requestedSandbox).length)
@@ -3113,7 +2944,6 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       if (sameObjectIndex >= 0 && existingIndex < 0) {
         fail(config, 409, `会话 ${name} 已在其他资源组中存在`)
       }
-      let inherited: AgentSessionModificationApproval | undefined
       let replaceIndex = -1
       if (existingIndex >= 0) {
         const old = agentSessions[existingIndex]
@@ -3124,18 +2954,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
         if (old.spec.owner?.user !== mockModificationUser()) {
           fail(config, 409, `会话 ${name} 属于其他用户，不能重建`)
         }
-        if (!hasApprovalField && old.spec.modificationApproval) {
-          const resolvedOld = resolveSessionModificationApproval(old.spec.modificationApproval, source)
-          if ('error' in resolvedOld) fail(config, resolvedOld.status || 400, resolvedOld.error)
-          inherited = resolvedOld.approval
-        }
         replaceIndex = existingIndex
-      }
-      let approval = inherited
-      if (hasApprovalField) {
-        const prepared = prepareSessionModificationApproval(spec.modificationApproval, source)
-        if ('error' in prepared) fail(config, prepared.status || 400, prepared.error)
-        approval = prepared.approval
       }
       const sessionTtl = spec.ttl === undefined ? agentSessions[replaceIndex]?.spec.ttl : text(spec.ttl)
       const ttlProblem = sessionTtlProblem(sessionTtl || '', source.spec.agent?.maxSessionTTL)
@@ -3158,7 +2977,6 @@ export const mockAdapter: AxiosAdapter = async (config) => {
           ...(grain ? { tools: [...grainReadonlyTools] } : requestedTools.length ? { tools: requestedTools } : {}),
           ...(sessionTtl ? { ttl: sessionTtl } : {}),
           ...(grain ? {} : Object.keys(requestedSandbox).length ? { sandbox: requestedSandbox } : {}),
-          ...(approval ? { modificationApproval: approval } : {}),
         },
         status: { phase: 'Pending', actions: 0 },
       }
@@ -3169,11 +2987,8 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     }
     fail(config, 501, `本地 mock 不支持会话 ${method} 操作`)
   }
-  // AI workbench sessions: the create body may carry a top-level
-  // `modificationApproval` policy, mirroring the human create. The console does
-  // not call this path today; the mock accepts it so the contract stays
-  // exercisable and the AI workbench can start using it without another mock
-  // change.
+  // AI workbench sessions. The console does not call this path today; the mock
+  // accepts it so the contract stays exercisable without another mock change.
   const aiSessionGroupMatch = path.match(/^\/api\/v1\/cube\/resourcegroups\/([^/]+)\/([^/]+)\/ai-sessions$/)
   if (aiSessionGroupMatch && method === 'POST') {
     const ns = decode(aiSessionGroupMatch[1])
@@ -3206,14 +3021,8 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       fail(config, 409, `the session ${ns}/${name} already exists`)
     }
     const hasApprovalField = Object.prototype.hasOwnProperty.call(data, 'modificationApproval') && data.modificationApproval !== undefined
-    if (grain && hasApprovalField) {
-      fail(config, 400, 'namespace-grain workspaces do not support session modification approval policies')
-    }
-    let approval: AgentSessionModificationApproval | undefined
     if (hasApprovalField) {
-      const prepared = prepareSessionModificationApproval(data.modificationApproval, source)
-      if ('error' in prepared) fail(config, prepared.status || 400, prepared.error)
-      approval = prepared.approval
+      fail(config, 400, '会话级审批不再随会话创建写入；请在克隆重试前通过新版向导配置')
     }
     const uid = `ai-sess-${name}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
     const createdSession: ObjectRecord = {
@@ -3230,7 +3039,6 @@ export const mockAdapter: AxiosAdapter = async (config) => {
         },
         mode: preset === 'sandbox' ? 'sandbox' : 'readonly',
         tools: [...grainReadonlyTools],
-        ...(approval ? { modificationApproval: approval } : {}),
       },
       status: { phase: 'Pending', actions: 0 },
     }
@@ -3246,9 +3054,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       202,
     )
   }
-  const sessionMatch = path.match(
-    /^\/api\/v1\/cube\/agentsessions\/([^/]+)\/([^/]+)(?:\/(token|status|modification-approval|effective-permissions))?$/,
-  )
+  const sessionMatch = path.match(/^\/api\/v1\/cube\/agentsessions\/([^/]+)\/([^/]+)(?:\/(token|status|effective-permissions))?$/)
   if (sessionMatch) {
     const ns = decode(sessionMatch[1])
     const name = decode(sessionMatch[2])
@@ -3270,44 +3076,6 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       if (sub === 'effective-permissions') {
         if (method !== 'GET') fail(config, 405, '有效权限仅支持 GET 查询')
         return response(config, unifiedSessionPreviewOf(unified.spec))
-      }
-      if (sub === 'modification-approval') {
-        if (method !== 'PUT') fail(config, 405, '会话审批策略仅支持 PUT 替换')
-        if (grain) fail(config, 400, 'namespace-grain workspaces do not support session modification approval policies')
-        if (unified.spec.owner?.user !== mockModificationUser()) {
-          fail(config, 403, '只有会话所有者本人可以修改该会话的审批策略', 'Forbidden')
-        }
-        if (!Object.prototype.hasOwnProperty.call(data, 'spec')) {
-          fail(config, 400, '请求体必须包含 spec（传 {} 或 null 可清除策略）')
-        }
-        const parsed = parseSessionModificationApproval(data.spec)
-        if ('error' in parsed) fail(config, parsed.status || 400, parsed.error)
-        if (!parsed.approval) {
-          delete unified.spec.modificationApproval
-        } else {
-          const approval = parsed.approval
-          const scope = unified.spec.scope
-          const group =
-            scope?.kind === 'ResourceGroup'
-              ? resourceGroups.find(
-                  (entry) =>
-                    entry.metadata.name === scope.ref.name &&
-                    (entry.metadata.namespace || '') === (scope.ref.namespace || '') &&
-                    (entry.metadata.uid === scope.ref.uid || entry.spec.cluster === scope.ref.cluster),
-                )
-              : undefined
-          if (approval.defaultApprovedMembers?.length && !group) {
-            fail(config, 400, '会话所属资源组不存在，无法解析默认审批组员')
-          }
-          if (group) {
-            const resolved = resolveSessionModificationApproval(approval, group)
-            if ('error' in resolved) fail(config, resolved.status || 400, resolved.error)
-            unified.spec.modificationApproval = resolved.approval
-          } else {
-            unified.spec.modificationApproval = approval
-          }
-        }
-        return response(config, { session: clone(unified) })
       }
       if (sub === 'token') {
         if (method !== 'POST') fail(config, 405, '令牌仅支持 POST 签发')
@@ -3354,29 +3122,6 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     }
     if (index < 0) fail(config, 404, `会话 ${name} 不存在`, 'NotFound')
     const session = agentSessions[index]!
-    if (sub === 'modification-approval') {
-      if (method !== 'PUT') fail(config, 405, '会话审批策略仅支持 PUT 替换')
-      if (grain) fail(config, 400, 'namespace-grain workspaces do not support session modification approval policies')
-      if (session.spec.owner?.user !== mockModificationUser()) {
-        fail(config, 403, '只有会话所有者本人可以修改该会话的审批策略', 'Forbidden')
-      }
-      if (!Object.prototype.hasOwnProperty.call(data, 'spec')) {
-        fail(config, 400, '请求体必须包含 spec（传 {} 或 null 可清除策略）')
-      }
-      const parsed = parseSessionModificationApproval(data.spec)
-      if ('error' in parsed) fail(config, parsed.status || 400, parsed.error)
-      if (!parsed.approval) {
-        delete session.spec.modificationApproval
-      } else {
-        const group = findSessionGroup(session)
-        if (!group) fail(config, 400, '会话所属资源组不存在，无法解析默认审批组员')
-        const resolved = resolveSessionModificationApproval(parsed.approval, group)
-        if ('error' in resolved) fail(config, resolved.status || 400, resolved.error)
-        session.spec.modificationApproval = resolved.approval
-      }
-      session.metadata.resourceVersion = String(Number(session.metadata.resourceVersion || 0) + 1)
-      return response(config, { session: clone(session) })
-    }
     if (sub === 'token') {
       if (method !== 'POST') fail(config, 405, '令牌仅支持 POST 签发')
       if (session.status?.phase !== 'Ready') fail(config, 409, `会话尚未 Ready（当前 ${session.status?.phase || 'Pending'}），不能签发令牌`)
