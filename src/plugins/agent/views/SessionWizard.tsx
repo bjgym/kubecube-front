@@ -1020,44 +1020,42 @@ export function SessionWizard({
               </div>
               <div className="mt-1 text-xs text-ink-weak">{SESSION_SCOPE_LEVELS.find((level) => level.value === draft.level)?.hint}</div>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
+            {draft.level === 'Tenant' && (
               <div>
                 <Typography.Text strong>{msg('所属租户')}</Typography.Text>
                 <Select
                   className="mt-1 w-full"
                   aria-label={msg('所属租户')}
                   value={draft.tenant || undefined}
-                  disabled={
-                    mode === 'edit' || Boolean(migration && initialTenant) || draft.level === 'Project' || draft.level === 'ResourceGroup'
-                  }
+                  disabled={mode === 'edit' || Boolean(migration && initialTenant)}
                   placeholder={msg('选择租户')}
                   options={(scope.tenants || []).map((tenant) => ({
                     value: tenant.name,
-                    label: `${tenant.name}${tenant.uid ? ` · ${tenant.uid}` : ''}`,
+                    label: tenant.name,
                   }))}
                   onChange={(value) => chooseTenant(String(value || ''))}
                   data-test="wizard-tenant"
                 />
               </div>
+            )}
+            {draft.level === 'Project' && (
               <div>
                 <Typography.Text strong>{msg('所属项目')}</Typography.Text>
                 <Select
                   className="mt-1 w-full"
                   aria-label={msg('所属项目')}
                   value={draft.project || undefined}
-                  disabled={
-                    mode === 'edit' || Boolean(migration && initialProject) || draft.level === 'Tenant' || draft.level === 'ResourceGroup'
-                  }
+                  disabled={mode === 'edit' || Boolean(migration && initialProject)}
                   placeholder={msg('选择项目')}
                   options={(scope.projects || []).map((project) => ({
                     value: project.name,
-                    label: `${project.name}${project.uid ? ` · ${project.uid}` : ''}`,
+                    label: project.name,
                   }))}
                   onChange={(value) => chooseProject(String(value || ''))}
                   data-test="wizard-project"
                 />
               </div>
-            </div>
+            )}
             {draft.level === 'ResourceGroup' ? (
               <div>
                 {!group && !restricted && (
@@ -1147,12 +1145,20 @@ export function SessionWizard({
               {quickConfigsForLevel(draft.level)
                 .filter(
                   (config) =>
-                    (!migration || migration.kind === config.id) &&
+                    (migration
+                      ? migration.kind === config.id
+                      : ['inspect', 'troubleshoot', 'operate', 'custom'].includes(config.id) ||
+                        (mode !== 'create' && draft.quickConfig === config.id)) &&
                     (config.id !== 'gateway' || (gatewayApi && (mode !== 'edit' || Boolean(sourceSession?.spec.agentEnvGateway)))) &&
                     (!(mode === 'edit' && sourceSession?.spec.agentEnvGateway) || config.id === 'gateway'),
                 )
                 .map((config) => {
-                  const selected = draft.quickConfig === config.id
+                  const selected =
+                    draft.quickConfig === config.id ||
+                    (config.id === 'custom' &&
+                      mode === 'create' &&
+                      !migration &&
+                      !['inspect', 'troubleshoot', 'operate', 'custom'].includes(draft.quickConfig))
                   return (
                     <button
                       key={config.id}
