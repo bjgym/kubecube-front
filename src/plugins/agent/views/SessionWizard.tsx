@@ -53,7 +53,7 @@ import {
 import { PERMANENT_SESSION_TTL, sessionTtlLabel, sessionTtlOptions, suggestCloneSessionName } from '@/domain/agent-session'
 import { modificationDecisionTimeoutError } from '@/domain/agent-modification'
 import { groupAgentEnvTools, isAgentEnvNativeTool } from '@/domain/agent-env-tools'
-import { resourceApi } from '@/api/resource'
+import { environmentAnchorUID } from '@/api/resource'
 import type { AgentScope } from '../scope'
 import { userFacingError } from '../../shared'
 import './session-permissions.css'
@@ -111,6 +111,7 @@ function permissionRowKeyOf(row: Pick<PermissionMatrixRow, 'group' | 'kind' | 'o
  * submitting an unknown operation identifier into a kind rule.
  */
 function approvalOperationForPermission(row: Pick<PermissionMatrixRow, 'kind' | 'operation'>): AgentSessionApprovalOperation | undefined {
+  if (['get', 'list', 'events', 'logs', 'render', 'validate', 'chart_versions'].includes(row.operation)) return undefined
   if (Object.prototype.hasOwnProperty.call(SESSION_APPROVAL_OPERATION_LABELS, row.operation)) {
     return row.operation as AgentSessionApprovalOperation
   }
@@ -228,6 +229,18 @@ export function SessionWizard({
       agentEnvGateway: migration?.kind === 'gateway' ? migration.gateway : undefined,
       selectionResources: initialSelection,
     })
+    if (
+      !restricted &&
+      level !== 'ResourceGroup' &&
+      !migration &&
+      initialSelection?.length === 1 &&
+      initialSelection[0]?.kind === 'AgentEnvironment'
+    ) {
+      initial.selectionResources = []
+      initial.environmentTargets = initialSelection
+      initial.capabilities = ['environment']
+      initial.tools = ['list_permissions']
+    }
     if (!restricted && migration?.kind === 'environment') {
       initial.tools = [...migration.tools]
       initial.environmentCapabilities = [...migration.environmentCapabilities]
@@ -469,17 +482,24 @@ export function SessionWizard({
   )
   const previewNamespace = draft.level === 'ResourceGroup' ? draft.groupNamespace || groupNamespace : undefined
   const previewCluster = groupCluster || scopeCluster || undefined
-  const discoveredKinds = useMemo(() => permissionOptionsQuery.data?.kinds?.map((k) => k.kind), [permissionOptionsQuery.data])
-  const approvalTableRows = approvalRows(effectiveDraft, discoveredKinds)
-  const approvalByKindOperation = new Map(approvalTableRows.map((row) => [`${row.kind}/${row.operation}`, row]))
-  const permissionRows = permissionRowsForDraft(effectiveDraft, discoveredKinds)
-  const previewOperations = permissionRows.map(({ group, kind, operation }) => ({ group, kind, operations: [operation] }))
+  const groupKinds = (permissionOptionsQuery.data?.kinds || []).map((k) => k.apiVersion + '/' + k.kind)
+  const previewOperations = permissionRowsForDraft(effectiveDraft, groupKinds).map(({ group, kind, operation }) => ({
+    group,
+    kind,
+    operations: [operation],
+  }))
   const previewQuery = useQuery({
     queryKey: ['agent', 'session-preview', previewCluster, previewNamespace, currentUser, JSON.stringify(previewSpec), previewOperations],
     queryFn: () => api.previewAgentSession(previewSpec, { namespace: previewNamespace, cluster: previewCluster, previewOperations }),
     enabled: step >= 2,
+    staleTime: 0,
+    gcTime: 0,
     retry: false,
   })
+  const discoveredKinds = draft.level === 'ResourceGroup' ? groupKinds : previewQuery.data?.permissions || []
+  const permissionRows = permissionRowsForDraft(effectiveDraft, discoveredKinds)
+  const approvalTableRows = approvalRows(effectiveDraft, groupKinds)
+  const approvalByKindOperation = new Map(approvalTableRows.map((row) => [row.kind + '/' + row.operation, row]))
   const permissionMatrixRows: PermissionMatrixRow[] = permissionRows.map((row) => {
     const operation = approvalOperationForPermission(row)
     const approval = operation ? approvalByKindOperation.get(`${row.kind}/${operation}`) : undefined
@@ -489,9 +509,11 @@ export function SessionWizard({
       actions: operation ? (approval?.actions ?? approvalActionsForKindOperation(row.kind, operation)) : [],
     }
   })
-  const kinds = Array.from(new Set(permissionMatrixRows.map((row) => row.kind)))
+  const kindLabel = (row: PermissionMatrixRow) =>
+    permissionMatrixRows.some((r) => r.kind === row.kind && r.group !== row.group) ? row.kind + ' · ' + (row.group || 'core') : row.kind
+  const kinds = Array.from(new Set(permissionMatrixRows.map(kindLabel)))
   const activeKind = kinds.includes(selectedKind) ? selectedKind : ''
-  const visibleRows = activeKind ? permissionMatrixRows.filter((row) => row.kind === activeKind) : permissionMatrixRows
+  const visibleRows = activeKind ? permissionMatrixRows.filter((row) => kindLabel(row) === activeKind) : permissionMatrixRows
   const allowedPermissionKeys = useMemo(() => {
     const operations = draft.permissions?.operations
     if (!operations) return null
@@ -634,18 +656,7 @@ export function SessionWizard({
       setSubmitError(msg('固定环境工具目录加载失败，请重试'))
       return
     }
-    let uid = environment.uid || environment.anchor_uid
-    if (!uid) {
-      try {
-        const anchor = await resourceApi.get(
-          { plural: 'agentenvironments', kind: 'AgentEnvironment', group: 'app.kubecube.io', version: 'v1', namespaced: true },
-          { cluster: environment.cluster, namespace: environment.namespace, name: environment.id },
-        )
-        uid = (anchor.metadata as { uid?: string } | undefined)?.uid
-      } catch {
-        uid = undefined
-      }
-    }
+    const uid = await environmentAnchorUID(environment).catch(() => undefined)
     if (!uid) {
       setSubmitError(msg('无法确认环境 UID，请刷新后重试'))
       return
@@ -888,6 +899,7 @@ export function SessionWizard({
       if (agentEnvCatalogue.isError) return msg('固定环境工具目录加载失败，请重试')
       if (!agentEnvCatalogue.isSuccess) return msg('正在读取固定环境工具目录，请稍候')
     }
+    if (i === 3 && previewQuery.data?.truncated) return msg('结果已截断，请缩小范围')
     if (i === 3 && gateway && previewQuery.isSuccess && !gatewayPreviewMatches(gateway, previewQuery.data.agentEnvGateway))
       return msg('服务端预览未确认相同的网关范围和工具白名单，请核对版本和授权后重试')
     if (i === 3 && !gateway && previewQuery.isSuccess && !ordinaryAgentEnvPreviewMatches(previewSpec, previewQuery.data))
@@ -1498,11 +1510,14 @@ export function SessionWizard({
                   aria-label={msg('会话工具清单')}
                   className="w-full"
                   maxTagCount={2}
-                  value={draft.tools}
+                  value={draft.tools.filter((t) => !ordinaryAgentEnv || !isAgentEnvNativeTool(t))}
                   options={Object.entries(AGENT_TOOL_CAPABILITY)
+                    .filter(([, cap]) => !ordinaryAgentEnv || cap !== 'environment')
                     .filter(([, cap]) => !cap || draft.capabilities.some((c) => c === cap))
                     .map(([value]) => ({ value }))}
-                  onChange={(tools) => updateDraft((c) => ({ ...c, tools }))}
+                  onChange={(tools) =>
+                    updateDraft((c) => ({ ...c, tools: ordinaryAgentEnv ? [...tools, ...c.tools.filter(isAgentEnvNativeTool)] : tools }))
+                  }
                 />
               </div>
             ) : null}
@@ -1622,7 +1637,7 @@ export function SessionWizard({
                     rowSelection={{
                       preserveSelectedRowKeys: true,
                       selectedRowKeys: approvalSelection,
-                      getCheckboxProps: (row) => ({ disabled: !permissionAllowed(row) }),
+                      getCheckboxProps: (row) => ({ disabled: !permissionAllowed(row) || !row.actions.length }),
                       onChange: (keys) => setApprovalSelection(keys.map(String)),
                     }}
                     locale={{ emptyText: msg('当前能力没有可配置的资源类型') }}
@@ -1632,7 +1647,7 @@ export function SessionWizard({
                         key: 'op',
                         render: (_, row) => (
                           <div className="break-all">
-                            {!activeKind && <b>{row.kind} · </b>}
+                            {!activeKind && <b>{kindLabel(row)} · </b>}
                             {row.label} <small className="text-ink-weak">{row.operation}</small>
                           </div>
                         ),
@@ -1645,6 +1660,13 @@ export function SessionWizard({
                           <Switch
                             size="small"
                             checked={permissionAllowed(row)}
+                            disabled={
+                              !draft.permissions?.operations &&
+                              (previewQuery.isFetching ||
+                                !previewQuery.data ||
+                                previewQuery.data.truncated ||
+                                (draft.level === 'ResourceGroup' && (permissionOptionsQuery.isError || permissionOptionsQuery.isFetching)))
+                            }
                             aria-label={msg('允许 {{0}} {{1}}', row.kind, row.label)}
                             onChange={(checked) => setPermissionAllowed(row, checked)}
                             data-test={`wizard-permission-${row.kind}-${row.operation}`}
@@ -2099,7 +2121,7 @@ export function SessionWizard({
             </Typography.Text>
             <SessionEffectivePreview
               preview={previewQuery.data}
-              loading={previewQuery.isLoading || (previewQuery.isFetching && !previewQuery.data)}
+              loading={previewQuery.isFetching}
               error={previewQuery.error ? userFacingError(previewQuery.error) : ''}
               onRetry={() => void previewQuery.refetch()}
             />

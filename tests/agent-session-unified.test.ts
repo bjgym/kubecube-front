@@ -663,7 +663,11 @@ describe('session permission rows and round trip', () => {
     expect(environmentOperations).toEqual(expect.arrayContaining(['process_list', 'process_start', 'process_stop']))
     expect(environmentOperations).not.toContain('browser')
     expect(environmentOperations).not.toContain('shell')
-    expect(permissionRowsForDraft(draft, ['apps/v1/Deployment']).filter((row) => row.kind === 'Deployment')).toHaveLength(8)
+    expect(
+      permissionRowsForDraft(draft, ['apps/v1/Deployment'])
+        .filter((row) => row.kind === 'Deployment')
+        .map((row) => row.operation),
+    ).toEqual(expect.arrayContaining(['scale', 'restart', 'set_image', 'get', 'list', 'update', 'create', 'delete']))
   })
 
   it('keeps a custom kind separate from the built-in kind with the same name', () => {
@@ -671,8 +675,20 @@ describe('session permission rows and round trip', () => {
     const rows = permissionRowsForDraft(draft, ['example.com/v1/Deployment'])
     const builtIn = rows.filter((row) => row.group === 'apps' && row.kind === 'Deployment')
     const custom = rows.filter((row) => row.group === 'example.com' && row.kind === 'Deployment')
-    expect(builtIn.map((row) => row.operation)).toEqual(['create', 'update', 'delete', 'get', 'list', 'scale', 'restart', 'set_image'])
-    expect(custom.map((row) => row.operation)).toEqual(['create', 'update', 'delete', 'get', 'list'])
+    expect(builtIn.map((row) => row.operation)).toEqual([
+      'create',
+      'update',
+      'delete',
+      'get',
+      'list',
+      'scale',
+      'restart',
+      'set_image',
+      'events',
+      'render',
+      'validate',
+    ])
+    expect(custom.map((row) => row.operation)).toEqual(['create', 'update', 'delete', 'get', 'list', 'events', 'render', 'validate'])
   })
 
   it('keeps read and runtime operations when the first permission switch builds an allowlist', () => {
@@ -766,4 +782,35 @@ describe('session permission rows and round trip', () => {
     expect(buildUnifiedSpec(emptySessionWizardDraft({ name: 'plain', group }), 'admin')).not.toHaveProperty('permissions')
     expect(draftFromSession({ ...session, spec: { ...session.spec, permissions: undefined } }).permissions).toBeUndefined()
   })
+})
+
+it('preserves stored groups and the extra read operations of configured tools', () => {
+  const draft = emptySessionWizardDraft({ group, quickConfig: 'inspect' })
+  draft.permissions = { operations: [{ group: 'example.io', kind: 'Widget', operations: ['get'] }] }
+  const rows = permissionRowsForDraft(draft, ['batch/v1/Job'])
+  for (const [kind, api] of [
+    ['Job', 'batch'],
+    ['Widget', 'example.io'],
+  ]) {
+    expect(rows.filter((r) => r.kind === kind && r.group === api).map((r) => r.operation)).toEqual([
+      'create',
+      'update',
+      'delete',
+      'get',
+      'list',
+      'events',
+      'render',
+      'validate',
+    ])
+  }
+})
+it('accepts an unchanged set of group members and rejects a changed UID or multiple project pins', () => {
+  const selected = [envTarget, { ...envTarget, name: 'second', uid: 'second-uid' }]
+  const draft = emptySessionWizardDraft({ group, quickConfig: 'environment', environmentTargets: selected })
+  const spec = buildUnifiedSpec(draft, 'admin')
+  const response = { tools: spec.tools, items: [], selection: { mode: 'Explicit' as const, resources: [...selected].reverse() } }
+  expect(ordinaryAgentEnvPreviewMatches(spec, response)).toBe(true)
+  expect(ordinaryAgentEnvPreviewMatches({ ...spec, scope: { kind: 'Project', ref: { name: 'p' } } }, response)).toBe(false)
+  response.selection.resources[0] = { ...envTarget, uid: 'changed' }
+  expect(ordinaryAgentEnvPreviewMatches(spec, response)).toBe(false)
 })

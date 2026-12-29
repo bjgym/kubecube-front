@@ -266,3 +266,12 @@ export const resourceApi = {
       data,
     }),
 }
+
+export async function environmentAnchorUID(env: { id: string; cluster: string; namespace: string; uid?: string; anchor_uid?: string }) {
+  if (env.anchor_uid || env.uid) return env.anchor_uid || env.uid
+  const anchor = await resourceApi.get(
+    { plural: 'agentenvironments', kind: 'AgentEnvironment', group: 'app.kubecube.io', version: 'v1', namespaced: true },
+    { cluster: env.cluster, namespace: env.namespace, name: env.id },
+  )
+  return anchor.metadata?.uid
+}

@@ -492,6 +492,10 @@ export function operationsForApprovalKind(kind: string): AgentSessionApprovalOpe
 const PERMISSION_KIND_GROUPS: Record<string, string> = {
   Deployment: 'apps',
   StatefulSet: 'apps',
+  Job: 'batch',
+  CronJob: 'batch',
+  Ingress: 'networking.k8s.io',
+  NetworkPolicy: 'networking.k8s.io',
   DaemonSet: 'apps',
   Service: '',
   ConfigMap: '',
@@ -604,7 +608,10 @@ function permissionKindFromResource(resource: AgentTargetObject): PermissionKind
   }
 }
 
-function permissionKindRefsForDraft(draft: SessionWizardDraft, discoveredKinds: readonly string[]): PermissionKindRef[] {
+function permissionKindRefsForDraft(
+  draft: SessionWizardDraft,
+  discoveredKinds: readonly (string | PermissionKindRef)[],
+): PermissionKindRef[] {
   const refs: PermissionKindRef[] = []
   const seen = new Set<string>()
   const add = (ref: PermissionKindRef | null) => {
@@ -637,7 +644,12 @@ function permissionKindRefsForDraft(draft: SessionWizardDraft, discoveredKinds: 
       }
       add(permissionKindFromName(value))
     }
-    for (const raw of [...discoveredKinds, ...(draft.dynamicSelection?.kinds || [])]) addNamed(raw)
+    for (const raw of [...discoveredKinds, ...(draft.dynamicSelection?.kinds || [])]) {
+      const ref = typeof raw === 'string' ? permissionKindFromName(raw) : raw
+      if (!ref || CAPABILITY_ONLY_KINDS.includes(ref.kind)) continue
+      if (typeof raw === 'string') addNamed(raw)
+      else add({ kind: ref.kind, group: ref.group })
+    }
     for (const ref of draft.selectionResources.map(permissionKindFromResource)) {
       if (ref && !CAPABILITY_ONLY_KINDS.includes(ref.kind)) add(ref)
     }
@@ -646,6 +658,7 @@ function permissionKindRefsForDraft(draft: SessionWizardDraft, discoveredKinds: 
     for (const kind of ENVIRONMENT_KINDS) add({ group: PERMISSION_KIND_GROUPS[kind] ?? '', kind })
   }
   if (draft.capabilities.includes('helm')) add({ group: PERMISSION_KIND_GROUPS.HelmRelease, kind: 'HelmRelease' })
+  for (const row of draft.permissions?.operations || []) add({ group: row.group || '', kind: row.kind })
   return refs.filter(({ kind }) => {
     if (kind === 'ProjectRepo' && !draft.tools.some((tool) => tool.startsWith('project_'))) return false
     if (kind === 'ApplicationBlueprint' && !draft.tools.some((tool) => tool.startsWith('app_') && !tool.startsWith('app_env_'))) {
@@ -666,8 +679,17 @@ function permissionOperationsForRef(ref: PermissionKindRef, draft: SessionWizard
   if (ref.group === 'agentenv.kubecube.io') {
     return ref.kind === 'PipelineRun' ? ['get', 'logs', 'update'] : ORDINARY_KIND_OPERATIONS
   }
-  if (ref.group === (PERMISSION_KIND_GROUPS[ref.kind] ?? '')) return operationsForApprovalKind(ref.kind)
-  return ORDINARY_KIND_OPERATIONS
+  const operations: string[] = [
+    ...(ref.group === (PERMISSION_KIND_GROUPS[ref.kind] ?? '') ? operationsForApprovalKind(ref.kind) : ORDINARY_KIND_OPERATIONS),
+  ]
+  if (ref.kind === 'HelmRelease' && ref.group === 'helm.sh') {
+    if (draft.tools.includes('list_chart_versions')) operations.push('chart_versions')
+  } else {
+    if (draft.tools.includes('get_events')) operations.push('events')
+    if (draft.tools.includes('render_member')) operations.push('render')
+    if (draft.tools.includes('validate_change')) operations.push('validate')
+  }
+  return operations
 }
 
 function permissionOperationLabel(operation: string): string {
@@ -689,11 +711,12 @@ function permissionOperationLabel(operation: string): string {
  */
 export function permissionRowsForDraft(
   draft: SessionWizardDraft,
-  discoveredKinds: readonly string[] = [],
+  discoveredKinds: readonly (string | PermissionKindRef)[] = [],
 ): Array<{ group: string; kind: string; operation: string; label: string }> {
   const rows: Array<{ group: string; kind: string; operation: string; label: string }> = []
   for (const ref of permissionKindRefsForDraft(draft, discoveredKinds)) {
-    for (const operation of permissionOperationsForRef(ref, draft)) {
+    const saved = draft.permissions?.operations?.find((r) => (r.group || '') === ref.group && r.kind === ref.kind)
+    for (const operation of new Set([...permissionOperationsForRef(ref, draft), ...(saved?.operations || [])])) {
       rows.push({ group: ref.group, kind: ref.kind, operation, label: permissionOperationLabel(operation) })
     }
   }
@@ -1005,35 +1028,31 @@ export function compatibleAgentEnvTools(tools: readonly AgentTool[], available: 
  * is about to submit. A gateway session has its own, stricter check.
  */
 export function ordinaryAgentEnvPreviewMatches(
-  spec: Pick<AgentSessionUnifiedSpec, 'agentEnvGateway' | 'tools' | 'selection'>,
+  spec: Pick<AgentSessionUnifiedSpec, 'agentEnvGateway' | 'tools' | 'selection'> & Partial<Pick<AgentSessionUnifiedSpec, 'scope'>>,
   preview?: AgentSessionPreview,
 ): boolean {
   if (spec.agentEnvGateway) return true
   const nativeTools = (spec.tools || []).filter(isAgentEnvNativeTool)
-  const fixed = spec.selection?.resources?.find((r) => r.kind === 'AgentEnvironment')
-  if (!nativeTools.length && !fixed) return true
+  const selected = spec.selection?.resources?.filter((r) => r.kind === 'AgentEnvironment') || []
+  if (!nativeTools.length && !selected.length) return true
   if (!preview?.tools || preview.truncated) return false
-  const actual = preview.selection?.resources?.filter((r) => r.kind === 'AgentEnvironment') ?? []
-  if (fixed) {
-    const target = actual[0]
-    if (
-      !fixed.uid ||
-      preview.selection?.mode !== 'Explicit' ||
-      actual.length !== 1 ||
-      !target ||
-      target.uid !== fixed.uid ||
-      target.name !== fixed.name ||
-      target.namespace !== fixed.namespace ||
-      target.apiVersion !== fixed.apiVersion
-    )
-      return false
-  } else if (actual.length) return false
+  const actual = preview.selection?.resources?.filter((r) => r.kind === 'AgentEnvironment') || []
+  if (selected.length !== actual.length || (selected.length > 1 && spec.scope?.kind !== 'ResourceGroup')) return false
+  if (
+    selected.length &&
+    (preview.selection?.mode !== 'Explicit' ||
+      !selected.every(
+        (r) =>
+          r.uid && actual.some((a) => a.uid === r.uid && a.namespace === r.namespace && a.name === r.name && a.apiVersion === r.apiVersion),
+      ))
+  )
+    return false
   const expected = new Set(spec.tools || [])
   const configured = new Set(preview.configuredTools ?? preview.tools)
   return (
     configured.size === expected.size &&
     [...expected].every((tool) => configured.has(tool)) &&
-    preview.tools.every((tool) => expected.has(tool))
+    ((spec.scope?.kind === 'ResourceGroup' && expected.has('agent_environment')) || preview.tools.every((tool) => expected.has(tool)))
   )
 }
 

@@ -883,7 +883,9 @@ function SessionEffectivePermissionsDialog({
 
   const namespace = session.metadata.namespace || ''
   const query = useQuery({
-    queryKey: ['agent', 'session-effective', cluster || '', namespace, session.metadata.name],
+    queryKey: ['agent', 'session-effective', cluster || '', namespace, session.metadata.name, session.metadata.uid],
+    staleTime: 0,
+    gcTime: 0,
     queryFn: () => api.getAgentSessionEffectivePermissions(namespace, session.metadata.name, cluster),
     retry: false,
   })
@@ -902,7 +904,7 @@ function SessionEffectivePermissionsDialog({
         </Typography.Text>
         <SessionEffectivePreview
           preview={query.data}
-          loading={query.isLoading}
+          loading={query.isFetching}
           error={query.error ? userFacingError(query.error) : ''}
           onRetry={() => void query.refetch()}
         />

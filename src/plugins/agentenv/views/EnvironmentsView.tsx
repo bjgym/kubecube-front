@@ -22,6 +22,7 @@ import { useEffect, useState } from 'react'
 import { AI_ENVIRONMENT_STATE_LABEL, AI_ENVIRONMENT_STATE_TONE, UNLIMITED_TTL_SECONDS } from '@/domain/agent-environment'
 import { namespaceApi } from '@/api/cluster'
 import { ApiError } from '@/api/http'
+import { environmentAnchorUID } from '@/api/resource'
 import { agentApi } from '@/api/agent'
 import { SessionWizard } from '@/plugins/agent/views/SessionWizard'
 import type { ResourceGroup } from '@/types/agent'
@@ -126,6 +127,18 @@ export function EnvironmentsView({
   const [resetTarget, setResetTarget] = useState<EnvironmentInstance | null>(null)
   const [inspectTarget, setInspectTarget] = useState<EnvironmentInstance | null>(null)
   const [connectTarget, setConnectTarget] = useState<EnvironmentInstance | null>(null)
+  const connectEnvironment = async (env: EnvironmentInstance) => {
+    if (env.group_uid) {
+      setConnectTarget(env)
+      return
+    }
+    const uid = await environmentAnchorUID(env).catch(() => undefined)
+    if (!uid || context.restricted) {
+      void message.error(msg('无法确认环境 UID，请刷新后重试'))
+      return
+    }
+    setConnectTarget({ ...env, anchor_uid: uid })
+  }
   const [formError, setFormError] = useState('')
   const [createForm] = Form.useForm<CreateEnvironmentForm>()
   const draft = Form.useWatch(
@@ -433,7 +446,7 @@ export function EnvironmentsView({
               menu={{
                 items: [
                   { key: 'details', label: msg('详情'), onClick: () => setInspectTarget(runtime) },
-                  { key: 'connect', label: msg('接入 AI'), onClick: () => setConnectTarget(runtime) },
+                  { key: 'connect', label: msg('接入 AI'), onClick: () => void connectEnvironment(runtime) },
                   { key: 'reset', label: msg('重置'), disabled: runtime.status !== 'running', onClick: () => setResetTarget(runtime) },
                   ...runtimeLinks(runtime, true),
                 ],
@@ -486,7 +499,7 @@ export function EnvironmentsView({
               type="link"
               size="small"
               icon={!compact && <KeyRound size={13} />}
-              onClick={() => setConnectTarget(row)}
+              onClick={() => void connectEnvironment(row)}
               data-test={`environment-connect-ai-${row.id}`}
             >
               {msg('接入 AI')}
@@ -581,7 +594,7 @@ export function EnvironmentsView({
                 {msg('查看进度')}
               </Button>
               {recent.restored && (
-                <Button size="small" onClick={() => setConnectTarget(recent.row)}>
+                <Button size="small" onClick={() => void connectEnvironment(recent.row)}>
                   {msg('重新接入 AI')}
                 </Button>
               )}
@@ -1411,7 +1424,11 @@ export function EnvironmentsView({
           api={agentApi}
           scope={migrationWizardScope(context, connectTarget)}
           group={connectGroup.data || undefined}
-          initialQuickConfig="environment"
+          gatewayApi={context.api}
+          initialLevel={connectTarget.group_uid ? 'ResourceGroup' : connectTarget.project || context.scope.project ? 'Project' : 'Tenant'}
+          initialTenant={connectTarget.tenant || context.scope.tenant}
+          initialProject={connectTarget.project || context.scope.project}
+          initialQuickConfig={connectTarget.group_uid ? 'environment' : 'custom'}
           initialSelection={environmentSelection(connectTarget)}
           currentUser={context.currentUser || ''}
           onClose={() => setConnectTarget(null)}

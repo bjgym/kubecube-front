@@ -89,6 +89,7 @@ export function environmentSelection(env: EnvironmentInstance): AgentTargetObjec
       kind: 'AgentEnvironment',
       name: env.id,
       namespace: env.namespace,
+      ...(env.anchor_uid || env.uid ? { uid: env.anchor_uid || env.uid } : {}),
     },
   ]
 }

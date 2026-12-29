@@ -87,6 +87,13 @@ export function SessionEffectivePreview({
           {preview.truncated ? <Tag color="warning">{msg('结果已截断')}</Tag> : null}
         </div>
       ) : null}
+      {preview?.selection?.resources
+        ?.filter((r) => r.kind === 'AgentEnvironment')
+        .map((r) => (
+          <div key={r.uid} data-test="session-preview-environment">
+            {r.kind} · {r.namespace}/{r.name} · UID {r.uid}
+          </div>
+        ))}
       {unavailable.length ? (
         <Alert
           type="warning"
@@ -118,13 +125,13 @@ export function SessionEffectivePreview({
           </div>
           <div className="divide-y divide-line-soft">
             {Array.from(
-              new Set(permissionRows.map((entry) => [entry.kind, entry.group, entry.name || entry.uid].filter(Boolean).join(' · '))),
+              new Set(permissionRows.map((entry) => [entry.kind, entry.group, entry.name, entry.uid].filter(Boolean).join(' · '))),
             ).map((key) => (
               <div key={key} className="grid gap-2 py-2 md:grid-cols-[minmax(160px,1fr)_3fr]" data-test="session-preview-permission">
                 <span className="break-all text-sm font-medium">{key}</span>
                 <div className="flex flex-wrap gap-1">
                   {permissionRows
-                    .filter((entry) => [entry.kind, entry.group, entry.name || entry.uid].filter(Boolean).join(' · ') === key)
+                    .filter((entry) => [entry.kind, entry.group, entry.name, entry.uid].filter(Boolean).join(' · ') === key)
                     .map((entry, index) => {
                       const operation =
                         SESSION_APPROVAL_OPERATION_LABELS[entry.operation as AgentSessionApprovalOperation] || entry.operation
