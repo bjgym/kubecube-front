@@ -419,7 +419,7 @@ describe('session approval rules', () => {
 
   it('maps app environment tools to their own approval kind only when selected', () => {
     const draft = emptySessionWizardDraft({ name: 'apps', group, quickConfig: 'environment' })
-    const appEnvDraft = {
+    const appEnvDraft: typeof draft = {
       ...draft,
       tools: ['app_env_create', 'app_env_rebuild', 'app_env_runtime_start', 'app_env_runtime_stop', 'app_env_delete'],
     }
