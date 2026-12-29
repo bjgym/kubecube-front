@@ -242,6 +242,37 @@ afterEach(() => {
 })
 
 describe('unified session management', () => {
+  it('filters resource operations without losing cross-kind batch selections', async () => {
+    const { api } = createApi()
+    renderView(api, { search: GROUP_SEARCH })
+    await openWizard()
+    await setSessionName('sess-filter')
+    await nextStep()
+    await nextStep()
+    const nav = await waitForTest('wizard-kind-nav')
+    const selectKind = (name: string) => {
+      const button = Array.from(nav.querySelectorAll('button')).find((item) => item.textContent === name)
+      if (!button) throw new Error(name)
+      fireEvent.click(button)
+    }
+    const selectRow = (key: string) => {
+      const control = byTest(key).closest('tr')?.querySelector('input[type="checkbox"]')
+      if (!control) throw new Error(key)
+      fireEvent.click(control)
+    }
+    selectKind('Pod')
+    expect(hasTest('wizard-approval-Deployment-update')).toBe(false)
+    selectRow('wizard-approval-Pod-exec')
+    selectKind('Deployment')
+    selectRow('wizard-approval-Deployment-update')
+    expect(byTest('wizard-approval-batch').textContent).toContain('2')
+    selectKind('Pod')
+    expect(byTest('wizard-approval-Pod-exec').closest('tr')?.querySelector('input:checked')).toBeTruthy()
+    expect(hasTest('wizard-advanced')).toBe(false)
+    fireEvent.click(byTest('wizard-advanced-toggle'))
+    await waitForTest('wizard-advanced')
+  })
+
   it('creates through the unified wizard and never issues a token on its own', async () => {
     const { api, created, issued } = createApi()
     renderView(api, { search: GROUP_SEARCH })

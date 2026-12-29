@@ -1,7 +1,7 @@
 import { msg as currentMessage, useMessage } from '@/shell/i18n/messages'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Alert, Button, Checkbox, Input, Modal, Select, Segmented, Space, Steps, Table, Tag, Typography, message } from 'antd'
-import { Plus, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import type { AgentMemberView, AgentTargetObject, AgentTool, ResourceGroup } from '@/types/agent'
@@ -46,6 +46,9 @@ import { groupAgentEnvTools, isAgentEnvNativeTool } from '@/domain/agent-env-too
 import { resourceApi } from '@/api/resource'
 import type { AgentScope } from '../scope'
 import { userFacingError } from '../../shared'
+import './session-permissions.css'
+import { SessionKindNav } from './SessionKindNav'
+import { SessionPolicyDetails } from './SessionPolicyDetails'
 import { SessionEffectivePreview } from './SessionEffectivePreview'
 import { SessionGateway } from './SessionGateway'
 import type { AgentEnvApi } from '../../agentenv/domain/api'
@@ -135,6 +138,7 @@ export function SessionWizard({
   const scopeNamespace = scope.namespace || ''
   const scopeCluster = scope.cluster || ''
   const [step, setStep] = useState(0)
+  const [selectedKind, setSelectedKind] = useState('')
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const [manualKind, setManualKind] = useState('Deployment')
@@ -417,6 +421,9 @@ export function SessionWizard({
     effectiveDraft,
     permissionOptionsQuery.data?.kinds?.map((k) => k.kind),
   )
+  const kinds = Array.from(new Set(approvalTableRows.map((row) => row.kind)))
+  const activeKind = kinds.includes(selectedKind) ? selectedKind : ''
+  const visibleRows = activeKind ? approvalTableRows.filter((row) => row.kind === activeKind) : approvalTableRows
   const approvalRowKeyOf = (row: ApprovalRow) => `${row.kind}/${row.operation}`
   // Selection may span resource kinds and operations. Only an action every
   // selected row offers is choosable, so a batch write can never apply to part
@@ -811,7 +818,7 @@ export function SessionWizard({
       open
       title={title}
       onCancel={close}
-      width={960}
+      width={step === 2 ? 1072 : 960}
       destroyOnHidden
       data-test="session-wizard"
       mask={{ closable: !busy }}
@@ -1306,168 +1313,29 @@ export function SessionWizard({
                     onChange={(tools) => updateDraft((c) => ({ ...c, tools }))}
                   />
                 )}
-                <Typography.Text strong>{msg('资源访问范围')}</Typography.Text>
-                <div className="mt-1">
-                  <Segmented
-                    block
-                    value={draft.selectionMode}
-                    disabled={selectionLocked || draft.selectionMode === 'Dynamic'}
-                    options={[
-                      ...(draft.selectionMode === 'Dynamic' ? [{ value: 'Dynamic', label: msg('动态匹配（保留）') }] : []),
-                      { value: 'All', label: SESSION_SELECTION_MODE_LABELS.All },
-                      { value: 'Explicit', label: SESSION_SELECTION_MODE_LABELS.Explicit },
-                    ]}
-                    onChange={(value) =>
-                      updateDraft((current) => {
-                        const selectionMode = value === 'Explicit' ? 'Explicit' : 'All'
-                        return {
-                          ...current,
-                          selectionMode,
-                          ...(selectionMode === 'All' ? { selectionResources: [], environmentTargets: [], helmTargets: [] } : {}),
-                        }
-                      })
-                    }
-                    data-test="wizard-selection-mode"
-                  />
-                </div>
-                <div className="mt-1 text-xs text-ink-weak">
-                  {selectionLocked
-                    ? msg('当前快捷配置已限定目标资源；资源范围仅包含所选目标。')
-                    : msg('会话范围先于资源组 Baseline 与额外授权生效；空指定资源不会自动回退为全部资源。')}
-                </div>
-                {draft.selectionMode === 'Explicit' ? (
-                  <div className="mt-2 grid gap-2" data-test="wizard-explicit-selection">
-                    {targetQuickConfig === 'environment' ? (
-                      <div className="flex flex-wrap gap-1">
-                        {draft.environmentTargets.length ? (
-                          draft.environmentTargets.map((resource) => <Tag key={resourceKey(resource)}>{resourceLabel(resource)}</Tag>)
-                        ) : (
-                          <Typography.Text type="warning">{msg('尚未选择环境')}</Typography.Text>
-                        )}
-                      </div>
-                    ) : targetQuickConfig === 'helm' ? (
-                      <div className="flex flex-wrap gap-1">
-                        {draft.helmTargets.length ? (
-                          draft.helmTargets.map((resource) => <Tag key={resourceKey(resource)}>{resourceLabel(resource)}</Tag>)
-                        ) : (
-                          <Typography.Text type="warning">{msg('尚未选择 Helm Release')}</Typography.Text>
-                        )}
-                      </div>
-                    ) : (
-                      <>
-                        <Select
-                          mode="multiple"
-                          allowClear
-                          aria-label={msg('选择指定资源')}
-                          placeholder={draft.groupName ? msg('选择资源组成员') : msg('选择资源组后可从成员中选择，或在下方手动添加')}
-                          value={draft.selectionResources
-                            .filter((resource) => memberResources.some((member) => resourceKey(member) === resourceKey(resource)))
-                            .map(resourceKey)}
-                          options={memberOptions}
-                          disabled={!draft.groupName}
-                          onChange={(keys) => chooseExplicitResources(keys as string[])}
-                          data-test="wizard-resource-select"
-                        />
-                        <div className="flex flex-wrap items-end gap-2">
-                          <label className="grid gap-1 text-xs">
-                            <span>{msg('资源类型')}</span>
-                            <Input
-                              value={manualKind}
-                              className="!w-36"
-                              onChange={(event) => setManualKind(event.target.value)}
-                              data-test="wizard-manual-kind"
-                            />
-                          </label>
-                          <label className="grid gap-1 text-xs">
-                            <span>{msg('资源名称')}</span>
-                            <Input
-                              value={manualName}
-                              className="!w-44"
-                              placeholder={msg('输入对象名称')}
-                              onChange={(event) => setManualName(event.target.value)}
-                              data-test="wizard-manual-name"
-                            />
-                          </label>
-                          <label className="grid gap-1 text-xs">
-                            <span>{msg('对象 UID')}</span>
-                            <Input
-                              value={manualUid}
-                              className="!w-52"
-                              placeholder={msg('显式范围需按 UID 绑定')}
-                              onChange={(event) => setManualUid(event.target.value)}
-                              data-test="wizard-manual-uid"
-                            />
-                          </label>
-                          <Button disabled={!knownUID} onClick={() => setManualUid(knownUID || '')}>
-                            {msg('按名称填入 UID')}
-                          </Button>
-                          <Button
-                            disabled={mismatchedUID}
-                            icon={<Plus size={14} />}
-                            onClick={addManualResource}
-                            data-test="wizard-add-resource"
-                          >
-                            {msg('添加资源')}
-                          </Button>
-                        </div>
-                        {mismatchedUID ? (
-                          <Alert
-                            type="warning"
-                            title={
-                              msg('填写 UID') +
-                              ' ' +
-                              manualUid +
-                              (msg('，当前 UID') + ' ') +
-                              knownUID +
-                              msg('。同名对象可能已重建，请核对。')
-                            }
-                          />
-                        ) : null}
-                        <p>
-                          {msg('当前组含')} {membersQuery.data?.derived?.length ?? 0}{' '}
-                          {msg('项自动纳入的下级对象。请在组成员清单核对上级及关联范围。')}
-                        </p>
-                        {draft.selectionResources.length > 0 ? (
-                          <div className="flex flex-wrap gap-1" data-test="wizard-selected-resources">
-                            {draft.selectionResources.map((resource) => (
-                              <Tag
-                                key={resourceKey(resource)}
-                                closable
-                                onClose={(event) => {
-                                  event.preventDefault()
-                                  removeExplicitResource(resourceKey(resource))
-                                }}
-                              >
-                                {resourceLabel(resource)}
-                              </Tag>
-                            ))}
-                          </div>
-                        ) : null}
-                      </>
-                    )}
-                  </div>
-                ) : null}
               </div>
             ) : null}
-            <div>
-              <Typography.Text strong>{msg('默认审批方式')}</Typography.Text>
-              <Select
-                className="mt-1 w-full"
-                allowClear
-                aria-label={msg('默认审批方式')}
-                value={draft.approvalDefault}
-                placeholder={msg('继承管理员默认')}
-                options={SESSION_APPROVAL_ACTION_OPTIONS.map((option) => ({
-                  value: option.value,
-                  label: `${option.label}：${option.hint}`,
-                }))}
-                onChange={(value) => updateDraft((current) => setApprovalDefault(current, value as AgentSessionApprovalAction | undefined))}
-                data-test="wizard-approval-default"
-              />
-              <div className="mt-1 text-xs text-ink-weak">
-                {msg('未命中资源类型或具体资源规则时使用；留空继承管理员默认。显式规则可放宽或收紧。')}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <Typography.Text strong>{msg('默认审批方式')}</Typography.Text>
+                <Select
+                  className="mt-1 w-full"
+                  allowClear
+                  aria-label={msg('默认审批方式')}
+                  value={draft.approvalDefault}
+                  placeholder={msg('继承管理员默认')}
+                  options={SESSION_APPROVAL_ACTION_OPTIONS.map((option) => ({
+                    value: option.value,
+                    label: `${option.label}：${option.hint}`,
+                  }))}
+                  onChange={(value) =>
+                    updateDraft((current) => setApprovalDefault(current, value as AgentSessionApprovalAction | undefined))
+                  }
+                  data-test="wizard-approval-default"
+                />
+                <div className="mt-1 text-xs text-ink-weak">{msg('未单独设置的操作使用此方式，留空继承管理员策略。')}</div>
               </div>
-              <div className="mt-3">
+              <div>
                 <Typography.Text strong>{msg('决策时限（可选）')}</Typography.Text>
                 <Input
                   className="mt-1"
@@ -1478,131 +1346,159 @@ export function SessionWizard({
                   onChange={(event) => updateDraft((current) => ({ ...current, decisionTimeout: event.target.value }))}
                   data-test="wizard-decision-timeout"
                 />
-                <div className="mt-1 text-xs text-ink-weak">{msg('留空继承管理员配置的时限；填写后覆盖该时限，可缩短或延长。')}</div>
+                <div className="mt-1 text-xs text-ink-weak">{msg('留空继承管理员时限，填写后可缩短或延长。')}</div>
               </div>
-              {draft.approvalDefault || draft.kindRules.length || draft.resourceRules.length ? (
-                <div className="mt-2 flex flex-wrap gap-2" data-test="wizard-approval-clear">
-                  <Button
-                    size="small"
-                    data-test="wizard-approval-clear-policy"
-                    onClick={() =>
-                      updateDraft((current) => ({
-                        ...current,
-                        approvalDefault: undefined,
-                        kindRules: [],
-                        resourceRules: [],
-                      }))
-                    }
-                  >
-                    {msg('清除会话策略，恢复继承')}
-                  </Button>
-                </div>
-              ) : null}
-              {draft.decisionTimeout ? (
-                <div className="mt-2">
-                  <Button
-                    size="small"
-                    data-test="wizard-approval-clear-timeout"
-                    onClick={() => updateDraft((current) => ({ ...current, decisionTimeout: '' }))}
-                  >
-                    {msg('仅清除决策时限')}
-                  </Button>
-                </div>
-              ) : null}
             </div>
-            <div>
-              <Typography.Text strong>{msg('按资源类型配置审批')}</Typography.Text>
-              <div className="mt-2 flex flex-wrap items-center gap-2" data-test="wizard-approval-batch">
-                <Typography.Text type="secondary">
-                  {msg('已选')} {selectedApprovalRows.length} {msg('行')}
-                </Typography.Text>
-                <Select
-                  size="small"
-                  allowClear
-                  className="!w-40"
-                  aria-label={msg('审批方式')}
-                  placeholder={msg('审批方式')}
-                  value={batchApprovalActionUsable ? batchApprovalAction : undefined}
-                  disabled={!selectedApprovalRows.length || !batchApprovalActions.length}
-                  options={batchApprovalActions.map((action) => ({
-                    value: action,
-                    label: SESSION_APPROVAL_ACTION_LABELS[action],
-                  }))}
-                  onChange={(value) => setBatchApprovalAction(value as AgentSessionApprovalAction | undefined)}
-                  data-test="wizard-approval-batch-action"
-                />
-                <Button
-                  size="small"
-                  type="primary"
-                  disabled={!batchApprovalActionUsable}
-                  onClick={applyBatchApprovalAction}
-                  data-test="wizard-approval-batch-apply"
-                >
-                  {msg('应用')}
-                </Button>
-              </div>
-              <Table<ApprovalRow>
-                className="mt-2"
-                rowKey={approvalRowKeyOf}
-                dataSource={approvalTableRows}
-                pagination={false}
-                size="small"
-                rowSelection={{
-                  selectedRowKeys: approvalSelection,
-                  onChange: (keys) => setApprovalSelection(keys.map(String)),
-                }}
-                locale={{ emptyText: msg('当前能力没有可配置的资源类型') }}
-                columns={[
-                  { title: msg('资源类型'), dataIndex: 'kind', width: 160 },
-                  { title: msg('操作'), dataIndex: 'label', width: 140 },
-                  {
-                    title: msg('审批方式'),
-                    key: 'action',
-                    render: (_, row) => (
-                      <span data-test={`wizard-approval-${row.kind}-${row.operation}`}>
-                        <small className="block">
-                          {draft.kindRules.some(
+            <div className="min-w-0">
+              <SessionPolicyDetails
+                roles={gatewayRoles}
+                api={api}
+                tenant={draft.tenant}
+                project={draft.level === 'Tenant' ? '' : draft.project}
+              >
+                {draft.approvalDefault || draft.kindRules.length || draft.resourceRules.length ? (
+                  <div className="flex flex-wrap gap-2" data-test="wizard-approval-clear">
+                    <Button
+                      size="small"
+                      data-test="wizard-approval-clear-policy"
+                      onClick={() =>
+                        updateDraft((current) => ({
+                          ...current,
+                          approvalDefault: undefined,
+                          kindRules: [],
+                          resourceRules: [],
+                        }))
+                      }
+                    >
+                      {msg('清除会话策略，恢复继承')}
+                    </Button>
+                  </div>
+                ) : null}
+                {draft.decisionTimeout ? (
+                  <div>
+                    <Button
+                      size="small"
+                      data-test="wizard-approval-clear-timeout"
+                      onClick={() => updateDraft((current) => ({ ...current, decisionTimeout: '' }))}
+                    >
+                      {msg('仅清除决策时限')}
+                    </Button>
+                  </div>
+                ) : null}
+              </SessionPolicyDetails>
+              <div className="session-permissions">
+                <SessionKindNav kinds={kinds} active={activeKind} onSelect={setSelectedKind} />
+                <div className="session-operations">
+                  <div data-test="wizard-approval-batch">
+                    <strong className="mr-auto break-all">{activeKind || msg('全部资源')}</strong>
+                    <Typography.Text type="secondary">
+                      {msg('已选')} {selectedApprovalRows.length} {msg('行')}
+                    </Typography.Text>
+                    <Select
+                      size="small"
+                      allowClear
+                      className="!w-40"
+                      aria-label={msg('审批方式')}
+                      placeholder={msg('审批方式')}
+                      value={batchApprovalActionUsable ? batchApprovalAction : undefined}
+                      disabled={!selectedApprovalRows.length || !batchApprovalActions.length}
+                      options={batchApprovalActions.map((action) => ({
+                        value: action,
+                        label: SESSION_APPROVAL_ACTION_LABELS[action],
+                      }))}
+                      onChange={(value) => setBatchApprovalAction(value as AgentSessionApprovalAction | undefined)}
+                      data-test="wizard-approval-batch-action"
+                    />
+                    <Button
+                      size="small"
+                      type="primary"
+                      disabled={!batchApprovalActionUsable}
+                      onClick={applyBatchApprovalAction}
+                      data-test="wizard-approval-batch-apply"
+                    >
+                      {msg('应用')}
+                    </Button>
+                  </div>
+                  <Table<ApprovalRow>
+                    className="mt-2"
+                    rowKey={approvalRowKeyOf}
+                    dataSource={visibleRows}
+                    scroll={{ x: 520, y: 340 }}
+                    pagination={false}
+                    size="small"
+                    rowSelection={{
+                      preserveSelectedRowKeys: true,
+                      selectedRowKeys: approvalSelection,
+                      onChange: (keys) => setApprovalSelection(keys.map(String)),
+                    }}
+                    locale={{ emptyText: msg('当前能力没有可配置的资源类型') }}
+                    columns={[
+                      {
+                        title: msg('操作'),
+                        key: 'op',
+                        render: (_, row) => (
+                          <div className="break-all">
+                            {!activeKind && <b>{row.kind} · </b>}
+                            {row.label} <small className="text-ink-weak">{row.operation}</small>
+                          </div>
+                        ),
+                      },
+                      {
+                        title: msg('会话设置'),
+                        width: 185,
+                        key: 'action',
+                        render: (_, row) => (
+                          <span data-test={`wizard-approval-${row.kind}-${row.operation}`}>
+                            {draft.resourceRules.some((rule) => rule.kind === row.kind && rule.operations?.includes(row.operation)) ? (
+                              <Button
+                                size="small"
+                                onClick={() => {
+                                  setAdvancedOpen(true)
+                                  requestAnimationFrame(() =>
+                                    document.querySelector('[data-test="wizard-resource-rules"]')?.scrollIntoView?.(),
+                                  )
+                                }}
+                              >
+                                {msg('核对 UID 例外')}
+                              </Button>
+                            ) : null}
+                            <Select
+                              size="small"
+                              className="!min-w-40"
+                              allowClear
+                              aria-label={msg('{{0}} {{1}} 审批方式', row.kind, row.label)}
+                              placeholder={msg('继承管理员')}
+                              value={row.action}
+                              options={row.actions.map((action) => ({
+                                value: action,
+                                label: SESSION_APPROVAL_ACTION_LABELS[action],
+                              }))}
+                              onChange={(value) =>
+                                updateDraft((current) =>
+                                  setKindRuleAction(current, row.kind, row.operation, value as AgentSessionApprovalAction | undefined),
+                                )
+                              }
+                            />
+                          </span>
+                        ),
+                      },
+                      {
+                        title: msg('生效结果'),
+                        width: 165,
+                        render: (_, row) => {
+                          const exception = draft.resourceRules.some(
                             (rule) => rule.kind === row.kind && (!rule.operations?.length || rule.operations.includes(row.operation)),
                           )
-                            ? msg('类型规则')
-                            : draft.approvalDefault
-                              ? msg('默认规则')
-                              : msg('继承管理员')}{' '}
-                          {msg('· 禁止和管理员强制审批优先')}
-                        </small>
-                        {draft.resourceRules.some((rule) => rule.kind === row.kind && rule.operations?.includes(row.operation)) ? (
-                          <Button
-                            size="small"
-                            onClick={() => {
-                              setAdvancedOpen(true)
-                              requestAnimationFrame(() => document.querySelector('[data-test="wizard-resource-rules"]')?.scrollIntoView?.())
-                            }}
-                          >
-                            {msg('核对 UID 例外')}
-                          </Button>
-                        ) : null}
-                        <Select
-                          size="small"
-                          className="!min-w-40"
-                          allowClear
-                          aria-label={msg('{{0}} {{1}} 审批方式', row.kind, row.label)}
-                          placeholder={msg('继承')}
-                          value={row.action}
-                          options={row.actions.map((action) => ({
-                            value: action,
-                            label: SESSION_APPROVAL_ACTION_LABELS[action],
-                          }))}
-                          onChange={(value) =>
-                            updateDraft((current) =>
-                              setKindRuleAction(current, row.kind, row.operation, value as AgentSessionApprovalAction | undefined),
-                            )
-                          }
-                        />
-                      </span>
-                    ),
-                  },
-                ]}
-              />
+                          if (exception) return msg('按具体资源确认')
+                          if (row.action === 'Deny') return SESSION_APPROVAL_ACTION_LABELS.Deny
+                          return <span className="text-ink-weak">{row.action ? msg('待服务端确认') : msg('继承管理员策略')}</span>
+                        },
+                      },
+                    ]}
+                  />
+                  <div className="mt-2 text-xs text-ink-weak">{msg('此处仅配置审批，不授予操作权限。实际权限请在下一步核对。')}</div>
+                </div>
+              </div>
               {draft.capabilities.includes('environment') ? (
                 <div className="mt-3 rounded-md border border-line-soft p-3" data-test="wizard-environment-capabilities">
                   <Typography.Text strong>{msg('环境能力')}</Typography.Text>
@@ -1656,13 +1552,161 @@ export function SessionWizard({
               ) : null}
             </div>
             <div>
-              <Button type="link" className="!px-0" onClick={() => setAdvancedOpen((value) => !value)} data-test="wizard-advanced-toggle">
-                {advancedOpen ? msg('收起高级设置') : msg('展开高级设置')}
+              <Button
+                block
+                className="!h-auto !justify-start !py-3"
+                aria-expanded={advancedOpen}
+                icon={advancedOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                onClick={() => setAdvancedOpen((value) => !value)}
+                data-test="wizard-advanced-toggle"
+              >
+                {msg('高级选项')} <span className="text-xs text-ink-weak">{msg('资源范围与具体资源审批')}</span>
               </Button>
+              {!gateway && (advancedOpen || draft.selectionMode !== 'All' || selectionLocked) && (
+                <div className="mt-2 rounded-md border border-line-soft p-3">
+                  <Typography.Text strong>{msg('资源范围限制')}</Typography.Text>
+                  <div className="mt-1">
+                    <Checkbox
+                      checked={draft.selectionMode === 'Explicit'}
+                      disabled={selectionLocked || draft.selectionMode === 'Dynamic'}
+                      onChange={(event) => {
+                        const selectionMode = event.target.checked ? 'Explicit' : 'All'
+                        updateDraft((current) => {
+                          return {
+                            ...current,
+                            selectionMode,
+                            ...(selectionMode === 'All' ? { selectionResources: [], environmentTargets: [], helmTargets: [] } : {}),
+                          }
+                        })
+                      }}
+                      data-test="wizard-selection-mode"
+                    >
+                      {draft.selectionMode === 'Dynamic' ? msg('动态匹配（保留）') : SESSION_SELECTION_MODE_LABELS.Explicit}
+                    </Checkbox>
+                  </div>
+                  <div className="mt-1 text-xs text-ink-weak">
+                    {selectionLocked
+                      ? msg('当前快捷配置已限定目标资源；资源范围仅包含所选目标。')
+                      : msg('仅指定资源时，未选中的资源不可访问。取消勾选会清空已选资源。')}
+                  </div>
+                  {draft.selectionMode === 'Explicit' ? (
+                    <div className="mt-2 grid gap-2" data-test="wizard-explicit-selection">
+                      {targetQuickConfig === 'environment' ? (
+                        <div className="flex flex-wrap gap-1">
+                          {draft.environmentTargets.length ? (
+                            draft.environmentTargets.map((resource) => <Tag key={resourceKey(resource)}>{resourceLabel(resource)}</Tag>)
+                          ) : (
+                            <Typography.Text type="warning">{msg('尚未选择环境')}</Typography.Text>
+                          )}
+                        </div>
+                      ) : targetQuickConfig === 'helm' ? (
+                        <div className="flex flex-wrap gap-1">
+                          {draft.helmTargets.length ? (
+                            draft.helmTargets.map((resource) => <Tag key={resourceKey(resource)}>{resourceLabel(resource)}</Tag>)
+                          ) : (
+                            <Typography.Text type="warning">{msg('尚未选择 Helm Release')}</Typography.Text>
+                          )}
+                        </div>
+                      ) : (
+                        <>
+                          <Select
+                            mode="multiple"
+                            allowClear
+                            aria-label={msg('选择指定资源')}
+                            placeholder={draft.groupName ? msg('选择资源组成员') : msg('选择资源组后可从成员中选择，或在下方手动添加')}
+                            value={draft.selectionResources
+                              .filter((resource) => memberResources.some((member) => resourceKey(member) === resourceKey(resource)))
+                              .map(resourceKey)}
+                            options={memberOptions}
+                            disabled={!draft.groupName}
+                            onChange={(keys) => chooseExplicitResources(keys as string[])}
+                            data-test="wizard-resource-select"
+                          />
+                          <div className="flex flex-wrap items-end gap-2">
+                            <label className="grid gap-1 text-xs">
+                              <span>{msg('资源类型')}</span>
+                              <Input
+                                value={manualKind}
+                                className="!w-36"
+                                onChange={(event) => setManualKind(event.target.value)}
+                                data-test="wizard-manual-kind"
+                              />
+                            </label>
+                            <label className="grid gap-1 text-xs">
+                              <span>{msg('资源名称')}</span>
+                              <Input
+                                value={manualName}
+                                className="!w-44"
+                                placeholder={msg('输入对象名称')}
+                                onChange={(event) => setManualName(event.target.value)}
+                                data-test="wizard-manual-name"
+                              />
+                            </label>
+                            <label className="grid gap-1 text-xs">
+                              <span>{msg('对象 UID')}</span>
+                              <Input
+                                value={manualUid}
+                                className="!w-52"
+                                placeholder={msg('显式范围需按 UID 绑定')}
+                                onChange={(event) => setManualUid(event.target.value)}
+                                data-test="wizard-manual-uid"
+                              />
+                            </label>
+                            <Button disabled={!knownUID} onClick={() => setManualUid(knownUID || '')}>
+                              {msg('按名称填入 UID')}
+                            </Button>
+                            <Button
+                              disabled={mismatchedUID}
+                              icon={<Plus size={14} />}
+                              onClick={addManualResource}
+                              data-test="wizard-add-resource"
+                            >
+                              {msg('添加资源')}
+                            </Button>
+                          </div>
+                          {mismatchedUID ? (
+                            <Alert
+                              type="warning"
+                              title={
+                                msg('填写 UID') +
+                                ' ' +
+                                manualUid +
+                                (msg('，当前 UID') + ' ') +
+                                knownUID +
+                                msg('。同名对象可能已重建，请核对。')
+                              }
+                            />
+                          ) : null}
+                          <p>
+                            {msg('当前组含')} {membersQuery.data?.derived?.length ?? 0}{' '}
+                            {msg('项自动纳入的下级对象。请在组成员清单核对上级及关联范围。')}
+                          </p>
+                          {draft.selectionResources.length > 0 ? (
+                            <div className="flex flex-wrap gap-1" data-test="wizard-selected-resources">
+                              {draft.selectionResources.map((resource) => (
+                                <Tag
+                                  key={resourceKey(resource)}
+                                  closable
+                                  onClose={(event) => {
+                                    event.preventDefault()
+                                    removeExplicitResource(resourceKey(resource))
+                                  }}
+                                >
+                                  {resourceLabel(resource)}
+                                </Tag>
+                              ))}
+                            </div>
+                          ) : null}
+                        </>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              )}
               {advancedOpen ? (
                 <div className="mt-2 grid gap-3 rounded-md border border-line-soft p-3" data-test="wizard-advanced">
                   <div>
-                    <Typography.Text strong>{msg('具体资源审批例外')}</Typography.Text>
+                    <Typography.Text strong>{msg('具体资源审批与限制')}</Typography.Text>
                     <div className="mt-1 text-xs text-ink-weak">
                       {msg(
                         '同一资源类型可添加多个具体对象例外；明确禁止不可被覆盖。规则以对象 UID 绑定，对象删除后同名重建不会继承旧规则。',
