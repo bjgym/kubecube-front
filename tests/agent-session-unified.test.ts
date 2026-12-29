@@ -417,6 +417,24 @@ describe('session approval rules', () => {
     expect(SESSION_APPROVAL_ACTION_OPTIONS.map((option) => option.value)).toEqual(['Auto', 'Manual', 'ChangeRequest', 'Deny'])
   })
 
+  it('maps app environment tools to their own approval kind only when selected', () => {
+    const draft = emptySessionWizardDraft({ name: 'apps', group, quickConfig: 'environment' })
+    const appEnvDraft = {
+      ...draft,
+      tools: ['app_env_create', 'app_env_rebuild', 'app_env_runtime_start', 'app_env_runtime_stop', 'app_env_delete'],
+    }
+    const appEnvRows = approvalRows(appEnvDraft)
+    const appEnvOperations = appEnvRows.filter((row) => row.kind === 'ApplicationEnvironment').map((row) => row.operation)
+    expect(appEnvOperations).toEqual(['create', 'update', 'delete'])
+    expect(appEnvRows.some((row) => row.kind === 'AgentEnvironment')).toBe(true)
+    expect(appEnvRows.some((row) => row.kind === 'ApplicationBlueprint')).toBe(false)
+    expect(approvalRows({ ...appEnvDraft, capabilities: [] }).some((row) => row.kind === 'ApplicationEnvironment')).toBe(false)
+    expect(approvalRows(draft).some((row) => row.kind === 'ApplicationEnvironment')).toBe(false)
+    const appRows = approvalRows({ ...draft, tools: ['app_create', 'app_update', 'app_delete'] })
+    expect(appRows.some((row) => row.kind === 'ApplicationBlueprint')).toBe(true)
+    expect(appRows.some((row) => row.kind === 'ApplicationEnvironment')).toBe(false)
+  })
+
   it('gives ordinary kinds the five resource verbs and a Pod exec and logs', () => {
     const draft = emptySessionWizardDraft({ name: 'ops', group, quickConfig: 'operate' })
     const serviceRows = approvalRows(draft).filter((row) => row.kind === 'Service')

@@ -444,12 +444,13 @@ const KIND_OPERATIONS: Record<string, AgentSessionApprovalOperation[]> = {
   AgentEnvironment: ['create', 'update', 'reset', 'mount_middleware', 'delete', 'file_read', 'file_write', 'shell', 'browser'],
   ProjectRepo: ['create', 'update', 'delete'],
   ApplicationBlueprint: ['create', 'update', 'delete'],
+  ApplicationEnvironment: ['create', 'update', 'delete'],
   PipelineRun: ['update'],
   HelmRelease: ['install', 'upgrade', 'rollback', 'uninstall'],
 }
 
 /** Kind-specific kinds never join the discovered custom-resource path. */
-const ENVIRONMENT_KINDS = ['AgentEnvironment', 'ProjectRepo', 'ApplicationBlueprint', 'PipelineRun']
+const ENVIRONMENT_KINDS = ['AgentEnvironment', 'ProjectRepo', 'ApplicationBlueprint', 'ApplicationEnvironment', 'PipelineRun']
 const CAPABILITY_ONLY_KINDS = [...ENVIRONMENT_KINDS, 'HelmRelease']
 
 /**
@@ -503,6 +504,7 @@ export function approvalRows(draft: SessionWizardDraft, discoveredKinds: readonl
   for (const kind of approvalKindsForCapabilities(draft.capabilities, discoveredKinds, draft)) {
     if (kind === 'ProjectRepo' && !draft.tools.some((tool) => tool.startsWith('project_'))) continue
     if (kind === 'ApplicationBlueprint' && !draft.tools.some((tool) => tool.startsWith('app_') && !tool.startsWith('app_env_'))) continue
+    if (kind === 'ApplicationEnvironment' && !draft.tools.some((tool) => tool.startsWith('app_env_'))) continue
     if (kind === 'PipelineRun' && !draft.tools.includes('pipeline_run_cancel')) continue
     for (const operation of operationsForApprovalKind(kind)) {
       if (kind === 'AgentEnvironment' && draft.level === 'ResourceGroup' && (operation === 'create' || operation === 'update')) continue
