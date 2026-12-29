@@ -17,8 +17,9 @@ import {
   Tooltip,
   message,
 } from 'antd'
-import { Eye, KeyRound, MoreHorizontal, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { Boxes, ChevronDown, Eye, KeyRound, MoreHorizontal, Plus, RefreshCw, RotateCcw, Sparkles, Trash2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { AI_ENVIRONMENT_STATE_LABEL, AI_ENVIRONMENT_STATE_TONE, UNLIMITED_TTL_SECONDS } from '@/domain/agent-environment'
 import { namespaceApi } from '@/api/cluster'
 import { ApiError } from '@/api/http'
 import { agentApi } from '@/api/agent'
@@ -26,16 +27,7 @@ import { SessionWizard } from '@/plugins/agent/views/SessionWizard'
 import type { ResourceGroup } from '@/types/agent'
 import type { AgentEnvContext } from '../domain/context'
 import { environmentSelection, migrationWizardScope } from '../domain/session-migration'
-import {
-  buildGitConfig,
-  dnsHint,
-  dnsLabel,
-  environmentListRequest,
-  errorMessage,
-  gitRepos,
-  isSafeGitSubdir,
-  llmProviderRouteLabel,
-} from '../domain/helpers'
+import { buildGitConfig, dnsHint, dnsLabel, errorMessage, gitRepos, isSafeGitSubdir, llmProviderRouteLabel } from '../domain/helpers'
 import { bootstrapFailure, middlewareModeLabel, networkModeLabel } from '../domain/labels'
 import { environmentToolchainState, environmentToolchainUpdatedAt, toolchainStateLabel } from '../domain/toolchain'
 import type { EnvironmentGitConfig, EnvironmentGitRepo, EnvironmentInstance, EnvironmentVariable, MiddlewarePreset } from '../domain/types'
@@ -45,10 +37,14 @@ import { environmentInputs, presetChanges } from '../domain/creation'
 import { statusLabel } from '@/domain/status-label'
 import { formatDate } from '@/utils/format'
 import { AgentEnvTable } from '../components/AgentEnvTable'
+import { AIEnvironmentActions } from '../components/AIEnvironmentActions'
+import { AIEnvironmentDialog } from '../components/AIEnvironmentDialog'
+import { AIEnvironmentWorkbench } from '../components/AIEnvironmentWorkbench'
+import { matchesEnvironmentId, useEnvironmentRows, type EnvironmentRow } from './useEnvironmentRows'
 import { EnvironmentInspector } from '../components/EnvironmentInspector'
 import { EnvironmentResetDialog } from '../components/EnvironmentResetDialog'
 import { StateBlock } from '../components/StateBlock'
-import { toneTagColor, type Tone } from '@/shell/components/feedback.tsx'
+import { StatusBadge, toneTagColor, type Tone } from '@/shell/components/feedback.tsx'
 import { Card, Section } from '@/shell/components/primitives.tsx'
 import { useCompactLayout } from '@/shell/use-media-query'
 
@@ -89,8 +85,13 @@ function namespaceOptions(context: AgentEnvContext): string[] {
   return context.scope.namespace ? [context.scope.namespace] : []
 }
 
-function environmentHoverLabel(row: EnvironmentInstance): string {
-  return row.runtime_pod_name ? `${row.name}-${row.runtime_pod_name}` : row.name
+function environmentHoverLabel(row: EnvironmentRow): string {
+  const runtime = 'state' in row ? row.runtime : row
+  return runtime?.runtime_pod_name ? `${row.name}-${runtime.runtime_pod_name}` : row.name
+}
+
+function expiryLabel(row: EnvironmentRow) {
+  return 'state' in row && row.ttl_seconds === UNLIMITED_TTL_SECONDS ? msg('不限制') : formatDate(row.expires_at, true)
 }
 
 export function EnvironmentsView({
@@ -119,6 +120,8 @@ export function EnvironmentsView({
   const [recent, setRecent] = useState<{ row: EnvironmentInstance; restored: boolean } | null>(null)
   const [includeDeleted, setIncludeDeleted] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
+  const [aiCreateOpen, setAICreateOpen] = useState(false)
+  const [workbenchId, setWorkbenchId] = useState('')
   const [activeCollapseKeys, setActiveCollapseKeys] = useState<string[]>([])
   const [resetTarget, setResetTarget] = useState<EnvironmentInstance | null>(null)
   const [inspectTarget, setInspectTarget] = useState<EnvironmentInstance | null>(null)
@@ -145,7 +148,7 @@ export function EnvironmentsView({
   const defaultNamespace = context.scope.namespace || namespaceOptions(context)[0] || ''
   const enabledGroups = Form.useWatch('env_groups', createForm) ?? []
   const selectedSecretSources = Form.useWatch('env_secret_sources', createForm) ?? {}
-  const groupNamespaces = context.scope.allNamespaces
+  const scopeNamespaces = context.scope.allNamespaces
     ? (context.scope.namespaces ?? [])
     : context.scope.namespace
       ? [context.scope.namespace]
@@ -157,13 +160,13 @@ export function EnvironmentsView({
       'groups',
       context.scope.cluster,
       context.scope.allNamespaces ? 'all' : context.scope.namespace,
-      groupNamespaces.join(','),
+      scopeNamespaces.join(','),
     ],
     queryFn: async () => {
-      const pages = await Promise.all(groupNamespaces.map((namespace) => agentApi.listResourceGroups(namespace, context.scope.cluster)))
+      const pages = await Promise.all(scopeNamespaces.map((namespace) => agentApi.listResourceGroups(namespace, context.scope.cluster)))
       return pages.flatMap((page) => page.items).filter((group) => Boolean(resourceGroupUID(group)))
     },
-    enabled: createOpen && Boolean(context.scope.cluster && groupNamespaces.length),
+    enabled: createOpen && Boolean(context.scope.cluster && scopeNamespaces.length),
   })
   const groupItems = resourceGroups.data ?? []
   const connectGroup = useQuery({
@@ -184,22 +187,10 @@ export function EnvironmentsView({
     if (createOpen && !selectedGroupUID) createForm.setFieldsValue({ namespace: defaultNamespace })
   }, [createOpen, defaultNamespace, selectedGroupUID, createForm])
 
-  const environmentsRequest = environmentListRequest(context.scope, {
-    platformAdmin: context.platformAdmin,
-    includeAllNamespaces: allNamespaces,
-    omitTenancyWhenAllNamespaces: true,
-    includeDeleted,
-  })
-  const namespaceRequired = !(context.platformAdmin && allNamespaces) && !context.scope.namespace
-  const environments = useQuery({
-    queryKey: ['agentenv', 'environments', environmentsRequest.filter],
-    queryFn: ({ signal }) => context.api.listEnvironments(environmentsRequest.filter, { signal }),
-    // AI workspaces can create or retire runtimes while this page is closed.
-    staleTime: 0,
-    refetchInterval: ({ state }) =>
-      state.data?.items.some((env) => ['pending', 'provisioning', 'seeding', 'resetting'].includes(env.status)) ? 5000 : false,
-    enabled: environmentsRequest.enabled && !namespaceRequired,
-  })
+  const environments = useEnvironmentRows(context, scopeNamespaces, allNamespaces, includeDeleted)
+  const { namespaceRequired } = environments
+  const canCreateAI = !grainRestricted && scopeNamespaces.length > 0
+  const workbench = environments.aiRecords.find((record) => record.id === workbenchId && record.state === 'ready')
   const templates = useQuery({
     queryKey: ['agentenv', 'env-templates', context.scope.cluster],
     queryFn: ({ signal }) => context.api.listEnvTemplates({ signal }),
@@ -246,12 +237,12 @@ export function EnvironmentsView({
     Boolean(draft?.replace && selectedTemplate),
   )
 
-  const filtered = useMemo(() => {
-    const value = keyword.trim().toLowerCase()
-    const items = environments.data?.items ?? []
-    if (!value) return items
-    return items.filter((item) => item.name.toLowerCase().includes(value) || item.id.toLowerCase().includes(value))
-  }, [environments.data?.items, keyword])
+  const value = keyword.trim().toLowerCase()
+  const filtered = value
+    ? environments.rows.filter((item) =>
+        [item.name, item.id, 'state' in item && item.environment_id].some((field) => field && field.toLowerCase().includes(value)),
+      )
+    : environments.rows
 
   const create = useMutation({
     mutationFn: async (values: CreateEnvironmentForm) => {
@@ -421,120 +412,149 @@ export function EnvironmentsView({
     return <Alert type="info" showIcon title={msg('选择集群后加载环境实例。')} />
   }
 
-  const actions = (row: EnvironmentInstance) => (
-    <Space size={0} wrap={compact} className={compact ? '[&_button]:!h-10' : 'whitespace-nowrap'}>
-      <Button type="link" size="small" autoInsertSpace={false} icon={!compact && <Eye size={13} />} onClick={() => setInspectTarget(row)}>
-        {msg('详情')}
-      </Button>
-      {row.status === 'deleted' ? (
-        <>
-          <Button
-            type="link"
-            size="small"
-            autoInsertSpace={false}
-            icon={!compact && <RotateCcw size={13} />}
-            onClick={() =>
-              modal.confirm({
-                title: msg('恢复环境') + ' ' + row.name + msg('？'),
-                content: (
-                  <div className="[overflow-wrap:anywhere]">
-                    {row.namespace} · {row.id}
-                    <div>
-                      {msg(
-                        '保留环境记录，按当前模板重建资源，重置到期日。未持久化数据无法恢复。新锚点未绑定资源组，旧网关令牌将撤销，请重新绑定资源组并授权。',
-                      )}
-                    </div>
-                  </div>
-                ),
-                okText: msg('恢复'),
-                cancelText: msg('取消'),
-                onOk: () => restore.mutateAsync(row.id),
-              })
-            }
-          >
-            {msg('恢复')}
-          </Button>
-          <span className="text-xs text-ink-weak">{msg('接入 AI 需先恢复，再重新绑定及授权')}</span>
-        </>
-      ) : (
-        <>
-          <Button
-            type="link"
-            size="small"
-            icon={!compact && <KeyRound size={13} />}
-            onClick={() => setConnectTarget(row)}
-            data-test={`environment-connect-ai-${row.id}`}
-          >
-            {msg('接入 AI')}
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            autoInsertSpace={false}
-            icon={!compact && <RotateCcw size={13} />}
-            disabled={row.status !== 'running'}
-            onClick={() => setResetTarget(row)}
-          >
-            {msg('重置')}
-          </Button>
-          {!narrow && (
-            <>
-              <Button type="link" size="small" onClick={() => onOpenCredentials(row.id)}>
-                {msg('凭据')}
-              </Button>
-              <Button type="link" size="small" onClick={() => onOpenRuns(row.id)}>
-                E2E
-              </Button>
-            </>
+  const runtimeLinks = (row: EnvironmentInstance, includeShortcuts: boolean) => [
+    ...(includeShortcuts
+      ? [
+          { key: 'credentials', label: msg('凭据'), onClick: () => onOpenCredentials(row.id) },
+          { key: 'runs', label: 'E2E', onClick: () => onOpenRuns(row.id) },
+        ]
+      : []),
+    ...(onOpenModels ? [{ key: 'llm', label: msg('模型'), onClick: () => onOpenModels(row.id) }] : []),
+  ]
+  const actions = (row: EnvironmentRow) => {
+    if ('state' in row) {
+      const runtime = row.runtime
+      return (
+        <Space size={4} wrap className={compact ? 'max-w-full [&_.ant-space-item]:min-w-0 [&_button]:!h-10' : undefined}>
+          <AIEnvironmentActions row={row} restricted={grainRestricted} onOpen={() => setWorkbenchId(row.id)} />
+          {runtime && runtime.status !== 'deleted' && (
+            <Dropdown
+              trigger={['click']}
+              menu={{
+                items: [
+                  { key: 'details', label: msg('详情'), onClick: () => setInspectTarget(runtime) },
+                  { key: 'connect', label: msg('接入 AI'), onClick: () => setConnectTarget(runtime) },
+                  { key: 'reset', label: msg('重置'), disabled: runtime.status !== 'running', onClick: () => setResetTarget(runtime) },
+                  ...runtimeLinks(runtime, true),
+                ],
+              }}
+            >
+              <Button type="text" size="small" icon={<MoreHorizontal size={16} />} aria-label={msg('{{0}} 更多操作', row.name)} />
+            </Dropdown>
           )}
-          <Dropdown
-            trigger={['click']}
-            menu={{
-              items: [
-                ...(narrow
-                  ? [
-                      { key: 'credentials', label: msg('凭据'), onClick: () => onOpenCredentials(row.id) },
-                      { key: 'runs', label: 'E2E', onClick: () => onOpenRuns(row.id) },
-                    ]
-                  : []),
-                ...(onOpenModels ? [{ key: 'llm', label: msg('模型'), onClick: () => onOpenModels(row.id) }] : []),
-                {
-                  key: 'destroy',
-                  label: msg('销毁'),
-                  danger: true,
-                  icon: <Trash2 size={13} />,
-                  onClick: () => {
-                    modal.confirm({
-                      title: msg('销毁环境 {{0}}？', row.name),
-                      content: (
-                        <div className="[overflow-wrap:anywhere]">
-                          <strong>
-                            {row.namespace} · {row.id}
-                          </strong>
-                          <div>{msg('运行中的资源、中间件绑定和临时凭据会被清理。')}</div>
-                        </div>
-                      ),
-                      okText: msg('销毁'),
-                      cancelText: msg('取消'),
-                      okButtonProps: { danger: true },
-                      onOk: () => remove.mutateAsync(row.id),
-                    })
-                  },
-                },
-              ],
-            }}
-          >
+        </Space>
+      )
+    }
+    return (
+      <Space size={0} wrap={compact} className={compact ? '[&_button]:!h-10' : 'whitespace-nowrap'}>
+        <Button type="link" size="small" autoInsertSpace={false} icon={!compact && <Eye size={13} />} onClick={() => setInspectTarget(row)}>
+          {msg('详情')}
+        </Button>
+        {row.status === 'deleted' ? (
+          <>
             <Button
-              type="text"
-              size={compact ? 'large' : 'small'}
-              icon={<MoreHorizontal size={16} />}
-              aria-label={msg('{{0}} 更多操作', row.name)}
-            />
-          </Dropdown>
-        </>
-      )}
-    </Space>
-  )
+              type="link"
+              size="small"
+              autoInsertSpace={false}
+              icon={!compact && <RotateCcw size={13} />}
+              onClick={() =>
+                modal.confirm({
+                  title: msg('恢复环境') + ' ' + row.name + msg('？'),
+                  content: (
+                    <div className="[overflow-wrap:anywhere]">
+                      {row.namespace} · {row.id}
+                      <div>
+                        {msg(
+                          '保留环境记录，按当前模板重建资源，重置到期日。未持久化数据无法恢复。新锚点未绑定资源组，旧网关令牌将撤销，请重新绑定资源组并授权。',
+                        )}
+                      </div>
+                    </div>
+                  ),
+                  okText: msg('恢复'),
+                  cancelText: msg('取消'),
+                  onOk: () => restore.mutateAsync(row.id),
+                })
+              }
+            >
+              {msg('恢复')}
+            </Button>
+            <span className="text-xs text-ink-weak">{msg('接入 AI 需先恢复，再重新绑定及授权')}</span>
+          </>
+        ) : (
+          <>
+            <Button
+              type="link"
+              size="small"
+              icon={!compact && <KeyRound size={13} />}
+              onClick={() => setConnectTarget(row)}
+              data-test={`environment-connect-ai-${row.id}`}
+            >
+              {msg('接入 AI')}
+            </Button>
+            <Button
+              type="link"
+              size="small"
+              autoInsertSpace={false}
+              icon={!compact && <RotateCcw size={13} />}
+              disabled={row.status !== 'running'}
+              onClick={() => setResetTarget(row)}
+            >
+              {msg('重置')}
+            </Button>
+            {!narrow && (
+              <>
+                <Button type="link" size="small" onClick={() => onOpenCredentials(row.id)}>
+                  {msg('凭据')}
+                </Button>
+                <Button type="link" size="small" onClick={() => onOpenRuns(row.id)}>
+                  E2E
+                </Button>
+              </>
+            )}
+            <Dropdown
+              trigger={['click']}
+              menu={{
+                items: [
+                  ...runtimeLinks(row, narrow),
+                  {
+                    key: 'destroy',
+                    label: msg('销毁'),
+                    disabled: environments.unverifiedRuntimes.has(row.id),
+                    danger: true,
+                    icon: <Trash2 size={13} />,
+                    onClick: () => {
+                      modal.confirm({
+                        title: msg('销毁环境 {{0}}？', row.name),
+                        content: (
+                          <div className="[overflow-wrap:anywhere]">
+                            <strong>
+                              {row.namespace} · {row.id}
+                            </strong>
+                            <div>{msg('运行中的资源、中间件绑定和临时凭据会被清理。')}</div>
+                          </div>
+                        ),
+                        okText: msg('销毁'),
+                        cancelText: msg('取消'),
+                        okButtonProps: { danger: true },
+                        onOk: () => remove.mutateAsync(row.id),
+                      })
+                    },
+                  },
+                ],
+              }}
+            >
+              <Button
+                type="text"
+                size={compact ? 'large' : 'small'}
+                icon={<MoreHorizontal size={16} />}
+                aria-label={msg('{{0}} 更多操作', row.name)}
+              />
+            </Dropdown>
+          </>
+        )}
+      </Space>
+    )
+  }
   return (
     <section className="grid min-w-0 grid-cols-1 gap-3" data-testid="agentenv-environments-view">
       {modalHolder}
@@ -572,8 +592,9 @@ export function EnvironmentsView({
         />
       )}
       {selectedEnvId &&
-        environments.data &&
-        !environments.data.items.some((item) => item.id === selectedEnvId) &&
+        !namespaceRequired &&
+        !environments.isLoading &&
+        !environments.rows.some((item) => matchesEnvironmentId(item, selectedEnvId)) &&
         recent?.row.id !== selectedEnvId && <Alert type="warning" title={msg('指定环境不在当前列表，请核对工作空间或显示已删除实例')} />}
       <div className="flex flex-wrap items-center gap-2">
         <Input
@@ -606,21 +627,38 @@ export function EnvironmentsView({
             disabled={namespaceRequired}
             icon={<RefreshCw size={14} />}
             loading={environments.isFetching}
-            onClick={() => void environments.refetch()}
+            onClick={environments.refresh}
           >
             {msg('刷新')}
           </Button>
-          <Button
-            type="primary"
-            icon={<Plus size={14} />}
+          <Dropdown
             disabled={grainRestricted}
-            onClick={() => {
-              setActiveCollapseKeys([])
-              setCreateOpen(true)
+            trigger={['click']}
+            menu={{
+              items: [
+                {
+                  key: 'runtime',
+                  label: msg('创建运行时实例'),
+                  icon: <Boxes size={14} />,
+                  onClick: () => {
+                    setActiveCollapseKeys([])
+                    setCreateOpen(true)
+                  },
+                },
+                {
+                  key: 'ai',
+                  label: msg('新建 AI 工作环境'),
+                  icon: <Sparkles size={14} />,
+                  disabled: !canCreateAI,
+                  onClick: () => setAICreateOpen(true),
+                },
+              ],
             }}
           >
-            {msg('新建环境')}
-          </Button>
+            <Button type="primary" icon={<Plus size={14} />} disabled={grainRestricted}>
+              {msg('新建环境')} <ChevronDown size={14} />
+            </Button>
+          </Dropdown>
         </div>
       </div>
 
@@ -632,23 +670,34 @@ export function EnvironmentsView({
           description={msg('环境列表按命名空间授权；选择命名空间后再查看运行时实例。')}
         />
       ) : null}
-      {environments.error ? (
-        <Alert type="error" showIcon title={msg('环境列表加载失败')} description={errorMessage(environments.error)} />
-      ) : null}
+      {environments.failures.map(({ namespace, source, query }) => (
+        <Alert
+          type="error"
+          showIcon
+          key={`${namespace}-${source}`}
+          title={namespace ? msg('空间 {{0}} 读取失败', namespace) : msg('环境列表加载失败')}
+          description={`${source === 'ai' ? msg('AI 工作环境') : msg('运行时实例')} · ${errorMessage(query.error)}`}
+          action={
+            <Button loading={query.isFetching} onClick={() => void query.refetch()}>
+              {namespace ? msg('重试此空间') : msg('重试')}
+            </Button>
+          }
+        />
+      ))}
       <StateBlock
-        loading={environments.isLoading}
-        empty={!environments.isLoading && !environments.error && filtered.length === 0}
+        loading={environments.isLoading && !environments.rows.length}
+        empty={filtered.length === 0}
         emptyText={
           namespaceRequired ? msg('请选择命名空间后查看环境实例') : keyword.trim() ? msg('没有匹配的环境') : msg('当前作用域暂无环境实例')
         }
       >
-        <AgentEnvTable<EnvironmentInstance>
-          rowKey="id"
+        <AgentEnvTable<EnvironmentRow>
+          rowKey={(row) => ('state' in row ? `ai:${row.id}` : row.id)}
           size="small"
           dataSource={filtered}
           pagination={{ simple: compact, pageSize: 20, hideOnSinglePage: true }}
           scroll={compact ? undefined : { x: 1100 }}
-          rowClassName={(row) => (row.id === selectedEnvId ? '[&>td]:bg-brand-soft' : '')}
+          rowClassName={(row) => (matchesEnvironmentId(row, selectedEnvId) ? '[&>td]:bg-brand-soft' : '')}
           columns={[
             {
               title: msg('环境'),
@@ -657,51 +706,85 @@ export function EnvironmentsView({
               fixed: compact ? undefined : 'left',
               ellipsis: false,
               onCell: (row) => ({ title: environmentHoverLabel(row) }),
-              render: (_value, row) => (
-                <div className="grid min-w-0 grid-cols-1 justify-items-start gap-1.5 whitespace-normal [overflow-wrap:anywhere]">
-                  <Tooltip
-                    title={
-                      <>
-                        {environmentHoverLabel(row)}
-                        <br />
-                        {row.id} · {row.tenant || '—'} · {row.project || '—'}
-                      </>
-                    }
-                  >
-                    <button
-                      type="button"
-                      className="agentenv-link-button max-w-full"
-                      onClick={() => setInspectTarget(row)}
-                      data-env-id={row.id}
-                    >
-                      <strong className={compact ? '!whitespace-normal' : undefined}>{row.name}</strong>
-                    </button>
-                  </Tooltip>
-                  {compact && <span className="font-mono text-xs text-ink-weak">{row.id}</span>}
-                  {(compact || allNamespaces) && (
-                    <span className="text-xs text-ink-weak">
-                      {msg('租户')} {row.tenant || '—'} {msg('· 项目')} {row.project || '—'}
-                    </span>
-                  )}
-                  {compact && row.expires_at && (
-                    <span className="text-xs text-ink-weak">
-                      {msg('过期时间 ·')} {formatDate(row.expires_at)}
-                    </span>
-                  )}
-                  {compact && (
-                    <>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs text-ink-weak">{row.namespace}</span>
-                        {isolationTag(row)}
-                        {environmentStatus(row)}
+              render: (_value, row) => {
+                const runtime = 'state' in row ? row.runtime : row
+                return (
+                  <div className="grid min-w-0 grid-cols-1 justify-items-start gap-1.5 whitespace-normal [overflow-wrap:anywhere]">
+                    {runtime ? (
+                      <Tooltip
+                        title={
+                          <>
+                            {environmentHoverLabel(row)}
+                            <br />
+                            {runtime.id} · {runtime.tenant || '—'} · {runtime.project || '—'}
+                          </>
+                        }
+                      >
+                        <button
+                          type="button"
+                          className="agentenv-link-button max-w-full"
+                          onClick={() => setInspectTarget(runtime)}
+                          data-env-id={runtime.id}
+                        >
+                          <strong className={compact ? '!whitespace-normal' : undefined}>{row.name}</strong>
+                        </button>
+                      </Tooltip>
+                    ) : (
+                      <strong>{row.name}</strong>
+                    )}
+                    {'state' in row && (
+                      <div className="text-xs text-ink-weak">
+                        <Tag color={toneTagColor('info')}>{msg('AI 工作环境')}</Tag>
+                        <div>{row.template_name || row.id}</div>
+                        <div>{row.llm_model}</div>
+                        {compact && (
+                          <div>
+                            {msg('所有者')} {row.owner_user}
+                          </div>
+                        )}
                       </div>
-                      {actions(row)}
-                    </>
+                    )}
+                    {compact && <span className="font-mono text-xs text-ink-weak">{row.id}</span>}
+                    {runtime && (compact || allNamespaces) && (
+                      <span className="text-xs text-ink-weak">
+                        {msg('租户')} {runtime.tenant || '—'} {msg('· 项目')} {runtime.project || '—'}
+                      </span>
+                    )}
+                    {compact && row.expires_at && (
+                      <span className="text-xs text-ink-weak">
+                        {msg('过期时间 ·')} {expiryLabel(row)}
+                      </span>
+                    )}
+                    {compact && (
+                      <>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs text-ink-weak">{row.namespace}</span>
+                          {isolationTag(row)}
+                          {environmentStatus(row)}
+                        </div>
+                        {actions(row)}
+                      </>
+                    )}
+                  </div>
+                )
+              },
+            },
+            {
+              title: msg('命名空间'),
+              dataIndex: 'namespace',
+              width: 140,
+              hidden: compact,
+              render: (namespace, row) => (
+                <>
+                  {namespace}
+                  {'state' in row && (
+                    <div className="truncate text-xs text-ink-weak">
+                      {msg('所有者')} {row.owner_user}
+                    </div>
                   )}
-                </div>
+                </>
               ),
             },
-            { title: msg('命名空间'), dataIndex: 'namespace', width: 140, hidden: compact },
             {
               title: msg('隔离模式'),
               dataIndex: 'isolation_mode',
@@ -721,7 +804,7 @@ export function EnvironmentsView({
               dataIndex: 'expires_at',
               hidden: compact,
               width: 175,
-              render: (value: string) => formatDate(value, true),
+              render: (_value, row) => expiryLabel(row),
             },
             {
               title: msg('操作'),
@@ -735,6 +818,17 @@ export function EnvironmentsView({
         />
       </StateBlock>
 
+      {aiCreateOpen && canCreateAI && (
+        <AIEnvironmentDialog cluster={context.scope.cluster} namespaces={scopeNamespaces} onClose={() => setAICreateOpen(false)} />
+      )}
+      {workbench && (
+        <AIEnvironmentWorkbench
+          key={workbench.environment_id || workbench.id}
+          context={context}
+          record={workbench}
+          onClose={() => setWorkbenchId('')}
+        />
+      )}
       <Modal
         open={createOpen}
         title={msg('创建运行时实例')}
@@ -1331,12 +1425,20 @@ export function EnvironmentsView({
   )
 }
 
-function isolationTag(row: EnvironmentInstance) {
-  const dedicated = row.isolation_mode === 'dedicated_ns'
+function isolationTag(row: EnvironmentRow) {
+  const dedicated = 'state' in row || row.isolation_mode === 'dedicated_ns'
   return <Tag color={toneTagColor(dedicated ? 'warning' : 'info')}>{dedicated ? msg('独占命名空间') : msg('共享空间')}</Tag>
 }
 
-function environmentStatus(row: EnvironmentInstance) {
+function environmentStatus(row: EnvironmentRow) {
+  if ('state' in row) {
+    return (
+      <div className="flex flex-col items-start gap-1 whitespace-normal">
+        <StatusBadge tone={AI_ENVIRONMENT_STATE_TONE[row.state]}>{AI_ENVIRONMENT_STATE_LABEL[row.state] || row.state}</StatusBadge>
+        {row.failure_reason && <span className="text-xs text-danger">{row.failure_reason}</span>}
+      </div>
+    )
+  }
   const failure = bootstrapFailure(row)
   const state = environmentToolchainState(row)
   const updated = environmentToolchainUpdatedAt(row)

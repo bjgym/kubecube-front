@@ -4,9 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/http'
 import type { AgentEnvApi } from '@/plugins/agentenv/domain/api'
 import type { AgentEnvContext } from '@/plugins/agentenv/domain/context'
-import { AIEnvironmentsView } from '@/plugins/agentenv/views/AIEnvironmentsView'
+import { EnvironmentsView } from '@/plugins/agentenv/views/EnvironmentsView'
 
 const groups = vi.hoisted(() => ({ getResourceGroup: vi.fn(), listResourceGroups: vi.fn() }))
+const listEnvironments = vi.fn()
 const api = vi.hoisted(() => ({
   listAIEnvironments: vi.fn(),
   getAIEnvironmentOptions: vi.fn(),
@@ -76,16 +77,17 @@ const environment = {
 
 function renderView(overrides: Partial<AgentEnvContext> = {}, retries = 0) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: retries, retryDelay: 0 }, mutations: { retry: false } } })
-  const context: AgentEnvContext = { api: {} as AgentEnvApi, scope, platformAdmin: true, ...overrides }
+  const context: AgentEnvContext = { api: { listEnvironments } as unknown as AgentEnvApi, scope, platformAdmin: true, ...overrides }
   render(
     <QueryClientProvider client={client}>
-      <AIEnvironmentsView context={context} />
+      <EnvironmentsView context={context} selectedEnvId="" onSelectEnvironment={vi.fn()} onOpenCredentials={vi.fn()} onOpenRuns={vi.fn()} />
     </QueryClientProvider>,
   )
 }
 
 async function openCreateDialog() {
-  fireEvent.click(await screen.findByRole('button', { name: '新建 AI 工作环境' }))
+  fireEvent.click(screen.getByRole('button', { name: '新建环境' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: '新建 AI 工作环境' }))
   return within(await screen.findByRole('dialog'))
 }
 
@@ -109,6 +111,7 @@ async function choose(field: string, label: string) {
 }
 
 beforeEach(() => {
+  listEnvironments.mockResolvedValue({ items: [], total: 0 })
   api.listAIEnvironments.mockResolvedValue([environment])
   api.getAIEnvironmentOptions.mockResolvedValue(options)
   api.listAIEnvironmentTasks.mockResolvedValue([])
@@ -121,6 +124,59 @@ afterEach(() => {
 })
 
 describe('AI working environments in the agent environment console', () => {
+  it('merges only the linked runtime, keeps its details and supports both IDs in search', async () => {
+    const runtime = {
+      ...workspace,
+      namespace: 'isolated-pool-1',
+      id: 'runtime-1',
+      name: 'ai-dev',
+      status: 'running',
+      isolation_mode: 'dedicated_ns',
+    }
+    listEnvironments.mockResolvedValue({ items: [runtime, { ...runtime, id: 'unrelated' }], total: 2 })
+    renderView()
+    const open = await screen.findByRole('button', { name: '打开 AI 工作台' })
+    const merged = within(open.closest('tr')!)
+    expect(merged.getByText(workspace.namespace)).toBeTruthy()
+    expect(merged.getByRole('button', { name: 'ai-dev' }).getAttribute('data-env-id')).toBe('runtime-1')
+    expect(screen.getAllByText('ai-dev')).toHaveLength(2)
+    const filter = screen.getByPlaceholderText('按名称或 ID 过滤环境')
+    for (const id of ['runtime-1', 'ai-1']) {
+      fireEvent.change(filter, { target: { value: id } })
+      expect(screen.getAllByText('ai-dev')).toHaveLength(1)
+      expect(screen.getByRole('button', { name: '打开 AI 工作台' })).toBeTruthy()
+    }
+    fireEvent.change(filter, { target: { value: 'unrelated' } })
+    expect(screen.getByRole('button', { name: 'ai-dev' }).getAttribute('data-env-id')).toBe('unrelated')
+    expect(screen.queryByRole('button', { name: '打开 AI 工作台' })).toBeNull()
+  })
+
+  it('keeps a dedicated runtime visible without offering direct deletion until AI ownership is known', async () => {
+    const runtime = { ...workspace, id: 'runtime-1', name: 'ai-dev', status: 'running', isolation_mode: 'dedicated_ns' }
+    listEnvironments.mockResolvedValue({ items: [runtime], total: 1 })
+    api.listAIEnvironments.mockRejectedValueOnce(new Error('temporarily unavailable'))
+    renderView()
+    fireEvent.click(await screen.findByRole('button', { name: 'ai-dev 更多操作' }))
+    expect((await screen.findByRole('menuitem', { name: '销毁' })).getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: '重试此空间' }))
+    expect(await screen.findByRole('button', { name: '打开 AI 工作台' })).toBeTruthy()
+    expect(screen.getAllByText('ai-dev')).toHaveLength(1)
+  })
+
+  it('uses cluster-wide listing for both sources only on explicit admin selection', async () => {
+    renderView()
+    await screen.findByText('ai-dev')
+    expect(listEnvironments).toHaveBeenCalledWith(expect.objectContaining(scope), expect.anything())
+    fireEvent.click(screen.getByRole('checkbox', { name: '当前集群全部空间、租户及项目' }))
+    await waitFor(() =>
+      expect(api.listAIEnvironments).toHaveBeenLastCalledWith({ cluster: scope.cluster, namespace: '' }, expect.anything()),
+    )
+    expect(listEnvironments).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cluster: scope.cluster, namespace: undefined, tenant: undefined, project: undefined }),
+      expect.anything(),
+    )
+  })
+
   it('lists multiple independent records in the current namespace without querying resource groups', async () => {
     api.listAIEnvironments.mockResolvedValue([
       environment,
@@ -302,17 +358,19 @@ describe('AI working environments in the agent environment console', () => {
     expect(api.listAIEnvironments).toHaveBeenLastCalledWith({ ...workspace, namespace: 'denied' }, expect.anything())
   })
 
-  it('never widens an empty workspace into an unscoped list', () => {
+  it('never widens an empty workspace into an unscoped list', async () => {
     renderView({ scope: { ...scope, namespace: '' } })
     expect(screen.getByText('请先选择命名空间')).toBeTruthy()
-    expect(screen.getByRole('button', { name: '新建 AI 工作环境' }).hasAttribute('disabled')).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '新建环境' }))
+    expect((await screen.findByRole('menuitem', { name: '新建 AI 工作环境' })).getAttribute('aria-disabled')).toBe('true')
     expect(api.listAIEnvironments).not.toHaveBeenCalled()
+    expect(listEnvironments).not.toHaveBeenCalled()
   })
 
   it('prevents provisioning in a restricted workspace', async () => {
     api.listAIEnvironments.mockResolvedValue([{ ...environment, state: 'stopped' }])
     renderView({ restricted: true })
-    expect(screen.getByRole('button', { name: '新建 AI 工作环境' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: '新建环境' }).hasAttribute('disabled')).toBe(true)
     expect((await screen.findByRole('button', { name: '重新启动' })).hasAttribute('disabled')).toBe(true)
   })
 

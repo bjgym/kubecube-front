@@ -204,7 +204,8 @@ export class AgentEnvApi {
   listEnvironments(filter: EnvironmentFilter, options?: RequestOptions): Promise<ListEnvelope<EnvironmentInstance>> {
     const query = toQueryString({
       cluster: filter.cluster,
-      namespace: filter.namespace,
+      // Dedicated runtimes can be placed in a pool outside the selected workspace.
+      source_namespace: filter.namespace,
       group_uid: filter.group_uid,
       tenant: filter.tenant,
       project: filter.project,

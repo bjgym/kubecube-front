@@ -35,7 +35,9 @@ describe('agentenv environment list parameters', () => {
     const url = new URL(String(fetchMock.mock.calls[0][0]), 'https://console.example')
     expect(url.pathname).toBe('/api/v1/agentenv/v1/environments')
     expect(url.searchParams.get('cluster')).toBe('production-shanghai')
-    expect(url.searchParams.get('namespace')).toBe('online-shop')
+    // A pooled runtime lives outside its owner's workspace.
+    expect(url.searchParams.get('source_namespace')).toBe('online-shop')
+    expect(url.searchParams.has('namespace')).toBe(false)
     expect(url.searchParams.get('tenant')).toBe('digital-retail')
     expect(url.searchParams.get('project')).toBe('online-business')
   })

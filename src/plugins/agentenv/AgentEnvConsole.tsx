@@ -3,7 +3,6 @@ import { Alert } from 'antd'
 import { AgentEnvContextStore } from './domain/context'
 import type { AgentEnvScope, AgentEnvContext as AgentEnvContextValue } from './domain/context'
 import type { AgentEnvApi } from './domain/api'
-import { AIEnvironmentsView } from './views/AIEnvironmentsView'
 import { CredentialsView } from './views/CredentialsView'
 import { EnvTemplatesView } from './views/EnvTemplatesView'
 import { EnvironmentsView } from './views/EnvironmentsView'
@@ -16,7 +15,6 @@ import './agentenv.css'
 
 export type AgentEnvView =
   | 'environments'
-  | 'ai-environments'
   | 'templates'
   | 'tool-source'
   | 'middleware-templates'
@@ -71,6 +69,7 @@ export function AgentEnvConsole({
 
         {activeView === 'environments' ? (
           <EnvironmentsView
+            key={JSON.stringify([scope.tenant, scope.project, scope.cluster, scope.namespace, scope.allNamespaces])}
             context={context}
             selectedEnvId={selectedEnvId}
             onSelectEnvironment={setSelectedEnvId}
@@ -79,7 +78,6 @@ export function AgentEnvConsole({
             onOpenRuns={(envId) => onNavigate('runs', envId)}
           />
         ) : null}
-        {activeView === 'ai-environments' ? <AIEnvironmentsView context={context} /> : null}
         {activeView === 'templates' ? <EnvTemplatesView context={context} /> : null}
         {activeView === 'tool-source' ? <ToolSourceView context={context} /> : null}
         {activeView === 'middleware-templates' ? (

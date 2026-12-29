@@ -5,6 +5,8 @@ import type { AgentEnvApi } from '../domain/api'
 import { EnvironmentsView } from './EnvironmentsView'
 import { EnvTemplatesView } from './EnvTemplatesView'
 
+vi.mock('@/api/agent-environment', () => ({ listAIEnvironments: vi.fn().mockResolvedValue([]) }))
+
 afterEach(cleanup)
 
 vi.setConfig({ testTimeout: 15000 })
@@ -26,6 +28,11 @@ const template = {
 function withQueryClient(node: Parameters<typeof QueryClientProvider>[0]['children']) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   return <QueryClientProvider client={client}>{node}</QueryClientProvider>
+}
+
+async function openRuntimeDialog() {
+  fireEvent.click(screen.getByRole('button', { name: '新建环境' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: '创建运行时实例' }))
 }
 
 it('copies both runtime groups and hooks into a new template without the builtin marker', async () => {
@@ -90,7 +97,7 @@ it('only submits enabled runtime groups, even after switching groups', async () 
       />,
     ),
   )
-  fireEvent.click(screen.getByRole('button', { name: /新建环境/ }))
+  await openRuntimeDialog()
   fireEvent.change(await screen.findByLabelText('环境名称'), { target: { value: 'mesh-only' } })
   fireEvent.mouseDown(screen.getByLabelText('环境模板'))
   fireEvent.click(await screen.findByText(/legacy-template \(/))
@@ -234,7 +241,7 @@ it('keeps environment variables collapsed below the initial middleware panel and
       />,
     ),
   )
-  fireEvent.click(screen.getByRole('button', { name: /新建环境/ }))
+  await openRuntimeDialog()
   await screen.findByLabelText('环境名称')
 
   const middlewareHeader = screen.getByRole('button', { name: '初始动态中间件（可选）' })
@@ -282,7 +289,7 @@ it('renders the compact template summary above the collapsible panels', async ()
       />,
     ),
   )
-  fireEvent.click(screen.getByRole('button', { name: /新建环境/ }))
+  await openRuntimeDialog()
   fireEvent.change(await screen.findByLabelText('环境名称'), { target: { value: 'summary-runtime' } })
   fireEvent.mouseDown(screen.getByLabelText('环境模板'))
   fireEvent.click(await screen.findByText(/legacy-template \(/))
@@ -333,7 +340,7 @@ it('submits multi-repository git_config from the runtime create modal', async ()
       />,
     ),
   )
-  fireEvent.click(screen.getByRole('button', { name: /新建环境/ }))
+  await openRuntimeDialog()
   fireEvent.change(await screen.findByLabelText('环境名称'), { target: { value: 'multi-repo' } })
   fireEvent.click(screen.getByRole('button', { name: 'Git 覆盖（可选）' }))
   fireEvent.click(screen.getByRole('button', { name: '添加 Git 仓库' }))
@@ -413,7 +420,7 @@ it('shows a template-without-git notice and no add/remove controls for a preset 
       />,
     ),
   )
-  fireEvent.click(screen.getByRole('button', { name: /新建环境/ }))
+  await openRuntimeDialog()
   await screen.findByLabelText('环境名称')
   fireEvent.mouseDown(screen.getByLabelText('环境模板'))
   fireEvent.click(await screen.findByText(/mesh-agent-runtime \(/))
@@ -462,7 +469,7 @@ it('renders fixed branch/commit override cards for preset template repos and sub
       />,
     ),
   )
-  fireEvent.click(screen.getByRole('button', { name: /新建环境/ }))
+  await openRuntimeDialog()
   fireEvent.change(await screen.findByLabelText('环境名称'), { target: { value: 'multi-repo-runtime' } })
   fireEvent.mouseDown(screen.getByLabelText('环境模板'))
   fireEvent.click(await screen.findByText(/mesh-multi-repo \(/))
@@ -551,7 +558,7 @@ it('omits git_config for preset template repos when no branch or commit override
       />,
     ),
   )
-  fireEvent.click(screen.getByRole('button', { name: /新建环境/ }))
+  await openRuntimeDialog()
   fireEvent.change(await screen.findByLabelText('环境名称'), { target: { value: 'preset-only' } })
   fireEvent.mouseDown(screen.getByLabelText('环境模板'))
   fireEvent.click(await screen.findByText(/mesh-preset-only \(/))
@@ -599,7 +606,7 @@ it('keeps the repository editor when switching from a preset template back to no
       />,
     ),
   )
-  fireEvent.click(screen.getByRole('button', { name: /新建环境/ }))
+  await openRuntimeDialog()
   await screen.findByLabelText('环境名称')
   fireEvent.mouseDown(screen.getByLabelText('环境模板'))
   fireEvent.click(await screen.findByText(/mesh-switch \(/))
@@ -684,7 +691,7 @@ it('opens a collapsed panel when validation fails on a hidden field', async () =
       />,
     ),
   )
-  fireEvent.click(screen.getByRole('button', { name: /新建环境/ }))
+  await openRuntimeDialog()
   fireEvent.change(await screen.findByLabelText('环境名称'), { target: { value: 'required-env' } })
   fireEvent.mouseDown(screen.getByLabelText('环境模板'))
   fireEvent.click(await screen.findByText(/legacy-template \(/))

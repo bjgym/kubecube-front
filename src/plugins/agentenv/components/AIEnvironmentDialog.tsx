@@ -4,7 +4,8 @@ import { Alert, Button, Form, Input, Modal, Select, message } from 'antd'
 import { useState } from 'react'
 import { createAIEnvironment, getAIEnvironmentOptions } from '@/api/agent-environment'
 import { ApiError } from '@/api/http'
-import { aiEnvironmentQueryKey, aiEnvironmentTtlChoices } from '@/domain/agent-environment'
+import { aiEnvironmentTtlChoices } from '@/domain/agent-environment'
+import { refreshAIEnvironmentLists } from '../domain/environment-queries'
 import { dnsHint, dnsLabel, errorMessage } from '../domain/helpers'
 
 export function AIEnvironmentDialog({ cluster, namespaces, onClose }: { cluster: string; namespaces: string[]; onClose: () => void }) {
@@ -58,7 +59,7 @@ export function AIEnvironmentDialog({ cluster, namespaces, onClose }: { cluster:
   const create = useMutation({
     mutationFn: (input: Parameters<typeof createAIEnvironment>[0]) => createAIEnvironment(input),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: aiEnvironmentQueryKey(cluster, namespace) })
+      void refreshAIEnvironmentLists(queryClient, cluster, namespace)
       void message.success(msg('正在准备 AI 工作环境'))
       onClose()
     },

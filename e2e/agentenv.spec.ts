@@ -7,7 +7,6 @@ const pageErrors = new WeakMap<Page, string[]>()
 
 const views = [
   ['environments', '运行时实例', 'agentenv-environments-view'],
-  ['ai-environments', 'AI 工作环境', 'agentenv-ai-environments-view'],
   ['templates', '运行时模版', 'agentenv-env-templates-view'],
   ['middleware-templates', '中间件模板', 'agentenv-middleware-templates-view'],
   ['middleware-instances', '中间件实例', 'agentenv-middleware-instances-view'],
@@ -42,6 +41,12 @@ async function login(page: Page, next: string) {
   await expect(page).not.toHaveURL(/\/login/, { timeout: 20_000 })
 }
 
+async function openEnvironmentDialog(page: Page, name: '创建运行时实例' | '新建 AI 工作环境') {
+  await page.getByRole('button', { name: '新建环境', exact: true }).click()
+  await page.getByRole('menuitem', { name, exact: true }).click()
+  return page.getByRole('dialog', { name })
+}
+
 async function screenshot(page: Page, name: string) {
   await mkdir('artifacts', { recursive: true })
   await page.screenshot({ path: `artifacts/${name}.png`, fullPage: true })
@@ -71,13 +76,19 @@ test('narrow agent environment pages keep table actions and selectors reachable'
   await expect(actions).toBeInViewport({ ratio: 1 })
   await expect(name).not.toBeInViewport()
 
-  for (const slug of ['ai-environments', 'tool-source', 'middleware-templates', 'llm', 'runs', 'credentials']) {
+  for (const slug of ['environments', 'tool-source', 'middleware-templates', 'llm', 'runs', 'credentials']) {
     await page.goto(`/control/agentenv/${slug}?${scope}`)
     const view = page.getByTestId(`agentenv-${slug}-view`)
     await expect(view).toBeVisible()
     await expect
       .poll(() => view.evaluate((el) => Math.max(el.scrollWidth - el.clientWidth, el.getBoundingClientRect().right - window.innerWidth)))
       .toBeLessThanOrEqual(1)
+    if (slug === 'environments') {
+      await view.getByRole('button', { name: '新建环境', exact: true }).click()
+      for (const name of ['创建运行时实例', '新建 AI 工作环境']) {
+        await expect(page.getByRole('menuitem', { name, exact: true })).toBeInViewport({ ratio: 1 })
+      }
+    }
   }
 })
 
@@ -135,7 +146,9 @@ test('AgentEnv uploads and downloads a 6 MiB run archive and retains it after in
     }),
   )
   await login(page, `/control/agentenv/runs?${scope}`)
-  await expect(page.getByRole('combobox', { name: '空间 online-shop' })).toBeVisible()
+  await expect(page.locator('.scope-select').filter({ has: page.getByRole('combobox', { name: '空间', exact: true }) })).toContainText(
+    'online-shop',
+  )
   await page.getByRole('button', { name: '日志与产物' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByText('仅本地', { exact: true })).toBeVisible()
@@ -213,7 +226,9 @@ test('AgentEnv verification results bind automatic evidence to the source, suite
     }),
   )
   await login(page, `/control/agentenv/runs?${scope}`)
-  await expect(page.getByRole('combobox', { name: '空间 online-shop' })).toBeVisible()
+  await expect(page.locator('.scope-select').filter({ has: page.getByRole('combobox', { name: '空间', exact: true }) })).toContainText(
+    'online-shop',
+  )
   await expect(page.getByText('验证无效', { exact: true })).toBeVisible()
   await expect(page.getByText('归档未完成', { exact: true })).toBeVisible()
   await page.getByRole('row').filter({ hasText: 'qa-run' }).getByRole('button', { name: '日志与产物' }).click()
@@ -262,9 +277,12 @@ test('runtime templates stay open and reload when switching tenants', async ({ p
   }
 })
 
-test('AI working environments run independently under 智能体环境', async ({ page }) => {
+test('legacy AI links preserve scope and open the AI workflow in 运行时实例', async ({ page }) => {
   await login(page, `/control/agentenv/ai-environments?${scope}&groupCluster=other&groupNamespace=obsolete&groupName=old-app`)
-  const view = page.getByTestId('agentenv-ai-environments-view')
+  await expect(page).toHaveURL(
+    (url) => url.pathname === '/control/agentenv/environments' && url.searchParams.get('groupName') === 'old-app',
+  )
+  const view = page.getByTestId('agentenv-environments-view')
   await expect(view).toBeVisible()
   expectScope(page)
   await expect(view).not.toContainText('shop-web')
@@ -276,8 +294,7 @@ test('AI working environments run independently under 智能体环境', async ({
     ['ai-dev', 'browser-tools'],
     ['ai-docs', 'builtin-agent-runtime'],
   ] as const) {
-    await view.getByRole('button', { name: '新建 AI 工作环境', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: '新建 AI 工作环境' })
+    const dialog = await openEnvironmentDialog(page, '新建 AI 工作环境')
     await expect(dialog).not.toContainText(/资源组|目标应用|只读分析|试用副本/)
     await expect(dialog).toContainText('online-shop')
     await expect(dialog).toContainText('运行时模板')
@@ -303,6 +320,13 @@ test('AI working environments run independently under 智能体环境', async ({
     await expect(view.getByRole('row').filter({ hasText: name })).toContainText(template === 'browser-tools' ? 'code-v2-mini' : 'chat-v1')
   }
 
+  const desktop = page.viewportSize()!
+  await page.setViewportSize({ width: 320, height: 844 })
+  await expect(row.getByRole('cell')).toHaveCount(1)
+  await expect.poll(() => view.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await row.getByRole('button', { name: '打开 AI 工作台' }).scrollIntoViewIfNeeded()
+  await expect(row.getByRole('button', { name: '打开 AI 工作台' })).toBeInViewport({ ratio: 1 })
+  await page.setViewportSize(desktop)
   await row.getByRole('button', { name: '打开 AI 工作台', exact: true }).click()
   const workbench = page.getByRole('dialog', { name: 'AI 工作台' })
   await workbench.getByPlaceholder('例如：检查当前环境中可用的开发工具和版本').fill('检查开发工具')
@@ -357,6 +381,8 @@ test('agentenv submenus navigate all views and preserve workspace scope', async 
   for (const [, label] of views) await expect(sidebar.getByRole('button', { name: label, exact: true })).toHaveCount(0)
   await parent.click()
   await expect(parent).toHaveAttribute('aria-expanded', 'true')
+  await expect(sidebar.getByRole('button', { name: '运行时实例', exact: true })).toHaveCount(1)
+  await expect(sidebar.getByRole('button', { name: 'AI 工作环境', exact: true })).toHaveCount(0)
   await expect(page.getByTestId('agentenv-console').locator('.ant-segmented')).toHaveCount(0)
 
   for (const [view, label, testId] of views) {
@@ -411,7 +437,7 @@ test('LLM配置 opens directly and shows virtual keys for the selected environme
   await expect(view.getByRole('cell', { name: 'shop-provider', exact: true })).toBeVisible()
   await expect(view.getByText('key-env-a')).toBeVisible()
   await expect(view.getByRole('tab')).toHaveCount(0)
-  await view.getByRole('combobox').click()
+  await view.getByTitle('shop-web (env-a)').getByRole('combobox').click()
   await page.locator('.ant-select-dropdown:visible').getByText('shop-api (env-b)').click()
   await expect(view.getByText('key-env-b')).toBeVisible()
   await expect(view.getByText('key-env-a')).toHaveCount(0)
@@ -723,8 +749,7 @@ test('agentenv creates Multica environment with an integration credential refere
   await expect(agentenv).toHaveAttribute('aria-expanded', 'false')
   await agentenv.click()
   await sidebar.getByRole('button', { name: '运行时实例', exact: true }).click()
-  await page.getByRole('button', { name: '新建环境', exact: true }).click()
-  const createDialog = page.getByRole('dialog')
+  const createDialog = await openEnvironmentDialog(page, '创建运行时实例')
   await expect(createDialog).toContainText('创建运行时实例')
   await expect(createDialog.getByLabel('TTL（分钟）', { exact: true })).toHaveValue('10080')
   await createDialog.getByLabel('环境名称').fill('multica-credential-e2e')
@@ -1061,8 +1086,7 @@ test('agentenv manages a templateless environment, dynamic middleware, sharing, 
   })
 
   await login(page, `/control/agentenv/environments?${scope}`)
-  await page.getByRole('button', { name: '新建环境', exact: true }).click()
-  const createDialog = page.getByRole('dialog')
+  const createDialog = await openEnvironmentDialog(page, '创建运行时实例')
   const name = createDialog.getByLabel('环境名称')
   for (const invalid of ['mesh运行时', 'Mesh', '-mesh', 'mesh-', 'mesh_runtime', 'a'.repeat(64)]) {
     await name.fill(invalid)

@@ -41,6 +41,7 @@ export function EnvironmentResetDialog({ context, env, onClose }: Props) {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ['agentenv', 'environments'] })
+      void queryClient.invalidateQueries({ queryKey: ['agentenv', 'ai-environments', scope.cluster] })
       void queryClient.invalidateQueries({ queryKey: ['agentenv', 'environment-status'] })
     },
   })

@@ -1,7 +1,7 @@
 import { msg, useMessage } from '@/shell/i18n/messages'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Alert } from 'antd'
-import { Bot, Boxes, BrainCircuit, Database, KeyRound, LayoutTemplate, Network, Package, ScrollText, Sparkles, Wrench } from 'lucide-react'
+import { Bot, Boxes, BrainCircuit, Database, KeyRound, LayoutTemplate, Network, Package, ScrollText, Wrench } from 'lucide-react'
 import { useMemo, useSyncExternalStore } from 'react'
 import { AgentEnvConsole, type AgentEnvView } from './AgentEnvConsole'
 import { AgentEnvApi } from './domain/api'
@@ -25,14 +25,6 @@ const agentEnvViews: Array<{
     },
     icon: Boxes,
     order: 10,
-  },
-  {
-    view: 'ai-environments',
-    get label() {
-      return msg('AI 工作环境')
-    },
-    icon: Sparkles,
-    order: 15,
   },
   {
     view: 'templates',
@@ -100,10 +92,6 @@ const agentEnvViews: Array<{
   },
 ]
 
-function isAgentEnvView(value: string | undefined): value is AgentEnvView {
-  return agentEnvViews.some((item) => item.view === value)
-}
-
 /** A runtime selection can change the query without changing the route. */
 function useRouterLocation(ctx: Context): { path: string; query: string } {
   return useSyncExternalStore(
@@ -112,7 +100,7 @@ function useRouterLocation(ctx: Context): { path: string; query: string } {
   )
 }
 
-export function AgentEnvStandalonePage({ ctx, view }: { ctx: Context; view?: string }) {
+export function AgentEnvStandalonePage({ ctx, view }: { ctx: Context; view: AgentEnvView }) {
   const msg = useMessage()
 
   const auth = useAuthState()
@@ -128,9 +116,6 @@ export function AgentEnvStandalonePage({ ctx, view }: { ctx: Context; view?: str
   )
   if (!scope.cluster && view !== 'tool-source') {
     return <Alert type="warning" showIcon title={msg('请先选择集群')} description={msg('智能体环境控制台需要明确的目标集群。')} />
-  }
-  if (!isAgentEnvView(view)) {
-    return <Alert type="warning" showIcon title={msg('智能体环境页面不存在')} />
   }
   return (
     <AgentEnvConsole
@@ -189,28 +174,20 @@ export const agentenvPlugin: Plugin.Object<void> = {
         path,
         component: (navProps) => <NavItem navProps={navProps} path={path} label={item.label} icon={item.icon} />,
       })
+      // A catch-all page would match retired views before the router can redirect them.
+      ctx.ui.place('page', {
+        id: `agentenv-${item.view}-page`,
+        order: 90 + item.order / 10,
+        path,
+        area: 'workspace',
+        label: item.label,
+        showScope: item.view !== 'tool-source',
+        policy: { feature: 'agentenv' },
+        component: () => <AgentEnvStandalonePage ctx={ctx} view={item.view} />,
+      })
     }
 
-    ctx.ui.place('page', {
-      id: 'agentenv-tool-source-page',
-      order: 91,
-      path: `${AGENTENV_PATH}/tool-source`,
-      area: 'workspace',
-      label: '开发工具源',
-      showScope: false,
-      policy: { feature: 'agentenv' },
-      component: () => <AgentEnvStandalonePage ctx={ctx} view="tool-source" />,
-    })
-    ctx.ui.place('page', {
-      id: 'agentenv-page',
-      order: 92,
-      path: `${AGENTENV_PATH}/:view`,
-      area: 'workspace',
-      label: '智能体环境',
-      showScope: true,
-      policy: { feature: 'agentenv' },
-      component: (props) => <AgentEnvStandalonePage ctx={ctx} view={props.params.view} />,
-    })
     ctx.router.registerRedirect(AGENTENV_PATH, `${AGENTENV_PATH}/environments`)
+    ctx.router.registerRedirect(`${AGENTENV_PATH}/ai-environments`, `${AGENTENV_PATH}/environments`)
   },
 }
