@@ -282,8 +282,13 @@ describe('three-level session quick configurations', () => {
       environmentTargets: [envTarget],
     }
     const spec = buildUnifiedSpec({ ...draft, capabilities: [...draft.capabilities], tools: [...draft.tools] }, 'admin')
-    expect(ordinaryAgentEnvPreviewMatches(spec, { items: [], tools: [...tools] })).toBe(true)
-    expect(ordinaryAgentEnvPreviewMatches(spec, { items: [] })).toBe(true)
+    const preview = { items: [], tools: [...tools], selection: spec.selection }
+    expect(ordinaryAgentEnvPreviewMatches(spec, preview)).toBe(true)
+    expect(ordinaryAgentEnvPreviewMatches(spec, { items: [] })).toBe(false)
+    expect(
+      ordinaryAgentEnvPreviewMatches(spec, { ...preview, selection: { mode: 'Explicit', resources: [{ ...envTarget, uid: 'other' }] } }),
+    ).toBe(false)
+    expect(ordinaryAgentEnvPreviewMatches(spec, { ...preview, configuredTools: [...tools], tools: ['get_resource'] })).toBe(true)
     expect(ordinaryAgentEnvPreviewMatches(spec, { items: [], tools: tools.filter((tool) => tool !== 'project_create') })).toBe(false)
     expect(ordinaryAgentEnvPreviewMatches(spec, undefined)).toBe(false)
     expect(ordinaryAgentEnvPreviewMatches({ ...spec, agentEnvGateway: { scope: 'user', tools: ['env_list'] } }, { items: [] })).toBe(true)
@@ -668,6 +673,27 @@ describe('session permission rows and round trip', () => {
     const custom = rows.filter((row) => row.group === 'example.com' && row.kind === 'Deployment')
     expect(builtIn.map((row) => row.operation)).toEqual(['create', 'update', 'delete', 'get', 'list', 'scale', 'restart', 'set_image'])
     expect(custom.map((row) => row.operation)).toEqual(['create', 'update', 'delete', 'get', 'list'])
+  })
+
+  it('keeps read and runtime operations when the first permission switch builds an allowlist', () => {
+    const draft = emptySessionWizardDraft({ name: 'matrix', level: 'Project', quickConfig: 'custom' })
+    const rows = permissionRowsForDraft({
+      ...draft,
+      capabilities: ['environment'],
+      tools: ['project_list', 'app_env_get', 'app_list', 'pipeline_run_logs', 'browser_snapshot', 'middleware_reset_seed'],
+    })
+    expect(rows.map((r) => r.kind + '/' + r.operation)).toEqual(
+      expect.arrayContaining([
+        'AgentEnvironment/browser_snapshot',
+        'AgentEnvironment/middleware_reset_seed',
+        'AgentEnvironment/env_expose',
+        'PipelineRun/logs',
+        'PipelineRun/get',
+        'ProjectRepo/list',
+        'ApplicationEnvironment/get',
+        'ApplicationBlueprint/list',
+      ]),
+    )
   })
 
   it('uses the business resource kind groups for the AgentEnv business tools', () => {

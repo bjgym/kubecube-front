@@ -206,7 +206,7 @@ type AgentSessionWriteApproval = Omit<AgentSessionApproval, 'decisionTimeout' | 
 /** Null explicitly resets the TTL. Omission preserves it on a patch or rebuild. */
 type AgentSessionWriteSpec = Omit<AgentSessionUnifiedSpec, 'ttl' | 'approval'> & {
   ttl?: string | null
-  approval?: AgentSessionWriteApproval
+  approval?: AgentSessionWriteApproval | null
 }
 
 export interface AgentSessionCreateInput {
@@ -266,6 +266,8 @@ export interface AgentSessionPreviewPermission {
  * its fourth step.
  */
 export interface AgentSessionPreview {
+  selection?: AgentSessionSelection
+  configuredTools?: AgentTool[]
   items: AgentSessionPreviewItem[]
   permissions?: AgentSessionPreviewPermission[]
   agentEnvGateway?: AgentEnvGateway
