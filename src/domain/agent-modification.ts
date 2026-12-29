@@ -209,6 +209,12 @@ const MODIFICATION_REASON_ZH: Record<string, string> = {
   get 'the final approval claimed the one execution attempt'() {
     return msg('最终审批已占用唯一执行尝试，正在执行')
   },
+  get 'the approved call completed'() {
+    return msg('操作已执行')
+  },
+  get 'the approved call did not complete'() {
+    return msg('操作未完成')
+  },
   get 'the Kubernetes write was accepted; this does not claim rollout completion'() {
     return msg('Kubernetes 已接受写入，不代表滚动或就绪完成')
   },
