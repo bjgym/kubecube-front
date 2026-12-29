@@ -10,23 +10,27 @@ import {
   InputNumber,
   Modal,
   Popconfirm,
+  Popover,
   Segmented,
   Select,
   Space,
   Table,
   Tag,
+  Tooltip,
   Typography,
   message,
 } from 'antd'
-import { Link2, PlugZap, RefreshCw, Unplug } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Bot, Copy, ExternalLink, Link2, PlugZap, RefreshCw, Unplug } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { FitAddon } from '@xterm/addon-fit'
 import type { Terminal } from '@xterm/xterm'
+import { endpointPrimaryUrl, isReservedRuntimePort, normalizeEndpointUrl } from '../domain/baseline'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage, gitRepos } from '../domain/helpers'
 import { bootstrapFailure, gatewayTypeLabel, middlewareModeLabel } from '../domain/labels'
-import type { EnvironmentGitConfig, EnvironmentInstance, EnvironmentStatus, ExposedEndpoint } from '../domain/types'
+import type { EnvironmentGitConfig, EnvironmentInstance, EnvironmentStatus, ExposedEndpoint, ExposedEndpointStatus } from '../domain/types'
 import { DynamicMiddlewaresPanel } from './DynamicMiddlewaresPanel'
+import { LocalAgentConnectModal } from './LocalAgentConnectModal'
 import { StateBlock } from './StateBlock'
 import { ToolchainStatusPanel, environmentSupportsToolchain } from './ToolchainStatusPanel'
 import { Panel, PanelBody, PanelToolbar, Section, SectionTitle } from '@/shell/components/primitives.tsx'
@@ -57,6 +61,7 @@ export function EnvironmentInspector({
   const queryClient = useQueryClient()
   const [panel, setPanel] = useState<InspectorPanel>('overview')
   const [exposeError, setExposeError] = useState('')
+  const [localAgentOpen, setLocalAgentOpen] = useState(false)
   const [form] = Form.useForm<ExposeFormValues>()
   const status = useQuery({
     queryKey: ['agentenv', 'environment-status', env?.id],
@@ -101,13 +106,30 @@ export function EnvironmentInspector({
       size="min(1040px, 96vw)"
       destroyOnHidden
       title={env ? msg('环境详情：{{0}}', env.name) : msg('环境详情')}
+      extra={
+        env ? (
+          <Button size="small" icon={<Bot size={14} />} onClick={() => setLocalAgentOpen(true)}>
+            {msg('本地 Agent 接入')}
+          </Button>
+        ) : null
+      }
       onClose={() => {
         setPanel('overview')
         setExposeError('')
+        setLocalAgentOpen(false)
         form.resetFields()
         onClose()
       }}
     >
+      {env && localAgentOpen ? (
+        <LocalAgentConnectModal
+          key={env.id}
+          open
+          env={statusData?.environment ?? env}
+          context={context}
+          onClose={() => setLocalAgentOpen(false)}
+        />
+      ) : null}
       <StateBlock loading={status.isLoading} error={status.error} minHeight={260}>
         {statusData ? (
           <div className="grid min-w-0 gap-3">
@@ -180,6 +202,54 @@ export function EnvironmentInspector({
   )
 }
 
+function endpointExternalUrls(endpoint: ExposedEndpoint): string[] {
+  const values = [...(Array.isArray(endpoint.urls) ? endpoint.urls : []), ...(Array.isArray(endpoint.addresses) ? endpoint.addresses : [])]
+    .map((value) => value?.trim())
+    .filter((value): value is string => Boolean(value))
+    .map(normalizeEndpointUrl)
+    .filter(Boolean)
+  return [...new Set(values)]
+}
+
+function EndpointStatusTags({ status }: { status?: ExposedEndpointStatus }) {
+  const msg = useMessage()
+  if (!status) return <Typography.Text type="secondary">-</Typography.Text>
+  let targetTag: ReactNode
+  switch (status.target_state) {
+    case 'pod_reachable':
+      targetTag = <Tag color="success">{msg('服务就绪 (0.0.0.0)')}</Tag>
+      break
+    case 'loopback_only':
+      targetTag = (
+        <Tooltip title={msg('envd 已自动桥接回环端口，外部可直接访问。')}>
+          <Tag color="success">{msg('服务就绪 (127.0.0.1 已桥接)')}</Tag>
+        </Tooltip>
+      )
+      break
+    case 'not_listening':
+      targetTag = (
+        <Tooltip title={msg('网关已开通，但容器内暂无进程监听该端口，请先启动服务。')}>
+          <Tag color="warning">{msg('端口未监听')}</Tag>
+        </Tooltip>
+      )
+      break
+    case 'middleware_live':
+      targetTag = <Tag color="success">{msg('中间件存活')}</Tag>
+      break
+    case 'middleware_down':
+      targetTag = <Tag color="error">{msg('中间件异常')}</Tag>
+      break
+    default:
+      targetTag = status.target_state ? <Tag>{status.target_state}</Tag> : null
+  }
+  return (
+    <Space size={[4, 4]} wrap>
+      <Tag color={status.gateway_ready ? 'success' : 'processing'}>{status.gateway_ready ? msg('网关就绪') : msg('网关启动中')}</Tag>
+      {targetTag}
+    </Space>
+  )
+}
+
 function OverviewPanel({
   context,
   status,
@@ -217,6 +287,15 @@ function OverviewPanel({
   const effective = gitRepos(status.git)
   const target = Form.useWatch('target_type', form)
   const dedicated = status.middlewares?.filter((item) => item.mode === 'dedicated') ?? []
+  const endpointStatuses = new Map((status.endpoints ?? []).map((item) => [item.id, item]))
+  const copyAddress = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value)
+      void message.success(msg('已复制'))
+    } catch {
+      void message.error(msg('复制失败，请手动选择文本复制'))
+    }
+  }
   return (
     <>
       {failure ? <Alert type="error" showIcon title={msg('初始化失败')} description={failure} /> : null}
@@ -357,8 +436,15 @@ function OverviewPanel({
                         {
                           required: true,
                           validator: async (_, value) => {
-                            if (!/^\d+$/.test(value || '') || Number(value) < 1 || Number(value) > 65535)
-                              throw new Error(msg('端口须为 1–65535 的整数'))
+                            const port = Number(value)
+                            if (!/^\d+$/.test(value || '') || port < 1 || port > 65535) throw new Error(msg('端口须为 1–65535 的整数'))
+                            if (isReservedRuntimePort(port))
+                              throw new Error(
+                                msg(
+                                  '端口 {{0}} 为平台保留端口，请更换其他端口（保留 18080/18081/18082/6080/5900/9222 及 28000–28999）',
+                                  value,
+                                ),
+                              )
                           },
                         },
                       ]
@@ -397,7 +483,12 @@ function OverviewPanel({
               <Form.Item noStyle shouldUpdate={(prev, next) => prev.gateway_type !== next.gateway_type}>
                 {({ getFieldValue }) =>
                   getFieldValue('gateway_type') === 'ingress' ? (
-                    <Form.Item name="ingress_host" label="Ingress Host" rules={[{ required: true, message: msg('请输入 Ingress Host') }]}>
+                    <Form.Item
+                      name="ingress_host"
+                      label="Ingress Host"
+                      extra={msg('需将域名解析到集群 Ingress 入口地址。')}
+                      rules={[{ required: true, message: msg('请输入 Ingress Host') }]}
+                    >
                       <Input className="w-48" placeholder="preview.example.com" />
                     </Form.Item>
                   ) : null
@@ -416,6 +507,7 @@ function OverviewPanel({
               pagination={false}
               dataSource={status.environment.exposed_endpoints ?? []}
               locale={{ emptyText: msg('暂无暴露端口') }}
+              scroll={{ x: 1060 }}
               columns={[
                 { title: 'ID', dataIndex: 'id', width: 130, render: (value: string) => <span className="font-mono">{value}</span> },
                 { title: msg('目标'), dataIndex: 'target', width: 140 },
@@ -424,8 +516,75 @@ function OverviewPanel({
                 {
                   title: msg('外部地址'),
                   dataIndex: 'addresses',
-                  minWidth: 220,
-                  render: (addresses: string[]) => <span className="font-mono">{addresses?.join(', ') || '-'}</span>,
+                  minWidth: 260,
+                  render: (_addresses: string[], row) => {
+                    const externalUrls = endpointExternalUrls(row)
+                    const matchedPrimary = endpointPrimaryUrl(row, window.location.hostname)
+                    const primaryUrl = externalUrls.includes(matchedPrimary) ? matchedPrimary : externalUrls[0] || ''
+                    const otherUrls = primaryUrl ? externalUrls.filter((url) => url !== primaryUrl) : []
+                    if (!primaryUrl) return <Typography.Text type="secondary">-</Typography.Text>
+                    return (
+                      <div className="grid gap-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono break-all">{primaryUrl}</span>
+                          {otherUrls.length ? (
+                            <Popover
+                              trigger="click"
+                              title={msg('其他节点地址')}
+                              content={
+                                <div className="grid gap-1">
+                                  {otherUrls.map((url) => (
+                                    <div key={url} className="flex items-center justify-between gap-2">
+                                      <span className="font-mono text-xs break-all">{url}</span>
+                                      <Button
+                                        size="small"
+                                        type="text"
+                                        icon={<Copy size={12} />}
+                                        aria-label={msg('复制 {{0}}', url)}
+                                        onClick={() => void copyAddress(url)}
+                                      />
+                                    </div>
+                                  ))}
+                                </div>
+                              }
+                            >
+                              <Button size="small" type="link" className="!px-0">
+                                {msg('其他节点 ({{0}})', otherUrls.length)}
+                              </Button>
+                            </Popover>
+                          ) : null}
+                        </div>
+                        <Space size={4}>
+                          <Button
+                            size="small"
+                            type="link"
+                            className="!px-0"
+                            href={primaryUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            icon={<ExternalLink size={13} />}
+                          >
+                            {msg('新标签页打开')}
+                          </Button>
+                          <Tooltip title={msg('复制')}>
+                            <Button
+                              size="small"
+                              type="text"
+                              icon={<Copy size={13} />}
+                              aria-label={msg('复制')}
+                              onClick={() => void copyAddress(primaryUrl)}
+                            />
+                          </Tooltip>
+                        </Space>
+                      </div>
+                    )
+                  },
+                },
+                {
+                  title: msg('状态'),
+                  key: 'status',
+                  width: 230,
+                  render: (_value, row) => <EndpointStatusTags status={row.id ? endpointStatuses.get(row.id) : undefined} />,
                 },
                 {
                   title: msg('操作'),

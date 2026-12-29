@@ -572,8 +572,14 @@ export class AgentEnvApi {
     return this.request('GET', `/v1/mcp-gateway/tokens${query}`, undefined, options)
   }
 
-  createMCPGatewayToken(payload: CreateMCPGatewayTokenPayload): Promise<MCPGatewayToken> {
-    return this.request('POST', '/v1/mcp-gateway/tokens', payload)
+  createMCPGatewayToken(payload: CreateMCPGatewayTokenPayload & { scope_type: 'env_external' }): Promise<MCPGatewayToken<'env_external'>>
+  createMCPGatewayToken(payload: CreateMCPGatewayTokenPayload): Promise<MCPGatewayToken>
+  createMCPGatewayToken(payload: CreateMCPGatewayTokenPayload): Promise<MCPGatewayToken | MCPGatewayToken<'env_external'>> {
+    return this.request<MCPGatewayToken | MCPGatewayToken<'env_external'>>('POST', '/v1/mcp-gateway/tokens', payload)
+  }
+
+  gatewayCACertUrl(): string {
+    return `${this.base}/v1/mcp-gateway/ca.crt`
   }
 
   revokeMCPGatewayToken(id: string): Promise<void> {

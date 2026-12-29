@@ -2,6 +2,10 @@
 
 - Restore session approval defaults, decision timeouts and resource rules in the policy page alongside change approval counts.
 
+# Frontend image v1.3.20-amd64
+
+- Use one session wizard, batch approval rules and explicit AI connection. Preserve approval settings on clone and rebuild.
+
 # V2.0.0
 
 ## Fix
