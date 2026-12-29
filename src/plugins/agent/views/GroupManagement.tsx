@@ -6,6 +6,7 @@ import { useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import { isBaselinePermission } from '@/domain/agent-permission'
 import type { AgentPermission, ResourceGroup } from '@/types/agent'
+import type { AgentSessionUnified } from '@/types/agent-session-unified'
 import { userFacingError } from '../../shared'
 import { useAgentAccess } from '../use-access'
 
@@ -30,15 +31,27 @@ function isRetiredGrant(permission: AgentPermission) {
 
 // The member list is scoped to the caller's visibility. Require an independent
 // empty inventory from the controller as well, including its observed identity.
+function sessionBelongsToGroup(session: AgentSessionUnified, group: { name: string; namespace: string; uid?: string; cluster: string }) {
+  const scope = session.spec.scope
+  if (scope && scope.kind && scope.kind !== 'ResourceGroup') return false
+  const ref = scope?.kind === 'ResourceGroup' ? scope.ref : session.spec.groupRef
+  if (!ref || ref.name !== group.name) return false
+  if (group.uid && ref.uid && ref.uid !== group.uid) return false
+  if (ref.namespace && ref.namespace !== group.namespace) return false
+  if (ref.cluster && ref.cluster !== group.cluster) return false
+  return true
+}
+
 async function inspectDeletion({ api, group, cluster, restricted }: GroupManagementProps) {
   const { name, namespace, uid } = group.metadata
   if (!namespace || !uid || !cluster) throw new Error(msg('资源组标识不完整，请刷新后重试。'))
-  const [members, sessions, permissions, network] = await Promise.all([
+  const [members, sessionList, permissions, network] = await Promise.all([
     api.listMembers(namespace, name, cluster),
-    api.listSessions(namespace, name, cluster),
+    api.listAgentSessions({ scope: 'ResourceGroup', cluster, namespace }),
     restricted ? null : api.listAgentPermissions(namespace),
     restricted ? null : api.getSandboxNetworkPolicy(namespace, name, cluster),
   ])
+  const sessions = sessionList.items.filter((session) => sessionBelongsToGroup(session, { name, namespace, uid, cluster }))
   // Read identity last. Listing members may involve a slow namespace scan.
   const current = await api.getResourceGroup(namespace, name, cluster)
   if (
@@ -58,7 +71,7 @@ async function inspectDeletion({ api, group, cluster, restricted }: GroupManagem
   if (
     members.counts.declared !== members.declared.length ||
     members.counts.derived !== members.derived.length ||
-    sessions.total !== sessions.items.length ||
+    sessionList.total !== sessionList.items.length ||
     (permissions && permissions.total !== permissions.items.length)
   ) {
     throw new Error(msg('关联清单不完整，无法确认删除影响。'))
@@ -71,12 +84,12 @@ async function inspectDeletion({ api, group, cluster, restricted }: GroupManagem
   })
   // A terminal session still reserves its name. Rebuilding it and carrying
   // over its approval settings requires the original group's UID.
-  const rebuildable = sessions.items.filter(({ status }) => status?.phase === 'Revoked' || status?.phase === 'Expired').length
+  const rebuildable = sessions.filter(({ status }) => status?.phase === 'Revoked' || status?.phase === 'Expired').length
   const releases = current.spec.helmBindings?.length
   const blockers = [
     count && msg('{{0}} 项组内资源', count),
-    sessions.total &&
-      msg('{{0}} 条会话记录{{1}}', sessions.total, rebuildable ? msg('（其中 {{0}} 条已结束，删除后无法按原名重建）', rebuildable) : ''),
+    sessions.length &&
+      msg('{{0}} 条会话记录{{1}}', sessions.length, rebuildable ? msg('（其中 {{0}} 条已结束，删除后无法按原名重建）', rebuildable) : ''),
     grants.length &&
       msg('{{0}} 条组授权{{1}}', grants.length, grants.some(isBaselinePermission) ? msg('（含可被同名组接管的默认授权）') : ''),
     releases && msg('{{0}} 个 Helm 关联', releases),

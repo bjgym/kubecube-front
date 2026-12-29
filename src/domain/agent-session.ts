@@ -1,53 +1,17 @@
 import { msg } from '@/shell/i18n/messages'
-import type { SessionInput } from '@/api/agent'
 import type { AgentPermissionInput } from '@/api/agent'
-import type { AgentSession } from '@/types/agent'
 import type { AgentSessionUnified } from '@/types/agent-session-unified'
 import { agentReadTools } from '@/types/agent'
 
 /**
- * The session and permission inputs the dialogs must collect.
+ * The permission inputs the dialogs must collect.
  *
- * `SessionInput` carries an owning client and a sandbox TTL; `AgentPermissionInput`
- * carries an effect (Allow or Deny), a TTL and a narrowed kind list. The API
- * layers implement all of them and the dialogs asked for a name, a mode, a
- * namespace list and a kind list -- so a Deny grant, a bounded authorisation and
- * a session with an expiry could not be created from the console at all.
+ * `AgentPermissionInput` carries an effect (Allow or Deny), a TTL and a
+ * narrowed kind list. The API layers implement all of them and the dialogs
+ * asked for a name, a mode, a namespace list and a kind list -- so a Deny
+ * grant, a bounded authorisation and a session with an expiry could not be
+ * created from the console at all.
  */
-
-/** The modes a session can run in, with the words the console shows. */
-export const SESSION_MODES: Array<{ value: SessionInput['mode']; label: string; hint: string }> = [
-  {
-    value: 'readonly',
-    get label() {
-      return msg('读取与申请')
-    },
-    get hint() {
-      return msg('会话可以读取对象、事件和日志，可提交权限申请或变更单，不能直接写入')
-    },
-  },
-  {
-    value: 'sandbox',
-    get label() {
-      return msg('沙箱')
-    },
-    get hint() {
-      return msg('会话可以在沙箱内写入，产出走变更单')
-    },
-  },
-]
-
-/**
- * The console word for one session mode.
- *
- * A restricted workspace offers the readonly mode without its proposal and
- * approval paths, so the mode keeps the narrower 只读 word there.
- */
-export function sessionModeLabel(mode: string | undefined, restricted = false): string {
-  if (mode === 'sandbox') return msg('沙箱')
-  if (mode === 'readonly' || !mode) return restricted ? msg('只读') : msg('读取与申请')
-  return mode
-}
 
 /** The lifecycle phases a session row can carry. */
 export const SESSION_PHASE_LABELS: Record<string, string> = {
@@ -67,22 +31,6 @@ export const SESSION_PHASE_LABELS: Record<string, string> = {
 
 export function sessionPhaseLabel(phase: string | undefined): string {
   return (phase && SESSION_PHASE_LABELS[phase]) || phase || msg('等待中')
-}
-
-/**
- * The modes one workspace offers.
- *
- * A namespace-grain workspace has no sandbox namespace and no member-side write
- * webhook, so its session dialog offers readonly only; a group defaulting to
- * sandbox appears there only as a value the caller has to override.
- */
-export function sessionModesFor(restricted = false): Array<{ value: SessionInput['mode']; label: string; hint: string }> {
-  if (!restricted) return [...SESSION_MODES]
-  return SESSION_MODES.filter((mode) => mode.value === 'readonly').map((mode) => ({
-    ...mode,
-    label: sessionModeLabel(mode.value, true),
-    hint: msg('受限工作空间只能读取对象、事件和日志，不能直接写入，也不提供申请与审批'),
-  }))
 }
 
 /** The durations the TTL fields offer, as the duration strings the API takes. */
@@ -136,7 +84,7 @@ export function sessionTtlLabel(ttl?: string) {
 }
 
 /** A group limit added after creation can shorten a permanent session. */
-export function sessionLifetime(session: AgentSession | AgentSessionUnified) {
+export function sessionLifetime(session: AgentSessionUnified) {
   const permanent = session.status?.conditions?.find((condition) => condition.type === 'Permanent')
   if (session.spec.ttl === PERMANENT_SESSION_TTL) {
     if (permanent?.status === 'False') return { label: msg('资源组限制'), expiresAt: session.status?.expiresAt }
@@ -191,26 +139,6 @@ export function ttlProblem(value: string, field = msg('有效期')): string | nu
   return msg('{{0}}请写成 30m、8h、24h 这样的时长，或留空表示不限制', field)
 }
 
-/** The session input a dialog describes. */
-export function sessionInput(form: { name: string; mode: SessionInput['mode']; client?: string; ttl?: string }): SessionInput | null {
-  const name = form.name.trim()
-  if (!name) return null
-  if (!validTtl(form.ttl || '')) return null
-  return {
-    name,
-    mode: form.mode,
-    ...(form.client?.trim() ? { client: form.client.trim() } : {}),
-    ...(form.ttl?.trim() ? { ttl: form.ttl.trim() } : {}),
-  }
-}
-
-/** Why a session form cannot be submitted, or null. */
-export function sessionProblem(form: { name: string; mode: SessionInput['mode']; client?: string; ttl?: string }): string | null {
-  if (!form.name.trim()) return msg('请填写会话名称')
-  if (!/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(form.name.trim())) return msg('会话名称请使用小写字母、数字或中划线')
-  return ttlProblem(form.ttl || '')
-}
-
 /**
  * The name a clone suggests before the operator edits it.
  *
@@ -229,42 +157,6 @@ export function suggestCloneSessionName(sourceName: string, existingNames: reado
     if (!taken.has(candidate)) return candidate
   }
   return `${base.slice(0, 50)}-${Date.now().toString(36)}`
-}
-
-/**
- * Why a session cannot be connected to an AI client yet, or null when it can.
- *
- * Token issuance is only legal for a Ready session. Saying "wait for Ready" on
- * an expired or revoked row hides the real answer — those sessions can never
- * become Ready again, so the operator has to create a new one.
- */
-export function sessionConnectBlockedReason(phase: string | undefined): string | null {
-  if (phase === 'Ready') return null
-  if (phase === 'Pending') return msg('会话还在准备中，就绪后才能接入 AI')
-  if (phase === 'Expired') return msg('会话已过期，不能再签发令牌；请新建会话')
-  if (phase === 'Revoked') return msg('会话已撤销，不能接入；请新建会话')
-  return msg('只有就绪的会话可以接入 AI')
-}
-
-/** True for a phase that can never become usable again. */
-export function isSessionTerminal(phase: string | undefined): boolean {
-  return phase === 'Expired' || phase === 'Revoked'
-}
-
-/**
- * Splits a group's session records into what can still be used and what the
- * console keeps in its recycle bin. The API returns both; the panel shows active
- * records first and moves revoked/expired records to a separate view instead of
- * mixing records that can no longer connect into the current list.
- */
-export function sessionBucketsOf(items: readonly AgentSession[]): { active: AgentSession[]; trashed: AgentSession[] } {
-  const active: AgentSession[] = []
-  const trashed: AgentSession[] = []
-  for (const item of items) {
-    if (isSessionTerminal(item.status?.phase)) trashed.push(item)
-    else active.push(item)
-  }
-  return { active, trashed }
 }
 
 /** The two effects an authorisation can carry. */

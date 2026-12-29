@@ -17,7 +17,7 @@ export function GatewaySummary({ gateway }: { gateway: AgentEnvGateway }) {
       <Alert
         showIcon
         type={changes.length ? 'warning' : 'info'}
-        title={msg('网关按白名单直接执行，不逐次审批。每次调用仍会检查目标范围和访问权限。')}
+        title={msg('环境 Shell、文件、浏览器等操作沿用会话审批规则；其他网关专属工具按白名单授权。每次调用仍会检查目标范围和访问权限。')}
         description={
           changes.length ? msg('以下工具可能修改或删除数据、执行命令或开放访问：') + changes.map(toolLabel).join(msg('、')) : undefined
         }
@@ -33,6 +33,7 @@ export function SessionGateway({
   error,
   onRetry,
   canManage,
+  locked = false,
   migration,
   onChange,
 }: {
@@ -42,21 +43,25 @@ export function SessionGateway({
   error?: string
   onRetry: () => void
   canManage: boolean
+  /** Editing keeps the gateway delegation fixed; only session policy is editable. */
+  locked?: boolean
   migration?: AgentEnvGateway
   onChange: (updated: AgentEnvGateway) => void
 }) {
   const msg = useMessage()
 
+  const lockedByMigration = Boolean(migration)
+  const fixed = locked || lockedByMigration
   const choices = migration?.tools.length ? catalogue.filter((tool) => migration.tools.includes(tool)) : catalogue
   const options = (read: boolean) =>
     choices.filter((name) => readOnlyTool(name) === read).map((value) => ({ value, label: toolLabel(value) }))
   return (
-    <div className="grid gap-3" data-test="wizard-step-config">
+    <div className="grid gap-3" data-test="wizard-gateway-config">
       <Typography.Text strong>{msg('网关使用场景')}</Typography.Text>
       <Segmented
         block
         value={gateway.scope}
-        disabled={Boolean(migration)}
+        disabled={fixed}
         options={Object.entries(GATEWAY_SCOPE_LABELS).map(([value, label]) => ({ value, label, disabled: value === 'ci' && !canManage }))}
         onChange={(value) => onChange({ scope: value as AgentEnvGateway['scope'], tools: [] })}
       />
@@ -71,7 +76,7 @@ export function SessionGateway({
         <Input
           aria-label={msg('固定环境 ID')}
           placeholder={msg('填写运行时实例的环境 ID')}
-          disabled={Boolean(migration)}
+          disabled={fixed}
           value={gateway.environmentID || ''}
           onChange={(event) => onChange({ ...gateway, environmentID: event.target.value.trim() })}
         />
@@ -94,6 +99,7 @@ export function SessionGateway({
         aria-label={msg('网关工具白名单')}
         allowClear
         loading={loading}
+        disabled={locked}
         showSearch={{ optionFilterProp: 'label' }}
         placeholder={msg('按名称或操作搜索，至少选择一项')}
         value={gateway.tools}
@@ -104,10 +110,14 @@ export function SessionGateway({
         onChange={(tools: string[]) => onChange({ ...gateway, tools })}
       />
       <div className="flex flex-wrap gap-2">
-        <Button size="small" disabled={!choices.length} onClick={() => onChange({ ...gateway, tools: choices.filter(readOnlyTool) })}>
+        <Button
+          size="small"
+          disabled={locked || !choices.length}
+          onClick={() => onChange({ ...gateway, tools: choices.filter(readOnlyTool) })}
+        >
           {msg('仅选全部只读工具')}
         </Button>
-        <Button size="small" danger disabled={!choices.length} onClick={() => onChange({ ...gateway, tools: [...choices] })}>
+        <Button size="small" danger disabled={locked || !choices.length} onClick={() => onChange({ ...gateway, tools: [...choices] })}>
           {msg('选中当前全部工具（含写入）')}
         </Button>
       </div>

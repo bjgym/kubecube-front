@@ -4,6 +4,7 @@ import { agentApi, sessionPreviewOf, toAgentList } from '@/api/agent'
 import { canAccessResource } from '@/api/auth'
 import { mockAdapter } from '@/api/mock/adapter'
 import { agentPermissionRequests } from '@/api/mock/fixtures'
+import type { AgentSessionCreateInput } from '@/types/agent-session-unified'
 
 const originalAdapter = http.defaults.adapter
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -157,9 +158,9 @@ describe('agent API contract', () => {
     expect(groups.items.map((group) => group.metadata.name)).toContain('shop-web')
     expect(groups.items[0]?.status?.groupUID).toBeTruthy()
 
-    const sessions = await agentApi.listSessions('online-shop', 'shop-web')
+    const sessions = await agentApi.listAgentSessions({ scope: 'ResourceGroup', namespace: 'online-shop', cluster: 'production-shanghai' })
     expect(sessions.total).toBe(2)
-    expect(sessions.items.map((session) => session.spec.mode).sort()).toEqual(['readonly', 'sandbox'])
+    expect(sessions.items.map((session) => session.metadata.name).sort()).toEqual(['sess-group-env-dev', 'sess-group-old'])
 
     const permissions = await agentApi.listAgentPermissions()
     const absorbed = permissions.items.find((permission) => permission.metadata.name === 'perm-shop-label')
@@ -203,10 +204,8 @@ describe('agent API contract', () => {
     expect(members.declared.find((member) => member.name === 'env-shop-web-prod')?.environmentName).toBe('在线商城生产环境')
     expect(members.derived.map((member) => member.name)).toContain('shop-web')
 
-    const sessions = await agentApi.listSessions('online-shop', 'shop-web', 'production-shanghai')
-    expect(sessions.items.map((session) => session.metadata.name)).toEqual(
-      expect.arrayContaining(['sess-audit-readonly', 'sess-sandbox-deploy']),
-    )
+    const sessions = await agentApi.listAgentSessions({ scope: 'ResourceGroup', namespace: 'online-shop', cluster: 'production-shanghai' })
+    expect(sessions.items.map((session) => session.metadata.name)).toEqual(expect.arrayContaining(['sess-group-env-dev', 'sess-group-old']))
     const ready = await agentApi.getSession('online-shop', 'sess-audit-readonly', 'production-shanghai')
     expect(ready.status?.phase).toBe('Ready')
 
@@ -321,7 +320,21 @@ describe('agent API contract', () => {
 
   it('creates a session with 202 and no token, then issues the token once it is Ready', async () => {
     const name = `sess-contract-${Date.now().toString(36)}`
-    const created = await agentApi.createSession('online-shop', 'shop-web', { name, mode: 'readonly', client: 'vitest' })
+    const created = await agentApi.createAgentSession({
+      name,
+      namespace: 'online-shop',
+      cluster: 'production-shanghai',
+      spec: {
+        owner: { user: 'admin', client: 'vitest' },
+        scope: {
+          kind: 'ResourceGroup',
+          ref: { name: 'shop-web', namespace: 'online-shop', cluster: 'production-shanghai', uid: 'rg-shop-web-7f1c4a62' },
+        },
+        selection: { mode: 'All' },
+        capabilities: ['kubernetes'],
+        tools: ['list_resources'],
+      },
+    })
     expect(created.metadata.name).toBe(name)
     expect(created.status?.phase).toBe('Pending')
     expect(created).not.toHaveProperty('token')
@@ -611,38 +624,39 @@ describe('namespace-grain agent workspaces', () => {
 
   it('creates, lists, reads, connects and revokes readonly sessions in a grain group', async () => {
     const sessionName = `grain-session-${Date.now().toString(36)}`
-
-    // Sandbox mode, a sandbox TTL and write tools are all refused explicitly.
-    await expect(
-      agentApi.createSession(grainNamespace, 'vendor-portal', { name: `${sessionName}-sandbox`, mode: 'sandbox' }, grainCluster),
-    ).rejects.toMatchObject({ status: 400 })
-    await expect(
-      agentApi.createSession(grainNamespace, 'vendor-portal', { name: `${sessionName}-ttl`, mode: 'readonly', ttl: '1h' }, grainCluster),
-    ).rejects.toMatchObject({ status: 400 })
-    await expect(
-      request({
-        url: '/api/v1/cube/resourcegroups/vendor-prod/vendor-portal/sessions',
-        method: 'POST',
-        params: { cluster: grainCluster },
-        data: {
-          apiVersion: 'app.kubecube.io/v1',
-          kind: 'AgentSession',
-          metadata: { name: `${sessionName}-tools`, namespace: grainNamespace },
-          spec: { mode: 'readonly', tools: ['sandbox_apply'] },
+    const scope = {
+      kind: 'ResourceGroup' as const,
+      ref: {
+        name: 'vendor-portal',
+        uid: 'rg-vendor-portal-4c8e1d27',
+        cluster: grainCluster,
+        namespace: grainNamespace,
+      },
+    }
+    const create = (name: string, overrides: Partial<AgentSessionCreateInput['spec']> = {}) =>
+      agentApi.createAgentSession({
+        name,
+        namespace: grainNamespace,
+        cluster: grainCluster,
+        spec: {
+          owner: { user: 'admin', client: 'vitest' },
+          scope,
+          selection: { mode: 'All' },
+          capabilities: ['kubernetes'],
+          tools: ['list_group_resources'],
+          ...overrides,
         },
-      }),
-    ).rejects.toMatchObject({ status: 400 })
+      })
 
-    const created = await agentApi.createSession(
-      grainNamespace,
-      'vendor-portal',
-      { name: sessionName, mode: 'readonly', client: 'vitest' },
-      grainCluster,
-    )
+    // Sandbox, a sandbox TTL and write tools are all refused explicitly.
+    await expect(create(`${sessionName}-sandbox`, { sandbox: { enabled: true } })).rejects.toMatchObject({ status: 400 })
+    await expect(create(`${sessionName}-ttl`, { sandbox: { enabled: true, ttl: '1h' } })).rejects.toMatchObject({ status: 400 })
+    await expect(create(`${sessionName}-tools`, { tools: ['sandbox_apply'] })).rejects.toMatchObject({ status: 400 })
+
+    const created = await create(sessionName)
     expect(created.metadata.name).toBe(sessionName)
     expect(created.metadata.namespace).toBe(grainNamespace)
-    expect(created.spec.groupRef).toMatchObject({ cluster: grainCluster, namespace: grainNamespace })
-    expect(created.spec.mode).toBe('readonly')
+    expect(created.spec.scope).toMatchObject({ kind: 'ResourceGroup', ref: scope.ref })
     expect(created.spec.sandbox).toBeUndefined()
     expect(created.status?.phase).toBe('Pending')
     await expect(agentApi.getSession(grainNamespace, sessionName)).rejects.toMatchObject({ status: 404 })
@@ -656,12 +670,10 @@ describe('namespace-grain agent workspaces', () => {
     // The same logical namespace under another cluster cannot read it.
     await expect(agentApi.getSession(grainNamespace, sessionName, 'production-shanghai')).rejects.toMatchObject({ status: 404 })
 
-    const listed = await agentApi.listSessions(grainNamespace, 'vendor-portal', grainCluster)
+    const listed = await agentApi.listAgentSessions({ scope: 'ResourceGroup', namespace: grainNamespace, cluster: grainCluster })
     const row = listed.items.find((session) => session.metadata.name === sessionName)
     expect(row?.metadata.namespace).toBe(grainNamespace)
-    expect(row?.spec.groupRef.namespace).toBe(grainNamespace)
-    expect(row?.spec.groupRef.cluster).toBe(grainCluster)
-    expect(row?.spec.mode).toBe('readonly')
+    expect(row?.spec.scope).toMatchObject({ kind: 'ResourceGroup', ref: scope.ref })
 
     const issued = await agentApi.issueSessionToken(grainNamespace, sessionName, grainCluster)
     expect(issued.token).toMatch(/^mcp_/)

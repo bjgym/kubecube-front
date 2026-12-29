@@ -123,7 +123,6 @@ export interface AgentSessionUnifiedSpec {
   scope?: AgentSessionScope
   /** Legacy compatibility field; a new session writes `scope`. */
   groupRef?: AgentGroupRef
-  mode?: 'readonly' | 'sandbox'
   selection?: AgentSessionSelection
   capabilities?: AgentSessionCapability[]
   environmentCapabilities?: AgentEnvironmentCapability[]

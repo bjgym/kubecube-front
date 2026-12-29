@@ -580,6 +580,8 @@ const REQUEST_TOOLS: AgentTool[] = [
   'request_delete_workload',
 ]
 
+const DIRECT_TOOLS: AgentTool[] = ['resource_apply', 'resource_delete', 'pod_exec']
+
 const HELM_TOOLS: AgentTool[] = [
   'list_chart_versions',
   'helm_list_releases',
@@ -766,18 +768,17 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
       return msg('日常运维')
     },
     get description() {
-      return msg('仅预设 Deployment 扩缩容免审批。StatefulSet 按审批规则处理。')
+      return msg('仅预设 Deployment 扩缩容免审批。其余操作按审批规则处理，具体权限与执行资格仍由授权决定。')
     },
-    levels: ['ResourceGroup'],
+    levels: ['Tenant', 'Project', 'ResourceGroup'],
     selectionMode: 'All',
     capabilities: ['kubernetes', 'environment'],
     environmentCapabilities: defaultEnvironmentCapabilities(),
-    tools: [...READ_TOOLS, ...RECEIPT_TOOLS, 'request_permission', ...REQUEST_TOOLS, 'agent_environment'],
+    tools: [...READ_TOOLS, ...RECEIPT_TOOLS, 'request_permission', ...REQUEST_TOOLS, ...DIRECT_TOOLS, 'agent_environment'],
     approval: {
       kindRules: [
         { kind: 'Deployment', operations: ['scale'], action: 'Auto' },
         ...denyDeleteRules(['Deployment', 'StatefulSet', 'DaemonSet', 'Service', 'ConfigMap', 'Pod', 'AgentEnvironment']),
-        { kind: 'Pod', operations: ['exec'], action: 'Deny' },
       ],
     },
   },
@@ -825,14 +826,14 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
       return msg('智能体环境网关')
     },
     get description() {
-      return msg('按工具授权环境、工程、应用和流水线操作。授权通过后直接执行，不逐次审批。')
+      return msg('按工具授权环境、工程、应用和流水线操作；环境 Shell、文件与浏览器等操作沿用会话审批规则。')
     },
     levels: ['Tenant', 'Project'],
     selectionMode: 'All',
     capabilities: ['environment'],
     environmentCapabilities: [],
     tools: ['list_permissions'],
-    approval: { defaultAction: 'Auto' },
+    approval: {},
   },
   {
     id: 'helm',
@@ -959,7 +960,7 @@ export function applyQuickConfig(draft: SessionWizardDraft, id: AgentQuickConfig
     sandboxEnabled: config.capabilities.includes('sandbox'),
     sandboxTtl: config.capabilities.includes('sandbox') ? draft.sandboxTtl || '2h' : '',
   }
-  return next
+  return scopeDraft(next)
 }
 
 export function emptySessionWizardDraft(seed: SessionWizardSeed = {}): SessionWizardDraft {
@@ -1028,7 +1029,7 @@ function inferQuickConfig(session: AgentSessionUnified): AgentQuickConfigId {
   const tools = new Set(spec.tools || [])
   if (capabilities.includes('helm')) return 'helm'
   if (capabilities.includes('environment') && spec.selection?.mode === 'Explicit') return 'environment'
-  if (capabilities.includes('sandbox') || spec.sandbox?.enabled === true || spec.mode === 'sandbox') return 'sandbox'
+  if (capabilities.includes('sandbox') || spec.sandbox?.enabled === true) return 'sandbox'
   if (capabilities.includes('environment')) return 'operate'
   if ((spec.approval?.defaultAction || 'Manual') === 'Deny') {
     return tools.has('request_permission') ? 'troubleshoot' : 'inspect'
@@ -1089,9 +1090,7 @@ export function draftFromSession(session: AgentSessionUnified): SessionWizardDra
     })),
     environmentTargets: environmentTargets.length ? [...environmentTargets] : [],
     helmTargets: helmTargets.length ? [...helmTargets] : [],
-    sandboxEnabled:
-      session.spec.sandbox?.enabled === true ||
-      (session.spec.sandbox?.enabled === undefined && (session.spec.mode === 'sandbox' || quickConfig === 'sandbox')),
+    sandboxEnabled: session.spec.sandbox?.enabled === true,
     sandboxTtl: session.spec.sandbox?.ttl || '',
   }
   if (level === 'ResourceGroup' && !draft.groupName) {
@@ -1287,9 +1286,29 @@ function compactResourceRules(rules: readonly AgentSessionResourceRule[]): Agent
   return [...grouped.values()]
 }
 
+export function scopeDraft(draft: SessionWizardDraft): SessionWizardDraft {
+  const resourceGroup = draft.level === 'ResourceGroup'
+  const environment = resourceGroup || Boolean(draft.agentEnvGateway)
+  return {
+    ...draft,
+    capabilities: draft.capabilities.filter(
+      (capability) => (resourceGroup || capability !== 'sandbox') && (environment || capability !== 'environment'),
+    ),
+    environmentCapabilities: environment ? draft.environmentCapabilities : [],
+    tools: draft.tools.filter(
+      (tool) =>
+        (resourceGroup || AGENT_TOOL_CAPABILITY[tool] !== 'sandbox') && (environment || AGENT_TOOL_CAPABILITY[tool] !== 'environment'),
+    ),
+    kindRules: environment ? draft.kindRules : draft.kindRules.filter((rule) => rule.kind !== 'AgentEnvironment'),
+    sandboxEnabled: resourceGroup && draft.sandboxEnabled,
+    sandboxTtl: resourceGroup ? draft.sandboxTtl : '',
+  }
+}
+
 export function buildUnifiedSpec(draft: SessionWizardDraft, user: string): AgentSessionUnifiedSpec {
+  const scoped = scopeDraft(draft)
   const decisionTimeout = (draft.decisionTimeout || '').trim()
-  const kindRules = compactKindRules(draft.kindRules)
+  const kindRules = compactKindRules(scoped.kindRules)
   const resourceRules = compactResourceRules(draft.resourceRules)
   // An inherited default is omitted, never written as an explicit Manual: the
   // server then keeps the administrator's approval and decision window. A
@@ -1312,19 +1331,18 @@ export function buildUnifiedSpec(draft: SessionWizardDraft, user: string): Agent
         ? { mode: 'Dynamic' as const, ...draft.dynamicSelection }
         : { mode: 'All' as const }
   const ttl = draft.ttl.trim()
-  const sandboxEnabled = draft.sandboxEnabled
+  const sandboxEnabled = scoped.sandboxEnabled
   return {
     owner: { user, ...(draft.client.trim() ? { client: draft.client.trim() } : {}) },
     scope: scopeForDraft(draft),
     selection,
-    capabilities: draft.capabilities.filter((c) => sandboxEnabled || c !== 'sandbox'),
+    capabilities: scoped.capabilities.filter((c) => sandboxEnabled || c !== 'sandbox'),
     ...(draft.agentEnvGateway ? { agentEnvGateway: { ...draft.agentEnvGateway, tools: [...draft.agentEnvGateway.tools] } } : {}),
-    ...(draft.environmentCapabilities.length ? { environmentCapabilities: [...draft.environmentCapabilities] } : {}),
-    tools: draft.tools.filter((t) => sandboxEnabled || AGENT_TOOL_CAPABILITY[t] !== 'sandbox'),
+    ...(scoped.environmentCapabilities.length ? { environmentCapabilities: [...scoped.environmentCapabilities] } : {}),
+    tools: scoped.tools.filter((t) => sandboxEnabled || AGENT_TOOL_CAPABILITY[t] !== 'sandbox'),
     ...(approval ? { approval } : {}),
     sandbox: { enabled: sandboxEnabled, ...(sandboxEnabled && draft.sandboxTtl.trim() ? { ttl: draft.sandboxTtl.trim() } : {}) },
     ...(ttl ? { ttl } : {}),
-    mode: sandboxEnabled ? 'sandbox' : 'readonly',
   }
 }
 
@@ -1493,7 +1511,7 @@ export function sessionScenarioText(session: AgentSessionUnified, translate = ms
   const capabilities = session.spec.capabilities || []
   if (capabilities.includes('helm')) return translate('Helm 管理')
   if (capabilities.includes('environment') && session.spec.selection?.mode === 'Explicit') return translate('环境开发')
-  if (capabilities.includes('sandbox') || session.spec.mode === 'sandbox') return translate('沙箱验证')
+  if (capabilities.includes('sandbox') || session.spec.sandbox?.enabled === true) return translate('沙箱验证')
   if (capabilities.includes('environment')) return translate('日常运维')
   const tools = new Set(session.spec.tools || [])
   if (REQUEST_TOOLS.some((tool) => tools.has(tool))) return translate('变更申请')

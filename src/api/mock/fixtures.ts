@@ -991,7 +991,6 @@ export const agentSessions: AgentSession[] = [
     spec: {
       owner: { user: 'admin', client: 'Claude Desktop' },
       groupRef: agentGroupRef,
-      mode: 'readonly',
       tools: ['list_group_resources', 'list_permissions', 'describe_group', 'get_resource', 'get_events', 'get_logs'],
       approval: {
         defaultAction: 'Manual',
@@ -1016,7 +1015,6 @@ export const agentSessions: AgentSession[] = [
     spec: {
       owner: { user: 'ai-assistant', client: 'Claude Code' },
       groupRef: agentGroupRef,
-      mode: 'sandbox',
       tools: [
         'list_group_resources',
         'list_permissions',
@@ -1027,7 +1025,7 @@ export const agentSessions: AgentSession[] = [
         'sandbox_apply',
         'propose_change',
       ],
-      sandbox: { ttl: '1h' },
+      sandbox: { enabled: true, ttl: '1h' },
     },
     status: {
       phase: 'Ready',
@@ -2256,7 +2254,6 @@ export const agentUnifiedSessions: AgentSessionUnified[] = [
       approval: { defaultAction: 'Deny' },
       sandbox: { enabled: false },
       ttl: '2h',
-      mode: 'readonly',
     },
     status: {
       phase: 'Ready',
@@ -2292,7 +2289,6 @@ export const agentUnifiedSessions: AgentSessionUnified[] = [
       approval: { defaultAction: 'Deny' },
       sandbox: { enabled: false },
       ttl: '4h',
-      mode: 'readonly',
     },
     status: { phase: 'Pending', actions: 0 },
   },
@@ -2341,7 +2337,6 @@ export const agentUnifiedSessions: AgentSessionUnified[] = [
       },
       sandbox: { enabled: false },
       ttl: '8h',
-      mode: 'readonly',
     },
     status: {
       phase: 'Ready',
@@ -2376,7 +2371,6 @@ export const agentUnifiedSessions: AgentSessionUnified[] = [
       tools: ['list_resources', 'get_resource'],
       approval: { defaultAction: 'Deny' },
       ttl: '2h',
-      mode: 'readonly',
     },
     status: { phase: 'Revoked', actions: 1 },
   },

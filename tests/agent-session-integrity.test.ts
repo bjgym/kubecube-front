@@ -44,7 +44,6 @@ it('keeps permanent session lifetime separate from the sandbox and the platform 
 })
 it('does not implicitly restore a disabled sandbox', () => {
   const spec = buildUnifiedSpec({ ...applyQuickConfig(draft, 'sandbox'), sandboxEnabled: false }, 'me')
-  expect(spec.mode).toBe('readonly')
   expect(spec.sandbox).toEqual({ enabled: false })
   expect(spec.capabilities).not.toContain('sandbox')
   expect(spec.tools).not.toContain('sandbox_apply')

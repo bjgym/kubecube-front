@@ -1326,11 +1326,12 @@ function findUnifiedSession(namespace: string, name: string, cluster?: string): 
     (session) =>
       session.metadata.namespace === namespace &&
       session.metadata.name === name &&
-      (!cluster ||
-        session.spec.scope?.kind === 'Tenant' ||
-        session.spec.scope?.kind === 'Project' ||
-        !session.spec.scope?.ref.cluster ||
-        session.spec.scope.ref.cluster === cluster),
+      (cluster
+        ? session.spec.scope?.kind === 'Tenant' ||
+          session.spec.scope?.kind === 'Project' ||
+          !session.spec.scope?.ref.cluster ||
+          session.spec.scope.ref.cluster === cluster
+        : !grainClusterOf(session.spec.scope?.ref.cluster || '')),
   )
 }
 
@@ -2825,6 +2826,29 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     if (spec.ttl === null) delete spec.ttl
     const scopeProblem = validateUnifiedSessionSpec(spec)
     if (scopeProblem) fail(config, 400, scopeProblem)
+    const grain = grainClusterOf(text(params.cluster))
+    if (grain) {
+      grainOperator(config, grain)
+      grainNamespaceCheck(config, grain, namespace)
+      const sandbox = record(spec.sandbox)
+      if (sandbox.enabled === true) fail(config, 400, 'namespace-grain workspaces support readonly sessions only; sandbox is not available')
+      if (sandbox.ttl)
+        fail(
+          config,
+          400,
+          "namespace-grain sessions have no sandbox, so sandbox.ttl does not apply; the session lifetime is bounded by the platform and the group's maxSessionTTL",
+        )
+      const requestedTools = Array.isArray(spec.tools) ? spec.tools.map((tool) => text(tool)).filter(Boolean) : []
+      const disallowed = requestedTools.filter((tool) => !grainReadonlyTools.includes(tool))
+      if (disallowed.length)
+        fail(
+          config,
+          400,
+          `namespace-grain sessions support readonly tools only; the tool(s) ${disallowed.join(', ')} are not available in this workspace`,
+        )
+      if (spec.approval !== undefined && spec.approval !== null)
+        fail(config, 400, 'namespace-grain workspaces do not support approval policies')
+    }
     const requestOwner = record(spec.owner)
     const created: AgentSessionUnified = {
       apiVersion: 'app.kubecube.io/v1',
@@ -2864,120 +2888,6 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     return response(config, unifiedSessionPreviewOf(spec))
   }
 
-  const groupMatch = path.match(/^\/api\/v1\/cube\/resourcegroups\/([^/]+)\/([^/]+)\/sessions$/)
-  if (groupMatch) {
-    const ns = decode(groupMatch[1])
-    const groupName = decode(groupMatch[2])
-    const cluster = text(params.cluster)
-    const grain = grainClusterOf(cluster)
-    if (grain) {
-      grainOperator(config, grain)
-      grainNamespaceCheck(config, grain, ns)
-    }
-    const source = findAgentGroup(ns, groupName, cluster)
-    if (!source) fail(config, 404, `资源组 ${groupName} 不存在`, 'NotFound')
-    const sourceCluster = text(source.spec.cluster) || cluster
-    if (method === 'GET') {
-      agentSessions.forEach(advancePendingSession)
-      const stale = typeof window !== 'undefined' && window.localStorage.getItem('kubecube-mock-stale-sessions') === '1'
-      const items = agentSessions
-        .filter(
-          (session) =>
-            session.metadata.namespace === ns &&
-            session.spec.groupRef?.name === groupName &&
-            (!sourceCluster || session.spec.groupRef?.cluster === sourceCluster),
-        )
-        .map((session, index) =>
-          stale ? { ...session, status: { ...session.status, phase: index % 2 === 0 ? 'Expired' : 'Revoked' } } : session,
-        )
-      return response(config, { items: clone(items), total: items.length })
-    }
-    if (method === 'POST') {
-      if (!grain && mockAccessDenied('create', 'agentsessions')) fail(config, 403, 'you have no permission to create sessions', 'Forbidden')
-      const name = text(record(data.metadata).name)
-      if (!name) fail(config, 400, '会话名称不能为空')
-      if (data.recreate !== undefined && typeof data.recreate !== 'boolean') fail(config, 400, 'recreate 必须是布尔值')
-      const recreate = data.recreate === true
-      const spec = record(data.spec)
-      const requestedMode = text(spec.mode)
-      const requestedSandbox = record(spec.sandbox)
-      const requestedTools = Array.isArray(spec.tools) ? spec.tools.map((tool) => text(tool)).filter(Boolean) : []
-      if (grain) {
-        if (requestedMode && requestedMode !== 'readonly')
-          fail(config, 400, 'namespace-grain workspaces support readonly sessions only; sandbox is not available')
-        if (Object.keys(requestedSandbox).length)
-          fail(
-            config,
-            400,
-            "namespace-grain sessions have no sandbox, so sandbox.ttl does not apply; the session lifetime is bounded by the platform and the group's maxSessionTTL",
-          )
-        if (requestedTools.length) {
-          const disallowed = requestedTools.filter((tool) => !grainReadonlyTools.includes(tool))
-          if (disallowed.length)
-            fail(
-              config,
-              400,
-              `namespace-grain sessions support readonly tools only; the tool(s) ${disallowed.join(', ')} are not available in this workspace`,
-            )
-        }
-      }
-      const sameObjectIndex = agentSessions.findIndex(
-        (session) =>
-          session.metadata.namespace === ns && session.metadata.name === name && session.spec.groupRef?.cluster === sourceCluster,
-      )
-      const existingIndex = agentSessions.findIndex(
-        (session) =>
-          session.metadata.namespace === ns &&
-          session.metadata.name === name &&
-          session.spec.groupRef?.cluster === sourceCluster &&
-          session.spec.groupRef?.name === groupName,
-      )
-      if (sameObjectIndex >= 0 && existingIndex < 0) {
-        fail(config, 409, `会话 ${name} 已在其他资源组中存在`)
-      }
-      let replaceIndex = -1
-      if (existingIndex >= 0) {
-        const old = agentSessions[existingIndex]
-        if (!recreate) fail(config, 409, `会话 ${name} 已存在`)
-        if (!['Expired', 'Revoked'].includes(old.status?.phase || '')) {
-          fail(config, 409, `会话 ${name} 仍处于 ${old.status?.phase || '进行中'} 阶段，不能重建；请先撤销或等待过期`)
-        }
-        if (old.spec.owner?.user !== mockModificationUser()) {
-          fail(config, 409, `会话 ${name} 属于其他用户，不能重建`)
-        }
-        replaceIndex = existingIndex
-      }
-      const sessionTtl = spec.ttl === undefined ? agentSessions[replaceIndex]?.spec.ttl : text(spec.ttl)
-      const ttlProblem = sessionTtlProblem(sessionTtl || '', source.spec.agent?.maxSessionTTL)
-      if (ttlProblem) fail(config, 400, ttlProblem)
-      const uid = `sess-${name}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-      const client = text(record(spec.owner).client)
-      const createdSession: ObjectRecord = {
-        apiVersion: 'app.kubecube.io/v1',
-        kind: 'AgentSession',
-        metadata: { name, namespace: ns, uid, creationTimestamp: new Date().toISOString() },
-        spec: {
-          owner: { user: 'admin', ...(client ? { client } : {}) },
-          groupRef: {
-            name: source.metadata.name,
-            uid: text(record(source.status || {}).groupUID) || uid,
-            cluster: sourceCluster || 'production-shanghai',
-            namespace: ns,
-          },
-          mode: grain ? 'readonly' : requestedMode || source.spec.agent?.defaultMode || 'readonly',
-          ...(grain ? { tools: [...grainReadonlyTools] } : requestedTools.length ? { tools: requestedTools } : {}),
-          ...(sessionTtl ? { ttl: sessionTtl } : {}),
-          ...(grain ? {} : Object.keys(requestedSandbox).length ? { sandbox: requestedSandbox } : {}),
-        },
-        status: { phase: 'Pending', actions: 0 },
-      }
-      if (replaceIndex >= 0) agentSessions.splice(replaceIndex, 1)
-      agentSessions.push(createdSession as unknown as (typeof agentSessions)[number])
-      // 202: the controller advances the phase; the token never rides this body.
-      return response(config, { session: createdSession }, 202)
-    }
-    fail(config, 501, `本地 mock 不支持会话 ${method} 操作`)
-  }
   // AI workbench sessions. The console does not call this path today; the mock
   // accepts it so the contract stays exercisable without another mock change.
   const aiSessionGroupMatch = path.match(/^\/api\/v1\/cube\/resourcegroups\/([^/]+)\/([^/]+)\/ai-sessions$/)
@@ -3028,7 +2938,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
           cluster: sourceCluster || 'production-shanghai',
           namespace: ns,
         },
-        mode: preset === 'sandbox' ? 'sandbox' : 'readonly',
+        sandbox: { enabled: preset === 'sandbox' },
         tools: [...grainReadonlyTools],
       },
       status: { phase: 'Pending', actions: 0 },

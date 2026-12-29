@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   denyConfirmation,
-  isSessionTerminal,
   parseKinds,
   parseMatchLabelList,
   parseMatchLabels,
@@ -9,68 +8,19 @@ import {
   parseTools,
   permissionProblem,
   PERMISSION_EFFECTS,
-  SESSION_MODES,
   SESSION_PHASE_LABELS,
   SESSION_TTL_OPTIONS,
-  sessionConnectBlockedReason,
-  sessionBucketsOf,
-  sessionInput,
-  sessionModeLabel,
-  sessionModesFor,
   sessionPhaseLabel,
-  sessionProblem,
   suggestCloneSessionName,
   TTL_OPTIONS,
   ttlProblem,
   validTtl,
 } from '@/domain/agent-session'
-import type { AgentSession } from '@/types/agent'
 
-describe('session input', () => {
-  it('carries the owning client and the sandbox TTL the dialog now collects', () => {
-    expect(sessionInput({ name: ' shop-dev ', mode: 'sandbox', client: 'claude-code', ttl: '8h' })).toEqual({
-      name: 'shop-dev',
-      mode: 'sandbox',
-      client: 'claude-code',
-      ttl: '8h',
-    })
-  })
-
-  it('omits the optional fields when they were not filled', () => {
-    expect(sessionInput({ name: 'shop-dev', mode: 'readonly', client: '  ', ttl: '' })).toEqual({
-      name: 'shop-dev',
-      mode: 'readonly',
-    })
-  })
-
-  it('refuses a name that is not a resource name', () => {
-    expect(sessionProblem({ name: 'Shop-Dev', mode: 'readonly' })).toContain('小写字母')
-    expect(sessionProblem({ name: '', mode: 'readonly' })).toContain('请填写')
-    expect(sessionProblem({ name: 'shop-dev', mode: 'readonly', ttl: '8 hours' })).toContain('时长')
-    expect(sessionProblem({ name: 'shop-dev', mode: 'readonly', ttl: '8h' })).toBeNull()
-  })
-
+describe('session durations', () => {
   it('offers only session durations the 24-hour API limit accepts', () => {
-    expect(SESSION_MODES.map((entry) => entry.value)).toEqual(['readonly', 'sandbox'])
-    const readonly = SESSION_MODES.find((entry) => entry.value === 'readonly')
-    expect(readonly?.label).toBe('读取与申请')
-    expect(readonly?.hint).toContain('权限申请')
-    expect(readonly?.hint).toContain('变更单')
     expect(TTL_OPTIONS.map((entry) => entry.value)).toEqual(['', '30m', '2h', '8h', '24h', '168h'])
     expect(SESSION_TTL_OPTIONS.map((entry) => entry.value)).toEqual(['', '30m', '2h', '8h', '24h'])
-    expect(SESSION_MODES.find((entry) => entry.value === 'sandbox')?.hint).toContain('变更单')
-  })
-
-  it('offers readonly only in a namespace-grain workspace', () => {
-    expect(sessionModesFor(true).map((entry) => entry.value)).toEqual(['readonly'])
-    expect(sessionModesFor(false).map((entry) => entry.value)).toEqual(['readonly', 'sandbox'])
-    expect(sessionModesFor(true)[0]?.label).toBe('只读')
-    expect(sessionModesFor(false)[0]?.label).toBe('读取与申请')
-    expect(sessionModeLabel('readonly')).toBe('读取与申请')
-    expect(sessionModeLabel('readonly', true)).toBe('只读')
-    expect(sessionModeLabel('sandbox')).toBe('沙箱')
-    // Callers may sort or filter the list without mutating the shared table.
-    expect(sessionModesFor(false)).not.toBe(SESSION_MODES)
   })
 })
 
@@ -104,38 +54,6 @@ describe('session phase labels', () => {
     expect(sessionPhaseLabel('Revoked')).toBe('已撤销')
     expect(sessionPhaseLabel('Unknown')).toBe('Unknown')
     expect(sessionPhaseLabel(undefined)).toBe('等待中')
-  })
-})
-
-describe('session connect availability', () => {
-  it('allows only a ready session and explains every blocked phase', () => {
-    expect(sessionConnectBlockedReason('Ready')).toBeNull()
-    expect(sessionConnectBlockedReason('Pending')).toContain('准备中')
-    expect(sessionConnectBlockedReason('Expired')).toContain('已过期')
-    expect(sessionConnectBlockedReason('Expired')).toContain('新建会话')
-    expect(sessionConnectBlockedReason('Revoked')).toContain('已撤销')
-    expect(sessionConnectBlockedReason('Revoked')).toContain('新建会话')
-    expect(sessionConnectBlockedReason(undefined)).toContain('只有就绪')
-  })
-})
-
-describe('session recycle bin', () => {
-  it('keeps terminal records out of the active session list', () => {
-    expect(isSessionTerminal('Expired')).toBe(true)
-    expect(isSessionTerminal('Revoked')).toBe(true)
-    expect(isSessionTerminal('Ready')).toBe(false)
-    expect(isSessionTerminal('Pending')).toBe(false)
-    expect(isSessionTerminal(undefined)).toBe(false)
-
-    const session = (name: string, phase?: string) => ({ metadata: { name }, status: { phase } }) as unknown as AgentSession
-    const { active, trashed } = sessionBucketsOf([
-      session('ready', 'Ready'),
-      session('revoked', 'Revoked'),
-      session('pending', 'Pending'),
-      session('expired', 'Expired'),
-    ])
-    expect(active.map((entry) => entry.metadata.name)).toEqual(['ready', 'pending'])
-    expect(trashed.map((entry) => entry.metadata.name)).toEqual(['revoked', 'expired'])
   })
 })
 

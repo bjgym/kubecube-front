@@ -378,10 +378,9 @@ export interface ResourceGroup {
 export interface AgentSessionSpec {
   owner: { user: string; client?: string }
   groupRef: AgentGroupRef
-  mode?: AgentSessionMode
   tools?: AgentTool[]
   ttl?: string
-  sandbox?: { ttl?: string; quotaCap?: Record<string, string> }
+  sandbox?: { enabled?: boolean; ttl?: string; quotaCap?: Record<string, string> }
   approval?: import('./agent-session-unified').AgentSessionApproval
 }
 

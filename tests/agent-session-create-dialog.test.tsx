@@ -84,7 +84,6 @@ function session(
         kind: options.scopeKind || 'ResourceGroup',
         ref: { name: 'shop-web', namespace: 'online-shop', cluster: 'production-shanghai', uid: 'group-uid' },
       },
-      mode: 'readonly',
       selection: { mode: 'All' },
       capabilities: ['kubernetes'],
       tools: ['list_group_resources'],

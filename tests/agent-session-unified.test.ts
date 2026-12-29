@@ -62,7 +62,14 @@ describe('session approval rule summary', () => {
 describe('three-level session quick configurations', () => {
   it('offers the gateway preset only at tenant and project scope', () => {
     for (const level of ['Tenant', 'Project'] as const) {
-      expect(quickConfigsForLevel(level).map((config) => config.id)).toEqual(['inspect', 'troubleshoot', 'change', 'gateway', 'custom'])
+      expect(quickConfigsForLevel(level).map((config) => config.id)).toEqual([
+        'inspect',
+        'troubleshoot',
+        'change',
+        'operate',
+        'gateway',
+        'custom',
+      ])
     }
     expect(quickConfigsForLevel('ResourceGroup').map((config) => config.id)).toEqual([
       'inspect',
@@ -75,6 +82,35 @@ describe('three-level session quick configurations', () => {
       'custom',
     ])
     expect(SESSION_QUICK_CONFIGS).toHaveLength(9)
+  })
+
+  it('keeps the common operate preset valid in every scope and offers Pod Exec', () => {
+    const tenant = emptySessionWizardDraft({
+      name: 'tenant-ops',
+      level: 'Tenant',
+      tenant: 'digital-retail',
+      tenantUID: 'tenant-uid',
+      quickConfig: 'operate',
+    })
+    const tenantSpec = buildUnifiedSpec(tenant, 'admin')
+    expect(tenantSpec.capabilities).toEqual(['kubernetes'])
+    expect(tenantSpec.tools).toEqual(expect.arrayContaining(['resource_apply', 'resource_delete', 'pod_exec']))
+    expect(tenantSpec.tools).not.toContain('agent_environment')
+    expect(tenantSpec.approval?.kindRules).not.toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'AgentEnvironment' })]))
+
+    const groupDraft = emptySessionWizardDraft({ name: 'group-ops', group, quickConfig: 'operate' })
+    const groupSpec = buildUnifiedSpec(groupDraft, 'admin')
+    expect(groupSpec.capabilities).toEqual(expect.arrayContaining(['kubernetes', 'environment']))
+    expect(groupSpec.tools).toEqual(expect.arrayContaining(['agent_environment', 'pod_exec']))
+    expect(groupSpec.approval?.kindRules).not.toContainEqual({ kind: 'Pod', operations: ['exec'], action: 'Deny' })
+  })
+
+  it('keeps the sandbox preset dedicated and its Pod exec denial in place', () => {
+    const draft = emptySessionWizardDraft({ name: 'sandbox', group, quickConfig: 'sandbox' })
+    const spec = buildUnifiedSpec(draft, 'admin')
+    expect(spec.sandbox).toEqual({ enabled: true, ttl: '2h' })
+    expect(spec.tools).not.toContain('pod_exec')
+    expect(spec.approval?.kindRules).toContainEqual({ kind: 'Pod', operations: ['exec'], action: 'Deny' })
   })
 
   it('keeps an environment preset on the selected environments and environment capabilities only', () => {

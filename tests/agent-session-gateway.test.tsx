@@ -15,7 +15,7 @@ import { SessionWizard } from '@/plugins/agent/views/SessionWizard'
 import { environmentSelection, migrateEnvironmentAccess, migrateGatewayAccess } from '@/plugins/agentenv/domain/session-migration'
 import type { ResourceGroup } from '@/types/agent'
 import type { EnvironmentInstance, MCPGatewayToken } from '@/plugins/agentenv/domain/types'
-import type { AgentEnvGateway, AgentSessionUnifiedSpec } from '@/types/agent-session-unified'
+import type { AgentEnvGateway, AgentSessionUnified, AgentSessionUnifiedSpec } from '@/types/agent-session-unified'
 
 afterEach(cleanup)
 
@@ -32,6 +32,45 @@ const scope = {
   tenants: [{ name: 'team', uid: 'tenant-uid' }],
 }
 const env = { id: 'work', group_uid: 'group' } as EnvironmentInstance
+
+it('shows the shared approval controls when editing a gateway session while keeping its delegation fixed', async () => {
+  const gateway: AgentEnvGateway = { scope: 'user', tools: ['env_list'] }
+  const sourceSession: AgentSessionUnified = {
+    metadata: { name: 'gateway-edit', namespace: 'shop-dev', uid: 'gateway-edit-uid' },
+    spec: {
+      owner: { user: 'alice' },
+      scope: { kind: 'Project', ref: { name: project.name, uid: project.uid, cluster: 'dev' } },
+      selection: { mode: 'All' },
+      capabilities: ['environment'],
+      tools: ['list_permissions'],
+      approval: { kindRules: [{ kind: 'AgentEnvironment', operations: ['shell'], action: 'Manual' }] },
+      agentEnvGateway: gateway,
+    },
+  }
+  const gatewayApi = { listGatewayTools: vi.fn().mockResolvedValue({ items: ['env_list'], total: 1 }) }
+  const previewAgentSession = vi.fn(async (spec: AgentSessionUnifiedSpec) => ({ items: [], agentEnvGateway: spec.agentEnvGateway }))
+  const patchAgentSession = vi.fn().mockResolvedValue(sourceSession)
+  const api = { previewAgentSession, patchAgentSession } as unknown as AgentApi
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SessionWizard
+        scope={scope}
+        api={api}
+        gatewayApi={gatewayApi}
+        gatewayRoles={{ platformAdmin: true }}
+        currentUser="alice"
+        sourceSession={sourceSession}
+        mode="edit"
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  )
+  fireEvent.click(screen.getByText('下一步'))
+  fireEvent.click(screen.getByText('下一步'))
+  await waitFor(() => expect(document.querySelector('[data-test="wizard-approval-AgentEnvironment-shell"]')).not.toBeNull())
+  expect((screen.getByRole('radio', { name: '个人' }) as HTMLInputElement).disabled).toBe(true)
+  expect(screen.getByText('默认审批方式')).toBeTruthy()
+})
 
 it('keeps gateway names separate from resource tools through create, clone and preset changes', () => {
   const gateway: AgentEnvGateway = { scope: 'ci', tools: ['env_create', 'pipeline_run_cancel', 'app_env_rebuild'] }
@@ -50,9 +89,9 @@ it('keeps gateway names separate from resource tools through create, clone and p
     tools: ['list_permissions'],
     capabilities: ['environment'],
     selection: { mode: 'All' },
-    approval: { defaultAction: 'Auto', kindRules: [], resourceRules: [] },
     agentEnvGateway: gateway,
   })
+  expect(spec).not.toHaveProperty('approval')
   expect(spec.environmentCapabilities).toBeUndefined()
   const session = { metadata: { name: 'worker' }, spec }
   expect(sessionScenarioText(session)).toContain('网关')

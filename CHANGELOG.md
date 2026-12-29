@@ -1,3 +1,7 @@
+# v1.3.23-amd64
+
+- Use unified session endpoints and expose approval settings for Gateway sessions.
+
 # v1.3.22-amd64
 
 - Restore session approval defaults, decision timeouts and resource rules in the policy page alongside change approval counts.

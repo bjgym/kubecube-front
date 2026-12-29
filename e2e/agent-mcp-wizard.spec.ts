@@ -469,7 +469,7 @@ test('the everyday operations quick configuration distinguishes auto, manual and
   await expect(dialog.locator('[data-test="wizard-approval-default"]')).toContainText('人工审批')
   await expect(dialog.locator('[data-test="wizard-approval-Deployment-scale"]')).toContainText('免审批')
   await expect(dialog.locator('[data-test="wizard-approval-Deployment-delete"]')).toContainText('禁止')
-  await expect(dialog.locator('[data-test="wizard-approval-Pod-exec"]')).toContainText('禁止')
+  await expect(dialog.locator('[data-test="wizard-approval-Pod-exec"]')).toContainText('继承管理员')
   await dialog.locator('[data-test="wizard-next"]').click()
 
   await expect(dialog.locator('[data-test="wizard-step-preview"]')).toBeVisible()
@@ -489,7 +489,10 @@ test('the everyday operations quick configuration distinguishes auto, manual and
     expect.arrayContaining([
       expect.objectContaining({ kind: 'Deployment', operations: ['scale'], action: 'Auto' }),
       expect.objectContaining({ kind: 'Deployment', operations: ['delete'], action: 'Deny' }),
-      expect.objectContaining({ kind: 'Pod', operations: ['exec'], action: 'Deny' }),
     ]),
   )
+  expect(spec.approval?.kindRules).not.toEqual(
+    expect.arrayContaining([expect.objectContaining({ kind: 'Pod', operations: ['exec'], action: 'Deny' })]),
+  )
+  expect(spec.tools).toEqual(expect.arrayContaining(['resource_apply', 'resource_delete', 'pod_exec']))
 })

@@ -415,7 +415,7 @@ function UnifiedSessionsView({
     // restricted workspace stays read-only.
     const canConfigure = owner && !updateDenied && !restricted
     const extraActions: MenuProps['items'] = [
-      ...(canConfigure && !session.spec.agentEnvGateway
+      ...(canConfigure
         ? [
             {
               key: 'edit',
@@ -900,14 +900,6 @@ function SessionEffectivePermissionsDialog({
 function SessionApprovalPolicyDialog({ session, onClose }: { session: AgentSessionUnified; onClose: () => void }) {
   const msg = useMessage()
 
-  if (session.spec.agentEnvGateway) {
-    return (
-      <Modal open title={msg('审批策略 · {{0}}', session.metadata.name)} onCancel={onClose} footer={null}>
-        <GatewaySummary gateway={session.spec.agentEnvGateway} />
-        <Typography.Text type="secondary">{msg('如需修改网关权限，请克隆为新会话并在验证后吊销旧会话。')}</Typography.Text>
-      </Modal>
-    )
-  }
   const approval = session.spec.approval
   const kindRules = approval?.kindRules || []
   const resourceRules = approval?.resourceRules || []
@@ -921,6 +913,14 @@ function SessionApprovalPolicyDialog({ session, onClose }: { session: AgentSessi
       data-test="session-approval-dialog"
     >
       <div className="grid gap-3">
+        {session.spec.agentEnvGateway ? (
+          <>
+            <GatewaySummary gateway={session.spec.agentEnvGateway} />
+            <Typography.Text type="secondary">
+              {msg('网关专属工具仍按白名单授权；环境 Shell、文件、浏览器等操作沿用下列会话审批规则。')}
+            </Typography.Text>
+          </>
+        ) : null}
         <Alert
           type="info"
           showIcon

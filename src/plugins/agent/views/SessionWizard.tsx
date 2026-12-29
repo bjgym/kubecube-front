@@ -30,6 +30,7 @@ import {
   removeResourceRule,
   resourceRuleKey,
   resourcesForDraft,
+  scopeDraft,
   setApprovalDefault,
   setEnvironmentCapability,
   setKindRuleAction,
@@ -465,9 +466,9 @@ export function SessionWizard({
             : 'inspect',
       }
       if (!quickConfigsForLevel(nextLevel).some((config) => config.id === next.quickConfig)) {
-        return applyQuickConfig({ ...next, quickConfig: 'inspect' }, 'inspect', true)
+        return applyQuickConfig(next, 'inspect', true)
       }
-      return next
+      return scopeDraft(next)
     })
   }
 
@@ -945,7 +946,10 @@ export function SessionWizard({
             <div className="grid gap-2 sm:grid-cols-2" data-test="wizard-quick-configs">
               {quickConfigsForLevel(draft.level)
                 .filter(
-                  (config) => (!migration || migration.kind === config.id) && (config.id !== 'gateway' || (gatewayApi && mode !== 'edit')),
+                  (config) =>
+                    (!migration || migration.kind === config.id) &&
+                    (config.id !== 'gateway' || (gatewayApi && (mode !== 'edit' || Boolean(sourceSession?.spec.agentEnvGateway)))) &&
+                    (!(mode === 'edit' && sourceSession?.spec.agentEnvGateway) || config.id === 'gateway'),
                 )
                 .map((config) => {
                   const selected = draft.quickConfig === config.id
@@ -1117,165 +1121,173 @@ export function SessionWizard({
             error={gatewayCatalogue.error ? userFacingError(gatewayCatalogue.error) : undefined}
             onRetry={() => void gatewayCatalogue.refetch()}
             canManage={canManageGateway}
+            locked={mode === 'edit'}
             migration={migration?.kind === 'gateway' ? migration.gateway : undefined}
             onChange={(agentEnvGateway) => updateDraft((current) => ({ ...current, agentEnvGateway }))}
           />
         )}
-        {step === 2 && !gateway ? (
+        {step === 2 ? (
           <div className="grid gap-4" data-test="wizard-step-config">
-            <div>
-              {draft.selectionMode === 'Dynamic' && (
-                <Alert type="info" message={msg('沿用动态匹配条件')} description={JSON.stringify(draft.dynamicSelection)} />
-              )}
-              {draft.quickConfig === 'custom' && (
-                <Select
-                  mode="multiple"
-                  aria-label={msg('会话工具清单')}
-                  className="mb-3 w-full"
-                  value={draft.tools}
-                  options={Object.entries(AGENT_TOOL_CAPABILITY)
-                    .filter(([, cap]) => !cap || draft.capabilities.some((c) => c === cap))
-                    .map(([value]) => ({ value }))}
-                  onChange={(tools) => updateDraft((c) => ({ ...c, tools }))}
-                />
-              )}
-              <Typography.Text strong>{msg('资源访问范围')}</Typography.Text>
-              <div className="mt-1">
-                <Segmented
-                  block
-                  value={draft.selectionMode}
-                  disabled={selectionLocked || draft.selectionMode === 'Dynamic'}
-                  options={[
-                    ...(draft.selectionMode === 'Dynamic' ? [{ value: 'Dynamic', label: msg('动态匹配（保留）') }] : []),
-                    { value: 'All', label: SESSION_SELECTION_MODE_LABELS.All },
-                    { value: 'Explicit', label: SESSION_SELECTION_MODE_LABELS.Explicit },
-                  ]}
-                  onChange={(value) =>
-                    updateDraft((current) => {
-                      const selectionMode = value === 'Explicit' ? 'Explicit' : 'All'
-                      return {
-                        ...current,
-                        selectionMode,
-                        ...(selectionMode === 'All' ? { selectionResources: [], environmentTargets: [], helmTargets: [] } : {}),
-                      }
-                    })
-                  }
-                  data-test="wizard-selection-mode"
-                />
-              </div>
-              <div className="mt-1 text-xs text-ink-weak">
-                {selectionLocked
-                  ? msg('当前快捷配置已限定目标资源；资源范围仅包含所选目标。')
-                  : msg('会话范围先于资源组 Baseline 与额外授权生效；空指定资源不会自动回退为全部资源。')}
-              </div>
-              {draft.selectionMode === 'Explicit' ? (
-                <div className="mt-2 grid gap-2" data-test="wizard-explicit-selection">
-                  {targetQuickConfig === 'environment' ? (
-                    <div className="flex flex-wrap gap-1">
-                      {draft.environmentTargets.length ? (
-                        draft.environmentTargets.map((resource) => <Tag key={resourceKey(resource)}>{resourceLabel(resource)}</Tag>)
-                      ) : (
-                        <Typography.Text type="warning">{msg('尚未选择环境')}</Typography.Text>
-                      )}
-                    </div>
-                  ) : targetQuickConfig === 'helm' ? (
-                    <div className="flex flex-wrap gap-1">
-                      {draft.helmTargets.length ? (
-                        draft.helmTargets.map((resource) => <Tag key={resourceKey(resource)}>{resourceLabel(resource)}</Tag>)
-                      ) : (
-                        <Typography.Text type="warning">{msg('尚未选择 Helm Release')}</Typography.Text>
-                      )}
-                    </div>
-                  ) : (
-                    <>
-                      <Select
-                        mode="multiple"
-                        allowClear
-                        aria-label={msg('选择指定资源')}
-                        placeholder={draft.groupName ? msg('选择资源组成员') : msg('选择资源组后可从成员中选择，或在下方手动添加')}
-                        value={draft.selectionResources
-                          .filter((resource) => memberResources.some((member) => resourceKey(member) === resourceKey(resource)))
-                          .map(resourceKey)}
-                        options={memberOptions}
-                        disabled={!draft.groupName}
-                        onChange={(keys) => chooseExplicitResources(keys as string[])}
-                        data-test="wizard-resource-select"
-                      />
-                      <div className="flex flex-wrap items-end gap-2">
-                        <label className="grid gap-1 text-xs">
-                          <span>{msg('资源类型')}</span>
-                          <Input
-                            value={manualKind}
-                            className="!w-36"
-                            onChange={(event) => setManualKind(event.target.value)}
-                            data-test="wizard-manual-kind"
-                          />
-                        </label>
-                        <label className="grid gap-1 text-xs">
-                          <span>{msg('资源名称')}</span>
-                          <Input
-                            value={manualName}
-                            className="!w-44"
-                            placeholder={msg('输入对象名称')}
-                            onChange={(event) => setManualName(event.target.value)}
-                            data-test="wizard-manual-name"
-                          />
-                        </label>
-                        <label className="grid gap-1 text-xs">
-                          <span>{msg('对象 UID')}</span>
-                          <Input
-                            value={manualUid}
-                            className="!w-52"
-                            placeholder={msg('显式范围需按 UID 绑定')}
-                            onChange={(event) => setManualUid(event.target.value)}
-                            data-test="wizard-manual-uid"
-                          />
-                        </label>
-                        <Button disabled={!knownUID} onClick={() => setManualUid(knownUID || '')}>
-                          {msg('按名称填入 UID')}
-                        </Button>
-                        <Button
-                          disabled={mismatchedUID}
-                          icon={<Plus size={14} />}
-                          onClick={addManualResource}
-                          data-test="wizard-add-resource"
-                        >
-                          {msg('添加资源')}
-                        </Button>
-                      </div>
-                      {mismatchedUID ? (
-                        <Alert
-                          type="warning"
-                          title={
-                            msg('填写 UID') + ' ' + manualUid + (msg('，当前 UID') + ' ') + knownUID + msg('。同名对象可能已重建，请核对。')
-                          }
-                        />
-                      ) : null}
-                      <p>
-                        {msg('当前组含')} {membersQuery.data?.derived?.length ?? 0}{' '}
-                        {msg('项自动纳入的下级对象。请在组成员清单核对上级及关联范围。')}
-                      </p>
-                      {draft.selectionResources.length > 0 ? (
-                        <div className="flex flex-wrap gap-1" data-test="wizard-selected-resources">
-                          {draft.selectionResources.map((resource) => (
-                            <Tag
-                              key={resourceKey(resource)}
-                              closable
-                              onClose={(event) => {
-                                event.preventDefault()
-                                removeExplicitResource(resourceKey(resource))
-                              }}
-                            >
-                              {resourceLabel(resource)}
-                            </Tag>
-                          ))}
-                        </div>
-                      ) : null}
-                    </>
-                  )}
+            {!gateway ? (
+              <div>
+                {draft.selectionMode === 'Dynamic' && (
+                  <Alert type="info" message={msg('沿用动态匹配条件')} description={JSON.stringify(draft.dynamicSelection)} />
+                )}
+                {draft.quickConfig === 'custom' && (
+                  <Select
+                    mode="multiple"
+                    aria-label={msg('会话工具清单')}
+                    className="mb-3 w-full"
+                    value={draft.tools}
+                    options={Object.entries(AGENT_TOOL_CAPABILITY)
+                      .filter(([, cap]) => !cap || draft.capabilities.some((c) => c === cap))
+                      .map(([value]) => ({ value }))}
+                    onChange={(tools) => updateDraft((c) => ({ ...c, tools }))}
+                  />
+                )}
+                <Typography.Text strong>{msg('资源访问范围')}</Typography.Text>
+                <div className="mt-1">
+                  <Segmented
+                    block
+                    value={draft.selectionMode}
+                    disabled={selectionLocked || draft.selectionMode === 'Dynamic'}
+                    options={[
+                      ...(draft.selectionMode === 'Dynamic' ? [{ value: 'Dynamic', label: msg('动态匹配（保留）') }] : []),
+                      { value: 'All', label: SESSION_SELECTION_MODE_LABELS.All },
+                      { value: 'Explicit', label: SESSION_SELECTION_MODE_LABELS.Explicit },
+                    ]}
+                    onChange={(value) =>
+                      updateDraft((current) => {
+                        const selectionMode = value === 'Explicit' ? 'Explicit' : 'All'
+                        return {
+                          ...current,
+                          selectionMode,
+                          ...(selectionMode === 'All' ? { selectionResources: [], environmentTargets: [], helmTargets: [] } : {}),
+                        }
+                      })
+                    }
+                    data-test="wizard-selection-mode"
+                  />
                 </div>
-              ) : null}
-            </div>
+                <div className="mt-1 text-xs text-ink-weak">
+                  {selectionLocked
+                    ? msg('当前快捷配置已限定目标资源；资源范围仅包含所选目标。')
+                    : msg('会话范围先于资源组 Baseline 与额外授权生效；空指定资源不会自动回退为全部资源。')}
+                </div>
+                {draft.selectionMode === 'Explicit' ? (
+                  <div className="mt-2 grid gap-2" data-test="wizard-explicit-selection">
+                    {targetQuickConfig === 'environment' ? (
+                      <div className="flex flex-wrap gap-1">
+                        {draft.environmentTargets.length ? (
+                          draft.environmentTargets.map((resource) => <Tag key={resourceKey(resource)}>{resourceLabel(resource)}</Tag>)
+                        ) : (
+                          <Typography.Text type="warning">{msg('尚未选择环境')}</Typography.Text>
+                        )}
+                      </div>
+                    ) : targetQuickConfig === 'helm' ? (
+                      <div className="flex flex-wrap gap-1">
+                        {draft.helmTargets.length ? (
+                          draft.helmTargets.map((resource) => <Tag key={resourceKey(resource)}>{resourceLabel(resource)}</Tag>)
+                        ) : (
+                          <Typography.Text type="warning">{msg('尚未选择 Helm Release')}</Typography.Text>
+                        )}
+                      </div>
+                    ) : (
+                      <>
+                        <Select
+                          mode="multiple"
+                          allowClear
+                          aria-label={msg('选择指定资源')}
+                          placeholder={draft.groupName ? msg('选择资源组成员') : msg('选择资源组后可从成员中选择，或在下方手动添加')}
+                          value={draft.selectionResources
+                            .filter((resource) => memberResources.some((member) => resourceKey(member) === resourceKey(resource)))
+                            .map(resourceKey)}
+                          options={memberOptions}
+                          disabled={!draft.groupName}
+                          onChange={(keys) => chooseExplicitResources(keys as string[])}
+                          data-test="wizard-resource-select"
+                        />
+                        <div className="flex flex-wrap items-end gap-2">
+                          <label className="grid gap-1 text-xs">
+                            <span>{msg('资源类型')}</span>
+                            <Input
+                              value={manualKind}
+                              className="!w-36"
+                              onChange={(event) => setManualKind(event.target.value)}
+                              data-test="wizard-manual-kind"
+                            />
+                          </label>
+                          <label className="grid gap-1 text-xs">
+                            <span>{msg('资源名称')}</span>
+                            <Input
+                              value={manualName}
+                              className="!w-44"
+                              placeholder={msg('输入对象名称')}
+                              onChange={(event) => setManualName(event.target.value)}
+                              data-test="wizard-manual-name"
+                            />
+                          </label>
+                          <label className="grid gap-1 text-xs">
+                            <span>{msg('对象 UID')}</span>
+                            <Input
+                              value={manualUid}
+                              className="!w-52"
+                              placeholder={msg('显式范围需按 UID 绑定')}
+                              onChange={(event) => setManualUid(event.target.value)}
+                              data-test="wizard-manual-uid"
+                            />
+                          </label>
+                          <Button disabled={!knownUID} onClick={() => setManualUid(knownUID || '')}>
+                            {msg('按名称填入 UID')}
+                          </Button>
+                          <Button
+                            disabled={mismatchedUID}
+                            icon={<Plus size={14} />}
+                            onClick={addManualResource}
+                            data-test="wizard-add-resource"
+                          >
+                            {msg('添加资源')}
+                          </Button>
+                        </div>
+                        {mismatchedUID ? (
+                          <Alert
+                            type="warning"
+                            title={
+                              msg('填写 UID') +
+                              ' ' +
+                              manualUid +
+                              (msg('，当前 UID') + ' ') +
+                              knownUID +
+                              msg('。同名对象可能已重建，请核对。')
+                            }
+                          />
+                        ) : null}
+                        <p>
+                          {msg('当前组含')} {membersQuery.data?.derived?.length ?? 0}{' '}
+                          {msg('项自动纳入的下级对象。请在组成员清单核对上级及关联范围。')}
+                        </p>
+                        {draft.selectionResources.length > 0 ? (
+                          <div className="flex flex-wrap gap-1" data-test="wizard-selected-resources">
+                            {draft.selectionResources.map((resource) => (
+                              <Tag
+                                key={resourceKey(resource)}
+                                closable
+                                onClose={(event) => {
+                                  event.preventDefault()
+                                  removeExplicitResource(resourceKey(resource))
+                                }}
+                              >
+                                {resourceLabel(resource)}
+                              </Tag>
+                            ))}
+                          </div>
+                        ) : null}
+                      </>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             <div>
               <Typography.Text strong>{msg('默认审批方式')}</Typography.Text>
               <Select

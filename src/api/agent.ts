@@ -21,7 +21,6 @@ import type {
   AgentSandboxNetworkPolicy,
   AgentSandboxNetworkPolicySpec,
   AgentReceipt,
-  AgentSession,
   AgentTemplatePolicy,
   AgentSessionMode,
   AgentTool,
@@ -301,20 +300,6 @@ export interface ResourceGroupInput {
   templatePolicy?: AgentTemplatePolicy
 }
 
-export interface SessionInput {
-  name: string
-  mode: AgentSessionMode
-  client?: string
-  /** Legacy sandbox TTL, independent of spec.ttl. */
-  ttl?: string
-  sessionTtl?: string | null
-  /**
-   * Rebuild one owned terminal session of the same name: delete its record and
-   * create a fresh session with a new UID. Only the explicit 重建 action sets it.
-   */
-  recreate?: boolean
-}
-
 export interface AgentPermissionInput {
   name: string
   namespace: string
@@ -508,56 +493,30 @@ export const agentApi = {
     return recordOf(payload) as unknown as AgentPermissionOptions
   },
 
-  // Sessions and the one token each may carry.
-  async listSessions(namespace: string, group: string, cluster?: string): Promise<AgentList<AgentSession>> {
-    return toAgentList<AgentSession>(
-      await request({
-        url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(group)}/sessions`,
-        params: agentParams(undefined, cluster),
-      }),
-    )
-  },
-  /** A create answers 202 and the session's phase is the controller's to write. */
-  createSession: async (namespace: string, group: string, input: SessionInput, cluster?: string): Promise<AgentSession> => {
-    const payload = await request<unknown>({
-      url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(group)}/sessions`,
-      method: 'POST',
-      params: agentParams(undefined, cluster),
-      data: {
-        apiVersion: 'app.kubecube.io/v1',
-        kind: 'AgentSession',
-        metadata: { name: input.name, namespace },
-        spec: {
-          ...(input.client ? { owner: { client: input.client } } : {}),
-          mode: input.mode,
-          ...(input.sessionTtl !== undefined ? { ttl: input.sessionTtl } : {}),
-          ...(input.ttl ? { sandbox: { ttl: input.ttl } } : {}),
-        },
-        ...(input.recreate ? { recreate: true } : {}),
-      },
-    })
-    return (recordOf(payload).session as AgentSession | undefined) || (payload as AgentSession)
-  },
+  // One session's token.
   getSession: (namespace: string, name: string, cluster?: string) =>
-    request<AgentSession>({
+    request<AgentSessionUnified>({
       url: `${base}/agentsessions/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
       params: agentParams(undefined, cluster),
     }),
   revokeSession: (namespace: string, name: string, cluster?: string) =>
-    request<AgentSession>({
+    request<AgentSessionUnified>({
       url: `${base}/agentsessions/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
       method: 'DELETE',
       params: agentParams(undefined, cluster),
     }),
   /** Only a Ready session gets a token; the string is answered once and never stored. */
-  async issueSessionToken(namespace: string, name: string, cluster?: string): Promise<{ token: string; session: AgentSession }> {
+  async issueSessionToken(namespace: string, name: string, cluster?: string): Promise<{ token: string; session: AgentSessionUnified }> {
     const payload = await request<unknown>({
       url: `${base}/agentsessions/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/token`,
       method: 'POST',
       params: agentParams(undefined, cluster),
     })
     const data = recordOf(payload)
-    return { token: String(data.token || ''), session: (data.session as AgentSession | undefined) || (payload as AgentSession) }
+    return {
+      token: String(data.token || ''),
+      session: (data.session as AgentSessionUnified | undefined) || (payload as AgentSessionUnified),
+    }
   },
 
   // Authorizations.
