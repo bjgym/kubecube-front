@@ -6288,5 +6288,13 @@
   "已取消调用 {{0}}，助手连接已断开。": "Canceled {{0}}. The assistant connection is closed.",
   "当前账号 {{0}} · 平台 RBAC 实时校验": "Current account {{0}} · live platform RBAC check",
   "查询集群 · {{0}}": "Cluster query · {{0}}",
-  "我是 KubeCube 平台助手。我会按当前登录用户的平台 RBAC 查询平台对象，需要写入时先请你确认，返回页面信息时会打开对应页面。也可以从下方“可用平台工具”直接选择工具。": "I’m the KubeCube platform assistant. I query platform objects under the signed-in user’s platform RBAC, ask you to confirm before writes, and open the target page when a result provides one. You can also choose a tool directly from “Available platform tools” below."
+  "我是 KubeCube 平台助手。我会按当前登录用户的平台 RBAC 查询平台对象，需要写入时先请你确认，返回页面信息时会打开对应页面。也可以从下方“可用平台工具”直接选择工具。": "I’m the KubeCube platform assistant. I query platform objects under the signed-in user’s platform RBAC, ask you to confirm before writes, and open the target page when a result provides one. You can also choose a tool directly from “Available platform tools” below.",
+  "小助手基础运行时模板已保存": "Assistant runtime template saved",
+  "全平台小助手基础运行时模板": "Platform assistant runtime template",
+  "小助手运行时模板": "Assistant runtime template",
+  "当前模板 {{0}}": "Current template {{0}}",
+  "未选择模板，小助手不可用。": "Select a template to enable the assistant.",
+  "请选择内置 Node.js 和 DSH 的全局模板。切换或清除会中断正在进行的对话。": "Choose a global template with Node.js and DSH. Switching or clearing it interrupts active conversations.",
+  "清除": "Clear",
+  "小助手运行时或模型不可用，请联系平台管理员。": "The assistant runtime or model is unavailable. Contact a platform administrator."
 }

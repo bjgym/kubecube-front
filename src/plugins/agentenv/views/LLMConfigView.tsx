@@ -133,6 +133,34 @@ export function LLMConfigView({
     queryFn: ({ signal }) => context.api.listEnvLLMKeys(selectedEnvId, { signal }),
     enabled: Boolean(environments.selected),
   })
+  const assistantSettings = useQuery({
+    queryKey: ['agentenv', 'settings'],
+    queryFn: ({ signal }) => context.api.listSettings({ signal }),
+    enabled: Boolean(context.platformAdmin),
+  })
+  const runtimeTemplates = useQuery({
+    queryKey: ['agentenv', 'env-templates', 'global'],
+    queryFn: ({ signal }) => context.api.listEnvTemplates({ signal }),
+    enabled: Boolean(context.platformAdmin),
+  })
+  const assistantSetting = assistantSettings.data?.items.find(
+    (entry) => entry.category === 'assistant' && entry.key === 'runtime_template_id',
+  )
+  const currentTemplateID = Number(assistantSetting?.value) > 0 ? Number(assistantSetting?.value) : 0
+  const globalTemplates = (runtimeTemplates.data?.items ?? []).filter((item) => !item.tenant && !item.project)
+  const [pendingTemplate, setPendingTemplate] = useState<number | null>(null)
+  const selectedTemplate = pendingTemplate ?? currentTemplateID
+  const currentTemplateName = globalTemplates.find((item) => item.id === currentTemplateID)?.name
+  const templateOptions = globalTemplates.map((item) => ({ value: item.id, label: `${item.name} (#${item.id})` }))
+  const saveAssistantTemplate = useMutation({
+    mutationFn: (templateID: number) => context.api.updateSettings('assistant', { runtime_template_id: templateID }),
+    onSuccess: async () => {
+      setPendingTemplate(null)
+      await queryClient.invalidateQueries({ queryKey: ['agentenv', 'settings'] })
+      void message.success(msg('小助手基础运行时模板已保存'))
+    },
+  })
+  const templateError = assistantSettings.error || runtimeTemplates.error || saveAssistantTemplate.error
   const usable = providers.data?.items.filter((item) => providerAvailable(item, environments.selected?.tenant)) ?? []
   const providerNames = new Map(providers.data?.items.map((p) => [p.id, p.name]))
   const [now, setNow] = useState(() => Date.now())
@@ -343,6 +371,56 @@ export function LLMConfigView({
         </ul>
       </details>
       {!canManage() && <Alert type="info" title={msg('由平台管理员或当前租户管理员维护上游，租户管理员需先选择租户。')} />}
+      {context.platformAdmin ? (
+        <Panel>
+          <PanelBody>
+            <Section title={msg('全平台小助手基础运行时模板')}>
+              {templateError ? <Alert type="error" showIcon title={errorMessage(templateError)} /> : null}
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  aria-label={msg('小助手运行时模板')}
+                  className="w-96 min-w-0 max-w-full"
+                  placeholder={msg('未设置')}
+                  loading={runtimeTemplates.isLoading || assistantSettings.isLoading}
+                  value={selectedTemplate || undefined}
+                  options={templateOptions}
+                  onChange={(value?: number) => setPendingTemplate(value ?? 0)}
+                />
+                <Button
+                  type="primary"
+                  size="small"
+                  loading={saveAssistantTemplate.isPending}
+                  disabled={
+                    !selectedTemplate ||
+                    !globalTemplates.some((t) => t.id === selectedTemplate) ||
+                    assistantSettings.isLoading ||
+                    saveAssistantTemplate.isPending
+                  }
+                  onClick={() => saveAssistantTemplate.mutate(selectedTemplate)}
+                >
+                  {msg('应用')}
+                </Button>
+                <Button
+                  size="small"
+                  loading={saveAssistantTemplate.isPending}
+                  disabled={assistantSettings.isLoading || saveAssistantTemplate.isPending || currentTemplateID === 0}
+                  onClick={() => saveAssistantTemplate.mutate(0)}
+                >
+                  {msg('清除')}
+                </Button>
+                <Typography.Text type="secondary">
+                  {currentTemplateID
+                    ? msg('当前模板 {{0}}', currentTemplateName || `#${currentTemplateID}`)
+                    : msg('未选择模板，小助手不可用。')}
+                </Typography.Text>
+              </div>
+              <Typography.Text type="secondary" className="mt-2 block">
+                {msg('请选择内置 Node.js 和 DSH 的全局模板。切换或清除会中断正在进行的对话。')}
+              </Typography.Text>
+            </Section>
+          </PanelBody>
+        </Panel>
+      ) : null}
       <Panel>
         <PanelBody>
           <Section

@@ -413,7 +413,7 @@ export function PlatformAssistant({
             <Alert
               type={runtimeStatus?.mode === 'llm' ? 'success' : 'warning'}
               showIcon
-              title={runtimeStatus?.mode === 'llm' ? msg('助手已接入平台模型') : msg('当前未配置可用的平台模型')}
+              title={runtimeStatus?.mode === 'llm' ? msg('助手已接入平台模型') : msg('小助手运行时或模型不可用，请联系平台管理员。')}
               description={
                 runtimeStatus?.mode === 'llm'
                   ? msg(

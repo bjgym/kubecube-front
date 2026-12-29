@@ -272,7 +272,7 @@ describe('PlatformAssistant', () => {
     const rt = fakeRuntime({ ...status, mode: 'unavailable', planner: 'dsh' })
     await openAssistant(client, rt.runtime)
     await waitFor(() => expect(rt.runtime.status).toHaveBeenCalled())
-    await waitFor(() => expect(screen.getByText('当前未配置可用的平台模型')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('小助手运行时或模型不可用，请联系平台管理员。')).toBeTruthy())
     expect(screen.getByText(/手工平台操作不受影响/)).toBeTruthy()
     expect(screen.queryByText(/本地规划/)).toBeNull()
   })
