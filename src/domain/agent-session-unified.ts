@@ -20,6 +20,9 @@ import type {
   AgentSessionSelectionMode,
   AgentSessionUnified,
   AgentSessionUnifiedSpec,
+  SessionKindPermission,
+  SessionObjectPermission,
+  SessionPermissions,
 } from '@/types/agent-session-unified'
 import { CHANGE_APPROVAL_POLICY_NAME, DEFAULT_CHANGE_APPROVER_COUNTS, MAX_CHANGE_APPROVERS } from '@/types/agent-session-unified'
 import { durationSeconds, sessionTtlProblem } from './agent-session'
@@ -483,6 +486,246 @@ export function approvalKindsForCapabilities(
 
 export function operationsForApprovalKind(kind: string): AgentSessionApprovalOperation[] {
   return KIND_OPERATIONS[kind] || ORDINARY_KIND_OPERATIONS
+}
+
+/** API group the permission rows use for each built-in resource type. */
+const PERMISSION_KIND_GROUPS: Record<string, string> = {
+  Deployment: 'apps',
+  StatefulSet: 'apps',
+  DaemonSet: 'apps',
+  Service: '',
+  ConfigMap: '',
+  Pod: '',
+  AgentEnvironment: 'app.kubecube.io',
+  ProjectRepo: 'agentenv.kubecube.io',
+  ApplicationBlueprint: 'agentenv.kubecube.io',
+  ApplicationEnvironment: 'agentenv.kubecube.io',
+  PipelineRun: 'agentenv.kubecube.io',
+  HelmRelease: 'helm.sh',
+}
+
+/**
+ * Runtime environment switches. The management verbs stay in the shared
+ * approval vocabulary; the runtime tools are named by the native tools the
+ * server actually executes, so file, shell, process and browser actions can be
+ * granted and denied independently.
+ */
+const ENVIRONMENT_PERMISSION_OPERATIONS = [
+  'create',
+  'update',
+  'reset',
+  'mount_middleware',
+  'delete',
+  'file_list',
+  'file_read',
+  'file_write',
+  'shell_exec',
+  'process_list',
+  'process_start',
+  'process_stop',
+  'browser_navigate',
+  'browser_click',
+  'browser_type',
+  'browser_screenshot',
+  'browser_console',
+  'browser_network',
+  'browser_eval',
+] as const
+
+const PERMISSION_OPERATION_LABELS: Record<string, string> = {
+  get exec() {
+    return msg('执行命令')
+  },
+  get update() {
+    return msg('修改')
+  },
+  get set_image() {
+    return msg('更新镜像')
+  },
+  get file_list() {
+    return msg('列出文件')
+  },
+  get file_read() {
+    return msg('读取文件')
+  },
+  get file_write() {
+    return msg('写入文件')
+  },
+  get shell_exec() {
+    return msg('执行 Shell 命令')
+  },
+  get process_list() {
+    return msg('查看进程')
+  },
+  get process_start() {
+    return msg('启动进程')
+  },
+  get process_stop() {
+    return msg('停止进程')
+  },
+  get browser_navigate() {
+    return msg('访问网址')
+  },
+  get browser_click() {
+    return msg('点击')
+  },
+  get browser_type() {
+    return msg('输入文本')
+  },
+  get browser_screenshot() {
+    return msg('截图')
+  },
+  get browser_console() {
+    return msg('读取控制台')
+  },
+  get browser_network() {
+    return msg('查看网络请求')
+  },
+  get browser_eval() {
+    return msg('执行脚本')
+  },
+}
+
+interface PermissionKindRef {
+  group: string
+  kind: string
+}
+
+function permissionKindFromName(raw: string): PermissionKindRef | null {
+  const value = raw.trim()
+  if (!value) return null
+  const parts = value.split('/')
+  const kind = (parts[parts.length - 1] || '').trim()
+  if (!kind) return null
+  if (parts.length === 1) return { group: PERMISSION_KIND_GROUPS[kind] ?? '', kind }
+  if (parts.length === 2) return { group: '', kind }
+  return { group: parts.slice(0, -2).join('/'), kind }
+}
+
+function permissionKindFromResource(resource: AgentTargetObject): PermissionKindRef | null {
+  const kind = (resource.kind || '').trim()
+  if (!kind) return null
+  const apiVersion = (resource.apiVersion || '').trim()
+  const slash = apiVersion.indexOf('/')
+  return {
+    group: apiVersion ? (slash > 0 ? apiVersion.slice(0, slash) : '') : (PERMISSION_KIND_GROUPS[kind] ?? ''),
+    kind,
+  }
+}
+
+function permissionKindRefsForDraft(draft: SessionWizardDraft, discoveredKinds: readonly string[]): PermissionKindRef[] {
+  const refs: PermissionKindRef[] = []
+  const seen = new Set<string>()
+  const add = (ref: PermissionKindRef | null) => {
+    if (!ref?.kind) return
+    const key = `${ref.group}|${ref.kind}`
+    if (seen.has(key)) return
+    seen.add(key)
+    refs.push(ref)
+  }
+  if (draft.capabilities.includes('kubernetes') || draft.capabilities.includes('sandbox')) {
+    for (const kind of KUBERNETES_APPROVAL_KINDS) add({ group: PERMISSION_KIND_GROUPS[kind] ?? '', kind })
+    const selectedGroups = new Map<string, Set<string>>()
+    for (const resource of draft.selectionResources) {
+      const ref = permissionKindFromResource(resource)
+      if (!ref) continue
+      const groups = selectedGroups.get(ref.kind) || new Set<string>()
+      groups.add(ref.group)
+      selectedGroups.set(ref.kind, groups)
+    }
+    const addNamed = (raw: string) => {
+      const value = raw.trim()
+      if (!value) return
+      if (!value.includes('/')) {
+        const kind = value
+        const groups = selectedGroups.get(kind)
+        if (groups?.size) {
+          for (const group of groups) add({ group, kind })
+          return
+        }
+      }
+      add(permissionKindFromName(value))
+    }
+    for (const raw of [...discoveredKinds, ...(draft.dynamicSelection?.kinds || [])]) addNamed(raw)
+    for (const ref of draft.selectionResources.map(permissionKindFromResource)) {
+      if (ref && !CAPABILITY_ONLY_KINDS.includes(ref.kind)) add(ref)
+    }
+  }
+  if (draft.capabilities.includes('environment')) {
+    for (const kind of ENVIRONMENT_KINDS) add({ group: PERMISSION_KIND_GROUPS[kind] ?? '', kind })
+  }
+  if (draft.capabilities.includes('helm')) add({ group: PERMISSION_KIND_GROUPS.HelmRelease, kind: 'HelmRelease' })
+  return refs.filter(({ kind }) => {
+    if (kind === 'ProjectRepo' && !draft.tools.some((tool) => tool.startsWith('project_'))) return false
+    if (kind === 'ApplicationBlueprint' && !draft.tools.some((tool) => tool.startsWith('app_') && !tool.startsWith('app_env_'))) {
+      return false
+    }
+    if (kind === 'ApplicationEnvironment' && !draft.tools.some((tool) => tool.startsWith('app_env_'))) return false
+    if (kind === 'PipelineRun' && !draft.tools.includes('pipeline_run_cancel')) return false
+    return true
+  })
+}
+
+function permissionOperationsForRef(ref: PermissionKindRef, draft: SessionWizardDraft): string[] {
+  if (ref.group === 'app.kubecube.io' && ref.kind === 'AgentEnvironment') {
+    return ENVIRONMENT_PERMISSION_OPERATIONS.filter(
+      (operation) => !(draft.level === 'ResourceGroup' && (operation === 'create' || operation === 'update')),
+    )
+  }
+  if (ref.group === (PERMISSION_KIND_GROUPS[ref.kind] ?? '')) return operationsForApprovalKind(ref.kind)
+  return ORDINARY_KIND_OPERATIONS
+}
+
+function permissionOperationLabel(operation: string): string {
+  return (
+    PERMISSION_OPERATION_LABELS[operation] || SESSION_APPROVAL_OPERATION_LABELS[operation as AgentSessionApprovalOperation] || operation
+  )
+}
+
+/**
+ * The permission table rows for a draft: one row per API-group/kind/operation.
+ *
+ * API group is part of the key so two kinds that share a Kind name stay
+ * separate. Runtime environment operations use the native tool names because
+ * the server evaluates them individually.
+ */
+export function permissionRowsForDraft(
+  draft: SessionWizardDraft,
+  discoveredKinds: readonly string[] = [],
+): Array<{ group: string; kind: string; operation: string; label: string }> {
+  const rows: Array<{ group: string; kind: string; operation: string; label: string }> = []
+  for (const ref of permissionKindRefsForDraft(draft, discoveredKinds)) {
+    for (const operation of permissionOperationsForRef(ref, draft)) {
+      rows.push({ group: ref.group, kind: ref.kind, operation, label: permissionOperationLabel(operation) })
+    }
+  }
+  return rows
+}
+
+function copySessionPermissions(permissions: SessionPermissions): SessionPermissions {
+  const copy: SessionPermissions = {}
+  if (permissions.operations !== undefined) {
+    copy.operations = permissions.operations.map((rule): SessionKindPermission => ({
+      group: rule.group,
+      kind: rule.kind,
+      operations: [...(rule.operations || [])],
+    }))
+  }
+  if (permissions.additions !== undefined) {
+    copy.additions = permissions.additions.map((rule): SessionObjectPermission => ({
+      cluster: rule.cluster,
+      target: { ...rule.target },
+      operations: [...(rule.operations || [])],
+    }))
+  }
+  if (permissions.restrictions !== undefined) {
+    copy.restrictions = permissions.restrictions.map((rule): SessionObjectPermission => ({
+      cluster: rule.cluster,
+      target: { ...rule.target },
+      operations: [...(rule.operations || [])],
+    }))
+  }
+  return copy
 }
 
 export function approvalActionsForKindOperation(kind: string, operation: AgentSessionApprovalOperation): AgentSessionApprovalAction[] {
@@ -958,6 +1201,8 @@ export interface SessionWizardDraft {
   decisionTimeout?: string
   kindRules: AgentSessionKindRule[]
   resourceRules: AgentSessionResourceRule[]
+  /** Type-level operation switches and object-level additions/restrictions. */
+  permissions?: SessionPermissions
   environmentTargets: AgentTargetObject[]
   helmTargets: AgentTargetObject[]
   sandboxEnabled: boolean
@@ -1155,6 +1400,7 @@ export function draftFromSession(session: AgentSessionUnified): SessionWizardDra
       ...rule,
       ...(rule.operations ? { operations: [...rule.operations] } : {}),
     })),
+    ...(session.spec.permissions !== undefined ? { permissions: copySessionPermissions(session.spec.permissions) } : {}),
     environmentTargets: environmentTargets.length ? [...environmentTargets] : [],
     helmTargets: helmTargets.length ? [...helmTargets] : [],
     sandboxEnabled: session.spec.sandbox?.enabled === true,
@@ -1409,6 +1655,7 @@ export function buildUnifiedSpec(draft: SessionWizardDraft, user: string): Agent
     ...(scoped.environmentCapabilities.length ? { environmentCapabilities: [...scoped.environmentCapabilities] } : {}),
     tools: scoped.tools.filter((t) => sandboxEnabled || AGENT_TOOL_CAPABILITY[t] !== 'sandbox'),
     ...(approval ? { approval } : {}),
+    ...(draft.permissions !== undefined ? { permissions: copySessionPermissions(draft.permissions) } : {}),
     sandbox: { enabled: sandboxEnabled, ...(sandboxEnabled && draft.sandboxTtl.trim() ? { ttl: draft.sandboxTtl.trim() } : {}) },
     ...(ttl ? { ttl } : {}),
   }

@@ -7,8 +7,8 @@ import type { AgentGroupRef, AgentTargetObject, AgentTool } from './agent'
  * The field names mirror the Go types in
  * `KubeCube/pkg/apis/app/v1/session_scope_types.go` and
  * `agentsession_types.go`: `scope`, `selection`, `capabilities`,
- * `environmentCapabilities`, `approval`, `sandbox` and `ttl`. A legacy session
- * keeps `groupRef`; a new session names `scope` instead.
+ * `environmentCapabilities`, `approval`, `permissions`, `sandbox` and `ttl`.
+ * A legacy session keeps `groupRef`; a new session names `scope` instead.
  */
 export type AgentSessionScopeLevel = 'Tenant' | 'Project' | 'ResourceGroup'
 
@@ -105,6 +105,34 @@ export interface AgentSessionApproval {
   resourceRules?: AgentSessionResourceRule[]
 }
 
+/** One resource type's operation switches in the session's own allowlist. */
+export interface SessionKindPermission {
+  group: string
+  kind: string
+  operations: string[]
+}
+
+/** One object-level operation grant or restriction inside the session's range. */
+export interface SessionObjectPermission {
+  cluster: string
+  target: AgentTargetObject
+  operations: string[]
+}
+
+/**
+ * The session's own operation switches, extra object grants and restrictions.
+ *
+ * `operations` is a pointer on the server so an omitted list keeps the legacy
+ * behaviour while an explicit empty list denies every operation. The object
+ * lists add operations outside the original range and remove operations from
+ * it; an object restriction wins when both name the same operation.
+ */
+export interface SessionPermissions {
+  operations?: SessionKindPermission[]
+  additions?: SessionObjectPermission[]
+  restrictions?: SessionObjectPermission[]
+}
+
 export interface AgentSessionUnifiedSandbox {
   enabled?: boolean
   ttl?: string
@@ -129,6 +157,7 @@ export interface AgentSessionUnifiedSpec {
   agentEnvGateway?: AgentEnvGateway
   tools?: AgentTool[]
   approval?: AgentSessionApproval
+  permissions?: SessionPermissions
   sandbox?: AgentSessionUnifiedSandbox
   ttl?: string
 }
@@ -211,6 +240,25 @@ export interface AgentSessionPreviewItem {
 }
 
 /**
+ * One structured per-operation verdict from the server's preview.
+ *
+ * The operation is the approval-operation identifier the session permission
+ * switch names, or an environment native tool name for a finer runtime
+ * operation. `action` is the session or administrative approval action the
+ * server resolved; absent means there is no approval decision to show.
+ */
+export interface AgentSessionPreviewPermission {
+  group: string
+  kind: string
+  operation: string
+  outcome: AgentSessionPreviewOutcome
+  reason?: string
+  uid?: string
+  name?: string
+  action?: AgentSessionApprovalAction
+}
+
+/**
  * The server-generated effective permission preview.
  *
  * The console renders these rows as they arrive; it never derives the outcome
@@ -219,6 +267,7 @@ export interface AgentSessionPreviewItem {
  */
 export interface AgentSessionPreview {
   items: AgentSessionPreviewItem[]
+  permissions?: AgentSessionPreviewPermission[]
   agentEnvGateway?: AgentEnvGateway
   ttl?: string
   scope?: string

@@ -17,6 +17,7 @@ import {
   effectiveKindAction,
   emptySessionWizardDraft,
   helmTargetSelectionResources,
+  permissionRowsForDraft,
   previewGroups,
   quickConfigsForLevel,
   removeResourceRule,
@@ -28,7 +29,7 @@ import {
   setKindRuleAction,
   wizardStepProblem,
 } from '@/domain/agent-session-unified'
-import type { AgentSessionKindRule, AgentSessionResourceRule, AgentSessionUnified } from '@/types/agent-session-unified'
+import type { AgentSessionKindRule, AgentSessionResourceRule, AgentSessionUnified, SessionPermissions } from '@/types/agent-session-unified'
 import { AGENT_ENV_USER_TOOLS, groupAgentEnvTools } from '@/domain/agent-env-tools'
 
 const group = {
@@ -595,5 +596,121 @@ describe('session preview, labels and change approval policy', () => {
     expect(draft.environmentCapabilities).toEqual([])
     expect(draft.capabilities).toEqual(['kubernetes'])
     expect(draft.selectionMode).toBe('All')
+  })
+})
+
+describe('session permission rows and round trip', () => {
+  it('returns approval rows with their API group and fine-grained environment tools', () => {
+    const draft = emptySessionWizardDraft({ name: 'ops', group, quickConfig: 'operate' })
+    const rows = permissionRowsForDraft(draft, ['example.com/v1/Widget', 'apps/v1/Deployment'])
+    expect(rows).toContainEqual({ group: '', kind: 'Pod', operation: 'logs', label: '查看日志' })
+    expect(rows).toContainEqual({ group: '', kind: 'Pod', operation: 'exec', label: '执行命令' })
+    expect(rows).toContainEqual({ group: 'apps', kind: 'Deployment', operation: 'update', label: '修改' })
+    expect(rows).toContainEqual({ group: 'apps', kind: 'Deployment', operation: 'scale', label: '扩缩容' })
+    expect(rows).toContainEqual({ group: 'apps', kind: 'Deployment', operation: 'set_image', label: '更新镜像' })
+    expect(rows).toContainEqual({ group: 'example.com', kind: 'Widget', operation: 'get', label: '查看' })
+    expect(rows).toContainEqual({ group: 'app.kubecube.io', kind: 'AgentEnvironment', operation: 'file_list', label: '列出文件' })
+    expect(rows).toContainEqual({ group: 'app.kubecube.io', kind: 'AgentEnvironment', operation: 'file_read', label: '读取文件' })
+    expect(rows).toContainEqual({ group: 'app.kubecube.io', kind: 'AgentEnvironment', operation: 'file_write', label: '写入文件' })
+    expect(rows).toContainEqual({
+      group: 'app.kubecube.io',
+      kind: 'AgentEnvironment',
+      operation: 'shell_exec',
+      label: '执行 Shell 命令',
+    })
+    expect(rows).toContainEqual({ group: 'app.kubecube.io', kind: 'AgentEnvironment', operation: 'browser_click', label: '点击' })
+    expect(rows).toContainEqual({
+      group: 'app.kubecube.io',
+      kind: 'AgentEnvironment',
+      operation: 'browser_eval',
+      label: '执行脚本',
+    })
+    const environmentOperations = rows
+      .filter((row) => row.group === 'app.kubecube.io' && row.kind === 'AgentEnvironment')
+      .map((row) => row.operation)
+    expect(environmentOperations).toEqual(expect.arrayContaining(['process_list', 'process_start', 'process_stop']))
+    expect(environmentOperations).not.toContain('browser')
+    expect(environmentOperations).not.toContain('shell')
+    expect(permissionRowsForDraft(draft, ['apps/v1/Deployment']).filter((row) => row.kind === 'Deployment')).toHaveLength(8)
+  })
+
+  it('keeps a custom kind separate from the built-in kind with the same name', () => {
+    const draft = emptySessionWizardDraft({ name: 'ops', group, quickConfig: 'custom' })
+    const rows = permissionRowsForDraft(draft, ['example.com/v1/Deployment'])
+    const builtIn = rows.filter((row) => row.group === 'apps' && row.kind === 'Deployment')
+    const custom = rows.filter((row) => row.group === 'example.com' && row.kind === 'Deployment')
+    expect(builtIn.map((row) => row.operation)).toEqual(['create', 'update', 'delete', 'get', 'list', 'scale', 'restart', 'set_image'])
+    expect(custom.map((row) => row.operation)).toEqual(['create', 'update', 'delete', 'get', 'list'])
+  })
+
+  it('uses the business resource kind groups for the AgentEnv business tools', () => {
+    const draft = emptySessionWizardDraft({ name: 'env', group, quickConfig: 'environment' })
+    const rows = permissionRowsForDraft({ ...draft, tools: [...draft.tools, 'project_list', 'app_env_list'] })
+    expect(rows).toContainEqual({
+      group: 'agentenv.kubecube.io',
+      kind: 'ProjectRepo',
+      operation: 'create',
+      label: '创建',
+    })
+    expect(rows).toContainEqual({
+      group: 'agentenv.kubecube.io',
+      kind: 'ApplicationEnvironment',
+      operation: 'delete',
+      label: '删除',
+    })
+  })
+
+  it('carries permissions through a draft and keeps explicit empty tables distinct', () => {
+    const permissions: SessionPermissions = {
+      operations: [
+        { group: '', kind: 'Pod', operations: ['get', 'logs'] },
+        { group: 'app.kubecube.io', kind: 'AgentEnvironment', operations: ['file_read', 'browser_click'] },
+      ],
+      additions: [
+        {
+          cluster: group.cluster,
+          target: { apiVersion: 'v1', kind: 'Pod', namespace: 'payment-prod', name: 'checkout-api', uid: 'uid-a' },
+          operations: ['get', 'logs'],
+        },
+      ],
+      restrictions: [
+        {
+          cluster: group.cluster,
+          target: { apiVersion: 'v1', kind: 'Pod', namespace: 'payment-prod', name: 'payment-worker', uid: 'uid-b' },
+          operations: ['exec'],
+        },
+      ],
+    }
+    const session: AgentSessionUnified = {
+      metadata: { name: 'perm', namespace: group.namespace, uid: 'session-uid' },
+      spec: {
+        owner: { user: 'admin' },
+        scope: { kind: 'ResourceGroup', ref: group },
+        permissions,
+      },
+    }
+    const draft = draftFromSession(session)
+    expect(draft.permissions).toEqual(permissions)
+    expect(draft.permissions).not.toBe(permissions)
+    expect(draft.permissions!.operations![0]).not.toBe(permissions.operations![0])
+    expect(draft.permissions!.additions![0]!.target).not.toBe(permissions.additions![0]!.target)
+    expect(buildUnifiedSpec(draft, 'admin').permissions).toEqual(permissions)
+    expect(buildClonedUnifiedSpec(draft, 'admin', session).permissions).toEqual(permissions)
+    expect(applyQuickConfig(draft, 'inspect').permissions).toEqual(permissions)
+
+    const empty: SessionPermissions = { operations: [], additions: [], restrictions: [] }
+    const emptyDraft = { ...draft, permissions: empty }
+    const emptySpec = buildUnifiedSpec(emptyDraft, 'admin')
+    expect(emptySpec.permissions).toEqual(empty)
+    expect(emptySpec.permissions).not.toBe(empty)
+
+    const omitted: SessionPermissions = { additions: [], restrictions: [] }
+    const omittedDraft = { ...draft, permissions: omitted }
+    const omittedSpec = buildUnifiedSpec(omittedDraft, 'admin')
+    expect(omittedSpec.permissions).toEqual(omitted)
+    expect(omittedSpec.permissions).not.toHaveProperty('operations')
+
+    expect(buildUnifiedSpec(emptySessionWizardDraft({ name: 'plain', group }), 'admin')).not.toHaveProperty('permissions')
+    expect(draftFromSession({ ...session, spec: { ...session.spec, permissions: undefined } }).permissions).toBeUndefined()
   })
 })

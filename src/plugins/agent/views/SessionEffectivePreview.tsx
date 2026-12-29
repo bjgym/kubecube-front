@@ -1,9 +1,14 @@
 import { useMessage } from '@/shell/i18n/messages'
 import { Alert, Button, Tag, Typography } from 'antd'
 import { LoadingState, StatusBadge } from '@/shell/components/feedback.tsx'
-import type { AgentSessionPreview } from '@/types/agent-session-unified'
+import type { AgentSessionPreview, AgentSessionApprovalOperation } from '@/types/agent-session-unified'
 import { sessionTtlLabel } from '@/domain/agent-session'
-import { previewGroups } from '@/domain/agent-session-unified'
+import {
+  SESSION_APPROVAL_ACTION_LABELS,
+  SESSION_APPROVAL_OPERATION_LABELS,
+  SESSION_PREVIEW_OUTCOME_LABELS,
+  previewGroups,
+} from '@/domain/agent-session-unified'
 import { GatewaySummary } from './SessionGateway'
 
 /**
@@ -46,7 +51,8 @@ export function SessionEffectivePreview({
     )
   }
   const groups = previewGroups(preview)
-  if (!groups.length && !preview?.agentEnvGateway) {
+  const permissionRows = preview?.permissions ?? []
+  if (!groups.length && !permissionRows.length && !preview?.agentEnvGateway) {
     return (
       <Typography.Text type="secondary" data-test="session-preview-empty">
         {preview?.truncated && <Tag color="warning">{msg('结果已截断，请缩小范围')}</Tag>}
@@ -75,6 +81,59 @@ export function SessionEffectivePreview({
           ) : null}
           {preview.truncated ? <Tag color="warning">{msg('结果已截断')}</Tag> : null}
         </div>
+      ) : null}
+      {permissionRows.length ? (
+        <section className="rounded-md border border-line-soft p-3" data-test="session-preview-permissions">
+          <div className="mb-2 flex items-center gap-2">
+            <Typography.Text strong>{msg('逐项权限结果')}</Typography.Text>
+            <Typography.Text type="secondary" className="text-xs">
+              {permissionRows.length} {msg('项')}
+            </Typography.Text>
+          </div>
+          <div className="divide-y divide-line-soft">
+            {Array.from(
+              new Set(permissionRows.map((entry) => [entry.kind, entry.group, entry.name || entry.uid].filter(Boolean).join(' · '))),
+            ).map((key) => (
+              <div key={key} className="grid gap-2 py-2 md:grid-cols-[minmax(160px,1fr)_3fr]" data-test="session-preview-permission">
+                <span className="break-all text-sm font-medium">{key}</span>
+                <div className="flex flex-wrap gap-1">
+                  {permissionRows
+                    .filter((entry) => [entry.kind, entry.group, entry.name || entry.uid].filter(Boolean).join(' · ') === key)
+                    .map((entry, index) => {
+                      const operation =
+                        SESSION_APPROVAL_OPERATION_LABELS[entry.operation as AgentSessionApprovalOperation] || entry.operation
+                      const label =
+                        entry.reason === 'target-required'
+                          ? msg('按具体资源确认')
+                          : entry.reason === 'tool-unavailable'
+                            ? msg('未授权')
+                            : entry.action
+                              ? SESSION_APPROVAL_ACTION_LABELS[entry.action]
+                              : SESSION_PREVIEW_OUTCOME_LABELS[entry.outcome]
+                      return (
+                        <Tag
+                          key={index}
+                          color={
+                            entry.outcome === 'Denied'
+                              ? entry.action
+                                ? 'error'
+                                : undefined
+                              : entry.outcome === 'Allowed'
+                                ? 'success'
+                                : entry.action
+                                  ? 'processing'
+                                  : undefined
+                          }
+                        >
+                          {operation} · {label}
+                        </Tag>
+                      )
+                    })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
       ) : null}
       {preview?.agentEnvGateway && <GatewaySummary gateway={preview.agentEnvGateway} />}
       {groups.map((group) => (

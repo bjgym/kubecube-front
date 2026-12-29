@@ -262,6 +262,7 @@ export function sessionPreviewOf(payload: unknown): AgentSessionPreview {
     ...(ttl ? { ttl } : {}),
     ...(scope ? { scope } : {}),
     ...(tools?.length ? { tools: tools as AgentSessionPreview['tools'] } : {}),
+    ...(Array.isArray(data.permissions) ? { permissions: data.permissions as AgentSessionPreview['permissions'] } : {}),
     ...(data.truncated !== undefined ? { truncated: Boolean(data.truncated) } : {}),
   }
 }
@@ -808,13 +809,17 @@ export const agentApi = {
    */
   async previewAgentSession(
     spec: AgentSessionUnifiedSpec,
-    options: { namespace?: string; cluster?: string } = {},
+    options: {
+      namespace?: string
+      cluster?: string
+      previewOperations?: Array<{ group: string; kind: string; operations: string[] }>
+    } = {},
   ): Promise<AgentSessionPreview> {
     const payload = await request<unknown>({
       url: `${base}/agentsessions/preview`,
       method: 'POST',
       params: agentParams(options.namespace, options.cluster),
-      data: { spec },
+      data: { spec, previewOperations: options.previewOperations },
       silent: true,
     })
     return sessionPreviewOf(payload)
