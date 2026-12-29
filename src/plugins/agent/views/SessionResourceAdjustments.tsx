@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Alert, Button, Checkbox, Input, Popconfirm, Select, Table, Typography } from 'antd'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useMessage } from '@/shell/i18n/messages'
@@ -139,6 +139,7 @@ export interface SessionResourceAdjustmentsProps {
   cluster: string
   resources: AgentTargetObject[]
   rows: OperationRow[]
+  renderSessionApproval?: (row: OperationRow) => ReactNode
 }
 
 /**
@@ -152,7 +153,14 @@ export interface SessionResourceAdjustmentsProps {
  * fallback when no matching object is available. Only operations authorized by
  * the per-kind switches are selectable.
  */
-export function SessionResourceAdjustments({ permissions, onChange, cluster, resources, rows }: SessionResourceAdjustmentsProps) {
+export function SessionResourceAdjustments({
+  permissions,
+  onChange,
+  cluster,
+  resources,
+  rows,
+  renderSessionApproval,
+}: SessionResourceAdjustmentsProps) {
   const msg = useMessage()
   const [editor, setEditor] = useState<EditorState | null>(null)
 
@@ -178,6 +186,8 @@ export function SessionResourceAdjustments({ permissions, onChange, cluster, res
 
   const editorGroup = editor?.group || ''
   const editorKind = editor?.target.kind || ''
+  const approvalFor = ({ operation, label }: OperationCandidate) =>
+    renderSessionApproval?.({ group: editorGroup, kind: editorKind, operation, label })
   const candidates = editor ? operationCandidates(rows, editorGroup, editorKind, editor.operations, allowed) : []
   const unauthorizedSelection = candidates.some((candidate) => !candidate.authorized && editor?.operations.includes(candidate.operation))
   const resourcesOfType = editor
@@ -553,31 +563,28 @@ export function SessionResourceAdjustments({ permissions, onChange, cluster, res
                           ),
                         },
                         {
-                          title: msg('变更后'),
+                          title: msg('会话审批'),
+                          key: 'approval',
+                          width: 120,
+                          render: (_, row) => (row.authorized ? (approvalFor(row) ?? '—') : '—'),
+                        },
+                        {
+                          title: msg('生效结果'),
                           key: 'result',
                           width: 120,
                           render: (_, row) => {
-                            if (!row.authorized) {
-                              return (
-                                <Typography.Text type="secondary" className="text-xs">
-                                  {msg('未授权')}
-                                </Typography.Text>
-                              )
-                            }
+                            if (!row.authorized) return msg('未授权')
                             const selected = editor.operations.includes(row.operation)
-                            const label =
-                              group.owner === 'additions'
-                                ? selected
-                                  ? msg('已添加')
-                                  : msg('未添加')
-                                : selected
-                                  ? msg('已禁止')
-                                  : msg('沿用会话权限')
-                            return <span className="text-xs">{label}</span>
+                            if (group.owner === 'additions' && !selected) return msg('未添加')
+                            if (group.owner === 'restrictions' && selected) return msg('已禁止')
+                            return approvalFor(row) ?? (group.owner === 'additions' ? msg('已添加') : msg('沿用会话权限'))
                           },
                         },
                       ]}
                     />
+                    <Typography.Text type="secondary" className="text-xs">
+                      {msg('审批列仅供参考，最终以确认页的服务端预览为准。')}
+                    </Typography.Text>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <Typography.Text type="secondary" className="text-xs">
@@ -605,71 +612,83 @@ export function SessionResourceAdjustments({ permissions, onChange, cluster, res
                   ) : null}
                 </div>
               ) : list.length ? (
-                <ul className="m-0 grid gap-1 p-0" data-test={`session-resource-${group.owner}-list`}>
-                  {list.map((rule, index) => {
-                    const type = targetType(rule.target, rows)
-                    const operationText = (rule.operations || [])
-                      .map((operation) => operationLabel(rows, type.group, type.kind, operation))
-                      .join(msg('、'))
-                    return (
-                      <li
-                        key={`${resourceKey(rule.target)}-${index}`}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line-soft px-2 py-1 text-xs"
-                      >
-                        <div className="grid min-w-0 gap-1">
-                          <div className="break-all">
-                            <Typography.Text type="secondary">{rule.cluster || '-'}</Typography.Text>
-                            {' / '}
-                            <Typography.Text type="secondary">{rule.target.namespace || '-'}</Typography.Text>
-                            {' / '}
-                            <Typography.Text strong>{rule.target.kind || msg('资源')}</Typography.Text>
-                            {' / '}
-                            <Typography.Text strong>{rule.target.name || rule.target.uid || '-'}</Typography.Text>
-                          </div>
-                          <div className="text-ink-weak">
-                            UID {rule.target.uid || '-'} · {group.operationsTitle}
-                            {msg('：')}
-                            {operationText || '-'}
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          <Button
-                            size="small"
-                            type="link"
-                            icon={<Pencil size={12} />}
-                            disabled={Boolean(editor)}
-                            onClick={() => startEdit(group.owner, index)}
-                            data-test={`session-resource-${group.owner}-edit-${index}`}
-                          >
-                            {msg('编辑')}
-                          </Button>
-                          <Popconfirm
-                            title={msg('移除该资源规则？')}
-                            description={
-                              group.owner === 'additions'
-                                ? msg('移除后，会话不再对该对象额外授予已选操作。')
-                                : msg('移除后，该对象恢复沿用会话的原有操作权限。')
-                            }
-                            okText={msg('确认移除')}
-                            okButtonProps={{ danger: true }}
-                            cancelText={msg('取消')}
-                            onConfirm={() => removeRule(group.owner, index)}
-                          >
+                <div data-test={`session-resource-${group.owner}-list`}>
+                  <Table<{ rule: ObjectRule; index: number }>
+                    size="small"
+                    pagination={false}
+                    rowKey={({ rule, index }) => `${resourceKey(rule.target)}-${index}`}
+                    dataSource={list.map((rule, index) => ({ rule, index }))}
+                    columns={[
+                      {
+                        title: msg('资源类型'),
+                        key: 'kind',
+                        render: (_, { rule }) => <Typography.Text strong>{rule.target.kind || msg('资源')}</Typography.Text>,
+                      },
+                      {
+                        title: msg('资源名称'),
+                        key: 'name',
+                        render: (_, { rule }) => <Typography.Text strong>{rule.target.name || rule.target.uid || '-'}</Typography.Text>,
+                      },
+                      {
+                        title: msg('空间'),
+                        key: 'namespace',
+                        render: (_, { rule }) => rule.target.namespace || '-',
+                      },
+                      {
+                        title: group.operationsTitle,
+                        key: 'operations',
+                        render: (_, { rule }) => {
+                          const type = targetType(rule.target, rows)
+                          const operationText = (rule.operations || [])
+                            .map((operation) => operationLabel(rows, type.group, type.kind, operation))
+                            .join(msg('、'))
+                          return <span className="text-xs">{operationText || '-'}</span>
+                        },
+                      },
+                      {
+                        title: msg('操作'),
+                        key: 'actions',
+                        width: 120,
+                        render: (_, { index }) => (
+                          <div className="flex shrink-0 items-center gap-1">
                             <Button
                               size="small"
                               type="link"
-                              danger
-                              icon={<Trash2 size={12} />}
-                              data-test={`session-resource-${group.owner}-remove-${index}`}
+                              icon={<Pencil size={12} />}
+                              disabled={Boolean(editor)}
+                              onClick={() => startEdit(group.owner, index)}
+                              data-test={`session-resource-${group.owner}-edit-${index}`}
                             >
-                              {msg('移除')}
+                              {msg('编辑')}
                             </Button>
-                          </Popconfirm>
-                        </div>
-                      </li>
-                    )
-                  })}
-                </ul>
+                            <Popconfirm
+                              title={msg('移除该资源规则？')}
+                              description={
+                                group.owner === 'additions'
+                                  ? msg('移除后，会话不再对该对象额外授予已选操作。')
+                                  : msg('移除后，该对象恢复沿用会话的原有操作权限。')
+                              }
+                              okText={msg('确认移除')}
+                              okButtonProps={{ danger: true }}
+                              cancelText={msg('取消')}
+                              onConfirm={() => removeRule(group.owner, index)}
+                            >
+                              <Button
+                                size="small"
+                                type="link"
+                                danger
+                                icon={<Trash2 size={12} />}
+                                data-test={`session-resource-${group.owner}-remove-${index}`}
+                              >
+                                {msg('移除')}
+                              </Button>
+                            </Popconfirm>
+                          </div>
+                        ),
+                      },
+                    ]}
+                  />
+                </div>
               ) : (
                 <div
                   className="rounded-md border border-line-soft px-2 py-2 text-xs text-ink-weak"

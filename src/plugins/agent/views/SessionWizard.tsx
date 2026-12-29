@@ -56,6 +56,7 @@ import type { AgentScope } from '../scope'
 import { userFacingError } from '../../shared'
 import './session-permissions.css'
 import { SessionKindNav } from './SessionKindNav'
+import { SessionPolicyDetails } from './SessionPolicyDetails'
 import { SessionEffectivePreview } from './SessionEffectivePreview'
 import { SessionGateway } from './SessionGateway'
 import { SessionResourceAdjustments } from './SessionResourceAdjustments'
@@ -491,9 +492,41 @@ export function SessionWizard({
       operations.flatMap((entry) => (entry.operations || []).map((operation) => `${entry.group || ''}|${entry.kind}|${operation}`)),
     )
   }, [draft.permissions?.operations])
-  const permissionAllowed = (row: PermissionMatrixRow) =>
+  const permissionAllowed = (row: Pick<PermissionMatrixRow, 'group' | 'kind' | 'operation'>) =>
     allowedPermissionKeys === null || allowedPermissionKeys.has(permissionRowKeyOf(row))
   const previewPermissions = previewQuery.data?.permissions ?? []
+  function renderPermissionResult(row: Pick<PermissionMatrixRow, 'group' | 'kind' | 'operation'>) {
+    if (!permissionAllowed(row)) return <span className="text-ink-weak">{msg('未授权')}</span>
+    if (previewQuery.isError || previewQuery.data?.truncated) return <span className="text-ink-weak">{msg('预览不可用')}</span>
+    if (previewQuery.isLoading || previewQuery.isFetching) {
+      return <span className="text-ink-weak">{msg('计算中')}</span>
+    }
+    const matches = previewPermissions.filter(
+      (entry) => (entry.group || '') === row.group && entry.kind === row.kind && entry.operation === row.operation,
+    )
+    if (!matches.length) return <span className="text-ink-weak">{msg('待服务端确认')}</span>
+    const outcomes = new Set(matches.map((entry) => `${entry.outcome}|${entry.action || ''}`))
+    if (outcomes.size > 1) return <span className="text-ink-weak">{msg('按具体资源确认')}</span>
+    const first = matches[0]!
+    if (first.reason === 'target-required') return msg('按具体资源确认')
+    if (first.reason === 'tool-unavailable') return msg('未授权')
+    const label = first.action ? SESSION_APPROVAL_ACTION_LABELS[first.action] : SESSION_PREVIEW_OUTCOME_LABELS[first.outcome]
+    return (
+      <span
+        className={
+          first.action === 'Manual'
+            ? 'text-info'
+            : first.action === 'Auto'
+              ? 'text-online'
+              : first.action === 'Deny'
+                ? 'text-danger'
+                : undefined
+        }
+      >
+        {label}
+      </span>
+    )
+  }
   // Selection may span resource kinds and operations. Only an action every
   // selected row offers is choosable, so a batch write can never apply to part
   // of the selection.
@@ -1415,7 +1448,8 @@ export function SessionWizard({
                 <Select
                   mode="multiple"
                   aria-label={msg('会话工具清单')}
-                  className="mb-3 w-full"
+                  className="w-full"
+                  maxTagCount={2}
                   value={draft.tools}
                   options={Object.entries(AGENT_TOOL_CAPABILITY)
                     .filter(([, cap]) => !cap || draft.capabilities.some((c) => c === cap))
@@ -1424,40 +1458,42 @@ export function SessionWizard({
                 />
               </div>
             ) : null}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <Typography.Text strong>{msg('默认审批方式')}</Typography.Text>
-                <Select
-                  className="mt-1 w-full"
-                  allowClear
-                  aria-label={msg('默认审批方式')}
-                  value={draft.approvalDefault}
-                  placeholder={msg('继承管理员默认')}
-                  options={SESSION_APPROVAL_ACTION_OPTIONS.map((option) => ({
-                    value: option.value,
-                    label: `${option.label}：${option.hint}`,
-                  }))}
-                  onChange={(value) =>
-                    updateDraft((current) => setApprovalDefault(current, value as AgentSessionApprovalAction | undefined))
-                  }
-                  data-test="wizard-approval-default"
-                />
-                <div className="mt-1 text-xs text-ink-weak">{msg('未单独设置的操作使用此方式，留空继承管理员策略。')}</div>
+            <SessionPolicyDetails api={api} viewer={currentUser} tenant={draft.tenant} project={draft.project} roles={gatewayRoles}>
+              <div className="grid flex-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <Typography.Text strong>{msg('默认审批方式')}</Typography.Text>
+                  <Select
+                    className="mt-1 w-full"
+                    allowClear
+                    aria-label={msg('默认审批方式')}
+                    value={draft.approvalDefault}
+                    placeholder={msg('继承管理员默认')}
+                    options={SESSION_APPROVAL_ACTION_OPTIONS.map((option) => ({
+                      value: option.value,
+                      label: `${option.label}：${option.hint}`,
+                    }))}
+                    onChange={(value) =>
+                      updateDraft((current) => setApprovalDefault(current, value as AgentSessionApprovalAction | undefined))
+                    }
+                    data-test="wizard-approval-default"
+                  />
+                  <div className="mt-1 text-xs text-ink-weak">{msg('未单独设置的操作使用此方式，留空继承管理员策略。')}</div>
+                </div>
+                <div>
+                  <Typography.Text strong>{msg('决策时限（可选）')}</Typography.Text>
+                  <Input
+                    className="mt-1"
+                    allowClear
+                    aria-label={msg('决策时限')}
+                    placeholder={msg('留空继承管理员时限')}
+                    value={draft.decisionTimeout || ''}
+                    onChange={(event) => updateDraft((current) => ({ ...current, decisionTimeout: event.target.value }))}
+                    data-test="wizard-decision-timeout"
+                  />
+                  <div className="mt-1 text-xs text-ink-weak">{msg('可填 1 分钟至 24 小时，例如 30m、1h。')}</div>
+                </div>
               </div>
-              <div>
-                <Typography.Text strong>{msg('决策时限（可选）')}</Typography.Text>
-                <Input
-                  className="mt-1"
-                  allowClear
-                  aria-label={msg('决策时限')}
-                  placeholder={msg('例如 30m、1h；1 分钟到 24 小时')}
-                  value={draft.decisionTimeout || ''}
-                  onChange={(event) => updateDraft((current) => ({ ...current, decisionTimeout: event.target.value }))}
-                  data-test="wizard-decision-timeout"
-                />
-                <div className="mt-1 text-xs text-ink-weak">{msg('留空继承管理员时限，填写后可缩短或延长。')}</div>
-              </div>
-            </div>
+            </SessionPolicyDetails>
             <div className="min-w-0">
               <div className="flex flex-wrap gap-2">
                 {draft.approvalDefault || draft.kindRules.length || draft.resourceRules.length ? (
@@ -1490,6 +1526,11 @@ export function SessionWizard({
                   </div>
                 ) : null}
               </div>
+              {activeKind === 'AgentEnvironment' && (
+                <p className="my-2 text-xs text-ink-weak">
+                  {msg('权限按操作设置。审批设置中，浏览器操作共用一条规则，Shell 与进程共用一条，列出文件与读取文件共用一条。')}
+                </p>
+              )}
               <div className="session-permissions">
                 <SessionKindNav kinds={kinds} active={activeKind} onSelect={setSelectedKind} />
                 <div className="session-operations">
@@ -1591,7 +1632,7 @@ export function SessionWizard({
                                   className="!min-w-40"
                                   allowClear
                                   aria-label={msg('{{0}} {{1}} 审批方式', row.kind, row.label)}
-                                  placeholder={msg('继承管理员')}
+                                  placeholder={msg('继承')}
                                   value={row.action}
                                   options={row.actions.map((action) => ({
                                     value: action,
@@ -1614,28 +1655,7 @@ export function SessionWizard({
                         title: msg('生效结果'),
                         width: 165,
                         render: (_, row) => {
-                          if (!permissionAllowed(row)) return <span className="text-ink-weak">{msg('未授权')}</span>
-                          if (previewQuery.isError || previewQuery.data?.truncated)
-                            return <span className="text-ink-weak">{msg('预览不可用')}</span>
-                          if (previewQuery.isLoading || previewQuery.isFetching) {
-                            return <span className="text-ink-weak">{msg('计算中')}</span>
-                          }
-                          if (previewQuery.data?.truncated) {
-                            return <span className="text-ink-weak">{msg('结果已截断')}</span>
-                          }
-                          const matches = previewPermissions.filter(
-                            (entry) => (entry.group || '') === row.group && entry.kind === row.kind && entry.operation === row.operation,
-                          )
-                          if (!matches.length) return <span className="text-ink-weak">{msg('待服务端确认')}</span>
-                          const outcomes = new Set(matches.map((entry) => `${entry.outcome}|${entry.action || ''}`))
-                          if (outcomes.size > 1) return <span className="text-ink-weak">{msg('按具体资源确认')}</span>
-                          const first = matches[0]!
-                          if (first.reason === 'target-required') return msg('按具体资源确认')
-                          if (first.reason === 'tool-unavailable') return msg('未授权')
-                          const label = first.action
-                            ? SESSION_APPROVAL_ACTION_LABELS[first.action]
-                            : SESSION_PREVIEW_OUTCOME_LABELS[first.outcome]
-                          return <span>{label}</span>
+                          return renderPermissionResult(row)
                         },
                       },
                     ]}
@@ -1706,8 +1726,10 @@ export function SessionWizard({
                 {msg('高级选项')} <span className="text-xs text-ink-weak">{msg('额外添加资源、额外限制资源')}</span>
               </Button>
               {!gateway && (draft.selectionMode !== 'All' || selectionLocked) && (
-                <div className="mt-2 rounded-md border border-line-soft p-3">
-                  <Typography.Text strong>{msg('资源范围限制')}</Typography.Text>
+                <details className="mt-2 rounded-md border border-line-soft p-3">
+                  <summary className="cursor-pointer font-medium">
+                    {msg('已有资源范围限制')} · {SESSION_SELECTION_MODE_LABELS[draft.selectionMode]}
+                  </summary>
                   <div className="mt-1">
                     <Checkbox
                       checked={draft.selectionMode === 'Explicit'}
@@ -1844,7 +1866,7 @@ export function SessionWizard({
                       )}
                     </div>
                   ) : null}
-                </div>
+                </details>
               )}
               {advancedOpen ? (
                 <div className="mt-2 grid gap-3 rounded-md border border-line-soft p-3" data-test="wizard-advanced">
@@ -1854,10 +1876,11 @@ export function SessionWizard({
                     cluster={groupCluster || scopeCluster || ''}
                     resources={adjustmentResources}
                     rows={permissionRows}
+                    renderSessionApproval={renderPermissionResult}
                   />
                   <details open={draft.resourceRules.length > 0}>
                     <summary className="cursor-pointer">
-                      <Typography.Text strong>{msg('具体资源审批与限制')}</Typography.Text>
+                      <Typography.Text strong>{msg('具体资源审批例外')}</Typography.Text>
                     </summary>
                     <div className="mt-1 text-xs text-ink-weak">
                       {msg(

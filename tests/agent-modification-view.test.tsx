@@ -349,8 +349,9 @@ describe('modification request queue', () => {
     const api = createModificationApi([ownerPendingView()])
     render(withClient(queryClient(), <Harness api={api as unknown as AgentApi} />))
 
-    expect(await screen.findByText('将 test-gym/Deployment web 的副本数从 1 调整为 2')).toBeTruthy()
-    expect(document.body.textContent).toContain('spec.replicas：1 → 2')
+    expect(await screen.findByText('web')).toBeTruthy()
+    expect(screen.queryByText('将 test-gym/Deployment web 的副本数从 1 调整为 2')).toBeNull()
+    expect(document.body.textContent).not.toContain('spec.replicas：1 → 2')
     expect(screen.getByText('待所有者同意')).toBeTruthy()
     expect(screen.getByText('审批 0 / 1')).toBeTruthy()
     expect(document.querySelector('[data-test="consent-modification-mr-owner"]')).toBeTruthy()
@@ -458,6 +459,7 @@ describe('modification request queue', () => {
 
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByText('将 test-gym/Deployment web 的副本数从 1 调整为 2')).toBeTruthy()
+    expect(dialog.textContent).toContain('spec.replicas：1 → 2')
     expect(api.getModificationRequestTechnical).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByText(/技术详情：提交时对象 YAML 与差异/))
@@ -504,15 +506,16 @@ describe('default-approved modification requests', () => {
     const api = createModificationApi([defaultApprovedView('mr-default-exec', 'Executing')])
     render(withClient(queryClient(), <Harness api={api as unknown as AgentApi} />))
 
-    expect(await screen.findByText('将 test-gym/Deployment web 的副本数从 1 调整为 2')).toBeTruthy()
-    const row = screen.getByText('mr-default-exec').closest('tr')
+    expect(await screen.findByText('web')).toBeTruthy()
+    expect(screen.queryByText('将 test-gym/Deployment web 的副本数从 1 调整为 2')).toBeNull()
+    const row = button('open-modification-request-mr-default-exec').closest('tr')
     expect(row).toBeTruthy()
     expect(row!.textContent).toContain('执行中')
     expect(row!.textContent).toContain('默认审批通过')
-    expect(row!.textContent).toContain('会话策略')
-    expect(row!.textContent).toContain('test-gym/sess-modify')
-    expect(row!.textContent).toContain('UID sess-uid')
-    expect(row!.textContent).toContain('执行人 admin')
+    expect(row!.textContent).not.toContain('会话策略')
+    expect(row!.textContent).not.toContain('test-gym/sess-modify')
+    expect(row!.textContent).not.toContain('UID sess-uid')
+    expect(row!.textContent).not.toContain('执行人 admin')
     expect(row!.textContent).not.toContain('map-session')
     // No misleading quorum counter and no human action for an auto-approved row.
     expect(row!.textContent).not.toMatch(/审批 \d+ \/ \d+/)
@@ -573,7 +576,7 @@ describe('default-approved modification requests', () => {
     expect(document.body.textContent).not.toMatch(/审批 \d+ \/ \d+/)
     expect(screen.queryByText('以下修改申请当前只读')).toBeNull()
     for (const name of ['mr-default-applied', 'mr-default-failed', 'mr-default-unknown']) {
-      const row = screen.getByText(name).closest('tr')
+      const row = button(`open-modification-request-${name}`).closest('tr')
       expect(row).toBeTruthy()
       expect(row!.querySelector(`[data-test="open-modification-request-${name}"]`)).toBeTruthy()
       for (const action of ['consent', 'approve', 'reject', 'cancel']) {

@@ -40,7 +40,16 @@ function renderAdjustments(value: SessionPermissions = permissions) {
   const onChange = (next: SessionPermissions) => {
     saved = next
   }
-  render(<SessionResourceAdjustments permissions={value} onChange={onChange} cluster="dev" resources={[checkout, worker]} rows={rows} />)
+  render(
+    <SessionResourceAdjustments
+      permissions={value}
+      onChange={onChange}
+      cluster="dev"
+      resources={[checkout, worker]}
+      rows={rows}
+      renderSessionApproval={(row) => (row.operation === 'logs' ? '人工审批' : '自动批准')}
+    />,
+  )
   return () => saved
 }
 
@@ -62,7 +71,10 @@ it('resolves a typed name to its UID and adds only enabled operations', async ()
   fireEvent.click(screen.getByRole('button', { name: '按名称解析 UID' }))
   expect((screen.getByLabelText('对象 UID') as HTMLInputElement).value).toBe('pod-uid')
   expect((screen.getByLabelText('选择操作 执行命令') as HTMLInputElement).disabled).toBe(true)
+  expect(screen.getAllByText('会话审批').length).toBeGreaterThan(0)
+  expect(screen.getAllByText('人工审批')).toHaveLength(1)
   fireEvent.click(screen.getByLabelText('选择操作 查看日志'))
+  expect(screen.getAllByText('人工审批')).toHaveLength(2)
   fireEvent.click(byTest('session-resource-additions-save'))
 
   expect(onChange()).toEqual({

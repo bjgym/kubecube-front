@@ -48,11 +48,6 @@ function requesterOf(view: AgentModificationRequestView): string {
   return view.request.status?.owner || view.request.spec.sessionRef.name || '—'
 }
 
-function targetLine(view: AgentModificationRequestView): string {
-  const target = view.request.spec.target
-  return `${target.namespace}/${target.kind} ${target.name}`
-}
-
 function policyRefLabel(ref: AgentObjectRef | undefined): string {
   return ref ? `${ref.namespace}/${ref.name}` : '—'
 }
@@ -180,17 +175,6 @@ function FieldChanges({ view }: { view: AgentModificationRequestView }) {
           {change.from || '∅'} → {change.to || '∅'}
         </Tag>
       ))}
-    </div>
-  )
-}
-
-function PrimaryChange({ view }: { view: AgentModificationRequestView }) {
-  const preview = view.request.spec.preview
-  return (
-    <div className="min-w-0">
-      <Typography.Text strong>{preview.summary || modificationToolLabel(view.request.spec.operation.tool)}</Typography.Text>
-      {preview.impact ? <div className="mt-1 text-xs text-ink-weak">{preview.impact}</div> : null}
-      <FieldChanges view={view} />
     </div>
   )
 }
@@ -880,7 +864,7 @@ export function ModificationRequestsView({
           rowKey={(view) => view.request.metadata.uid || `${view.request.metadata.namespace}/${view.request.metadata.name}`}
           loading={requests.isLoading}
           dataSource={visibleRows}
-          scroll={{ x: 980 }}
+          scroll={{ x: 1090 }}
           emptyText={
             mine || keyword || phase
               ? msg('没有匹配的修改申请')
@@ -888,29 +872,41 @@ export function ModificationRequestsView({
           }
           columns={[
             {
-              title: msg('申请与目标'),
-              key: 'request',
+              title: msg('申请操作'),
+              key: 'operation',
+              width: 150,
+              render: (_, view) => modificationToolLabel(view.request.spec.operation.tool),
+            },
+            {
+              title: msg('目标资源'),
+              key: 'target',
               width: 210,
-              render: (_, view) => (
-                <div className="min-w-0">
-                  <Typography.Text strong>{view.request.metadata.name}</Typography.Text>
-                  <div className="mt-1 text-xs text-ink-weak">{modificationToolLabel(view.request.spec.operation.tool)}</div>
-                  <div className="mt-1 break-all text-xs">
-                    <Typography.Text code>{targetLine(view)}</Typography.Text>
+              render: (_, view) => {
+                const target = view.request.spec.target
+                return (
+                  <div className="min-w-0">
+                    <Typography.Text strong>{target.name}</Typography.Text>
+                    <div className="mt-1 text-xs text-ink-weak">
+                      {target.kind} · {target.namespace || '—'}
+                    </div>
                   </div>
-                  <div className="mt-1 break-all text-xs text-ink-weak">
-                    {msg('会话')} {view.request.spec.sessionRef.name} {msg('· 所有者')} {requesterOf(view)}
-                  </div>
-                </div>
-              ),
+                )
+              },
             },
             {
-              title: msg('变更内容'),
-              key: 'change',
-              render: (_, view) => <PrimaryChange view={view} />,
+              title: msg('申请人'),
+              key: 'requester',
+              width: 120,
+              render: (_, view) => requesterOf(view),
             },
             {
-              title: msg('阶段与权限'),
+              title: msg('提交时间'),
+              key: 'submittedAt',
+              width: 155,
+              render: (_, view) => formatDate(view.request.metadata.creationTimestamp),
+            },
+            {
+              title: msg('状态'),
               key: 'phase',
               width: 205,
               render: (_, view) => {
@@ -918,8 +914,7 @@ export function ModificationRequestsView({
                 const phaseNow = status.phase || 'PendingUser'
                 const required = status.requiredAuthorityApprovers ?? 1
                 const approvals = status.approvals?.length || 0
-                const defaultApproval = status.defaultApproval
-                const defaultApproved = Boolean(defaultApproval)
+                const defaultApproved = Boolean(status.defaultApproval)
                 return (
                   <div className="flex flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-1">
@@ -934,19 +929,8 @@ export function ModificationRequestsView({
                     </div>
                     <div className="flex flex-wrap items-center gap-1 text-xs">
                       <AccessTag view={view} />
-                      <span className="text-ink-weak">{modificationEnvironmentLabel(status.environment)}</span>
                       {!defaultApproved && view.willExecute ? <Tag color={toneTagColor('warning')}>{msg('最终审批即执行')}</Tag> : null}
                     </div>
-                    {defaultApproval ? (
-                      <div className="break-all text-xs text-ink-weak">
-                        <div>
-                          {msg('会话策略')} <Typography.Text code>{policyRefLabel(defaultApproval.policy)}</Typography.Text>
-                        </div>
-                        <div>
-                          UID {defaultApproval.policy.uid || '—'} {msg('· 执行人')} {defaultApproval.owner || '—'}
-                        </div>
-                      </div>
-                    ) : null}
                     {!defaultApproved && !view.decidable && view.why ? (
                       <Tooltip title={modificationReasonLabel(view.why)}>
                         <span className="line-clamp-2 text-xs text-ink-weak">{modificationReasonLabel(view.why)}</span>
@@ -960,13 +944,6 @@ export function ModificationRequestsView({
                   </div>
                 )
               },
-            },
-            {
-              title: msg('决策期限'),
-              key: 'deadline',
-              width: 155,
-              responsive: ['lg'],
-              render: (_, view) => formatDate(view.request.status?.decisionDeadline),
             },
             {
               title: msg('操作'),
