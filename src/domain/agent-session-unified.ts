@@ -26,7 +26,7 @@ import type {
 } from '@/types/agent-session-unified'
 import { CHANGE_APPROVAL_POLICY_NAME, DEFAULT_CHANGE_APPROVER_COUNTS, MAX_CHANGE_APPROVERS } from '@/types/agent-session-unified'
 import { durationSeconds, sessionTtlProblem } from './agent-session'
-import { isAgentEnvNativeTool } from './agent-env-tools'
+import { AGENT_ENV_USER_TOOLS, agentEnvToolPermission, isAgentEnvNativeTool } from './agent-env-tools'
 
 export { durationSeconds } from './agent-session'
 
@@ -516,21 +516,12 @@ const ENVIRONMENT_PERMISSION_OPERATIONS = [
   'reset',
   'mount_middleware',
   'delete',
-  'file_list',
-  'file_read',
-  'file_write',
-  'shell_exec',
-  'process_list',
-  'process_start',
-  'process_stop',
-  'browser_navigate',
-  'browser_click',
-  'browser_type',
-  'browser_screenshot',
-  'browser_console',
-  'browser_network',
-  'browser_eval',
-] as const
+  'get',
+  'list',
+  ...AGENT_ENV_USER_TOOLS.filter((name) =>
+    /^(browser_|process_|file_|shell_|service_|env_(describe|endpoints|expose)|middleware_(status|query|reset_seed))/.test(name),
+  ),
+]
 
 const PERMISSION_OPERATION_LABELS: Record<string, string> = {
   get exec() {
@@ -661,7 +652,7 @@ function permissionKindRefsForDraft(draft: SessionWizardDraft, discoveredKinds: 
       return false
     }
     if (kind === 'ApplicationEnvironment' && !draft.tools.some((tool) => tool.startsWith('app_env_'))) return false
-    if (kind === 'PipelineRun' && !draft.tools.includes('pipeline_run_cancel')) return false
+    if (kind === 'PipelineRun' && !draft.tools.some((tool) => tool.startsWith('pipeline_run_'))) return false
     return true
   })
 }
@@ -672,11 +663,18 @@ function permissionOperationsForRef(ref: PermissionKindRef, draft: SessionWizard
       (operation) => !(draft.level === 'ResourceGroup' && (operation === 'create' || operation === 'update')),
     )
   }
+  if (ref.group === 'agentenv.kubecube.io') {
+    return ref.kind === 'PipelineRun' ? ['get', 'logs', 'update'] : ORDINARY_KIND_OPERATIONS
+  }
   if (ref.group === (PERMISSION_KIND_GROUPS[ref.kind] ?? '')) return operationsForApprovalKind(ref.kind)
   return ORDINARY_KIND_OPERATIONS
 }
 
 function permissionOperationLabel(operation: string): string {
+  if (!PERMISSION_OPERATION_LABELS[operation] && isAgentEnvNativeTool(operation)) {
+    const tool = agentEnvToolPermission(operation)
+    return tool.resource + ' · ' + tool.operation
+  }
   return (
     PERMISSION_OPERATION_LABELS[operation] || SESSION_APPROVAL_OPERATION_LABELS[operation as AgentSessionApprovalOperation] || operation
   )
@@ -1012,16 +1010,31 @@ export function ordinaryAgentEnvPreviewMatches(
 ): boolean {
   if (spec.agentEnvGateway) return true
   const nativeTools = (spec.tools || []).filter(isAgentEnvNativeTool)
-  const fixedEnvironment = Boolean(
-    spec.selection?.mode === 'Explicit' && (spec.selection.resources || []).some((resource) => resource.kind === 'AgentEnvironment'),
-  )
-  if (!nativeTools.length && !fixedEnvironment) return true
-  if (!preview || preview.truncated) return false
-  // Older preview payloads omit the tool list; only a provided list can be
-  // compared, and the gateway check above remains the stricter counterpart.
-  if (!preview.tools) return true
+  const fixed = spec.selection?.resources?.find((r) => r.kind === 'AgentEnvironment')
+  if (!nativeTools.length && !fixed) return true
+  if (!preview?.tools || preview.truncated) return false
+  const actual = preview.selection?.resources?.filter((r) => r.kind === 'AgentEnvironment') ?? []
+  if (fixed) {
+    const target = actual[0]
+    if (
+      !fixed.uid ||
+      preview.selection?.mode !== 'Explicit' ||
+      actual.length !== 1 ||
+      !target ||
+      target.uid !== fixed.uid ||
+      target.name !== fixed.name ||
+      target.namespace !== fixed.namespace ||
+      target.apiVersion !== fixed.apiVersion
+    )
+      return false
+  } else if (actual.length) return false
   const expected = new Set(spec.tools || [])
-  return preview.tools.length === expected.size && preview.tools.every((tool) => expected.has(tool))
+  const configured = new Set(preview.configuredTools ?? preview.tools)
+  return (
+    configured.size === expected.size &&
+    [...expected].every((tool) => configured.has(tool)) &&
+    preview.tools.every((tool) => expected.has(tool))
+  )
 }
 
 export interface AgentQuickConfigDefinition {

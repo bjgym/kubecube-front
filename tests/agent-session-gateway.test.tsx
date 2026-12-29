@@ -20,6 +20,14 @@ import { SessionEffectivePreview } from '@/plugins/agent/views/SessionEffectiveP
 
 afterEach(cleanup)
 
+it('distinguishes an empty effective catalogue from the configured tools', () => {
+  const preview = sessionPreviewOf({ tools: [], session: { tools: ['shell_exec'] } })
+  expect(preview.tools).toEqual([])
+  render(<SessionEffectivePreview preview={preview} />)
+  expect(document.querySelector('[data-test="session-preview-agentenv"]')).toBeNull()
+  expect(document.querySelector('[data-test="session-preview-unavailable"]')?.textContent).toContain('shell_exec')
+})
+
 it('shows the effective AgentEnv tools even when there are no resource rows', () => {
   render(<SessionEffectivePreview preview={sessionPreviewOf({ tools: ['list_permissions', 'shell_exec'] })} />)
   expect(document.querySelector('[data-test="session-preview-agentenv"]')).toBeTruthy()

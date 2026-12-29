@@ -117,7 +117,9 @@ function approvalOperationForPermission(row: Pick<PermissionMatrixRow, 'kind' | 
   if (row.kind === 'AgentEnvironment') {
     if (row.operation === 'file_write') return 'file_write'
     if (row.operation === 'file_list' || row.operation === 'file_read') return 'file_read'
-    if (row.operation === 'shell_exec' || row.operation.startsWith('process_')) return 'shell'
+    if (row.operation === 'shell_exec') return 'shell'
+    if (['process_start', 'process_stop', 'middleware_query', 'env_expose'].includes(row.operation)) return 'update'
+    if (row.operation === 'middleware_reset_seed') return 'reset'
     if (row.operation.startsWith('browser_')) return 'browser'
   }
   return undefined
@@ -436,7 +438,10 @@ export function SessionWizard({
         draft.level === 'ResourceGroup'
           ? enriched.environmentTargets.filter((resource) => environmentNames.has(resource.name || ''))
           : enriched.environmentTargets,
-      helmTargets: enriched.helmTargets.filter((resource) => helmNames.has(resource.name || '')),
+      helmTargets:
+        draft.level === 'ResourceGroup'
+          ? enriched.helmTargets.filter((resource) => helmNames.has(resource.name || ''))
+          : enriched.helmTargets,
     }
     return {
       ...filtered,
@@ -641,6 +646,12 @@ export function SessionWizard({
         uid = undefined
       }
     }
+    if (!uid) {
+      setSubmitError(msg('无法确认环境 UID，请刷新后重试'))
+      return
+    }
+    const removed = draft.tools.filter((tool) => isAgentEnvNativeTool(tool) && !fixed.items.includes(tool))
+    if (removed.length) void message.warning(msg('固定环境不支持以下工具，已取消选择') + ' ' + removed.join(', '))
     const target: AgentTargetObject = {
       apiVersion: 'app.kubecube.io/v1',
       kind: 'AgentEnvironment',
@@ -861,9 +872,16 @@ export function SessionWizard({
       if (gateway.tools.some((tool) => !gatewayCatalogue.data.items.includes(tool)))
         return msg('白名单含当前目录不支持的工具，请先移除这些工具')
     }
+    if (
+      i === 2 &&
+      (draft.helmTargets.length !== effectiveDraft.helmTargets.length ||
+        draft.environmentTargets.length !== effectiveDraft.environmentTargets.length)
+    )
+      return msg('所选目标已不可用，请重新选择')
     if (i === 2 && fixedEnvironmentLocked && ordinaryAgentEnv) {
       const sourceFixed = sourceSession?.spec.selection?.resources?.find((resource) => resource.kind === 'AgentEnvironment')
-      if ((draft.environmentTargets[0]?.name || '') !== (sourceFixed?.name || '')) return msg('固定环境需重建会话后更换')
+      if (draft.selectionMode !== 'Explicit' || !sourceFixed?.uid || fixedEnvironmentTarget?.uid !== sourceFixed.uid)
+        return msg('固定环境需重建会话后更换')
     }
     if (i === 2 && ordinaryAgentEnv && fixedEnvironmentTarget && gatewayApi) {
       if (agentEnvCatalogue.isError) return msg('固定环境工具目录加载失败，请重试')
@@ -951,7 +969,7 @@ export function SessionWizard({
       name: draft.name.trim(),
       ...(namespace ? { namespace } : {}),
       ...(previewCluster ? { cluster: previewCluster } : {}),
-      spec,
+      spec: mode === 'rebuild' && sourceSession?.spec.approval && !spec.approval ? { ...spec, approval: null } : spec,
       ...(mode === 'rebuild' ? { recreate: true } : {}),
     })
   }
@@ -1446,7 +1464,7 @@ export function SessionWizard({
                     />
                   ) : (
                     <div className="mt-2 grid gap-2">
-                      {groupAgentEnvTools(agentEnvCatalogue.data?.items || []).map((group) => (
+                      {groupAgentEnvTools((agentEnvCatalogue.data?.items || []).filter(isAgentEnvNativeTool)).map((group) => (
                         <div key={group.key} data-test={`agentenv-resource-${group.key}`}>
                           <Typography.Text strong>{group.resource}</Typography.Text>
                           <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
@@ -1762,7 +1780,7 @@ export function SessionWizard({
                   <div className="mt-1">
                     <Checkbox
                       checked={draft.selectionMode === 'Explicit'}
-                      disabled={selectionLocked || draft.selectionMode === 'Dynamic'}
+                      disabled={selectionLocked || fixedEnvironmentLocked || draft.selectionMode === 'Dynamic'}
                       onChange={(event) => {
                         const selectionMode = event.target.checked ? 'Explicit' : 'All'
                         updateDraft((current) => {

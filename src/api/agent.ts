@@ -261,7 +261,9 @@ export function sessionPreviewOf(payload: unknown): AgentSessionPreview {
       : {}),
     ...(ttl ? { ttl } : {}),
     ...(scope ? { scope } : {}),
-    ...(tools?.length ? { tools: tools as AgentSessionPreview['tools'] } : {}),
+    selection: data.selection as AgentSessionPreview['selection'],
+    configuredTools: recordOf(data.session).tools as AgentSessionPreview['tools'],
+    ...(tools ? { tools: tools as AgentSessionPreview['tools'] } : {}),
     ...(Array.isArray(data.permissions) ? { permissions: data.permissions as AgentSessionPreview['permissions'] } : {}),
     ...(data.truncated !== undefined ? { truncated: Boolean(data.truncated) } : {}),
   }

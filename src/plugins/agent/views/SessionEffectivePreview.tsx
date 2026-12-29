@@ -54,7 +54,10 @@ export function SessionEffectivePreview({
   const groups = previewGroups(preview)
   const permissionRows = preview?.permissions ?? []
   const nativeTools = preview?.agentEnvGateway ? [] : (preview?.tools ?? []).filter(isAgentEnvNativeTool)
-  if (!groups.length && !nativeTools.length && !permissionRows.length && !preview?.agentEnvGateway) {
+  const unavailable = preview?.agentEnvGateway
+    ? []
+    : (preview?.configuredTools?.filter((tool) => isAgentEnvNativeTool(tool) && !nativeTools.includes(tool)) ?? [])
+  if (!groups.length && !unavailable.length && !nativeTools.length && !permissionRows.length && !preview?.agentEnvGateway) {
     return (
       <Typography.Text type="secondary" data-test="session-preview-empty">
         {preview?.truncated && <Tag color="warning">{msg('结果已截断，请缩小范围')}</Tag>}
@@ -83,6 +86,15 @@ export function SessionEffectivePreview({
           ) : null}
           {preview.truncated ? <Tag color="warning">{msg('结果已截断')}</Tag> : null}
         </div>
+      ) : null}
+      {unavailable.length ? (
+        <Alert
+          type="warning"
+          showIcon
+          title={msg('当前范围或权限未开放以下工具')}
+          description={unavailable.join(', ')}
+          data-test="session-preview-unavailable"
+        />
       ) : null}
       {nativeTools.length ? (
         <div data-test="session-preview-agentenv">
