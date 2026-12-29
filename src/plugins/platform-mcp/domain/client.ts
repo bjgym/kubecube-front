@@ -162,7 +162,6 @@ function parseNavigation(value: unknown): PlatformMcpNavigation | undefined {
   if (typeof resource.name === 'string' && resource.name) parsedResource.name = resource.name
   if (typeof resource.cluster === 'string' && resource.cluster) parsedResource.cluster = resource.cluster
   if (Object.keys(parsedResource).length) navigation.resource = parsedResource
-  if (isRecord(record.prefill)) navigation.prefill = record.prefill
   return navigation
 }
 
@@ -183,8 +182,4 @@ function parseJson(text: string): unknown {
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }

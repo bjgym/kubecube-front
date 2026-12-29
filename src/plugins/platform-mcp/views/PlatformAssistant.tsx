@@ -7,8 +7,8 @@ import { ArrowRight, Bot, RefreshCw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import {
   assistantTarget,
-  confirmationOf,
   describeToolOutcome,
+  draftResultOf,
   formatToolOutcomeDetail,
   toolLabel,
   toolNeedsConfirmation,
@@ -32,7 +32,6 @@ interface AssistantMessage {
   detail?: string
   path?: string
   filters?: string
-  prefill?: Record<string, unknown>
 }
 
 const quickPrompts = ['查看集群', '查看租户', '查看项目', '查看命名空间', '查看资源组', '查看资源会话', '查看权限申请']
@@ -223,19 +222,15 @@ export function PlatformAssistant({
         return { result, isError: !outcome.ok }
       }
       const summary = describeToolOutcome(outcome)
-      const confirmation = outcome.ok ? confirmationOf(outcome.result) : null
+      const draft = outcome.ok ? draftResultOf(outcome.result) : null
       let navigationText = ''
       let opened = false
-      // A prepare_* tool answers the form to open instead of performing the
-      // write. The navigation metadata normally carries that path; when only the
-      // structured confirmation is present, open its consolePath explicitly.
-      const target = assistantTarget(outcome.navigation, confirmation)
-      const prefill = outcome.navigation?.prefill ?? confirmation?.prefill
+      const target = assistantTarget(outcome.navigation, draft)
       if (outcome.ok && target) {
         opened = await ctx.router.navigate(target.path)
         if (!isCurrent(epoch)) return { result, isError: !outcome.ok }
-        if (opened && account && account === ctx.auth?.user?.AccountId && (prefill || confirmation))
-          stageDraft(account, target.path, confirmation?.action || tool.name, prefill || {})
+        if (opened && account && account === ctx.auth?.user?.AccountId && draft)
+          stageDraft(account, target.path, draft.action, { ...draft.target, ...draft.fields }, draft.draftId)
         navigationText = opened
           ? target.label
             ? msg('已自动打开「{{0}}」。', target.label)
@@ -249,14 +244,13 @@ export function PlatformAssistant({
           args.cluster ? msg('查询集群 · {{0}}', String(args.cluster)) : '',
           summary,
           navigationText,
-          confirmation ? (opened ? msg('表单入口已打开，待补全和人工提交。') : msg('草稿待核对，尚未提交。')) : '',
+          draft ? (opened ? msg('表单入口已打开，待补全和人工提交。') : msg('草稿待核对，尚未提交。')) : '',
         ]
           .filter(Boolean)
           .join(' '),
         path: target?.path,
-        prefill,
         filters: /permission|audit/.test(tool.name) ? JSON.stringify(args) : undefined,
-        tone: outcome.ok ? (target || confirmation ? 'success' : 'info') : 'error',
+        tone: outcome.ok ? (target || draft ? 'success' : 'info') : 'error',
         detail: formatToolOutcomeDetail(outcome),
       })
       return { result, isError: !outcome.ok }
@@ -463,12 +457,6 @@ export function PlatformAssistant({
                       </Button>
                       <Typography.Text copyable>{message.path}</Typography.Text>
                     </Space>
-                  ) : null}
-                  {message.prefill ? (
-                    <div>
-                      {msg('待确认草稿 · 其余字段请在表单中填写')}
-                      <Typography.Paragraph copyable>{JSON.stringify(message.prefill)}</Typography.Paragraph>
-                    </div>
                   ) : null}
                   {message.filters ? (
                     <Typography.Text copyable>

@@ -49,6 +49,15 @@ export interface PlatformMcpCreatedGrant {
  * platform tool still checks the person's live RBAC against its own target.
  */
 export interface PlatformMcpPageContext {
+  group?: string
+  groupUID?: string
+  session?: string
+  sessionUID?: string
+  kind?: string
+  name?: string
+  apiVersion?: string
+  approvalKind?: string
+  approvalName?: string
   route?: string
   cluster?: string
   tenant?: string
@@ -93,7 +102,6 @@ export interface PlatformMcpNavigation {
   path: string
   label?: string
   resource?: PlatformMcpNavigationResource
-  prefill?: Record<string, unknown>
 }
 
 export interface PlatformMcpToolOutcome {

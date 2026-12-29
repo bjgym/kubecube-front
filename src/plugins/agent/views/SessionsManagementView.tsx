@@ -35,7 +35,7 @@ import { agentGroupSessionsPath, agentTabPath } from '../paths'
 import { agentGroupsQueryKey, listGroupsForScope, type AgentScope } from '../scope'
 import { useAgentAccess } from '../use-access'
 import { sessionCreateDenied } from '@/domain/agent-access'
-import { useConsoleDraft, dismissDraft } from '@/domain/console-draft'
+import { useConsoleDraft, useOpenDraft, dismissDraft, useAssistantSelection } from '@/domain/console-draft'
 import { SessionEffectivePreview } from './SessionEffectivePreview'
 import { SessionWizard, type SessionWizardMode } from './SessionWizard'
 import { AgentEnvApi } from '../../agentenv/domain/api'
@@ -198,7 +198,7 @@ function UnifiedSessionsView({
   const [wizard, setWizard] = useState<{
     mode: SessionWizardMode
     source?: AgentSessionUnified
-    prepared?: { name?: string; ttl?: string; client?: string }
+    prepared?: { draftId: string; name?: string; ttl?: string; client?: string }
   } | null>(null)
   const [previewSession, setPreviewSession] = useState<AgentSessionUnified | null>(null)
   const [policySession, setPolicySession] = useState<AgentSessionUnified | null>(null)
@@ -307,9 +307,19 @@ function UnifiedSessionsView({
     },
     onError: (error) => void message.error(userFacingError(error)),
   })
+  const revocation = useConsoleDraft('agent_session_revoke', {
+    group: filterGroup?.name || '',
+    cluster: group?.spec.cluster || scope.cluster || '',
+    namespace: filterGroup?.namespace || scope.namespace || '',
+  })
   const revoke = useMutation({
     mutationFn: (session: AgentSessionUnified) =>
-      api.revokeSession(session.metadata.namespace || '', session.metadata.name, sessionClusterOf(session, scope.cluster)),
+      api.revokeSession(
+        session.metadata.namespace || '',
+        session.metadata.name,
+        sessionClusterOf(session, scope.cluster),
+        revocation?.fields.uid === session.metadata.uid ? revocation?.draftId : undefined,
+      ),
     onSuccess: () => {
       void message.success(msg('会话已吊销，令牌立即失效并移入回收站'))
       invalidate()
@@ -350,17 +360,24 @@ function UnifiedSessionsView({
     namespace: createNamespace,
   })
 
-  const openWizard = (mode: SessionWizardMode, source?: AgentSessionUnified) => {
-    if (mode === 'create' && prepared) dismissDraft(prepared)
+  const focused = previewSession || policySession || recordSession || visible.find(matchesTarget)
+  useAssistantSelection({
+    group: group?.metadata.name || focused?.spec.groupRef?.name,
+    groupUID: group?.metadata.uid,
+    session: focused?.metadata.name,
+    sessionUID: focused?.metadata.uid,
+    namespace: focused?.metadata.namespace || group?.metadata.namespace,
+    cluster: focused ? sessionClusterOf(focused, createCluster) : group?.spec.cluster,
+  })
+  useOpenDraft(group && !createPermission.isFetching ? prepared : null, (prepared) => {
+    if (!group) return
+    if (wizard || createDenied || (prepared.fields.uid && prepared.fields.uid !== group.metadata.uid)) return
     setWizard({
-      mode,
-      source,
-      prepared:
-        mode === 'create' && prepared
-          ? { name: prepared.fields.session, ttl: prepared.fields.ttl, client: prepared.fields.client }
-          : undefined,
+      mode: 'create',
+      prepared: { draftId: prepared.draftId, name: prepared.fields.session, ttl: prepared.fields.ttl, client: prepared.fields.client },
     })
-  }
+  })
+  const openWizard = (mode: SessionWizardMode, source?: AgentSessionUnified) => setWizard({ mode, source })
 
   const tabOptions = [
     { value: 'mine', label: msg('我的会话 ({{0}})', mine.length) },
@@ -494,7 +511,18 @@ function UnifiedSessionsView({
             okText={msg('吊销')}
             okButtonProps={{ danger: true }}
             cancelText={msg('取消')}
-            onConfirm={() => revoke.mutate(session)}
+            open={
+              owner && revocation && revocation.fields.uid === session.metadata.uid && revocation.fields.session === session.metadata.name
+                ? true
+                : undefined
+            }
+            onCancel={() => {
+              if (revocation) dismissDraft(revocation)
+            }}
+            onConfirm={() => {
+              revoke.mutate(session)
+              if (revocation) dismissDraft(revocation)
+            }}
           >
             <Button
               size="small"
@@ -564,20 +592,6 @@ function UnifiedSessionsView({
           action={
             <Button size="small" loading={createPermission.isFetching} onClick={() => void createPermission.refetch()}>
               {msg('重新检查')}
-            </Button>
-          }
-        />
-      ) : null}
-      {prepared ? (
-        <Alert
-          className="mb-3"
-          type="info"
-          showIcon
-          title={msg('会话草稿 ·') + ' ' + (prepared.fields.session || filterGroup?.name || '')}
-          description={msg('仅带入名称、有效期与客户端。请人工核对范围、权限、工具与审批规则。')}
-          action={
-            <Button size="small" disabled={createDenied} onClick={() => openWizard('create')}>
-              {msg('核对会话草稿')}
             </Button>
           }
         />

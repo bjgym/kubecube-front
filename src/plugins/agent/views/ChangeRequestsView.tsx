@@ -1,3 +1,4 @@
+import { useApprovalDraft } from '@/domain/console-draft'
 import { msg, useMessage } from '@/shell/i18n/messages'
 import { agentRequestFromSearch } from '@/domain/agent-navigation'
 import { matchRequest, queueDelay, sameRequest, type RequestTarget } from '@/domain/approval-search'
@@ -189,14 +190,16 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
   })
 
   const detail = focused ? changes.data?.items.find((c) => sameRequest(c.metadata, focused)) : null
+  const draftId = useApprovalDraft('change', detail?.metadata)
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['agent', 'changes'] })
 
   const mutate = (action: 'approve' | 'land' | 'reject' | 'cancel') => ({
     mutationFn: async ({ change, reason }: { change: AgentChangeRequest; reason?: string }) => {
       const ns = change.metadata.namespace || ''
-      if (action === 'approve') return api.approveChangeRequest(ns, change.metadata.name)
+      if (action === 'approve') return api.approveChangeRequest(ns, change.metadata.name, ...(draftId ? ([draftId] as const) : []))
       if (action === 'land') return api.landChangeRequest(ns, change.metadata.name)
-      if (action === 'reject') return api.rejectChangeRequest(ns, change.metadata.name, reason?.trim())
+      if (action === 'reject')
+        return api.rejectChangeRequest(ns, change.metadata.name, reason?.trim(), ...(draftId ? ([draftId] as const) : []))
       return api.cancelChangeRequest(ns, change.metadata.name)
     },
     onSuccess: (receipt: AgentReceipt) => {

@@ -1,3 +1,4 @@
+import { useApprovalDraft } from '@/domain/console-draft'
 import { msg, useMessage } from '@/shell/i18n/messages'
 import { matchRequest } from '@/domain/approval-search'
 import { modificationReviewLinks } from '@/domain/agent-permission-impact'
@@ -605,6 +606,7 @@ export function ModificationRequestsView({
   })
 
   const detail = row ?? direct.data ?? null
+  const draftId = useApprovalDraft('modification', detail?.request.metadata)
   const detailPending = Boolean(detailKey && !detail && (requests.isPending || direct.isPending))
   const detailError = detailKey && !detail && !detailPending ? direct.error || requests.error : null
   const actions = detail && !detail.request.status?.defaultApproval ? modificationViewActions(detail.actions) : []
@@ -620,15 +622,28 @@ export function ModificationRequestsView({
     const namespace = view.request.metadata.namespace || ''
     const name = view.request.metadata.name
     const currentPhase = view.request.status?.phase
-    if (chosen === 'escalate') return api.consentModificationRequest(namespace, name, 'approve', undefined, { escalate: true })
-    if (chosen === 'consent') return api.consentModificationRequest(namespace, name, 'approve')
-    if (chosen === 'approve') return api.approveModificationRequest(namespace, name)
+    if (chosen === 'escalate')
+      return api.consentModificationRequest(
+        namespace,
+        name,
+        'approve',
+        undefined,
+        { escalate: true },
+        ...(draftId ? ([draftId] as const) : []),
+      )
+    if (chosen === 'consent')
+      return draftId
+        ? api.consentModificationRequest(namespace, name, 'approve', undefined, undefined, draftId)
+        : api.consentModificationRequest(namespace, name, 'approve')
+    if (chosen === 'approve') return api.approveModificationRequest(namespace, name, ...(draftId ? ([draftId] as const) : []))
     if (chosen === 'reject') {
       // The owner rejects through the consent ledger; an authority rejects the
       // request itself. The phase tells which ledger this view's `reject` names.
       return currentPhase === 'PendingUser'
-        ? api.consentModificationRequest(namespace, name, 'reject', note)
-        : api.rejectModificationRequest(namespace, name, note)
+        ? draftId
+          ? api.consentModificationRequest(namespace, name, 'reject', note, undefined, draftId)
+          : api.consentModificationRequest(namespace, name, 'reject', note)
+        : api.rejectModificationRequest(namespace, name, note, ...(draftId ? ([draftId] as const) : []))
     }
     return api.cancelModificationRequest(namespace, name, note)
   }

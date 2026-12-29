@@ -9,7 +9,7 @@ import type { ResourceGroup } from '@/types/agent'
 import { groupInventoryCounts } from '@/domain/agent-group-inventory'
 import { groupStatus, groupTitle } from '@/domain/agent-group'
 import { agentSearchWith } from '@/domain/agent-navigation'
-import { useConsoleDraft, dismissDraft } from '@/domain/console-draft'
+import { useConsoleDraft, useOpenDraft } from '@/domain/console-draft'
 import { LoadingState } from '@/shell/components/feedback'
 import { Panel } from '@/shell/components/primitives'
 import { ContentWidthContext, useCompactLayout } from '@/shell/use-media-query'
@@ -56,10 +56,14 @@ export function ResourceGroupsView({
   const width = useContext(ContentWidthContext)
   const all = agentListsAllNamespaces(scope)
   const draft = useConsoleDraft('resource_group_create', { namespace: scope.namespace, cluster: scope.cluster })
-  const [create, setCreate] = useState<{ name?: string; displayName?: string; description?: string } | null>(null)
+  const [create, setCreate] = useState<{ name?: string; displayName?: string; description?: string; draftId?: string } | null>(null)
   const focus = new URLSearchParams(search).get('focus')
   const hasScope = Boolean(scope.namespace || all)
   const sidebar = showList && hasScope
+  useOpenDraft(draft, ({ fields, draftId }) => {
+    if (showList && scope.namespace && !create)
+      setCreate({ name: fields.name, displayName: fields.displayName, description: fields.description, draftId })
+  })
   const [watch, setWatch] = useState(0)
   useEffect(() => {
     if (!watch) return
@@ -184,25 +188,6 @@ export function ResourceGroupsView({
   )
   return (
     <>
-      {showList && draft ? (
-        <Alert
-          className="mb-3"
-          type="info"
-          title={msg('待创建资源组 ·') + ' ' + (draft.fields.name || msg('未命名'))}
-          action={
-            <Button
-              disabled={!scope.namespace || Boolean(create)}
-              onClick={() => {
-                const { name, displayName, description } = draft.fields
-                setCreate({ name, displayName, description })
-                dismissDraft(draft)
-              }}
-            >
-              {msg('核对资源组草稿')}
-            </Button>
-          }
-        />
-      ) : null}
       {sidebar && groups.isError ? (
         <Alert type="error" showIcon title={msg('资源组列表加载失败')} description={userFacingError(groups.error)} className="mb-3" />
       ) : null}
@@ -363,7 +348,8 @@ export function ResourceGroupsView({
           api={api}
           scope={scope}
           restricted={restricted}
-          initialValues={create}
+          initialValues={{ name: create.name, displayName: create.displayName, description: create.description }}
+          draftId={create.draftId}
           onClose={() => setCreate(null)}
           onCreated={(created) => {
             setCreate(null)

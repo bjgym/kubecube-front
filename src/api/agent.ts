@@ -1,3 +1,4 @@
+import { draftAudit } from './http'
 import { msg } from '@/shell/i18n/messages'
 import { request } from './http'
 import type {
@@ -389,8 +390,9 @@ export const agentApi = {
   async listResourceGroups(namespace?: string, cluster?: string): Promise<AgentList<ResourceGroup>> {
     return toAgentList<ResourceGroup>(await request({ url: `${base}/resourcegroups`, params: agentParams(namespace, cluster) }))
   },
-  createResourceGroup: (input: ResourceGroupInput) =>
+  createResourceGroup: (input: ResourceGroupInput, draftId?: string) =>
     request<ResourceGroup>({
+      ...draftAudit(draftId),
       url: `${base}/resourcegroups`,
       method: 'POST',
       params: agentParams(input.namespace, input.cluster),
@@ -402,8 +404,9 @@ export const agentApi = {
       params: agentParams(undefined, cluster),
       signal,
     }),
-  patchResourceGroup: (namespace: string, name: string, patch: Record<string, unknown>, cluster?: string) =>
+  patchResourceGroup: (namespace: string, name: string, patch: Record<string, unknown>, cluster?: string, draftId?: string) =>
     request<ResourceGroup>({
+      ...draftAudit(draftId),
       url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
       method: 'PATCH',
       params: agentParams(undefined, cluster),
@@ -431,15 +434,17 @@ export const agentApi = {
       params: agentParams(undefined, cluster),
       data: input,
     }),
-  declareMember: (namespace: string, group: string, member: AgentMemberRef & { namespace?: string }, cluster?: string) =>
+  declareMember: (namespace: string, group: string, member: AgentMemberRef & { namespace?: string }, cluster?: string, draftId?: string) =>
     request<unknown>({
+      ...draftAudit(draftId),
       url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(group)}/members`,
       method: 'POST',
       params: agentParams(undefined, cluster),
       data: { apiVersion: member.apiVersion, kind: member.kind, name: member.name },
     }),
-  releaseMember: (namespace: string, group: string, kind: string, name: string, apiVersion: string, cluster?: string) =>
+  releaseMember: (namespace: string, group: string, kind: string, name: string, apiVersion: string, cluster?: string, draftId?: string) =>
     request<unknown>({
+      ...draftAudit(draftId),
       url: `${base}/resourcegroups/${encodeURIComponent(namespace)}/${encodeURIComponent(group)}/members/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`,
       method: 'DELETE',
       params: agentParams(undefined, cluster, { apiVersion }),
@@ -502,8 +507,9 @@ export const agentApi = {
       url: `${base}/agentsessions/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
       params: agentParams(undefined, cluster),
     }),
-  revokeSession: (namespace: string, name: string, cluster?: string) =>
+  revokeSession: (namespace: string, name: string, cluster?: string, draftId?: string) =>
     request<AgentSessionUnified>({
+      ...draftAudit(draftId),
       url: `${base}/agentsessions/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
       method: 'DELETE',
       params: agentParams(undefined, cluster),
@@ -641,14 +647,16 @@ export const agentApi = {
     })
     return permissionPreviewOf(recordOf(payload))
   },
-  approvePermissionRequest: (namespace: string, name: string, options?: { escalate: true }) =>
+  approvePermissionRequest: (namespace: string, name: string, options?: { escalate: true }, draftId?: string) =>
     request<AgentReceipt>({
+      ...draftAudit(draftId),
       url: `${base}/permissionrequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/approve`,
       method: 'POST',
       data: options?.escalate ? { escalate: true } : {},
     }),
-  rejectPermissionRequest: (namespace: string, name: string, message?: string) =>
+  rejectPermissionRequest: (namespace: string, name: string, message?: string, draftId?: string) =>
     request<AgentReceipt>({
+      ...draftAudit(draftId),
       url: `${base}/permissionrequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/reject`,
       method: 'POST',
       data: message ? { message } : {},
@@ -662,14 +670,16 @@ export const agentApi = {
     request<AgentChangeRequest>({
       url: `${base}/changerequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
     }),
-  approveChangeRequest: (namespace: string, name: string) =>
+  approveChangeRequest: (namespace: string, name: string, draftId?: string) =>
     request<AgentReceipt>({
+      ...draftAudit(draftId),
       url: `${base}/changerequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/approve`,
       method: 'POST',
       data: {},
     }),
-  rejectChangeRequest: (namespace: string, name: string, message?: string) =>
+  rejectChangeRequest: (namespace: string, name: string, message?: string, draftId?: string) =>
     request<AgentReceipt>({
+      ...draftAudit(draftId),
       url: `${base}/changerequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/reject`,
       method: 'POST',
       data: message ? { message } : {},
@@ -716,22 +726,26 @@ export const agentApi = {
     decision: 'approve' | 'reject',
     message?: string,
     options?: { escalate: true },
+    draftId?: string,
   ) =>
     request<AgentModificationRequestView>({
+      ...draftAudit(draftId),
       url: `${base}/modificationrequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/consent`,
       method: 'POST',
       data: { decision, ...(message ? { message } : {}), ...(decision === 'approve' && options?.escalate ? { escalate: true } : {}) },
       silent: true,
     }),
-  approveModificationRequest: (namespace: string, name: string) =>
+  approveModificationRequest: (namespace: string, name: string, draftId?: string) =>
     request<AgentModificationRequestView>({
+      ...draftAudit(draftId),
       url: `${base}/modificationrequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/approve`,
       method: 'POST',
       data: {},
       silent: true,
     }),
-  rejectModificationRequest: (namespace: string, name: string, message?: string) =>
+  rejectModificationRequest: (namespace: string, name: string, message?: string, draftId?: string) =>
     request<AgentModificationRequestView>({
+      ...draftAudit(draftId),
       url: `${base}/modificationrequests/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/reject`,
       method: 'POST',
       data: message ? { message } : {},
@@ -788,8 +802,9 @@ export const agentApi = {
       }),
     )
   },
-  async createAgentSession(input: AgentSessionCreateInput): Promise<AgentSessionUnified> {
+  async createAgentSession(input: AgentSessionCreateInput, draftId?: string): Promise<AgentSessionUnified> {
     const payload = await request<unknown>({
+      ...draftAudit(draftId),
       url: `${base}/agentsessions`,
       method: 'POST',
       params: agentParams(input.namespace, input.cluster),

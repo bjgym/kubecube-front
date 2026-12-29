@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assistantTarget, confirmationOf, describeConfirmation, describeToolOutcome, grantStatus, toolNeedsConfirmation } from './assistant'
+import { assistantTarget, describeDraftResult, describeToolOutcome, draftResultOf, grantStatus, toolNeedsConfirmation } from './assistant'
 import type { PlatformMcpTool } from './types'
 
 const tools: PlatformMcpTool[] = [
@@ -26,15 +26,23 @@ describe('tool confirmation', () => {
 })
 
 describe('platform assistant result helpers', () => {
-  it('moves legacy session confirmations only, even when the tool returns no navigation', () => {
-    const consolePath = '/control/agent/resource-groups/demo/web?cluster=remote'
-    const confirmation = { required: true, action: 'agent_session_revoke', consolePath }
-    expect(assistantTarget(undefined, confirmation)?.path).toBe(
-      '/control/agent/sessions?cluster=remote&view=group&namespace=demo&group=web',
-    )
+  it('uses the server form destination when the tool returns no navigation', () => {
+    const consolePath = '/control/agent/sessions?cluster=remote&view=group&namespace=demo&group=web'
+    const draft = {
+      draftId: 'draft-1',
+      action: 'agent_session_revoke',
+      target: { namespace: 'demo', group: 'web', cluster: 'remote' },
+      fields: {},
+      missingFields: [],
+      permission: { allowed: true as const },
+      requiresHumanSubmit: true as const,
+      form: 'agent_session_revoke',
+      consolePath,
+    }
+    expect(assistantTarget(undefined, draft)?.path).toBe('/control/agent/sessions?cluster=remote&view=group&namespace=demo&group=web')
     const current = { path: '/control/agent/sessions?session=existing' }
-    expect(assistantTarget(current, confirmation)).toEqual(current)
-    expect(assistantTarget(undefined, { ...confirmation, action: 'resource_group_member_declare' })?.path).toBe(consolePath)
+    expect(assistantTarget(current, draft)).toEqual(current)
+    expect(assistantTarget(undefined, { ...draft, action: 'resource_group_member_declare' })?.path).toBe(consolePath)
   })
 
   it('summarises list results without exposing a credential', () => {
@@ -62,24 +70,31 @@ describe('platform assistant result helpers', () => {
     expect(grantStatus({ ...base, revoked: true }, Date.parse('2026-01-01T00:30:00Z'))).toBe('revoked')
   })
 
-  it('reports a prepare_* confirmation as a human action and opens its form', () => {
-    const confirmation = confirmationOf({
-      required: true,
+  it('parses a normalized form result as a human action and opens its form', () => {
+    const result = {
+      draftId: 'draft-1',
       action: 'resource_group_member_declare',
+      target: { namespace: 'demo', group: 'web', cluster: 'remote' },
+      fields: { kind: 'Deployment', name: 'frontend' },
+      missingFields: [],
+      permission: { allowed: true },
+      requiresHumanSubmit: true,
+      form: 'resource_group_member_declare',
       summary: '资源组成员表单',
       consolePath: '/control/agent/resource-groups/demo/web',
-      prefill: { action: 'declare', kind: 'Deployment', name: 'frontend' },
       note: 'The member form is completed by a human.',
-    })
-    expect(confirmation).not.toBeNull()
-    if (!confirmation) throw new Error('the confirmation must be parsed')
-    expect(confirmation.consolePath).toBe('/control/agent/resource-groups/demo/web')
-    expect(confirmation.prefill).toEqual({ action: 'declare', kind: 'Deployment', name: 'frontend' })
-    expect(describeConfirmation(confirmation)).toContain('需要人工确认')
-    expect(describeToolOutcome({ ok: true, tool: 'prepare_resource_group_member', arguments: {}, result: confirmation })).toContain(
-      '助手不会自行执行',
-    )
-    expect(confirmationOf({ required: false })).toBeNull()
-    expect(confirmationOf({ result: { items: [] } })).toBeNull()
+    }
+    const draft = draftResultOf(result)
+    expect(draft).not.toBeNull()
+    if (!draft) throw new Error('the form result must be parsed')
+    expect(draft.consolePath).toBe('/control/agent/resource-groups/demo/web')
+    expect(draft.target).toEqual({ namespace: 'demo', group: 'web', cluster: 'remote' })
+    expect(draft.fields).toEqual({ kind: 'Deployment', name: 'frontend' })
+    expect(draft.draftId).toBe('draft-1')
+    expect(describeDraftResult(draft)).toContain('需要人工确认')
+    expect(describeToolOutcome({ ok: true, tool: 'prepare_resource_group_member', arguments: {}, result })).toContain('助手不会自行执行')
+    expect(draftResultOf({ required: true, action: 'resource_group_member_declare' })).toBeNull()
+    expect(draftResultOf({ ...result, requiresHumanSubmit: false })).toBeNull()
+    expect(draftResultOf({ ...result, permission: { allowed: false } })).toBeNull()
   })
 })

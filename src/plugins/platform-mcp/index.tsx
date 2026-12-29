@@ -1,3 +1,4 @@
+import { assistantSelection } from '@/domain/console-draft'
 import { msg, useMessage } from '@/shell/i18n/messages'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Button } from 'antd'
@@ -15,12 +16,25 @@ import { PlatformMcpPage } from './views/PlatformMcpPage'
 function pageContextOf(ctx: Context): PlatformMcpPageContext {
   const location = ctx.router.list()
   const scope = ctx.scope.list()
+  const params = new URLSearchParams(location.query)
+  const group = /^\/control\/agent\/resource-groups\/([^/]+)\/([^/]+)$/.exec(location.path)
+  const agent = location.path.startsWith('/control/agent/')
   return {
     route: `${location.path}${location.query}`,
     cluster: scope.cluster || undefined,
     tenant: scope.tenant || undefined,
     project: scope.project || undefined,
     namespace: scope.allNamespaces ? undefined : scope.namespace || undefined,
+    ...(agent
+      ? {
+          cluster: params.get('cluster') || scope.cluster || undefined,
+          namespace: group?.[1] || params.get('namespace') || (scope.allNamespaces ? undefined : scope.namespace) || undefined,
+          group: group?.[2] || params.get('group') || undefined,
+          session: params.get('session') || undefined,
+          sessionUID: params.get('sessionUID') || undefined,
+        }
+      : {}),
+    ...assistantSelection(ctx.auth.user?.AccountId || ''),
   }
 }
 
@@ -47,6 +61,13 @@ export const platformMcpPlugin: Plugin.Object<void> = {
   name: 'kubecube-platform-mcp',
   inject: ['ui', 'router', 'scope', 'auth', 'policy'],
   apply(ctx: Context) {
+    // Capture only the opaque fragment before a login redirect. No draft
+    // content or credentials are carried in query parameters.
+    if (location.pathname === PLATFORM_MCP_PAGE_PATH && location.hash.startsWith('#handoff=')) {
+      const ref = new URLSearchParams(location.hash.slice(1)).get('handoff')
+      history.replaceState(history.state, '', location.pathname + location.search)
+      if (ref) sessionStorage.setItem('platform-mcp-handoff', ref)
+    }
     const transport = createPlatformMcpTransport({ onUnauthorized: () => ctx.auth.handleUnauthorized() })
     const api = new PlatformMcpApi(transport)
     const client = new PlatformMcpClient({ transport, pageContext: () => pageContextOf(ctx) })
