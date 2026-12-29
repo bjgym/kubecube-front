@@ -562,7 +562,15 @@ export interface ExposedEndpoint {
   host?: string
   path?: string
   port?: number
+  bridge_port?: number
   node_port?: number
+}
+
+export interface ExposedEndpointStatus {
+  id: string
+  gateway_ready: boolean
+  bridge_ready?: boolean
+  target_state?: 'pod_reachable' | 'loopback_only' | 'not_listening' | 'middleware_live' | 'middleware_down' | string
 }
 
 export interface MiddlewareBinding {
@@ -878,6 +886,7 @@ export interface EnvironmentStatus {
     status: string
     live: boolean
   }>
+  endpoints?: ExposedEndpointStatus[]
 }
 
 export interface MCPSession {
@@ -894,11 +903,13 @@ export interface MCPSession {
   mcp_endpoint?: string
 }
 
-export interface MCPGatewayToken {
+export type MCPGatewayTokenScope = 'env' | 'user' | 'ci' | 'env_external'
+
+export interface MCPGatewayToken<Scope extends MCPGatewayTokenScope = 'env' | 'user' | 'ci'> {
   id: string
   name: string
   token_prefix: string
-  scope_type: 'env' | 'user' | 'ci'
+  scope_type: Scope
   owner_user: string
   tenant?: string
   project?: string
@@ -912,20 +923,24 @@ export interface MCPGatewayToken {
   token?: string
   gateway_endpoint?: string
   client_configs?: {
+    antigravity?: unknown
+    codex?: unknown
+    dsh?: unknown
     claude?: unknown
     cursor?: unknown
-    codex?: string
     [key: string]: unknown
   }
 }
 
 export interface CreateMCPGatewayTokenPayload {
   name: string
-  scope_type?: 'user' | 'ci'
+  scope_type?: 'user' | 'ci' | 'env_external'
   tenant?: string
   project?: string
+  env_id?: string
   ttl_minutes?: number
   allowed_tools?: string[]
+  allow_expose?: boolean
 }
 
 export interface LLMProvider {

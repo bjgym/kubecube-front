@@ -69,8 +69,15 @@ export function endpointUrls(endpoint: ExposedEndpoint): string[] {
   return [...new Set(candidates)]
 }
 
+export function normalizeEndpointUrl(addr: string): string {
+  const value = addr.trim()
+  if (!value) return ''
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) return value
+  return `http://${value}`
+}
+
 export function endpointPrimaryUrl(endpoint: ExposedEndpoint, currentHost = ''): string {
-  const urls = endpointUrls(endpoint)
+  const urls = endpointUrls(endpoint).map(normalizeEndpointUrl).filter(Boolean)
   if (currentHost) {
     const matching = urls.find((value) => {
       try {
@@ -82,4 +89,10 @@ export function endpointPrimaryUrl(endpoint: ExposedEndpoint, currentHost = ''):
     if (matching) return matching
   }
   return urls.at(-1) ?? ''
+}
+
+export const RESERVED_RUNTIME_PORTS = [18080, 18081, 18082, 6080, 5900, 9222] as const
+
+export function isReservedRuntimePort(port: number): boolean {
+  return (RESERVED_RUNTIME_PORTS as readonly number[]).includes(port) || (port >= 28000 && port <= 28999)
 }
