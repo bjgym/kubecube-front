@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import type { Context } from '@deepseek-ai/cordis'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Empty, Input, Select, Spin, Tabs, Tag } from 'antd'
@@ -22,18 +23,20 @@ function deliveryKey({ scope, currentUser }: AgentEnvContext, id: number) {
 }
 
 function LoadError({ error }: { error: Error }) {
+  const msg = useMessage()
   const denied = error instanceof ApiError && [401, 403].includes(error.status)
   return (
     <Alert
       type={denied ? 'warning' : 'error'}
       showIcon
-      title={denied ? '无权访问当前应用' : '交付数据加载失败'}
+      title={denied ? msg('无权访问当前应用') : msg('交付数据加载失败')}
       description={errorMessage(error)}
     />
   )
 }
 
 export function ReleaseCenter({ context, ctx }: Props) {
+  const msg = useMessage()
   const { tenant, project } = context.scope
   const location = useSyncExternalStore(
     (cb) => ctx.router.subscribe(cb),
@@ -68,8 +71,8 @@ export function ReleaseCenter({ context, ctx }: Props) {
   return (
     <section className="grid min-w-0 gap-4" data-testid="baseline-releases-view">
       <ViewHeader
-        title="版本与发布"
-        description="从已封存的版本生成分波计划，按发布目标核对审批与执行结果。"
+        title={msg('版本与发布')}
+        description={msg('从已封存的版本生成分波计划，按发布目标核对审批与执行结果。')}
         actions={
           <Button
             icon={<RefreshCw size={14} />}
@@ -79,20 +82,20 @@ export function ReleaseCenter({ context, ctx }: Props) {
             }}
             disabled={!tenant || !project}
           >
-            刷新
+            {msg('刷新')}
           </Button>
         }
       />
       {!tenant || !project ? (
-        <Alert showIcon type="info" title="请先选择租户和项目" />
+        <Alert showIcon type="info" title={msg('请先选择租户和项目')} />
       ) : (
         <>
           <div className="flex flex-wrap gap-3">
             <Select
               className="min-w-0 flex-1"
               style={{ minWidth: 200 }}
-              placeholder="选择应用"
-              aria-label="选择交付应用"
+              placeholder={msg('选择应用')}
+              aria-label={msg('选择交付应用')}
               loading={apps.isLoading}
               value={app?.id}
               onChange={(value: number) => open(value)}
@@ -101,15 +104,15 @@ export function ReleaseCenter({ context, ctx }: Props) {
             <Input.Search
               style={{ maxWidth: 320 }}
               key={selected}
-              aria-label="应用 ID"
+              aria-label={msg('应用 ID')}
               defaultValue={selected?.toString()}
-              placeholder="输入获授权的应用 ID"
-              enterButton="查看"
+              placeholder={msg('输入获授权的应用 ID')}
+              enterButton={msg('查看')}
               onSearch={(v) => open(/^[1-9]\d*$/.test(v) ? Number(v) : 0)}
             />
           </div>
           {apps.error ? <LoadError error={apps.error} /> : null}
-          {error || (id !== undefined && !selected) ? <Alert type="warning" showIcon title="请填写有效的应用 ID" /> : null}
+          {error || (id !== undefined && !selected) ? <Alert type="warning" showIcon title={msg('请填写有效的应用 ID')} /> : null}
           {selected ? (
             <ReleaseWorkspace
               key={selected}
@@ -123,7 +126,7 @@ export function ReleaseCenter({ context, ctx }: Props) {
           ) : apps.isLoading ? (
             <Spin />
           ) : !apps.error ? (
-            <Empty description="暂无可选应用，可输入已授权的应用 ID" />
+            <Empty description={msg('暂无可选应用，可输入已授权的应用 ID')} />
           ) : null}
         </>
       )}
@@ -139,6 +142,7 @@ type WorkspaceProps = Props & {
 }
 
 function ReleaseWorkspace({ app, context, id, ctx, query, open }: WorkspaceProps) {
+  const msg = useMessage()
   const { api } = context
   const key = deliveryKey(context, id)
   const client = useQueryClient()
@@ -178,7 +182,7 @@ function ReleaseWorkspace({ app, context, id, ctx, query, open }: WorkspaceProps
     queryFn: async ({ signal }) => {
       const row = await api.releaseDetails(releaseID!, { signal })
       verifyAppScope(row.execution, context, id)
-      if (row.execution.id !== releaseID) throw new Error('执行记录与当前发布不匹配')
+      if (row.execution.id !== releaseID) throw new Error(msg('执行记录与当前发布不匹配'))
       return row
     },
     enabled: enabled && Boolean(releaseID),
@@ -190,7 +194,7 @@ function ReleaseWorkspace({ app, context, id, ctx, query, open }: WorkspaceProps
     queryKey: [...key, 'plan', planID],
     queryFn: async ({ signal }) => {
       const row = verifyAppScope(await api.releasePlan(planID!, { signal }), context, id)
-      if (row.id !== planID) throw new Error('返回的计划与请求不匹配')
+      if (row.id !== planID) throw new Error(msg('返回的计划与请求不匹配'))
       return row
     },
     enabled: enabled && Boolean(planID),
@@ -207,21 +211,23 @@ function ReleaseWorkspace({ app, context, id, ctx, query, open }: WorkspaceProps
     <div className="grid min-w-0 gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <strong>
-          {app?.display_name || app?.name || '应用'} #{id}
+          {app?.display_name || app?.name || msg('应用')} #{id}
         </strong>
-        {perms?.can_plan ? <Tag>可编排</Tag> : null}
-        {perms?.can_submit_approval ? <Tag>可提审本人计划</Tag> : null}
-        {perms?.can_execute ? <Tag>可执行</Tag> : null}
-        {perms?.can_manage_targets ? <Tag>可管理目标</Tag> : null}
-        {!perms?.can_plan && !perms?.can_manage_targets && !perms?.can_execute && !perms?.can_submit_approval ? <Tag>只读</Tag> : null}
+        {perms?.can_plan ? <Tag>{msg('可编排')}</Tag> : null}
+        {perms?.can_submit_approval ? <Tag>{msg('可提审本人计划')}</Tag> : null}
+        {perms?.can_execute ? <Tag>{msg('可执行')}</Tag> : null}
+        {perms?.can_manage_targets ? <Tag>{msg('可管理目标')}</Tag> : null}
+        {!perms?.can_plan && !perms?.can_manage_targets && !perms?.can_execute && !perms?.can_submit_approval ? (
+          <Tag>{msg('只读')}</Tag>
+        ) : null}
         <Button className="ml-auto" onClick={() => setVersions(true)}>
-          版本清单
+          {msg('版本清单')}
         </Button>
       </div>
       {versions ? (
         <ApplicationVersions
           context={context}
-          app={app ?? { id, name: '应用 #' + id, created_by: '' }}
+          app={app ?? { id, name: msg('应用 #{{0}}', id), created_by: '' }}
           onClose={() => setVersions(false)}
         />
       ) : null}
@@ -229,9 +235,9 @@ function ReleaseWorkspace({ app, context, id, ctx, query, open }: WorkspaceProps
         activeKey={tab}
         onChange={(v) => open(v)}
         items={[
-          { key: 'plans', label: '发布计划' },
-          { key: 'topology', label: '环境与目标' },
-          { key: 'runs', label: '发布详情' },
+          { key: 'plans', label: msg('发布计划') },
+          { key: 'topology', label: msg('环境与目标') },
+          { key: 'runs', label: msg('发布详情') },
         ]}
       />
       {error ? (
@@ -243,8 +249,8 @@ function ReleaseWorkspace({ app, context, id, ctx, query, open }: WorkspaceProps
       ) : tab === 'runs' ? (
         <>
           <Select
-            aria-label="发布记录"
-            placeholder="选择执行记录"
+            aria-label={msg('发布记录')}
+            placeholder={msg('选择执行记录')}
             loading={runs.isFetching}
             value={releaseID}
             onChange={(id) => open('runs', id)}
@@ -252,7 +258,7 @@ function ReleaseWorkspace({ app, context, id, ctx, query, open }: WorkspaceProps
               const snapshot = plans.data?.items?.find((p) => p.id === r.plan_id)
               const complete = snapshot && visibleTargets(snapshot, topology.targets).length === r.target_ids.length
               const status = detail.data?.execution.id === r.id ? detail.data.execution.status : r.status
-              return { value: r.id, label: `${r.created_at} · ${complete ? (releaseLabels[status] ?? status) : '部分可见'} · ${r.id}` }
+              return { value: r.id, label: `${r.created_at} · ${complete ? (releaseLabels[status] ?? status) : msg('部分可见')} · ${r.id}` }
             })}
           />
           {detail.data && plan.data ? (
@@ -269,7 +275,7 @@ function ReleaseWorkspace({ app, context, id, ctx, query, open }: WorkspaceProps
               }}
             />
           ) : !releaseID && !runs.isLoading ? (
-            <Empty description="暂无发布记录" />
+            <Empty description={msg('暂无发布记录')} />
           ) : (
             <Spin />
           )}
@@ -278,9 +284,9 @@ function ReleaseWorkspace({ app, context, id, ctx, query, open }: WorkspaceProps
         <>
           <div className="flex flex-wrap gap-2">
             <Select
-              aria-label="选择发布计划"
+              aria-label={msg('选择发布计划')}
               className="min-w-0 flex-1"
-              placeholder="选择计划"
+              placeholder={msg('选择计划')}
               value={planID}
               onChange={(id) => open('plans', id)}
               options={plans.data.items?.map((row) => ({ label: `${row.created_at} · ${row.created_by} · ${row.id}`, value: row.id }))}
@@ -310,7 +316,7 @@ function ReleaseWorkspace({ app, context, id, ctx, query, open }: WorkspaceProps
           ) : planID ? (
             <Spin />
           ) : (
-            <Empty description="暂无发布计划" />
+            <Empty description={msg('暂无发布计划')} />
           )}
         </>
       )}

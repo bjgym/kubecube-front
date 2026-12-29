@@ -464,12 +464,12 @@ function RunDetail({ context, run, onRefresh }: { context: AgentEnvContext; run:
             <JsonPreview value={run.log_summary || (verification ? msg('暂无原因码') : msg('暂无日志输出'))} />
           </Section>
           {repositories?.length ? (
-            <Section title="受测仓库">
+            <Section title={msg('受测仓库')}>
               {repositories.map((repo) => (
                 <div key={repo.directory} className="grid min-w-0 gap-1 break-all py-1 text-xs">
                   <strong>{repo.directory || '.'}</strong>
-                  <span className="font-mono">提交 {repo.commit}</span>
-                  <span className="font-mono">补丁 SHA-256 {repo.patch_sha256}</span>
+                  <span className="font-mono">{msg('提交 {{0}}', repo.commit)}</span>
+                  <span className="font-mono">{msg('补丁 SHA-256 {{0}}', repo.patch_sha256)}</span>
                 </div>
               ))}
             </Section>

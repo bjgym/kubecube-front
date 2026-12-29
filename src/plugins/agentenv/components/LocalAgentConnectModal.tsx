@@ -183,7 +183,7 @@ export function LocalAgentConnectModal({
             <code>{snippet}</code>
           </pre>
           <div>
-            <Button size="small" icon={<Copy size={13} />} onClick={() => void copy(snippet, `${label} 配置`)}>
+            <Button size="small" icon={<Copy size={13} />} onClick={() => void copy(snippet, msg('{{0}} 配置', label))}>
               {msg('复制配置')}
             </Button>
           </div>

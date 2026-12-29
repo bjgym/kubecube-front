@@ -1,3 +1,4 @@
+import { msg, useMessage } from '@/shell/i18n/messages'
 import { useMutation } from '@tanstack/react-query'
 import { Alert, Button, Empty, Popconfirm, Tag, Timeline } from 'antd'
 import { useEffect, useState } from 'react'
@@ -23,43 +24,95 @@ type Props = ReleaseScope & {
   openPlan: (id?: string) => void
 }
 const recommendations: Record<string, string> = {
-  Paused: '先核对未通过的门禁和变更单，再由执行人判断下一步。',
-  PausedUnknown: '缺少可靠结果。请核对实物状态与最近的证据，避免重复执行。',
-  ManualIntervention: '请执行人核对已生效的变更、迁移记录与恢复边界。',
-  Cancelling: '等待执行中的操作完成核对，暂不派发新操作。',
-  Cancelled: '已完成的变更可能仍在生效，请逐一核对目标。',
-  RollingBack: '等待回退执行结束，核对数据库与应用版本是否兼容。',
-  RolledBack: '请确认服务指标与数据状态均已恢复。',
-  Failed: '检查失败步骤和最近一份有效证据。',
+  get Paused() {
+    return msg('先核对未通过的门禁和变更单，再由执行人判断下一步。')
+  },
+  get PausedUnknown() {
+    return msg('缺少可靠结果。请核对实物状态与最近的证据，避免重复执行。')
+  },
+  get ManualIntervention() {
+    return msg('请执行人核对已生效的变更、迁移记录与恢复边界。')
+  },
+  get Cancelling() {
+    return msg('等待执行中的操作完成核对，暂不派发新操作。')
+  },
+  get Cancelled() {
+    return msg('已完成的变更可能仍在生效，请逐一核对目标。')
+  },
+  get RollingBack() {
+    return msg('等待回退执行结束，核对数据库与应用版本是否兼容。')
+  },
+  get RolledBack() {
+    return msg('请确认服务指标与数据状态均已恢复。')
+  },
+  get Failed() {
+    return msg('检查失败步骤和最近一份有效证据。')
+  },
 }
 const confirmations = {
   cancel: {
-    label: '申请取消',
-    title: '申请取消后续派发？',
-    description: '已执行的变更不会自动撤销。请在取消后继续核对状态。',
+    get label() {
+      return msg('申请取消')
+    },
+    get title() {
+      return msg('申请取消后续派发？')
+    },
+    get description() {
+      return msg('已执行的变更不会自动撤销。请在取消后继续核对状态。')
+    },
   },
   reconcile: {
-    label: '只读对账',
-    title: '重新核对已下发的变更？',
-    description: '只回读目标状态并记录结果，不重新下发。对账通过后仍需执行人确认。',
+    get label() {
+      return msg('只读对账')
+    },
+    get title() {
+      return msg('重新核对已下发的变更？')
+    },
+    get description() {
+      return msg('只回读目标状态并记录结果，不重新下发。对账通过后仍需执行人确认。')
+    },
   },
   start: {
-    label: '确认启动',
-    title: '从首波开始发布？',
-    description: '尚无派发记录。服务端将重新校验计划与审批，通过后开始首波。',
+    get label() {
+      return msg('确认启动')
+    },
+    get title() {
+      return msg('从首波开始发布？')
+    },
+    get description() {
+      return msg('尚无派发记录。服务端将重新校验计划与审批，通过后开始首波。')
+    },
   },
   resume: {
-    label: '继续发布',
-    title: '继续尚未派发的波次？',
-    description: '服务端将复核已完成的波次和审批，通过后从下一波开始派发。',
+    get label() {
+      return msg('继续发布')
+    },
+    get title() {
+      return msg('继续尚未派发的波次？')
+    },
+    get description() {
+      return msg('服务端将复核已完成的波次和审批，通过后从下一波开始派发。')
+    },
   },
   finish: {
-    label: '确认完成',
-    title: '复核末波并完成发布？',
-    description: '全部波次均有就绪记录。服务端将重新核验结果，不重复派发。',
+    get label() {
+      return msg('确认完成')
+    },
+    get title() {
+      return msg('复核末波并完成发布？')
+    },
+    get description() {
+      return msg('全部波次均有就绪记录。服务端将重新核验结果，不重复派发。')
+    },
   },
 }
 export function ReleaseTimeline({ context, detail, targets, plan, canExecute, canPlan, openPlan, refresh }: Props) {
+  const msg = useMessage()
+  const statusLabel = (status?: string) => {
+    if (!status) return ''
+    const label = releaseLabels[status]
+    return label ? msg(label) : status
+  }
   const { execution: e } = detail
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -82,7 +135,7 @@ export function ReleaseTimeline({ context, detail, targets, plan, canExecute, ca
     e.target_ids.length !== plan.target_ids.length ||
     e.target_ids.some((id, i) => id !== plan.target_ids[i])
   )
-    return <Alert type="error" showIcon title="执行记录与冻结计划不匹配" />
+    return <Alert type="error" showIcon title={msg('执行记录与冻结计划不匹配')} />
   const visible = visibleTargets(plan, targets)
   const partial = visible.length !== e.target_ids.length
   const action = canExecute && !partial ? releaseControl(detail, plan, now) : undefined
@@ -99,17 +152,17 @@ export function ReleaseTimeline({ context, detail, targets, plan, canExecute, ca
       <div className="flex flex-wrap items-center gap-2">
         <strong>{e.id}</strong>
         {partial ? (
-          <Tag color="warning">部分可见</Tag>
+          <Tag color="warning">{msg('部分可见')}</Tag>
         ) : (
           <>
             <Tag color={e.status === 'Succeeded' ? 'success' : e.status === 'Running' ? 'processing' : 'warning'}>
-              {releaseLabels[e.status] ?? e.status}
+              {statusLabel(e.status)}
             </Tag>
-            <span>第 {e.wave + 1} 波</span>
+            <span>{msg('第 {{0}} 波', e.wave + 1)}</span>
             {e.reason ? <span>{e.reason}</span> : null}
           </>
         )}
-        <Button onClick={() => openPlan()}>查看冻结计划</Button>
+        <Button onClick={() => openPlan()}>{msg('查看冻结计划')}</Button>
         {action ? (
           <Popconfirm
             key={action}
@@ -126,34 +179,38 @@ export function ReleaseTimeline({ context, detail, targets, plan, canExecute, ca
       {control.error ? <Alert showIcon type="error" title={errorMessage(control.error)} /> : null}
       <div className="text-xs text-ink-sub">
         {partial ? (
-          <span>可见记录更新于 {steps.at(-1)?.created_at || e.created_at}</span>
+          <span>{msg('可见记录更新于 {{0}}', steps.at(-1)?.created_at || e.created_at)}</span>
         ) : (
           <>
-            更新于 {e.updated_at} · 发起人 {e.created_by} · 计划摘要 <span className="break-all">{e.digest}</span>
+            {msg('更新于 {{0}} · 发起人 {{1}} · 计划摘要', e.updated_at, e.created_by)} <span className="break-all">{e.digest}</span>
           </>
         )}
       </div>
       {partial ? (
-        <Alert showIcon type="warning" title="仅展示当前绑定且身份一致的目标，无法据此判断整体结果。" />
+        <Alert showIcon type="warning" title={msg('仅展示当前绑定且身份一致的目标，无法据此判断整体结果。')} />
       ) : recommendations[e.status] ? (
-        <Alert showIcon type="info" title="处理建议" description={recommendations[e.status]} />
+        <Alert showIcon type="info" title={msg('处理建议')} description={recommendations[e.status]} />
       ) : null}
       {!partial && e.payload?.rollback_plan_id ? (
         <Alert
           showIcon
           type="info"
-          title={`单目标回退 · ${e.payload.rollback_target_id}`}
+          title={msg('单目标回退 · {{0}}', e.payload.rollback_target_id)}
           description={
             <div className="break-all">
-              执行人 {e.payload.operator} · 原状态 {releaseLabels[e.payload.original_status || ''] || e.payload.original_status} · 原因{' '}
-              {e.payload.reason}
-              <div>回退计划摘要 {e.payload.rollback_digest}</div>
+              {msg(
+                '执行人 {{0}} · 原状态 {{1}} · 原因 {{2}}',
+                e.payload.operator || '',
+                statusLabel(e.payload.original_status),
+                e.payload.reason || '',
+              )}
+              <div>{msg('回退计划摘要 {{0}}', e.payload.rollback_digest || '')}</div>
             </div>
           }
-          action={<Button onClick={() => openPlan(e.payload?.rollback_plan_id)}>回退计划</Button>}
+          action={<Button onClick={() => openPlan(e.payload?.rollback_plan_id)}>{msg('回退计划')}</Button>}
         />
       ) : null}
-      <strong>逐目标版本</strong>
+      <strong>{msg('逐目标版本')}</strong>
       <div className="grid gap-2">
         {visible.map((t) => {
           const history = steps.filter((s) => s.target_id === t.target_id)
@@ -162,7 +219,7 @@ export function ReleaseTimeline({ context, detail, targets, plan, canExecute, ca
           return (
             <section key={t.target_id} className="grid gap-1 break-all border-b pb-3">
               <div>
-                {!partial && wave >= 0 ? <Tag>第 {wave + 1} 波</Tag> : null}
+                {!partial && wave >= 0 ? <Tag>{msg('第 {{0}} 波', wave + 1)}</Tag> : null}
                 <strong>
                   {t.cluster}/{t.namespace}
                 </strong>{' '}
@@ -170,24 +227,25 @@ export function ReleaseTimeline({ context, detail, targets, plan, canExecute, ca
               </div>
               <div className="grid gap-2 sm:grid-cols-3">
                 <div>
-                  起始稳定版 <strong>{t.stable_version_id || '未记录'}</strong>
+                  {msg('起始稳定版')} <strong>{t.stable_version_id || msg('未记录')}</strong>
                 </div>
                 <div>
-                  候选版 <strong>{e.version_id}</strong>
+                  {msg('候选版')} <strong>{e.version_id}</strong>
                 </div>
                 <div>
-                  观测版 <strong>{observedVersion(detail, t) || '未知'}</strong>
+                  {msg('观测版')} <strong>{observedVersion(detail, t) || msg('未知')}</strong>
                 </div>
               </div>
               <div className="text-xs text-ink-sub">
-                组 UID {t.group_uid} · {latest ? `最近证据 ${latest.id} · ${latest.created_at}` : '尚无执行证据'}
+                {msg('组 UID {{0}}', t.group_uid)} ·{' '}
+                {latest ? msg('最近证据 {{0}} · {{1}}', latest.id, latest.created_at) : msg('尚无执行证据')}
               </div>
               {canPlan && !partial ? <PrepareRecovery context={context} target={t} run={e} onCreated={openPlan} /> : null}
             </section>
           )
         })}
       </div>
-      <strong>执行与审计时间线</strong>
+      <strong>{msg('执行与审计时间线')}</strong>
       {events.length ? (
         <Timeline
           className="mt-2"
@@ -205,24 +263,24 @@ export function ReleaseTimeline({ context, detail, targets, plan, canExecute, ca
               content: (
                 <div className="grid min-w-0 gap-1 break-all">
                   <div>
-                    <Tag>{step ? '执行' : '审计'}</Tag>
-                    <strong>{step ? event.step : event.action}</strong> · {releaseLabels[event.status] ?? event.status}
+                    <Tag>{step ? msg('执行') : msg('审计')}</Tag>
+                    <strong>{step ? event.step : event.action}</strong> · {statusLabel(event.status)}
                   </div>
                   <div className="text-xs text-ink-sub">
-                    {event.created_at} · {event.actor} · {target ? target.cluster + '/' + target.namespace : '发布'}{' '}
-                    {step ? `· 第 ${event.attempt} 次` : `· 发起人 ${event.initiator}`}
+                    {event.created_at} · {event.actor} · {target ? target.cluster + '/' + target.namespace : msg('发布')}{' '}
+                    {step ? msg('· 第 {{0}} 次', event.attempt) : msg('· 发起人 {{0}}', event.initiator)}
                   </div>
                   {gate ? <div>{gate}</div> : null}
                   {step && event.reason ? <div>{event.reason}</div> : null}
-                  <div className="text-xs">{step ? '证据 ' + event.id : '事件 ' + event.event_id}</div>
-                  {!step && event.approval_sha256 ? <div className="text-xs">审批摘要 {event.approval_sha256}</div> : null}
+                  <div className="text-xs">{step ? msg('证据 {{0}}', event.id) : msg('事件 {{0}}', event.event_id)}</div>
+                  {!step && event.approval_sha256 ? <div className="text-xs">{msg('审批摘要 {{0}}', event.approval_sha256)}</div> : null}
                 </div>
               ),
             }
           })}
         />
       ) : (
-        <Empty description="暂无可见执行证据" />
+        <Empty description={msg('暂无可见执行证据')} />
       )}
     </>
   )

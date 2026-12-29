@@ -1,4 +1,4 @@
-import { msg } from '@/shell/i18n/messages'
+import { msg, useMessage } from '@/shell/i18n/messages'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Alert, Button, Spin } from 'antd'
 import { Boxes, FolderKanban, Package, Workflow, Rocket } from 'lucide-react'
@@ -67,6 +67,7 @@ const baselineViews: Array<{
 ]
 
 function BaselineStandalonePage({ ctx, view }: { ctx: Context; view: BaselineView }) {
+  const msg = useMessage()
   const auth = useAuthState()
   const scope = useScopeState()
   const api = useMemo(
@@ -81,9 +82,9 @@ function BaselineStandalonePage({ ctx, view }: { ctx: Context; view: BaselineVie
       <Alert
         type="error"
         showIcon
-        title="工作空间加载失败"
+        title={msg('工作空间加载失败')}
         description={scope.error}
-        action={<Button onClick={() => void ctx.scope.refresh()}>重试</Button>}
+        action={<Button onClick={() => void ctx.scope.refresh()}>{msg('重试')}</Button>}
       />
     )
   if (scope.loading || !scope.initialized || !auth.user) return <Spin />

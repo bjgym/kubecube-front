@@ -1,3 +1,4 @@
+import { useMessage } from '@/shell/i18n/messages'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Descriptions, Drawer, Empty, Form, Input, Select, Space, Tabs, Tag, Typography } from 'antd'
 import { RefreshCw } from 'lucide-react'
@@ -46,7 +47,13 @@ const stageNames: Record<string, string> = {
   image_build: '打包推送',
   custom_script: '自定义脚本',
 }
+function stateLabel(state: string | undefined, msg: (source: string) => string) {
+  if (!state) return msg('未记录')
+  return stateNames[state] ? msg(stateNames[state]) : state
+}
 function Status({ state }: { state?: string }) {
+  const msg = useMessage()
+
   return (
     <Tag
       color={
@@ -59,16 +66,17 @@ function Status({ state }: { state?: string }) {
               : 'default'
       }
     >
-      {state ? (stateNames[state] ?? state) : '未记录'}
+      {stateLabel(state, msg)}
     </Tag>
   )
 }
 
 function RunProgress({ run }: { run: PipelineRun }) {
+  const msg = useMessage()
   return (
     <div className="grid min-w-0 gap-2">
       <div>
-        构建状态 <Status state={run.status} />
+        {msg('构建状态')} <Status state={run.status} />
         <Digest value={run.id} />
       </div>
       {run.error_message && <Alert type="error" showIcon title={run.error_message} />}
@@ -76,22 +84,21 @@ function RunProgress({ run }: { run: PipelineRun }) {
         <details key={String(row.component_name)} open={row.status === 'failed'} className="min-w-0">
           <summary className="cursor-pointer">
             <Status state={row.status} />
-            {String(row.component_name)}{' '}
-            {row.unit_test_status ? `· 单测 ${stateNames[String(row.unit_test_status)] ?? row.unit_test_status}` : ''}
+            {String(row.component_name)} {row.unit_test_status ? msg('· 单测 {{0}}', stateLabel(String(row.unit_test_status), msg)) : ''}
           </summary>
           <div className="grid gap-1 py-2 pl-3">
             {row.image ? <Digest value={String(row.image)} /> : null}
             {row.stages?.map((step) => (
               <div key={String(step.container)} className="flex flex-wrap items-center gap-2 text-xs">
                 <Status state={String(step.status)} />
-                <strong>{stageNames[String(step.kind)] ?? String(step.id)}</strong>
+                <strong>{stageNames[String(step.kind)] ? msg(stageNames[String(step.kind)]) : String(step.id)}</strong>
                 <span>{String(step.id)}</span>
                 <span>
                   {String(step.started_at || '—')} → {String(step.finished_at || '—')}
                 </span>
-                <span>限时 {String(step.timeout_sec)} 秒</span>
+                <span>{msg('限时 {{0}} 秒', String(step.timeout_sec))}</span>
                 {step.reason ? <span>{String(step.reason)}</span> : null}
-                {step.exit_code != null ? <span>退出码 {String(step.exit_code)}</span> : null}
+                {step.exit_code != null ? <span>{msg('退出码 {{0}}', String(step.exit_code))}</span> : null}
               </div>
             ))}
           </div>
@@ -117,6 +124,7 @@ function BuildForm({
   onSealed: (version: ApplicationVersion) => void
 }) {
   const { context, app } = props
+  const msg = useMessage()
   const [base, setBase] = useState<string>()
   const [event, setEvent] = useState(newEvent)
   const [runID, setRunID] = useState('')
@@ -154,15 +162,15 @@ function BuildForm({
       <Alert
         type="info"
         showIcon
-        title="仅构建不会执行迁移或部署"
-        description="所有选中组件成功后可手动封存。留空的组件从指定基础版本继承。"
+        title={msg('仅构建不会执行迁移或部署')}
+        description={msg('所有选中组件成功后可手动封存。留空的组件从指定基础版本继承。')}
       />
       <div className="text-xs">
-        蓝图修订 <Digest value={inputs.blueprint_sha256} />
+        {msg('蓝图修订')} <Digest value={inputs.blueprint_sha256} />
       </div>
       <Select
-        aria-label="基础版本"
-        placeholder="全量构建，或选择要继承的基础版本"
+        aria-label={msg('基础版本')}
+        placeholder={msg('全量构建，或选择要继承的基础版本')}
         allowClear
         value={base}
         disabled={pending}
@@ -189,28 +197,28 @@ function BuildForm({
               className="mb-0"
               name={['entries', index, 'commit_sha']}
               label={name}
-              rules={[{ required: !base, message: '请输入完整提交 SHA' }]}
+              rules={[{ required: !base, message: msg('请输入完整提交 SHA') }]}
             >
-              <Input className="font-mono" placeholder={base ? '留空继承基础版本' : '完整 Git 提交 SHA'} />
+              <Input className="font-mono" placeholder={base ? msg('留空继承基础版本') : msg('完整 Git 提交 SHA')} />
             </Form.Item>
             <details>
-              <summary className="cursor-pointer text-xs text-ink-sub">绑定阶段 A 证据（可选）</summary>
+              <summary className="cursor-pointer text-xs text-ink-sub">{msg('绑定阶段 A 证据（可选）')}</summary>
               <div className="grid gap-2 pt-2 sm:grid-cols-2">
                 <Form.Item
                   name={['entries', index, 'evidence_ids']}
-                  label="归档 ID"
-                  tooltip="选择同一次通过验证的 1 至 4 份归档。仅构建要求验证时工作树干净。"
+                  label={msg('归档 ID')}
+                  tooltip={msg('选择同一次通过验证的 1 至 4 份归档。仅构建要求验证时工作树干净。')}
                 >
-                  <Select mode="tags" tokenSeparators={[',', ' ']} maxCount={4} placeholder="输入归档 ID 后按回车" />
+                  <Select mode="tags" tokenSeparators={[',', ' ']} maxCount={4} placeholder={msg('输入归档 ID 后按回车')} />
                 </Form.Item>
                 {(
                   [
-                    ['source_sha256', '源码'],
-                    ['suite_sha256', '套件'],
-                    ['patch_sha256', '补丁'],
+                    ['source_sha256', msg('源码')],
+                    ['suite_sha256', msg('套件')],
+                    ['patch_sha256', msg('补丁')],
                   ] as const
                 ).map(([field, label]) => (
-                  <Form.Item key={field} name={['entries', index, field]} label={label + ' SHA-256'}>
+                  <Form.Item key={field} name={['entries', index, field]} label={msg('{{0}} SHA-256', label)}>
                     <Input className="font-mono" />
                   </Form.Item>
                 ))}
@@ -219,16 +227,16 @@ function BuildForm({
           </div>
         ))}
         <Button type="primary" htmlType="submit" loading={submit.isPending} disabled={pending || !inputs.components.length}>
-          仅构建
+          {msg('仅构建')}
         </Button>
       </Form>
       <Input.Search
-        aria-label="构建运行 ID"
+        aria-label={msg('构建运行 ID')}
         disabled={pending}
         value={lookup}
         onChange={(e) => setLookup(e.target.value)}
-        placeholder="输入构建运行 ID"
-        enterButton="查看构建"
+        placeholder={msg('输入构建运行 ID')}
+        enterButton={msg('查看构建')}
         onSearch={(id) => {
           if (!id.trim()) return
           submit.reset()
@@ -242,13 +250,13 @@ function BuildForm({
           type="error"
           showIcon
           title={errorMessage(error)}
-          action={current.error ? <Button onClick={() => void current.refetch()}>重试查询</Button> : undefined}
+          action={current.error ? <Button onClick={() => void current.refetch()}>{msg('重试查询')}</Button> : undefined}
         />
       ) : null}
       {run && <RunProgress run={run} />}
       {sealed.length ? (
         <Space wrap>
-          包含本次构建的版本{' '}
+          {msg('包含本次构建的版本')}{' '}
           {sealed.map((v) => (
             <Button type="link" key={v.id} onClick={() => onSealed(v)}>
               V{v.version_no} · {v.id}
@@ -257,12 +265,17 @@ function BuildForm({
         </Space>
       ) : null}
       {run?.status === 'succeeded' && !ready && (
-        <Alert type="warning" showIcon title="暂不能封存" description="请核对蓝图修订和构建回执。仅重建部分组件时需选择基础版本。" />
+        <Alert
+          type="warning"
+          showIcon
+          title={msg('暂不能封存')}
+          description={msg('请核对蓝图修订和构建回执。仅重建部分组件时需选择基础版本。')}
+        />
       )}
       {ready && (
         <div>
           <Button type="primary" loading={seal.isPending} disabled={pending || current.isError} onClick={() => seal.mutate(ready)}>
-            封存版本
+            {msg('封存版本')}
           </Button>
         </div>
       )}
@@ -272,6 +285,7 @@ function BuildForm({
 
 function VersionDetail({ props, id }: { props: Props; id: string }) {
   const { app, context } = props
+  const msg = useMessage()
   const key = [...versionKey(props), id]
   const revision = useQuery({
     queryKey: [...key, 'detail'],
@@ -286,17 +300,17 @@ function VersionDetail({ props, id }: { props: Props; id: string }) {
   })
   const v = revision.data
   const gate = admission.data
-  if (!v) return revision.error ? <Alert type="error" showIcon title={errorMessage(revision.error)} /> : <div>正在读取版本…</div>
+  if (!v) return revision.error ? <Alert type="error" showIcon title={errorMessage(revision.error)} /> : <div>{msg('正在读取版本…')}</div>
   return (
     <div className="grid min-w-0 gap-3">
       <Space wrap>
-        <Tag color={v.preview_only ? 'warning' : 'default'}>{v.preview_only ? '仅限同集群临时预览' : '已封存'}</Tag>
+        <Tag color={v.preview_only ? 'warning' : 'default'}>{v.preview_only ? msg('仅限同集群临时预览') : msg('已封存')}</Tag>
         <span>
-          {v.source === 'external_ci' ? '外部 CI' : '内建构建'} · {v.created_by} · {v.created_at}
+          {v.source === 'external_ci' ? msg('外部 CI') : msg('内建构建')} · {v.created_by} · {v.created_at}
         </span>
         {canBuildVersion(context, app) ? (
           <Button size="small" loading={admission.isFetching} onClick={() => void admission.refetch()}>
-            检查准入
+            {msg('检查准入')}
           </Button>
         ) : null}
       </Space>
@@ -305,13 +319,16 @@ function VersionDetail({ props, id }: { props: Props; id: string }) {
         <Alert
           type={gate.allowed ? 'success' : 'warning'}
           showIcon
-          title={gate.allowed ? '准入检查通过' : '暂不可晋级'}
+          title={gate.allowed ? msg('准入检查通过') : msg('暂不可晋级')}
           description={
             <div>
-              <div>{gate.checked_at} · 准入结果不代表发布审批。</div>
+              <div>
+                {gate.checked_at}
+                {msg(' · 准入结果不代表发布审批。')}
+              </div>
               {gate.checks?.map((check) => (
                 <div key={check.component_name}>
-                  {check.component_name} · {check.reason === 'passed' ? '通过' : check.reason}
+                  {check.component_name} · {check.reason === 'passed' ? msg('通过') : check.reason}
                 </div>
               ))}
             </div>
@@ -319,36 +336,36 @@ function VersionDetail({ props, id }: { props: Props; id: string }) {
         />
       )}
       <Descriptions column={1} size="small" bordered>
-        <Descriptions.Item label="版本 ID">
+        <Descriptions.Item label={msg('版本 ID')}>
           <Digest value={v.id} />
         </Descriptions.Item>
         {v.event_key ? (
-          <Descriptions.Item label="CI 事件">
+          <Descriptions.Item label={msg('CI 事件')}>
             <Digest value={v.event_key} />
           </Descriptions.Item>
         ) : null}
         {v.base_version_id && (
-          <Descriptions.Item label="基础版本">
+          <Descriptions.Item label={msg('基础版本')}>
             <Digest value={v.base_version_id} />
           </Descriptions.Item>
         )}
-        <Descriptions.Item label="蓝图 SHA-256">
+        <Descriptions.Item label={msg('蓝图 SHA-256')}>
           <Digest value={v.blueprint_sha256} />
         </Descriptions.Item>
-        <Descriptions.Item label="清单 SHA-256">
+        <Descriptions.Item label={msg('清单 SHA-256')}>
           <Digest value={v.manifest_sha256} />
         </Descriptions.Item>
       </Descriptions>
       {v.components.map((c) => (
         <details key={c.component_name} className="min-w-0">
           <summary className="cursor-pointer">
-            <strong>{c.component_name}</strong> · {workloadKinds[c.workload_kind]} · {exposureModes[c.exposure_mode]}
+            <strong>{c.component_name}</strong> · {msg(workloadKinds[c.workload_kind])} · {msg(exposureModes[c.exposure_mode])}
           </summary>
           <Descriptions className="mt-2" size="small" column={1} bordered>
-            <Descriptions.Item label="提交">
+            <Descriptions.Item label={msg('提交')}>
               <Digest value={c.commit_sha} />
             </Descriptions.Item>
-            <Descriptions.Item label="镜像">
+            <Descriptions.Item label={msg('镜像')}>
               <Digest value={c.image_repo + '@' + c.image_digest} />
             </Descriptions.Item>
             {c.platforms.map((p) => (
@@ -360,24 +377,24 @@ function VersionDetail({ props, id }: { props: Props; id: string }) {
                   <Digest value={p.manifest_digest} />
                   {p.config_digest && (
                     <div>
-                      配置 <Digest value={p.config_digest} />
+                      {msg('配置')} <Digest value={p.config_digest} />
                     </div>
                   )}
                 </div>
               </Descriptions.Item>
             ))}
-            <Descriptions.Item label="单测">
+            <Descriptions.Item label={msg('单测')}>
               <Status state={c.unit_test_status} />
             </Descriptions.Item>
-            <Descriptions.Item label="阶段 A 归档">{c.evidence_ids?.join('、') || '未绑定'}</Descriptions.Item>
+            <Descriptions.Item label={msg('阶段 A 归档')}>{c.evidence_ids?.join(msg('、')) || msg('未绑定')}</Descriptions.Item>
             {(
               [
-                ['构建运行', c.pipeline_run_id],
-                ['源码摘要', c.source_sha256],
-                ['套件摘要', c.suite_sha256],
-                ['补丁摘要', c.patch_sha256],
-                ['脚本摘要', c.script_sha256],
-                ['模板摘要', c.template_sha256],
+                [msg('构建运行'), c.pipeline_run_id],
+                [msg('源码摘要'), c.source_sha256],
+                [msg('套件摘要'), c.suite_sha256],
+                [msg('补丁摘要'), c.patch_sha256],
+                [msg('脚本摘要'), c.script_sha256],
+                [msg('模板摘要'), c.template_sha256],
               ] as const
             ).map(([label, value]) =>
               value ? (
@@ -387,7 +404,7 @@ function VersionDetail({ props, id }: { props: Props; id: string }) {
               ) : null,
             )}
             {c.template && (
-              <Descriptions.Item label="执行模板">
+              <Descriptions.Item label={msg('执行模板')}>
                 <pre className="whitespace-pre-wrap break-all">{JSON.stringify(c.template, null, 2)}</pre>
               </Descriptions.Item>
             )}
@@ -400,6 +417,7 @@ function VersionDetail({ props, id }: { props: Props; id: string }) {
 
 export function ApplicationVersions(props: Props) {
   const { app, context, onClose } = props
+  const msg = useMessage()
   const [tab, setTab] = useState('versions')
   const [selected, setSelected] = useState<string>()
   const owner = canBuildVersion(context, app)
@@ -417,7 +435,7 @@ export function ApplicationVersions(props: Props) {
   const items = versions.data?.items ?? []
   const id = selected ?? items[0]?.id
   return (
-    <Drawer open size="min(820px, 98vw)" onClose={onClose} title={`${app.display_name || app.name} · 构建与版本`} destroyOnHidden>
+    <Drawer open size="min(820px, 98vw)" onClose={onClose} title={msg('{{0}} · 构建与版本', app.display_name || app.name)} destroyOnHidden>
       {versions.error ? <Alert type="error" showIcon title={errorMessage(versions.error)} /> : null}
       <Tabs
         activeKey={tab}
@@ -425,27 +443,27 @@ export function ApplicationVersions(props: Props) {
         items={[
           {
             key: 'versions',
-            label: '版本清单',
+            label: msg('版本清单'),
             children: (
               <div className="grid min-w-0 gap-3">
                 <div className="flex min-w-0 gap-2">
                   <Select
-                    aria-label="已封存版本"
+                    aria-label={msg('已封存版本')}
                     className="min-w-0 flex-1"
-                    placeholder="选择版本"
+                    placeholder={msg('选择版本')}
                     loading={versions.isFetching}
                     value={id}
                     onChange={setSelected}
                     options={items.map((v) => ({ label: `V${v.version_no} · ${v.created_at} · ${v.created_by}`, value: v.id }))}
                   />
                   <Button icon={<RefreshCw size={14} />} onClick={() => void versions.refetch()}>
-                    刷新
+                    {msg('刷新')}
                   </Button>
                 </div>
                 {id ? (
                   <VersionDetail props={props} id={id} />
                 ) : !versions.isLoading && !versions.error ? (
-                  <Empty description="暂无封存版本" />
+                  <Empty description={msg('暂无封存版本')} />
                 ) : null}
               </div>
             ),
@@ -454,7 +472,7 @@ export function ApplicationVersions(props: Props) {
             ? [
                 {
                   key: 'build',
-                  label: '仅构建',
+                  label: msg('仅构建'),
                   children: inputs.data ? (
                     <BuildForm
                       props={props}
@@ -469,7 +487,7 @@ export function ApplicationVersions(props: Props) {
                   ) : inputs.error ? (
                     <Alert type="error" showIcon title={errorMessage(inputs.error)} />
                   ) : (
-                    <div>正在读取蓝图修订…</div>
+                    <div>{msg('正在读取蓝图修订…')}</div>
                   ),
                 },
               ]

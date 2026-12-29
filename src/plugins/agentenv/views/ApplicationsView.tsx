@@ -413,7 +413,7 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
               render: (_value, row) => (
                 <Space size={0}>
                   <Button type="link" size="small" onClick={() => setVersionApp(row)}>
-                    构建与版本
+                    {msg('构建与版本')}
                   </Button>
                   <Button type="link" size="small" icon={<Pencil size={13} />} onClick={() => openEdit(row)}>
                     {msg('编辑')}

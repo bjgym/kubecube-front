@@ -3,6 +3,7 @@ import { Alert, Button, Modal, Select } from 'antd'
 import { useState } from 'react'
 import { agentApi } from '@/api/agent'
 import { agentSearchWith } from '@/domain/agent-navigation'
+import { useMessage } from '@/shell/i18n/messages'
 import type { AgentMemberCandidate } from '@/types/agent'
 import { agentGroupDetailPath } from '../../agent/paths'
 import type { ReleaseLinks, ReleaseScope, TargetBinding } from '../domain/releases'
@@ -36,6 +37,7 @@ function supported(m: AgentMemberCandidate, ns: string) {
 type Props = ReleaseScope & ReleaseLinks & { onSelect: (choice: Discovery) => void; close: () => void }
 
 export function TargetDiscovery({ context, targets, query, navigate, onSelect, close }: Props) {
+  const msg = useMessage()
   const { scope, currentUser } = context
   const { cluster, registrationUID } = scope
   const spaces = (scope.namespace && scope.namespace !== '__all__' ? [scope.namespace] : (scope.namespaces ?? [])).filter(
@@ -122,12 +124,19 @@ export function TargetDiscovery({ context, targets, query, navigate, onSelect, c
     setHelm(undefined)
   }
   return (
-    <Modal open title="从资源组导入" okText="填写绑定信息" onOk={choose} onCancel={close} okButtonProps={{ disabled: !ready }}>
+    <Modal
+      open
+      title={msg('从资源组导入')}
+      okText={msg('填写绑定信息')}
+      onOk={choose}
+      onCancel={close}
+      okButtonProps={{ disabled: !ready }}
+    >
       <div className="grid gap-3">
-        <span>当前集群 {cluster} · 仅查询所选空间，不会修改成员或升级 Helm。</span>
+        <span>{msg('当前集群 {{0}} · 仅查询所选空间，不会修改成员或升级 Helm。', cluster)}</span>
         <Select
-          aria-label="导入空间"
-          placeholder="选择空间"
+          aria-label={msg('导入空间')}
+          placeholder={msg('选择空间')}
           value={ns}
           options={spaces.map((value) => ({ value }))}
           onChange={(value) => {
@@ -136,31 +145,31 @@ export function TargetDiscovery({ context, targets, query, navigate, onSelect, c
             resetSelection()
           }}
         />
-        {!spaces.length ? <Alert type="warning" showIcon title="当前工作空间没有可选空间，请检查项目和集群。" /> : null}
+        {!spaces.length ? <Alert type="warning" showIcon title={msg('当前工作空间没有可选空间，请检查项目和集群。')} /> : null}
         <Select
-          aria-label="导入资源组"
-          placeholder="选择资源组"
+          aria-label={msg('导入资源组')}
+          placeholder={msg('选择资源组')}
           disabled={!ns}
           value={groupUID}
           loading={listing.isFetching}
           options={groups.map((g) => ({
             value: g.metadata.uid!,
             disabled: taken(g.metadata.uid!),
-            label: g.metadata.name + (taken(g.metadata.uid!) ? ' · 已绑定' : ''),
+            label: taken(g.metadata.uid!) ? msg('{{0}} · 已绑定', g.metadata.name) : g.metadata.name,
           }))}
           onChange={(value) => {
             setGroup(value)
             resetSelection()
           }}
         />
-        {listing.error ? <Alert type="error" title="无法列举资源组，请核对所选空间和查看权限。" /> : null}
+        {listing.error ? <Alert type="error" title={msg('无法列举资源组，请核对所选空间和查看权限。')} /> : null}
         {group && name && ns ? (
           <>
-            <div className="break-all text-xs text-ink-sub">资源组 UID {groupUID}</div>
+            <div className="break-all text-xs text-ink-sub">{msg('资源组 UID {{0}}', groupUID)}</div>
             <Select
-              aria-label="已声明资源"
+              aria-label={msg('已声明资源')}
               mode="multiple"
-              placeholder="选择已声明资源"
+              placeholder={msg('选择已声明资源')}
               value={selection}
               loading={members.isFetching}
               disabled={Boolean(helmUID)}
@@ -168,33 +177,36 @@ export function TargetDiscovery({ context, targets, query, navigate, onSelect, c
               options={declared.map((m) => ({ value: m.kind + '/' + m.name }))}
             />
             {members.error || (inventory && !matched) ? (
-              <Alert type="warning" showIcon title="成员清单不可读或资源组身份已变化，请重新选择。" />
+              <Alert type="warning" showIcon title={msg('成员清单不可读或资源组身份已变化，请重新选择。')} />
             ) : null}
             <Select
-              aria-label="已绑定 Helm 发布"
-              placeholder="或选择已绑定 Helm 发布"
+              aria-label={msg('已绑定 Helm 发布')}
+              placeholder={msg('或选择已绑定 Helm 发布')}
               value={helmUID}
               allowClear
               disabled={Boolean(selection.length)}
               onChange={setHelm}
-              options={releases.map((h) => ({ value: h.uid!, label: h.name + ' · 修订 ' + h.revision }))}
+              options={releases.map((h) => ({
+                value: h.uid!,
+                label: h.name + ' · ' + msg('修订 {{0}}', h.revision),
+              }))}
             />
             <div>
               <Button type="link" loading={candidates.isFetching} onClick={() => void candidates.refetch()}>
-                查看组外候选
+                {msg('查看组外候选')}
               </Button>
               <Button
                 type="link"
                 onClick={() => navigate(agentGroupDetailPath(ns, name, agentSearchWith(query, { cluster, namespace: ns })))}
               >
-                前往资源组
+                {msg('前往资源组')}
               </Button>
             </div>
             {candidates.error || (other && !hints) ? (
-              <Alert type="warning" title="无法核对组外候选，请检查成员权限与资源组身份。" />
+              <Alert type="warning" title={msg('无法核对组外候选，请检查成员权限与资源组身份。')} />
             ) : hints ? (
               <p className="break-all text-xs text-ink-sub">
-                {hints.length ? '请在资源组声明成员后重新导入。候选有 ' + hints.join('、') : '没有可导入的组外候选。'}
+                {hints.length ? msg('请在资源组声明成员后重新导入。候选有 {{0}}', hints.join(msg('、'))) : msg('没有可导入的组外候选。')}
               </p>
             ) : null}
           </>
