@@ -249,6 +249,8 @@ export interface AgentSessionPreviewItem {
  */
 export interface AgentSessionPreviewPermission {
   group: string
+  /** Optional API version echoed by the server for a qualified resource type. */
+  apiVersion?: string
   kind: string
   operation: string
   outcome: AgentSessionPreviewOutcome

@@ -114,6 +114,10 @@ function createApi(options: { sessions?: AgentSessionUnified[]; refuse?: boolean
     listResourceGroups: vi.fn(async () => ({ items: [structuredClone(group)], total: 1 })),
     listMembers: vi.fn(async () => structuredClone(members)),
     listPermissionOptions: vi.fn(async () => ({
+      kinds: [
+        { apiVersion: 'v1', kind: 'Pod' },
+        { apiVersion: 'apps/v1', kind: 'Deployment' },
+      ],
       objects: [
         { apiVersion: 'apps/v1', kind: 'Deployment', name: 'shop-web', namespace: 'online-shop', uid: 'deployment-shop-web' },
         { apiVersion: 'v1', kind: 'ConfigMap', name: 'shop-config', namespace: 'online-shop', uid: 'configmap-shop-config' },

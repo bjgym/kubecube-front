@@ -26,7 +26,9 @@ import {
   durationSeconds,
   effectiveKindAction,
   applyQuickConfig,
-  approvalRows,
+  approvalRuleKind,
+  permissionKindOf,
+  sameTargetIdentity,
   buildClonedUnifiedSpec,
   buildUnifiedSpec,
   draftFromSession,
@@ -66,18 +68,6 @@ import type { AgentEnvApi } from '../../agentenv/domain/api'
 
 export type SessionWizardMode = 'create' | 'edit' | 'clone' | 'rebuild'
 
-const API_VERSION_BY_KIND: Record<string, string> = {
-  Deployment: 'apps/v1',
-  StatefulSet: 'apps/v1',
-  DaemonSet: 'apps/v1',
-  Service: 'v1',
-  ConfigMap: 'v1',
-  Pod: 'v1',
-  Ingress: 'networking.k8s.io/v1',
-  AgentEnvironment: 'app.kubecube.io/v1',
-  HelmRelease: 'helm.sh/v3',
-}
-
 function resourceKey(resource: AgentTargetObject): string {
   return [resource.apiVersion || '', resource.kind || '', resource.namespace || '', resource.name || '', resource.uid || ''].join('|')
 }
@@ -93,6 +83,8 @@ function targetFromMember(member: AgentMemberView, fallbackNamespace: string): A
 }
 
 interface PermissionMatrixRow {
+  apiVersion?: string
+  ruleKind: string
   group: string
   kind: string
   operation: string
@@ -315,13 +307,13 @@ export function SessionWizard({
       members.map((member) => {
         const resource = targetFromMember(member, draft.groupNamespace || groupNamespace)
         if (!resource.uid) {
-          const object = (permissionOptionsQuery.data?.objects || []).find(
-            (item) =>
-              item.kind === resource.kind &&
-              item.name === resource.name &&
-              (!item.namespace || item.namespace === (resource.namespace || draft.groupNamespace || groupNamespace)),
+          const uids = new Set(
+            (permissionOptionsQuery.data?.objects || [])
+              .filter((item) => sameTargetIdentity(item, resource))
+              .map((item) => item.uid)
+              .filter(Boolean),
           )
-          if (object?.uid) resource.uid = object.uid
+          if (uids.size === 1) resource.uid = [...uids][0]
         }
         return resource
       }),
@@ -483,30 +475,25 @@ export function SessionWizard({
   const previewNamespace = draft.level === 'ResourceGroup' ? draft.groupNamespace || groupNamespace : undefined
   const previewCluster = groupCluster || scopeCluster || undefined
   const groupKinds = (permissionOptionsQuery.data?.kinds || []).map((k) => k.apiVersion + '/' + k.kind)
-  const previewOperations = permissionRowsForDraft(effectiveDraft, groupKinds).map(({ group, kind, operation }) => ({
-    group,
-    kind,
-    operations: [operation],
-  }))
   const previewQuery = useQuery({
-    queryKey: ['agent', 'session-preview', previewCluster, previewNamespace, currentUser, JSON.stringify(previewSpec), previewOperations],
-    queryFn: () => api.previewAgentSession(previewSpec, { namespace: previewNamespace, cluster: previewCluster, previewOperations }),
+    queryKey: ['agent', 'session-preview', previewCluster, previewNamespace, currentUser, JSON.stringify(previewSpec)],
+    queryFn: () => api.previewAgentSession(previewSpec, { namespace: previewNamespace, cluster: previewCluster }),
     enabled: step >= 2,
     staleTime: 0,
     gcTime: 0,
     retry: false,
   })
-  const discoveredKinds = draft.level === 'ResourceGroup' ? groupKinds : previewQuery.data?.permissions || []
+  const discoveredKinds = previewQuery.data?.permissions ?? groupKinds
   const permissionRows = permissionRowsForDraft(effectiveDraft, discoveredKinds)
-  const approvalTableRows = approvalRows(effectiveDraft, groupKinds)
-  const approvalByKindOperation = new Map(approvalTableRows.map((row) => [row.kind + '/' + row.operation, row]))
   const permissionMatrixRows: PermissionMatrixRow[] = permissionRows.map((row) => {
     const operation = approvalOperationForPermission(row)
-    const approval = operation ? approvalByKindOperation.get(`${row.kind}/${operation}`) : undefined
+    const ruleKind = approvalRuleKind(row, permissionRows, effectiveDraft.kindRules)
+    const actions = operation ? approvalActionsForKindOperation(row.kind, operation) : []
     return {
       ...row,
-      action: operation ? (approval?.action ?? effectiveKindAction(effectiveDraft, row.kind, operation)) : undefined,
-      actions: operation ? (approval?.actions ?? approvalActionsForKindOperation(row.kind, operation)) : [],
+      ruleKind,
+      actions,
+      action: operation ? (actions.length === 1 ? actions[0] : effectiveKindAction(effectiveDraft, ruleKind, operation)) : undefined,
     }
   })
   const kindLabel = (row: PermissionMatrixRow) =>
@@ -562,7 +549,7 @@ export function SessionWizard({
   const selectedApprovalRows = permissionMatrixRows.filter(
     (row) => approvalSelection.includes(permissionRowKeyOf(row)) && permissionAllowed(row),
   )
-  const selectedApprovalKindCount = new Set(selectedApprovalRows.map((row) => row.kind)).size
+  const selectedApprovalKindCount = new Set(selectedApprovalRows.map((row) => row.ruleKind)).size
   const batchApprovalActions: AgentSessionApprovalAction[] =
     selectedApprovalRows.length === 0
       ? []
@@ -603,9 +590,17 @@ export function SessionWizard({
     retry: false,
   })
   const environmentDirectory = useQuery({
-    queryKey: ['agentenv', 'environments', scope.cluster, scope.namespace, draft.tenant || scope.tenant, draft.project || scope.project],
-    queryFn: ({ signal }) =>
-      gatewayApi!.listEnvironments!(
+    queryKey: [
+      'agentenv',
+      'session-environments',
+      currentUser,
+      scope.cluster,
+      scope.namespace,
+      draft.tenant || scope.tenant,
+      draft.project || scope.project,
+    ],
+    queryFn: async ({ signal }) => {
+      const directory = await gatewayApi!.listEnvironments!(
         {
           cluster: scope.cluster,
           namespace: scope.namespace,
@@ -613,7 +608,25 @@ export function SessionWizard({
           project: draft.project || scope.project,
         },
         { signal },
-      ),
+      )
+      const personalEnvironments = directory.items.filter(
+        (env) =>
+          env.owner_user === currentUser &&
+          !env.group_uid &&
+          env.id &&
+          env.cluster &&
+          env.namespace &&
+          !['deleted', 'deleting', 'failed'].includes(env.status),
+      )
+
+      const entries = await Promise.all(
+        personalEnvironments.map(async (env) => ({
+          ...env,
+          anchor_uid: await environmentAnchorUID(env).catch(() => undefined),
+        })),
+      )
+      return entries.filter((env) => env.anchor_uid)
+    },
     enabled: Boolean(gatewayApi?.listEnvironments && ordinaryAgentEnv && step >= 2),
     retry: false,
   })
@@ -638,8 +651,9 @@ export function SessionWizard({
     })
   }
 
+  const personalEnvironments = environmentDirectory.data || []
   const chooseFixedEnvironment = async (environmentID?: string) => {
-    const environment = environmentDirectory.data?.items.find((item) => item.id === environmentID)
+    const environment = personalEnvironments.find((item) => item.id === environmentID)
     if (!environment) {
       updateDraft((current) => ({
         ...current,
@@ -656,7 +670,7 @@ export function SessionWizard({
       setSubmitError(msg('固定环境工具目录加载失败，请重试'))
       return
     }
-    const uid = await environmentAnchorUID(environment).catch(() => undefined)
+    const uid = environment.anchor_uid
     if (!uid) {
       setSubmitError(msg('无法确认环境 UID，请刷新后重试'))
       return
@@ -688,7 +702,7 @@ export function SessionWizard({
     updateDraft((current) =>
       selectedApprovalRows.reduce<SessionWizardDraft>((next, row) => {
         const operation = approvalOperationForPermission(row)
-        return operation ? setKindRuleAction(next, row.kind, operation, action) : next
+        return operation ? setKindRuleAction(next, row.ruleKind, operation, action) : next
       }, current),
     )
   }
@@ -788,14 +802,19 @@ export function SessionWizard({
     })
   }
 
-  const identified = [...(permissionOptionsQuery.data?.objects || []), ...memberResources].filter(
-    (row) => row.kind === manualKind && row.name === manualName.trim() && row.uid && (!row.namespace || row.namespace === groupNamespace),
-  )
-  const knownUID = identified[0]?.uid
-  const mismatchedUID = Boolean(knownUID && manualUid.trim() && knownUID !== manualUid.trim())
+  const manualType = permissionKindOf(manualKind)
+  const manualTarget = {
+    kind: manualType?.kind,
+    apiVersion: manualType?.apiVersion,
+    name: manualName.trim(),
+    namespace: draft.groupNamespace || groupNamespace,
+  }
+  const identified = new Set(adjustmentResources.filter((row) => row.uid && sameTargetIdentity(row, manualTarget)).map((row) => row.uid))
+  const knownUID = identified.size === 1 ? [...identified][0] : undefined
+  const mismatchedUID = identified.size > 1 || Boolean(knownUID && manualUid.trim() && knownUID !== manualUid.trim())
   const addManualResource = () => {
-    if (mismatchedUID) {
-      void message.warning(msg('对象 UID 不一致，请先核对'))
+    if (mismatchedUID || !manualType?.apiVersion) {
+      void message.warning(msg('请核对对象 UID 和资源类型，自定义类型请填写 apiVersion/Kind'))
       return
     }
     const name = manualName.trim()
@@ -805,8 +824,8 @@ export function SessionWizard({
       selectionResources: [
         ...current.selectionResources,
         {
-          apiVersion: API_VERSION_BY_KIND[manualKind] || '',
-          kind: manualKind,
+          apiVersion: manualType.apiVersion,
+          kind: manualType.kind,
           name,
           namespace: current.groupNamespace || groupNamespace || undefined,
           ...(manualUid.trim() || knownUID ? { uid: manualUid.trim() || knownUID } : {}),
@@ -824,10 +843,11 @@ export function SessionWizard({
     }))
   }
 
-  const selectedRuleResource = explicitResources.find((resource) => resourceKey(resource) === ruleResourceKey)
+  const ruleResources = adjustmentResources.filter((resource) => resource.uid)
+  const selectedRuleResource = ruleResources.find((resource) => resourceKey(resource) === ruleResourceKey)
   const chooseRuleResource = (key: string) => {
     setRuleResourceKey(key)
-    const resource = explicitResources.find((entry) => resourceKey(entry) === key)
+    const resource = ruleResources.find((entry) => resourceKey(entry) === key)
     if (resource?.uid) setRuleUid(resource.uid)
   }
 
@@ -862,7 +882,7 @@ export function SessionWizard({
   const updateMutation = useMutation({
     mutationFn: (input: Parameters<AgentApi['patchAgentSession']>[0]) => api.patchAgentSession(input),
     onSuccess: (session) => {
-      void message.success(msg('会话 {{0}} 已更新。新增能力需重新签发令牌并更新客户端配置。', session.metadata.name))
+      void message.success(msg('会话 {{0}} 已更新。', session.metadata.name))
       onUpdated?.(session)
     },
     onError: (error) => setSubmitError(userFacingError(error)),
@@ -944,8 +964,16 @@ export function SessionWizard({
       return
     }
     setSubmitError('')
-    const spec =
-      (mode === 'edit' || mode === 'rebuild') && sourceSession?.spec.ttl && !previewSpec.ttl ? { ...previewSpec, ttl: null } : previewSpec
+    const spec = {
+      ...previewSpec,
+      ...((mode === 'edit' || mode === 'rebuild') && sourceSession?.spec.ttl && !previewSpec.ttl ? { ttl: null } : {}),
+      ...(draft.level === 'ResourceGroup' &&
+      (mode === 'edit' || mode === 'rebuild') &&
+      sourceSession?.spec.environmentCapabilities?.length &&
+      !draft.environmentCapabilities.length
+        ? { environmentCapabilities: [] }
+        : {}),
+    }
     if (mode === 'edit' && sourceSession) {
       const namespace = sourceSession.metadata.namespace || draft.groupNamespace || ''
       if (!namespace) {
@@ -1304,7 +1332,7 @@ export function SessionWizard({
               <div className="rounded-md border border-line-soft p-3" data-test="wizard-environment-targets">
                 <Typography.Text strong>{msg('选择环境')}</Typography.Text>
                 <div className="mt-1 text-xs text-ink-weak">
-                  {msg('会话资源范围将限定为所选环境；普通 Kubernetes 工具、Helm 与沙箱能力默认关闭，环境能力在下一步逐项配置。')}
+                  {msg('会话资源范围将限定为所选环境；普通 Kubernetes 工具、Helm 与沙箱能力默认关闭，环境工具在下一步逐项配置。')}
                 </div>
                 {environmentChoices.length === 0 ? (
                   <Alert
@@ -1436,7 +1464,7 @@ export function SessionWizard({
                     disabled={fixedEnvironmentLocked}
                     value={fixedEnvironmentTarget?.name || undefined}
                     placeholder={msg('不固定；调用时按 env_id 选择')}
-                    options={(environmentDirectory.data?.items || []).map((environment) => ({
+                    options={personalEnvironments.map((environment) => ({
                       value: environment.id,
                       label: `${environment.name || environment.id} · ${environment.id}`,
                     }))}
@@ -1512,6 +1540,13 @@ export function SessionWizard({
                   maxTagCount={2}
                   value={draft.tools.filter((t) => !ordinaryAgentEnv || !isAgentEnvNativeTool(t))}
                   options={Object.entries(AGENT_TOOL_CAPABILITY)
+                    .filter(
+                      ([name]) =>
+                        draft.level !== 'ResourceGroup' ||
+                        !/^(app_|project_|pipeline_run_|env_(create|get|list)$|middleware_(attach|catalog_list|create|detach|list)$)/.test(
+                          name,
+                        ),
+                    )
                     .filter(([, cap]) => !ordinaryAgentEnv || cap !== 'environment')
                     .filter(([, cap]) => !cap || draft.capabilities.some((c) => c === cap))
                     .map(([value]) => ({ value }))}
@@ -1591,7 +1626,7 @@ export function SessionWizard({
               </div>
               {activeKind === 'AgentEnvironment' && (
                 <p className="my-2 text-xs text-ink-weak">
-                  {msg('权限按操作设置。审批设置中，浏览器操作共用一条规则，Shell 与进程共用一条，列出文件与读取文件共用一条。')}
+                  {msg('浏览器操作共用浏览器审批，文件列表和读取共用文件读取审批。Shell 单独审批，启动和停止进程使用修改审批。')}
                 </p>
               )}
               <div className="session-permissions">
@@ -1662,10 +1697,12 @@ export function SessionWizard({
                             checked={permissionAllowed(row)}
                             disabled={
                               !draft.permissions?.operations &&
-                              (previewQuery.isFetching ||
+                              (previewQuery.isError ||
+                                previewQuery.isFetching ||
                                 !previewQuery.data ||
                                 previewQuery.data.truncated ||
-                                (draft.level === 'ResourceGroup' && (permissionOptionsQuery.isError || permissionOptionsQuery.isFetching)))
+                                (draft.level === 'ResourceGroup' &&
+                                  (!permissionOptionsQuery.isSuccess || membersQuery.isFetching || permissionOptionsQuery.isFetching)))
                             }
                             aria-label={msg('允许 {{0}} {{1}}', row.kind, row.label)}
                             onChange={(checked) => setPermissionAllowed(row, checked)}
@@ -1710,7 +1747,7 @@ export function SessionWizard({
                                   }))}
                                   onChange={(value) =>
                                     updateDraft((current) =>
-                                      setKindRuleAction(current, row.kind, operation, value as AgentSessionApprovalAction | undefined),
+                                      setKindRuleAction(current, row.ruleKind, operation, value as AgentSessionApprovalAction | undefined),
                                     )
                                   }
                                 />
@@ -1732,13 +1769,11 @@ export function SessionWizard({
                   />
                 </div>
               </div>
-              {draft.capabilities.includes('environment') ? (
+              {draft.level === 'ResourceGroup' && draft.capabilities.includes('environment') ? (
                 <div className="mt-3 rounded-md border border-line-soft p-3" data-test="wizard-environment-capabilities">
                   <Typography.Text strong>{msg('环境能力')}</Typography.Text>
                   <div className="mt-1 text-xs text-ink-weak">
-                    {msg(
-                      '环境作为整体资源管理；Shell 属于高权限能力，允许执行任意命令可能间接具备修改文件和进程管理能力。 环境内修改不会绕过资源组环境上限。',
-                    )}
+                    {msg('全部取消时继承资源组允许的环境能力。Shell 可执行任意命令，包括修改文件和管理进程。')}
                   </div>
                   <div className="mt-2 grid gap-2 sm:grid-cols-2">
                     {ENVIRONMENT_CAPABILITY_OPTIONS.map((option) => (
@@ -1964,7 +1999,7 @@ export function SessionWizard({
                         aria-label={msg('从已选资源选择具体对象')}
                         placeholder={msg('从已选资源中选择（可留空直接填写 UID）')}
                         value={ruleResourceKey || undefined}
-                        options={explicitResources.map((resource) => ({
+                        options={ruleResources.map((resource) => ({
                           value: resourceKey(resource),
                           label: resource.uid ? `${resourceLabel(resource)} · ${resource.uid}` : resourceLabel(resource),
                         }))}
@@ -2107,11 +2142,13 @@ export function SessionWizard({
                     {draft.capabilities.map((capability) => (
                       <Tag key={capability}>{SESSION_CAPABILITY_LABELS[capability] || capability}</Tag>
                     ))}
-                    {draft.environmentCapabilities.map((capability) => (
-                      <Tag key={`env-${capability}`}>
-                        {msg('环境 ·')} {ENVIRONMENT_CAPABILITY_OPTIONS.find((option) => option.value === capability)?.label || capability}
-                      </Tag>
-                    ))}
+                    {draft.level === 'ResourceGroup' &&
+                      draft.environmentCapabilities.map((capability) => (
+                        <Tag key={`env-${capability}`}>
+                          {msg('环境 ·')}{' '}
+                          {ENVIRONMENT_CAPABILITY_OPTIONS.find((option) => option.value === capability)?.label || capability}
+                        </Tag>
+                      ))}
                   </span>
                 </div>
               </div>

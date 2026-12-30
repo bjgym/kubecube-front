@@ -17,6 +17,7 @@ import {
   draftFromSession,
   effectiveKindAction,
   emptySessionWizardDraft,
+  enrichWizardDraft,
   helmTargetSelectionResources,
   ordinaryAgentEnvPreviewMatches,
   permissionRowsForDraft,
@@ -634,28 +635,54 @@ describe('session preview, labels and change approval policy', () => {
 describe('session permission rows and round trip', () => {
   it('returns approval rows with their API group and fine-grained environment tools', () => {
     const draft = emptySessionWizardDraft({ name: 'ops', group, quickConfig: 'operate' })
-    const rows = permissionRowsForDraft(draft, ['example.com/v1/Widget', 'apps/v1/Deployment'])
-    expect(rows).toContainEqual({ group: '', kind: 'Pod', operation: 'logs', label: '查看日志' })
-    expect(rows).toContainEqual({ group: '', kind: 'Pod', operation: 'exec', label: '执行命令' })
-    expect(rows).toContainEqual({ group: 'apps', kind: 'Deployment', operation: 'update', label: '修改' })
-    expect(rows).toContainEqual({ group: 'apps', kind: 'Deployment', operation: 'scale', label: '扩缩容' })
-    expect(rows).toContainEqual({ group: 'apps', kind: 'Deployment', operation: 'set_image', label: '更新镜像' })
-    expect(rows).toContainEqual({ group: 'example.com', kind: 'Widget', operation: 'get', label: '查看' })
-    expect(rows).toContainEqual({ group: 'app.kubecube.io', kind: 'AgentEnvironment', operation: 'file_list', label: '列出文件' })
-    expect(rows).toContainEqual({ group: 'app.kubecube.io', kind: 'AgentEnvironment', operation: 'file_read', label: '读取文件' })
-    expect(rows).toContainEqual({ group: 'app.kubecube.io', kind: 'AgentEnvironment', operation: 'file_write', label: '写入文件' })
+    const rows = permissionRowsForDraft(draft, ['v1/Pod', 'example.com/v1/Widget', 'apps/v1/Deployment'])
+    expect(rows).toContainEqual({ group: '', kind: 'Pod', operation: 'logs', label: '查看日志', apiVersion: 'v1' })
+    expect(rows).toContainEqual({ group: '', kind: 'Pod', operation: 'exec', label: '执行命令', apiVersion: 'v1' })
+    expect(rows).toContainEqual({ group: 'apps', kind: 'Deployment', operation: 'update', label: '修改', apiVersion: 'apps/v1' })
+    expect(rows).toContainEqual({ group: 'apps', kind: 'Deployment', operation: 'scale', label: '扩缩容', apiVersion: 'apps/v1' })
+    expect(rows).toContainEqual({ group: 'apps', kind: 'Deployment', operation: 'set_image', label: '更新镜像', apiVersion: 'apps/v1' })
+    expect(rows).toContainEqual({ group: 'example.com', kind: 'Widget', operation: 'get', label: '查看', apiVersion: 'example.com/v1' })
+    expect(rows).toContainEqual({
+      group: 'app.kubecube.io',
+      kind: 'AgentEnvironment',
+      operation: 'file_list',
+      label: '列出文件',
+      apiVersion: 'app.kubecube.io/v1',
+    })
+    expect(rows).toContainEqual({
+      group: 'app.kubecube.io',
+      kind: 'AgentEnvironment',
+      operation: 'file_read',
+      label: '读取文件',
+      apiVersion: 'app.kubecube.io/v1',
+    })
+    expect(rows).toContainEqual({
+      group: 'app.kubecube.io',
+      kind: 'AgentEnvironment',
+      operation: 'file_write',
+      label: '写入文件',
+      apiVersion: 'app.kubecube.io/v1',
+    })
     expect(rows).toContainEqual({
       group: 'app.kubecube.io',
       kind: 'AgentEnvironment',
       operation: 'shell_exec',
       label: '执行 Shell 命令',
+      apiVersion: 'app.kubecube.io/v1',
     })
-    expect(rows).toContainEqual({ group: 'app.kubecube.io', kind: 'AgentEnvironment', operation: 'browser_click', label: '点击' })
+    expect(rows).toContainEqual({
+      group: 'app.kubecube.io',
+      kind: 'AgentEnvironment',
+      operation: 'browser_click',
+      label: '点击',
+      apiVersion: 'app.kubecube.io/v1',
+    })
     expect(rows).toContainEqual({
       group: 'app.kubecube.io',
       kind: 'AgentEnvironment',
       operation: 'browser_eval',
       label: '执行脚本',
+      apiVersion: 'app.kubecube.io/v1',
     })
     const environmentOperations = rows
       .filter((row) => row.group === 'app.kubecube.io' && row.kind === 'AgentEnvironment')
@@ -672,7 +699,7 @@ describe('session permission rows and round trip', () => {
 
   it('keeps a custom kind separate from the built-in kind with the same name', () => {
     const draft = emptySessionWizardDraft({ name: 'ops', group, quickConfig: 'custom' })
-    const rows = permissionRowsForDraft(draft, ['example.com/v1/Deployment'])
+    const rows = permissionRowsForDraft(draft, ['apps/v1/Deployment', 'example.com/v1/Deployment'])
     const builtIn = rows.filter((row) => row.group === 'apps' && row.kind === 'Deployment')
     const custom = rows.filter((row) => row.group === 'example.com' && row.kind === 'Deployment')
     expect(builtIn.map((row) => row.operation)).toEqual([
@@ -720,12 +747,14 @@ describe('session permission rows and round trip', () => {
       kind: 'ProjectRepo',
       operation: 'create',
       label: '创建',
+      apiVersion: 'agentenv.kubecube.io/v1',
     })
     expect(rows).toContainEqual({
       group: 'agentenv.kubecube.io',
       kind: 'ApplicationEnvironment',
       operation: 'delete',
       label: '删除',
+      apiVersion: 'agentenv.kubecube.io/v1',
     })
   })
 
@@ -813,4 +842,26 @@ it('accepts an unchanged set of group members and rejects a changed UID or multi
   expect(ordinaryAgentEnvPreviewMatches({ ...spec, scope: { kind: 'Project', ref: { name: 'p' } } }, response)).toBe(false)
   response.selection.resources[0] = { ...envTarget, uid: 'changed' }
   expect(ordinaryAgentEnvPreviewMatches(spec, response)).toBe(false)
+})
+
+it('keeps restricted group discovery and qualified approvals separate', () => {
+  const draft = emptySessionWizardDraft({ name: 'ops', group, quickConfig: 'operate' })
+  const types = ['a.example/v1/Widget', 'b.example/v1/Widget']
+  expect(permissionRowsForDraft(draft, types).some((r) => r.kind === 'Service')).toBe(false)
+  const first = approvalRows(draft, types).find((r) => r.group === 'a.example' && r.operation === 'update')!
+  expect(first.ruleKind).toBe('a.example/v1/Widget')
+  const next = setKindRuleAction({ ...draft, approvalDefault: 'Auto' }, first.ruleKind, 'update', 'Manual')
+  expect(
+    approvalRows(next, types)
+      .filter((r) => r.kind === 'Widget' && r.operation === 'update')
+      .map((r) => r.action),
+  ).toEqual(['Manual', 'Auto'])
+})
+it('only fills an unambiguous UID from the matching group and namespace', () => {
+  const obj = { apiVersion: 'b.example/v1', kind: 'Widget', namespace: 'demo', name: 'one' }
+  const draft = { ...emptySessionWizardDraft({ name: 'ops', group }), selectionResources: [obj] }
+  const other = { ...obj, apiVersion: 'a.example/v1', uid: 'A' },
+    right = { ...obj, uid: 'B' }
+  expect(enrichWizardDraft(draft, [other, { ...right, namespace: 'elsewhere', uid: 'C' }, right]).selectionResources[0]?.uid).toBe('B')
+  expect(enrichWizardDraft(draft, [right, { ...right, uid: 'C' }]).selectionResources[0]?.uid).toBeUndefined()
 })

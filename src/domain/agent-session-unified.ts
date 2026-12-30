@@ -462,13 +462,15 @@ const CAPABILITY_ONLY_KINDS = [...ENVIRONMENT_KINDS, 'HelmRelease']
  */
 export function approvalKindsForCapabilities(
   capabilities: readonly AgentSessionCapability[],
-  discoveredKinds: readonly string[] = [],
-  draft?: Pick<SessionWizardDraft, 'dynamicSelection' | 'selectionResources'>,
+  discoveredKinds?: readonly string[],
+  draft?: Pick<SessionWizardDraft, 'dynamicSelection' | 'selectionResources' | 'level'>,
 ): string[] {
   const kinds = new Set<string>()
   if (capabilities.includes('kubernetes') || capabilities.includes('sandbox')) {
-    for (const kind of KUBERNETES_APPROVAL_KINDS) kinds.add(kind)
-    const named = [...discoveredKinds, ...(draft?.dynamicSelection?.kinds || [])]
+    if (!(draft?.level === 'ResourceGroup' && discoveredKinds !== undefined)) {
+      for (const kind of KUBERNETES_APPROVAL_KINDS) kinds.add(kind)
+    }
+    const named = [...(discoveredKinds || []), ...(draft?.dynamicSelection?.kinds || [])]
     for (const resource of draft?.selectionResources || []) {
       if (resource.kind) named.push(resource.kind)
     }
@@ -488,24 +490,24 @@ export function operationsForApprovalKind(kind: string): AgentSessionApprovalOpe
   return KIND_OPERATIONS[kind] || ORDINARY_KIND_OPERATIONS
 }
 
-/** API group the permission rows use for each built-in resource type. */
-const PERMISSION_KIND_GROUPS: Record<string, string> = {
-  Deployment: 'apps',
-  StatefulSet: 'apps',
-  Job: 'batch',
-  CronJob: 'batch',
-  Ingress: 'networking.k8s.io',
-  NetworkPolicy: 'networking.k8s.io',
-  DaemonSet: 'apps',
-  Service: '',
-  ConfigMap: '',
-  Pod: '',
-  AgentEnvironment: 'app.kubecube.io',
-  ProjectRepo: 'agentenv.kubecube.io',
-  ApplicationBlueprint: 'agentenv.kubecube.io',
-  ApplicationEnvironment: 'agentenv.kubecube.io',
-  PipelineRun: 'agentenv.kubecube.io',
-  HelmRelease: 'helm.sh',
+/** Full API version each known kind uses; a custom kind keeps the version discovery supplied. */
+const PERMISSION_KIND_API_VERSIONS: Record<string, string> = {
+  Deployment: 'apps/v1',
+  StatefulSet: 'apps/v1',
+  DaemonSet: 'apps/v1',
+  Job: 'batch/v1',
+  CronJob: 'batch/v1',
+  Ingress: 'networking.k8s.io/v1',
+  NetworkPolicy: 'networking.k8s.io/v1',
+  Service: 'v1',
+  ConfigMap: 'v1',
+  Pod: 'v1',
+  AgentEnvironment: 'app.kubecube.io/v1',
+  ProjectRepo: 'agentenv.kubecube.io/v1',
+  ApplicationBlueprint: 'agentenv.kubecube.io/v1',
+  ApplicationEnvironment: 'agentenv.kubecube.io/v1',
+  PipelineRun: 'agentenv.kubecube.io/v1',
+  HelmRelease: 'helm.sh/v3',
 }
 
 /**
@@ -584,33 +586,58 @@ const PERMISSION_OPERATION_LABELS: Record<string, string> = {
 interface PermissionKindRef {
   group: string
   kind: string
+  apiVersion?: string
 }
 
-function permissionKindFromName(raw: string): PermissionKindRef | null {
+/** API group and version of a resource, falling back only for a known built-in kind. */
+export function permissionKindOf(raw: string): PermissionKindRef | null {
   const value = raw.trim()
   if (!value) return null
   const parts = value.split('/')
   const kind = (parts[parts.length - 1] || '').trim()
   if (!kind) return null
-  if (parts.length === 1) return { group: PERMISSION_KIND_GROUPS[kind] ?? '', kind }
-  if (parts.length === 2) return { group: '', kind }
-  return { group: parts.slice(0, -2).join('/'), kind }
+  if (parts.length === 1) {
+    const apiVersion = PERMISSION_KIND_API_VERSIONS[kind] || ''
+    return { group: groupOfApiVersion(apiVersion), kind, apiVersion }
+  }
+  const apiVersion = parts.slice(0, -1).join('/')
+  const slash = apiVersion.lastIndexOf('/')
+  return { group: slash > 0 ? apiVersion.slice(0, slash) : '', kind, apiVersion }
 }
 
 function permissionKindFromResource(resource: AgentTargetObject): PermissionKindRef | null {
   const kind = (resource.kind || '').trim()
   if (!kind) return null
-  const apiVersion = (resource.apiVersion || '').trim()
-  const slash = apiVersion.indexOf('/')
+  const apiVersion = (resource.apiVersion || '').trim() || PERMISSION_KIND_API_VERSIONS[kind] || ''
   return {
-    group: apiVersion ? (slash > 0 ? apiVersion.slice(0, slash) : '') : (PERMISSION_KIND_GROUPS[kind] ?? ''),
+    group: groupOfApiVersion(apiVersion),
     kind,
+    apiVersion,
   }
+}
+
+function groupOfApiVersion(apiVersion?: string): string {
+  const value = (apiVersion || '').trim()
+  const slash = value.lastIndexOf('/')
+  return slash > 0 ? value.slice(0, slash) : ''
+}
+
+/** Group, kind, namespace and name must all match; an absent part is not a wildcard. */
+export function sameTargetIdentity(left: AgentTargetObject, right: AgentTargetObject): boolean {
+  const leftApiVersion = (left.apiVersion || '').trim()
+  const rightApiVersion = (right.apiVersion || '').trim()
+  if (!leftApiVersion || !rightApiVersion) return false
+  return (
+    groupOfApiVersion(leftApiVersion) === groupOfApiVersion(rightApiVersion) &&
+    (left.kind || '') === (right.kind || '') &&
+    (left.namespace || '') === (right.namespace || '') &&
+    (left.name || '') === (right.name || '')
+  )
 }
 
 function permissionKindRefsForDraft(
   draft: SessionWizardDraft,
-  discoveredKinds: readonly (string | PermissionKindRef)[],
+  discoveredKinds?: readonly (string | PermissionKindRef)[],
 ): PermissionKindRef[] {
   const refs: PermissionKindRef[] = []
   const seen = new Set<string>()
@@ -622,7 +649,12 @@ function permissionKindRefsForDraft(
     refs.push(ref)
   }
   if (draft.capabilities.includes('kubernetes') || draft.capabilities.includes('sandbox')) {
-    for (const kind of KUBERNETES_APPROVAL_KINDS) add({ group: PERMISSION_KIND_GROUPS[kind] ?? '', kind })
+    if (!(draft.level === 'ResourceGroup' && discoveredKinds !== undefined)) {
+      for (const kind of KUBERNETES_APPROVAL_KINDS) {
+        const apiVersion = PERMISSION_KIND_API_VERSIONS[kind] || ''
+        add({ group: groupOfApiVersion(apiVersion), kind, apiVersion })
+      }
+    }
     const selectedGroups = new Map<string, Set<string>>()
     for (const resource of draft.selectionResources) {
       const ref = permissionKindFromResource(resource)
@@ -638,27 +670,39 @@ function permissionKindRefsForDraft(
         const kind = value
         const groups = selectedGroups.get(kind)
         if (groups?.size) {
-          for (const group of groups) add({ group, kind })
+          for (const group of groups) add({ group, kind, apiVersion: PERMISSION_KIND_API_VERSIONS[kind] || '' })
           return
         }
       }
-      add(permissionKindFromName(value))
+      add(permissionKindOf(value))
     }
-    for (const raw of [...discoveredKinds, ...(draft.dynamicSelection?.kinds || [])]) {
-      const ref = typeof raw === 'string' ? permissionKindFromName(raw) : raw
+    for (const raw of [...(discoveredKinds || []), ...(draft.dynamicSelection?.kinds || [])]) {
+      const ref = typeof raw === 'string' ? permissionKindOf(raw) : raw
       if (!ref || CAPABILITY_ONLY_KINDS.includes(ref.kind)) continue
       if (typeof raw === 'string') addNamed(raw)
-      else add({ kind: ref.kind, group: ref.group })
+      else add({ ...ref, apiVersion: ref.apiVersion || PERMISSION_KIND_API_VERSIONS[ref.kind] || '' })
     }
     for (const ref of draft.selectionResources.map(permissionKindFromResource)) {
       if (ref && !CAPABILITY_ONLY_KINDS.includes(ref.kind)) add(ref)
     }
   }
   if (draft.capabilities.includes('environment')) {
-    for (const kind of ENVIRONMENT_KINDS) add({ group: PERMISSION_KIND_GROUPS[kind] ?? '', kind })
+    for (const kind of ENVIRONMENT_KINDS) {
+      const apiVersion = PERMISSION_KIND_API_VERSIONS[kind] || ''
+      add({ group: groupOfApiVersion(apiVersion), kind, apiVersion })
+    }
   }
-  if (draft.capabilities.includes('helm')) add({ group: PERMISSION_KIND_GROUPS.HelmRelease, kind: 'HelmRelease' })
-  for (const row of draft.permissions?.operations || []) add({ group: row.group || '', kind: row.kind })
+  if (draft.capabilities.includes('helm')) {
+    const apiVersion = PERMISSION_KIND_API_VERSIONS.HelmRelease
+    add({ group: groupOfApiVersion(apiVersion), kind: 'HelmRelease', apiVersion })
+  }
+  for (const row of draft.permissions?.operations || []) {
+    add({
+      group: row.group || '',
+      kind: row.kind,
+      apiVersion: PERMISSION_KIND_API_VERSIONS[row.kind] || '',
+    })
+  }
   return refs.filter(({ kind }) => {
     if (kind === 'ProjectRepo' && !draft.tools.some((tool) => tool.startsWith('project_'))) return false
     if (kind === 'ApplicationBlueprint' && !draft.tools.some((tool) => tool.startsWith('app_') && !tool.startsWith('app_env_'))) {
@@ -680,7 +724,9 @@ function permissionOperationsForRef(ref: PermissionKindRef, draft: SessionWizard
     return ref.kind === 'PipelineRun' ? ['get', 'logs', 'update'] : ORDINARY_KIND_OPERATIONS
   }
   const operations: string[] = [
-    ...(ref.group === (PERMISSION_KIND_GROUPS[ref.kind] ?? '') ? operationsForApprovalKind(ref.kind) : ORDINARY_KIND_OPERATIONS),
+    ...(ref.group === groupOfApiVersion(PERMISSION_KIND_API_VERSIONS[ref.kind])
+      ? operationsForApprovalKind(ref.kind)
+      : ORDINARY_KIND_OPERATIONS),
   ]
   if (ref.kind === 'HelmRelease' && ref.group === 'helm.sh') {
     if (draft.tools.includes('list_chart_versions')) operations.push('chart_versions')
@@ -711,13 +757,19 @@ function permissionOperationLabel(operation: string): string {
  */
 export function permissionRowsForDraft(
   draft: SessionWizardDraft,
-  discoveredKinds: readonly (string | PermissionKindRef)[] = [],
-): Array<{ group: string; kind: string; operation: string; label: string }> {
-  const rows: Array<{ group: string; kind: string; operation: string; label: string }> = []
+  discoveredKinds?: readonly (string | PermissionKindRef)[],
+): Array<{ group: string; kind: string; operation: string; label: string; apiVersion?: string }> {
+  const rows: Array<{ group: string; kind: string; operation: string; label: string; apiVersion?: string }> = []
   for (const ref of permissionKindRefsForDraft(draft, discoveredKinds)) {
     const saved = draft.permissions?.operations?.find((r) => (r.group || '') === ref.group && r.kind === ref.kind)
     for (const operation of new Set([...permissionOperationsForRef(ref, draft), ...(saved?.operations || [])])) {
-      rows.push({ group: ref.group, kind: ref.kind, operation, label: permissionOperationLabel(operation) })
+      rows.push({
+        group: ref.group,
+        kind: ref.kind,
+        operation,
+        label: permissionOperationLabel(operation),
+        ...(ref.apiVersion ? { apiVersion: ref.apiVersion } : {}),
+      })
     }
   }
   return rows
@@ -756,6 +808,10 @@ export function approvalActionsForKindOperation(kind: string, operation: AgentSe
 
 export interface ApprovalRow {
   kind: string
+  /** Existing KindApprovalRule.Kind spelling; qualified when the version is known. */
+  ruleKind: string
+  apiVersion?: string
+  group: string
   operation: AgentSessionApprovalOperation
   label: string
   /** Undefined means the row follows the administrator default (inherited). */
@@ -763,20 +819,38 @@ export interface ApprovalRow {
   actions: AgentSessionApprovalAction[]
 }
 
-export function approvalRows(draft: SessionWizardDraft, discoveredKinds: readonly string[] = []): ApprovalRow[] {
+export function approvalRuleKind(ref: PermissionKindRef, refs: readonly PermissionKindRef[], rules: AgentSessionKindRule[]): string {
+  const qualified = ref.apiVersion && ref.apiVersion + '/' + ref.kind
+  if (
+    qualified &&
+    (refs.some((other) => other.kind === ref.kind && other.group !== ref.group) ||
+      rules.some((rule) => rule.kind === qualified) ||
+      !PERMISSION_KIND_API_VERSIONS[ref.kind])
+  )
+    return qualified
+  return ref.kind
+}
+
+export function approvalRows(draft: SessionWizardDraft, discoveredKinds?: readonly string[]): ApprovalRow[] {
   const rows: ApprovalRow[] = []
-  for (const kind of approvalKindsForCapabilities(draft.capabilities, discoveredKinds, draft)) {
+  const refs = permissionKindRefsForDraft(draft, discoveredKinds)
+  for (const ref of refs) {
+    const kind = ref.kind
     if (kind === 'ProjectRepo' && !draft.tools.some((tool) => tool.startsWith('project_'))) continue
     if (kind === 'ApplicationBlueprint' && !draft.tools.some((tool) => tool.startsWith('app_') && !tool.startsWith('app_env_'))) continue
     if (kind === 'ApplicationEnvironment' && !draft.tools.some((tool) => tool.startsWith('app_env_'))) continue
     if (kind === 'PipelineRun' && !draft.tools.includes('pipeline_run_cancel')) continue
-    for (const operation of operationsForApprovalKind(kind)) {
+    const ruleKind = approvalRuleKind(ref, refs, draft.kindRules)
+    for (const operation of operationsForApprovalKind(ref.kind)) {
       if (kind === 'AgentEnvironment' && draft.level === 'ResourceGroup' && (operation === 'create' || operation === 'update')) continue
       rows.push({
         kind,
+        ruleKind,
+        ...(ref.apiVersion ? { apiVersion: ref.apiVersion } : {}),
+        group: ref.group,
         operation,
         label: SESSION_APPROVAL_OPERATION_LABELS[operation] || operation,
-        action: kind === 'HelmRelease' && operation === 'install' ? 'Deny' : effectiveKindAction(draft, kind, operation),
+        action: kind === 'HelmRelease' && operation === 'install' ? 'Deny' : effectiveKindAction(draft, ruleKind, operation),
         actions: approvalActionsForKindOperation(kind, operation),
       })
     }
@@ -789,12 +863,16 @@ export function effectiveKindAction(
   kind: string,
   operation: AgentSessionApprovalOperation,
 ): AgentSessionApprovalAction | undefined {
-  const rules = draft.kindRules.filter((rule) => rule.kind === kind)
-  const specific = [...rules].reverse().find((rule) => rule.operations?.includes(operation))
-  if (specific) return specific.action
-  const wildcard = [...rules].reverse().find((rule) => !rule.operations?.length)
-  if (wildcard) return wildcard.action
-  return draft.approvalDefault
+  const simpleKind = kind.includes('/') ? kind.slice(kind.lastIndexOf('/') + 1) : ''
+  const exact = draft.kindRules.filter((rule) => rule.kind === kind)
+  const fallback = simpleKind ? draft.kindRules.filter((rule) => rule.kind === simpleKind) : []
+  const resolve = (rules: typeof draft.kindRules): AgentSessionApprovalAction | undefined => {
+    const specific = [...rules].reverse().find((rule) => rule.operations?.includes(operation))
+    if (specific) return specific.action
+    const wildcard = [...rules].reverse().find((rule) => !rule.operations?.length)
+    return wildcard?.action
+  }
+  return resolve(exact) ?? resolve(fallback) ?? draft.approvalDefault
 }
 
 export function setKindRuleAction(
@@ -1493,17 +1571,17 @@ export function enrichWizardDraft(draft: SessionWizardDraft, candidates: readonl
   const fill = (resources: AgentTargetObject[]): AgentTargetObject[] =>
     resources.map((resource) => {
       if (resource.uid) return resource
-      const match = usable.find(
-        (candidate) =>
-          candidate.kind === resource.kind &&
-          candidate.name === resource.name &&
-          (!resource.namespace || !candidate.namespace || candidate.namespace === resource.namespace),
-      )
-      if (!match) return resource
+      // Group, kind, namespace and name must all match, and the identity may
+      // only resolve one UID. A same-named object in another group or space is
+      // never guessed.
+      const matches = usable.filter((candidate) => sameTargetIdentity(candidate, resource))
+      const uids = new Set(matches.map((candidate) => candidate.uid))
+      if (uids.size !== 1) return resource
+      const match = matches[0]!
       return {
         ...resource,
         ...(match.uid ? { uid: match.uid } : {}),
-        ...(resource.apiVersion ? {} : { apiVersion: match.apiVersion }),
+        ...(resource.apiVersion || !match.apiVersion ? {} : { apiVersion: match.apiVersion }),
       }
     })
   return {
@@ -1672,7 +1750,7 @@ export function scopeDraft(draft: SessionWizardDraft): SessionWizardDraft {
     capabilities: draft.capabilities.filter(
       (capability) => (resourceGroup || capability !== 'sandbox') && (environment || capability !== 'environment'),
     ),
-    environmentCapabilities: environment ? draft.environmentCapabilities : [],
+    environmentCapabilities: resourceGroup || draft.agentEnvGateway ? draft.environmentCapabilities : [],
     tools: draft.tools.filter(
       (tool) =>
         (resourceGroup || AGENT_TOOL_CAPABILITY[tool] !== 'sandbox') && (environment || AGENT_TOOL_CAPABILITY[tool] !== 'environment'),

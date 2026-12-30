@@ -1,4 +1,8 @@
 {
+  "全部取消时继承资源组允许的环境能力。Shell 可执行任意命令，包括修改文件和管理进程。": "Clear all selections to inherit the capabilities allowed by the resource group. Shell commands can modify files and manage processes.",
+  "会话资源范围将限定为所选环境；普通 Kubernetes 工具、Helm 与沙箱能力默认关闭，环境工具在下一步逐项配置。": "The session is limited to the selected environment. Kubernetes tools, Helm and sandbox are off by default. Select environment tools in the next step.",
+  "会话 {{0}} 已更新。": "Session {{0}} updated.",
+  "请核对对象 UID 和资源类型，自定义类型请填写 apiVersion/Kind": "Check the UID and type. Enter apiVersion/Kind for a custom resource.",
   "无法打开草稿，请检查登录账号、权限和链接有效期": "Could not open the draft. Check the signed-in account, permissions and link expiry.",
   "固定环境工具目录加载失败，请重试": "Could not load the tool catalog for the pinned environment. Try again.",
   "固定环境需重建会话后更换": "Rebuild the session to change the pinned environment.",
@@ -16,7 +20,7 @@
   "留空继承管理员时限": "Leave blank to inherit the administrator timeout",
   "申请人": "Requester",
   "已有资源范围限制": "Existing resource restrictions",
-  "权限按操作设置。审批设置中，浏览器操作共用一条规则，Shell 与进程共用一条，列出文件与读取文件共用一条。": "Permissions are per operation. Approval rules are shared within each group: browser actions, shell and processes, and file listing and reading.",
+  "浏览器操作共用浏览器审批，文件列表和读取共用文件读取审批。Shell 单独审批，启动和停止进程使用修改审批。": "Browser actions share browser approval. Listing and reading files share file read approval. Shell has separate approval. Starting and stopping processes use update approval.",
   "审批列仅供参考，最终以确认页的服务端预览为准。": "Approval is indicative. Check the server preview on the confirmation page.",
   "提交时间": "Submitted at",
   "搜索资源类型": "Search resource types",
