@@ -52,6 +52,7 @@ import type { KubeResource, ListResponse } from '@/types/api'
 import type { AIEnvironmentOptions, AIEnvironmentRecord, AIEnvironmentTask } from '@/api/agent-environment'
 import { durationSeconds, PERMANENT_SESSION_TTL, sessionTtlProblem } from '@/domain/agent-session'
 import { auditEventTimeMillis } from '@/domain/audit-query'
+import { mockHelm } from './helm'
 
 type MockConfig = Parameters<AxiosAdapter>[0]
 type ObjectRecord = Record<string, unknown>
@@ -1432,6 +1433,20 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   )
     fail(config, 401, '会话已过期', 'Unauthorized')
 
+  const helmBase = '/api/v1/cube/helm/'
+  if (path.startsWith(helmBase)) {
+    const result = await mockHelm(
+      path.slice(helmBase.length),
+      method,
+      params,
+      body,
+      requestActor(mockModificationRole()),
+      mockPlatformAdmin(),
+      (status, message) => fail(config, status, message),
+    )
+    return response(config, clone(result))
+  }
+
   if (method === 'POST' && path === '/api/v1/cube/alerts/test') {
     const { channel, number } = record(data.target)
     return response(config, {
@@ -1874,6 +1889,14 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       agentenv: 'enabled',
       mcp: 'enabled',
     })
+
+  if (method === 'GET' && path === '/api/v1/agentenv/v1/projects') {
+    const items =
+      params.tenant === 'digital-retail' && params.project === 'online-business'
+        ? [{ id: 1, name: 'retail-ops', display_name: '零售项目库', repo_url: 'https://git.example.com/retail/ops.git' }]
+        : []
+    return response(config, { items })
+  }
 
   // ---- AI working environments (agentenv v1) --------------------------------
   // Mock runtimes become ready immediately. The environment ID survives a
