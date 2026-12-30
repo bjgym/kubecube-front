@@ -22,8 +22,9 @@ import {
   ViewHeader,
 } from '@/shell/components/primitives.tsx'
 import { AgentEnvTable } from '../components/AgentEnvTable'
+import { IdePresetsPanel } from '../components/IdePresetsPanel'
 import { canPrune, upstreamTestReason } from '../domain/maintenance'
-type ToolSourceTab = 'catalog' | 'settings' | 'jobs' | 'storage'
+type ToolSourceTab = 'catalog' | 'ide-presets' | 'settings' | 'jobs' | 'storage'
 
 interface SettingsFormValues {
   allow_public?: boolean
@@ -287,6 +288,7 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
               void status.refetch()
               void settings.refetch()
               void jobs.refetch()
+              void queryClient.invalidateQueries({ queryKey: ['agentenv', 'tool-source', 'ide-presets'] })
             }}
           >
             {msg('刷新')}
@@ -483,6 +485,11 @@ export function ToolSourceView({ context }: { context: AgentEnvContext }) {
                 />
               </div>
             ),
+          },
+          {
+            key: 'ide-presets',
+            label: msg('IDE 预设包'),
+            children: <IdePresetsPanel context={context} />,
           },
           {
             key: 'settings',

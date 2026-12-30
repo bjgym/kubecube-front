@@ -106,10 +106,12 @@ async function open(page: Page, path: string, scenario = '') {
 async function paste(page: Page, content: string) {
   const editor = page.locator('.monaco-editor:visible').first()
   await editor.locator('.view-lines').click({ position: { x: 15, y: 10 } })
+  // Monaco binds Select All to the Desktop Chrome profile's Windows UA.
+  // Chromium handles paste using the host OS shortcut.
   await page.keyboard.press('Control+a')
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.evaluate((text) => navigator.clipboard.writeText(text), content)
-  await page.keyboard.press('Control+v')
+  await page.keyboard.press('ControlOrMeta+v')
 }
 test('deployment draft survives two form and YAML switches with validation', async ({ page }) => {
   await open(page, '/control/deployments/create')
@@ -158,6 +160,7 @@ test('multi-object dry run, closing guard and retries only failed names', async 
   await paste(page, draft)
   const drawer = page.getByRole('dialog').filter({ hasText: 'YAML 编排' })
   await expect(drawer.getByRole('button', { name: /创建对象（3）/ })).toBeVisible()
+  await expect(drawer.getByRole('button', { name: 'Dry Run 校验' })).toBeEnabled()
   await drawer.getByRole('button', { name: /取\s*消/ }).click()
   await page.getByRole('button', { name: '继续编辑' }).click()
   await expect(drawer.getByRole('button', { name: /创建对象/ })).toBeDisabled()

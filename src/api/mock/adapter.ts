@@ -141,15 +141,20 @@ function aiEnvironmentOptions(): AIEnvironmentOptions {
   }
 }
 
-function aiEnvironmentLifetime(config: MockConfig, requested: unknown) {
+function aiEnvironmentLifetime(config: MockConfig, requested: unknown, previousExpiry?: string) {
   const options = aiEnvironmentOptions()
   const ttl = requested === undefined || requested === 0 ? options.defaultTTLSeconds : requested
   if (ttl === -1 && !options.unlimitedAllowed) fail(config, 403, '只有平台管理员可以选择不限制有效期')
   if (typeof ttl !== 'number' || (ttl !== -1 && (!Number.isInteger(ttl) || ttl < 1 || ttl > options.maxTTLSeconds)))
     fail(config, 400, 'AI 工作环境有效期无效')
+  const now = Date.now()
+  const base = previousExpiry && ttl !== -1 ? Math.max(now, Date.parse(previousExpiry)) : now
+  const expiresAt = base + (ttl === -1 ? 100 * 365 * 24 * 3600 : ttl) * 1000
+  if (previousExpiry && !mockPlatformAdmin() && expiresAt - now > options.maxTTLSeconds * 1000)
+    fail(config, 400, '续期后剩余时长不能超过 7 天')
   return {
     ttl_seconds: ttl,
-    expires_at: new Date(Date.now() + (ttl === -1 ? 100 * 365 * 24 * 60 : Math.ceil(ttl / 60)) * 60_000).toISOString(),
+    expires_at: new Date(expiresAt).toISOString(),
   }
 }
 
@@ -1899,8 +1904,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
   }
 
   // ---- AI working environments (agentenv v1) --------------------------------
-  // Mock runtimes become ready immediately. The environment ID survives a
-  // restart or renewal, while the runtime and its task list are replaced.
+  // Only restarting replaces the runtime. Renewal keeps both the runtime and its tasks.
   const aiEnvironmentPath = '/api/v1/agentenv/v1/ai-environments'
   if (path === aiEnvironmentPath || path === `${aiEnvironmentPath}/options`) {
     const scope = method === 'POST' ? data : params
@@ -2010,12 +2014,13 @@ export const mockAdapter: AxiosAdapter = async (config) => {
         current.environment_id = undefined
         current.expires_at = undefined
         mockAIEnvironmentTasks.delete(id)
+      } else if (action === 'renew') {
+        if (current.state !== 'ready') fail(config, 409, '仅可续期可用的 AI 工作环境')
+        const ttl = data.ttl_seconds === 0 ? current.ttl_seconds : (data.ttl_seconds ?? current.ttl_seconds)
+        Object.assign(current, aiEnvironmentLifetime(config, ttl, current.expires_at))
       } else {
-        if (action === 'retry' && current.state !== 'failed' && current.state !== 'stopped')
-          fail(config, 409, '仅可重新启动已停用或失败的 AI 工作环境')
-        if (action === 'renew' && current.state !== 'ready') fail(config, 409, '仅可续期可用的 AI 工作环境')
-        const ttl = action === 'renew' && data.ttl_seconds !== 0 ? (data.ttl_seconds ?? current.ttl_seconds) : current.ttl_seconds
-        Object.assign(current, aiEnvironmentLifetime(config, ttl))
+        if (current.state !== 'failed' && current.state !== 'stopped') fail(config, 409, '仅可重新启动已停用或失败的 AI 工作环境')
+        Object.assign(current, aiEnvironmentLifetime(config, current.ttl_seconds))
         current.environment_id = `mock-runtime-${++mockAIRuntimeSeq}`
         current.state = 'ready'
         mockAIEnvironmentTasks.delete(id)
@@ -2023,7 +2028,7 @@ export const mockAdapter: AxiosAdapter = async (config) => {
       current.failure_reason = undefined
       current.last_operator = 'admin'
       current.updated_at = new Date().toISOString()
-      return response(config, { environment: clone(current) }, action === 'stop' ? 200 : 202)
+      return response(config, { environment: clone(current) }, action === 'retry' ? 202 : 200)
     }
     fail(config, 501, `本地 mock 不支持 AI 工作环境 ${method} 操作`)
   }

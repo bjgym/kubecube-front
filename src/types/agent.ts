@@ -739,6 +739,7 @@ export interface AgentChangeRequestSpec {
 }
 
 export interface AgentChangeRequestStatus {
+  approvalSnapshot?: { finalApprovers?: string[] }
   phase?: AgentChangeRequestPhase
   requester?: string
   approvals?: AgentApprovalRecord[]

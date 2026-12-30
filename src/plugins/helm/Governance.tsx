@@ -1,35 +1,33 @@
 import { useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, Modal, Popconfirm, Segmented, Select, Space, Switch, Table, Tag } from 'antd'
+import { Alert, Button, Form, Input, Modal, Popconfirm, Segmented, Select, Space, Table, Tag } from 'antd'
 import { FileArchive, GitBranch, Plus, Search } from 'lucide-react'
-import { helmApi, type Repository, type SourceType, type Policy, type RepoInput } from '@/api/helm'
+import { helmApi, type Repository, type SourceType, type RepoInput } from '@/api/helm'
 import { PageHeader } from '@/shell/components/PageHeader'
-import { Panel, PanelBody, PanelToolbar, Section } from '@/shell/components/primitives'
+import { Panel, PanelToolbar } from '@/shell/components/primitives'
 import { StatusBadge } from '@/shell/components/feedback'
 import { useMessage } from '@/shell/i18n/messages'
 import { useScopeState } from '@/shell/scope-service'
 import { useAuthState } from '@/shell/auth-service'
 import { confirmLeave } from '@/shell/confirm'
 import { useCompactLayout } from '@/shell/use-media-query'
-import { crumbs, Pending, Problem, Refresh, useDirty, useRefresh } from './common'
+import { crumbs, Problem, Refresh, useDirty, useRefresh } from './common'
 import { openView } from './routes'
 import { when } from './model'
 
 interface Props {
   ctx: Context
-  view: 'repositories' | 'policy'
 }
 const fresh = { retry: false, staleTime: 0, gcTime: 0 }
 const kinds: SourceType[] = ['https', 'oci', 'git', 'offline']
 function newSource(type: SourceType, project = ''): Repository {
   return { type, name: '', enabled: true, projects: project ? [project] : [], url: '' }
 }
-export function Governance({ ctx, view }: Props) {
+export function Governance({ ctx }: Props) {
   const msg = useMessage()
   const { project } = useScopeState()
   const auth = useAuthState()
-  const policy = view === 'policy'
   const quick = new URLSearchParams(ctx.router.search).get('connect') === 'git'
   const [selected, select] = useState<Repository | undefined>(quick ? newSource('git', project) : undefined)
   const [query, setQuery] = useState('')
@@ -62,28 +60,25 @@ export function Governance({ ctx, view }: Props) {
   return (
     <section className="helm-root">
       <PageHeader
-        title={policy ? msg('授权与审批') : msg('Chart 仓库')}
-        breadcrumbs={crumbs(true)}
+        title={msg('Chart 仓库')}
+        breadcrumbs={crumbs()}
         actions={
           <>
             <Refresh busy={list.isFetching} />
-            {!policy && (
-              <>
-                <Button icon={<FileArchive size={14} />} onClick={() => select(newSource('offline'))}>
-                  {msg('导入离线包')}
-                </Button>
-                <Button icon={<GitBranch size={14} />} onClick={() => select(newSource('git'))}>
-                  {msg('接入 Git 仓库')}
-                </Button>
-                <Button type="primary" icon={<Plus size={14} />} onClick={() => select(newSource('https'))}>
-                  {msg('新增仓库')}
-                </Button>
-              </>
-            )}
+            <>
+              <Button icon={<FileArchive size={14} />} onClick={() => select(newSource('offline'))}>
+                {msg('导入离线包')}
+              </Button>
+              <Button icon={<GitBranch size={14} />} onClick={() => select(newSource('git'))}>
+                {msg('接入 Git 仓库')}
+              </Button>
+              <Button type="primary" icon={<Plus size={14} />} onClick={() => select(newSource('https'))}>
+                {msg('新增仓库')}
+              </Button>
+            </>
           </>
         }
       />
-      {policy && <Approval ctx={ctx} />}
       {command.isSuccess && <Alert showIcon type="success" title={msg('仓库已更新')} />}
       <Problem error={command.error} />
       <Problem error={list.error} retry={list.refetch} />
@@ -91,7 +86,6 @@ export function Governance({ ctx, view }: Props) {
         <PanelToolbar
           start={
             <>
-              {policy && <strong>{msg('项目授权')}</strong>}
               <Input
                 aria-label={msg('搜索仓库')}
                 allowClear
@@ -151,50 +145,46 @@ export function Governance({ ctx, view }: Props) {
               render: (_, r) => (
                 <Space size="small" wrap>
                   <Button size="small" type="link" onClick={() => select(r)}>
-                    {policy ? msg('授权') : msg('编辑')}
+                    {msg('编辑')}
                   </Button>
-                  {!policy && (
-                    <>
-                      {r.enabled && r.synced && r.projects?.includes(project) && (
-                        <Button
-                          size="small"
-                          type="link"
-                          onClick={() =>
-                            openView(ctx, 'charts', { repo: r.name, channel: r.type === 'git' || r.type === 'offline' ? r.type : 'chart' })
-                          }
-                        >
-                          {msg('浏览')}
-                        </Button>
-                      )}
-                      <Button size="small" type="link" disabled={pending} onClick={() => command.mutate({ r, action: 'sync' })}>
-                        {msg('同步')}
-                      </Button>
-                      <Popconfirm
-                        title={r.enabled ? msg('确认停用仓库 {{0}}？', r.name) : msg('确认启用仓库 {{0}}？', r.name)}
-                        onConfirm={() => command.mutate({ r, action: 'toggle' })}
+                  <>
+                    {r.enabled && r.synced && r.projects?.includes(project) && (
+                      <Button
+                        size="small"
+                        type="link"
+                        onClick={() =>
+                          openView(ctx, 'charts', { repo: r.name, channel: r.type === 'git' || r.type === 'offline' ? r.type : 'chart' })
+                        }
                       >
-                        <Button size="small" type="link" disabled={pending}>
-                          {r.enabled ? msg('停用') : msg('启用')}
+                        {msg('浏览')}
+                      </Button>
+                    )}
+                    <Button size="small" type="link" disabled={pending} onClick={() => command.mutate({ r, action: 'sync' })}>
+                      {msg('同步')}
+                    </Button>
+                    <Popconfirm
+                      title={r.enabled ? msg('确认停用仓库 {{0}}？', r.name) : msg('确认启用仓库 {{0}}？', r.name)}
+                      onConfirm={() => command.mutate({ r, action: 'toggle' })}
+                    >
+                      <Button size="small" type="link" disabled={pending}>
+                        {r.enabled ? msg('停用') : msg('启用')}
+                      </Button>
+                    </Popconfirm>
+                    {!r.enabled && !r.projects?.length && (
+                      <Popconfirm title={msg('确认删除仓库 {{0}}？', r.name)} onConfirm={() => command.mutate({ r, action: 'remove' })}>
+                        <Button size="small" type="link" danger disabled={pending}>
+                          {msg('删除')}
                         </Button>
                       </Popconfirm>
-                      {!r.enabled && !r.projects?.length && (
-                        <Popconfirm title={msg('确认删除仓库 {{0}}？', r.name)} onConfirm={() => command.mutate({ r, action: 'remove' })}>
-                          <Button size="small" type="link" danger disabled={pending}>
-                            {msg('删除')}
-                          </Button>
-                        </Popconfirm>
-                      )}
-                    </>
-                  )}
+                    )}
+                  </>
                 </Space>
               ),
             },
           ]}
         />
       </Panel>
-      {selected && (
-        <Connection item={selected} ctx={ctx} names={items.map((x) => x.name)} close={() => select(undefined)} grantsOnly={policy} />
-      )}
+      {selected && <Connection item={selected} ctx={ctx} names={items.map((x) => x.name)} close={() => select(undefined)} />}
     </section>
   )
 }
@@ -217,19 +207,7 @@ function readFile(file: File) {
     reader.readAsDataURL(file)
   })
 }
-function Connection({
-  ctx,
-  item,
-  close,
-  names,
-  grantsOnly,
-}: {
-  ctx: Context
-  item: Repository
-  names: string[]
-  close: () => void
-  grantsOnly: boolean
-}) {
+function Connection({ ctx, item, close, names }: { ctx: Context; item: Repository; names: string[]; close: () => void }) {
   const msg = useMessage()
   const { tenant, project, projects } = useScopeState()
   const edit = !!item.name
@@ -270,15 +248,7 @@ function Connection({
   const valid = validName && (offline ? edit || (validFile && validDigest) : address(source.url, source.type))
   const needTest = !edit || source.credential !== item.credential
   const busy = test.isPending || save.isPending
-  const title = grantsOnly
-    ? msg('项目授权')
-    : edit
-      ? msg('编辑仓库')
-      : offline
-        ? msg('导入离线包')
-        : git
-          ? msg('接入 Git 仓库')
-          : msg('新增仓库')
+  const title = edit ? msg('编辑仓库') : offline ? msg('导入离线包') : git ? msg('接入 Git 仓库') : msg('新增仓库')
   const options = projects.map((p) => ({ label: p.metadata.name, value: p.metadata.name }))
   return (
     <Modal
@@ -291,11 +261,9 @@ function Connection({
       }}
       footer={
         <Space wrap>
-          {!grantsOnly && (
-            <Button onClick={() => test.mutate()} loading={test.isPending} disabled={!valid || busy}>
-              {offline ? msg('校验离线包') : msg('测试连接')}
-            </Button>
-          )}
+          <Button onClick={() => test.mutate()} loading={test.isPending} disabled={!valid || busy}>
+            {offline ? msg('校验离线包') : msg('测试连接')}
+          </Button>
           <Button
             type="primary"
             loading={save.isPending}
@@ -339,93 +307,91 @@ function Connection({
             placeholder={msg('小写字母、数字和短横线')}
           />
         </Form.Item>
-        {!grantsOnly && (
-          <>
-            {offline ? (
-              <>
-                {!edit && (
-                  <Form.Item
-                    label={msg('Chart 离线包')}
-                    required
-                    help={msg('仅支持 .tgz，最大 950 KiB。')}
-                    validateStatus={file && !validFile ? 'error' : undefined}
-                  >
-                    <input
-                      type="file"
-                      aria-label={msg('Chart 离线包')}
-                      disabled={busy}
-                      accept=".tgz"
-                      onChange={(e) => {
-                        setFile(e.target.files?.[0])
-                        test.reset()
-                        save.reset()
-                      }}
-                    />
-                  </Form.Item>
-                )}
-                <Form.Item label={msg('SHA-256 摘要')} validateStatus={validDigest ? undefined : 'error'}>
-                  <Input
-                    disabled={edit || busy}
-                    aria-label={msg('SHA-256 摘要')}
-                    value={source.digest}
-                    placeholder={msg('可选，sha256: 开头，后跟 64 位小写十六进制字符')}
-                    onChange={(e) => update({ digest: e.target.value.trim() })}
-                  />
-                </Form.Item>
-              </>
-            ) : (
-              <>
-                {git && !edit && ctx.features.agentenv && project && (
-                  <Form.Item label={msg('从项目库选择')} extra={msg('仅引用 HTTPS 地址，请独立配置只读凭据。')}>
-                    <Select
-                      aria-label={msg('从项目库选择')}
-                      allowClear
-                      showSearch
-                      placeholder={msg('选择已有项目或手动填写地址')}
-                      loading={library.isPending}
-                      options={(library.data?.items || [])
-                        .filter((x) => address(x.repo_url, 'git'))
-                        .map((x) => ({ label: x.display_name || x.name, value: x.id }))}
-                      onChange={(id) => update({ url: library.data?.items?.find((x) => x.id === id)?.repo_url || '' })}
-                    />
-                    <Problem error={library.error} retry={library.refetch} />
-                  </Form.Item>
-                )}
+        <>
+          {offline ? (
+            <>
+              {!edit && (
                 <Form.Item
-                  label={msg('仓库地址')}
+                  label={msg('Chart 离线包')}
                   required
-                  extra={
-                    source.type === 'oci'
-                      ? msg('填写完整 OCI 地址，包含 Chart 名称。')
-                      : msg('使用 HTTPS 地址，不能包含凭据、查询参数或片段。')
-                  }
-                  validateStatus={source.url && !valid ? 'error' : undefined}
+                  help={msg('仅支持 .tgz，最大 950 KiB。')}
+                  validateStatus={file && !validFile ? 'error' : undefined}
                 >
-                  <Input
-                    aria-label={msg('仓库地址')}
-                    disabled={edit || busy}
-                    value={source.url}
-                    placeholder={source.type === 'oci' ? 'oci://' : 'https://'}
-                    onChange={(e) => update({ url: e.target.value.trim() })}
+                  <input
+                    type="file"
+                    aria-label={msg('Chart 离线包')}
+                    disabled={busy}
+                    accept=".tgz"
+                    onChange={(e) => {
+                      setFile(e.target.files?.[0])
+                      test.reset()
+                      save.reset()
+                    }}
                   />
                 </Form.Item>
-                <Form.Item
-                  label={msg('凭据 Secret')}
-                  extra={msg(
-                    '引用控制平面部署空间中含 username 和 password 的 Secret。需标签 helm.kubecube.io/credential=true、注解 helm.kubecube.io/host=主机名（含端口）。',
-                  )}
-                >
-                  <Input
-                    aria-label={msg('凭据 Secret')}
-                    placeholder={msg('公开仓库可留空')}
-                    value={source.credential || ''}
-                    onChange={(e) => update({ credential: e.target.value.trim() || undefined })}
+              )}
+              <Form.Item label={msg('SHA-256 摘要')} validateStatus={validDigest ? undefined : 'error'}>
+                <Input
+                  disabled={edit || busy}
+                  aria-label={msg('SHA-256 摘要')}
+                  value={source.digest}
+                  placeholder={msg('可选，sha256: 开头，后跟 64 位小写十六进制字符')}
+                  onChange={(e) => update({ digest: e.target.value.trim() })}
+                />
+              </Form.Item>
+            </>
+          ) : (
+            <>
+              {git && !edit && ctx.features.agentenv && project && (
+                <Form.Item label={msg('从项目库选择')} extra={msg('仅引用 HTTPS 地址，请独立配置只读凭据。')}>
+                  <Select
+                    aria-label={msg('从项目库选择')}
+                    allowClear
+                    showSearch
+                    placeholder={msg('选择已有项目或手动填写地址')}
+                    loading={library.isPending}
+                    options={(library.data?.items || [])
+                      .filter((x) => address(x.repo_url, 'git'))
+                      .map((x) => ({ label: x.display_name || x.name, value: x.id }))}
+                    onChange={(id) => update({ url: library.data?.items?.find((x) => x.id === id)?.repo_url || '' })}
                   />
+                  <Problem error={library.error} retry={library.refetch} />
                 </Form.Item>
-              </>
-            )}
-          </>
-        )}
+              )}
+              <Form.Item
+                label={msg('仓库地址')}
+                required
+                extra={
+                  source.type === 'oci'
+                    ? msg('填写完整 OCI 地址，包含 Chart 名称。')
+                    : msg('使用 HTTPS 地址，不能包含凭据、查询参数或片段。')
+                }
+                validateStatus={source.url && !valid ? 'error' : undefined}
+              >
+                <Input
+                  aria-label={msg('仓库地址')}
+                  disabled={edit || busy}
+                  value={source.url}
+                  placeholder={source.type === 'oci' ? 'oci://' : 'https://'}
+                  onChange={(e) => update({ url: e.target.value.trim() })}
+                />
+              </Form.Item>
+              <Form.Item
+                label={msg('凭据 Secret')}
+                extra={msg(
+                  '引用控制平面部署空间中含 username 和 password 的 Secret。需标签 helm.kubecube.io/credential=true、注解 helm.kubecube.io/host=主机名（含端口）。',
+                )}
+              >
+                <Input
+                  aria-label={msg('凭据 Secret')}
+                  placeholder={msg('公开仓库可留空')}
+                  value={source.credential || ''}
+                  onChange={(e) => update({ credential: e.target.value.trim() || undefined })}
+                />
+              </Form.Item>
+            </>
+          )}
+        </>
         <Form.Item label={msg('授权项目')} extra={msg('可选择当前租户项目或输入项目 ID，留空表示暂不授权。')}>
           <Select
             mode="tags"
@@ -440,66 +406,5 @@ function Connection({
         <Problem error={test.error || save.error} />
       </Form>
     </Modal>
-  )
-}
-
-function Approval({ ctx }: { ctx: Context }) {
-  const msg = useMessage()
-  const query = useQuery({ ...fresh, queryKey: ['helm', 'policy'], queryFn: ({ signal }) => helmApi.policy(signal) })
-  const [draft, setDraft] = useState<Policy>()
-  const refresh = useRefresh()
-  const save = useMutation({
-    mutationFn: helmApi.setPolicy,
-    onSuccess: async () => {
-      setDraft(undefined)
-      await refresh()
-    },
-  })
-  useDirty(ctx, !!draft)
-  if (!query.data || query.error) return <Pending query={query} />
-  const current = draft || query.data
-  return (
-    <Panel>
-      <PanelBody>
-        <Section
-          title={msg('审批规则')}
-          extra={
-            <Button type="primary" disabled={!draft} loading={save.isPending} onClick={() => save.mutate(current)}>
-              {msg('保存规则')}
-            </Button>
-          }
-        >
-          <div className="grid gap-3">
-            <Alert showIcon type="info" title={msg('生产空间、受保护空间及所有卸载均须独立审批，申请人不能自审。')} />
-            <div className="helm-row">
-              <Switch
-                disabled={save.isPending}
-                checked={current.requireApproval}
-                aria-label={msg('其他空间也必须审批')}
-                onChange={(requireApproval) => setDraft({ ...current, requireApproval })}
-              />
-              {msg('其他空间也必须审批')}
-            </div>
-            <label className="grid gap-2">
-              {msg('受保护空间，支持 * 通配符')}
-              <Select
-                mode="tags"
-                aria-label={msg('受保护空间')}
-                disabled={save.isPending}
-                value={current.protectedNamespaces || []}
-                onChange={(protectedNamespaces) => setDraft({ ...current, protectedNamespaces })}
-              />
-            </label>
-            <p className="text-ink-weak">
-              {msg(
-                '平台管理员维护仓库与纳管关系。项目授权后，成员仍需发布权限才能变更，审批人可处理他人的申请。无配置权限的成员仅可查看摘要。',
-              )}
-            </p>
-            {save.isSuccess && !draft && <Alert type="success" showIcon title={msg('审批规则已保存')} />}
-            <Problem error={save.error} />
-          </div>
-        </Section>
-      </PanelBody>
-    </Panel>
   )
 }

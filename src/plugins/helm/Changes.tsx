@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueries } from '@tanstack/react-query'
-import { Alert, Button, Input, Modal, Select, Table, Tabs, Tag, Timeline, Typography } from 'antd'
+import { Alert, Button, Input, Select, Table, Tabs, Tag, Timeline, Typography } from 'antd'
 import { Check, Search } from 'lucide-react'
-import { helmApi, type Change, type ChangeItem, type Command, type Decision } from '@/api/helm'
+import { helmApi, type Change, type ChangeItem } from '@/api/helm'
 import { EmptyState, StatusBadge } from '@/shell/components/feedback'
 import { PageHeader } from '@/shell/components/PageHeader'
 import { Panel, PanelBody, CodeBlock } from '@/shell/components/primitives'
@@ -41,19 +41,11 @@ export function ChangeList({ workspace: w, filter = '' }: Props & { filter?: str
   return (
     <>
       <PageHeader
-        title={msg('变更记录')}
+        title={msg('操作记录')}
         breadcrumbs={crumbs()}
         actions={
           <>
             <Refresh />
-            <Button
-              onClick={() => {
-                setStatus('pending')
-                setQuery('')
-              }}
-            >
-              {msg('待审批')} {all.filter((x) => x.status === 'pending').length}
-            </Button>
           </>
         }
       />
@@ -63,7 +55,7 @@ export function ChangeList({ workspace: w, filter = '' }: Props & { filter?: str
           <Input
             allowClear
             aria-label={msg('搜索变更')}
-            placeholder={msg('搜索实例、编号、申请人或 SHA')}
+            placeholder={msg('搜索实例、编号、操作人或 SHA')}
             style={{ width: 320, maxWidth: '100%' }}
             prefix={<Search size={14} />}
             value={query}
@@ -109,7 +101,7 @@ export function ChangeList({ workspace: w, filter = '' }: Props & { filter?: str
               ),
             },
             { title: msg('状态'), render: (_, c) => <Phase change={c} /> },
-            { title: msg('申请人'), hidden: compact, dataIndex: 'requester' },
+            { title: msg('操作人'), hidden: compact, dataIndex: 'requester' },
             { title: msg('更新时间'), responsive: ['xl'], render: (_, c) => when(c.updated) },
             {
               title: msg('操作'),
@@ -180,7 +172,7 @@ function Impact({ item: c }: { item: Change }) {
             {msg('修订')} r{c.revision || 0} → {c.action === 'uninstall' ? msg('卸载') : 'r' + (c.revision + 1)}
           </Tag>
           {plan.version && <Tag>Chart {plan.version}</Tag>}
-          <span>{c.approval ? msg('独立审批后执行') : msg('确认后执行')}</span>
+          <span>{msg('确认后执行')}</span>
         </div>
         <PanelBody>
           <Tabs
@@ -231,7 +223,7 @@ export function Review({ item, workspace: w, onBack, onResult }: ReviewProps) {
   const scope = w.scopes.find((x) => x.namespace === item.namespace)!
   const refresh = useRefresh()
   const submit = useMutation({
-    mutationFn: () => helmApi.decide(scope, item.id, 'submit', { digest: item.plan?.digest, note, confirm }),
+    mutationFn: () => helmApi.submit(scope, item.id, { digest: item.plan?.digest, note, confirm }),
     onSuccess: (result) => {
       void refresh()
       onResult(result)
@@ -271,7 +263,7 @@ export function Review({ item, workspace: w, onBack, onResult }: ReviewProps) {
         <Alert
           showIcon
           type="warning"
-          title={msg('请先查询变更记录核对结果，避免重复执行。')}
+          title={msg('请先查询操作记录核对结果，避免重复执行。')}
           description={item.id + ' · ' + submit.error.message}
           action={<Button onClick={() => onResult(item)}>{msg('查看记录')}</Button>}
         />
@@ -286,7 +278,7 @@ export function Review({ item, workspace: w, onBack, onResult }: ReviewProps) {
           loading={submit.isPending}
           onClick={() => submit.mutate()}
         >
-          {item.approval ? msg('提交审批') : msg('确认{{0}}', actionLabel(item.action))}
+          {msg('确认{{0}}', actionLabel(item.action))}
         </Button>
       </div>
     </>
@@ -295,8 +287,6 @@ export function Review({ item, workspace: w, onBack, onResult }: ReviewProps) {
 
 export function ChangeDetail({ workspace: w, id, namespace }: Props & { id: string; namespace: string }) {
   const msg = useMessage()
-  const [choice, setChoice] = useState<'approve' | 'reject'>()
-  const [comment, setComment] = useState('')
   const scope = w.scopes.find((x) => x.namespace === namespace)!
   const query = useQuery({
     queryKey: ['helm', 'change', scope, id],
@@ -306,15 +296,7 @@ export function ChangeDetail({ workspace: w, id, namespace }: Props & { id: stri
     gcTime: 0,
     refetchInterval: (q) => (q.state.data?.status === 'executing' ? 3000 : false),
   })
-  const refresh = useRefresh()
-  const decide = useMutation({
-    mutationFn: ({ action, body }: { action: Command; body: Decision }) => helmApi.decide(scope, id, action, body),
-    onSuccess: () => {
-      setChoice(undefined)
-      void refresh()
-    },
-  })
-  const back = <Back text={msg('变更记录')} onClick={() => w.navigate({ kind: 'changes' })} />
+  const back = <Back text={msg('操作记录')} onClick={() => w.navigate({ kind: 'changes' })} />
   const c = query.data
   if (!c || query.error)
     return (
@@ -325,8 +307,6 @@ export function ChangeDetail({ workspace: w, id, namespace }: Props & { id: stri
     )
   const rights = w.permissions[namespace]
   const release = w.releases.find((r) => r.namespace === namespace && r.name === c.name)
-  const approval = rights?.approve && w.user !== c.requester && c.status === 'pending'
-  const execute = rights?.write && c.status === 'approved'
   return (
     <>
       <PageHeader
@@ -338,26 +318,6 @@ export function ChangeDetail({ workspace: w, id, namespace }: Props & { id: stri
             {back}
             <Refresh busy={query.isFetching} />
             {release && <Button onClick={() => w.navigate({ kind: 'release', release })}>{msg('查看实例')}</Button>}
-            {approval && (
-              <>
-                <Button danger onClick={() => setChoice('reject')}>
-                  {msg('拒绝')}
-                </Button>
-                <Button type="primary" onClick={() => setChoice('approve')}>
-                  {msg('批准')}
-                </Button>
-              </>
-            )}
-            {execute && (
-              <Button
-                type="primary"
-                loading={decide.isPending}
-                disabled={!!decide.error}
-                onClick={() => decide.mutate({ action: 'execute', body: {} })}
-              >
-                {msg('确认执行')}
-              </Button>
-            )}
           </>
         }
       />
@@ -365,30 +325,11 @@ export function ChangeDetail({ workspace: w, id, namespace }: Props & { id: stri
       <div className="helm-row">
         <Phase change={c} />
         <span>
-          {msg('申请人')} {c.requester}
+          {msg('操作人')} {c.requester}
         </span>
         {c.note && <span>{c.note}</span>}
       </div>
       {c.message && <Alert showIcon title={c.message} type={c.status === 'failed' ? 'error' : 'info'} />}
-      {c.status === 'pending' && c.requester === w.user && <Alert type="info" title={msg('申请人不能自审，请等待其他审批人处理。')} />}
-      {decide.error && (
-        <Alert
-          type="warning"
-          title={msg('请先查询变更记录核对结果，避免重复执行。')}
-          description={decide.error.message}
-          action={
-            <Button
-              onClick={() => {
-                void query.refetch().then((q) => {
-                  if (!q.error) decide.reset()
-                })
-              }}
-            >
-              {msg('刷新')}
-            </Button>
-          }
-        />
-      )}
       <SourceSummary source={c.source} previous={c.previousSource} />
       {rights?.values && <Impact item={c} />}
       <Panel>
@@ -402,27 +343,6 @@ export function ChangeDetail({ workspace: w, id, namespace }: Props & { id: stri
           />
         </PanelBody>
       </Panel>
-      <Modal
-        open={!!choice && !!approval}
-        title={choice === 'approve' ? msg('批准变更') : msg('拒绝变更')}
-        okText={choice === 'approve' ? msg('确认批准') : msg('确认拒绝')}
-        okButtonProps={{ disabled: choice === 'reject' && !comment.trim(), danger: choice === 'reject' }}
-        confirmLoading={decide.isPending}
-        onCancel={() => setChoice(undefined)}
-        onOk={() => choice && decide.mutate({ action: choice, body: { comment } })}
-      >
-        <p>
-          {c.name} · {c.id}
-        </p>
-        <Input.TextArea
-          aria-label={msg('审批意见')}
-          placeholder={msg('审批意见')}
-          maxLength={256}
-          value={comment}
-          onChange={(e) => setComment(e.target.value)}
-        />
-        <Problem error={decide.error} />
-      </Modal>
     </>
   )
 }

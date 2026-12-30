@@ -15,6 +15,9 @@ export interface AIEnvironmentRecord {
   /** Lifetime in seconds; -1 means the environment has no practical time limit. */
   ttl_seconds?: number
   environment_id?: string
+  workspace_id?: string
+  archive_status?: string
+  archive_hold_until?: string | null
   owner_user: string
   last_operator?: string
   state: AIEnvironmentState
@@ -53,6 +56,10 @@ export interface AIEnvironmentScope {
 }
 
 export interface AIEnvironmentTask {
+  session_id?: string
+  write_mode?: 'workspace_write' | 'read_only'
+  pre_snapshot_ref?: string
+  post_snapshot_ref?: string
   id: string
   env_id: string
   trigger_user: string
@@ -69,6 +76,8 @@ export interface AIEnvironmentTask {
 }
 
 const base = '/api/v1/agentenv/v1/ai-environments'
+// Releasing a runtime can synchronously archive its volume. Match the AgentEnv proxy read timeout.
+const workspaceReleaseTimeout = 60 * 60 * 1000
 
 interface ErrorPayload {
   code?: string
@@ -129,6 +138,7 @@ export async function createAIEnvironment(
 export async function stopAIEnvironment(id: string): Promise<AIEnvironmentRecord> {
   const answer = await aiRequest<{ environment: AIEnvironmentRecord }>({
     url: `${base}/${encodeURIComponent(id)}/stop`,
+    timeout: workspaceReleaseTimeout,
     method: 'POST',
   })
   return answer.environment
@@ -137,6 +147,7 @@ export async function stopAIEnvironment(id: string): Promise<AIEnvironmentRecord
 export async function retryAIEnvironment(id: string): Promise<AIEnvironmentRecord> {
   const answer = await aiRequest<{ environment: AIEnvironmentRecord }>({
     url: `${base}/${encodeURIComponent(id)}/retry`,
+    timeout: workspaceReleaseTimeout,
     method: 'POST',
   })
   return answer.environment
@@ -154,6 +165,7 @@ export async function renewAIEnvironment(id: string, ttlSeconds?: number): Promi
 export async function deleteAIEnvironment(id: string): Promise<void> {
   await aiRequest<{ deleted?: string }>({
     url: `${base}/${encodeURIComponent(id)}`,
+    timeout: workspaceReleaseTimeout,
     method: 'DELETE',
   })
 }
@@ -166,11 +178,15 @@ export async function listAIEnvironmentTasks(id: string, signal?: AbortSignal): 
   return Array.isArray(answer.items) ? answer.items : []
 }
 
-export function startAIEnvironmentTask(id: string, prompt: string): Promise<AIEnvironmentTask> {
+export function startAIEnvironmentTask(
+  id: string,
+  prompt: string,
+  options: { cli_name?: string; resume_session_id?: string; write_mode?: AIEnvironmentTask['write_mode'] } = {},
+): Promise<AIEnvironmentTask> {
   return aiRequest<AIEnvironmentTask>({
     url: `${base}/${encodeURIComponent(id)}/tasks`,
     method: 'POST',
-    data: { prompt },
+    data: { prompt, ...options },
   })
 }
 

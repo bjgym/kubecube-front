@@ -25,7 +25,10 @@ const preview = {
 
 test.use({ viewport: { width: 1600, height: 900 } })
 
-async function openEnvironment(page: Page, options: { brokenPreview?: boolean; stale?: boolean; unavailable?: boolean } = {}) {
+async function openEnvironment(
+  page: Page,
+  options: { brokenPreview?: boolean; stale?: boolean; unavailable?: boolean; ide?: boolean } = {},
+) {
   const submissions: unknown[] = []
   let loads = 0
   await page.route('**/api/v1/agentenv/**', (route) => {
@@ -34,11 +37,15 @@ async function openEnvironment(page: Page, options: { brokenPreview?: boolean; s
     if (path.endsWith('/v1/environments/env-reset/reset-preview') && req.method() === 'GET') {
       loads++
       if (options.brokenPreview) return route.fulfill({ status: 503, json: { error: '预览暂不可用' } })
+      // In the two-stage IDE reset, repeated reads see the same revision until the first write.
+      const initial = options.ide ? submissions.length === 0 : loads === 1
       return route.fulfill({
         json: {
           ...preview,
+          ide_available: options.ide,
+          ide_active: options.ide,
           repositories: options.unavailable ? [{ directory: 'app', changes: '', unavailable: true }] : preview.repositories,
-          revision: loads === 1 ? preview.revision : 'revision-two',
+          revision: initial ? preview.revision : 'revision-two',
         },
       })
     }
@@ -75,6 +82,7 @@ test('environment name stays visible alongside actions on desktop and narrow scr
   await expect(row.getByRole('cell')).toHaveCount(1)
   await expect(row.getByText(environment.id, { exact: true })).toBeVisible()
   await expect(name).toBeInViewport({ ratio: 1 })
+  await expect(row.getByRole('button', { name: '云端 IDE' })).toBeInViewport({ ratio: 1 })
   await expect(open).toBeInViewport({ ratio: 1 })
   const more = row.getByRole('button', { name: 'shop-test 更多操作' })
   await expect(more).toBeInViewport({ ratio: 1 })
@@ -132,6 +140,26 @@ test('workspace reset previews both checkouts, requires opt-in and cancels witho
         reset_hooks: [],
       },
     },
+  ])
+})
+
+test('Git and IDE resets are independent even when the IDE is active', async ({ page }) => {
+  const { dialog, open, submissions, submit } = await openEnvironment(page, { ide: true })
+  const ide = dialog.getByRole('checkbox', { name: /重置 IDE 设置和扩展/ })
+  const git = dialog.getByRole('checkbox', { name: '重置 Git 工作区' })
+  await expect(dialog).toContainText('将先停止云端 IDE 并撤销 IDE 预览端口')
+  await expect(ide).not.toBeChecked()
+  await git.check()
+  await submit.click()
+  await expect(dialog).toBeHidden()
+  await open.click()
+  await expect(git).not.toBeChecked()
+  await ide.check()
+  await submit.click()
+  await expect(dialog).toBeHidden()
+  expect(submissions).toMatchObject([
+    { body: { preview_revision: 'revision-one', reset_git: true, reset_ide: false } },
+    { body: { preview_revision: 'revision-two', reset_git: false, reset_ide: true } },
   ])
 })
 

@@ -60,6 +60,12 @@ function expectScope(page: Page) {
   expect(url.searchParams.get('namespace')).toBe('online-shop')
 }
 
+async function expectNamespace(page: Page) {
+  const namespace = page.getByRole('combobox', { name: '空间', exact: true })
+  await expect(namespace).toBeVisible()
+  await expect(page.locator('.scope-select').filter({ has: namespace }).getByText('online-shop', { exact: true })).toBeVisible()
+}
+
 test('narrow agent environment pages keep table actions and selectors reachable', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 844 })
   await page.route('**/api/v1/agentenv/v1/env-templates', (route) =>
@@ -146,9 +152,7 @@ test('AgentEnv uploads and downloads a 6 MiB run archive and retains it after in
     }),
   )
   await login(page, `/control/agentenv/runs?${scope}`)
-  await expect(page.locator('.scope-select').filter({ has: page.getByRole('combobox', { name: '空间', exact: true }) })).toContainText(
-    'online-shop',
-  )
+  await expectNamespace(page)
   await page.getByRole('button', { name: '日志与产物' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByText('仅本地', { exact: true })).toBeVisible()
@@ -226,9 +230,7 @@ test('AgentEnv verification results bind automatic evidence to the source, suite
     }),
   )
   await login(page, `/control/agentenv/runs?${scope}`)
-  await expect(page.locator('.scope-select').filter({ has: page.getByRole('combobox', { name: '空间', exact: true }) })).toContainText(
-    'online-shop',
-  )
+  await expectNamespace(page)
   await expect(page.getByText('验证无效', { exact: true })).toBeVisible()
   await expect(page.getByText('归档未完成', { exact: true })).toBeVisible()
   await page.getByRole('row').filter({ hasText: 'qa-run' }).getByRole('button', { name: '日志与产物' }).click()
@@ -277,7 +279,34 @@ test('runtime templates stay open and reload when switching tenants', async ({ p
   }
 })
 
-test('legacy AI links preserve scope and open the AI workflow in 运行时实例', async ({ page }) => {
+function ideView(envId: string) {
+  return {
+    provider: 'vscode',
+    supported_providers: ['vscode'],
+    resource_profile: 'standard',
+    idle_timeout_minutes: 60,
+    port: 18088,
+    status: 'stopped',
+    workspace_layout: 'managed_v1',
+    workspace_persisted: true,
+    workspace_busy: { busy: false },
+    qa_locked: false,
+    same_origin_allowed: true,
+    proxy_path: `/api/v1/agentenv/v1/environments/${envId}/ide/vscode/proxy/`,
+  }
+}
+
+test('legacy AI links open the unified runtime list and preserve Cloud IDE and task history across renewal', async ({ page }) => {
+  const runtime = 'mock-runtime-1'
+  const idePath = `/api/v1/agentenv/v1/environments/${runtime}/ide`
+  const subdomain = `https://${runtime}.ide.example.test`
+  const authUrl = `${subdomain}/_auth?ticket=mock-once`
+  await page.route(`**${idePath}`, (route) => route.fulfill({ json: { ...ideView(runtime), status: 'running', subdomain_url: subdomain } }))
+  await page.route(`**${idePath}/vscode/ticket`, (route) => {
+    expect(route.request().method()).toBe('POST')
+    return route.fulfill({ json: { auth_url: authUrl, subdomain_url: subdomain, expires_in: 60 } })
+  })
+  await page.context().route(`${subdomain}/**`, (route) => route.fulfill({ body: 'VS Code' }))
   await login(page, `/control/agentenv/ai-environments?${scope}&groupCluster=other&groupNamespace=obsolete&groupName=old-app`)
   await expect(page).toHaveURL(
     (url) => url.pathname === '/control/agentenv/environments' && url.searchParams.get('groupName') === 'old-app',
@@ -327,22 +356,46 @@ test('legacy AI links preserve scope and open the AI workflow in 运行时实例
   await row.getByRole('button', { name: '打开 AI 工作台' }).scrollIntoViewIfNeeded()
   await expect(row.getByRole('button', { name: '打开 AI 工作台' })).toBeInViewport({ ratio: 1 })
   await page.setViewportSize(desktop)
+
+  const ideControl = `agentenv-cloud-ide-${runtime}`
+  await row.getByTestId(ideControl).click()
+  const open = page.getByRole('button', { name: '打开 VS Code' })
+  await expect(open).toBeEnabled()
+  await row.getByTestId(ideControl).click()
+  await expect(open).toBeHidden()
   await row.getByRole('button', { name: '打开 AI 工作台', exact: true }).click()
   const workbench = page.getByRole('dialog', { name: 'AI 工作台' })
+  await workbench.getByTestId(ideControl).click()
+  const [editor] = await Promise.all([page.context().waitForEvent('page'), open.click()])
+  await expect(editor).toHaveURL(authUrl)
+  await editor.close()
   await workbench.getByPlaceholder('例如：检查当前环境中可用的开发工具和版本').fill('检查开发工具')
   await workbench.getByRole('button', { name: '开始任务', exact: true }).click()
   await expect(workbench.getByText('mock: 已完成任务「检查开发工具」', { exact: true })).toBeVisible()
+  await expect.poll(() => workbench.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true)
   await page.keyboard.press('Escape')
   await expect(workbench).toBeHidden()
 
+  const expiry = row.getByRole('cell').filter({ hasText: /\d{4}-\d{2}-\d{2} \d{2}:\d{2}/ })
+  const oldExpiry = Date.parse(await expiry.innerText())
   await row.getByRole('button', { name: /续\s*期/ }).click()
   const renew = page.getByRole('dialog', { name: /续期 AI 工作环境/ })
   await expect(renew).toContainText('ai-dev')
+  await expect(renew).toContainText('原地续期')
+  await renew.getByRole('combobox', { name: '续期时长' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('2 小时', { exact: true }).click()
   await renew.getByRole('button', { name: /续\s*期/ }).click()
   await expect(renew).toBeHidden()
+  await expect.poll(async () => Date.parse(await expiry.innerText())).toBe(oldExpiry + 2 * 60 * 60 * 1000)
   await expect(row).toContainText('可用')
   await expect(row).toContainText('browser-tools')
   await expect(row).toContainText('code-v2-mini')
+  await expect(row.getByTestId(ideControl)).toBeVisible()
+  await row.getByRole('button', { name: '打开 AI 工作台' }).click()
+  await expect(workbench.getByTestId(ideControl)).toBeVisible()
+  await expect(workbench.getByText('mock: 已完成任务「检查开发工具」', { exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(workbench).toBeHidden()
 
   await row.getByRole('button', { name: /停\s*用/ }).click()
   const stop = page.getByRole('dialog', { name: /停用 AI 工作环境/ })
@@ -361,6 +414,202 @@ test('legacy AI links preserve scope and open the AI workflow in 运行时实例
   await remove.getByRole('button', { name: /移\s*除/ }).click()
   await expect(row).toHaveCount(0)
   await expect(other).toContainText('可用')
+})
+
+const managedRuntime = {
+  id: 'env-ide',
+  name: 'shop-ide',
+  cluster: 'production-shanghai',
+  namespace: 'online-shop',
+  status: 'running',
+  isolation_mode: 'space_shared',
+  owner_user: 'admin',
+  workspace_layout: 'managed_v1',
+  workspace_pvc_name: 'env-ide-workspace',
+}
+
+test('workspace restore failure refreshes the protection point and preserves the native export link', async ({ page }) => {
+  const base = `/api/v1/agentenv/v1/environments/${managedRuntime.id}`
+  const revision = { revision_id: 'rev-before', trigger_kind: 'manual', size_bytes: 42, created_at: '2026-12-30T10:00:00Z' }
+  const backup = { ...revision, revision_id: 'rev-backup', trigger_kind: 'pre_reset' }
+  const restored: unknown[] = []
+  await page.route('**/api/v1/agentenv/v1/environments?*', (route) => route.fulfill({ json: { items: [managedRuntime], total: 1 } }))
+  await page.route(`**${base}/ide`, (route) => route.fulfill({ json: ideView(managedRuntime.id) }))
+  await page.route(`**${base}/workspace/revisions`, (route) => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({
+      json: { items: restored.length ? [backup] : [revision], enabled: true, archive_status: 'clean', export_available: true },
+    })
+  })
+  await page.route(`**${base}/workspace/restore`, (route) => {
+    expect(route.request().method()).toBe('POST')
+    restored.push(route.request().postDataJSON())
+    return route.fulfill({ status: 502, json: { code: 'WORKSPACE_TRANSFER_FAILED' } })
+  })
+
+  await login(page, `/control/agentenv/environments?${scope}`)
+  const row = page.getByRole('row').filter({ hasText: managedRuntime.name })
+  await row.getByRole('button', { name: '工作区版本' }).click()
+  const panel = page.getByTestId('agentenv-workspace-panel')
+  await panel.getByRole('button', { name: '原地恢复' }).click()
+  const confirm = page.getByRole('dialog', { name: /原地恢复工作区到 rev-before/ })
+  await expect(confirm).toBeVisible()
+  expect(restored).toEqual([])
+  await confirm.getByRole('button', { name: '确认原地恢复' }).click()
+  await expect(panel.getByText('工作区操作失败', { exact: true })).toBeVisible()
+  await expect(panel.getByRole('row').filter({ hasText: backup.revision_id })).toContainText('恢复前保护点')
+  await expect(panel.getByText(revision.revision_id)).toHaveCount(0)
+  expect(restored).toEqual([{ revision_id: revision.revision_id }])
+
+  // Native anchor downloads can bypass Playwright route mocks. IDE-27 checks the streamed bytes over HTTP.
+  const link = panel.getByRole('link', { name: '导出工作区' })
+  await expect(link).toHaveAttribute('href', `${base}/workspace/export.tar.gz`)
+  await expect(link).toHaveAttribute('download', 'workspace.tar.gz')
+})
+
+test('Cloud IDE starts alongside an AI task, opens in a new tab and stops from the runtime inspector', async ({ page }) => {
+  const base = `/api/v1/agentenv/v1/environments/${managedRuntime.id}`
+  const ide = { ...ideView(managedRuntime.id), workspace_busy: { busy: true, run_id: 'run-active' } }
+  const actions: string[] = []
+  await page.route('**/api/v1/agentenv/v1/environments?*', (route) => route.fulfill({ json: { items: [managedRuntime], total: 1 } }))
+  await page.route(`**${base}/status`, (route) =>
+    route.fulfill({ json: { environment: managedRuntime, runtime: { ready: true, envd_ok: true }, middlewares: [] } }),
+  )
+  await page.route(`**${base}/ide`, (route) => route.fulfill({ json: ide }))
+  await page.route(`**${base}/ide/vscode/start`, (route) => {
+    actions.push(route.request().method() + ' start')
+    ide.status = 'running'
+    return route.fulfill({ json: { ...ide, status: 'starting' } })
+  })
+  await page.route(`**${base}/ide/vscode/stop`, (route) => {
+    actions.push(route.request().method() + ' stop')
+    ide.status = 'stopped'
+    return route.fulfill({ json: ide })
+  })
+  await page.context().route(`**${ide.proxy_path}**`, (route) => route.fulfill({ body: 'VS Code' }))
+  await login(page, `/control/agentenv/environments?${scope}`)
+  const row = page.getByRole('row').filter({ hasText: managedRuntime.name })
+  const trigger = row.getByRole('button', { name: '云端 IDE' })
+  await expect(trigger).toBeInViewport({ ratio: 1 })
+  await trigger.click()
+  await expect(page.getByText(/AI 任务正在运行/)).toBeVisible()
+  await page.getByRole('button', { name: '启动 VS Code' }).click()
+  const open = page.getByRole('button', { name: '打开 VS Code' })
+  await expect(open).toBeEnabled()
+  const [editor] = await Promise.all([page.context().waitForEvent('page'), open.click()])
+  await expect(editor).toHaveURL(
+    (url) =>
+      url.origin === new URL(page.url()).origin && url.pathname === ide.proxy_path && url.searchParams.get('folder') === '/workspace',
+  )
+  await editor.close()
+  await row.getByRole('button', { name: '详情' }).click()
+  const details = page.getByRole('dialog', { name: /环境详情/ })
+  await details.getByRole('button', { name: '云端 IDE' }).click()
+  await page.getByRole('button', { name: '停止 IDE' }).click()
+  const confirm = page.getByRole('dialog', { name: /停止「shop-ide」的云端 IDE/ })
+  await expect(confirm).toContainText('保留工作区文件')
+  expect(actions).toEqual(['POST start'])
+  await confirm.getByRole('button', { name: '确认停止' }).click()
+  await expect(confirm).toBeHidden()
+  await page.keyboard.press('Escape')
+  await expect(details).toBeHidden()
+  await trigger.click()
+  await expect(page.getByRole('button', { name: '启动 VS Code' })).toBeEnabled()
+  expect(actions).toEqual(['POST start', 'POST stop'])
+})
+
+test('Cloud IDE explains unsupported workspaces and disables start during QA verification', async ({ page }) => {
+  const items = [
+    managedRuntime,
+    { ...managedRuntime, id: 'temporary', name: 'temporary', workspace_layout: 'ephemeral', workspace_pvc_name: '' },
+    { ...managedRuntime, id: 'static', name: 'static', workspace_layout: 'external_root', workspace_pvc_name: 'my-claim' },
+  ]
+  await page.route('**/api/v1/agentenv/v1/environments?*', (route) => route.fulfill({ json: { items, total: items.length } }))
+  const ide = { ...ideView(managedRuntime.id), qa_locked: true }
+  for (const env of items) {
+    const view =
+      env.id === managedRuntime.id ? ide : { ...ideView(env.id), workspace_layout: env.workspace_layout, workspace_persisted: false }
+    await page.route(`**/api/v1/agentenv/v1/environments/${env.id}/ide`, (route) => route.fulfill({ json: view }))
+  }
+  await page.route(`**/api/v1/agentenv/v1/environments/${managedRuntime.id}/ide/vscode/start`, (route) => {
+    ide.qa_locked = true
+    return route.fulfill({ status: 423, json: { code: 'VERIFICATION_LOCKED', error: 'environment is locked by QA verification' } })
+  })
+  await login(page, `/control/agentenv/environments?${scope}`)
+  for (const [id, reason] of [
+    ['temporary', /临时卷/],
+    ['static', /外部静态 PVC/],
+  ] as const) {
+    const trigger = page.getByTestId(`agentenv-cloud-ide-${id}`)
+    await expect(trigger.getByRole('button')).toBeDisabled()
+    await trigger.hover()
+    await expect(page.getByRole('tooltip').filter({ hasText: reason })).toBeVisible()
+  }
+  await page.getByTestId(`agentenv-cloud-ide-${managedRuntime.id}`).click()
+  await expect(page.getByText(/QA 验证锁定中/)).toBeVisible()
+  const start = page.getByRole('button', { name: '启动 VS Code' })
+  await expect(start).toBeDisabled()
+  ide.qa_locked = false
+  await page.getByRole('button', { name: '刷新状态' }).click()
+  await expect(start).toBeEnabled()
+  // The QA lock can still be acquired between reading the state and submitting the start request.
+  await start.click()
+  await expect(page.locator('.ant-message-error')).toContainText('QA 验证锁定中')
+  await expect(start).toBeDisabled()
+})
+
+test('runtime inspector rejects reserved IDE ports and publishes a separate preview gateway', async ({ page, baseURL }) => {
+  const base = `/api/v1/agentenv/v1/environments/${managedRuntime.id}`
+  const endpoint = {
+    id: 'ide-preview',
+    target_type: 'ide_port',
+    target: '5173',
+    gateway_type: 'nodeport',
+    addresses: [new URL('/preview', baseURL).href, '192.0.2.1:30123'],
+  }
+  const submissions: unknown[] = []
+  await page.route('**/api/v1/agentenv/v1/environments?*', (route) => route.fulfill({ json: { items: [managedRuntime], total: 1 } }))
+  await page.route(`**${base}/ide`, (route) => route.fulfill({ json: { ...ideView(managedRuntime.id), status: 'running' } }))
+  await page.route(`**${base}/status`, (route) =>
+    route.fulfill({
+      json: {
+        environment: { ...managedRuntime, exposed_endpoints: submissions.length ? [endpoint] : [] },
+        endpoints: submissions.length ? [{ id: endpoint.id, target_state: 'loopback_only', bridge_ready: true, gateway_ready: true }] : [],
+        runtime: { ready: true, envd_ok: true },
+        middlewares: [],
+      },
+    }),
+  )
+  await page.route(`**${base}/expose`, (route) => {
+    submissions.push({ method: route.request().method(), body: route.request().postDataJSON() })
+    return route.fulfill({ json: endpoint })
+  })
+  await login(page, `/control/agentenv/environments?${scope}`)
+  await page.getByRole('row').filter({ hasText: managedRuntime.name }).getByRole('button', { name: '详情' }).click()
+  const details = page.getByRole('dialog', { name: /环境详情/ })
+  await details.getByRole('combobox', { name: '目标类型' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('IDE 端口', { exact: true }).click()
+  const target = details.getByPlaceholder('5173')
+  const expose = details.getByRole('button', { name: '开通端口' })
+  for (const port of ['18088', '18089']) {
+    await target.fill(port)
+    await expose.click()
+    await expect(details.getByText(`端口 ${port} 为平台保留端口`)).toBeVisible()
+  }
+  await target.fill('5173')
+  await expose.click()
+  const confirmation = page.getByRole('dialog', { name: /开通 shop-ide 的外部访问/ })
+  await expect(confirmation).toContainText('IDE 端口 5173')
+  expect(submissions).toEqual([])
+  await confirmation.getByRole('button', { name: '确认开通' }).click()
+  const preview = details.getByRole('row').filter({ hasText: endpoint.id })
+  await expect(preview).toContainText('IDE 端口 · 5173')
+  await expect(preview).toContainText('网关就绪')
+  await expect(preview).toContainText('127.0.0.1 已桥接')
+  await expect(preview.getByRole('link', { name: '新标签页打开' })).toHaveAttribute('href', 'http://192.0.2.1:30123')
+  expect(submissions).toEqual([
+    { method: 'POST', body: { target_type: 'ide_port', target_alias_or_port: '5173', gateway_type: 'nodeport' } },
+  ])
 })
 
 test('agentenv submenus navigate all views and preserve workspace scope', async ({ page }) => {
@@ -437,7 +686,7 @@ test('LLM配置 opens directly and shows virtual keys for the selected environme
   await expect(view.getByRole('cell', { name: 'shop-provider', exact: true })).toBeVisible()
   await expect(view.getByText('key-env-a')).toBeVisible()
   await expect(view.getByRole('tab')).toHaveCount(0)
-  await view.getByTitle('shop-web (env-a)').getByRole('combobox').click()
+  await view.getByTitle('shop-web (env-a)', { exact: true }).getByRole('combobox').click()
   await page.locator('.ant-select-dropdown:visible').getByText('shop-api (env-b)').click()
   await expect(view.getByText('key-env-b')).toBeVisible()
   await expect(view.getByText('key-env-a')).toHaveCount(0)
@@ -1182,8 +1431,11 @@ test('agentenv manages a templateless environment, dynamic middleware, sharing, 
   await tokenDialog.getByRole('button', { name: '确认签发', exact: true }).click()
   const secretDialog = page.getByRole('dialog').filter({ hasText: '接入 MCP 网关' })
   await expect(secretDialog.getByLabel('MCP 令牌明文')).toHaveValue('agw_e2e_plaintext_secret')
-  await expect(secretDialog.getByLabel('Claude Code 配置')).toHaveValue(/mcpServers/)
   const gatewayEndpoint = new URL('/api/v1/agentenv/mcp/gateway', page.url()).href
+  await expect(secretDialog.getByLabel('dsh 配置')).toHaveValue(/serverName: agentenv/)
+  expect(await secretDialog.getByLabel('dsh 配置').inputValue()).toContain(gatewayEndpoint)
+  await secretDialog.getByRole('tab', { name: 'Claude Code' }).click()
+  await expect(secretDialog.getByLabel('Claude Code 配置')).toHaveValue(/mcpServers/)
   expect(await secretDialog.getByLabel('Claude Code 配置').inputValue()).toContain(gatewayEndpoint)
   await secretDialog.getByRole('tab', { name: 'Codex' }).click()
   await expect(secretDialog.getByLabel('Codex 配置')).toHaveValue(/mcp_servers\.agentenv/)

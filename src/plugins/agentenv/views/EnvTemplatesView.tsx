@@ -20,6 +20,7 @@ import {
 } from 'antd'
 import { Copy, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { parseQuantity } from '@/domain/kube-quantity'
 import type { AgentEnvContext } from '../domain/context'
 import {
   buildGitConfig,
@@ -48,8 +49,10 @@ import type {
   EnvironmentSQLScript,
   EnvironmentTemplate,
   EnvironmentVariable,
+  IDEProfile,
   MiddlewarePreset,
   RuntimeDefaults,
+  WorkspaceLayout,
 } from '../domain/types'
 import { StateBlock } from '../components/StateBlock'
 import { AgentEnvTable } from '../components/AgentEnvTable'
@@ -68,7 +71,12 @@ interface TemplateFormValues {
   toolchain_enabled: boolean
   toolchain_tools: Array<{ tool?: string; version?: string }>
   runtime_class_name?: string
+  workspace_layout: WorkspaceLayout
   workspace_pvc_name?: string
+  workspace_storage_size?: string
+  workspace_storage_class?: string
+  ide_profile?: IDEProfile
+  ide_idle_minutes?: number
   runtime_resources_json?: string
   env_schema: EnvironmentVariable[]
   browser_enabled: boolean
@@ -150,7 +158,12 @@ function formValues(template: EnvironmentTemplate): TemplateFormValues {
     toolchain_enabled: template.toolchain?.enabled ?? false,
     toolchain_tools: toolchainEntries(template.toolchain).map(({ tool, version }) => ({ tool, version })),
     runtime_class_name: template.runtime_class_name ?? '',
+    workspace_layout: template.workspace_pvc_name ? 'external_root' : template.workspace_pvc_enabled === false ? 'ephemeral' : 'managed_v1',
     workspace_pvc_name: template.workspace_pvc_name ?? '',
+    workspace_storage_size: template.workspace_storage_size,
+    workspace_storage_class: template.workspace_storage_class,
+    ide_profile: template.ide_spec?.default_profile,
+    ide_idle_minutes: template.ide_spec?.idle_timeout_minutes,
     runtime_resources_json: pretty(template.runtime_resources),
     env_schema: (template.env_schema ?? []).map((item) => ({ ...item })),
     browser_enabled: template.browser_enabled,
@@ -288,6 +301,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
     staleTime: 30_000,
   })
   const browser = Form.useWatch('browser_enabled', form)
+  const layout = Form.useWatch('workspace_layout', form)
   const schema = Form.useWatch('env_schema', form)
   const policy = Form.useWatch('dynamic_middleware_policy', form)
   const network = Form.useWatch('network_policy_spec', form)
@@ -364,6 +378,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
           preset.mode === 'dedicated' ? parseObject(preset.spec_json, msg('中间件 {{0}} 的 spec_override', preset.alias)) : undefined,
         reset_hook: preset.reset_hook?.trim() || undefined,
       })) as MiddlewarePreset[]
+      const managed = values.workspace_layout === 'managed_v1'
       const next: EnvironmentTemplate = {
         ...base,
         name: values.name.trim(),
@@ -373,7 +388,14 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
         runtime_image: values.runtime_image.trim(),
         ...(hasToolchain ? { toolchain: toolchainFromEntries(toolchainEnabled, toolRows) } : {}),
         runtime_class_name: values.runtime_class_name?.trim() || undefined,
-        workspace_pvc_name: values.workspace_pvc_name?.trim() || undefined,
+        workspace_pvc_name: values.workspace_layout === 'external_root' ? values.workspace_pvc_name?.trim() : undefined,
+        workspace_pvc_enabled: managed,
+        workspace_storage_size: managed ? values.workspace_storage_size?.trim() || undefined : undefined,
+        workspace_storage_class: managed ? values.workspace_storage_class?.trim() || undefined : undefined,
+        ide_spec:
+          managed && (base.ide_spec || values.ide_profile || values.ide_idle_minutes)
+            ? { ...base.ide_spec, default_profile: values.ide_profile, idle_timeout_minutes: values.ide_idle_minutes || undefined }
+            : undefined,
         runtime_resources: runtimeResources,
         env_schema: (values.env_schema ?? []).map((item) => ({
           ...item,
@@ -699,9 +721,60 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
             <Form.Item name="runtime_class_name" label="RuntimeClass">
               <Input placeholder={msg('可选')} />
             </Form.Item>
-            <Form.Item name="workspace_pvc_name" label="Workspace PVC">
-              <Input placeholder={msg('可选共享 PVC')} />
+            <Form.Item name="workspace_layout" label={msg('工作区存储')}>
+              <Select
+                options={[
+                  { value: 'managed_v1', label: msg('托管 PVC') },
+                  { value: 'external_root', label: msg('外部静态 PVC') },
+                  { value: 'ephemeral', label: msg('临时卷') },
+                ]}
+              />
             </Form.Item>
+            {layout === 'external_root' && (
+              <Form.Item
+                name="workspace_pvc_name"
+                label={msg('外部 PVC 名称')}
+                rules={[{ required: true, whitespace: true, message: msg('请输入外部 PVC 名称') }]}
+              >
+                <Input maxLength={128} />
+              </Form.Item>
+            )}
+            {layout === 'managed_v1' ? (
+              <>
+                <Form.Item
+                  name="workspace_storage_size"
+                  label={msg('工作区容量')}
+                  rules={[
+                    {
+                      validator: async (_, value?: string) => {
+                        if (value?.trim() && (parseQuantity(value)?.value ?? 0) <= 0) throw new Error(msg('请输入有效容量，例如 10Gi'))
+                      },
+                    },
+                  ]}
+                >
+                  <Input maxLength={32} placeholder={msg('留空使用平台默认容量，例如 10Gi')} />
+                </Form.Item>
+                <Form.Item name="workspace_storage_class" label={msg('存储类')}>
+                  <Input maxLength={128} placeholder={msg('留空使用平台默认存储类')} />
+                </Form.Item>
+                <Form.Item name="ide_profile" label={msg('默认 IDE 规格')}>
+                  <Select
+                    allowClear
+                    placeholder={msg('跟随平台')}
+                    options={[
+                      { value: 'light', label: msg('轻量') },
+                      { value: 'standard', label: msg('标准') },
+                      { value: 'enhanced', label: msg('增强') },
+                    ]}
+                  />
+                </Form.Item>
+                <Form.Item name="ide_idle_minutes" label={msg('空闲回收时间（分钟）')}>
+                  <InputNumber min={1} precision={0} className="w-full" placeholder={msg('跟随平台')} />
+                </Form.Item>
+              </>
+            ) : (
+              layout && <p className="text-xs text-ink-weak">{msg('仅托管 PVC 支持云端 IDE。')}</p>
+            )}
           </div>
 
           <Collapse

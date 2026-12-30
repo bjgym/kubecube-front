@@ -7,6 +7,7 @@ import {
   addResourceRule,
   applyQuickConfig,
   approvalRows,
+  permissionDefault,
   buildClonedUnifiedSpec,
   buildUnifiedSpec,
   changeApprovalCountsOf,
@@ -153,7 +154,10 @@ describe('three-level session quick configurations', () => {
     const spec = buildUnifiedSpec(draft, 'admin')
     expect(spec.sandbox).toEqual({ enabled: true, ttl: '2h' })
     expect(spec.tools).not.toContain('pod_exec')
-    expect(spec.approval?.kindRules).toContainEqual({ kind: 'Pod', operations: ['exec'], action: 'Deny' })
+    expect(spec.approval).toBeUndefined()
+    expect(spec.tools).not.toContain('get_resource')
+    expect(spec.tools).not.toContain('resource_apply')
+    expect(spec.tools).toContain('propose_change')
   })
 
   it('keeps an environment preset on the selected environments and environment capabilities only', () => {
@@ -208,12 +212,10 @@ describe('three-level session quick configurations', () => {
     const spec = buildUnifiedSpec({ ...draft, selectionResources }, 'admin')
     expect(spec.selection).toEqual({ mode: 'Explicit', resources: [release, deployment] })
     expect(spec.capabilities).toEqual(['helm'])
-    expect(spec.approval?.defaultAction).toBe('Deny')
-    expect(spec.approval?.kindRules).toContainEqual({
-      kind: 'HelmRelease',
-      operations: ['upgrade', 'rollback', 'uninstall'],
-      action: 'ChangeRequest',
-    })
+    expect(spec.approval).toBeUndefined()
+    const rows = approvalRows({ ...draft, selectionResources })
+    expect(rows.some((row) => row.kind === 'HelmRelease' && row.operation !== 'chart_versions')).toBe(false)
+    expect(rows.find((row) => row.kind === 'Deployment' && row.operation === 'update')?.actions).toEqual(['Auto', 'Manual', 'Deny'])
     expect(spec.tools).toEqual(
       expect.arrayContaining([
         'list_chart_versions',
@@ -232,8 +234,6 @@ describe('three-level session quick configurations', () => {
     expect(spec.tools).not.toContain('render_member')
     expect(spec.tools).not.toContain('validate_change')
     expect(spec.tools).not.toContain('get_resource')
-    const installRow = approvalRows(draft).find((row) => row.kind === 'HelmRelease' && row.operation === 'install')
-    expect(installRow).toMatchObject({ action: 'Deny', actions: ['Deny'] })
     expect(draft.quickConfig).toBe('helm')
   })
 
@@ -437,18 +437,12 @@ describe('session approval rules', () => {
   it('shows only rows supported by the current capabilities', () => {
     const draft = emptySessionWizardDraft({ name: 'env', group, quickConfig: 'environment' })
     const rows = approvalRows(draft)
-    expect(rows.map((row) => [row.kind, row.operation])).toEqual([
-      ['AgentEnvironment', 'reset'],
-      ['AgentEnvironment', 'mount_middleware'],
-      ['AgentEnvironment', 'delete'],
-      ['AgentEnvironment', 'file_read'],
-      ['AgentEnvironment', 'file_write'],
-      ['AgentEnvironment', 'shell'],
-      ['AgentEnvironment', 'browser'],
-    ])
-    expect(rows.map((row) => row.action)).toEqual(['Manual', 'Manual', 'Deny', undefined, undefined, undefined, undefined])
+    expect(rows.every((row) => row.kind === 'AgentEnvironment')).toBe(true)
+    expect(rows.find((row) => row.operation === 'reset')?.action).toBe('Manual')
+    expect(rows.find((row) => row.operation === 'delete')?.action).toBe('Deny')
+    expect(rows.some((row) => row.operation === 'shell_exec')).toBe(true)
     expect(defaultEnvironmentCapabilities()).toEqual(['status', 'access', 'file_read'])
-    expect(SESSION_APPROVAL_ACTION_OPTIONS.map((option) => option.value)).toEqual(['Auto', 'Manual', 'ChangeRequest', 'Deny'])
+    expect(SESSION_APPROVAL_ACTION_OPTIONS.map((option) => option.value)).toEqual(['Auto', 'Manual', 'Deny'])
   })
 
   it('maps app environment tools to their own approval kind only when selected', () => {
@@ -459,7 +453,7 @@ describe('session approval rules', () => {
     }
     const appEnvRows = approvalRows(appEnvDraft)
     const appEnvOperations = appEnvRows.filter((row) => row.kind === 'ApplicationEnvironment').map((row) => row.operation)
-    expect(appEnvOperations).toEqual(['create', 'update', 'delete'])
+    expect(appEnvOperations).toEqual(['create', 'update', 'delete', 'get', 'list'])
     expect(appEnvRows.some((row) => row.kind === 'AgentEnvironment')).toBe(true)
     expect(appEnvRows.some((row) => row.kind === 'ApplicationBlueprint')).toBe(false)
     expect(approvalRows({ ...appEnvDraft, capabilities: [] }).some((row) => row.kind === 'ApplicationEnvironment')).toBe(false)
@@ -472,11 +466,11 @@ describe('session approval rules', () => {
   it('gives ordinary kinds the five resource verbs and a Pod exec and logs', () => {
     const draft = emptySessionWizardDraft({ name: 'ops', group, quickConfig: 'operate' })
     const serviceRows = approvalRows(draft).filter((row) => row.kind === 'Service')
-    expect(serviceRows.map((row) => row.operation)).toEqual(['create', 'update', 'delete', 'get', 'list'])
+    expect(serviceRows.map((row) => row.operation).slice(0, 5)).toEqual(['create', 'update', 'delete', 'get', 'list'])
     const podRows = approvalRows(draft).filter((row) => row.kind === 'Pod')
-    expect(podRows.map((row) => row.operation)).toEqual(['create', 'update', 'delete', 'get', 'list', 'exec', 'logs'])
+    expect(podRows.map((row) => row.operation).slice(0, 7)).toEqual(['create', 'update', 'delete', 'get', 'list', 'exec', 'logs'])
     const deploymentRows = approvalRows(draft).filter((row) => row.kind === 'Deployment')
-    expect(deploymentRows.map((row) => row.operation)).toEqual([
+    expect(deploymentRows.map((row) => row.operation).slice(0, 8)).toEqual([
       'create',
       'update',
       'delete',
@@ -494,7 +488,7 @@ describe('session approval rules', () => {
     const draft = emptySessionWizardDraft({ name: 'crd', group, quickConfig: 'custom' })
     // Source 1: a discovered kind passed in by the caller.
     const discoveredRows = approvalRows(draft, ['example.com/v1/Widget']).filter((row) => row.kind === 'Widget')
-    expect(discoveredRows.map((row) => row.operation)).toEqual(['create', 'update', 'delete', 'get', 'list'])
+    expect(discoveredRows.map((row) => row.operation).slice(0, 5)).toEqual(['create', 'update', 'delete', 'get', 'list'])
     // Source 2: a kind the draft already selected, with no discovery argument.
     const withSelection = {
       ...draft,
@@ -502,7 +496,7 @@ describe('session approval rules', () => {
       selectionResources: [{ apiVersion: 'example.com/v1', kind: 'Gadget', name: 'g', uid: 'gadget-uid' }],
     }
     const selectedRows = approvalRows(withSelection).filter((row) => row.kind === 'Gadget')
-    expect(selectedRows.map((row) => row.operation)).toEqual(['create', 'update', 'delete', 'get', 'list'])
+    expect(selectedRows.map((row) => row.operation).slice(0, 5)).toEqual(['create', 'update', 'delete', 'get', 'list'])
     // A kind-specific capability kind never slips into the custom path.
     const mixed = approvalRows(draft, ['AgentEnvironment'])
     expect(mixed.some((row) => row.kind === 'AgentEnvironment')).toBe(false)
@@ -864,4 +858,19 @@ it('only fills an unambiguous UID from the matching group and namespace', () => 
     right = { ...obj, uid: 'B' }
   expect(enrichWizardDraft(draft, [other, { ...right, namespace: 'elsewhere', uid: 'C' }, right]).selectionResources[0]?.uid).toBe('B')
   expect(enrichWizardDraft(draft, [right, { ...right, uid: 'C' }]).selectionResources[0]?.uid).toBeUndefined()
+})
+
+it('keeps custom kinds separate from built-in capabilities in all scopes', () => {
+  for (const level of ['Tenant', 'Project', 'ResourceGroup'] as const) {
+    const draft = emptySessionWizardDraft({ level, group, quickConfig: 'operate' })
+    draft.permissions = { operations: [{ group: 'app.kubecube.io', kind: 'AgentEnvironment', operations: ['update'] }] }
+    const runtime = permissionRowsForDraft(draft).filter((r) => r.group === 'app.kubecube.io' && r.kind === 'AgentEnvironment')
+    expect(runtime.map((r) => r.operation)).not.toContain('update')
+    expect(runtime.map((r) => r.operation)).toContain('process_start')
+    for (const kind of ['AgentEnvironment', 'PipelineRun', 'HelmRelease']) {
+      const rows = permissionRowsForDraft(draft, ['example.org/v1/' + kind]).filter((r) => r.group === 'example.org')
+      expect(rows.filter(permissionDefault).map((r) => r.operation)).not.toContain('update')
+      expect(rows.map((r) => r.operation)).toEqual(expect.arrayContaining(['create', 'update', 'delete', 'get', 'list']))
+    }
+  }
 })

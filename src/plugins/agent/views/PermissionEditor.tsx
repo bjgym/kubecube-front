@@ -531,15 +531,17 @@ export function PermissionCreateDialog({
                 <Radio.Group
                   value={execution || undefined}
                   onChange={(event) => setExecution(event.target.value as AgentPermissionExecution)}
-                  options={(Object.keys(EXECUTION_LABELS) as AgentPermissionExecution[]).map((value) => ({
-                    value,
-                    label: EXECUTION_LABELS[value],
-                  }))}
+                  options={(Object.keys(EXECUTION_LABELS) as AgentPermissionExecution[])
+                    .filter((v) => v !== 'change-request')
+                    .map((value) => ({
+                      value,
+                      label: EXECUTION_LABELS[value],
+                    }))}
                   data-test="permission-execution"
                 />
                 <Typography.Paragraph type="secondary" className="!mt-1 !mb-0 text-xs">
                   {msg(
-                    '只有「直接执行」会启用创建/更新、删除和 Pod exec 这些直接工具。选择「仅沙箱」或「仅变更单」当前只记录意图，不会启用这些工具，也不会改变既有沙箱写入或变更单流程。',
+                    '只有「直接执行」会启用创建/更新、删除和 Pod exec 这些直接工具。选择「仅沙箱」当前只记录意图，不会启用这些工具，也不会改变既有沙箱写入或变更单流程。',
                   )}
                 </Typography.Paragraph>
               </Form.Item>

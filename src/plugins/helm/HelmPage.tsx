@@ -1,3 +1,5 @@
+import { Tabs } from 'antd'
+import { openView } from './routes'
 import { useState } from 'react'
 import { useQueries } from '@tanstack/react-query'
 import type { Context } from '@deepseek-ai/cordis'
@@ -26,10 +28,26 @@ interface Props {
 
 export default function HelmPage({ ctx, view }: Props) {
   const msg = useMessage()
+  const admin = useAuthState().identities.platformAdmin
+  const items = [
+    { key: 'releases', label: msg('发布实例') },
+    { key: 'charts', label: msg('Chart 目录') },
+    { key: 'changes', label: msg('操作记录') },
+  ]
+  if (admin) items.push({ key: 'repositories', label: msg('Chart 仓库') })
+  return (
+    <>
+      <Tabs activeKey={view} items={items} onChange={(key) => openView(ctx, key as View)} />
+      <HelmContent ctx={ctx} view={view} />
+    </>
+  )
+}
+function HelmContent({ ctx, view }: Props) {
+  const msg = useMessage()
   const auth = useAuthState()
   const state = useScopeState()
   if (!auth.user) return <LoadingState />
-  if (view === 'repositories' || view === 'policy') return <Governance ctx={ctx} view={view} key={view} />
+  if (view === 'repositories') return <Governance ctx={ctx} />
   if (state.error)
     return (
       <Alert type="error" showIcon title={state.error} action={<Button onClick={() => void ctx.scope.refresh()}>{msg('重试')}</Button>} />
@@ -69,13 +87,13 @@ function WorkspacePage({ ctx, view, scopes, user, restricted }: Props & { user: 
   const releases = inventories.flatMap((query, index) => {
     if (query.error) {
       if (!query.data || (query.error instanceof ApiError && query.error.status > 0 && query.error.status < 500)) return []
-      permissions[scopes[index].namespace] = { write: false, approve: false, admin: false, values: false }
+      permissions[scopes[index].namespace] = { write: false, admin: false, values: false }
       return query.data.items || []
     }
     const permission = query.data?.permissions
     if (permission)
       permissions[scopes[index].namespace] =
-        restricted || !permission.values ? { ...permission, write: false, approve: false, admin: false, values: false } : permission
+        restricted || !permission.values ? { ...permission, write: false, admin: false, values: false } : permission
     return query.data?.items || []
   })
   const namespaces = scopes.map((x) => x.namespace).filter((ns) => permissions[ns])

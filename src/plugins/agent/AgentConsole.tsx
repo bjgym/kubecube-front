@@ -133,7 +133,7 @@ export function AgentConsole({
 
   const descriptions: Record<AgentTab, string> = {
     groups: msg('用资源组限定 AI 可读取的对象范围。'),
-    policies: msg('配置会话默认审批策略、决策时限和变更单审批人数。'),
+    policies: msg('配置会话默认审批策略、决策时限和变更单最终审批人。'),
     sessions: restricted
       ? msg('选择资源组，管理只读会话和 AI 接入配置。')
       : manager

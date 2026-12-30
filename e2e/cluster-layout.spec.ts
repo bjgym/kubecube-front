@@ -30,8 +30,8 @@ test('cluster rows keep scope, counters and actions visible without horizontal s
       )
       .toBe(true)
     if (width < 400) {
-      await expect(pivot).toContainText('节点（正常/总数）3/3')
-      await expect(pivot).toContainText('空间（纳管/总数）4/12')
+      await expect(pivot).toContainText('节点（正常/总数） 3/3')
+      await expect(pivot).toContainText('空间（纳管/总数） 4/12')
       await expect(page.getByRole('row').filter({ hasText: 'production-shanghai' })).toContainText('网络 · cilium')
     } else {
       await expect(page.getByRole('columnheader', { name: /空间/ })).toBeInViewport()

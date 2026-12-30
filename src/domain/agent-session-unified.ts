@@ -138,15 +138,6 @@ export const SESSION_APPROVAL_ACTION_OPTIONS: ReadonlyArray<{
     },
   },
   {
-    value: 'ChangeRequest',
-    get label() {
-      return msg('变更单审批')
-    },
-    get hint() {
-      return msg('进入平台变更单流程，按环境所需人数审批')
-    },
-  },
-  {
     value: 'Deny',
     get label() {
       return msg('禁止')
@@ -518,7 +509,6 @@ const PERMISSION_KIND_API_VERSIONS: Record<string, string> = {
  */
 const ENVIRONMENT_PERMISSION_OPERATIONS = [
   'create',
-  'update',
   'reset',
   'mount_middleware',
   'delete',
@@ -635,6 +625,19 @@ export function sameTargetIdentity(left: AgentTargetObject, right: AgentTargetOb
   )
 }
 
+export function isSpecialTarget(resource: AgentTargetObject, kind: string) {
+  return resource.kind === kind && (!resource.apiVersion || resource.apiVersion === PERMISSION_KIND_API_VERSIONS[kind])
+}
+
+function capabilityKind(ref: Pick<PermissionKindRef, 'group' | 'kind'>) {
+  return CAPABILITY_ONLY_KINDS.includes(ref.kind) && ref.group === groupOfApiVersion(PERMISSION_KIND_API_VERSIONS[ref.kind])
+}
+
+// Generic writes grant access only when explicitly selected.
+export function permissionDefault(row: Pick<ApprovalRow, 'group' | 'kind' | 'operation'>) {
+  return capabilityKind(row) || !['create', 'update', 'delete'].includes(row.operation)
+}
+
 function permissionKindRefsForDraft(
   draft: SessionWizardDraft,
   discoveredKinds?: readonly (string | PermissionKindRef)[],
@@ -678,12 +681,12 @@ function permissionKindRefsForDraft(
     }
     for (const raw of [...(discoveredKinds || []), ...(draft.dynamicSelection?.kinds || [])]) {
       const ref = typeof raw === 'string' ? permissionKindOf(raw) : raw
-      if (!ref || CAPABILITY_ONLY_KINDS.includes(ref.kind)) continue
+      if (!ref || capabilityKind(ref)) continue
       if (typeof raw === 'string') addNamed(raw)
       else add({ ...ref, apiVersion: ref.apiVersion || PERMISSION_KIND_API_VERSIONS[ref.kind] || '' })
     }
     for (const ref of draft.selectionResources.map(permissionKindFromResource)) {
-      if (ref && !CAPABILITY_ONLY_KINDS.includes(ref.kind)) add(ref)
+      if (ref && !capabilityKind(ref)) add(ref)
     }
   }
   if (draft.capabilities.includes('environment')) {
@@ -693,6 +696,12 @@ function permissionKindRefsForDraft(
     }
   }
   if (draft.capabilities.includes('helm')) {
+    for (const resource of draft.selectionResources) {
+      const ref = permissionKindFromResource(resource)
+      if (ref && !capabilityKind(ref)) add(ref)
+    }
+  }
+  if (draft.tools.includes('list_chart_versions')) {
     const apiVersion = PERMISSION_KIND_API_VERSIONS.HelmRelease
     add({ group: groupOfApiVersion(apiVersion), kind: 'HelmRelease', apiVersion })
   }
@@ -703,7 +712,8 @@ function permissionKindRefsForDraft(
       apiVersion: PERMISSION_KIND_API_VERSIONS[row.kind] || '',
     })
   }
-  return refs.filter(({ kind }) => {
+  return refs.filter(({ group, kind }) => {
+    if (group !== 'agentenv.kubecube.io') return true
     if (kind === 'ProjectRepo' && !draft.tools.some((tool) => tool.startsWith('project_'))) return false
     if (kind === 'ApplicationBlueprint' && !draft.tools.some((tool) => tool.startsWith('app_') && !tool.startsWith('app_env_'))) {
       return false
@@ -716,25 +726,21 @@ function permissionKindRefsForDraft(
 
 function permissionOperationsForRef(ref: PermissionKindRef, draft: SessionWizardDraft): string[] {
   if (ref.group === 'app.kubecube.io' && ref.kind === 'AgentEnvironment') {
-    return ENVIRONMENT_PERMISSION_OPERATIONS.filter(
-      (operation) => !(draft.level === 'ResourceGroup' && (operation === 'create' || operation === 'update')),
-    )
+    return ENVIRONMENT_PERMISSION_OPERATIONS.filter((operation) => draft.level !== 'ResourceGroup' || operation !== 'create')
   }
-  if (ref.group === 'agentenv.kubecube.io') {
+  if (ref.group === 'agentenv.kubecube.io' && capabilityKind(ref)) {
     return ref.kind === 'PipelineRun' ? ['get', 'logs', 'update'] : ORDINARY_KIND_OPERATIONS
   }
+  if (ref.group === 'helm.sh' && ref.kind === 'HelmRelease') return draft.tools.includes('list_chart_versions') ? ['chart_versions'] : []
   const operations: string[] = [
     ...(ref.group === groupOfApiVersion(PERMISSION_KIND_API_VERSIONS[ref.kind])
       ? operationsForApprovalKind(ref.kind)
       : ORDINARY_KIND_OPERATIONS),
   ]
-  if (ref.kind === 'HelmRelease' && ref.group === 'helm.sh') {
-    if (draft.tools.includes('list_chart_versions')) operations.push('chart_versions')
-  } else {
-    if (draft.tools.includes('get_events')) operations.push('events')
-    if (draft.tools.includes('render_member')) operations.push('render')
-    if (draft.tools.includes('validate_change')) operations.push('validate')
-  }
+
+  if (draft.tools.includes('get_events')) operations.push('events')
+  if (draft.tools.includes('render_member')) operations.push('render')
+  if (draft.tools.includes('validate_change')) operations.push('validate')
   return operations
 }
 
@@ -762,7 +768,11 @@ export function permissionRowsForDraft(
   const rows: Array<{ group: string; kind: string; operation: string; label: string; apiVersion?: string }> = []
   for (const ref of permissionKindRefsForDraft(draft, discoveredKinds)) {
     const saved = draft.permissions?.operations?.find((r) => (r.group || '') === ref.group && r.kind === ref.kind)
-    for (const operation of new Set([...permissionOperationsForRef(ref, draft), ...(saved?.operations || [])])) {
+    for (const operation of new Set([
+      ...permissionOperationsForRef(ref, draft),
+      ...(ref.group === 'helm.sh' && ref.kind === 'HelmRelease' ? [] : saved?.operations || []),
+    ])) {
+      if (ref.group === 'app.kubecube.io' && ref.kind === 'AgentEnvironment' && operation === 'update') continue
       rows.push({
         group: ref.group,
         kind: ref.kind,
@@ -801,22 +811,38 @@ function copySessionPermissions(permissions: SessionPermissions): SessionPermiss
   return copy
 }
 
-export function approvalActionsForKindOperation(kind: string, operation: AgentSessionApprovalOperation): AgentSessionApprovalAction[] {
-  if (kind === 'HelmRelease') return operation === 'install' ? ['Deny'] : ['ChangeRequest', 'Deny']
-  return ['Auto', 'Manual', 'ChangeRequest', 'Deny']
+export function approvalActionsForKindOperation(kind: string, _operation: AgentSessionApprovalOperation): AgentSessionApprovalAction[] {
+  if (kind === 'HelmRelease') return ['Deny']
+  return ['Auto', 'Manual', 'Deny']
 }
 
 export interface ApprovalRow {
-  kind: string
-  /** Existing KindApprovalRule.Kind spelling; qualified when the version is known. */
-  ruleKind: string
   apiVersion?: string
+  ruleKind: string
   group: string
-  operation: AgentSessionApprovalOperation
+  kind: string
+  operation: string
   label: string
-  /** Undefined means the row follows the administrator default (inherited). */
   action?: AgentSessionApprovalAction
   actions: AgentSessionApprovalAction[]
+}
+
+export function approvalOperationForPermission(
+  row: Pick<ApprovalRow, 'group' | 'kind' | 'operation'>,
+): AgentSessionApprovalOperation | undefined {
+  if (['get', 'list', 'events', 'logs', 'render', 'validate', 'chart_versions'].includes(row.operation)) return undefined
+  if (Object.prototype.hasOwnProperty.call(SESSION_APPROVAL_OPERATION_LABELS, row.operation)) {
+    return row.operation as AgentSessionApprovalOperation
+  }
+  if (row.group === 'app.kubecube.io' && row.kind === 'AgentEnvironment') {
+    if (row.operation === 'file_write') return 'file_write'
+    if (row.operation === 'file_list' || row.operation === 'file_read') return 'file_read'
+    if (row.operation === 'shell_exec') return 'shell'
+    if (['process_start', 'process_stop', 'middleware_query', 'env_expose'].includes(row.operation)) return 'update'
+    if (row.operation === 'middleware_reset_seed') return 'reset'
+    if (row.operation.startsWith('browser_')) return 'browser'
+  }
+  return undefined
 }
 
 export function approvalRuleKind(ref: PermissionKindRef, refs: readonly PermissionKindRef[], rules: AgentSessionKindRule[]): string {
@@ -825,37 +851,26 @@ export function approvalRuleKind(ref: PermissionKindRef, refs: readonly Permissi
     qualified &&
     (refs.some((other) => other.kind === ref.kind && other.group !== ref.group) ||
       rules.some((rule) => rule.kind === qualified) ||
-      !PERMISSION_KIND_API_VERSIONS[ref.kind])
+      !PERMISSION_KIND_API_VERSIONS[ref.kind] ||
+      ref.group !== groupOfApiVersion(PERMISSION_KIND_API_VERSIONS[ref.kind]))
   )
     return qualified
   return ref.kind
 }
 
-export function approvalRows(draft: SessionWizardDraft, discoveredKinds?: readonly string[]): ApprovalRow[] {
-  const rows: ApprovalRow[] = []
-  const refs = permissionKindRefsForDraft(draft, discoveredKinds)
-  for (const ref of refs) {
-    const kind = ref.kind
-    if (kind === 'ProjectRepo' && !draft.tools.some((tool) => tool.startsWith('project_'))) continue
-    if (kind === 'ApplicationBlueprint' && !draft.tools.some((tool) => tool.startsWith('app_') && !tool.startsWith('app_env_'))) continue
-    if (kind === 'ApplicationEnvironment' && !draft.tools.some((tool) => tool.startsWith('app_env_'))) continue
-    if (kind === 'PipelineRun' && !draft.tools.includes('pipeline_run_cancel')) continue
-    const ruleKind = approvalRuleKind(ref, refs, draft.kindRules)
-    for (const operation of operationsForApprovalKind(ref.kind)) {
-      if (kind === 'AgentEnvironment' && draft.level === 'ResourceGroup' && (operation === 'create' || operation === 'update')) continue
-      rows.push({
-        kind,
-        ruleKind,
-        ...(ref.apiVersion ? { apiVersion: ref.apiVersion } : {}),
-        group: ref.group,
-        operation,
-        label: SESSION_APPROVAL_OPERATION_LABELS[operation] || operation,
-        action: kind === 'HelmRelease' && operation === 'install' ? 'Deny' : effectiveKindAction(draft, ruleKind, operation),
-        actions: approvalActionsForKindOperation(kind, operation),
-      })
+export function approvalRows(draft: SessionWizardDraft, discoveredKinds?: readonly (string | PermissionKindRef)[]): ApprovalRow[] {
+  const rows = permissionRowsForDraft(draft, discoveredKinds)
+  return rows.map((row) => {
+    const operation = approvalOperationForPermission(row)
+    const ruleKind = approvalRuleKind(row, rows, draft.kindRules)
+    const actions = operation ? approvalActionsForKindOperation(row.group === 'helm.sh' ? row.kind : ruleKind, operation) : []
+    return {
+      ...row,
+      ruleKind,
+      actions,
+      action: operation ? (actions.length === 1 ? actions[0] : effectiveKindAction(draft, ruleKind, operation)) : undefined,
     }
-  }
-  return rows
+  })
 }
 
 export function effectiveKindAction(
@@ -1111,10 +1126,10 @@ export function ordinaryAgentEnvPreviewMatches(
 ): boolean {
   if (spec.agentEnvGateway) return true
   const nativeTools = (spec.tools || []).filter(isAgentEnvNativeTool)
-  const selected = spec.selection?.resources?.filter((r) => r.kind === 'AgentEnvironment') || []
+  const selected = spec.selection?.resources?.filter((r) => isSpecialTarget(r, 'AgentEnvironment')) || []
   if (!nativeTools.length && !selected.length) return true
   if (!preview?.tools || preview.truncated) return false
-  const actual = preview.selection?.resources?.filter((r) => r.kind === 'AgentEnvironment') || []
+  const actual = preview.selection?.resources?.filter((r) => isSpecialTarget(r, 'AgentEnvironment')) || []
   if (selected.length !== actual.length || (selected.length > 1 && spec.scope?.kind !== 'ResourceGroup')) return false
   if (
     selected.length &&
@@ -1226,9 +1241,7 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
     capabilities: ['kubernetes', 'sandbox'],
     environmentCapabilities: [],
     tools: [...READ_TOOLS, ...RECEIPT_TOOLS, 'sandbox_apply', 'sandbox_rollback', 'run_smoke_test', 'destroy_sandbox', 'propose_change'],
-    approval: {
-      kindRules: [...denyDeleteRules(['Deployment', 'StatefulSet', 'DaemonSet']), { kind: 'Pod', operations: ['exec'], action: 'Deny' }],
-    },
+    approval: {},
   },
   {
     id: 'environment',
@@ -1272,20 +1285,14 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
       return msg('Helm 管理')
     },
     get description() {
-      return msg('查询与渲染所选 Release；升级、回滚与卸载按变更单审批；安装默认不可用。')
+      return msg('查询与渲染所选 Release，升级、回滚与卸载遵循会话审批策略。')
     },
     levels: ['ResourceGroup'],
     selectionMode: 'Explicit',
     capabilities: ['helm'],
     environmentCapabilities: [],
     tools: [...CONTROL_TOOLS, ...HELM_TOOLS],
-    approval: {
-      defaultAction: 'Deny',
-      kindRules: [
-        { kind: 'HelmRelease', operations: ['upgrade', 'rollback', 'uninstall'], action: 'ChangeRequest' },
-        { kind: 'HelmRelease', operations: ['install'], action: 'Deny' },
-      ],
-    },
+    approval: {},
     target: 'helm',
   },
   {
@@ -1422,13 +1429,15 @@ export function emptySessionWizardDraft(seed: SessionWizardSeed = {}): SessionWi
   const environmentTargets =
     seed.environmentTargets?.length || quickConfig !== 'environment'
       ? seed.environmentTargets || []
-      : seedResources.filter((resource) => resource.kind === 'AgentEnvironment')
+      : seedResources.filter((resource) => isSpecialTarget(resource, 'AgentEnvironment'))
   const helmTargets =
-    quickConfig === 'helm' && !seed.environmentTargets?.length ? seedResources.filter((resource) => resource.kind === 'HelmRelease') : []
+    quickConfig === 'helm' && !seed.environmentTargets?.length
+      ? seedResources.filter((resource) => isSpecialTarget(resource, 'HelmRelease'))
+      : []
   const otherResources = seedResources.filter(
     (resource) =>
-      !(quickConfig === 'environment' && resource.kind === 'AgentEnvironment') &&
-      !(quickConfig === 'helm' && resource.kind === 'HelmRelease'),
+      !(quickConfig === 'environment' && isSpecialTarget(resource, 'AgentEnvironment')) &&
+      !(quickConfig === 'helm' && isSpecialTarget(resource, 'HelmRelease')),
   )
   const base: SessionWizardDraft = {
     name: seed.name || '',
@@ -1502,9 +1511,11 @@ export function draftFromSession(session: AgentSessionUnified): SessionWizardDra
     namespace: session.spec.groupRef?.namespace,
   }
   const selectionResources = session.spec.selection?.resources || []
-  const environmentTargets = selectionResources.filter((resource) => resource.kind === 'AgentEnvironment')
-  const helmTargets = selectionResources.filter((resource) => resource.kind === 'HelmRelease')
-  const otherResources = selectionResources.filter((resource) => resource.kind !== 'AgentEnvironment' && resource.kind !== 'HelmRelease')
+  const environmentTargets = selectionResources.filter((resource) => isSpecialTarget(resource, 'AgentEnvironment'))
+  const helmTargets = selectionResources.filter((resource) => isSpecialTarget(resource, 'HelmRelease'))
+  const otherResources = selectionResources.filter(
+    (resource) => !isSpecialTarget(resource, 'AgentEnvironment') && !isSpecialTarget(resource, 'HelmRelease'),
+  )
   const quickConfig = inferQuickConfig(session)
   const draft: SessionWizardDraft = {
     name: session.metadata.name,
@@ -1532,7 +1543,8 @@ export function draftFromSession(session: AgentSessionUnified): SessionWizardDra
     agentEnvGateway: session.spec.agentEnvGateway && { ...session.spec.agentEnvGateway, tools: [...session.spec.agentEnvGateway.tools] },
     // A stored session without `defaultAction` inherits the administrator's,
     // so the draft keeps `undefined` instead of inventing an explicit Manual.
-    approvalDefault: session.spec.approval?.defaultAction,
+    approvalDefault:
+      session.spec.approval?.defaultAction === 'ChangeRequest' && quickConfig !== 'helm' ? 'Manual' : session.spec.approval?.defaultAction,
     decisionTimeout: session.spec.approval?.decisionTimeout || '',
     kindRules: (session.spec.approval?.kindRules || []).map((rule) => ({
       ...rule,
@@ -1788,6 +1800,17 @@ export function buildUnifiedSpec(draft: SessionWizardDraft, user: string): Agent
         : { mode: 'All' as const }
   const ttl = draft.ttl.trim()
   const sandboxEnabled = scoped.sandboxEnabled
+  const externalRead = selection.mode === 'Explicit' && selection.resources.length > 0
+  const sandboxTools: AgentTool[] = [
+    ...RECEIPT_TOOLS,
+    'sandbox_apply',
+    'sandbox_rollback',
+    'run_smoke_test',
+    'destroy_sandbox',
+    'propose_change',
+    'validate_change',
+  ]
+  if (externalRead) sandboxTools.push('get_resource', 'list_resources', 'get_events', 'get_logs', 'list_group_resources', 'render_member')
   return {
     owner: { user, ...(draft.client.trim() ? { client: draft.client.trim() } : {}) },
     scope: scopeForDraft(draft),
@@ -1795,9 +1818,9 @@ export function buildUnifiedSpec(draft: SessionWizardDraft, user: string): Agent
     capabilities: scoped.capabilities.filter((c) => sandboxEnabled || c !== 'sandbox'),
     ...(draft.agentEnvGateway ? { agentEnvGateway: { ...draft.agentEnvGateway, tools: [...draft.agentEnvGateway.tools] } } : {}),
     ...(scoped.environmentCapabilities.length ? { environmentCapabilities: [...scoped.environmentCapabilities] } : {}),
-    tools: scoped.tools.filter((t) => sandboxEnabled || AGENT_TOOL_CAPABILITY[t] !== 'sandbox'),
-    ...(approval ? { approval } : {}),
-    ...(draft.permissions !== undefined ? { permissions: copySessionPermissions(draft.permissions) } : {}),
+    tools: sandboxEnabled ? sandboxTools : scoped.tools.filter((t) => t !== 'propose_change' && AGENT_TOOL_CAPABILITY[t] !== 'sandbox'),
+    ...(!sandboxEnabled && approval ? { approval } : {}),
+    ...(!sandboxEnabled && draft.permissions !== undefined ? { permissions: copySessionPermissions(draft.permissions) } : {}),
     sandbox: { enabled: sandboxEnabled, ...(sandboxEnabled && draft.sandboxTtl.trim() ? { ttl: draft.sandboxTtl.trim() } : {}) },
     ...(ttl ? { ttl } : {}),
   }

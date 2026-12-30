@@ -30,7 +30,7 @@ async function openSessions(page: Page) {
 }
 
 async function openWizard(page: Page) {
-  await page.locator('[data-test="open-session-wizard"]').click()
+  await page.locator('[data-test="create-session"]').click()
   const dialog = page.getByRole('dialog', { name: /新建会话/ })
   await expect(dialog).toBeVisible()
   await expect(dialog.locator('[data-test="wizard-step-scope"]')).toBeVisible()
@@ -82,6 +82,49 @@ async function chooseSelectOption(page: Page, field: string, text: string) {
   await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: text }).first().click()
 }
 
+// Existing scoped sessions can still be cloned with their original presets.
+// Seed only the two source kinds missing from the in-browser mock catalogue.
+async function cloneGroupSession(page: Page, preset: 'sandbox' | 'helm' | 'environment') {
+  const source = preset === 'environment' ? 'sess-group-env-dev' : 'source-' + preset
+  if (preset !== 'environment') {
+    await page.evaluate(
+      async ({ preset, source }) => {
+        const fixturePath = '/src/api/mock/fixtures.ts'
+        const domainPath = '/src/domain/agent-session-unified.ts'
+        const { agentUnifiedSessions, resourceGroups } = await import(/* @vite-ignore */ fixturePath)
+        const { emptySessionWizardDraft, buildUnifiedSpec } = await import(/* @vite-ignore */ domainPath)
+        const group = resourceGroups[0]
+        const { name, namespace, uid } = group.spec.helmBindings[0]
+        const draft = emptySessionWizardDraft({
+          level: 'ResourceGroup',
+          group: { ...group.metadata, cluster: group.spec.cluster },
+          ttl: '2h',
+          quickConfig: preset,
+          selectionResources: preset === 'helm' ? [{ kind: 'HelmRelease', apiVersion: 'helm.sh/v3', name, namespace, uid }] : [],
+        })
+        agentUnifiedSessions.push({
+          apiVersion: 'app.kubecube.io/v1',
+          kind: 'AgentSession',
+          metadata: { name: source, namespace: group.metadata.namespace, uid: source + '-uid' },
+          spec: buildUnifiedSpec(draft, 'admin'),
+          status: { phase: 'Ready' },
+        })
+      },
+      { preset, source },
+    )
+    await page
+      .locator('[data-test="agent-sessions-management"]')
+      .getByRole('button', { name: /刷\s*新/ })
+      .click()
+  }
+  await sessionRow(page, source).locator(`[data-test="session-more-${source}"]`).click()
+  await page.locator(`[data-test="session-clone-${source}"]`).click()
+  const dialog = page.getByRole('dialog', { name: /克隆会话/ })
+  await expect(dialog.locator('[data-test="wizard-step-scope"]')).toBeVisible()
+  await expect(dialog.locator('[data-test="wizard-group"]')).toContainText('在线商城')
+  return dialog
+}
+
 test('login lands on three-level session management and creates a tenant read-only session through the wizard', async ({ page }) => {
   await openSessions(page)
   await expect(sessionRow(page, 'sess-tenant-inspect')).toContainText('租户级 · digital-retail')
@@ -104,11 +147,15 @@ test('login lands on three-level session management and creates a tenant read-on
   // Positive: tenant quick configs exclude environment/Helm/sandbox shortcuts.
   await expect(dialog.locator('[data-test="wizard-step-scenario"]')).toBeVisible()
   await expect(dialog.locator('[data-test="wizard-quick-inspect"]')).toBeVisible()
-  await expect(dialog.locator('[data-test="wizard-quick-change"]')).toBeVisible()
+  await expect(dialog.locator('[data-test="wizard-quick-operate"]')).toBeVisible()
   await expect(dialog.locator('[data-test="wizard-quick-environment"]')).toHaveCount(0)
+  await expect(dialog.locator('[data-test="wizard-quick-helm"]')).toHaveCount(0)
+  await expect(dialog.locator('[data-test="wizard-quick-sandbox"]')).toHaveCount(0)
   await dialog.locator('[data-test="wizard-next"]').click()
 
   await expect(dialog.locator('[data-test="wizard-step-config"]')).toBeVisible()
+  await expect(dialog.locator('[data-test="wizard-approval-default"]')).toContainText('继承管理员默认')
+  await chooseSelectOption(page, 'wizard-approval-default', '禁止')
   await expect(dialog.locator('[data-test="wizard-approval-default"]')).toContainText('禁止')
   await dialog.locator('[data-test="wizard-next"]').click()
 
@@ -144,7 +191,7 @@ test('permanent sessions respect group limits and keep sandbox lifetimes separat
     delete group.spec.agent.maxSessionTTL
     resourceGroups.push(group)
   })
-  const dialog = await openWizard(page)
+  let dialog = await openWizard(page)
   await dialog.locator('[data-test="wizard-name"]').fill('e2e-permanent')
   await chooseSelectOption(page, 'wizard-group', '在线商城')
   await dialog.locator('[data-test="wizard-level"]').getByText('租户级', { exact: true }).click()
@@ -156,10 +203,15 @@ test('permanent sessions respect group limits and keep sandbox lifetimes separat
   await expect(options.filter({ hasText: '2 小时' })).toBeVisible()
   await expect(options.filter({ hasText: '永久' })).toHaveCount(0)
   await options.filter({ hasText: '2 小时' }).click()
+  await expect(dialog.locator('[data-test="wizard-next"]')).toBeEnabled()
+  await dialog.getByRole('button', { name: /取\s*消/ }).click()
+  await expect(dialog).toBeHidden()
+  dialog = await cloneGroupSession(page, 'sandbox')
+  await dialog.locator('[data-test="wizard-name"]').fill('e2e-permanent')
   await chooseSelectOption(page, 'wizard-group', '没有时长上限')
   await chooseSelectOption(page, 'wizard-ttl', '永久')
   await dialog.locator('[data-test="wizard-next"]').click()
-  await dialog.locator('[data-test="wizard-quick-sandbox"]').click()
+  await expect(dialog.locator('[data-test="wizard-quick-sandbox"]')).toHaveAttribute('aria-pressed', 'true')
   await dialog.locator('[data-test="wizard-next"]').click()
   await dialog.locator('[data-test="wizard-sandbox-ttl"]').click()
   await expect(options.filter({ hasText: '永久' })).toHaveCount(0)
@@ -196,7 +248,7 @@ test('editing an active session can select permanent then explicitly restore the
   expect((await mockSessionSpec(page, name)).ttl).toBeUndefined()
 })
 
-test('the project quick configuration records manual approval defaults for modification requests', async ({ page }) => {
+test('a custom project session records manual approval for modification requests without direct writes', async ({ page }) => {
   await openSessions(page)
   const dialog = await openWizard(page)
   await dialog.locator('[data-test="wizard-name"]').fill('e2e-project-change')
@@ -206,11 +258,18 @@ test('the project quick configuration records manual approval defaults for modif
   await dialog.locator('[data-test="wizard-next"]').click()
 
   await expect(dialog.locator('[data-test="wizard-step-scenario"]')).toBeVisible()
-  await dialog.locator('[data-test="wizard-quick-change"]').click()
-  await expect(dialog.locator('[data-test="wizard-quick-change"]')).toHaveAttribute('aria-pressed', 'true')
+  await dialog.locator('[data-test="wizard-quick-custom"]').click()
+  await expect(dialog.locator('[data-test="wizard-quick-custom"]')).toHaveAttribute('aria-pressed', 'true')
   await dialog.locator('[data-test="wizard-next"]').click()
 
   await expect(dialog.locator('[data-test="wizard-step-config"]')).toBeVisible()
+  const tools = dialog.getByRole('combobox', { name: '会话工具清单' })
+  for (const tool of ['request_scale_workload', 'request_restart_workload']) {
+    await tools.fill(tool)
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').getByText(tool, { exact: true }).click()
+  }
+  await tools.press('Escape')
+  await chooseSelectOption(page, 'wizard-approval-default', '人工审批')
   await expect(dialog.locator('[data-test="wizard-approval-default"]')).toContainText('人工审批')
   await dialog.locator('[data-test="wizard-next"]').click()
 
@@ -230,22 +289,24 @@ test('the project quick configuration records manual approval defaults for modif
   expect(spec.approval?.defaultAction).toBe('Manual')
   expect(spec.tools).toContain('request_scale_workload')
   expect(spec.tools).toContain('request_restart_workload')
+  for (const tool of ['resource_apply', 'resource_delete', 'pod_exec']) expect(spec.tools).not.toContain(tool)
 })
 
-test('the environment quick configuration requires a target and records only the selected environment and capabilities', async ({
-  page,
-}) => {
+test('cloning an environment session requires a target and records only the selected environment and capabilities', async ({ page }) => {
   await openSessions(page)
-  const dialog = await openWizard(page)
+  const dialog = await cloneGroupSession(page, 'environment')
   await dialog.locator('[data-test="wizard-name"]').fill('e2e-group-env-dev')
-  await chooseSelectOption(page, 'wizard-group', '在线商城')
+  await expect(dialog.locator('[data-test="wizard-step-problem"]')).toContainText('有效期超过资源组上限')
+  await chooseSelectOption(page, 'wizard-ttl', '2 小时')
   await dialog.locator('[data-test="wizard-next"]').click()
 
   await expect(dialog.locator('[data-test="wizard-step-scenario"]')).toBeVisible()
-  await dialog.locator('[data-test="wizard-quick-environment"]').click()
+  await expect(dialog.locator('[data-test="wizard-quick-environment"]')).toHaveAttribute('aria-pressed', 'true')
   await expect(dialog.locator('[data-test="wizard-environment-targets"]')).toBeVisible()
 
   // Negative: environment development cannot advance without an environment.
+  await chooseSelectOption(page, 'wizard-environment-select', '在线商城生产环境')
+  await dialog.locator('[data-test="wizard-environment-targets"] strong').click()
   await expect(dialog.locator('[data-test="wizard-step-problem"]')).toContainText('请至少选择一个智能体环境')
   await expect(dialog.locator('[data-test="wizard-next"]')).toBeDisabled()
   await chooseSelectOption(page, 'wizard-environment-select', '在线商城生产环境')
@@ -307,18 +368,19 @@ test('the wizard keeps the dialog open and surfaces the server error when a sess
   await expect(dialog).toBeVisible()
   await expect(sessionRow(page, 'sess-tenant-inspect')).toHaveCount(1)
 })
-test('the Helm quick configuration requires a Release and records change-request approval for Helm writes', async ({ page }) => {
+test('cloning a Helm session requires a Release and records change-request approval for Helm writes', async ({ page }) => {
   await openSessions(page)
-  const dialog = await openWizard(page)
+  const dialog = await cloneGroupSession(page, 'helm')
   await dialog.locator('[data-test="wizard-name"]').fill('e2e-group-helm')
-  await chooseSelectOption(page, 'wizard-group', '在线商城')
   await dialog.locator('[data-test="wizard-next"]').click()
 
   await expect(dialog.locator('[data-test="wizard-step-scenario"]')).toBeVisible()
-  await dialog.locator('[data-test="wizard-quick-helm"]').click()
+  await expect(dialog.locator('[data-test="wizard-quick-helm"]')).toHaveAttribute('aria-pressed', 'true')
   await expect(dialog.locator('[data-test="wizard-helm-targets"]')).toBeVisible()
 
   // Negative: Helm management cannot advance without a selected Release.
+  await chooseSelectOption(page, 'wizard-helm-select', 'shop-web-release')
+  await dialog.locator('[data-test="wizard-helm-targets"] strong').click()
   await expect(dialog.locator('[data-test="wizard-step-problem"]')).toContainText('请至少选择一个 Helm Release')
   await expect(dialog.locator('[data-test="wizard-next"]')).toBeDisabled()
   await chooseSelectOption(page, 'wizard-helm-select', 'shop-web-release')
@@ -466,10 +528,15 @@ test('the everyday operations quick configuration distinguishes auto, manual and
   await dialog.locator('[data-test="wizard-next"]').click()
 
   await expect(dialog.locator('[data-test="wizard-step-config"]')).toBeVisible()
+  await expect(dialog.locator('[data-test="wizard-approval-default"]')).toContainText('继承管理员默认')
+  const kinds = dialog.locator('[data-test="wizard-kind-nav"]')
+  await kinds.getByRole('button', { name: 'Pod', exact: true }).click()
+  await expect(dialog.locator('[data-test="wizard-approval-Pod-exec"]')).toContainText('继承管理员')
+  await chooseSelectOption(page, 'wizard-approval-default', '人工审批')
   await expect(dialog.locator('[data-test="wizard-approval-default"]')).toContainText('人工审批')
+  await kinds.getByRole('button', { name: 'Deployment', exact: true }).click()
   await expect(dialog.locator('[data-test="wizard-approval-Deployment-scale"]')).toContainText('免审批')
   await expect(dialog.locator('[data-test="wizard-approval-Deployment-delete"]')).toContainText('禁止')
-  await expect(dialog.locator('[data-test="wizard-approval-Pod-exec"]')).toContainText('继承管理员')
   await dialog.locator('[data-test="wizard-next"]').click()
 
   await expect(dialog.locator('[data-test="wizard-step-preview"]')).toBeVisible()

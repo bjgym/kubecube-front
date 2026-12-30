@@ -143,7 +143,9 @@ function ChangeRequestDetail({ change }: { change: AgentChangeRequest }) {
           {
             key: 'approvers',
             label: msg('审批进度'),
-            children: `${change.status?.approvals?.length || 0} / ${change.status?.requiredApprovers ?? 2}`,
+            children: change.spec.changeSet?.sandboxUID
+              ? change.status?.approvalSnapshot?.finalApprovers?.join('、') || change.status?.requester
+              : `${change.status?.approvals?.length || 0} / ${change.status?.requiredApprovers ?? 2}`,
           },
           { key: 'requester', label: msg('发起会话'), children: change.spec.sessionRef?.name || '—' },
         ]}
@@ -364,7 +366,10 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
               title: msg('审批'),
               key: 'approvals',
               width: 80,
-              render: (_, record) => `${record.status?.approvals?.length || 0} / ${record.status?.requiredApprovers ?? 2}`,
+              render: (_, record) =>
+                record.spec.changeSet?.sandboxUID
+                  ? record.status?.approvalSnapshot?.finalApprovers?.join('、') || record.status?.requester
+                  : `${record.status?.approvals?.length || 0} / ${record.status?.requiredApprovers ?? 2}`,
             },
             { title: msg('创建时间'), key: 'created', width: 150, render: (_, record) => formatDate(record.metadata.creationTimestamp) },
             {
@@ -394,7 +399,7 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
                         type="link"
                         danger
                         data-test={`reject-${record.metadata.name}`}
-                        disabled={busy}
+                        disabled={busy || record.canApprove === false}
                         onClick={() => {
                           setRejectTarget(record)
                           setRejectReason('')

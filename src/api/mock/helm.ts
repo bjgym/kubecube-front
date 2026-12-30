@@ -6,7 +6,6 @@ import type {
   Member,
   Operation,
   Permissions,
-  Policy,
   Release,
   RepoInput,
   Repository,
@@ -60,26 +59,9 @@ const fixtures: Repository[] = [
   },
 ]
 const repositories = fixtures.map((r) => ({ ...r }))
-let policy: Policy = { requireApproval: false, protectedNamespaces: ['prod', 'production', '*-prod'] }
-function approval(namespace: string) {
-  return (
-    flag('helm-approval') ||
-    policy.requireApproval ||
-    policy.protectedNamespaces.some((p) => new RegExp('^' + p.replaceAll('*', '.*') + '$').test(namespace))
-  )
-}
 
 async function adminResource(path: string[], method: string, body: unknown, fail: Fail) {
   const [, resource, name, command] = path
-  if (resource === 'policy') {
-    if (method === 'PUT') {
-      const input = body as Policy
-      if (!Array.isArray(input.protectedNamespaces) || input.protectedNamespaces.some((p) => !/^[a-z0-9*-]+$/.test(p)))
-        return fail(400, '空间规则只支持名称与 * 通配符')
-      policy = input
-    }
-    return policy
-  }
   if (resource !== 'repositories') return fail(404, '未知管理操作')
   if (!name && method === 'GET') return { items: repositories }
   const input = body as RepoInput
@@ -298,28 +280,6 @@ function seed(cluster: string, namespace: string, fail: Fail): Space {
       { ...release(name, namespace, 1, source, source.values!, now(840)), source: undefined, sourceValues: undefined, owner },
     ])
   }
-  const id = nextID(),
-    name = 'cart-preview'
-  space.changes.set(id, {
-    id,
-    name,
-    cluster,
-    namespace,
-    action: 'install',
-    requester: 'demo-project',
-    status: 'pending',
-    revision: 0,
-    source: web.selection,
-    approval: true,
-    created: now(30),
-    updated: now(30),
-    plan: {
-      digest: 'sha256:' + 'c'.repeat(64),
-      version: web.selection.version!,
-      changes: members(name, namespace, 2).map((m) => ({ kind: m.kind, name, action: 'add' })),
-      after: web.values,
-    },
-  })
   return space
 }
 
@@ -342,7 +302,6 @@ export function mockHelm(url: string, method: string, params: Values, body: unkn
     admin,
     write: values && !flag('deny-helm-write'),
     values,
-    approve: values && (admin || user === 'demo-reviewer'),
   }
   const key = JSON.stringify([cluster, tenant, project, namespace])
   const space = spaces.get(key) ?? seed(cluster, namespace, fail)
@@ -387,7 +346,6 @@ export function mockHelm(url: string, method: string, params: Values, body: unkn
         requester: user,
         revision: current.revision,
         source: current.source,
-        approval: false,
         status: 'succeeded',
         created: now(),
         updated: now(),
@@ -461,7 +419,6 @@ export function mockHelm(url: string, method: string, params: Values, body: unkn
       action,
       source,
       previousSource: current?.source,
-      approval: removing || approval(namespace),
       revision: current?.revision ?? 0,
       targetRevision: op.targetRevision,
       created: now(),
@@ -483,12 +440,6 @@ export function mockHelm(url: string, method: string, params: Values, body: unkn
     if (!command && method === 'GET') return changeSummary(item, permissions)
     if (method !== 'POST') return fail(405, '不支持此操作')
     const decision = body as Decision
-    if (command === 'approve' || command === 'reject') {
-      if (!permissions.approve || item.requester === user) return forbidden()
-      if (item.status !== 'pending') return fail(409, '变更不在待审批状态')
-      if (command === 'reject' && !decision.comment?.trim()) return fail(400, '请填写拒绝原因')
-      return save({ ...item, reviewer: user, comment: decision.comment, status: command === 'approve' ? 'approved' : 'rejected' })
-    }
     if (!permissions.write) return forbidden()
     const c = { ...item }
     if (command === 'submit') {
@@ -497,8 +448,7 @@ export function mockHelm(url: string, method: string, params: Values, body: unkn
         return fail(409, '请重新预览后再提交')
       if (c.action === 'uninstall' && decision.confirm !== c.name) return fail(400, '请输入实例名确认卸载')
       c.note = decision.note
-      if (c.approval || approval(namespace)) return save({ ...c, approval: true, status: 'pending' })
-    } else if (command !== 'execute' || c.status !== 'approved') return fail(409, '当前变更不可执行')
+    } else return fail(409, '当前变更不可执行')
     const rows = history.get(c.name) ?? []
     const current = rows[0]
     if ((current?.revision ?? 0) !== c.revision || (current && current.owner !== 'workspace'))

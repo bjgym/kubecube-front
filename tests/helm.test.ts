@@ -55,15 +55,15 @@ describe('Helm console', () => {
     ctx.plugins.declare([{ name: 'kubecube-helm', label: 'Helm 管理', plugin: helmPlugin, core: false }])
     await ctx.plugins.mountAll()
     const menu = ctx.ui.list('nav.menu')
-    expect(menu.filter((x) => x.parentId === 'workspace-helm').map((x) => x.path)).toEqual([paths.releases, paths.charts, paths.changes])
-    expect(menu.filter((x) => x.parentId === 'platform-helm').map((x) => x.path)).toEqual([paths.repositories, paths.policy])
+    expect(menu.filter((x) => x.parentId === 'ctrl-baseline' && x.id.includes('helm')).map((x) => x.path)).toEqual([paths.releases])
+    expect(menu.some((x) => x.id === 'platform-helm')).toBe(false)
     for (const path of Object.values(paths)) {
       const workspace = path.startsWith('/control/')
       expect(ctx.ui.list('page').find((x) => x.path === path)).toMatchObject({
         area: workspace ? 'workspace' : 'platform',
         showScope: workspace,
       })
-      expect(ctx.policy.canAccessPath(path)).toBe(workspace)
+      expect(ctx.policy.canAccessPath(path)).toBe(path !== paths.repositories)
     }
     expect(ctx.router.redirectTarget('/control/helm')).toEqual(paths.releases)
     await ctx.plugins.deactivate('kubecube-helm')
@@ -130,7 +130,7 @@ describe('Helm console', () => {
         data: { name: 'checkout', action: 'upgrade', revision: 2, uid: release.uid, source },
       }),
     )
-    await helmApi.decide(scope, 'abc', 'submit', { digest: 'abcdef' })
+    await helmApi.submit(scope, 'abc', { digest: 'abcdef' })
     expect(request).toHaveBeenLastCalledWith(
       expect.objectContaining({ url: '/api/v1/cube/helm/changes/abc/submit', params: scope, data: { digest: 'abcdef' } }),
     )

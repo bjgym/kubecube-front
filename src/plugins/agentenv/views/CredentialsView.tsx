@@ -746,7 +746,7 @@ export function CredentialsView({
               }
             >
               <Typography.Paragraph type="secondary">
-                {msg('供本地 Claude Code、Cursor、Codex、Antigravity 和 CI 流水线访问跨环境 MCP 网关。')}
+                {msg('供本地 dsh、Claude Code、Cursor、Codex、Antigravity 和 CI 流水线访问跨环境 MCP 网关。')}
               </Typography.Paragraph>
               <StateBlock
                 loading={gatewayTokens.isLoading}

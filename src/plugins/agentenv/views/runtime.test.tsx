@@ -621,7 +621,7 @@ it('keeps the repository editor when switching from a preset template back to no
   expect(screen.getByRole('button', { name: '移除仓库' })).toBeTruthy()
 })
 
-it('renders the environments table with a narrower environment column and 1100px scroll width', async () => {
+it('keeps the 160px environment column and allocates 1180px for the table with Cloud IDE actions', async () => {
   const empty = vi.fn().mockResolvedValue({ items: [], total: 0 })
   const environment = {
     id: 'env-table',
@@ -633,6 +633,15 @@ it('renders the environments table with a narrower environment column and 1100px
   }
   const api = {
     listEnvironments: vi.fn().mockResolvedValue({ items: [environment], total: 1 }),
+    getEnvironmentIDE: vi.fn().mockResolvedValue({
+      provider: 'vscode',
+      supported_providers: ['vscode'],
+      status: 'stopped',
+      workspace_layout: 'managed_v1',
+      workspace_persisted: true,
+      same_origin_allowed: true,
+      qa_locked: true,
+    }),
     listEnvTemplates: empty,
     listMiddlewareInstances: empty,
     listMiddlewareTemplates: empty,
@@ -661,7 +670,12 @@ it('renders the environments table with a narrower environment column and 1100px
   expect(colWidths).toContain(160)
   const table = container.querySelector<HTMLTableElement>('.ant-table-content table')
   expect(table).not.toBeNull()
-  expect(table!.style.width).toContain('1100')
+  expect(table!.style.width).toBe('1180px')
+  const ide = screen.getByRole('button', { name: '云端 IDE' })
+  await waitFor(() => expect(ide.hasAttribute('disabled')).toBe(false))
+  fireEvent.click(ide)
+  expect(await screen.findByText(/QA 验证锁定中/)).toBeTruthy()
+  expect(screen.getByRole('button', { name: '启动 VS Code' }).hasAttribute('disabled')).toBe(true)
 })
 
 it('opens a collapsed panel when validation fails on a hidden field', async () => {

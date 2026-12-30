@@ -56,7 +56,7 @@ export function useEnvironmentRows(context: AgentEnvContext, namespaces: string[
     }),
   })
 
-  // A stopped workspace has no runtime. A renewal keeps the workspace ID but
+  // A stopped workspace has no runtime. A restart keeps the workspace ID but
   // replaces environment_id. Names and placement namespaces are not unique.
   const instances = new Map<string, EnvironmentInstance>()
   const unverifiedRuntimes = new Set<string>()

@@ -1,3 +1,6 @@
+import { sha256 } from '@noble/hashes/sha2'
+import { bytesToHex } from '@noble/hashes/utils'
+import { stringify } from 'yaml'
 import { msg } from '@/shell/i18n/messages'
 import type { McpClientConfig } from '@/plugins/shared/McpOnboardingDialog'
 
@@ -11,6 +14,30 @@ export interface AdditionalMcpServer {
 
 export function absoluteMcpEndpoint(endpoint: string, origin: string): string {
   return new URL(endpoint, origin).toString()
+}
+
+// dsh limits tool namespaces to 32 characters. Keep long environment IDs distinct.
+function dshServerName(name: string): string {
+  if (/^[A-Za-z0-9_-]{1,32}$/.test(name)) return name
+  const prefix = name.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 19)
+  return `${prefix}-${bytesToHex(sha256(name)).slice(0, 12)}`
+}
+
+export function dshMcpPatch(servers: { serverName: string; endpoint: string; token: string }[]): string {
+  const insert = servers.map((server) => {
+    const serverName = dshServerName(server.serverName)
+    return {
+      id: `mcp-${serverName}`,
+      name: '@deepseek-ai/dsh-mcp-client',
+      config: {
+        serverName,
+        transport: 'streamable-http',
+        url: server.endpoint,
+        headers: { Authorization: `Bearer ${server.token}` },
+      },
+    }
+  })
+  return '# ~/.dsh/cordis.patch.yml\n' + stringify([{ insert }], { lineWidth: 0 })
 }
 
 /** One config generator shared by platform sessions and AgentEnv credentials. */
@@ -75,6 +102,12 @@ export function mcpClientConfigs({
   )
 
   return [
+    {
+      key: 'dsh',
+      label: 'dsh',
+      value: dshMcpPatch(servers),
+      description: msg('合并到 ~/.dsh/cordis.patch.yml，已有同名客户端时请替换原配置。配置含令牌，请勿提交到代码仓库。'),
+    },
     {
       key: 'claude',
       label: 'Claude Code',

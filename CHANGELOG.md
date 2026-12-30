@@ -1,8 +1,31 @@
 # Unreleased
 
+- MCP onboarding opens the dsh tab by default for resource sessions, platform grants and AgentEnv credentials. Merge the generated client entry into `~/.dsh/cordis.patch.yml`. Replace the matching entry after token rotation and keep the file out of version control.
+
 - Manage Helm releases from the workspace. Browse Git, HTTPS, OCI and offline charts, review changes, submit for approval, compare revisions and roll back. Platform administrators can manage repositories, project grants and namespace approval rules.
 
 - Manage AI working environments and their runtimes in a single row under 智能体环境 → 运行时实例. Choose 新建环境 to create either kind of environment. Existing AI environment bookmarks open the combined list with the same workspace selection.
+
+# v1.3.44
+
+- Keep session-based Helm permissions from v1.3.43-amd64 and the sandbox changes from v1.3.42 while restoring the Cloud IDE controls on the runtime list, workbench and details. Add English translations for the new approval settings.
+- Cube chart 1.1.122 uses `frontend:v1.3.44@sha256:520846c465314dcf4e42e3cd859389bc7f6f05ed48350966ffb4b209118952a5` for AMD64 and ARM64.
+
+# v1.3.41
+
+- Restore Cloud IDE actions in the runtime list, AI workbench and runtime details. Keep task history and open editors during in-place renewal. Allow separate IDE resets and port previews.
+- Restore keyboard focus to the workbench after starting a task so Escape still closes the dialog.
+- Cube chart 1.1.118 uses `frontend:v1.3.41@sha256:4a51fb48436b099efb1b5e7be27e9e8509d52a91e92ea17c94a5bdff0bab5fef` for AMD64 and ARM64.
+
+# v1.3.31-amd64
+
+- Chart 1.1.96 pairs this console with `agentenv:v0.1.28@sha256:bd05402e5ba66b212caa7d731565510aa2dcd643b6928d3a2a0ab13585780883` for the optional independent Cloud IDE domain.
+
+- Chart 1.1.95 keeps this console image and pairs it with `agentenv:v0.1.27@sha256:238b63567b25194afc35ee390153f570ed4bdf84a6ca0b0f75ee2163ef352208` for the Cloud IDE and formal QA lock.
+
+- Open, inspect and stop Cloud IDE from AI and general environments. Show workspace locks and provide IDE port previews, separate IDE reset and managed workspace settings.
+- Keep the active runtime visible when renewing an AI environment.
+- The Cube overlay pins `frontend:v1.3.31-amd64@sha256:2b7939f88e232d9510aa298df82c723b00ca84213051f81416beb398aaa0928e`.
 
 # v1.3.23-amd64
 

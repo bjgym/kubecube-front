@@ -27,18 +27,29 @@ import type { Terminal } from '@xterm/xterm'
 import { endpointPrimaryUrl, isReservedRuntimePort, normalizeEndpointUrl } from '../domain/baseline'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage, gitRepos } from '../domain/helpers'
+import { ideDisabledReason, ideError, ideQueryOptions } from '../domain/ide'
 import { bootstrapFailure, gatewayTypeLabel, middlewareModeLabel } from '../domain/labels'
-import type { EnvironmentGitConfig, EnvironmentInstance, EnvironmentStatus, ExposedEndpoint, ExposedEndpointStatus } from '../domain/types'
+import type {
+  EnvironmentGitConfig,
+  EnvironmentInstance,
+  EnvironmentStatus,
+  ExposedEndpoint,
+  ExposedEndpointStatus,
+  ExposeEnvironmentPayload,
+} from '../domain/types'
+import { supportsWorkspaceRevisions } from '../domain/workspace'
+import { CloudIDEControl } from './CloudIDEControl'
 import { DynamicMiddlewaresPanel } from './DynamicMiddlewaresPanel'
 import { LocalAgentConnectModal } from './LocalAgentConnectModal'
 import { StateBlock } from './StateBlock'
 import { ToolchainStatusPanel, environmentSupportsToolchain } from './ToolchainStatusPanel'
+import { WorkspacePanel } from './WorkspacePanel'
 import { Panel, PanelBody, PanelToolbar, Section, SectionTitle } from '@/shell/components/primitives.tsx'
 import { fontFamily, terminalTheme } from '@/shell/token-values.ts'
 
 type InspectorPanel = 'overview' | 'middlewares' | 'terminal' | 'novnc'
 interface ExposeFormValues {
-  target_type: string
+  target_type: ExposeEnvironmentPayload['target_type']
   target: string
   gateway_type: string
   node_port?: number
@@ -50,11 +61,13 @@ export function EnvironmentInspector({
   env,
   context,
   onClose,
+  onRetryArchive,
 }: {
   open: boolean
   env: EnvironmentInstance | null
   context: AgentEnvContext
   onClose: () => void
+  onRetryArchive?: () => Promise<boolean>
 }) {
   const msg = useMessage()
 
@@ -98,7 +111,10 @@ export function EnvironmentInspector({
     },
     onError: (error) => setExposeError(errorMessage(error)),
   })
-
+  const refreshWorkspaceRelated = () => {
+    void status.refetch()
+    void queryClient.invalidateQueries({ queryKey: ['agentenv', 'environments'] })
+  }
   const statusData = status.data
   return (
     <Drawer
@@ -166,6 +182,8 @@ export function EnvironmentInspector({
                   setExposeError('')
                   unexpose.mutate(endpointId)
                 }}
+                onWorkspaceChanged={refreshWorkspaceRelated}
+                onRetryWorkspace={onRetryArchive}
               />
             ) : null}
             {panel === 'middlewares' ? (
@@ -208,6 +226,12 @@ function endpointExternalUrls(endpoint: ExposedEndpoint): string[] {
     .filter((value): value is string => Boolean(value))
     .map(normalizeEndpointUrl)
     .filter(Boolean)
+    .filter((value) => {
+      if (endpoint.target_type !== 'ide_port') return true
+      if (!URL.canParse(value)) return false
+      const url = new URL(value)
+      return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && url.origin !== window.location.origin
+    })
   return [...new Set(values)]
 }
 
@@ -232,6 +256,9 @@ function EndpointStatusTags({ status }: { status?: ExposedEndpointStatus }) {
           <Tag color="warning">{msg('端口未监听')}</Tag>
         </Tooltip>
       )
+      break
+    case 'ide_bridge':
+      targetTag = <Tag color="success">{msg('IDE 端口已桥接')}</Tag>
       break
     case 'middleware_live':
       targetTag = <Tag color="success">{msg('中间件存活')}</Tag>
@@ -264,6 +291,8 @@ function OverviewPanel({
   onRefresh,
   onExpose,
   onUnexpose,
+  onWorkspaceChanged,
+  onRetryWorkspace,
 }: {
   context: AgentEnvContext
   status: EnvironmentStatus
@@ -278,6 +307,8 @@ function OverviewPanel({
   onRefresh: () => void
   onExpose: (values: ExposeFormValues) => void
   onUnexpose: (endpointId: string) => void
+  onWorkspaceChanged: () => void
+  onRetryWorkspace?: () => Promise<boolean>
 }) {
   const msg = useMessage()
 
@@ -286,6 +317,13 @@ function OverviewPanel({
   const repos = gitRepos(git)
   const effective = gitRepos(status.git)
   const target = Form.useWatch('target_type', form)
+  const ide = useQuery({
+    ...ideQueryOptions(context.api, status.environment.id),
+    enabled: target === 'ide_port',
+    refetchInterval: target === 'ide_port' ? 10000 : false,
+  })
+  const idePortBlocked = target === 'ide_port' && (ide.isError || ide.data?.status !== 'running' || Boolean(ideDisabledReason(ide.data)))
+  const targetLabels = { runtime_port: msg('Runtime 端口'), ide_port: msg('IDE 端口'), middleware: msg('独占中间件') }
   const dedicated = status.middlewares?.filter((item) => item.mode === 'dedicated') ?? []
   const endpointStatuses = new Map((status.endpoints ?? []).map((item) => [item.id, item]))
   const copyAddress = async (value: string) => {
@@ -304,9 +342,19 @@ function OverviewPanel({
           <PanelToolbar
             start={<SectionTitle>{msg('Runtime 与 Browser Sidecar')}</SectionTitle>}
             end={
-              <Button size="small" icon={<RefreshCw size={14} />} onClick={onRefresh}>
-                {msg('刷新')}
-              </Button>
+              <Space size={4} wrap>
+                {status.environment.runtime_enabled !== false && (
+                  <CloudIDEControl
+                    context={context}
+                    envId={status.environment.id}
+                    name={status.environment.name}
+                    disabled={status.environment.status !== 'running'}
+                  />
+                )}
+                <Button size="small" icon={<RefreshCw size={14} />} onClick={onRefresh}>
+                  {msg('刷新')}
+                </Button>
+              </Space>
             }
           />
           <PanelBody>
@@ -363,6 +411,17 @@ function OverviewPanel({
         </Panel>
       </div>
 
+      {supportsWorkspaceRevisions(context.api) ? (
+        <WorkspacePanel
+          context={context}
+          envId={status.environment.id}
+          name={status.environment.name}
+          running={status.environment.status === 'running'}
+          onChanged={onWorkspaceChanged}
+          onRetryArchive={onRetryWorkspace}
+        />
+      ) : null}
+
       {environmentSupportsToolchain(status.environment) ? <ToolchainStatusPanel context={context} envId={status.environment.id} /> : null}
 
       <Panel>
@@ -399,6 +458,21 @@ function OverviewPanel({
       <Panel>
         <PanelBody>
           <Section title={msg('外部调试与预览端口')}>
+            {target === 'ide_port' && (
+              <Alert
+                className="mb-3"
+                type={idePortBlocked ? 'warning' : 'info'}
+                showIcon
+                title={
+                  ide.error
+                    ? ideError(ide.error)
+                    : ideDisabledReason(ide.data) ||
+                      (idePortBlocked
+                        ? msg('请先启动云端 IDE，再开通 IDE 端口。')
+                        : msg('仅用于 IDE 本地终端启动的服务。停止 IDE 会撤销这些预览端口。'))
+                }
+              />
+            )}
             <Form
               form={form}
               layout="inline"
@@ -407,9 +481,10 @@ function OverviewPanel({
                 if (change.target_type) form.setFieldValue('target', undefined)
               }}
               onFinish={(values) =>
+                !idePortBlocked &&
                 Modal.confirm({
                   title: msg('开通 {{0}} 的外部访问？', status.environment.name),
-                  content: `${status.environment.cluster} / ${status.environment.namespace} · ${values.target_type === 'middleware' ? msg('独占中间件') : msg('Runtime 端口')} ${values.target} · ${values.gateway_type === 'nodeport' ? msg('集群节点端口') + ' ' + (values.node_port || msg('自动分配')) : 'Ingress ' + values.ingress_host}`,
+                  content: `${status.environment.cluster} / ${status.environment.namespace} · ${targetLabels[values.target_type]} ${values.target} · ${values.gateway_type === 'nodeport' ? msg('集群节点端口') + ' ' + (values.node_port || msg('自动分配')) : 'Ingress ' + values.ingress_host}`,
                   okText: msg('确认开通'),
                   cancelText: msg('取消'),
                   onOk: () => onExpose(values),
@@ -418,13 +493,7 @@ function OverviewPanel({
               initialValues={{ target_type: 'runtime_port', target: '5173', gateway_type: 'nodeport' }}
             >
               <Form.Item name="target_type" label={msg('目标类型')}>
-                <Select
-                  className="w-36"
-                  options={[
-                    { label: msg('Runtime 端口'), value: 'runtime_port' },
-                    { label: msg('独占中间件'), value: 'middleware' },
-                  ]}
-                />
+                <Select className="w-36" options={Object.entries(targetLabels).map(([value, label]) => ({ value, label }))} />
               </Form.Item>
               <Form.Item
                 name="target"
@@ -441,7 +510,7 @@ function OverviewPanel({
                             if (isReservedRuntimePort(port))
                               throw new Error(
                                 msg(
-                                  '端口 {{0}} 为平台保留端口，请更换其他端口（保留 18080/18081/18082/6080/5900/9222 及 28000–28999）',
+                                  '端口 {{0}} 为平台保留端口，请更换其他端口（保留 18080/18081/18082/18088/18089/6080/5900/9222 及 28000–28999）',
                                   value,
                                 ),
                               )
@@ -495,7 +564,7 @@ function OverviewPanel({
                 }
               </Form.Item>
               <Form.Item>
-                <Button type="primary" htmlType="submit" icon={<Link2 size={14} />} loading={exposeLoading}>
+                <Button type="primary" htmlType="submit" icon={<Link2 size={14} />} loading={exposeLoading} disabled={idePortBlocked}>
                   {msg('开通端口')}
                 </Button>
               </Form.Item>
@@ -510,7 +579,12 @@ function OverviewPanel({
               scroll={{ x: 1060 }}
               columns={[
                 { title: 'ID', dataIndex: 'id', width: 130, render: (value: string) => <span className="font-mono">{value}</span> },
-                { title: msg('目标'), dataIndex: 'target', width: 140 },
+                {
+                  title: msg('目标'),
+                  dataIndex: 'target',
+                  width: 140,
+                  render: (value, row) => (row.target_type === 'ide_port' ? `${targetLabels.ide_port} · ${value}` : value),
+                },
                 { title: msg('网关'), dataIndex: 'gateway_type', width: 100, render: (value: string) => gatewayTypeLabel(value) },
                 { title: msg('内部地址'), dataIndex: 'internal_host', minWidth: 180 },
                 {

@@ -175,6 +175,14 @@ export interface EnvironmentTemplate {
   toolchain?: ToolchainConfig
   runtime_class_name?: string
   workspace_pvc_name?: string
+  workspace_pvc_enabled?: boolean
+  workspace_storage_size?: string
+  workspace_storage_class?: string
+  ide_spec?: {
+    default_profile?: IDEProfile
+    idle_timeout_minutes?: number
+    resources?: Record<string, unknown>
+  }
   runtime_resources: Record<string, unknown>
   agent_cli_config: Record<string, unknown>
   env_schema: EnvironmentVariable[]
@@ -586,10 +594,54 @@ export interface MiddlewareBinding {
   created_at?: string
 }
 
+export type IDEProfile = 'light' | 'standard' | 'enhanced'
+export type WorkspaceLayout = 'managed_v1' | 'external_root' | 'ephemeral'
+
+export interface EnvironmentIDE {
+  provider: 'vscode'
+  status: 'stopped' | 'starting' | 'running' | 'stopping' | 'failed'
+  status_message?: string
+  resource_profile: IDEProfile
+  idle_timeout_minutes: number
+  proxy_path: string
+  same_origin_allowed: boolean
+  subdomain_url?: string
+  supported_providers: string[]
+  workspace_layout?: WorkspaceLayout
+  workspace_persisted: boolean
+  disabled_reason?: string
+  qa_locked: boolean
+  workspace_busy: { busy: boolean; run_id?: string } | boolean
+}
+
+export interface RuntimeProcess {
+  id: string
+  name: string
+  pid: number
+  status: string
+}
+
+export interface RuntimeProcessList {
+  items: RuntimeProcess[]
+}
+
+export interface RuntimeProcessLogs {
+  id: string
+  lines: string[]
+}
+
+export interface IDETicket {
+  auth_url: string
+  subdomain_url: string
+  expires_at: string
+}
+
 export interface EnvironmentInstance {
   id: string
   name: string
   template_id?: number
+  llm_provider_id?: number
+  llm_model?: string
   app_id?: number
   tenant?: string
   project?: string
@@ -607,6 +659,11 @@ export interface EnvironmentInstance {
   env_key?: string
   mode?: string
   runtime_enabled?: boolean
+  workspace_id?: string
+  archive_status?: string
+  archive_hold_until?: string
+  workspace_layout?: WorkspaceLayout
+  workspace_pvc_name?: string
   /** Last known toolchain summary carried by the environment list; details are queried on demand. */
   toolchain?: EnvironmentToolchain
   toolchain_state?: string
@@ -922,6 +979,8 @@ export interface MCPGatewayToken<Scope extends MCPGatewayTokenScope = 'env' | 'u
   created_at: string
   token?: string
   gateway_endpoint?: string
+  ca_cert_url?: string
+  skill_download_url?: string
   client_configs?: {
     antigravity?: unknown
     codex?: unknown
@@ -1025,6 +1084,10 @@ export interface TaskArtifact {
 }
 
 export interface E2ERun {
+  session_id?: string
+  write_mode?: 'workspace_write' | 'read_only'
+  pre_snapshot_ref?: string
+  post_snapshot_ref?: string
   id: string
   env_id: string
   trigger_user: string
@@ -1098,6 +1161,8 @@ export interface CreateEnvironmentPayload {
 
 export interface ResetPreview {
   revision: string
+  ide_available?: boolean
+  ide_active?: boolean
   repositories: { directory: string; changes: string; unavailable?: boolean }[]
   seed_aliases: string[]
   browser_enabled: boolean
@@ -1107,6 +1172,7 @@ export interface ResetPreview {
 
 export interface ResetEnvironmentPayload {
   reset_git: boolean
+  reset_ide?: boolean
   reset_middlewares: boolean
   reset_browser: boolean
   reset_hooks: string[]
@@ -1114,8 +1180,34 @@ export interface ResetEnvironmentPayload {
   preview_revision: string
 }
 
+export interface WorkspaceRevision {
+  workspace_id: string
+  revision_id: string
+  tenant?: string
+  owner_user?: string
+  trigger_kind: 'manual' | 'stop' | 'ttl' | 'pre_reset' | string
+  sha256: string
+  size_bytes: number
+  manifest_json?: unknown
+  created_at: string
+}
+
+export interface WorkspaceRevisionList {
+  items: WorkspaceRevision[]
+  enabled: boolean
+  archive_status: string
+  archive_hold_until?: string | null
+  export_available: boolean
+  warning?: string
+}
+
+export interface WorkspaceRestoreResult {
+  revision_id: string
+  backup: WorkspaceRevision
+}
+
 export interface ExposeEnvironmentPayload {
-  target_type: string
+  target_type: 'runtime_port' | 'ide_port' | 'middleware'
   target_alias_or_port: string
   gateway_type: string
   node_port?: number
@@ -1163,6 +1255,8 @@ export interface CreateLLMKeyPayload {
 }
 
 export interface StartRunPayload {
+  resume_session_id?: string
+  write_mode?: 'workspace_write' | 'read_only'
   mode?: string
   cli_name?: string
   prompt?: string

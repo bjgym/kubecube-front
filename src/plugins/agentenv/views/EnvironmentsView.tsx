@@ -17,10 +17,25 @@ import {
   Tooltip,
   message,
 } from 'antd'
-import { Boxes, ChevronDown, Eye, KeyRound, MoreHorizontal, Plus, RefreshCw, RotateCcw, Sparkles, Trash2 } from 'lucide-react'
+import {
+  Boxes,
+  ChevronDown,
+  Download,
+  Eye,
+  History,
+  KeyRound,
+  MoreHorizontal,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
+  Trash2,
+} from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { AI_ENVIRONMENT_STATE_LABEL, AI_ENVIRONMENT_STATE_TONE, UNLIMITED_TTL_SECONDS } from '@/domain/agent-environment'
 import { namespaceApi } from '@/api/cluster'
+import { stopAIEnvironment } from '@/api/agent-environment'
+import { refreshAIEnvironmentLists } from '../domain/environment-queries'
 import { ApiError } from '@/api/http'
 import { environmentAnchorUID } from '@/api/resource'
 import { agentApi } from '@/api/agent'
@@ -46,8 +61,12 @@ import { EnvironmentInspector } from '../components/EnvironmentInspector'
 import { EnvironmentResetDialog } from '../components/EnvironmentResetDialog'
 import { StateBlock } from '../components/StateBlock'
 import { StatusBadge, toneTagColor, type Tone } from '@/shell/components/feedback.tsx'
+import { CloudIDEControl } from '../components/CloudIDEControl'
+import { WorkspaceArchiveTag, WorkspaceReleaseNotice } from '../components/WorkspacePanel'
+import { WorkspaceVersionsModal } from '../components/WorkspaceVersionsModal'
 import { Card, Section } from '@/shell/components/primitives.tsx'
 import { useCompactLayout } from '@/shell/use-media-query'
+import { supportsWorkspaceRevisions, workspaceActionError, workspaceExportUrl } from '../domain/workspace'
 
 interface CreateEnvironmentForm {
   name: string
@@ -126,6 +145,7 @@ export function EnvironmentsView({
   const [activeCollapseKeys, setActiveCollapseKeys] = useState<string[]>([])
   const [resetTarget, setResetTarget] = useState<EnvironmentInstance | null>(null)
   const [inspectTarget, setInspectTarget] = useState<EnvironmentInstance | null>(null)
+  const [workspaceId, setWorkspaceId] = useState('')
   const [connectTarget, setConnectTarget] = useState<EnvironmentInstance | null>(null)
   const connectEnvironment = async (env: EnvironmentInstance) => {
     if (env.group_uid) {
@@ -202,6 +222,8 @@ export function EnvironmentsView({
 
   const environments = useEnvironmentRows(context, scopeNamespaces, allNamespaces, includeDeleted)
   const { namespaceRequired } = environments
+  const runtimeRow = (id: string) => environments.rows.find((row) => ('state' in row ? row.environment_id : row.id) === id)
+  const workspaceTarget = workspaceId ? runtimeRow(workspaceId) : undefined
   const canCreateAI = !grainRestricted && scopeNamespaces.length > 0
   const workbench = environments.aiRecords.find((record) => record.id === workbenchId && record.state === 'ready')
   const templates = useQuery({
@@ -353,14 +375,27 @@ export function EnvironmentsView({
     onError: (error) => setFormError(errorMessage(error)),
   })
   const remove = useMutation({
-    mutationFn: (id: string) => context.api.deleteEnvironment(id),
+    mutationFn: (id: string) => {
+      // A background refresh can attach an AI record while the confirmation is open.
+      const current = runtimeRow(id)
+      if (!current || 'state' in current || environments.unverifiedRuntimes.has(id)) {
+        throw new Error(msg('无法确认运行时归属，请刷新后重试'))
+      }
+      return context.api.deleteEnvironment(id)
+    },
     onSuccess: async (_, id) => {
       setRecent((prev) => (prev?.row.id === id ? null : prev))
-      await queryClient.invalidateQueries({ queryKey: ['agentenv', 'environments'] })
       void message.success(msg('环境已销毁'))
     },
-    onError: (error) => void message.error(errorMessage(error)),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['agentenv', 'environments'] }),
   })
+  const confirmRuntimeRemoval = async (id: string) => {
+    try {
+      await remove.mutateAsync(id)
+    } catch (error) {
+      void message.error(workspaceActionError(error))
+    }
+  }
   const restore = useMutation({
     mutationFn: (id: string) => context.api.restoreEnvironment(id),
     onSuccess: async (restored) => {
@@ -372,6 +407,24 @@ export function EnvironmentsView({
     },
     onError: (error) => void message.error(errorMessage(error)),
   })
+  // AI records own their runtime lifecycle, even when opened through the runtime inspector.
+  const archiveRetryFor = (id: string) => {
+    const row = runtimeRow(id)
+    if (!row || environments.unverifiedRuntimes.has(id)) return undefined
+    return async () => {
+      if ('state' in row) {
+        await stopAIEnvironment(row.id)
+        void message.success(msg('已停用 AI 工作环境'))
+        await refreshAIEnvironmentLists(queryClient, row.cluster, row.namespace)
+      } else {
+        await remove.mutateAsync(id)
+      }
+      setWorkspaceId((current) => (current === id ? '' : current))
+      setInspectTarget((current) => (current?.id === id ? null : current))
+      setResetTarget((current) => (current?.id === id ? null : current))
+      return false
+    }
+  }
 
   const renderVariable = (variable: EnvironmentVariable) => {
     if (variable.type !== 'secret' || !variable.credential_type) {
@@ -439,7 +492,13 @@ export function EnvironmentsView({
       const runtime = row.runtime
       return (
         <Space size={4} wrap className={compact ? 'max-w-full [&_.ant-space-item]:min-w-0 [&_button]:!h-10' : undefined}>
-          <AIEnvironmentActions row={row} restricted={grainRestricted} onOpen={() => setWorkbenchId(row.id)} />
+          <AIEnvironmentActions
+            key={row.environment_id || row.id}
+            row={row}
+            context={context}
+            onOpen={() => setWorkbenchId(row.id)}
+            onOpenWorkspace={() => setWorkspaceId(row.environment_id ?? '')}
+          />
           {runtime && runtime.status !== 'deleted' && (
             <Dropdown
               trigger={['click']}
@@ -459,7 +518,7 @@ export function EnvironmentsView({
       )
     }
     return (
-      <Space size={0} wrap={compact} className={compact ? '[&_button]:!h-10' : 'whitespace-nowrap'}>
+      <Space size={0} wrap className={compact ? '[&_button]:!h-10' : undefined}>
         <Button type="link" size="small" autoInsertSpace={false} icon={!compact && <Eye size={13} />} onClick={() => setInspectTarget(row)}>
           {msg('详情')}
         </Button>
@@ -495,6 +554,48 @@ export function EnvironmentsView({
           </>
         ) : (
           <>
+            {row.runtime_enabled !== false && (
+              <CloudIDEControl context={context} envId={row.id} name={row.name} disabled={row.status !== 'running'} />
+            )}
+            {row.archive_status === 'archive_failed' ? (
+              <>
+                <Button
+                  type="link"
+                  danger
+                  size="small"
+                  icon={!compact && <Download size={13} />}
+                  href={workspaceExportUrl(context.api, row.id)}
+                  download="workspace.tar.gz"
+                >
+                  {msg('急救下载')}
+                </Button>
+                <Button
+                  type="link"
+                  danger
+                  size="small"
+                  autoInsertSpace={false}
+                  disabled={environments.unverifiedRuntimes.has(row.id)}
+                  icon={!compact && <RefreshCw size={13} />}
+                  onClick={() =>
+                    modal.confirm({
+                      title: msg('重试归档并释放环境 {{0}}？', row.name),
+                      content: msg('将再次尝试归档保留的工作区；校验通过后会继续释放环境资源。若归档仍失败，将保留原工作区卷。'),
+                      okText: msg('重试'),
+                      cancelText: msg('取消'),
+                      okButtonProps: { danger: true },
+                      onOk: () => confirmRuntimeRemoval(row.id),
+                    })
+                  }
+                >
+                  {msg('重试')}
+                </Button>
+              </>
+            ) : null}
+            {row.runtime_enabled !== false && supportsWorkspaceRevisions(context.api) ? (
+              <Button type="link" size="small" icon={!compact && <History size={13} />} onClick={() => setWorkspaceId(row.id)}>
+                {msg('工作区版本')}
+              </Button>
+            ) : null}
             <Button
               type="link"
               size="small"
@@ -543,13 +644,16 @@ export function EnvironmentsView({
                             <strong>
                               {row.namespace} · {row.id}
                             </strong>
-                            <div>{msg('运行中的资源、中间件绑定和临时凭据会被清理。')}</div>
+                            <div>{msg('运行中的资源、托管工作区、中间件绑定和临时凭据会被清理。请先备份文件。')}</div>
+                            {row.runtime_enabled !== false && supportsWorkspaceRevisions(context.api) ? (
+                              <WorkspaceReleaseNotice context={context} envId={row.id} />
+                            ) : null}
                           </div>
                         ),
                         okText: msg('销毁'),
                         cancelText: msg('取消'),
                         okButtonProps: { danger: true },
-                        onOk: () => remove.mutateAsync(row.id),
+                        onOk: () => confirmRuntimeRemoval(row.id),
                       })
                     },
                   },
@@ -709,7 +813,7 @@ export function EnvironmentsView({
           size="small"
           dataSource={filtered}
           pagination={{ simple: compact, pageSize: 20, hideOnSinglePage: true }}
-          scroll={compact ? undefined : { x: 1100 }}
+          scroll={compact ? undefined : { x: 1180 }}
           rowClassName={(row) => (matchesEnvironmentId(row, selectedEnvId) ? '[&>td]:bg-brand-soft' : '')}
           columns={[
             {
@@ -745,6 +849,9 @@ export function EnvironmentsView({
                     ) : (
                       <strong>{row.name}</strong>
                     )}
+                    {row.archive_status && (row.archive_status !== 'none' || runtime?.workspace_layout === 'managed_v1') ? (
+                      <WorkspaceArchiveTag status={row.archive_status} />
+                    ) : null}
                     {'state' in row && (
                       <div className="text-xs text-ink-weak">
                         <Tag color={toneTagColor('info')}>{msg('AI 工作环境')}</Tag>
@@ -822,7 +929,7 @@ export function EnvironmentsView({
             {
               title: msg('操作'),
               key: 'actions',
-              width: narrow ? 274 : 415,
+              width: narrow ? 350 : 530,
               fixed: compact ? undefined : 'right',
               hidden: compact,
               render: (_value, row) => actions(row),
@@ -1415,10 +1522,39 @@ export function EnvironmentsView({
       </Modal>
 
       {resetTarget && (
-        <EnvironmentResetDialog key={resetTarget.id} env={resetTarget} context={context} onClose={() => setResetTarget(null)} />
+        <EnvironmentResetDialog
+          onRetryArchive={archiveRetryFor(resetTarget.id)}
+          key={resetTarget.id}
+          env={resetTarget}
+          context={context}
+          onClose={() => setResetTarget(null)}
+        />
       )}
 
-      <EnvironmentInspector open={Boolean(inspectTarget)} env={inspectTarget} context={context} onClose={() => setInspectTarget(null)} />
+      {workspaceTarget ? (
+        <WorkspaceVersionsModal
+          open
+          context={context}
+          envId={workspaceId}
+          name={workspaceTarget.name}
+          running={'state' in workspaceTarget ? workspaceTarget.state === 'ready' : workspaceTarget.status === 'running'}
+          onClose={() => setWorkspaceId('')}
+          onChanged={() =>
+            void ('state' in workspaceTarget
+              ? refreshAIEnvironmentLists(queryClient, workspaceTarget.cluster, workspaceTarget.namespace)
+              : queryClient.invalidateQueries({ queryKey: ['agentenv', 'environments'] }))
+          }
+          onRetryArchive={archiveRetryFor(workspaceId)}
+        />
+      ) : null}
+
+      <EnvironmentInspector
+        onRetryArchive={inspectTarget ? archiveRetryFor(inspectTarget.id) : undefined}
+        open={Boolean(inspectTarget)}
+        env={inspectTarget}
+        context={context}
+        onClose={() => setInspectTarget(null)}
+      />
       {connectTarget ? (
         <SessionWizard
           api={agentApi}

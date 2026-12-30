@@ -1,3 +1,4 @@
+import { completedSessions } from '../domain/run-sessions'
 import { msg, useMessage } from '@/shell/i18n/messages'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, AutoComplete, Button, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Tag, message } from 'antd'
@@ -15,6 +16,8 @@ import { toneTagColor, type Tone } from '@/shell/components/feedback.tsx'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 
 interface RunForm {
+  resume_session_id?: string
+  write_mode?: 'workspace_write' | 'read_only'
   cli_name: string
   model?: string
   prompt: string
@@ -116,6 +119,7 @@ export function RunsView({
   })
   const cliName = Form.useWatch('cli_name', form)
   const model = Form.useWatch('model', form)
+  const readOnly = Form.useWatch('write_mode', form) === 'read_only'
   const tools = capabilities.error ? [] : (capabilities.data?.tools ?? [])
   const selectedTool = tools.find((t) => t.name === cliName)
   const models = selectedTool?.models ?? []
@@ -129,7 +133,7 @@ export function RunsView({
     if (startOpen && firstCLI && !form.getFieldValue('cli_name')) form.setFieldValue('cli_name', firstCLI)
   }, [startOpen, firstCLI, form])
   const invalidModel = Boolean(model?.trim() && selectedTool?.model_status !== 'external' && !models.includes(model.trim()))
-  const canRun = available && !capabilities.isFetching && !invalidModel && cliOptions.some((opt) => opt.value === cliName && !opt.disabled)
+  const resumeId = Form.useWatch('resume_session_id', form)
   const runs = useQuery({
     queryKey: ['agentenv', 'runs', selectedEnvId, context.currentUser],
     queryFn: ({ signal }) => context.api.listRuns(selectedEnvId, { signal }),
@@ -139,6 +143,14 @@ export function RunsView({
       return data?.items?.some((run) => run.status === 'queued' || run.status === 'running') ? 3000 : false
     },
   })
+  const sessions = completedSessions(runs.data?.items, cliName)
+  const canRun =
+    available &&
+    !capabilities.isFetching &&
+    !invalidModel &&
+    cliOptions.some((opt) => opt.value === cliName && !opt.disabled) &&
+    (!resumeId || sessions.some((session) => session.session_id === resumeId)) &&
+    (!readOnly || capabilities.data?.supports_read_only === true)
   const detail = useQuery({
     queryKey: ['agentenv', 'run', selectedEnvId, activeRunId, context.currentUser],
     queryFn: ({ signal }) => context.api.getRun(selectedEnvId, activeRunId, { signal }),
@@ -157,7 +169,9 @@ export function RunsView({
       context.api.startRun(selectedEnvId, {
         cli_name: values.cli_name,
         prompt: values.prompt.trim(),
-        env: values.model?.trim() ? { AGENTENV_MODEL: values.model.trim() } : undefined,
+        resume_session_id: values.resume_session_id,
+        write_mode: values.write_mode,
+        env: !readOnly && values.model?.trim() ? { AGENTENV_MODEL: values.model.trim() } : undefined,
         timeout_seconds: values.timeout_seconds,
       }),
     onSuccess: async (run) => {
@@ -397,11 +411,15 @@ export function RunsView({
         >
           <div className="grid gap-3 md:grid-cols-2">
             <Form.Item name="cli_name" label="Agent CLI" rules={[{ required: true, message: msg('请选择可用 CLI') }]}>
-              <Select options={cliOptions} loading={capabilities.isFetching} onChange={() => form.setFieldValue('model', undefined)} />
+              <Select
+                options={cliOptions}
+                loading={capabilities.isFetching}
+                onChange={() => form.setFieldsValue({ model: undefined, write_mode: undefined, resume_session_id: undefined })}
+              />
             </Form.Item>
             <Form.Item name="model" label={msg('模型（可选）')}>
               <AutoComplete
-                disabled={!selectedTool || selectedTool.model_status === 'unknown'}
+                disabled={readOnly || !selectedTool || selectedTool.model_status === 'unknown'}
                 options={models.map((value) => ({ value }))}
                 placeholder={models[0] ? msg('默认 {{0}}', models[0]) : msg('填写自带配置的模型或留空')}
               />
@@ -410,6 +428,39 @@ export function RunsView({
               <InputNumber min={30} max={3600} className="w-full" />
             </Form.Item>
           </div>
+          {selectedEnvironment?.workspace_layout === 'managed_v1' && (
+            <div className="grid gap-3 md:grid-cols-2">
+              <Form.Item name="resume_session_id" label={msg('接续会话')}>
+                <Select
+                  allowClear
+                  placeholder={msg('新会话')}
+                  onChange={(id) => {
+                    const mode = sessions.find((run) => run.session_id === id)?.write_mode
+                    form.setFieldValue('write_mode', mode)
+                    if (mode === 'read_only') form.setFieldValue('model', undefined)
+                  }}
+                  options={sessions.map((run) => ({
+                    value: run.session_id,
+                    label: run.prompt_or_command.slice(0, 80) + ' · ' + run.session_id,
+                  }))}
+                />
+              </Form.Item>
+              {(cliName === 'dsh' || cliName === 'codex') && (
+                <Form.Item name="write_mode" label={msg('工作区权限')}>
+                  <Select
+                    placeholder={msg('工作区写入')}
+                    options={[
+                      { value: 'workspace_write', label: msg('工作区写入') },
+                      { value: 'read_only', label: msg('只读分析'), disabled: !capabilities.data?.supports_read_only },
+                    ]}
+                    onChange={(mode) => {
+                      if (mode === 'read_only') form.setFieldValue('model', undefined)
+                    }}
+                  />
+                </Form.Item>
+              )}
+            </div>
+          )}
           <Form.Item
             name="prompt"
             label={msg('执行提示词')}

@@ -99,6 +99,57 @@ function collapseHeader(dialog: Locator, label: string) {
   return collapsePanel(dialog, label).locator('.ant-collapse-header')
 }
 
+test('runtime templates save managed workspace storage and IDE defaults', async ({ page }) => {
+  const items: Record<string, unknown>[] = []
+  await page.route('**/api/v1/agentenv/v1/env-templates', (route) => {
+    const request = route.request()
+    if (request.method() === 'GET') return route.fulfill({ json: { items, total: items.length } })
+    expect(request.method()).toBe('POST')
+    const saved = { ...request.postDataJSON(), id: 123 }
+    items.push(saved)
+    return route.fulfill({ json: saved, status: 201 })
+  })
+  await login(page, `/control/agentenv/templates?${scope}`)
+  await page.getByRole('button', { name: '新建环境模板' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('模板名称').fill('ide-development')
+  const storage = dialog.getByRole('combobox', { name: '工作区存储' })
+  await expect(dialog.getByText('托管 PVC', { exact: true })).toBeVisible()
+  await storage.click()
+  await page.locator('.ant-select-dropdown:visible').getByText('外部静态 PVC', { exact: true }).click()
+  await dialog.getByLabel('外部 PVC 名称').fill('existing-claim')
+  await expect(dialog).toContainText('仅托管 PVC 支持云端 IDE')
+  await expect(dialog.getByLabel('工作区容量')).toBeHidden()
+  await storage.click()
+  await page.locator('.ant-select-dropdown:visible').getByText('托管 PVC', { exact: true }).click()
+  await dialog.getByLabel('工作区容量').fill('20Gi')
+  await dialog.getByLabel('存储类').fill('fast-ssd')
+  await dialog.getByRole('combobox', { name: '默认 IDE 规格' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('增强', { exact: true }).click()
+  await dialog.getByLabel('空闲回收时间（分钟）').fill('90')
+  await dialog.getByRole('button', { name: '保存模板' }).click()
+  await expect(dialog).toBeHidden()
+  expect(items[0]).not.toHaveProperty('workspace_pvc_name')
+  expect(items).toMatchObject([
+    {
+      name: 'ide-development',
+      workspace_pvc_enabled: true,
+      workspace_storage_size: '20Gi',
+      workspace_storage_class: 'fast-ssd',
+      ide_spec: { default_profile: 'enhanced', idle_timeout_minutes: 90 },
+    },
+  ])
+  await page
+    .getByRole('row')
+    .filter({ hasText: 'ide-development' })
+    .getByRole('button', { name: /编\s*辑/ })
+    .click()
+  await expect(dialog.getByLabel('工作区容量')).toHaveValue('20Gi')
+  await expect(dialog.getByLabel('存储类')).toHaveValue('fast-ssd')
+  await expect(dialog.getByLabel('空闲回收时间（分钟）')).toHaveValue('90')
+  await expect(dialog.getByText('增强', { exact: true })).toBeVisible()
+})
+
 test('env template modal keeps optional sections collapsed and saves multi-repository Git config', async ({ page }) => {
   let currentTemplate: Record<string, unknown> = template
   let updateRequest: { method: string; path: string; payload: Record<string, unknown> } | null = null

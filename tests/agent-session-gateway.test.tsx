@@ -278,9 +278,19 @@ it('previews and submits exactly the selected gateway tools, keeping a migrated 
   expect(sent.tools).toEqual(['list_permissions'])
 }, 15000)
 
-it('switches a new personal session to a fixed environment, resets grants and blocks an incomplete preview', async () => {
+it('clears personal tools when a new session switches to a fixed AgentEnv target', async () => {
+  const instance = {
+    ...env,
+    group_uid: undefined,
+    owner_user: 'alice',
+    name: 'runtime',
+    cluster: scope.cluster,
+    namespace: scope.namespace,
+    uid: 'work-uid',
+  }
   const gatewayApi = {
-    listGatewayTools: vi.fn(async (kind: string) => ({ items: kind === 'env' ? ['app_env_get'] : ['env_list'], total: 1 })),
+    listEnvironments: vi.fn().mockResolvedValue({ items: [instance], total: 1 }),
+    listGatewayTools: vi.fn(async (kind: string) => ({ items: kind === 'env' ? ['file_read'] : ['env_list'], total: 1 })),
   }
   const previewAgentSession = vi.fn().mockResolvedValue({ items: [] })
   const api = { previewAgentSession } as unknown as AgentApi
@@ -290,28 +300,79 @@ it('switches a new personal session to a fixed environment, resets grants and bl
     </QueryClientProvider>,
   )
   fireEvent.change(screen.getByPlaceholderText('如 web-daily-ops'), { target: { value: 'new-session' } })
-  const next = () => fireEvent.click(screen.getByText('下一步'))
-  next()
-  fireEvent.click(screen.getByText('智能体环境网关'))
-  next()
-  const selectRead = async () => {
-    const button = screen.getByText('仅选全部只读工具')
-    await waitFor(() => expect(button.closest('button')?.disabled).toBe(false))
-    fireEvent.click(button)
-  }
-  await selectRead()
-  expect((screen.getByRole('radio', { name: 'CI 流水线' }) as HTMLInputElement).disabled).toBe(true)
-  fireEvent.click(screen.getByText('固定环境'))
-  fireEvent.change(screen.getByLabelText('固定环境 ID'), { target: { value: 'work' } })
-  expect(screen.getByText('下一步').closest('button')?.disabled).toBe(true)
-  await selectRead()
-  next()
-  await screen.findByText(/服务端预览未确认相同的网关范围/)
-  expect(previewAgentSession).toHaveBeenCalledWith(
-    expect.objectContaining({
-      agentEnvGateway: { scope: 'env', environmentID: 'work', tools: ['app_env_get'] },
-    }),
-    expect.objectContaining({ cluster: 'dev' }),
-  )
-  expect(screen.getByText('创建会话').closest('button')?.disabled).toBe(true)
+  fireEvent.click(screen.getByText('下一步'))
+  expect(screen.getByText('智能体环境网关').closest('button')?.getAttribute('aria-pressed')).toBe('false')
+  fireEvent.click(screen.getByText('下一步'))
+  fireEvent.click((await screen.findByTitle('env_list')).querySelector('input')!)
+  await waitFor(() => expect(previewAgentSession.mock.lastCall?.[0].tools).toContain('env_list'))
+  fireEvent.mouseDown(screen.getByLabelText('固定环境'))
+  fireEvent.click(await screen.findByText('runtime · work'))
+  fireEvent.click((await screen.findByTitle('file_read')).querySelector('input')!)
+  await waitFor(() => expect(previewAgentSession.mock.lastCall?.[0].tools).toContain('file_read'))
+  const spec = previewAgentSession.mock.lastCall?.[0]
+  expect(spec.tools).not.toContain('env_list')
+  expect(spec.agentEnvGateway).toBeUndefined()
+  expect(spec.selection).toEqual({ mode: 'Explicit', resources: [{ ...environmentSelection(instance)[0], uid: instance.uid }] })
 }, 15000)
+
+it.each(['create', 'clone'] as const)(
+  'switches a personal gateway to a fixed environment, resets grants and blocks an incomplete preview in %s mode',
+  async (mode) => {
+    const sourceSession: AgentSessionUnified = {
+      metadata: { name: 'personal-gateway' },
+      spec: {
+        owner: { user: 'alice' },
+        scope: { kind: 'Tenant', ref: { ...scope.tenants[0], cluster: scope.cluster } },
+        selection: { mode: 'All' },
+        capabilities: ['environment'],
+        tools: ['list_permissions'],
+        agentEnvGateway: { scope: 'user', tools: ['env_list'] },
+      },
+    }
+    const gatewayApi = {
+      listGatewayTools: vi.fn(async (kind: string) => ({ items: kind === 'env' ? ['app_env_get'] : ['env_list'], total: 1 })),
+    }
+    const previewAgentSession = vi.fn().mockResolvedValue({ items: [] })
+    const api = { previewAgentSession } as unknown as AgentApi
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SessionWizard
+          scope={scope}
+          api={api}
+          gatewayApi={gatewayApi}
+          currentUser="alice"
+          initialLevel="Tenant"
+          mode={mode}
+          sourceSession={mode === 'clone' ? sourceSession : undefined}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    )
+    fireEvent.change(screen.getByPlaceholderText('如 web-daily-ops'), { target: { value: 'new-session' } })
+    const next = () => fireEvent.click(screen.getByText('下一步'))
+    next()
+    fireEvent.click(screen.getByText('智能体环境网关'))
+    next()
+    const selectRead = async () => {
+      const button = screen.getByText('仅选全部只读工具')
+      await waitFor(() => expect(button.closest('button')?.disabled).toBe(false))
+      fireEvent.click(button)
+    }
+    await selectRead()
+    expect((screen.getByRole('radio', { name: 'CI 流水线' }) as HTMLInputElement).disabled).toBe(true)
+    fireEvent.click(screen.getByText('固定环境'))
+    fireEvent.change(screen.getByLabelText('固定环境 ID'), { target: { value: 'work' } })
+    expect(screen.getByText('下一步').closest('button')?.disabled).toBe(true)
+    await selectRead()
+    next()
+    await screen.findByText(/服务端预览未确认相同的网关范围/)
+    expect(previewAgentSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentEnvGateway: { scope: 'env', environmentID: 'work', tools: ['app_env_get'] },
+      }),
+      expect.objectContaining({ cluster: 'dev' }),
+    )
+    expect(screen.getByText(mode === 'clone' ? '克隆会话' : '创建会话').closest('button')?.disabled).toBe(true)
+  },
+  15000,
+)

@@ -3,8 +3,7 @@ export const paths = {
   releases: '/control/helm/releases',
   charts: '/control/helm/charts',
   changes: '/control/helm/changes',
-  repositories: '/platform/helm/repositories',
-  policy: '/platform/helm/policy',
+  repositories: '/control/helm/repositories',
 }
 export type View = keyof typeof paths
 export function openView(ctx: Context, view: View, options: Record<string, string> = {}) {

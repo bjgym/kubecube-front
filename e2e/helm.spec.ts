@@ -78,16 +78,6 @@ test('Git upgrade keeps release target and allows another commit at the same ver
   await expect(page.getByTestId('helm-console')).toContainText('a87ce914')
 })
 
-test('approval and execution are separate actions', async ({ page }) => {
-  await enter(page, 'changes')
-  await button(page, 'cart-preview').click()
-  await button(page, /批\s*准/).click()
-  await button(page, '确认批准').click()
-  await expect(page.getByTestId('helm-console')).toContainText('已批准')
-  await button(page, '确认执行').click()
-  await expect(button(page, '查看实例')).toBeVisible()
-})
-
 test('guest sees release status without write actions or sensitive values', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('kubecube-mock-deny-helm-write', '1')
@@ -101,7 +91,7 @@ test('guest sees release status without write actions or sensitive values', asyn
   await expect(page.getByTestId('helm-console')).not.toContainText('replicaCount')
 })
 test('platform Git connection requires a fresh test when the URL changes', async ({ page }) => {
-  await enter(page, '/platform/helm/repositories')
+  await enter(page, '/control/helm/repositories')
   await button(page, '接入 Git 仓库').click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('textbox', { name: '仓库名称' }).fill('helm-fixture')
@@ -129,17 +119,7 @@ test('admin adopts and detaches an unmanaged release without uninstalling it', a
   await expect(button(page, '卸载实例')).toHaveCount(0)
 })
 
-test('rejecting a pending request requires a comment and cannot execute', async ({ page }) => {
-  await enter(page, 'changes')
-  await button(page, 'cart-preview').click()
-  await button(page, /拒\s*绝/).click()
-  await expect(button(page, '确认拒绝')).toBeDisabled()
-  await page.getByRole('textbox', { name: '审批意见' }).fill('请核对目标空间')
-  await button(page, '确认拒绝').click()
-  await expect(page.getByTestId('helm-console')).toContainText('已拒绝')
-  await expect(button(page, '确认执行')).toHaveCount(0)
-})
-test('uninstall requires an exact name and stays pending for another reviewer', async ({ page }) => {
+test('uninstall requires an exact name and executes immediately', async ({ page }) => {
   await enter(page, 'releases')
   await button(page, 'checkout-api').click()
   await button(page, '卸载实例').click()
@@ -149,6 +129,6 @@ test('uninstall requires an exact name and stays pending for another reviewer', 
   await expect(page.getByTestId('helm-submit')).toBeDisabled()
   await confirm.fill('checkout-api')
   await page.getByTestId('helm-submit').click()
-  await expect(page.getByTestId('helm-console')).toContainText('申请人不能自审')
+  await expect(page.getByTestId('helm-console')).toContainText('已执行')
   await expect(button(page, '确认执行')).toHaveCount(0)
 })

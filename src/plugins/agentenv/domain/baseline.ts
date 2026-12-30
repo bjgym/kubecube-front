@@ -91,7 +91,7 @@ export function endpointPrimaryUrl(endpoint: ExposedEndpoint, currentHost = ''):
   return urls.at(-1) ?? ''
 }
 
-export const RESERVED_RUNTIME_PORTS = [18080, 18081, 18082, 6080, 5900, 9222] as const
+export const RESERVED_RUNTIME_PORTS = [18080, 18081, 18082, 18088, 18089, 6080, 5900, 9222] as const
 
 export function isReservedRuntimePort(port: number): boolean {
   return (RESERVED_RUNTIME_PORTS as readonly number[]).includes(port) || (port >= 28000 && port <= 28999)

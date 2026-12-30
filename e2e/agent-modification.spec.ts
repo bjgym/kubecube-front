@@ -278,6 +278,11 @@ test('a clone inherits the source decision timeout and can clear it in the same 
   const f = (name: string) => page.locator(`[data-test="${name}"]`)
   await f('session-more-sess-group-env-dev').click()
   await f('session-clone-sess-group-env-dev').click()
+  // The source's 8h lifetime exceeds the current group limit. Pick a valid
+  // lifetime without changing the approval decision timeout under test.
+  await f('wizard-ttl').click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').getByText('2 小时', { exact: true }).click()
+  await expect(f('wizard-next')).toBeEnabled()
   await f('wizard-next').click()
   await f('wizard-next').click()
   await expect(f('wizard-decision-timeout')).toHaveValue('10m')

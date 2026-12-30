@@ -61,8 +61,8 @@ export function Problem({ error, retry }: { error: unknown; retry?: () => unknow
 export function Pending({ query }: { query: { isPending: boolean; error: unknown; refetch: () => unknown } }) {
   return query.isPending ? <LoadingState /> : <Problem error={query.error} retry={query.refetch} />
 }
-export function crumbs(platform = false) {
-  return platform ? [msg('平台治理'), msg('Helm 治理')] : [msg('工作空间'), msg('Helm 管理')]
+export function crumbs() {
+  return [msg('工作空间'), msg('应用交付'), msg('Helm 管理')]
 }
 export function Phase({ change }: { change: Change }) {
   const tone: Tone =

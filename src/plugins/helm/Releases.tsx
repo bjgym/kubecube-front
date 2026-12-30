@@ -256,7 +256,7 @@ export function Detail({ workspace: w, row }: Props & { row: Release }) {
       <div className="helm-bar">
         <strong>{msg('近期变更')}</strong>
         <Button type="link" onClick={() => w.navigate({ kind: 'changes', name: r.name })}>
-          {msg('变更记录')}
+          {msg('操作记录')}
         </Button>
       </div>
       {recent.slice(0, 3).map((x) => (

@@ -332,6 +332,7 @@ describe('AgentEnv unified runtime and toolchain UI', () => {
         ],
         total: 2,
       }),
+      getEnvironmentIDE: vi.fn().mockResolvedValue({ workspace_layout: 'ephemeral', workspace_persisted: false }),
       getEnvironmentToolchain: vi.fn(),
     } as unknown as AgentEnvApi
     render(
@@ -376,7 +377,9 @@ describe('AgentEnv unified runtime and toolchain UI', () => {
     const actionSpace = actionCell.querySelector('.ant-space')
     expect(actionSpace).not.toBeNull()
     expect(actionSpace!.className).not.toContain('ant-space-wrap')
-    expect(within(actionCell).getAllByRole('button')).toHaveLength(6)
+    expect(within(actionCell).getAllByRole('button')).toHaveLength(7)
+    expect(within(actionCell).getByRole('button', { name: '云端 IDE' }).hasAttribute('disabled')).toBe(true)
+    expect(api.getEnvironmentIDE).toHaveBeenCalledWith('env-degraded', expect.objectContaining({ signal: expect.anything() }))
 
     const table = screen.getByRole('table')
     expect(Number.parseFloat(table.style.width)).toBeGreaterThanOrEqual(1100)
@@ -394,6 +397,7 @@ describe('AgentEnv unified runtime and toolchain UI', () => {
     render(withQueryClient(<EnvironmentInspector open env={{ ...environment, runtime_enabled: false }} context={{ api, scope }} onClose={vi.fn()} />))
     await screen.findByText('Runtime 与 Browser Sidecar')
     expect(screen.queryByTestId('agentenv-toolchain-panel')).toBeNull()
+    expect(screen.queryByRole('button', { name: '云端 IDE' })).toBeNull()
     expect(api.getEnvironmentToolchain).not.toHaveBeenCalled()
   })
 

@@ -1,3 +1,10 @@
+import {
+  idePresetUploadPath,
+  idePresetUploadValidationError,
+  type IdePreset,
+  type IdePresetList,
+  type IdePresetUploadInput,
+} from './ide-presets'
 import { msg } from '@/shell/i18n/messages'
 import { computeBlobDigests } from './upload-hash'
 import type {
@@ -36,11 +43,13 @@ import type {
   E2ERun,
   EnvironmentToolchain,
   EnvironmentFilter,
+  EnvironmentIDE,
   EnvironmentInstance,
   EnvironmentStatus,
   EnvironmentTemplate,
   ExposeEnvironmentPayload,
   GatewayItem,
+  IDETicket,
   IntegrationCredential,
   LLMProvider,
   LLMProviderPayload,
@@ -62,6 +71,8 @@ import type {
   ResetEnvironmentPayload,
   ResetPreview,
   RuntimeDefaults,
+  RuntimeProcessList,
+  RuntimeProcessLogs,
   Setting,
   StartRunPayload,
   TaskArtifact,
@@ -77,6 +88,9 @@ import type {
   ToolSourceUploadPartResult,
   ToolSourceUploadSession,
   UpdateInstanceSharingPayload,
+  WorkspaceRestoreResult,
+  WorkspaceRevision,
+  WorkspaceRevisionList,
 } from './types'
 
 export class ApiError extends Error {
@@ -227,8 +241,55 @@ export class AgentEnvApi {
     return this.request('GET', `/v1/environments/${encodeURIComponent(envId)}/status`, undefined, options)
   }
 
+  getEnvironmentIDE(envId: string, options?: RequestOptions): Promise<EnvironmentIDE> {
+    return this.request('GET', `/v1/environments/${encodeURIComponent(envId)}/ide`, undefined, options)
+  }
+
+  getEnvironmentProcesses(envId: string, options?: RequestOptions): Promise<RuntimeProcessList> {
+    return this.request('GET', `/v1/environments/${encodeURIComponent(envId)}/processes`, undefined, options)
+  }
+
+  getEnvironmentProcessLogs(envId: string, processId: string, options?: RequestOptions): Promise<RuntimeProcessLogs> {
+    return this.request(
+      'GET',
+      `/v1/environments/${encodeURIComponent(envId)}/processes/${encodeURIComponent(processId)}/logs?tail=200`,
+      undefined,
+      options,
+    )
+  }
+
+  startEnvironmentIDE(envId: string): Promise<EnvironmentIDE> {
+    return this.request('POST', `/v1/environments/${encodeURIComponent(envId)}/ide/vscode/start`, {})
+  }
+
+  stopEnvironmentIDE(envId: string): Promise<EnvironmentIDE> {
+    return this.request('POST', `/v1/environments/${encodeURIComponent(envId)}/ide/vscode/stop`)
+  }
+
+  issueIDETicket(envId: string): Promise<IDETicket> {
+    return this.request('POST', `/v1/environments/${encodeURIComponent(envId)}/ide/vscode/ticket`)
+  }
+
   getEnvironmentToolchain(envId: string, options?: RequestOptions): Promise<EnvironmentToolchain> {
     return this.request('GET', `/v1/environments/${encodeURIComponent(envId)}/toolchain`, undefined, options)
+  }
+
+  getWorkspaceRevisions(envId: string, options?: RequestOptions): Promise<WorkspaceRevisionList> {
+    return this.request('GET', `/v1/environments/${encodeURIComponent(envId)}/workspace/revisions`, undefined, options)
+  }
+
+  createWorkspaceRevision(envId: string): Promise<WorkspaceRevision> {
+    return this.request('POST', `/v1/environments/${encodeURIComponent(envId)}/workspace/revisions`)
+  }
+
+  restoreWorkspace(envId: string, revisionId: string): Promise<WorkspaceRestoreResult> {
+    return this.request('POST', `/v1/environments/${encodeURIComponent(envId)}/workspace/restore`, {
+      revision_id: revisionId,
+    })
+  }
+
+  workspaceExportUrl(envId: string): string {
+    return `${this.base}/v1/environments/${encodeURIComponent(envId)}/workspace/export.tar.gz`
   }
 
   retryEnvironmentToolchain(envId: string): Promise<EnvironmentToolchain> {
@@ -307,6 +368,24 @@ export class AgentEnvApi {
 
   getRuntimeDefaults(options?: RequestOptions): Promise<RuntimeDefaults> {
     return this.request('GET', '/v1/runtime-defaults', undefined, options)
+  }
+
+  async listIdePresets(options: RequestOptions = {}): Promise<IdePreset[]> {
+    const result = await this.request<IdePresetList>('GET', '/v1/tool-source/ide-presets', undefined, options)
+    return Array.isArray(result?.items) ? result.items : []
+  }
+
+  async uploadIdePreset(input: IdePresetUploadInput, options: RequestOptions = {}): Promise<IdePreset> {
+    const invalid = idePresetUploadValidationError(input)
+    if (invalid) throw new Error(invalid)
+    return this.requestRaw<IdePreset>(
+      'PUT',
+      idePresetUploadPath(input.language, input.arch),
+      input.file,
+      'application/octet-stream',
+      options,
+      { 'X-AgentEnv-SHA256': input.sha256 },
+    )
   }
 
   listToolSourceTools(
@@ -583,6 +662,10 @@ export class AgentEnvApi {
     return `${this.base}/v1/mcp-gateway/ca.crt`
   }
 
+  gatewaySkillZipUrl(name = 'agentenv-remote-delegate'): string {
+    return `${this.base}/v1/mcp-gateway/skills/${encodeURIComponent(name)}.zip`
+  }
+
   revokeMCPGatewayToken(id: string): Promise<void> {
     return this.request('DELETE', `/v1/mcp-gateway/tokens/${encodeURIComponent(id)}`)
   }
@@ -623,6 +706,7 @@ export class AgentEnvApi {
   ): Promise<{
     environment_id: string
     checked_at: string
+    supports_read_only?: boolean
     tools: Array<{ name: string; installed: boolean | null; models: string[]; model_status: string; protocol: string }>
   }> {
     return this.request('GET', `/v1/environments/${encodeURIComponent(envId)}/run-capabilities`, undefined, options)

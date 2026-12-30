@@ -151,46 +151,107 @@ test('grain creates a group, adds a Deployment and connects a read-only session'
   await expect(page).toHaveURL(/\/control\/agent\/sessions\?/)
   await page.getByRole('combobox', { name: '按资源组管理会话' }).click()
   await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: groupName }).click()
-  await expect(page.getByText('沙箱与到期', { exact: true })).toHaveCount(0)
-  await expect(page.getByRole('columnheader', { name: '到期', exact: true })).toBeVisible()
+  await expect(page.getByText(/还没有会话/)).toBeVisible()
   await expect(page.locator('[data-test="open-session-wizard"]')).toHaveCount(0)
   await page.locator('[data-test="create-session"]').click()
   const sessionDialog = page.getByRole('dialog', { name: /新建会话/ })
   await expect(sessionDialog).toBeVisible()
-  await expect(sessionDialog.getByText('受限工作空间仅支持只读会话', { exact: true })).toBeVisible()
-  await expect(sessionDialog.locator('[data-test="session-mode-fixed"]')).toHaveText('只读（readonly）')
-  await expect(sessionDialog.getByText('沙箱有效期（可选）', { exact: true })).toHaveCount(0)
-  // Grain hides the embedded session policy and its inheritance controls.
-  await expect(sessionDialog.locator('[data-test="create-session-policy"]')).toHaveCount(0)
-  await expect(sessionDialog.getByText('默认审批策略', { exact: true })).toHaveCount(0)
-  // The session lifetime is independent of sandbox support.
-  await expect(sessionDialog.locator('[data-test="session-lifetime"]')).toBeVisible()
-  await expect(sessionDialog.locator('[data-test="session-mode"]')).toHaveCount(0)
-  await expect(sessionDialog.locator('[data-test="session-ttl"]')).toHaveCount(0)
-  await expect(sessionDialog.getByText('沙箱（sandbox）', { exact: false })).toHaveCount(0)
-
+  await expect(sessionDialog.getByText('受限工作空间仅支持资源组级只读会话', { exact: true })).toBeVisible()
+  await expect(sessionDialog.locator('[data-test="wizard-level"]')).toHaveText('资源组级')
+  await expect(sessionDialog.locator('[data-test="wizard-group"] input')).toBeDisabled()
+  await expect(sessionDialog.locator('[data-test="wizard-ttl"]')).toBeVisible()
   const sessionName = `sess-vendor-${Date.now().toString(36)}`
-  await sessionDialog.locator('[data-test="session-name"]').fill(sessionName)
-  await sessionDialog.getByRole('button', { name: /创\s*建/ }).click()
-  await expect(page.getByText(`会话 ${sessionName} 已创建`)).toBeVisible()
+  await sessionDialog.locator('[data-test="wizard-name"]').fill(sessionName)
+  const next = sessionDialog.locator('[data-test="wizard-next"]')
+  const submit = sessionDialog.locator('[data-test="wizard-submit"]')
+  await next.click()
+  await expect(sessionDialog.locator('[data-test="wizard-quick-inspect"]')).toHaveAttribute('aria-pressed', 'true')
+  await expect(sessionDialog.locator('[data-test="wizard-quick-sandbox"]')).toHaveCount(0)
+  await next.click()
+  await expect(sessionDialog.locator('[data-test="wizard-sandbox-enabled"]')).toHaveCount(0)
+  await expect(sessionDialog.locator('[data-test="wizard-sandbox-ttl"]')).toHaveCount(0)
+  const approval = sessionDialog.locator('[data-test="wizard-approval-default"]')
+  await expect(approval).toContainText('继承管理员默认')
 
-  // The controller (mock) turns the session Ready and the page opens the
-  // onboarding dialog with a one-time token.
-  const reveal = page.locator('.ant-modal').filter({ hasText: '接入 AI' })
-  await expect(reveal).toBeVisible({ timeout: 20_000 })
+  const reads = ['list_group_resources', 'list_permissions', 'describe_group', 'get_resource', 'get_events', 'get_logs', 'render_member']
+  const tools = page.getByRole('combobox', { name: '会话工具清单' })
+  const selected = sessionDialog.locator('.ant-select').filter({ has: tools }).locator('.ant-select-selection-item-content')
+  const selectTools = async (wanted: string[]) => {
+    const current = await selected.allTextContents()
+    const changes = [...new Set([...current, ...wanted])].filter((tool) => current.includes(tool) !== wanted.includes(tool))
+    for (const tool of changes) {
+      await tools.fill(tool)
+      await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').getByText(tool, { exact: true }).click()
+    }
+    if (changes.length) await tools.press('Escape')
+    expect((await selected.allTextContents()).sort()).toEqual([...wanted].sort())
+  }
+  // Explicitly request tools outside the grain allowlist, independent of the preset.
+  await selectTools([...reads, 'list_resources', 'validate_change'])
+  await next.click()
+  await expect(sessionDialog.locator('[data-test="wizard-preview-summary"]')).toContainText(`vendor-prod/${groupName}`)
+  await submit.click()
+  const error = sessionDialog.locator('[data-test="wizard-error"]')
+  await expect(error).toContainText('list_resources')
+  await expect(error).toContainText('validate_change')
+  await sessionDialog.locator('[data-test="wizard-back"]').click()
+  await selectTools(reads)
+  // A restricted workspace must not accept even an explicit default policy.
+  await approval.click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: '人工审批' }).click()
+  await next.click()
+  await submit.click()
+  await expect(error).toContainText('namespace-grain workspaces do not support approval policies')
+  await sessionDialog.locator('[data-test="wizard-back"]').click()
+  await approval.hover()
+  await approval.locator('.ant-select-clear').click()
+  await expect(approval).toContainText('继承管理员默认')
+  await next.click()
+  await submit.click()
+  await expect(page.getByText(`会话 ${sessionName} 已创建`)).toBeVisible()
+  await expect(page.getByText('沙箱与到期', { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('columnheader', { name: '有效期', exact: true })).toBeVisible()
+  const sessionRow = page.locator('tr').filter({ hasText: sessionName }).first()
+  await expect(sessionRow).toContainText('到期')
+  await expect(sessionRow).toContainText('就绪', { timeout: 20_000 })
+  const spec = await page.evaluate(async (name) => {
+    const modulePath = '/src/api/mock/fixtures.ts'
+    const { agentUnifiedSessions } = await import(/* @vite-ignore */ modulePath)
+    return agentUnifiedSessions.find((session: { metadata: { name: string } }) => session.metadata.name === name)?.spec
+  }, sessionName)
+  expect(spec.scope).toMatchObject({ kind: 'ResourceGroup', ref: { name: groupName, namespace: 'vendor-prod', cluster: 'vendor-suzhou' } })
+  expect([...spec.tools].sort()).toEqual([...reads].sort())
+  expect(spec.sandbox).toEqual({ enabled: false })
+  expect(spec.approval).toBeUndefined()
+
+  // The mock controller assigns a JTI at Ready. Only an explicit reissue
+  // after confirmation can reveal the replacement token.
+  const reveal = page.getByRole('dialog', { name: /接入 AI/ })
+  await expect(reveal).toHaveCount(0)
+  const connect = sessionRow.locator(`[data-test="session-connect-${sessionName}"]`)
+  await expect(connect).toContainText('重新签发')
+  await connect.click()
+  const reissue = page.getByRole('dialog', { name: '重新签发令牌？' })
+  await expect(reissue).toContainText(`vendor-suzhou / vendor-prod / ${sessionName}`)
+  await expect(reissue).toContainText('旧令牌将立即失效')
+  await expect(reveal).toHaveCount(0)
+  await reissue.getByRole('button', { name: '重新签发' }).click()
+  await expect(reveal).toBeVisible()
   await expect(reveal.getByLabel('MCP 令牌明文')).toHaveValue(/mcp_/)
   await reveal.getByRole('button', { name: '我已妥善保存', exact: true }).click()
   await expect(reveal).toHaveCount(0)
 
-  const sessionRow = page.locator('tr').filter({ hasText: sessionName }).first()
-  await expect(sessionRow).toContainText('就绪')
-  await expect(sessionRow).toContainText('只读')
-  await expect(page.locator(`[data-test="issue-token-${sessionName}"]:visible`)).toBeEnabled()
-  // Session policy, clone and rebuild actions are non-grain only.
+  await expect(connect).toBeEnabled()
+  await expect(connect).toContainText('重新签发')
+  // Policy inspection remains available, but editing, cloning and rebuilding do not.
   await expect(page.locator('[data-test="session-policy-hint"]')).toHaveCount(0)
-  await expect(sessionRow.locator('[data-test^="session-policy-"]')).toHaveCount(0)
-  await expect(sessionRow.locator('[data-test^="clone-session-"]')).toHaveCount(0)
-  await expect(sessionRow.locator('[data-test^="rebuild-session-"]')).toHaveCount(0)
+  await sessionRow.locator(`[data-test="session-more-${sessionName}"]`).click()
+  const actions = page.locator('.ant-dropdown:visible')
+  await expect(actions.getByText('查看审批策略')).toBeVisible()
+  for (const action of ['edit', 'clone', 'rebuild']) {
+    await expect(actions.locator(`[data-test="session-${action}-${sessionName}"]`)).toHaveCount(0)
+  }
+  await page.keyboard.press('Escape')
 
   // --- back to the list: the created group is in the grain list ---
   if ((await menu.getAttribute('aria-expanded')) !== 'true') await menu.click()

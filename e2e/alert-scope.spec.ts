@@ -252,7 +252,8 @@ test('normal mode keeps the condition fields and actions visible at narrow width
     await page.getByPlaceholder('指标 record').last().fill('cpu_usage')
     await threshold.fill('42')
     await expect(threshold).toHaveValue('42')
-    await threshold.scrollIntoViewIfNeeded()
+    // Focusing the last input can leave a fractional pixel below the scrollport.
+    await threshold.evaluate((input) => input.scrollIntoView({ block: 'center', inline: 'nearest' }))
     await expect(threshold).toBeInViewport({ ratio: 1 })
     await expect(remove).toBeInViewport({ ratio: 1 })
   }

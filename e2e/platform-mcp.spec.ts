@@ -196,6 +196,8 @@ test('the personal centre manages platform grants and revokes them without touch
   await expect(onboarding).toBeVisible()
   await expect(onboarding.getByLabel('MCP 令牌明文')).toHaveValue('kcpmcp_e2e.secret')
   await expect(onboarding.getByText(/\/mcp\/platform/).first()).toBeVisible()
+  await expect(onboarding.getByLabel('dsh 配置')).toHaveValue(/serverName: kubecube-platform/)
+  expect(await onboarding.getByLabel('dsh 配置').inputValue()).toContain(new URL('/mcp/platform', page.url()).href)
   await onboarding.getByRole('button', { name: '我已妥善保存', exact: true }).click()
   await expect(onboarding).toBeHidden()
   await expect(page.getByRole('row').filter({ hasText: 'e2e-client' }).first()).toContainText('有效')
@@ -354,7 +356,7 @@ test('the assistant uses only the platform MCP, opens associated pages and confi
   const assistant = page.locator('[data-test="platform-assistant"]')
   await expect(assistant).toBeVisible()
   // The status API is preserved; it no longer implies a local-planning fallback.
-  await expect(page.locator('[data-test="platform-assistant-runtime"]')).toContainText('当前未配置可用的平台模型')
+  await expect(page.locator('[data-test="platform-assistant-runtime"]')).toContainText('小助手运行时或模型不可用，请联系平台管理员。')
   await expect(page.locator('[data-test="platform-assistant-runtime"]')).not.toContainText('已接入平台模型')
 
   const quickClusters = page.getByRole('button', { name: '查看集群', exact: true })

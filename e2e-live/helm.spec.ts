@@ -13,11 +13,9 @@ const root = '/api/v1/cube/helm'
 const query = '?' + scope
 const actionTimeout = 530_000
 const basePath = '/control/helm/'
-const user = (role: 'REQUESTER' | 'REVIEWER') => env(role + '_USER') || userName
-const secret = (role: 'REQUESTER' | 'REVIEWER') =>
-  env(role + '_PASSWORD') || (!env(role + '_USER') || user(role) === userName ? password : '')
+const user = (role: 'REQUESTER') => env(role + '_USER') || userName
+const secret = (role: 'REQUESTER') => env(role + '_PASSWORD') || (!env(role + '_USER') || user(role) === userName ? password : '')
 const writer = user('REQUESTER')
-const reviewer = user('REVIEWER')
 const note = 'KubeCube Helm live '
 const sourceTypes = ['git', 'https'] as const
 type Source = (typeof sourceTypes)[number]
@@ -52,7 +50,6 @@ function fixture(type: Source): Fixture {
 interface Sessions {
   admin?: Page
   requester: Page
-  approver: Page
 }
 async function login(page: Page, name: string, pass: string, path: string) {
   page.setDefaultTimeout(60_000)
@@ -63,7 +60,7 @@ async function login(page: Page, name: string, pass: string, path: string) {
   await expect(page).not.toHaveURL(/\/login/)
 }
 
-async function authenticate(browser: Browser, baseURL: string | undefined, contexts: BrowserContext[], role: 'REQUESTER' | 'REVIEWER') {
+async function authenticate(browser: Browser, baseURL: string | undefined, contexts: BrowserContext[], role: 'REQUESTER') {
   const ctx = await browser.newContext({ baseURL, ignoreHTTPSErrors: true, locale: 'zh-CN' })
   contexts.push(ctx)
   const page = await ctx.newPage()
@@ -73,19 +70,17 @@ async function authenticate(browser: Browser, baseURL: string | undefined, conte
 }
 const test = base.extend<{ sessions: Sessions }>({
   sessions: async ({ page, browser, baseURL }, use) => {
-    expect(writer, 'A separate reviewer must approve this test release').not.toBe(reviewer)
-    expect(!!secret('REQUESTER') && !!secret('REVIEWER'), 'Set requester and reviewer credentials').toBe(true)
+    expect(!!secret('REQUESTER'), 'Set requester credentials').toBe(true)
     expect(prefix).toMatch(/^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$/)
     const contexts: BrowserContext[] = []
     try {
       const admin = env('PROJECT_ONLY') === '1' ? undefined : page
       if (admin) {
         expect(!!password, 'Set administrator credentials or enable PROJECT_ONLY').toBe(true)
-        await login(admin, userName, password, '/platform/helm/repositories')
+        await login(admin, userName, password, '/control/helm/repositories')
       }
       const requester = admin && writer === userName ? admin : await authenticate(browser, baseURL, contexts, 'REQUESTER')
-      const approver = admin && reviewer === userName ? admin : await authenticate(browser, baseURL, contexts, 'REVIEWER')
-      await use({ admin, requester, approver })
+      await use({ admin, requester })
     } finally {
       await Promise.all(contexts.map((ctx) => ctx.close()))
     }
@@ -106,7 +101,7 @@ async function read<T>(page: Page, path: string): Promise<T> {
   return result.json()
 }
 
-async function preflight({ admin, requester, approver }: Sessions, source: Fixture, name: string) {
+async function preflight({ admin, requester }: Sessions, source: Fixture, name: string) {
   if (source.deployment) expect(Number.isInteger(replicas) && replicas >= 0, 'Set REPLICAS to a nonnegative integer').toBe(true)
   expect(source.chart, 'Set the Helm chart name').not.toBe('')
   expect(source.version, 'Set an initial Git reference or chart version').not.toBe('')
@@ -126,7 +121,6 @@ async function preflight({ admin, requester, approver }: Sessions, source: Fixtu
     inventory.items.some((r) => r.name === name),
     'A new release must not replace an existing instance',
   ).toBe(false)
-  expect((await read<Inventory>(approver, '/releases')).permissions.approve, 'Reviewer needs independent approval rights').toBe(true)
   const list = await read<{ items: { name: string; type: string }[] }>(requester, '/repositories')
   expect(
     list.items.some((x) => x.name === source.repo && x.type === source.type),
@@ -208,13 +202,6 @@ async function command(page: Page, endpoint: string, trigger: Locator): Promise<
   return response.json()
 }
 
-async function openChange(page: Page, change: Change) {
-  await page.goto(basePath + 'changes' + query)
-  await page.getByRole('textbox', { name: '搜索变更' }).fill(change.id)
-  const row = page.getByRole('row').filter({ hasText: change.id })
-  await button(row, change.name).click()
-  await expect(page.getByTestId('helm-console')).toContainText(change.id)
-}
 function verifySource(sel: SourceSelection | undefined, fixture: Fixture, upgrade: boolean) {
   expect(sel?.repo).toBe(fixture.repo)
   expect(sel?.chart).toBe(fixture.chart)
@@ -234,7 +221,7 @@ function verifySource(sel: SourceSelection | undefined, fixture: Fixture, upgrad
 }
 
 async function perform(
-  { requester: page, approver }: Sessions,
+  { requester: page }: Sessions,
   source: Fixture,
   name: string,
   revision: number,
@@ -253,7 +240,6 @@ async function perform(
   })
   const digest = preview.plan?.digest
   expect(digest).toBeTruthy()
-  if (env('REQUIRE_APPROVAL') === '1') expect(preview.approval).toBe(true)
   const upgraded = action === 'upgrade'
   if (action === 'install' || upgraded) verifySource(preview.source, source, upgraded)
   if (upgraded) {
@@ -265,32 +251,18 @@ async function perform(
   await expect(page.getByTestId('helm-console')).toContainText(digest!)
   await page.getByRole('textbox', { name: '变更说明' }).fill(note + name)
   if (action === 'uninstall') {
-    expect(preview.approval).toBe(true)
     await expect(submit).toBeDisabled()
     await page.getByRole('textbox', { name: /请输入实例名称/ }).fill(name)
   }
   const path = '/changes/' + preview.id
-  let outcome = await command(page, path + '/submit', submit)
+  const outcome = await command(page, path + '/submit', submit)
   expect(outcome.id).toBe(preview.id)
-  if (preview.approval) {
-    expect(outcome.status).toBe('pending')
-    await expect(page.getByTestId('helm-console')).toContainText('申请人不能自审')
-    await expect(button(page, /^批\s*准$/)).toHaveCount(0)
-    await openChange(approver, preview)
-    await expect(approver.getByTestId('helm-console')).toContainText(digest!)
-    await button(approver, /^批\s*准$/).click()
-    await approver.getByRole('textbox', { name: '审批意见' }).fill(note + name)
-    const decision = await command(approver, path + '/approve', button(approver, '确认批准'))
-    expect(decision).toMatchObject({ status: 'approved', id: preview.id, reviewer, requester: writer })
-    await openChange(page, preview)
-    outcome = await command(page, path + '/execute', button(page, '确认执行'))
-    expect(outcome.executor).toBe(writer)
-  }
+  expect(outcome.executor).toBe(writer)
   expect(outcome.status, action + ' ' + preview.id + ' ' + (outcome.message || '')).toBe('succeeded')
   expect(outcome.id).toBe(preview.id)
   expect(outcome.source?.digest).toBe(preview.source?.digest)
   await expect(page.getByTestId('helm-console')).toContainText('已执行')
-  test.info().annotations.push({ type: action, description: [name, preview.id, outcome.status, outcome.reviewer].join(' ') })
+  test.info().annotations.push({ type: action, description: [name, preview.id, outcome.status, outcome.executor].join(' ') })
   return outcome
 }
 
@@ -377,7 +349,7 @@ for (const type of sourceTypes) {
   const source = fixture(type)
   test.describe('Helm live ' + type, () => {
     test.skip(!source.repo, 'Set KUBECUBE_LIVE_HELM_' + type.toUpperCase() + '_REPO for this lifecycle')
-    test('real Helm ' + type + ' installation, configuration, upgrade, rollback and approved uninstall', async ({ sessions }) => {
+    test('real Helm ' + type + ' installation, configuration, upgrade, rollback and confirmed uninstall', async ({ sessions }) => {
       const { requester: page } = sessions
       const name = prefix + '-' + type + '-' + randomUUID().replaceAll('-', '').slice(0, 10)
       test.info().annotations.push({ type: 'release', description: [controlCluster, workspace, name].join('/') })
@@ -413,10 +385,9 @@ for (const type of sourceTypes) {
         await perform(sessions, source, name, 3, 'rollback')
         await inspect(page, source, name, 4, first.release.source, first.marker)
       })
-      await test.step('Independently approve removal and verify both Helm and Kubernetes', async () => {
+      await test.step('Confirm removal and verify both Helm and Kubernetes', async () => {
         await button(page, '卸载实例').click()
         const removed = await perform(sessions, source, name, 4, 'uninstall')
-        expect(removed.reviewer).toBe(reviewer)
         expect(removed.executor).toBe(writer)
         await expect.poll(async () => (await read<Inventory>(page, '/releases')).items.some((x) => x.name === name)).toBe(false)
         for (const path of first.paths) await expect.poll(async () => (await page.request.get(path)).status()).toBe(404)

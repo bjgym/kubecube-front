@@ -90,7 +90,6 @@ export interface ReleaseEvent {
 export interface Permissions {
   write: boolean
   admin: boolean
-  approve: boolean
   values: boolean
 }
 export interface Inventory {
@@ -129,7 +128,6 @@ export interface Change {
   targetRevision?: number
   source?: SourceSelection
   previousSource?: SourceSelection
-  approval: boolean
   created: string
   updated: string
   reviewer?: string
@@ -139,19 +137,13 @@ export interface Change {
   message?: string
   plan?: { digest: string; version: string; changes?: ChangeItem[]; hooks?: ChangeItem[]; before?: Values; after?: Values }
 }
-export interface Policy {
-  requireApproval: boolean
-  protectedNamespaces: string[]
-}
 export interface RepoInput extends Repository {
   data?: string
 }
-export type Command = 'submit' | 'approve' | 'reject' | 'execute'
 export interface Decision {
   digest?: string
   note?: string
   confirm?: string
-  comment?: string
 }
 interface Items<T> {
   items: T[]
@@ -204,13 +196,10 @@ export const helmApi = {
   preview: (scope: HelmScope, operation: Operation) => post<Change>('/preview', scope, operation),
   changes: (scope: HelmScope, signal?: AbortSignal) => get<Items<Change>>('/changes', scope, signal),
   change: (scope: HelmScope, key: string, signal?: AbortSignal) => get<Change>('/changes/' + id(key), scope, signal),
-  decide: (scope: HelmScope, key: string, command: Command, input: Decision) =>
-    post<Change>('/changes/' + id(key) + '/' + command, scope, input),
+  submit: (scope: HelmScope, key: string, input: Decision) => post<Change>('/changes/' + id(key) + '/submit', scope, input),
   sources: (signal?: AbortSignal) => get<Items<Repository>>('/admin/repositories', undefined, signal),
   test: (repo: RepoInput) => post<Saved>('/admin/repositories/test', undefined, repo),
   save: (repo: RepoInput) => post<Saved>('/admin/repositories/' + id(repo.name), undefined, repo, 'PUT'),
   sync: (name: string) => post<Saved>('/admin/repositories/' + id(name) + '/sync'),
   remove: (name: string) => post<Saved>('/admin/repositories/' + id(name), undefined, undefined, 'DELETE'),
-  policy: (signal?: AbortSignal) => get<Policy>('/admin/policy', undefined, signal),
-  setPolicy: (value: Policy) => post<Saved>('/admin/policy', undefined, value, 'PUT'),
 }

@@ -282,6 +282,7 @@ export interface AgentSessionPreview {
 export type AgentDeploymentEnvironment = 'dev' | 'staging' | 'prod'
 
 export interface AgentChangeApprovalPolicySpec {
+  finalApprovers?: Partial<Record<AgentDeploymentEnvironment, string[]>>
   requiredApprovers?: Partial<Record<AgentDeploymentEnvironment, number>>
 }
 

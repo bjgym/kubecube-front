@@ -1,18 +1,24 @@
+import { completedSessions } from '../domain/run-sessions'
 import { msg, useMessage } from '@/shell/i18n/messages'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Input, Modal, Select, Spin, Tag, Typography, message } from 'antd'
 import { Play } from 'lucide-react'
-import { useState } from 'react'
+import { type ComponentRef, useEffect, useRef, useState } from 'react'
 import {
   getAIEnvironmentTask,
   listAIEnvironmentTasks,
+  stopAIEnvironment,
   startAIEnvironmentTask,
   type AIEnvironmentRecord,
   type AIEnvironmentTask,
 } from '@/api/agent-environment'
+import { refreshAIEnvironmentLists } from '../domain/environment-queries'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage } from '../domain/helpers'
+import { supportsWorkspaceRevisions } from '../domain/workspace'
+import { CloudIDEControl } from './CloudIDEControl'
 import { ToolchainStatusPanel } from './ToolchainStatusPanel'
+import { WorkspacePanel } from './WorkspacePanel'
 
 const runStatusLabel: Record<string, string> = {
   get queued() {
@@ -61,10 +67,14 @@ export function AIEnvironmentWorkbench({
   const quickTasks = [msg('检查开发工具'), msg('查看当前目录')]
 
   const queryClient = useQueryClient()
+  const promptRef = useRef<ComponentRef<typeof Input.TextArea>>(null)
+  const startButton = useRef<HTMLButtonElement>(null)
   const [prompt, setPrompt] = useState('')
+  const [resumeId, setResumeId] = useState<string>()
+  const [readOnly, setReadOnly] = useState(false)
   const [activeRunId, setActiveRunId] = useState('')
 
-  // The AI environment ID survives renewal, while the runtime and its tasks change.
+  // An in-place renewal keeps this history. A restart gets a new runtime ID.
   const tasksKey = ['agentenv', 'ai-environment-tasks', record.id, record.environment_id]
   const tasks = useQuery({
     queryKey: tasksKey,
@@ -89,23 +99,60 @@ export function AIEnvironmentWorkbench({
   })
   const latest = selected && !isLive(selected) ? selected : (activeRun.data ?? selected)
 
+  const sessions = completedSessions(tasks.data)
+  const resume = sessions.find((task) => task.id === resumeId)
   const start = useMutation({
-    mutationFn: () => startAIEnvironmentTask(record.id, prompt.trim()),
+    mutationFn: () =>
+      startAIEnvironmentTask(record.id, prompt.trim(), {
+        cli_name: resume?.cli_name,
+        resume_session_id: resume?.session_id,
+        write_mode: readOnly && resume ? 'read_only' : undefined,
+      }),
     onSuccess: (run) => {
       setActiveRunId(run.id)
       setPrompt('')
+      setResumeId(undefined)
+      setReadOnly(false)
       void queryClient.invalidateQueries({ queryKey: tasksKey, exact: true })
     },
     onError: (error) => void message.error(errorMessage(error)),
   })
 
+  // Clearing the prompt disables the focused submit button. Keep Escape in the dialog.
+  useEffect(() => {
+    if (start.isSuccess && (document.activeElement === startButton.current || document.activeElement === document.body)) {
+      promptRef.current?.focus({ preventScroll: true })
+    }
+  }, [start.isSuccess])
+
   return (
     <Modal open title={msg('AI 工作台')} onCancel={onClose} footer={null} width={760}>
       <div className="flex flex-col gap-4">
-        <Typography.Text type="secondary">
-          {record.cluster} / {record.namespace} / {record.name}
-        </Typography.Text>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Typography.Text type="secondary">
+            {record.cluster} / {record.namespace} / {record.name}
+          </Typography.Text>
+          {record.environment_id && (
+            <CloudIDEControl context={context} envId={record.environment_id} name={record.name} taskBusy={isLive(latest)} />
+          )}
+        </div>
         {record.environment_id ? <ToolchainStatusPanel context={context} envId={record.environment_id} /> : null}
+        {record.environment_id && supportsWorkspaceRevisions(context.api) ? (
+          <WorkspacePanel
+            context={context}
+            envId={record.environment_id}
+            name={record.name}
+            running={record.state === 'ready'}
+            onChanged={() => void refreshAIEnvironmentLists(queryClient, record.cluster, record.namespace)}
+            onRetryArchive={async () => {
+              await stopAIEnvironment(record.id)
+              void message.success(msg('已停用 AI 工作环境'))
+              onClose()
+              await refreshAIEnvironmentLists(queryClient, record.cluster, record.namespace)
+              return false
+            }}
+          />
+        ) : null}
         <div>
           <div className="mb-2 flex flex-wrap gap-2">
             {quickTasks.map((task) => (
@@ -132,18 +179,49 @@ export function AIEnvironmentWorkbench({
             ))}
           </div>
           <Input.TextArea
+            ref={promptRef}
             value={prompt}
             onChange={(event) => setPrompt(event.target.value)}
             rows={3}
             placeholder={msg('例如：检查当前环境中可用的开发工具和版本')}
             disabled={start.isPending}
           />
-          <div className="mt-2 flex justify-end">
+          <div className="mt-2 flex flex-wrap justify-end gap-2">
+            {(sessions.length > 0 || resumeId) && (
+              <Select
+                className="min-w-0 flex-1"
+                allowClear
+                aria-label={msg('接续会话')}
+                placeholder={msg('新会话')}
+                value={resumeId}
+                disabled={start.isPending}
+                onChange={(id) => {
+                  setResumeId(id)
+                  setReadOnly(sessions.find((task) => task.id === id)?.write_mode === 'read_only')
+                }}
+                options={sessions.map((task) => ({
+                  value: task.id,
+                  label: task.cli_name + ' · ' + task.prompt_or_command.slice(0, 60) + ' · ' + task.session_id,
+                }))}
+              />
+            )}
+            {(resume?.cli_name === 'dsh' || resume?.cli_name === 'codex') && (
+              <Select
+                aria-label={msg('工作区权限')}
+                value={readOnly ? 'read_only' : 'workspace_write'}
+                onChange={(value) => setReadOnly(value === 'read_only')}
+                options={[
+                  { value: 'workspace_write', label: msg('工作区写入') },
+                  { value: 'read_only', label: msg('只读分析') },
+                ]}
+              />
+            )}
             <Button
+              ref={startButton}
               type="primary"
               icon={<Play size={14} />}
               loading={start.isPending}
-              disabled={!prompt.trim()}
+              disabled={!prompt.trim() || Boolean(resumeId && !resume)}
               onClick={() => start.mutate()}
             >
               {msg('开始任务')}
