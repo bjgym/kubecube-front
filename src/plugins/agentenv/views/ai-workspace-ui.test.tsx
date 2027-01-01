@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { ConfigProvider } from 'antd'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AgentEnvApi } from '../domain/api'
 import type { AgentEnvContext } from '../domain/context'
@@ -109,7 +110,11 @@ function renderList(api: AgentEnvApi) {
 
 function withClient(node: React.ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
-  return <QueryClientProvider client={client}>{node}</QueryClientProvider>
+  return (
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <QueryClientProvider client={client}>{node}</QueryClientProvider>
+    </ConfigProvider>
+  )
 }
 
 it('links the AI environment list to archive-failed rescue actions and retry', async () => {
@@ -204,13 +209,40 @@ it('shows a download before stopping an AI workspace without object storage', as
     warning,
   })
   renderList(api)
-  fireEvent.click(await screen.findByRole('button', { name: /停\s*用/ }))
+  fireEvent.click(await screen.findByRole('button', { name: 'ai-demo 更多操作' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: '停用' }))
   const dialog = await screen.findByRole('dialog')
   expect(await within(dialog).findByText(warning)).toBeTruthy()
   const link = within(dialog).getByRole('link', { name: '导出工作区' })
   expect(link.getAttribute('href')).toBe('/api/v1/agentenv/v1/environments/env-ai/workspace/export.tar.gz')
   expect(link.getAttribute('download')).toBe('workspace.tar.gz')
   expect(aiMocks.stopAIEnvironment).not.toHaveBeenCalled()
+})
+
+it('closes a failed stop confirmation after reporting the error and exposes the retained workspace', async () => {
+  const ready = { ...record, state: 'ready', failure_reason: undefined, archive_status: 'clean' }
+  aiMocks.listAIEnvironments.mockResolvedValueOnce([ready]).mockResolvedValue([record])
+  let failStop!: (error: Error) => void
+  const pending = new Promise<never>((_, reject) => {
+    failStop = reject
+  })
+  aiMocks.stopAIEnvironment.mockReturnValueOnce(pending)
+  const api = workspaceApi()
+  vi.mocked(api.getWorkspaceRevisions).mockResolvedValue({ ...listing, archive_status: 'clean' })
+  renderList(api)
+  fireEvent.click(await screen.findByRole('button', { name: 'ai-demo 更多操作' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: '停用' }))
+  const dialog = await screen.findByRole('dialog')
+  fireEvent.click(within(dialog).getByRole('button', { name: '确认停用' }))
+  await waitFor(() => expect(aiMocks.stopAIEnvironment).toHaveBeenCalledTimes(1))
+  expect(screen.getByRole('dialog')).toBe(dialog)
+  failStop(new Error('归档服务暂不可用'))
+  await screen.findByText('归档服务暂不可用')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(await screen.findByRole('link', { name: '急救下载' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '重试归档' })).toBeTruthy()
+  expect(aiMocks.retryAIEnvironment).not.toHaveBeenCalled()
+  expect(aiMocks.deleteAIEnvironment).not.toHaveBeenCalled()
 })
 
 it('retries a failed archive from the row through stop and preserves the restart action for a stopped record', async () => {

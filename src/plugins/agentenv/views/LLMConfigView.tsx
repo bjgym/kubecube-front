@@ -1,12 +1,13 @@
 import { msg, useMessage } from '@/shell/i18n/messages'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tag, Typography, message } from 'antd'
-import { Copy, KeyRound, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { Alert, Button, Form, Input, InputNumber, Modal, Popconfirm, Popover, Select, Space, Switch, Tag, Typography, message } from 'antd'
+import { CircleHelp, Copy, Download, KeyRound, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentEnvContext } from '../domain/context'
 import { errorMessage, llmProviderRouteLabel } from '../domain/helpers'
 import { credentialScopeLabel } from '../domain/labels'
-import type { LLMModel, LLMProvider, LLMProviderRoute, LLMVirtualKey, LLMWireAPI } from '../domain/types'
+import type { FetchedLLMModel, LLMModel, LLMProvider, LLMProviderRoute, LLMVirtualKey, LLMWireAPI } from '../domain/types'
+import { FetchModelsModal } from '../components/FetchModelsModal'
 import { StateBlock } from '../components/StateBlock'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { AgentEnvTable } from '../components/AgentEnvTable'
@@ -65,15 +66,60 @@ function defaultWireAPI(protocol: ProviderForm['protocol']): LLMWireAPI {
   return 'openai-chat'
 }
 
-const wireAPIOptions = [
+const DEFAULT_CONTEXT_WINDOW = 1000000
+
+const wireAPIOptions: Array<{ value: LLMWireAPI; label: string }> = [
   { value: 'openai-chat', label: 'Chat Completions' },
   { value: 'openai-responses', label: 'Responses' },
   { value: 'anthropic-messages', label: 'Anthropic Messages' },
-  { value: 'gemini', label: 'Gemini API' },
 ]
 
 function wireAPILabel(value: LLMWireAPI | undefined): string {
+  if (value === 'gemini') return msg('Gemini API（旧版）')
   return wireAPIOptions.find((item) => item.value === value)?.label || value || msg('未设置')
+}
+
+function legacyGeminiWireOption() {
+  return { value: 'gemini' as LLMWireAPI, label: msg('Gemini API（旧版）'), disabled: true }
+}
+
+function protocolOptions(
+  current?: ProviderForm['protocol'],
+  exclude?: string,
+): Array<{ value: ProviderForm['protocol']; label: string; disabled?: boolean }> {
+  const options: Array<{ value: ProviderForm['protocol']; label: string; disabled?: boolean }> = []
+  if (exclude !== 'openai') options.push({ value: 'openai', label: 'OpenAI' })
+  if (exclude !== 'anthropic') options.push({ value: 'anthropic', label: 'Anthropic' })
+  if (current === 'gemini' && exclude !== 'gemini') {
+    options.push({ value: 'gemini', label: msg('Gemini（旧版）'), disabled: true })
+  }
+  return options
+}
+
+function wireOptions(protocol: ProviderForm['protocol'], current?: LLMWireAPI) {
+  const options = wireAPIOptions.filter((item) => {
+    if (protocol === 'anthropic') return item.value === 'anthropic-messages'
+    if (protocol === 'gemini') return false
+    return item.value.startsWith('openai-')
+  })
+  if (current === 'gemini' || protocol === 'gemini') return [...options, legacyGeminiWireOption()]
+  return options
+}
+
+function routeWireOptions(protocol: LLMProviderRoute['client_protocol'] | undefined, current?: LLMWireAPI) {
+  const options = wireAPIOptions.filter((item) => wireAllowed(protocol || 'openai', item.value))
+  if (current === 'gemini' || protocol === 'gemini') return [...options, legacyGeminiWireOption()]
+  return options
+}
+
+function originOf(value?: string): string {
+  const trimmed = value?.trim() ?? ''
+  if (!trimmed) return ''
+  try {
+    return new URL(trimmed).origin
+  } catch {
+    return trimmed
+  }
 }
 
 function defaultAdditionalProtocol(primary: LLMProvider['protocol']): LLMProviderRoute['client_protocol'] {
@@ -97,14 +143,17 @@ export function LLMConfigView({
   const [keyOpen, setKeyOpen] = useState(false)
   const [issued, setIssued] = useState<IssuedSecret | null>(null)
   const [dialogError, setDialogError] = useState('')
+  const [fetchModelsOpen, setFetchModelsOpen] = useState(false)
   const [providerForm] = Form.useForm<ProviderForm>()
   const [keyForm] = Form.useForm<KeyForm>()
   const providerScope = Form.useWatch('scope', providerForm)
   const providerProtocol = Form.useWatch('protocol', providerForm)
+  const providerTenant = Form.useWatch('tenant', providerForm)
   const providerModels = Form.useWatch('models', providerForm)
   const routes = Form.useWatch('routes', providerForm)
   const primaryBase = Form.useWatch('base_url', providerForm)
   const primaryWire = Form.useWatch('wire_api', providerForm)
+  const primaryApiKey = Form.useWatch('api_key', providerForm)
   const ttl = Form.useWatch('ttl_minutes', keyForm)
   const tokens = Form.useWatch('max_tokens', keyForm)
   const canManage = (provider?: LLMProvider) =>
@@ -133,36 +182,12 @@ export function LLMConfigView({
     queryFn: ({ signal }) => context.api.listEnvLLMKeys(selectedEnvId, { signal }),
     enabled: Boolean(environments.selected),
   })
-  const assistantSettings = useQuery({
-    queryKey: ['agentenv', 'settings'],
-    queryFn: ({ signal }) => context.api.listSettings({ signal }),
-    enabled: Boolean(context.platformAdmin),
-  })
-  const runtimeTemplates = useQuery({
-    queryKey: ['agentenv', 'env-templates', 'global'],
-    queryFn: ({ signal }) => context.api.listEnvTemplates({ signal }),
-    enabled: Boolean(context.platformAdmin),
-  })
-  const assistantSetting = assistantSettings.data?.items.find(
-    (entry) => entry.category === 'assistant' && entry.key === 'runtime_template_id',
-  )
-  const currentTemplateID = Number(assistantSetting?.value) > 0 ? Number(assistantSetting?.value) : 0
-  const globalTemplates = (runtimeTemplates.data?.items ?? []).filter((item) => !item.tenant && !item.project)
-  const [pendingTemplate, setPendingTemplate] = useState<number | null>(null)
-  const selectedTemplate = pendingTemplate ?? currentTemplateID
-  const currentTemplateName = globalTemplates.find((item) => item.id === currentTemplateID)?.name
-  const templateOptions = globalTemplates.map((item) => ({ value: item.id, label: `${item.name} (#${item.id})` }))
-  const saveAssistantTemplate = useMutation({
-    mutationFn: (templateID: number) => context.api.updateSettings('assistant', { runtime_template_id: templateID }),
-    onSuccess: async () => {
-      setPendingTemplate(null)
-      await queryClient.invalidateQueries({ queryKey: ['agentenv', 'settings'] })
-      void message.success(msg('小助手基础运行时模板已保存'))
-    },
-  })
-  const templateError = assistantSettings.error || runtimeTemplates.error || saveAssistantTemplate.error
-  const usable = providers.data?.items.filter((item) => providerAvailable(item, environments.selected?.tenant)) ?? []
-  const providerNames = new Map(providers.data?.items.map((p) => [p.id, p.name]))
+  const allProviders = providers.data?.items ?? []
+  const visibleProviders = context.scope.tenant
+    ? allProviders.filter((item) => item.scope !== 'tenant' || !item.tenant || item.tenant === context.scope.tenant)
+    : allProviders
+  const usable = allProviders.filter((item) => providerAvailable(item, environments.selected?.tenant))
+  const providerNames = new Map(allProviders.map((p) => [p.id, p.name]))
   const [now, setNow] = useState(() => Date.now())
   const canIssue = Boolean(
     environments.selected &&
@@ -189,7 +214,7 @@ export function LLMConfigView({
       const routes = (values.routes ?? [])
         .map((route) => ({
           client_protocol: route.client_protocol,
-          upstream_protocol: route.upstream_protocol || route.client_protocol,
+          upstream_protocol: route.client_protocol,
           wire_api: route.wire_api || defaultWireAPI(route.client_protocol),
           base_url: route.base_url?.trim() || values.base_url.trim(),
           mode: 'passthrough' as const,
@@ -200,7 +225,7 @@ export function LLMConfigView({
       for (const route of routes) {
         if (routeProtocols.has(route.client_protocol)) throw new Error(msg('客户端协议路由不能重复，也不能与默认协议相同'))
         routeProtocols.add(route.client_protocol)
-        if (!wireAllowed(route.client_protocol, route.wire_api)) throw new Error(msg('客户端协议与格式不匹配'))
+        if (!wireAllowed(route.client_protocol, route.wire_api)) throw new Error(msg('客户端协议与上游格式不匹配'))
       }
       if (!allowedModels.includes(defaultModel)) throw new Error(msg('默认模型已移除，请重新选择'))
       const payload = {
@@ -226,6 +251,7 @@ export function LLMConfigView({
     onSuccess: async () => {
       setProviderOpen(false)
       setEditingProvider(null)
+      setFetchModelsOpen(false)
       setDialogError('')
       providerForm.resetFields()
       await queryClient.invalidateQueries({ queryKey: ['agentenv', 'llm-providers'] })
@@ -272,7 +298,13 @@ export function LLMConfigView({
 
   const openProvider = (provider?: LLMProvider) => {
     setEditingProvider(provider ?? null)
+    setFetchModelsOpen(false)
     setDialogError('')
+    const modelRows = provider
+      ? provider.models?.length
+        ? provider.models
+        : provider.allowed_models.map((id) => ({ id, display_name: id }))
+      : [{ id: '', display_name: '', context_window: DEFAULT_CONTEXT_WINDOW }]
     providerForm.setFieldsValue({
       name: provider?.name ?? '',
       scope: provider?.scope ?? (context.platformAdmin ? 'platform' : 'tenant'),
@@ -281,15 +313,13 @@ export function LLMConfigView({
       wire_api: provider?.wire_api ?? defaultWireAPI(provider?.protocol ?? 'openai'),
       base_url: provider?.base_url ?? 'https://api.openai.com',
       api_key: '',
-      models: provider?.models?.length
-        ? provider.models
-        : (provider?.allowed_models.map((id) => ({ id, display_name: id })) ?? [{ id: '', display_name: '' }]),
+      models: modelRows,
       default_model: provider?.default_model || provider?.allowed_models[0],
       routes: (provider?.routes ?? [])
         .filter((route) => route.client_protocol !== provider?.protocol)
         .map((route) => ({
           client_protocol: route.client_protocol,
-          upstream_protocol: route.upstream_protocol,
+          upstream_protocol: route.client_protocol,
           wire_api: route.wire_api,
           base_url: route.base_url,
           mode: route.mode,
@@ -321,23 +351,39 @@ export function LLMConfigView({
     if (issued) await copyText(issued.value)
   }
 
-  if (!context.scope.cluster) return <Alert type="info" showIcon title={msg('选择集群后管理 LLM 配置。')} />
+  const savedProvider = editingProvider
+  const routeOriginChanged = (() => {
+    if (!savedProvider || primaryApiKey?.trim()) return false
+    return (routes ?? []).some((route) => {
+      if (!route?.client_protocol) return false
+      const effectiveOrigin = originOf(route.base_url?.trim() || primaryBase)
+      if (!effectiveOrigin) return false
+      const savedRoute = savedProvider.routes?.find((item) => item.client_protocol === route.client_protocol)
+      const savedOrigin = originOf(savedRoute ? savedRoute.base_url || savedProvider.base_url : savedProvider.base_url)
+      return Boolean(savedOrigin && effectiveOrigin !== savedOrigin)
+    })
+  })()
+  const savedPrimaryOrigin = originOf(savedProvider?.base_url)
+  const currentPrimaryOrigin = originOf(primaryBase)
+  const primaryOriginChanged = Boolean(
+    savedProvider && currentPrimaryOrigin && savedPrimaryOrigin && currentPrimaryOrigin !== savedPrimaryOrigin,
+  )
+  const fetchModelsBlockedReason = !primaryBase?.trim()
+    ? msg('请先填写 Base URL')
+    : !savedProvider && !primaryApiKey?.trim()
+      ? msg('新增 Provider 时请先填写 API Key')
+      : providerProtocol === 'gemini'
+        ? msg('旧版 Gemini Provider 不支持拉取模型')
+        : savedProvider && primaryOriginChanged && !primaryApiKey?.trim()
+          ? msg('域名已变更，请先填写 API Key')
+          : ''
 
   return (
     <section className="grid min-w-0 grid-cols-1 gap-3 [overflow-wrap:anywhere]" data-testid="agentenv-llm-view">
-      <div className="flex flex-wrap items-center gap-2">
-        <EnvironmentSelect
-          environments={environments}
-          selectedEnvId={selectedEnvId}
-          onChange={(envId) => {
-            onSelectEnvironment(envId)
-            setIssued(null)
-          }}
-        />
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <Button
-          className="ml-auto"
           icon={<RefreshCw size={14} />}
-          loading={providers.isFetching || keys.isFetching}
+          loading={providers.isFetching || environments.isFetching || keys.isFetching}
           onClick={() => {
             if (environments.enabled) void environments.refetch()
             void providers.refetch()
@@ -348,83 +394,14 @@ export function LLMConfigView({
         </Button>
       </div>
 
-      <EnvironmentAlerts
-        environments={environments}
-        emptyDescription={msg('请先在「运行时实例」页创建环境；环境虚拟 LLM Key 需要绑定一个环境。')}
-      />
-      {keys.error ? <Alert type="error" showIcon title={msg('虚拟 Key 加载失败')} description={errorMessage(keys.error)} /> : null}
       {providers.error ? (
         <Alert type="error" showIcon title={msg('LLM Provider 加载失败')} description={errorMessage(providers.error)} />
       ) : null}
-      <details>
-        <summary>{msg('客户端接口和错误排查')}</summary>
-        <p>
-          {msg(cliHelp)} {msg('流式调用结束后会异步更新用量。')}
-        </p>
-        <ul>
-          <li>{msg('KEY_INACTIVE / KEY_EXPIRED / UNAUTHENTICATED：检查环境虚拟密钥，重新签发并替换客户端配置。')}</li>
-          <li>{msg('ENVIRONMENT_UNAVAILABLE：在运行时实例页确认环境未被回收且已就绪。')}</li>
-          <li>{msg('TOKEN_QUOTA_EXCEEDED：额度用尽，请环境管理员核对用量与新密钥额度。')}</li>
-          <li>{msg('MODEL_NOT_ALLOWED：改用上游目录允许的模型 ID。')}</li>
-          <li>{msg('ROUTE_DISABLED / ROUTE_NOT_ENABLED / PROVIDER_DISABLED：请管理员核对协议和启用状态。')}</li>
-          <li>{msg('UPSTREAM_ERROR / INVALID_PROVIDER_URL / PROVIDER_UNAVAILABLE：请管理员核对上游地址、连通性与超时。')}</li>
-        </ul>
-      </details>
       {!canManage() && <Alert type="info" title={msg('由平台管理员或当前租户管理员维护上游，租户管理员需先选择租户。')} />}
-      {context.platformAdmin ? (
-        <Panel>
-          <PanelBody>
-            <Section title={msg('全平台小助手基础运行时模板')}>
-              {templateError ? <Alert type="error" showIcon title={errorMessage(templateError)} /> : null}
-              <div className="flex flex-wrap items-center gap-2">
-                <Select
-                  aria-label={msg('小助手运行时模板')}
-                  className="w-96 min-w-0 max-w-full"
-                  placeholder={msg('未设置')}
-                  loading={runtimeTemplates.isLoading || assistantSettings.isLoading}
-                  value={selectedTemplate || undefined}
-                  options={templateOptions}
-                  onChange={(value?: number) => setPendingTemplate(value ?? 0)}
-                />
-                <Button
-                  type="primary"
-                  size="small"
-                  loading={saveAssistantTemplate.isPending}
-                  disabled={
-                    !selectedTemplate ||
-                    !globalTemplates.some((t) => t.id === selectedTemplate) ||
-                    assistantSettings.isLoading ||
-                    saveAssistantTemplate.isPending
-                  }
-                  onClick={() => saveAssistantTemplate.mutate(selectedTemplate)}
-                >
-                  {msg('应用')}
-                </Button>
-                <Button
-                  size="small"
-                  loading={saveAssistantTemplate.isPending}
-                  disabled={assistantSettings.isLoading || saveAssistantTemplate.isPending || currentTemplateID === 0}
-                  onClick={() => saveAssistantTemplate.mutate(0)}
-                >
-                  {msg('清除')}
-                </Button>
-                <Typography.Text type="secondary">
-                  {currentTemplateID
-                    ? msg('当前模板 {{0}}', currentTemplateName || `#${currentTemplateID}`)
-                    : msg('未选择模板，小助手不可用。')}
-                </Typography.Text>
-              </div>
-              <Typography.Text type="secondary" className="mt-2 block">
-                {msg('请选择内置 Node.js 和 DSH 的全局模板。切换或清除会中断正在进行的对话。')}
-              </Typography.Text>
-            </Section>
-          </PanelBody>
-        </Panel>
-      ) : null}
       <Panel>
         <PanelBody>
           <Section
-            title={msg('上游 LLM Provider')}
+            title={msg('LLM Provider')}
             extra={
               <>
                 <Button
@@ -442,41 +419,47 @@ export function LLMConfigView({
           >
             <StateBlock
               loading={providers.isLoading}
-              empty={!providers.isLoading && !providers.error && (providers.data?.items.length ?? 0) === 0}
+              empty={!providers.isLoading && !providers.error && visibleProviders.length === 0}
               emptyText={msg('暂无 LLM Provider')}
               minHeight={140}
             >
               <AgentEnvTable<LLMProvider>
                 rowKey="id"
                 size="small"
-                dataSource={providers.data?.items ?? []}
+                dataSource={visibleProviders}
                 pagination={false}
-                scroll={{ x: 1150 }}
+                scroll={{ x: 960 }}
                 columns={[
-                  { title: msg('名称'), dataIndex: 'name', width: 150 },
+                  { title: msg('名称'), dataIndex: 'name', width: 120 },
                   {
                     title: msg('客户端协议'),
                     key: 'client_protocols',
-                    width: 170,
+                    width: 150,
                     render: (_value, row) => <span className="font-mono">{llmProviderRouteLabel(row)}</span>,
                   },
                   {
                     title: msg('默认上游格式'),
                     dataIndex: 'wire_api',
-                    width: 160,
+                    width: 130,
                     render: (value: LLMWireAPI) => wireAPILabel(value),
                   },
-                  { title: msg('作用域'), dataIndex: 'scope', width: 100, render: (value: string) => credentialScopeLabel(value) },
+                  {
+                    title: msg('作用域'),
+                    dataIndex: 'scope',
+                    width: 100,
+                    render: (value: string, row) =>
+                      value === 'tenant' && row.tenant ? `${credentialScopeLabel(value)} · ${row.tenant}` : credentialScopeLabel(value),
+                  },
                   {
                     title: 'Base URL',
                     dataIndex: 'base_url',
-                    minWidth: 240,
+                    minWidth: 160,
                     render: (value: string) => <span className="font-mono">{value}</span>,
                   },
                   {
                     title: msg('默认模型'),
                     key: 'default_model',
-                    minWidth: 180,
+                    minWidth: 150,
                     render: (_value, row) => (
                       <div>
                         <div className="font-mono">{row.default_model || row.allowed_models[0] || msg('未设置')}</div>
@@ -489,13 +472,13 @@ export function LLMConfigView({
                   {
                     title: msg('状态'),
                     dataIndex: 'enabled',
-                    width: 90,
+                    width: 72,
                     render: (value: boolean) => <Tag color={value ? 'success' : 'default'}>{value ? msg('启用') : msg('停用')}</Tag>,
                   },
                   {
                     title: msg('操作'),
                     key: 'actions',
-                    width: 160,
+                    width: 140,
                     fixed: 'right',
                     render: (_value, row) => (
                       <Space size={0}>
@@ -533,20 +516,57 @@ export function LLMConfigView({
           <Section
             title={msg('环境虚拟 LLM Key')}
             extra={
-              <>
-                <Button
-                  className="ml-auto"
-                  type="primary"
-                  size="small"
-                  icon={<KeyRound size={13} />}
-                  disabled={!canIssue}
-                  onClick={openKey}
+              <Space size={4}>
+                <Popover
+                  trigger="click"
+                  placement="bottomRight"
+                  title={msg('接口与错误排查')}
+                  content={
+                    <div className="grid w-96 max-w-full gap-2 text-xs [overflow-wrap:anywhere]">
+                      <p className="m-0">
+                        {msg(cliHelp)} {msg('流式调用结束后会异步更新用量。')}
+                      </p>
+                      <ul className="m-0 grid gap-1 pl-4">
+                        <li>{msg('KEY_INACTIVE / KEY_EXPIRED / UNAUTHENTICATED：检查环境虚拟密钥，重新签发并替换客户端配置。')}</li>
+                        <li>{msg('ENVIRONMENT_UNAVAILABLE：在工作环境页确认环境未被回收且已就绪。')}</li>
+                        <li>{msg('TOKEN_QUOTA_EXCEEDED：额度用尽，请环境管理员核对用量与新密钥额度。')}</li>
+                        <li>{msg('MODEL_NOT_ALLOWED：改用上游目录允许的模型 ID。')}</li>
+                        <li>{msg('ROUTE_DISABLED / ROUTE_NOT_ENABLED / PROVIDER_DISABLED：请管理员核对协议和启用状态。')}</li>
+                        <li>{msg('UPSTREAM_ERROR / INVALID_PROVIDER_URL / PROVIDER_UNAVAILABLE：请管理员核对上游地址、连通性与超时。')}</li>
+                      </ul>
+                    </div>
+                  }
                 >
+                  <Button type="link" size="small" icon={<CircleHelp size={13} />}>
+                    {msg('接口与错误排查')}
+                  </Button>
+                </Popover>
+                <Button type="primary" size="small" icon={<KeyRound size={13} />} disabled={!canIssue} onClick={openKey}>
                   {msg('签发虚拟 Key')}
                 </Button>
-              </>
+              </Space>
             }
           >
+            <div className="mb-3 grid gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <EnvironmentSelect
+                  environments={environments}
+                  selectedEnvId={selectedEnvId}
+                  onChange={(envId) => {
+                    onSelectEnvironment(envId)
+                    setIssued(null)
+                  }}
+                />
+              </div>
+              <EnvironmentAlerts
+                environments={environments}
+                disabledNote={msg('选择集群和环境后可查看或签发虚拟 LLM Key')}
+                emptyDescription={msg('请先在「工作环境」页创建环境；环境虚拟 LLM Key 需要绑定一个环境。')}
+              />
+            </div>
+            {keys.error ? (
+              <Alert className="mb-3" type="error" showIcon title={msg('虚拟 Key 加载失败')} description={errorMessage(keys.error)} />
+            ) : null}
             <StateBlock
               loading={keys.isLoading}
               empty={!keys.isLoading && (keys.data?.items.length ?? 0) === 0}
@@ -667,7 +687,7 @@ export function LLMConfigView({
       </Modal>
       <Modal
         open={providerOpen}
-        title={editingProvider ? msg('编辑 Provider：{{0}}', editingProvider.name) : msg('新增上游 LLM Provider')}
+        title={editingProvider ? msg('编辑 Provider：{{0}}', editingProvider.name) : msg('新增 LLM Provider')}
         width="min(1040px, 96vw)"
         styles={{ body: { maxHeight: 'calc(100vh - 180px)', overflowY: 'auto' } }}
         destroyOnHidden
@@ -677,6 +697,7 @@ export function LLMConfigView({
         onCancel={() => {
           setProviderOpen(false)
           setEditingProvider(null)
+          setFetchModelsOpen(false)
         }}
         onOk={() => providerForm.submit()}
       >
@@ -686,9 +707,9 @@ export function LLMConfigView({
             <Form.Item name="name" label={msg('名称')} rules={[{ required: true, message: msg('请输入名称') }]}>
               <Input />
             </Form.Item>
-            <Form.Item name="protocol" label={msg('默认上游协议')}>
+            <Form.Item name="protocol" label={msg('客户端协议')}>
               <Select
-                options={[{ value: 'openai' }, { value: 'anthropic' }, { value: 'gemini' }]}
+                options={protocolOptions(providerProtocol)}
                 onChange={(value: ProviderForm['protocol']) => providerForm.setFieldValue('wire_api', defaultWireAPI(value))}
               />
             </Form.Item>
@@ -707,25 +728,28 @@ export function LLMConfigView({
               </Form.Item>
             ) : null}
           </div>
-          <Form.Item name="base_url" label={msg('默认上游 Base URL')} rules={[{ required: true, message: msg('请输入 Base URL') }]}>
+          <Form.Item name="base_url" label={msg('默认 Base URL')} rules={[{ required: true, message: msg('请输入 Base URL') }]}>
             <Input placeholder="https://api.openai.com" />
           </Form.Item>
           <Form.Item
             name="api_key"
             label={msg('主 API Key')}
             rules={editingProvider ? undefined : [{ required: true, message: msg('请输入 API Key') }]}
-            extra={editingProvider ? msg('留空表示保留现有密钥') : undefined}
+            extra={
+              editingProvider ? (
+                <div className="grid gap-1">
+                  <span>{msg('留空表示保留现有密钥')}</span>
+                  {routeOriginChanged ? (
+                    <Typography.Text type="warning">{msg('域名变更，保存时请重新填写主 API Key')}</Typography.Text>
+                  ) : null}
+                </div>
+              ) : undefined
+            }
           >
             <Input.Password autoComplete="new-password" />
           </Form.Item>
           <Form.Item name="wire_api" label={msg('默认上游格式')} rules={[{ required: true, message: msg('请选择上游格式') }]}>
-            <Select
-              options={wireAPIOptions.filter((item) => {
-                if (providerProtocol === 'anthropic') return item.value === 'anthropic-messages'
-                if (providerProtocol === 'gemini') return item.value === 'gemini'
-                return item.value.startsWith('openai-')
-              })}
-            />
+            <Select options={wireOptions(providerProtocol, primaryWire)} />
           </Form.Item>
           <Alert
             className="mb-3"
@@ -740,8 +764,7 @@ export function LLMConfigView({
                   {fields.length ? (
                     <div className="agentenv-route-grid agentenv-route-grid-header">
                       <span>{msg('客户端协议')}</span>
-                      <span>{msg('上游协议')}</span>
-                      <span>{msg('客户端格式')}</span>
+                      <span>{msg('上游格式')}</span>
                       <span>Base URL</span>
                       <span>{msg('状态')}</span>
                       <span />
@@ -762,34 +785,21 @@ export function LLMConfigView({
                         ]}
                       >
                         <Select
-                          options={[
-                            { value: 'openai', label: 'OpenAI' },
-                            { value: 'anthropic', label: 'Anthropic' },
-                            { value: 'gemini', label: 'Gemini' },
-                          ]}
+                          options={protocolOptions(routes?.[field.name]?.client_protocol, providerProtocol)}
                           onChange={(value: LLMProviderRoute['client_protocol']) => {
                             providerForm.setFieldValue(['routes', field.name, 'upstream_protocol'], value)
                             providerForm.setFieldValue(['routes', field.name, 'wire_api'], defaultWireAPI(value))
                           }}
                         />
                       </Form.Item>
-                      <Form.Item name={[field.name, 'upstream_protocol']} rules={[{ required: true, message: msg('请选择上游协议') }]}>
-                        <Select
-                          options={[
-                            { value: 'openai', label: 'OpenAI' },
-                            { value: 'anthropic', label: 'Anthropic' },
-                            { value: 'gemini', label: 'Gemini' },
-                          ]}
-                        />
-                      </Form.Item>
                       <Form.Item
                         name={[field.name, 'wire_api']}
                         rules={[
-                          { required: true, message: msg('请选择客户端格式') },
+                          { required: true, message: msg('请选择上游格式') },
                           {
                             validator: async (_, value) => {
                               const protocol = routes?.[field.name]?.client_protocol
-                              if (protocol && !wireAllowed(protocol, value || '')) throw new Error(msg('客户端格式不匹配'))
+                              if (protocol && !wireAllowed(protocol, value || '')) throw new Error(msg('上游格式不匹配'))
                             },
                           },
                         ]}
@@ -797,21 +807,14 @@ export function LLMConfigView({
                           routes?.[field.name] && (
                             <span className="[overflow-wrap:anywhere]">
                               {routes[field.name]?.base_url || primaryBase} · {wirePaths[routes[field.name]!.wire_api]}
-                              {routes[field.name]?.upstream_protocol !== routes[field.name]?.client_protocol
-                                ? ' ' + msg('· 协议不同，请确认上游支持原始请求')
-                                : ''}
                             </span>
                           )
                         }
                       >
-                        <Select
-                          options={wireAPIOptions.filter((item) =>
-                            wireAllowed(routes?.[field.name]?.client_protocol || 'openai', item.value),
-                          )}
-                        />
+                        <Select options={routeWireOptions(routes?.[field.name]?.client_protocol, routes?.[field.name]?.wire_api)} />
                       </Form.Item>
                       <Form.Item name={[field.name, 'base_url']}>
-                        <Input className="font-mono" placeholder={msg('默认 Base URL')} />
+                        <Input className="font-mono" placeholder={msg('该协议专用 Base URL（留空复用主路由）')} />
                       </Form.Item>
                       <Form.Item name={[field.name, 'enabled']}>
                         <Select
@@ -840,7 +843,7 @@ export function LLMConfigView({
                         client_protocol: client,
                         upstream_protocol: client,
                         wire_api: defaultWireAPI(client),
-                        base_url: providerForm.getFieldValue('base_url') || '',
+                        base_url: '',
                         mode: 'passthrough',
                         enabled: true,
                       })
@@ -878,7 +881,7 @@ export function LLMConfigView({
                         <Input className="font-mono" placeholder="GLM-5.4" />
                       </Form.Item>
                       <Form.Item name={[field.name, 'context_window']}>
-                        <InputNumber min={0} step={1024} className="w-full" placeholder="128000" />
+                        <InputNumber min={0} step={1024} className="w-full" placeholder="1000000" />
                       </Form.Item>
                       <Form.Item name={[field.name, 'max_output_tokens']}>
                         <InputNumber min={0} step={1024} className="w-full" placeholder={msg('可选')} />
@@ -911,9 +914,23 @@ export function LLMConfigView({
                       />
                     </div>
                   ))}
-                  <Button type="dashed" icon={<Plus size={14} />} onClick={() => add({ id: '', display_name: '' })}>
-                    {msg('添加模型')}
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="dashed"
+                      icon={<Plus size={14} />}
+                      onClick={() => add({ id: '', display_name: '', context_window: DEFAULT_CONTEXT_WINDOW })}
+                    >
+                      {msg('添加模型')}
+                    </Button>
+                    <Button
+                      icon={<Download size={14} />}
+                      disabled={Boolean(fetchModelsBlockedReason)}
+                      onClick={() => setFetchModelsOpen(true)}
+                    >
+                      {msg('拉取模型')}
+                    </Button>
+                    {fetchModelsBlockedReason ? <Typography.Text type="secondary">{fetchModelsBlockedReason}</Typography.Text> : null}
+                  </div>
                 </div>
               )}
             </Form.List>
@@ -940,6 +957,56 @@ export function LLMConfigView({
           </Form.Item>
         </Form>
       </Modal>
+
+      <FetchModelsModal
+        open={fetchModelsOpen}
+        existingIds={(providerModels ?? []).map((model) => model.id?.trim() || '').filter(Boolean)}
+        onClose={() => setFetchModelsOpen(false)}
+        onFetch={(signal) =>
+          context.api.fetchLLMProviderModels(
+            {
+              protocol: providerProtocol === 'anthropic' ? 'anthropic' : 'openai',
+              base_url: primaryBase?.trim() || '',
+              api_key: primaryApiKey?.trim() || undefined,
+              provider_id: savedProvider?.id,
+              tenant: providerScope === 'tenant' ? providerTenant?.trim() || context.scope.tenant || undefined : undefined,
+            },
+            { signal },
+          )
+        }
+        onConfirm={(selected: FetchedLLMModel[]) => {
+          const current = ((providerForm.getFieldValue('models') as LLMModel[] | undefined) ?? []).map((model) => ({
+            ...model,
+          }))
+          const seen = new Set(current.map((model) => model.id?.trim()).filter((id): id is string => Boolean(id)))
+          const appended: LLMModel[] = []
+          for (const item of selected) {
+            const id = item.id?.trim()
+            if (!id || seen.has(id)) continue
+            seen.add(id)
+            appended.push({
+              id,
+              display_name: item.display_name?.trim() || id,
+              context_window: item.context_window && item.context_window > 0 ? item.context_window : DEFAULT_CONTEXT_WINDOW,
+              ...(item.max_output_tokens && item.max_output_tokens > 0 ? { max_output_tokens: item.max_output_tokens } : {}),
+            })
+          }
+          if (!appended.length) {
+            setFetchModelsOpen(false)
+            return
+          }
+          const firstCurrent = current[0]
+          const blankOnly = current.length === 1 && !firstCurrent?.id?.trim()
+          const next = blankOnly || current.length === 0 ? appended : [...current, ...appended]
+          providerForm.setFieldValue('models', next)
+          const existingDefault = (providerForm.getFieldValue('default_model') as string | undefined)?.trim()
+          if (!existingDefault) {
+            const firstId = next.find((model) => model.id?.trim())?.id?.trim()
+            if (firstId) providerForm.setFieldValue('default_model', firstId)
+          }
+          setFetchModelsOpen(false)
+        }}
+      />
 
       <Modal
         open={keyOpen && Boolean(environments.selected)}

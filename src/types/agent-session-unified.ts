@@ -210,6 +210,7 @@ type AgentSessionWriteSpec = Omit<AgentSessionUnifiedSpec, 'ttl' | 'approval'> &
 }
 
 export interface AgentSessionCreateInput {
+  replicaUIDs?: string[]
   name: string
   namespace?: string
   cluster?: string
@@ -267,7 +268,28 @@ export interface AgentSessionPreviewPermission {
  * from its own copy of the policy. `items` is the grouping the wizard shows in
  * its fourth step.
  */
+export interface SandboxReplica {
+  source: { name: string; kind: string; uid: string; namespace: string }
+  notes?: string[]
+  version: string
+  blocked?: string
+}
+export interface SandboxResource {
+  apiVersion: string
+  kind: string
+  metadata: { name: string; namespace: string; uid: string; resourceVersion: string }
+  status?: unknown
+}
+export interface SandboxWorkspace {
+  replicas: SandboxReplica[]
+  workspace: { resources: SandboxResource[] | null; changes: import('./agent').SandboxEdit[] | null; versions: string[] | null }
+  manual: boolean
+  history: Array<{ name: string; phase: string; time: string; results: string }> | null
+  validation?: { keys: string[]; digest: string; validatedAt: string; job: string } | null
+  smokeTests?: Array<{ name: string; phase: string; jobName: string }>
+}
 export interface AgentSessionPreview {
+  replicas?: SandboxReplica[]
   selection?: AgentSessionSelection
   configuredTools?: AgentTool[]
   items: AgentSessionPreviewItem[]

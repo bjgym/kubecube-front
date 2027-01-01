@@ -135,7 +135,7 @@ function aiEnvironmentOptions(): AIEnvironmentOptions {
         browser_enabled: true,
         llm_provider_id: 42,
         llm_model: 'code-v2',
-        model_hint: '来自运行时模板',
+        model_hint: '来自环境模板',
       },
     ],
   }
@@ -1363,7 +1363,7 @@ function validateUnifiedSessionSpec(raw: unknown): string | null {
   if (mode && !['All', 'Explicit', 'Dynamic', 'Inherit'].includes(mode)) return '选择范围模式必须是 All、Explicit 或 Dynamic'
   if (mode === 'Explicit') {
     const resources = Array.isArray(selection.resources) ? selection.resources.map(record) : []
-    if (!resources.length) return '显式资源范围至少需要一个对象'
+    if (!resources.length && !record(spec.sandbox).enabled) return '显式资源范围至少需要一个对象'
     const seen = new Set<string>()
     for (const resource of resources) {
       if (!text(resource.uid) || !text(resource.kind) || !text(resource.name)) {
@@ -1926,10 +1926,10 @@ export const mockAdapter: AxiosAdapter = async (config) => {
     if (method === 'POST') {
       const fields = ['cluster', 'namespace', 'name', 'template_id', 'llm_provider_id', 'llm_model', 'ttl_seconds']
       if (Object.keys(data).some((key) => !fields.includes(key)))
-        fail(config, 400, '请提供集群、空间、环境名称、运行时模板、运行模型和有效时长')
+        fail(config, 400, '请提供集群、空间、环境名称、环境模板、运行模型和有效时长')
       const options = aiEnvironmentOptions()
       const template = options.templates.find((item) => item.id === (data.template_id ?? options.defaultTemplateId))
-      if (!template || template.disabled_reason) fail(config, 400, template?.disabled_reason || '运行时模板不可用，请重新选择')
+      if (!template || template.disabled_reason) fail(config, 400, template?.disabled_reason || '环境模板不可用，请重新选择')
       const useDefault = data.llm_provider_id === undefined && data.llm_model === undefined
       const provider = useDefault ? template.llm_provider_id : data.llm_provider_id
       const model = useDefault ? template.llm_model : data.llm_model

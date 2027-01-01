@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentApi } from '@/api/agent'
 import { ApiError } from '@/api/http'
@@ -246,6 +246,91 @@ afterEach(() => {
 })
 
 describe('unified session management', () => {
+  it('creates a replica sandbox with an empty read selection and no approval controls', async () => {
+    const { api, created } = createApi()
+    vi.mocked(api.previewAgentSession).mockResolvedValue({
+      items: [],
+      replicas: [{ source: { kind: 'Deployment', name: 'web', uid: 'copy-1', namespace: 'online-shop' }, version: '7' }],
+    })
+    renderView(api, { search: GROUP_SEARCH })
+    await openWizard()
+    await setSessionName('sandbox-ready')
+    const enable = await screen.findByRole('checkbox', { name: '启用沙箱' })
+    fireEvent.click(enable)
+    await screen.findByText(/预计自动复刻 1 项/)
+    await nextStep()
+    await waitForTest('wizard-resource-select')
+    expect(hasTest('wizard-approval-default')).toBe(false)
+    expect(hasTest('wizard-quick-configs')).toBe(false)
+    await nextStep()
+    const preview = await waitForTest('wizard-preview-summary')
+    expect(preview.textContent).toContain('Deployment/web')
+    expect(preview.textContent).toContain('未授权外部读取')
+    await waitFor(() => expect(buttonDisabled('wizard-submit')).toBe(false))
+    fireEvent.click(byTest('wizard-submit'))
+    await waitFor(() => expect(created).toHaveLength(1))
+    expect(created[0]).toMatchObject({
+      replicaUIDs: ['copy-1'],
+      spec: { selection: { mode: 'Explicit', resources: [] }, sandbox: { enabled: true } },
+    })
+    expect(created[0].spec).not.toHaveProperty('approval')
+    expect(created[0].spec).not.toHaveProperty('permissions')
+  }, 15000)
+
+  it('removes external reads without rebuilding replicas or needing a new source preview', async () => {
+    const s = session('sandbox-edit')
+    s.spec.sandbox = { enabled: true }
+    delete s.spec.approval
+    s.spec.capabilities = ['kubernetes', 'sandbox']
+    s.spec.tools = ['sandbox_apply', 'get_resource']
+    s.spec.selection = {
+      mode: 'Explicit',
+      resources: [{ apiVersion: 'apps/v1', kind: 'Deployment', namespace: 'online-shop', name: 'shop-web', uid: 'deployment-shop-web' }],
+    }
+    const { api, patched } = createApi({ sessions: [s] })
+    vi.mocked(api.previewAgentSession).mockRejectedValue(new Error('source unavailable'))
+    renderView(api, { search: GROUP_SEARCH })
+    fireEvent.click(await waitForTest('session-more-sandbox-edit'))
+    fireEvent.click(await waitForTest('session-edit-sandbox-edit'))
+    await waitForTest('session-wizard')
+    await nextStep()
+    const configure = await waitForTest('wizard-step-config')
+    fireEvent.click(within(configure).getByRole('button', { name: /清\s*空/ }))
+    await nextStep()
+    fireEvent.click(await waitForTest('wizard-submit'))
+    await waitFor(() => expect(patched).toHaveLength(1))
+    expect(patched[0].spec).toMatchObject({ selection: { mode: 'Explicit', resources: [] }, sandbox: { enabled: true } })
+  }, 15000)
+
+  it('opens the ready sandbox in More without a session approval menu', async () => {
+    const s = session('sandbox-active')
+    s.spec.sandbox = { enabled: true }
+    s.metadata.annotations = { 'kubecube.io/sandbox-replica-uids': '*' }
+    s.status = {
+      phase: 'Ready',
+      sandboxNamespace: 'copy',
+      sandboxNamespaceUID: 'uid',
+      expiresAt: new Date(Date.now() + 600000).toISOString(),
+    }
+    const { api } = createApi({ sessions: [s] })
+    api.sandboxWorkspace = vi.fn(async () => ({
+      manual: false,
+      workspace: { resources: [], changes: [], versions: [] },
+      history: [],
+      replicas: [],
+    }))
+    renderView(api, { search: GROUP_SEARCH })
+    fireEvent.click(await waitForTest('session-more-sandbox-active'))
+    const enter = await waitForTest('open-sandbox-sandbox-active')
+    expect(hasTest('session-approval-sandbox-active')).toBe(false)
+    expect(hasTest('session-effective-sandbox-active')).toBe(true)
+    fireEvent.click(enter)
+    await waitForTest('sandbox-drawer')
+    await waitFor(() => expect(api.sandboxWorkspace).toHaveBeenCalled())
+    expect(screen.getByText(/变更差异（0）/)).toBeTruthy()
+    expect(screen.queryByText('提交变更单')).toBeNull()
+  }, 15000)
+
   it('filters resource operations without losing cross-kind batch selections', async () => {
     const { api } = createApi()
     renderView(api, { search: GROUP_SEARCH })
@@ -421,6 +506,7 @@ describe('unified session management', () => {
     const { api } = createApi()
     renderView(api)
 
+    fireEvent.click(await waitForTest('session-more-sess-own-ready'))
     fireEvent.click(await waitForTest('session-effective-sess-own-ready'))
     await waitForTest('session-effective-dialog')
     expect(await screen.findByText('读取对象')).toBeTruthy()

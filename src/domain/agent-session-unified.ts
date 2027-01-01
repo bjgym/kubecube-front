@@ -20,13 +20,36 @@ import type {
   AgentSessionSelectionMode,
   AgentSessionUnified,
   AgentSessionUnifiedSpec,
+  SandboxReplica,
   SessionKindPermission,
   SessionObjectPermission,
   SessionPermissions,
 } from '@/types/agent-session-unified'
 import { CHANGE_APPROVAL_POLICY_NAME, DEFAULT_CHANGE_APPROVER_COUNTS, MAX_CHANGE_APPROVERS } from '@/types/agent-session-unified'
-import { durationSeconds, sessionTtlProblem } from './agent-session'
+import { sessionTtlProblem } from './agent-session'
 import { AGENT_ENV_USER_TOOLS, agentEnvToolPermission, isAgentEnvNativeTool } from './agent-env-tools'
+
+export function replicaDescription(r: SandboxReplica) {
+  const descriptions: Record<string, string> = {
+    'unsupported or controller-owned resource': msg('资源由控制器管理或暂不支持'),
+    'omitted non-tuning configuration': msg('已排除不可安全复刻的配置'),
+    'no safe configuration values': msg('没有可安全复刻的配置项'),
+    'service has no internal selector': msg('服务缺少内部选择器'),
+    'internal service only': msg('仅保留内部服务'),
+    'persistent storage needs a test substitute': msg('持久存储需要测试替代'),
+    'missing pod template': msg('缺少容器组模板'),
+    'volume requires isolated test data': msg('存储卷需要隔离测试数据'),
+    'invalid container': msg('容器配置无效'),
+    'custom command needs a safe test substitute': msg('自定义启动命令需要安全替代'),
+    'environment requires test credentials': msg('环境变量需要测试凭据'),
+    'environment reference needs a test substitute': msg('环境变量引用需要测试替代'),
+    'cleared non-tuning environment value': msg('已清空非调优环境变量值'),
+    'one replica, no workload credentials': msg('缩至单副本，移除工作负载凭据'),
+    'missing or unsafe service or configuration dependency': msg('服务或配置依赖不可用或无法安全隔离'),
+  }
+  if (r.blocked) return msg('无法复刻') + ' · ' + (descriptions[r.blocked] ?? r.blocked)
+  return [...new Set(r.notes)].map((n) => descriptions[n] ?? n).join(' · ') || msg('保留配置')
+}
 
 export { durationSeconds } from './agent-session'
 
@@ -1237,7 +1260,7 @@ export const SESSION_QUICK_CONFIGS: ReadonlyArray<AgentQuickConfigDefinition> = 
       return msg('在独立沙箱内试跑变更，验证通过后提交变更单。')
     },
     levels: ['ResourceGroup'],
-    selectionMode: 'All',
+    selectionMode: 'Explicit',
     capabilities: ['kubernetes', 'sandbox'],
     environmentCapabilities: [],
     tools: [...READ_TOOLS, ...RECEIPT_TOOLS, 'sandbox_apply', 'sandbox_rollback', 'run_smoke_test', 'destroy_sandbox', 'propose_change'],
@@ -1355,7 +1378,6 @@ export interface SessionWizardDraft {
   environmentTargets: AgentTargetObject[]
   helmTargets: AgentTargetObject[]
   sandboxEnabled: boolean
-  sandboxTtl: string
 }
 
 export interface SessionWizardSeed {
@@ -1373,7 +1395,6 @@ export interface SessionWizardSeed {
   quickConfig?: AgentQuickConfigId
   selectionResources?: AgentTargetObject[]
   environmentTargets?: AgentTargetObject[]
-  sandboxTtl?: string
 }
 
 export function applyQuickConfig(draft: SessionWizardDraft, id: AgentQuickConfigId, keepTargets = false): SessionWizardDraft {
@@ -1418,7 +1439,6 @@ export function applyQuickConfig(draft: SessionWizardDraft, id: AgentQuickConfig
     environmentTargets: config.target === 'environment' && keepTargets ? [...draft.environmentTargets] : preservedTargets,
     helmTargets: config.target === 'helm' && keepTargets ? [...draft.helmTargets] : [],
     sandboxEnabled: config.capabilities.includes('sandbox'),
-    sandboxTtl: config.capabilities.includes('sandbox') ? draft.sandboxTtl || '2h' : '',
   }
   return scopeDraft(next)
 }
@@ -1465,7 +1485,6 @@ export function emptySessionWizardDraft(seed: SessionWizardSeed = {}): SessionWi
     environmentTargets: [...environmentTargets],
     helmTargets: [...helmTargets],
     sandboxEnabled: false,
-    sandboxTtl: seed.sandboxTtl || '',
   }
   const withQuick = applyQuickConfig(base, quickConfig, true)
   if (quickConfig === 'gateway' && seed.agentEnvGateway) {
@@ -1501,6 +1520,18 @@ function inferQuickConfig(session: AgentSessionUnified): AgentQuickConfigId {
   return 'custom'
 }
 
+export function compatibleApproval(action: AgentSessionApprovalAction, kind?: string): AgentSessionApprovalAction {
+  if (kind !== 'HelmRelease' && ['ChangeRequest', 'Change'].includes(action)) return 'Manual'
+  return String(action) === 'Forbidden' ? 'Deny' : action
+}
+
+export function groupApprovalAction(operation: string, action: AgentSessionApprovalAction) {
+  return compatibleApproval(
+    action,
+    ['chart_versions', 'install', 'upgrade', 'rollback', 'uninstall'].includes(operation) ? 'HelmRelease' : undefined,
+  )
+}
+
 export function draftFromSession(session: AgentSessionUnified): SessionWizardDraft {
   const scope = session.spec.scope
   const level = scope?.kind || 'ResourceGroup'
@@ -1531,7 +1562,7 @@ export function draftFromSession(session: AgentSessionUnified): SessionWizardDra
     ttl: session.spec.ttl || '',
     client: session.spec.owner?.client || '',
     quickConfig,
-    selectionMode: session.spec.selection?.mode || 'All',
+    selectionMode: session.spec.sandbox?.enabled ? 'Explicit' : session.spec.selection?.mode || 'All',
     dynamicSelection:
       session.spec.selection?.mode === 'Dynamic'
         ? { kinds: session.spec.selection.kinds, matchLabels: session.spec.selection.matchLabels }
@@ -1544,21 +1575,23 @@ export function draftFromSession(session: AgentSessionUnified): SessionWizardDra
     // A stored session without `defaultAction` inherits the administrator's,
     // so the draft keeps `undefined` instead of inventing an explicit Manual.
     approvalDefault:
-      session.spec.approval?.defaultAction === 'ChangeRequest' && quickConfig !== 'helm' ? 'Manual' : session.spec.approval?.defaultAction,
+      session.spec.approval?.defaultAction &&
+      compatibleApproval(session.spec.approval.defaultAction, quickConfig === 'helm' ? 'HelmRelease' : undefined),
     decisionTimeout: session.spec.approval?.decisionTimeout || '',
     kindRules: (session.spec.approval?.kindRules || []).map((rule) => ({
       ...rule,
+      action: compatibleApproval(rule.action, rule.kind),
       ...(rule.operations ? { operations: [...rule.operations] } : {}),
     })),
     resourceRules: (session.spec.approval?.resourceRules || []).map((rule) => ({
       ...rule,
+      action: compatibleApproval(rule.action, rule.kind),
       ...(rule.operations ? { operations: [...rule.operations] } : {}),
     })),
     ...(session.spec.permissions !== undefined ? { permissions: copySessionPermissions(session.spec.permissions) } : {}),
     environmentTargets: environmentTargets.length ? [...environmentTargets] : [],
     helmTargets: helmTargets.length ? [...helmTargets] : [],
     sandboxEnabled: session.spec.sandbox?.enabled === true,
-    sandboxTtl: session.spec.sandbox?.ttl || '',
   }
   if (level === 'ResourceGroup' && !draft.groupName) {
     draft.groupName = ref.name
@@ -1769,7 +1802,6 @@ export function scopeDraft(draft: SessionWizardDraft): SessionWizardDraft {
     ),
     kindRules: environment ? draft.kindRules : draft.kindRules.filter((rule) => rule.kind !== 'AgentEnvironment'),
     sandboxEnabled: resourceGroup && draft.sandboxEnabled,
-    sandboxTtl: resourceGroup ? draft.sandboxTtl : '',
   }
 }
 
@@ -1814,14 +1846,16 @@ export function buildUnifiedSpec(draft: SessionWizardDraft, user: string): Agent
   return {
     owner: { user, ...(draft.client.trim() ? { client: draft.client.trim() } : {}) },
     scope: scopeForDraft(draft),
-    selection,
-    capabilities: scoped.capabilities.filter((c) => sandboxEnabled || c !== 'sandbox'),
-    ...(draft.agentEnvGateway ? { agentEnvGateway: { ...draft.agentEnvGateway, tools: [...draft.agentEnvGateway.tools] } } : {}),
-    ...(scoped.environmentCapabilities.length ? { environmentCapabilities: [...scoped.environmentCapabilities] } : {}),
+    selection: sandboxEnabled ? { mode: 'Explicit', resources: draft.selectionResources } : selection,
+    capabilities: sandboxEnabled ? ['kubernetes', 'sandbox'] : scoped.capabilities.filter((c) => c !== 'sandbox'),
+    ...(!sandboxEnabled && draft.agentEnvGateway
+      ? { agentEnvGateway: { ...draft.agentEnvGateway, tools: [...draft.agentEnvGateway.tools] } }
+      : {}),
+    ...(!sandboxEnabled && scoped.environmentCapabilities.length ? { environmentCapabilities: [...scoped.environmentCapabilities] } : {}),
     tools: sandboxEnabled ? sandboxTools : scoped.tools.filter((t) => t !== 'propose_change' && AGENT_TOOL_CAPABILITY[t] !== 'sandbox'),
     ...(!sandboxEnabled && approval ? { approval } : {}),
     ...(!sandboxEnabled && draft.permissions !== undefined ? { permissions: copySessionPermissions(draft.permissions) } : {}),
-    sandbox: { enabled: sandboxEnabled, ...(sandboxEnabled && draft.sandboxTtl.trim() ? { ttl: draft.sandboxTtl.trim() } : {}) },
+    sandbox: { enabled: sandboxEnabled },
     ...(ttl ? { ttl } : {}),
   }
 }
@@ -1846,6 +1880,7 @@ export function wizardStepProblem(draft: SessionWizardDraft, step: number, group
   if (step === 0) {
     const nameProblem = sessionNameProblem(draft.name)
     if (nameProblem) return nameProblem
+    if (draft.sandboxEnabled && draft.ttl === '0s') return msg('请选择有限的会话有效期')
     const ttlProblem = sessionTtlProblem(draft.ttl.trim(), groupLimit)
     if (ttlProblem) return ttlProblem
     if (draft.level === 'Tenant') {
@@ -1876,7 +1911,7 @@ export function wizardStepProblem(draft: SessionWizardDraft, step: number, group
     }
     const explicitResources = resourcesForDraft(draft)
     if (draft.selectionMode === 'Explicit') {
-      if (!explicitResources.length) {
+      if (!explicitResources.length && !draft.sandboxEnabled) {
         return msg('仅允许指定资源时，请至少选择一个资源；空列表不会回退为全部资源')
       }
       const incomplete = explicitResources.find((resource) => !resource.uid || !resource.kind || !resource.name)
@@ -1893,6 +1928,7 @@ export function wizardStepProblem(draft: SessionWizardDraft, step: number, group
         seenUids.add(resource.uid || '')
       }
     }
+    if (draft.sandboxEnabled) return null
     for (const rule of draft.kindRules) {
       if (!rule.kind) return msg('审批规则缺少资源类型')
       if (!rule.operations?.length) return msg('请为 {{0}} 指定至少一个操作', rule.kind)
@@ -1906,13 +1942,6 @@ export function wizardStepProblem(draft: SessionWizardDraft, step: number, group
       if (!SESSION_APPROVAL_ACTION_OPTIONS.some((option) => option.value === rule.action)) {
         return msg('具体资源审批规则的审批动作不合法')
       }
-    }
-    if (
-      draft.sandboxEnabled &&
-      draft.sandboxTtl.trim() &&
-      (durationSeconds(draft.sandboxTtl) <= 0 || durationSeconds(draft.sandboxTtl) > 86400)
-    ) {
-      return msg('沙箱有效期请填写 30m、2h、8h 等时长，最长 24 小时')
     }
     return null
   }
@@ -1963,6 +1992,10 @@ export function sessionScopeText(session: AgentSessionUnified): string {
 }
 
 export function sessionSelectionText(session: AgentSessionUnified): string {
+  if (session.spec.sandbox?.enabled) {
+    const count = session.spec.selection?.mode === 'Explicit' ? session.spec.selection.resources?.length || 0 : 0
+    return count ? msg('沙箱外只读 {{0}} 项', count) : msg('未授权外部读取')
+  }
   const gateway = session.spec.agentEnvGateway
   if (gateway)
     return [GATEWAY_SCOPE_LABELS[gateway.scope], gateway.environmentID, msg('{{0}} 个工具', gateway.tools.length)]

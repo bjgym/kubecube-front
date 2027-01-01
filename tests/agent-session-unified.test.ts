@@ -14,6 +14,8 @@ import {
   changeApprovalCountsProblem,
   changeApprovalSpecFromCounts,
   compatibleAgentEnvTools,
+  compatibleApproval,
+  groupApprovalAction,
   defaultEnvironmentCapabilities,
   draftFromSession,
   effectiveKindAction,
@@ -152,7 +154,7 @@ describe('three-level session quick configurations', () => {
   it('keeps the sandbox preset dedicated and its Pod exec denial in place', () => {
     const draft = emptySessionWizardDraft({ name: 'sandbox', group, quickConfig: 'sandbox' })
     const spec = buildUnifiedSpec(draft, 'admin')
-    expect(spec.sandbox).toEqual({ enabled: true, ttl: '2h' })
+    expect(spec.sandbox).toEqual({ enabled: true })
     expect(spec.tools).not.toContain('pod_exec')
     expect(spec.approval).toBeUndefined()
     expect(spec.tools).not.toContain('get_resource')
@@ -873,4 +875,10 @@ it('keeps custom kinds separate from built-in capabilities in all scopes', () =>
       expect(rows.map((r) => r.operation)).toEqual(expect.arrayContaining(['create', 'update', 'delete', 'get', 'list']))
     }
   }
+})
+
+it('requires manual review for legacy non-Helm session and group rules', () => {
+  expect(compatibleApproval('ChangeRequest', 'Deployment')).toBe('Manual')
+  expect(groupApprovalAction('scale', 'ChangeRequest')).toBe('Manual')
+  expect(groupApprovalAction('upgrade', 'ChangeRequest')).toBe('ChangeRequest')
 })

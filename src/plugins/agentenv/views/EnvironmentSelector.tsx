@@ -61,13 +61,16 @@ export function EnvironmentSelect({
 
 export function EnvironmentAlerts({
   environments,
-  emptyDescription = msg('请先在「运行时实例」页创建环境；单环境 MCP Token 需要绑定一个环境。'),
+  emptyDescription = msg('请先在「工作环境」页创建环境；单环境 MCP Token 需要绑定一个环境。'),
+  disabledNote,
 }: {
   environments: ReturnType<typeof useAgentEnvEnvironments>
   emptyDescription?: string
+  disabledNote?: string
 }) {
   const msg = useMessage()
 
+  if (!environments.enabled && disabledNote) return <Typography.Text type="secondary">{disabledNote}</Typography.Text>
   if (!environments.enabled) return <Alert type="warning" showIcon title={msg('请先选择集群和命名空间')} />
   if (!environments.error && !environments.isLoading && !environments.selected && environments.selectedEnvId)
     return <Alert type="warning" showIcon title={msg('当前范围无法使用环境 {{0}}，请重新选择目标环境。', environments.selectedEnvId)} />

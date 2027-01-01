@@ -132,6 +132,7 @@ export interface EnvironmentGitRepo {
   repo_url: string
   branch?: string
   commit?: string
+  auth_credential_id?: number
   auth_secret_name?: string
   subdir?: string
 }
@@ -140,6 +141,7 @@ export interface EnvironmentGitConfig {
   repo_url: string
   branch?: string
   commit?: string
+  auth_credential_id?: number
   auth_secret_name?: string
   subdir?: string
   repos?: EnvironmentGitRepo[]
@@ -204,10 +206,48 @@ export interface ToolchainConfig {
   tools: Record<string, string>
 }
 
+export type RuntimeImagePurpose = 'general' | 'work' | 'custom'
+
+export interface RuntimeImagePreset {
+  key: string
+  label: string
+  purpose: RuntimeImagePurpose
+  description?: string
+  image_ref: string
+  source: 'chart' | 'builtin_fallback'
+}
+
+export interface RuntimeImageItem {
+  id: number
+  name: string
+  scope: 'platform' | 'tenant'
+  tenant?: string
+  image_ref: string
+  purpose: RuntimeImagePurpose
+  description?: string
+  enabled: boolean
+  created_by?: string
+  created_at?: string
+  updated_at?: string
+  template_count?: number
+  templates?: string[]
+}
+
+export interface RuntimeImageInput {
+  name: string
+  scope: 'platform' | 'tenant'
+  tenant?: string
+  image_ref: string
+  purpose: RuntimeImagePurpose
+  description?: string
+  enabled?: boolean
+}
+
 export interface RuntimeDefaults {
   builtin_image?: boolean
   auto_seed_env_templates?: boolean
   runtime_image: string
+  presets?: RuntimeImagePreset[]
   toolchain: ToolchainConfig
 }
 
@@ -241,6 +281,20 @@ export interface IntegrationCredential {
   metadata?: Record<string, unknown>
   created_at: string
   updated_at: string
+}
+
+export interface CredentialTestResult {
+  ok: boolean
+  credential_id: number
+  credential_type: 'git_https' | 'git_ssh'
+  repo_url: string
+  host?: string
+  status?: string
+  code?: string
+  message: string
+  warning?: string
+  duration_ms?: number
+  default_ref?: string
 }
 
 export type IntegrationCredentialType = 'mesh_token' | 'multica_token' | 'git_https' | 'git_ssh' | 'container_registry'
@@ -597,11 +651,46 @@ export interface MiddlewareBinding {
 export type IDEProfile = 'light' | 'standard' | 'enhanced'
 export type WorkspaceLayout = 'managed_v1' | 'external_root' | 'ephemeral'
 
+export interface IDEProfileOption {
+  name: IDEProfile
+  label: string
+  requests?: Record<string, string>
+  limits?: Record<string, string>
+}
+
+export interface IDECacheEntry {
+  key: string
+  label: string
+  path: string
+  size_bytes: number
+  in_use: boolean
+}
+
+export interface WorkspaceUsage {
+  total_bytes: number
+  used_bytes: number
+  available_bytes: number
+  workspace_bytes: number
+  mise_bytes: number
+  vscode_bytes: number
+  caches: IDECacheEntry[]
+  cleanable_bytes: number
+}
+
+export interface WorkspaceCacheCleanupResult {
+  freed_bytes: number
+  cleaned_keys: string[]
+  skipped_keys: string[]
+  usage: WorkspaceUsage
+}
+
 export interface EnvironmentIDE {
   provider: 'vscode'
   status: 'stopped' | 'starting' | 'running' | 'stopping' | 'failed'
   status_message?: string
   resource_profile: IDEProfile
+  available_profiles?: IDEProfileOption[]
+  scheduling_diagnostic?: string
   idle_timeout_minutes: number
   proxy_path: string
   same_origin_allowed: boolean
@@ -1037,6 +1126,27 @@ export interface LLMModel {
   max_output_tokens?: number
   reasoning_effort?: string
   supports_responses?: boolean
+}
+
+export interface FetchedLLMModel {
+  id: string
+  display_name: string
+  context_window?: number
+  max_output_tokens?: number
+}
+
+export interface FetchLLMModelsRequest {
+  protocol: 'openai' | 'anthropic'
+  base_url: string
+  api_key?: string
+  provider_id?: number
+  tenant?: string
+}
+
+export interface FetchLLMModelsResponse {
+  items: FetchedLLMModel[]
+  total: number
+  endpoint: string
 }
 
 export interface LLMVirtualKey {

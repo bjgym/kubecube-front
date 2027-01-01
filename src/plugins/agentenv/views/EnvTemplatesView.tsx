@@ -3,7 +3,6 @@ import { readinessLabel } from '../domain/toolchain'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Alert,
-  AutoComplete,
   Button,
   Collapse,
   Form,
@@ -14,12 +13,14 @@ import {
   Select,
   Space,
   Switch,
+  Tabs,
   Tag,
   Tooltip,
+  Typography,
   message,
 } from 'antd'
 import { Copy, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { parseQuantity } from '@/domain/kube-quantity'
 import type { AgentEnvContext } from '../domain/context'
 import {
@@ -31,6 +32,7 @@ import {
   isSafeGitSubdir,
   lines,
   llmProviderRouteLabel,
+  resolveRuntimeImagePresetList,
 } from '../domain/helpers'
 import {
   normalizeToolchain,
@@ -56,8 +58,11 @@ import type {
 } from '../domain/types'
 import { StateBlock } from '../components/StateBlock'
 import { AgentEnvTable } from '../components/AgentEnvTable'
+import { GitCredentialSelect } from '../components/GitCredentialSelect'
+import { RuntimeImageSelect } from '../components/RuntimeImageSelect'
+import { RuntimeImagesView } from '../components/RuntimeImagesView'
 import { toneTagColor } from '@/shell/components/feedback.tsx'
-import { Card } from '@/shell/components/primitives.tsx'
+import { Card, Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { sharedReason, sharedPresetOptions, validateSQL } from '../domain/sharing'
 import { providerAvailable } from '../domain/targets'
 interface PresetForm extends MiddlewarePreset {
@@ -235,15 +240,30 @@ function optionalLines(
   return { [key]: values } as Partial<Record<typeof key, string[]>>
 }
 
-export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
+export function EnvTemplatesView({ context, initialTab }: { context: AgentEnvContext; initialTab?: 'templates' | 'images' }) {
   const msg = useMessage()
 
   const queryClient = useQueryClient()
+  const initialTabValue = (): 'templates' | 'images' => {
+    if (initialTab === 'templates' || initialTab === 'images') return initialTab
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('tab') === 'images') return 'images'
+    return 'templates'
+  }
+  const [tab, setTab] = useState<'templates' | 'images'>(initialTabValue)
   const [editorTitle, setEditorTitle] = useState('')
   const [editingBase, setEditingBase] = useState<EnvironmentTemplate | null>(null)
   const [newTemplate, setNewTemplate] = useState(false)
   const [formError, setFormError] = useState('')
   const [form] = Form.useForm<TemplateFormValues>()
+  const [pendingTemplate, setPendingTemplate] = useState<number | null>(null)
+  const editorBaseline = useRef('')
+  const closeEditor = () => {
+    setEditorTitle('')
+    setEditingBase(null)
+    setNewTemplate(false)
+    setFormError('')
+    editorBaseline.current = ''
+  }
 
   const templates = useQuery({
     queryKey: ['agentenv', 'env-templates', context.scope.cluster, context.scope.tenant],
@@ -258,10 +278,24 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
     queryKey: ['agentenv', 'llm-providers'],
     queryFn: ({ signal }) => context.api.listLLMProviders({ signal }),
   })
+  const assistantSettings = useQuery({
+    queryKey: ['agentenv', 'settings'],
+    queryFn: ({ signal }) =>
+      typeof context.api.listSettings === 'function' ? context.api.listSettings({ signal }) : Promise.resolve({ items: [], total: 0 }),
+    enabled: Boolean(context.platformAdmin),
+  })
   const middlewareKits = useQuery({
     queryKey: ['agentenv', 'middleware-templates', context.scope.cluster],
     queryFn: ({ signal }) => context.api.listMiddlewareTemplates({ signal }),
     enabled: Boolean(editorTitle),
+  })
+  const integrationCredentials = useQuery({
+    queryKey: ['agentenv', 'integration-credentials', context.scope.tenant],
+    queryFn: async ({ signal }) => {
+      if (typeof context.api.listIntegrationCredentials !== 'function') return { items: [], total: 0 }
+      return context.api.listIntegrationCredentials({ signal }, context.scope.tenant)
+    },
+    enabled: Boolean(editorTitle) && Boolean(context.platformAdmin || context.scope.tenant),
   })
   const runtimeDefaults = useQuery({
     queryKey: ['agentenv', 'runtime-defaults'],
@@ -279,10 +313,19 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
         builtin_image: defaults?.builtin_image,
         auto_seed_env_templates: defaults?.auto_seed_env_templates,
         runtime_image: defaults?.runtime_image || FALLBACK_RUNTIME_IMAGE,
+        presets: defaults?.presets,
         toolchain: normalizeToolchain(defaults?.toolchain ?? { enabled: true, tools: {} }),
       }
     },
     staleTime: 60_000,
+  })
+  const runtimeImages = useQuery({
+    queryKey: ['agentenv', 'runtime-images', context.scope.tenant],
+    queryFn: async ({ signal }) => {
+      if (typeof context.api.listRuntimeImages !== 'function') return { items: [], total: 0 }
+      return context.api.listRuntimeImages({ tenant: context.scope.tenant || undefined, include_disabled: true }, { signal })
+    },
+    staleTime: 30_000,
   })
   const toolSourceToolsQuery = useQuery({
     queryKey: ['agentenv', 'tool-source-tools'],
@@ -309,6 +352,23 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
   const autoSeed = runtimeDefaults.data?.auto_seed_env_templates
   const watchedRuntimeImage = Form.useWatch('runtime_image', form)
   const watchedToolchainTools = Form.useWatch('toolchain_tools', form) ?? []
+  const assistantSetting = assistantSettings.data?.items.find(
+    (entry) => entry.category === 'assistant' && entry.key === 'runtime_template_id',
+  )
+  const currentTemplateID = Number(assistantSetting?.value) > 0 ? Number(assistantSetting?.value) : 0
+  const globalTemplates = (templates.data?.items ?? []).filter((item) => !item.tenant && !item.project)
+  const selectedTemplate = pendingTemplate ?? currentTemplateID
+  const currentTemplateName = globalTemplates.find((item) => item.id === currentTemplateID)?.name
+  const templateOptions = globalTemplates.map((item) => ({ value: item.id, label: `${item.name} (#${item.id})` }))
+  const saveAssistantTemplate = useMutation({
+    mutationFn: (templateID: number) => context.api.updateSettings('assistant', { runtime_template_id: templateID }),
+    onSuccess: async () => {
+      setPendingTemplate(null)
+      await queryClient.invalidateQueries({ queryKey: ['agentenv', 'settings'] })
+      void message.success(msg('小助手基础环境模板已保存'))
+    },
+  })
+  const templateError = assistantSettings.error || templates.error || saveAssistantTemplate.error
 
   // A new template opened before the defaults arrive adopts the Chart's
   // configured unified Runtime image once the query resolves. Existing
@@ -317,8 +377,11 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
     if (!editorTitle || !editingBase || !newTemplate) return
     const configured = runtimeDefaults.data?.runtime_image
     if (!configured) return
+    const wasClean = JSON.stringify(form.getFieldsValue(true)) === editorBaseline.current
+    let changed = false
     if (watchedRuntimeImage !== configured && (!watchedRuntimeImage || watchedRuntimeImage === FALLBACK_RUNTIME_IMAGE)) {
       form.setFieldValue('runtime_image', configured)
+      changed = true
     }
     if (!editingBase.toolchain && runtimeDefaults.data?.toolchain) {
       const currentRows = (form.getFieldValue('toolchain_tools') as unknown[] | undefined) ?? []
@@ -327,19 +390,12 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
           toolchain_enabled: runtimeDefaults.data.toolchain.enabled,
           toolchain_tools: toolchainEntries(runtimeDefaults.data.toolchain).map(({ tool, version }) => ({ tool, version })),
         })
+        changed = true
       }
     }
+    if (changed && wasClean) editorBaseline.current = JSON.stringify(form.getFieldsValue(true))
   }, [editingBase, editorTitle, form, newTemplate, runtimeDefaults.data, watchedRuntimeImage])
 
-  const { cluster, namespace } = context.scope
-  const secretScope = Boolean(cluster && namespace && !context.scope.allNamespaces)
-  const gitSecrets = useQuery({
-    queryKey: ['agentenv', 'git-secrets', context.currentUser, cluster, namespace],
-    queryFn: ({ signal }) => context.api.listGitSecretNames(cluster, namespace, { signal }),
-    enabled: Boolean(editorTitle) && secretScope,
-    gcTime: 0,
-    retry: false,
-  })
   const save = useMutation({
     mutationFn: async (values: TemplateFormValues) => {
       const base = cloneEnvironmentTemplate(editingBase ?? emptyTemplate())
@@ -379,6 +435,12 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
         reset_hook: preset.reset_hook?.trim() || undefined,
       })) as MiddlewarePreset[]
       const managed = values.workspace_layout === 'managed_v1'
+      const storedRows = ((form.getFieldsValue(true) as Partial<TemplateFormValues> | undefined)?.git_repos ?? []) as EnvironmentGitRepo[]
+      const repoRows = (values.git_repos ?? []).map((row, index) => {
+        if (row.auth_credential_id || row.auth_secret_name?.trim()) return row
+        const legacySecret = storedRows[index]?.auth_secret_name?.trim()
+        return legacySecret ? { ...row, auth_secret_name: legacySecret } : row
+      })
       const next: EnvironmentTemplate = {
         ...base,
         name: values.name.trim(),
@@ -418,7 +480,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
           ...values.dynamic_middleware_policy,
           allowed_templates: values.dynamic_middleware_policy.allowed_templates ?? [],
         },
-        git_config: buildGitConfig(base.git_config, values.git_repos ?? []),
+        git_config: buildGitConfig(base.git_config, repoRows),
         bootstrap_hooks: buildBootstrapHooks(base, values, sqlScripts),
         network_policy_spec: {
           ...base.network_policy_spec,
@@ -442,32 +504,16 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
         },
         default_ttl_minutes: values.default_ttl_minutes,
       }
-      const names = new Set(
-        gitRepos(next.git_config)
-          .map((r) => r.auth_secret_name)
-          .filter((name): name is string => !!name),
-      )
-      if (names.size && !secretScope) throw new Error(msg('请先选择目标集群和命名空间，再校验 Git Secret。'))
-      for (const name of names) {
-        try {
-          const checked = await context.api.checkGitSecret(cluster, namespace, name)
-          if (checked.name !== name) throw new Error(msg('返回的名称与选择不一致'))
-        } catch (error) {
-          throw new Error(msg('无法核验 Git Secret {{0}}/{{1}}/{{2}}，{{3}}', cluster, namespace, name, errorMessage(error)), {
-            cause: error,
-          })
-        }
-      }
       if (editingBase?.id) return context.api.updateEnvTemplate(editingBase.id, next)
       const { id: _id, created_at: _createdAt, updated_at: _updatedAt, ...payload } = next
       return context.api.createEnvTemplate(payload)
     },
     onSuccess: async () => {
-      setEditorTitle('')
-      setEditingBase(null)
-      setNewTemplate(false)
-      setFormError('')
-      await queryClient.invalidateQueries({ queryKey: ['agentenv', 'env-templates'] })
+      closeEditor()
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['agentenv', 'env-templates'] }),
+        queryClient.invalidateQueries({ queryKey: ['agentenv', 'runtime-images'] }),
+      ])
       void message.success(msg('环境模板已保存'))
     },
     onError: (error) => setFormError(errorMessage(error)),
@@ -475,7 +521,10 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
   const remove = useMutation({
     mutationFn: (id: number) => context.api.deleteEnvTemplate(id),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['agentenv', 'env-templates'] })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['agentenv', 'env-templates'] }),
+        queryClient.invalidateQueries({ queryKey: ['agentenv', 'runtime-images'] }),
+      ])
       void message.success(msg('环境模板已删除'))
     },
     onError: (error) => void message.error(errorMessage(error)),
@@ -493,179 +542,287 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
     setFormError('')
     form.resetFields()
     form.setFieldsValue(formValues(next))
+    editorBaseline.current = JSON.stringify(form.getFieldsValue(true))
     setEditorTitle(copy ? msg('复制环境模板') : template ? msg('编辑环境模板') : msg('新建环境模板'))
   }
   const runtimePreset = templates.data?.items.find((item) => item.name === 'builtin-agent-runtime' && item.agent_cli_config?.mesh_cli)
-  const secretOptions = (gitSecrets.error ? [] : (gitSecrets.data?.names ?? [])).map((value) => ({ value }))
   const toolSourceItems = toolSourceToolsQuery.data?.items ?? []
   const availableToolNames = toolSourceTools(toolSourceItems)
-  const defaultRuntimeImage = runtimeDefaults.data?.runtime_image || FALLBACK_RUNTIME_IMAGE
-  const runtimeImageOptions = [
-    { value: defaultRuntimeImage, label: msg('统一 Runtime 镜像（推荐）') },
-    ...(editingBase?.runtime_image && editingBase.runtime_image !== defaultRuntimeImage
-      ? [{ value: editingBase.runtime_image, label: msg('当前模板镜像（保留实际引用）') }]
-      : []),
-  ]
+  const runtimePresetList = resolveRuntimeImagePresetList(runtimeDefaults.data)
+  const runtimeCatalog = runtimeImages.data?.items ?? []
+  const isEditorDirty = () => {
+    if (!editorTitle) return false
+    return JSON.stringify(form.getFieldsValue(true)) !== editorBaseline.current
+  }
+  const handleManageImages = () => {
+    if (!editorTitle) {
+      setTab('images')
+      return
+    }
+    if (!isEditorDirty()) {
+      closeEditor()
+      setTab('images')
+      return
+    }
+    Modal.confirm({
+      title: msg('切换到镜像目录？'),
+      content: (
+        <div className="grid gap-2">
+          <span>{msg('当前模板有未保存的修改。切换后这些修改会丢失。')}</span>
+          <a href="/control/agentenv/templates?tab=images" target="_blank" rel="noreferrer">
+            {msg('在新标签页打开镜像目录')}
+          </a>
+        </div>
+      ),
+      okText: msg('放弃修改并切换'),
+      cancelText: msg('取消'),
+      onOk: () => {
+        closeEditor()
+        setTab('images')
+      },
+    })
+  }
 
   return (
     <section className="grid min-w-0 grid-cols-1 gap-3" data-testid="agentenv-env-templates-view">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-ink-sub">{msg('定义 Runtime、Browser、Git、内置 shell 脚本、网络策略和中间件绑定。')}</span>
-        <Button className="ml-auto" icon={<RefreshCw size={14} />} loading={templates.isFetching} onClick={() => void templates.refetch()}>
-          {msg('刷新')}
-        </Button>
-        <Button type="primary" icon={<Plus size={14} />} onClick={() => openEditor()}>
-          {msg('新建环境模板')}
-        </Button>
-      </div>
-      {templates.error ? <Alert type="error" showIcon title={msg('模板列表加载失败')} description={errorMessage(templates.error)} /> : null}
-      <StateBlock
-        loading={templates.isLoading}
-        empty={!templates.isLoading && !templates.error && (templates.data?.items.length ?? 0) === 0}
-        emptyText={msg('暂无环境模板')}
-      >
-        <AgentEnvTable<EnvironmentTemplate>
-          rowKey="id"
-          size="small"
-          dataSource={templates.data?.items ?? []}
-          pagination={{ pageSize: 20, hideOnSinglePage: true }}
-          scroll={{ x: 920 }}
-          columns={[
-            {
-              title: msg('模板名称'),
-              dataIndex: 'name',
-              width: 200,
-              fixed: 'left',
-              onHeaderCell: () => ({ style: { background: 'var(--color-surface)' } }),
-              render: (value: string, row) => (
-                <Tooltip title={value}>
-                  <div className="flex min-w-0 items-center gap-1">
-                    <span className="min-w-0 truncate" title={value}>
-                      {value}
-                    </span>
-                    {row.agent_cli_config?.builtin ? (
-                      <Tag className="shrink-0" color={toneTagColor('info')}>
-                        {msg('预制')}
-                      </Tag>
-                    ) : null}
-                  </div>
-                </Tooltip>
-              ),
-            },
-            {
-              title: msg('Runtime 镜像'),
-              dataIndex: 'runtime_image',
-              minWidth: 160,
-              render: (value: string) => (
-                <Tooltip title={value}>
-                  <span className="block truncate font-mono" title={value}>
-                    {value}
-                  </span>
-                </Tooltip>
-              ),
-            },
-            {
-              title: msg('工具链'),
-              key: 'toolchain',
-              minWidth: 170,
-              render: (_value, row) => {
-                if (!row.toolchain) {
-                  return (
-                    <Tooltip title={msg('未配置')}>
-                      <Tag>{msg('未配置')}</Tag>
-                    </Tooltip>
-                  )
-                }
-                const entries = toolchainEntries(row.toolchain)
-                if (!row.toolchain.enabled) {
-                  return (
-                    <Tooltip title={msg('已关闭')}>
-                      <Tag>{msg('已关闭')}</Tag>
-                    </Tooltip>
-                  )
-                }
-                if (!entries.length) {
-                  return (
-                    <Tooltip title={msg('未选择工具')}>
-                      <Tag>{msg('未选择工具')}</Tag>
-                    </Tooltip>
-                  )
-                }
-                const label = entries.map(({ tool, version }) => `${tool}@${version}`).join(msg('、'))
-                return (
-                  <Tooltip title={label}>
-                    <div className="flex min-w-0 items-center gap-1 overflow-hidden" title={label}>
-                      {entries.map(({ tool, version }) => (
-                        <Tag key={tool} className="m-0 shrink-0">
-                          {tool}@{version}
-                        </Tag>
-                      ))}
-                    </div>
-                  </Tooltip>
-                )
-              },
-            },
-            {
-              title: 'Browser',
-              dataIndex: 'browser_enabled',
-              width: 80,
-              render: (value: boolean) => <Tag color={value ? 'success' : 'default'}>{value ? msg('开启') : msg('关闭')}</Tag>,
-            },
-            {
-              title: msg('网络策略'),
-              key: 'network',
-              width: 100,
-              render: (_value, row) => (
-                <Tag>{(row.network_policy_spec?.mode || 'standard') === 'strict_no_egress' ? msg('禁止出站') : msg('标准')}</Tag>
-              ),
-            },
-            {
-              title: msg('中间件'),
-              key: 'presets',
-              width: 75,
-              render: (_value, row) => msg('{{0}} 项', (row.middleware_presets ?? []).length),
-            },
-            { title: msg('默认 TTL'), dataIndex: 'default_ttl_minutes', width: 90, render: (value: number) => msg('{{0}} 分', value) },
-            {
-              title: msg('操作'),
-              key: 'actions',
-              width: 210,
-              fixed: 'right',
-              onHeaderCell: () => ({ style: { background: 'var(--color-surface)' } }),
-              render: (_value, row) => (
-                <Space size={0}>
-                  <Button type="link" size="small" icon={<Pencil size={13} />} onClick={() => openEditor(row)}>
-                    {msg('编辑')}
-                  </Button>
-                  <Button type="link" size="small" icon={<Copy size={13} />} onClick={() => openEditor(row, true)}>
-                    {msg('复制')}
-                  </Button>
-                  <Popconfirm
-                    title={msg('删除模板 {{0}}？', row.name)}
-                    description={
-                      row.agent_cli_config?.builtin
-                        ? autoSeed === undefined
-                          ? msg('未读取到启动补齐策略，重启后可能重新创建。')
-                          : autoSeed
-                            ? msg('已启用自动补齐，服务重启将重新创建缺失的预制模板。')
-                            : msg('自动补齐已关闭，服务重启不会补齐此模板。')
-                        : undefined
-                    }
-                    okText={msg('删除')}
-                    cancelText={msg('取消')}
-                    okButtonProps={{ danger: true }}
-                    onConfirm={() => remove.mutate(row.id)}
+      <Tabs
+        activeKey={tab}
+        onChange={(key) => setTab(key as 'templates' | 'images')}
+        items={[
+          {
+            key: 'templates',
+            label: msg('模板列表'),
+            children: (
+              <div className="grid min-w-0 grid-cols-1 gap-3">
+                {context.platformAdmin ? (
+                  <Panel data-testid="agentenv-assistant-template-panel">
+                    <PanelBody>
+                      <Section title={msg('全平台小助手基础环境模板')}>
+                        {templateError ? <Alert type="error" showIcon title={errorMessage(templateError)} /> : null}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Select
+                            aria-label={msg('小助手环境模板')}
+                            className="w-96 min-w-0 max-w-full"
+                            placeholder={msg('未设置')}
+                            loading={templates.isLoading || assistantSettings.isLoading}
+                            value={selectedTemplate || undefined}
+                            options={templateOptions}
+                            onChange={(value?: number) => setPendingTemplate(value ?? 0)}
+                          />
+                          <Button
+                            type="primary"
+                            size="small"
+                            loading={saveAssistantTemplate.isPending}
+                            disabled={
+                              !selectedTemplate ||
+                              !globalTemplates.some((t) => t.id === selectedTemplate) ||
+                              assistantSettings.isLoading ||
+                              saveAssistantTemplate.isPending
+                            }
+                            onClick={() => saveAssistantTemplate.mutate(selectedTemplate)}
+                          >
+                            {msg('应用')}
+                          </Button>
+                          <Button
+                            size="small"
+                            loading={saveAssistantTemplate.isPending}
+                            disabled={assistantSettings.isLoading || saveAssistantTemplate.isPending || currentTemplateID === 0}
+                            onClick={() => saveAssistantTemplate.mutate(0)}
+                          >
+                            {msg('清除')}
+                          </Button>
+                          <Typography.Text type="secondary">
+                            {currentTemplateID
+                              ? msg('当前模板 {{0}}', currentTemplateName || `#${currentTemplateID}`)
+                              : msg('未选择模板，小助手不可用。')}
+                          </Typography.Text>
+                        </div>
+                        <Typography.Text type="secondary" className="mt-2 block">
+                          {msg('请选择内置 Node.js 和 DSH 的全局模板。切换或清除会中断正在进行的对话。')}
+                        </Typography.Text>
+                      </Section>
+                    </PanelBody>
+                  </Panel>
+                ) : null}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-ink-sub">{msg('定义 Runtime、Browser、Git、内置 shell 脚本、网络策略和中间件绑定。')}</span>
+                  <Button
+                    className="ml-auto"
+                    icon={<RefreshCw size={14} />}
+                    loading={templates.isFetching}
+                    onClick={() => void templates.refetch()}
                   >
-                    <Button type="link" danger size="small" icon={<Trash2 size={13} />}>
-                      {msg('删除')}
-                    </Button>
-                  </Popconfirm>
-                </Space>
-              ),
-            },
-          ]}
-        />
-      </StateBlock>
+                    {msg('刷新')}
+                  </Button>
+                  <Button type="primary" icon={<Plus size={14} />} onClick={() => openEditor()}>
+                    {msg('新建环境模板')}
+                  </Button>
+                </div>
+                {templates.error ? (
+                  <Alert type="error" showIcon title={msg('模板列表加载失败')} description={errorMessage(templates.error)} />
+                ) : null}
+                <StateBlock
+                  loading={templates.isLoading}
+                  empty={!templates.isLoading && !templates.error && (templates.data?.items.length ?? 0) === 0}
+                  emptyText={msg('暂无环境模板')}
+                >
+                  <AgentEnvTable<EnvironmentTemplate>
+                    rowKey="id"
+                    size="small"
+                    dataSource={templates.data?.items ?? []}
+                    pagination={{ pageSize: 20, hideOnSinglePage: true }}
+                    scroll={{ x: 920 }}
+                    columns={[
+                      {
+                        title: msg('模板名称'),
+                        dataIndex: 'name',
+                        width: 200,
+                        fixed: 'left',
+                        onHeaderCell: () => ({ style: { background: 'var(--color-surface)' } }),
+                        render: (value: string, row) => (
+                          <Tooltip title={value}>
+                            <div className="flex min-w-0 items-center gap-1">
+                              <span className="min-w-0 truncate" title={value}>
+                                {value}
+                              </span>
+                              {row.agent_cli_config?.builtin ? (
+                                <Tag className="shrink-0" color={toneTagColor('info')}>
+                                  {msg('预制')}
+                                </Tag>
+                              ) : null}
+                            </div>
+                          </Tooltip>
+                        ),
+                      },
+                      {
+                        title: msg('Runtime 镜像'),
+                        dataIndex: 'runtime_image',
+                        minWidth: 160,
+                        render: (value: string) => (
+                          <Tooltip title={value}>
+                            <span className="block truncate font-mono" title={value}>
+                              {value}
+                            </span>
+                          </Tooltip>
+                        ),
+                      },
+                      {
+                        title: msg('工具链'),
+                        key: 'toolchain',
+                        minWidth: 170,
+                        render: (_value, row) => {
+                          if (!row.toolchain) {
+                            return (
+                              <Tooltip title={msg('未配置')}>
+                                <Tag>{msg('未配置')}</Tag>
+                              </Tooltip>
+                            )
+                          }
+                          const entries = toolchainEntries(row.toolchain)
+                          if (!row.toolchain.enabled) {
+                            return (
+                              <Tooltip title={msg('已关闭')}>
+                                <Tag>{msg('已关闭')}</Tag>
+                              </Tooltip>
+                            )
+                          }
+                          if (!entries.length) {
+                            return (
+                              <Tooltip title={msg('未选择工具')}>
+                                <Tag>{msg('未选择工具')}</Tag>
+                              </Tooltip>
+                            )
+                          }
+                          const label = entries.map(({ tool, version }) => `${tool}@${version}`).join(msg('、'))
+                          return (
+                            <Tooltip title={label}>
+                              <div className="flex min-w-0 items-center gap-1 overflow-hidden" title={label}>
+                                {entries.map(({ tool, version }) => (
+                                  <Tag key={tool} className="m-0 shrink-0">
+                                    {tool}@{version}
+                                  </Tag>
+                                ))}
+                              </div>
+                            </Tooltip>
+                          )
+                        },
+                      },
+                      {
+                        title: 'Browser',
+                        dataIndex: 'browser_enabled',
+                        width: 80,
+                        render: (value: boolean) => <Tag color={value ? 'success' : 'default'}>{value ? msg('开启') : msg('关闭')}</Tag>,
+                      },
+                      {
+                        title: msg('网络策略'),
+                        key: 'network',
+                        width: 100,
+                        render: (_value, row) => (
+                          <Tag>{(row.network_policy_spec?.mode || 'standard') === 'strict_no_egress' ? msg('禁止出站') : msg('标准')}</Tag>
+                        ),
+                      },
+                      {
+                        title: msg('中间件'),
+                        key: 'presets',
+                        width: 75,
+                        render: (_value, row) => msg('{{0}} 项', (row.middleware_presets ?? []).length),
+                      },
+                      {
+                        title: msg('默认 TTL'),
+                        dataIndex: 'default_ttl_minutes',
+                        width: 90,
+                        render: (value: number) => msg('{{0}} 分', value),
+                      },
+                      {
+                        title: msg('操作'),
+                        key: 'actions',
+                        width: 210,
+                        fixed: 'right',
+                        onHeaderCell: () => ({ style: { background: 'var(--color-surface)' } }),
+                        render: (_value, row) => (
+                          <Space size={0}>
+                            <Button type="link" size="small" icon={<Pencil size={13} />} onClick={() => openEditor(row)}>
+                              {msg('编辑')}
+                            </Button>
+                            <Button type="link" size="small" icon={<Copy size={13} />} onClick={() => openEditor(row, true)}>
+                              {msg('复制')}
+                            </Button>
+                            <Popconfirm
+                              title={msg('删除模板 {{0}}？', row.name)}
+                              description={
+                                row.agent_cli_config?.builtin
+                                  ? autoSeed === undefined
+                                    ? msg('未读取到启动补齐策略，重启后可能重新创建。')
+                                    : autoSeed
+                                      ? msg('已启用自动补齐，服务重启将重新创建缺失的预制模板。')
+                                      : msg('自动补齐已关闭，服务重启不会补齐此模板。')
+                                  : undefined
+                              }
+                              okText={msg('删除')}
+                              cancelText={msg('取消')}
+                              okButtonProps={{ danger: true }}
+                              onConfirm={() => remove.mutate(row.id)}
+                            >
+                              <Button type="link" danger size="small" icon={<Trash2 size={13} />}>
+                                {msg('删除')}
+                              </Button>
+                            </Popconfirm>
+                          </Space>
+                        ),
+                      },
+                    ]}
+                  />
+                </StateBlock>
+              </div>
+            ),
+          },
+          {
+            key: 'images',
+            label: msg('镜像目录'),
+            children: <RuntimeImagesView context={context} />,
+          },
+        ]}
+      />
 
       <Modal
         open={Boolean(editorTitle)}
@@ -676,11 +833,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
         okText={msg('保存模板')}
         cancelText={msg('取消')}
         confirmLoading={save.isPending}
-        onCancel={() => {
-          setEditorTitle('')
-          setEditingBase(null)
-          setNewTemplate(false)
-        }}
+        onCancel={closeEditor}
         onOk={() => form.submit()}
       >
         {formError ? <Alert className="mb-3" type="error" showIcon title={formError} /> : null}
@@ -699,18 +852,18 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
             <Form.Item
               name="runtime_image"
               label={msg('Runtime 基础镜像')}
-              extra={
-                watchedRuntimeImage === editingBase?.runtime_image && !newTemplate
-                  ? msg('来源 · 已有模板或复制引用')
-                  : watchedRuntimeImage === defaultRuntimeImage
-                    ? runtimeDefaults.error || runtimeDefaults.data?.builtin_image || !runtimeDefaults.data
-                      ? msg('来源 · 内置兜底镜像')
-                      : msg('来源 · 部署默认镜像')
-                    : msg('来源 · 手动设置或运行时预设')
-              }
-              rules={[{ required: true, message: msg('请输入 Runtime 镜像') }]}
+              rules={[{ required: true, whitespace: true, message: msg('请输入 Runtime 镜像') }]}
             >
-              <AutoComplete options={runtimeImageOptions} placeholder={msg('选择统一镜像或输入自定义镜像引用')} />
+              <RuntimeImageSelect
+                presets={runtimePresetList}
+                catalog={runtimeCatalog}
+                refreshing={runtimeDefaults.isFetching || runtimeImages.isFetching}
+                onRefresh={() => {
+                  void runtimeDefaults.refetch()
+                  void runtimeImages.refetch()
+                }}
+                onManageImages={handleManageImages}
+              />
             </Form.Item>
             <Form.Item name="description" label={msg('描述')}>
               <Input placeholder={msg('模板用途与适用场景')} />
@@ -776,6 +929,35 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
               layout && <p className="text-xs text-ink-weak">{msg('仅托管 PVC 支持云端 IDE。')}</p>
             )}
           </div>
+
+          <Collapse
+            size="small"
+            className="mb-3"
+            items={[
+              {
+                key: 'model',
+                forceRender: true,
+                label: msg('模型配置（可选）'),
+                children: (
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <Form.Item name="llm_provider_id" label={msg('绑定 LLM Provider')}>
+                      <Select
+                        allowClear
+                        options={(providers.data?.items ?? []).map((item) => ({
+                          value: item.id,
+                          disabled: !providerAvailable(item, context.scope.tenant),
+                          label: `${item.name} (${llmProviderRouteLabel(item)})${providerAvailable(item, context.scope.tenant) ? '' : ' ' + msg('· 已停用或跨租户')}`,
+                        }))}
+                      />
+                    </Form.Item>
+                    <Form.Item name="allow_secret_override" label={msg('允许用户自带模型密钥')} valuePropName="checked">
+                      <Switch />
+                    </Form.Item>
+                  </div>
+                ),
+              },
+            ]}
+          />
 
           <Collapse
             size="small"
@@ -984,40 +1166,31 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                               >
                                 <Input placeholder={msg('多仓库必填，例如 frontend')} />
                               </Form.Item>
-                              <Form.Item
-                                name={[field.name, 'auth_secret_name']}
-                                label={msg('Git 凭据 Secret')}
-                                extra={
-                                  <>
-                                    {secretScope
-                                      ? msg(
-                                          '当前目标为 {{0}}/{{1}}。仅显示当前用户可访问的 Kubernetes Secret 名称，保存及启动时再次按名称校验。无需填写项目库凭据 ID。',
-                                          cluster,
-                                          namespace,
-                                        )
-                                      : msg('请先选择目标集群和命名空间。')}
-                                    {gitSecrets.isFetching && ' ' + msg('正在加载名称…')}
-                                    {gitSecrets.error && (
-                                      <span>
-                                        {' '}
-                                        {msg('名称列表不可用，可手动输入有读取权限的名称。')}
-                                        {errorMessage(gitSecrets.error)}
-                                      </span>
-                                    )}
-                                    {secretScope && (
-                                      <Button type="link" size="small" onClick={() => void gitSecrets.refetch()}>
-                                        {msg('刷新候选')}
-                                      </Button>
-                                    )}
-                                  </>
-                                }
-                              >
-                                <AutoComplete
-                                  disabled={!secretScope}
-                                  options={secretOptions}
-                                  placeholder={msg('可选 Secret 名称')}
-                                  allowClear
-                                />
+                              <Form.Item noStyle shouldUpdate>
+                                {() => {
+                                  const legacySecret = form.getFieldValue(['git_repos', field.name, 'auth_secret_name'])
+                                  const credentialId = form.getFieldValue(['git_repos', field.name, 'auth_credential_id'])
+                                  return (
+                                    <GitCredentialSelect
+                                      form={form}
+                                      credentialName={[field.name, 'auth_credential_id']}
+                                      repoUrlName={[field.name, 'repo_url']}
+                                      pathPrefix={['git_repos']}
+                                      credentials={integrationCredentials.data?.items ?? []}
+                                      tenant={context.scope.tenant}
+                                      loading={integrationCredentials.isLoading}
+                                      refreshing={integrationCredentials.isFetching}
+                                      credentialsError={integrationCredentials.error}
+                                      onRefresh={() => void integrationCredentials.refetch()}
+                                      onTest={(id, repoUrl) => context.api.testIntegrationCredential(id, repoUrl, context.scope.tenant)}
+                                      legacySecret={
+                                        !credentialId && typeof legacySecret === 'string' && legacySecret.trim()
+                                          ? legacySecret.trim()
+                                          : undefined
+                                      }
+                                    />
+                                  )
+                                }}
                               </Form.Item>
                             </div>
                             <Button danger size="small" onClick={() => remove(field.name)}>
@@ -1373,7 +1546,7 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
               {
                 key: 'network',
                 forceRender: true,
-                label: msg('网络策略与模型（可选）'),
+                label: msg('网络策略（可选）'),
                 children: (
                   <>
                     <div className="grid gap-3 md:grid-cols-2">
@@ -1385,16 +1558,6 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                           ]}
                         />
                       </Form.Item>
-                      <Form.Item name="llm_provider_id" label={msg('绑定 LLM Provider')}>
-                        <Select
-                          allowClear
-                          options={(providers.data?.items ?? []).map((item) => ({
-                            value: item.id,
-                            disabled: !providerAvailable(item, context.scope.tenant),
-                            label: `${item.name} (${llmProviderRouteLabel(item)})${providerAvailable(item, context.scope.tenant) ? '' : ' ' + msg('· 已停用或跨租户')}`,
-                          }))}
-                        />
-                      </Form.Item>
                       <Form.Item name={['network_policy_spec', 'denied_cidrs_text']} label={msg('禁止访问 CIDR')}>
                         <Input.TextArea rows={2} placeholder={msg('每行一个 CIDR')} />
                       </Form.Item>
@@ -1403,9 +1566,6 @@ export function EnvTemplatesView({ context }: { context: AgentEnvContext }) {
                       </Form.Item>
                       <Form.Item name={['network_policy_spec', 'allowed_namespaces_text']} label={msg('允许访问命名空间')}>
                         <Input.TextArea rows={2} placeholder={msg('每行一个命名空间')} />
-                      </Form.Item>
-                      <Form.Item name="allow_secret_override" label={msg('允许用户自带模型密钥')} valuePropName="checked">
-                        <Switch />
                       </Form.Item>
                     </div>
                     {network && (

@@ -16,6 +16,13 @@
   white-space: nowrap;
 }
 
+/* Selected environment rows paint one continuous surface across every cell,
+   including on hover; fixed-column backgrounds used to split the row. */
+.agentenv-env-table .ant-table-tbody > tr.agentenv-row-selected > td,
+.agentenv-env-table .ant-table-tbody > tr.agentenv-row-selected:hover > td {
+  background: var(--color-accent-soft);
+}
+
 /* A table cell that opens a detail view. The child selectors and the `:hover`
    state cannot be written as utilities, and the truncation contract depends on
    both children sharing one ellipsis. */
@@ -191,9 +198,9 @@
 
 .agentenv-route-grid {
   display: grid;
-  grid-template-columns: 120px 120px 170px minmax(220px, 1fr) 90px 32px;
+  grid-template-columns: 130px 180px minmax(240px, 1fr) 90px 32px;
   gap: 8px;
-  min-width: 820px;
+  min-width: 720px;
   align-items: start;
 }
 
@@ -261,7 +268,7 @@
   }
 
   .agentenv-route-grid {
-    min-width: 800px;
+    min-width: 720px;
   }
 
   .agentenv-registry-status {

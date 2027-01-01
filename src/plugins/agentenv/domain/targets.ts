@@ -25,4 +25,4 @@ export function wireAllowed(protocol: LLMProvider['protocol'], format: string) {
       : format === 'gemini'
 }
 export const cliHelp =
-  'Claude 调用 /v1/messages，Codex 需要 /v1/responses，Gemini 使用 /v1beta/models，OpenCode 以客户端配置为准。仅透传，不转换协议。目录和能力标记不代表连通性测试通过。'
+  'Claude 调用 /v1/messages，Codex 需要 /v1/responses，OpenCode 以客户端配置为准。仅透传，不转换协议。目录和能力标记不代表连通性测试通过。'

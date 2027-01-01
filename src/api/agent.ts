@@ -249,6 +249,7 @@ export function sessionPreviewOf(payload: unknown): AgentSessionPreview {
   const scope = previewScopeText(data.scope) || previewScopeText(recordOf(data.session).scope)
   return {
     items,
+    ...(Array.isArray(data.replicas) ? { replicas: data.replicas as AgentSessionPreview['replicas'] } : {}),
     ...((gateway.scope === 'user' || gateway.scope === 'ci' || gateway.scope === 'env') &&
     Array.isArray(gateway.tools) &&
     gateway.tools.every((tool) => typeof tool === 'string')
@@ -813,6 +814,7 @@ export const agentApi = {
         kind: 'AgentSession',
         metadata: { name: input.name, ...(input.namespace ? { namespace: input.namespace } : {}) },
         spec: input.spec,
+        ...(input.replicaUIDs ? { replicaUIDs: input.replicaUIDs } : {}),
         ...(input.recreate ? { recreate: true } : {}),
       },
     })
@@ -829,6 +831,7 @@ export const agentApi = {
     options: {
       namespace?: string
       cluster?: string
+      replicaUIDs?: string[]
       previewOperations?: Array<{ group: string; kind: string; operations: string[] }>
     } = {},
   ): Promise<AgentSessionPreview> {
@@ -836,11 +839,31 @@ export const agentApi = {
       url: `${base}/agentsessions/preview`,
       method: 'POST',
       params: agentParams(options.namespace, options.cluster),
-      data: { spec, previewOperations: options.previewOperations },
+      data: { spec, previewOperations: options.previewOperations, replicaUIDs: options.replicaUIDs },
       silent: true,
     })
     return sessionPreviewOf(payload)
   },
+  sandboxWorkspace: (namespace: string, name: string, cluster?: string) =>
+    request<import('@/types/agent-session-unified').SandboxWorkspace>({
+      url: `${base}/agentsessions/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/sandbox`,
+      params: agentParams(undefined, cluster),
+      silent: true,
+    }),
+  sandboxAction: (
+    namespace: string,
+    name: string,
+    cluster: string | undefined,
+    action: 'takeover' | 'release' | 'apply' | 'smoke' | 'validate' | 'propose',
+    data: Record<string, unknown>,
+  ) =>
+    request<{ requestId?: string }>({
+      url: `${base}/agentsessions/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/sandbox/${action}`,
+      params: agentParams(undefined, cluster),
+      method: 'POST',
+      data,
+      silent: true,
+    }),
   async patchAgentSession(input: AgentSessionPatchInput): Promise<AgentSessionUnified> {
     const payload = await request<unknown>({
       url: `${base}/agentsessions/${encodeURIComponent(input.namespace)}/${encodeURIComponent(input.name)}`,

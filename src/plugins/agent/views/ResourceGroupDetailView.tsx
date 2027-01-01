@@ -18,7 +18,7 @@ import {
   groupTitle,
 } from '@/domain/agent-group'
 import { baselinePermissionForGroup, groupGrantsForGroup } from '@/domain/agent-permission'
-import { SESSION_APPROVAL_ACTION_LABELS, SESSION_APPROVAL_OPERATION_LABELS } from '@/domain/agent-session-unified'
+import { groupApprovalAction, SESSION_APPROVAL_ACTION_LABELS, SESSION_APPROVAL_OPERATION_LABELS } from '@/domain/agent-session-unified'
 import { StatusBadge } from '@/shell/components/feedback'
 import { formatDate } from '@/utils/format'
 import { useAgentPermissions } from '../use-permissions'
@@ -95,7 +95,8 @@ function RuleSummary({ api, record, restricted }: DetailProps) {
   const operations: Record<string, string> = SESSION_APPROVAL_OPERATION_LABELS
   const summary = limits.slice(0, 2).map((limit) => {
     const op = operations[limit.operation] || limit.operation
-    return limit.action === 'Deny' ? msg('禁止') + op : op + msg('需') + SESSION_APPROVAL_ACTION_LABELS[limit.action]
+    const action = groupApprovalAction(limit.operation, limit.action)
+    return action === 'Deny' ? msg('禁止') + op : op + msg('需') + SESSION_APPROVAL_ACTION_LABELS[action]
   })
   return (
     <div className="my-4 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-md bg-lane px-3 py-2.5 text-xs" data-test="group-rule-summary">

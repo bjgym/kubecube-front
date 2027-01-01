@@ -31,6 +31,9 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
   const users = useQuery({ queryKey: ['governance-users'], queryFn: () => userApi.list({ pageNum: 1, pageSize: 1000 }), enabled: canEdit })
   const reviewers = editedUsers ?? policy?.spec.finalApprovers ?? {}
 
+  const needsMigration = (env: AgentDeploymentEnvironment) =>
+    policy?.spec.requiredApprovers?.[env] !== undefined && reviewers[env] === undefined
+
   const resetToSaved = () => {
     setEditedUsers(null)
     setSaveError('')
@@ -163,7 +166,24 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
                     options={(users.data?.items ?? []).map((u) => ({ value: u.metadata.name, label: u.metadata.name }))}
                     onChange={(value) => setEditedUsers({ ...reviewers, [row.value]: value })}
                   />
-                  {compact && <div className="w-full">{hint(reviewers[row.value])}</div>}
+                  {needsMigration(row.value) && (
+                    <div className="w-full">
+                      <Typography.Text type="warning">
+                        {msg('旧审批人数尚未迁移，沙箱暂不能提单。请选择终审人或明确指定会话所有者。')}
+                      </Typography.Text>
+                      {canEdit && (
+                        <Button
+                          type="link"
+                          size="small"
+                          disabled={save.isPending}
+                          onClick={() => setEditedUsers({ ...reviewers, [row.value]: [] })}
+                        >
+                          {msg('指定会话所有者')}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                  {compact && !needsMigration(row.value) && <div className="w-full">{hint(reviewers[row.value])}</div>}
                 </div>
               ),
             },
@@ -171,7 +191,7 @@ export function ChangeApprovalPolicyView({ api, identities }: { api: AgentApi; i
               title: msg('说明'),
               key: 'hint',
               hidden: compact,
-              render: (_, row) => hint(reviewers[row.value]),
+              render: (_, row) => (needsMigration(row.value) ? msg('等待管理员确认') : hint(reviewers[row.value])),
             },
           ]}
         />

@@ -81,6 +81,37 @@ describe('change request decisions', () => {
     expect(screen.getByText('can-vote')).toBeTruthy()
     expect(api.approveChangeRequest).not.toHaveBeenCalled()
   })
+  it('loads the sealed formal diff before a single final approval and never offers a second landing', async () => {
+    const pending = change('sealed', 'Pending')
+    pending.spec.source = 'Sandbox'
+    pending.spec.changeSet.sandboxUID = 'copy'
+    pending.spec.evidence = { changeRef: { name: 'frozen', namespace: 'kubecube-system', uid: 'frozen-uid' } }
+    pending.canApprove = true
+    const details = deferred<AgentChangeRequest>()
+    const api = changeApi([pending], { getChangeRequest: vi.fn(() => details.promise) })
+    render(withClient(queryClient(), <ChangeRequestsView api={api} />))
+    await screen.findByText('sealed')
+    fireEvent.click(action('approve-sealed'))
+    const dialog = await screen.findByRole('dialog')
+    expect(action('approve-in-detail').disabled).toBe(true)
+    await act(async () =>
+      details.resolve({
+        ...pending,
+        changes: [
+          {
+            key: 'ConfigMap/shop',
+            target: { operation: 'update', namespace: 'team-a', cluster: 'member-1' },
+            fields: [{ path: '/data/TIMEOUT', before: '1', after: '2' }],
+          },
+        ],
+      }),
+    )
+    await within(dialog).findByText('/data/TIMEOUT')
+    fireEvent.click(within(dialog).getByRole('button', { name: '批准并执行' }))
+    await waitFor(() => expect(api.approveChangeRequest).toHaveBeenCalledTimes(1))
+    expect(api.landChangeRequest).not.toHaveBeenCalled()
+  })
+
   it('confirms the exact change before recording an approval', async () => {
     const api = changeApi([change('change-pending', 'Pending')])
     render(withClient(queryClient(), <ChangeRequestsView api={api} />))

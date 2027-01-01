@@ -720,7 +720,14 @@ export interface AgentChangeSet {
   sandboxUID?: string
 }
 
+export interface SandboxEdit {
+  key: string
+  target: { cluster: string; namespace: string; operation: string; resourceVersion?: string }
+  fields: Array<{ path: string; before: unknown; after: unknown }>
+}
 export interface AgentEvidence {
+  changeRef?: AgentObjectRef
+  checks?: Array<{ name: string; message: string; source: string; digest: string }>
   digest?: string
   sandboxUID?: string
   dryRun?: AgentEvidenceResult
@@ -730,6 +737,8 @@ export interface AgentEvidence {
 }
 
 export interface AgentChangeRequestSpec {
+  source?: 'Sandbox' | 'Helm' | 'Manual' | 'Session'
+  environment?: string
   groupRef: AgentGroupRef
   sessionRef: AgentObjectRef
   summary?: string
@@ -739,6 +748,7 @@ export interface AgentChangeRequestSpec {
 }
 
 export interface AgentChangeRequestStatus {
+  conditions?: Array<{ reason: string; message: string }>
   approvalSnapshot?: { finalApprovers?: string[] }
   phase?: AgentChangeRequestPhase
   requester?: string
@@ -749,6 +759,7 @@ export interface AgentChangeRequestStatus {
 }
 
 export interface AgentChangeRequest {
+  changes?: SandboxEdit[]
   /** Optional caller-specific hint from the list endpoint. */
   canApprove?: boolean
   apiVersion?: string

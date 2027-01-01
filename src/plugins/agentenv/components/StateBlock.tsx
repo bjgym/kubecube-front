@@ -16,6 +16,8 @@ export function StateBlock({
   error,
   empty = false,
   emptyText = msg('暂无数据'),
+  emptyHint,
+  emptyAction,
   minHeight = 220,
   children,
 }: {
@@ -23,11 +25,13 @@ export function StateBlock({
   error?: unknown
   empty?: boolean
   emptyText?: string
+  emptyHint?: ReactNode
+  emptyAction?: ReactNode
   minHeight?: number
   children?: ReactNode
 }) {
   if (loading) return <LoadingState minHeight={minHeight} />
   if (error) return <ErrorState description={errorMessage(error)} />
-  if (empty) return <EmptyState text={emptyText} minHeight={minHeight} />
+  if (empty) return <EmptyState text={emptyText} hint={emptyHint} action={emptyAction} minHeight={minHeight} />
   return <div style={{ minHeight }}>{children}</div>
 }

@@ -34,6 +34,7 @@ import type {
   CreateAppEnvironmentResult,
   CreateEnvironmentPayload,
   CreateIntegrationCredentialPayload,
+  CredentialTestResult,
   CreateLLMKeyPayload,
   CreateMCPGatewayTokenPayload,
   CreateMCPSessionPayload,
@@ -44,10 +45,15 @@ import type {
   EnvironmentToolchain,
   EnvironmentFilter,
   EnvironmentIDE,
+  IDEProfile,
+  WorkspaceCacheCleanupResult,
+  WorkspaceUsage,
   EnvironmentInstance,
   EnvironmentStatus,
   EnvironmentTemplate,
   ExposeEnvironmentPayload,
+  FetchLLMModelsRequest,
+  FetchLLMModelsResponse,
   GatewayItem,
   IDETicket,
   IntegrationCredential,
@@ -71,6 +77,8 @@ import type {
   ResetEnvironmentPayload,
   ResetPreview,
   RuntimeDefaults,
+  RuntimeImageInput,
+  RuntimeImageItem,
   RuntimeProcessList,
   RuntimeProcessLogs,
   Setting,
@@ -245,6 +253,17 @@ export class AgentEnvApi {
     return this.request('GET', `/v1/environments/${encodeURIComponent(envId)}/ide`, undefined, options)
   }
 
+  getWorkspaceUsage(envId: string, options?: RequestOptions): Promise<WorkspaceUsage> {
+    return this.request('GET', `/v1/environments/${encodeURIComponent(envId)}/workspace/usage`, undefined, options)
+  }
+
+  cleanupWorkspaceCache(envId: string, keys: string[] = []): Promise<WorkspaceCacheCleanupResult> {
+    return this.request('POST', `/v1/environments/${encodeURIComponent(envId)}/workspace/cleanup-cache`, {
+      confirm: true,
+      keys,
+    })
+  }
+
   getEnvironmentProcesses(envId: string, options?: RequestOptions): Promise<RuntimeProcessList> {
     return this.request('GET', `/v1/environments/${encodeURIComponent(envId)}/processes`, undefined, options)
   }
@@ -258,8 +277,8 @@ export class AgentEnvApi {
     )
   }
 
-  startEnvironmentIDE(envId: string): Promise<EnvironmentIDE> {
-    return this.request('POST', `/v1/environments/${encodeURIComponent(envId)}/ide/vscode/start`, {})
+  startEnvironmentIDE(envId: string, profile?: IDEProfile): Promise<EnvironmentIDE> {
+    return this.request('POST', `/v1/environments/${encodeURIComponent(envId)}/ide/vscode/start`, profile ? { profile } : {})
   }
 
   stopEnvironmentIDE(envId: string): Promise<EnvironmentIDE> {
@@ -368,6 +387,32 @@ export class AgentEnvApi {
 
   getRuntimeDefaults(options?: RequestOptions): Promise<RuntimeDefaults> {
     return this.request('GET', '/v1/runtime-defaults', undefined, options)
+  }
+
+  listRuntimeImages(
+    params: { tenant?: string; include_disabled?: boolean } = {},
+    options?: RequestOptions,
+  ): Promise<ListEnvelope<RuntimeImageItem>> {
+    const query = toQueryString({
+      tenant: params.tenant,
+      include_disabled: params.include_disabled === undefined ? undefined : String(params.include_disabled),
+    })
+    return this.request('GET', `/v1/runtime-images${query}`, undefined, options)
+  }
+
+  createRuntimeImage(payload: RuntimeImageInput): Promise<RuntimeImageItem> {
+    const query = toQueryString({ tenant: payload.scope === 'tenant' ? payload.tenant : undefined })
+    return this.request('POST', `/v1/runtime-images${query}`, payload)
+  }
+
+  updateRuntimeImage(id: number, payload: RuntimeImageInput, tenant?: string): Promise<RuntimeImageItem> {
+    const query = toQueryString({ tenant })
+    return this.request('PUT', `/v1/runtime-images/${id}${query}`, payload)
+  }
+
+  deleteRuntimeImage(id: number, tenant?: string): Promise<void> {
+    const query = toQueryString({ tenant })
+    return this.request('DELETE', `/v1/runtime-images/${id}${query}`)
   }
 
   async listIdePresets(options: RequestOptions = {}): Promise<IdePreset[]> {
@@ -720,6 +765,15 @@ export class AgentEnvApi {
     return this.request('POST', '/v1/credentials', payload)
   }
 
+  testIntegrationCredential(
+    id: number,
+    repoUrl: string,
+    tenant?: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<CredentialTestResult> {
+    return this.request('POST', `/v1/credentials/${id}/test${toQueryString({ tenant })}`, { repo_url: repoUrl }, options)
+  }
+
   deleteIntegrationCredential(id: number, tenant?: string): Promise<void> {
     return this.request('DELETE', `/v1/credentials/${id}${toQueryString({ tenant })}`)
   }
@@ -964,6 +1018,10 @@ export class AgentEnvApi {
 
   deleteLLMProvider(id: number): Promise<void> {
     return this.request('DELETE', `/v1/llm/providers/${id}`)
+  }
+
+  fetchLLMProviderModels(payload: FetchLLMModelsRequest, options?: RequestOptions): Promise<FetchLLMModelsResponse> {
+    return this.request('POST', `/v1/llm/providers/fetch-models${toQueryString({ tenant: payload.tenant })}`, payload, options)
   }
 
   listEnvLLMKeys(envId: string, options?: RequestOptions): Promise<ListEnvelope<LLMVirtualKey>> {

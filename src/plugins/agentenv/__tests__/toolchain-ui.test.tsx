@@ -105,11 +105,7 @@ describe('AgentEnv unified runtime and toolchain UI', () => {
     render(withQueryClient(<EnvTemplatesView context={{ api, scope }} />))
     fireEvent.click(screen.getByRole('button', { name: '新建环境模板' }))
     fireEvent.change(await screen.findByLabelText('模板名称'), { target: { value: 'unified-java' } })
-    await waitFor(() =>
-      expect((screen.getByLabelText('Runtime 基础镜像') as HTMLInputElement).value).toBe(
-        'registry.example/agentenv-runtime:unified',
-      ),
-    )
+    await waitFor(() => expect(screen.getByText('通用开发 · agentenv-runtime:unified')).toBeTruthy())
     await waitFor(() => expect(screen.getByText('架构 linux/amd64 / linux/arm64')).toBeTruthy(), { timeout: 5000 })
     expect(screen.getByText('已缓存')).toBeTruthy()
     expect(screen.queryByText('同一工具以项目 mise.toml 为准')).toBeNull()
@@ -143,7 +139,8 @@ describe('AgentEnv unified runtime and toolchain UI', () => {
     render(withQueryClient(<EnvTemplatesView context={{ api, scope }} />))
     await screen.findByText('legacy-template')
     fireEvent.click(screen.getByRole('button', { name: /编\s*辑/ }))
-    expect((await screen.findByLabelText('Runtime 基础镜像') as HTMLInputElement).value).toBe(
+    expect(await screen.findByText('其他镜像（手动输入）')).toBeTruthy()
+    expect((await screen.findByLabelText('自定义镜像引用') as HTMLInputElement).value).toBe(
       'registry.example/custom-runtime:v9',
     )
     fireEvent.click(screen.getByRole('button', { name: '保存模板' }))
@@ -353,8 +350,8 @@ describe('AgentEnv unified runtime and toolchain UI', () => {
 
     const degradedCell = screen.getByText('degraded-env').closest('td')!
     expect(degradedCell.getAttribute('title')).toBe('degraded-env-degraded-env-pod')
-    expect(degradedCell.textContent).toBe('degraded-env')
-    expect(within(degradedCell).queryByText('env-degraded')).toBeNull()
+    expect(degradedCell.textContent).toContain('degraded-env')
+    expect(degradedCell.textContent).toContain('env-degraded · 临时卷')
     fireEvent.mouseEnter(degradedCell)
     expect(degradedCell.getAttribute('title')).toBe('degraded-env-degraded-env-pod')
     fireEvent.mouseEnter(within(degradedCell).getByRole('button'))
@@ -365,8 +362,8 @@ describe('AgentEnv unified runtime and toolchain UI', () => {
 
     const pendingCell = screen.getByText('pending-query-env').closest('td')!
     expect(pendingCell.getAttribute('title')).toBe('pending-query-env')
-    expect(pendingCell.textContent).toBe('pending-query-env')
-    expect(within(pendingCell).queryByText('env-pending')).toBeNull()
+    expect(pendingCell.textContent).toContain('pending-query-env')
+    expect(pendingCell.textContent).toContain('env-pending · 临时卷')
 
     expect(screen.getByText('2026-12-03 09:08:07')).toBeTruthy()
     expect(screen.getByText('2026-12-04 10:09:08')).toBeTruthy()
@@ -374,15 +371,14 @@ describe('AgentEnv unified runtime and toolchain UI', () => {
 
     const row = degradedCell.closest('tr')!
     const actionCell = within(row).getByRole('button', { name: /详\s*情/ }).closest('td')!
-    const actionSpace = actionCell.querySelector('.ant-space')
-    expect(actionSpace).not.toBeNull()
-    expect(actionSpace!.className).not.toContain('ant-space-wrap')
-    expect(within(actionCell).getAllByRole('button')).toHaveLength(7)
+    expect(actionCell.querySelector('.ant-space')).toBeNull()
+    expect(within(actionCell).getAllByRole('button')).toHaveLength(3)
+    expect(actionCell.querySelector('span[aria-hidden="true"]')).not.toBeNull()
     expect(within(actionCell).getByRole('button', { name: '云端 IDE' }).hasAttribute('disabled')).toBe(true)
     expect(api.getEnvironmentIDE).toHaveBeenCalledWith('env-degraded', expect.objectContaining({ signal: expect.anything() }))
 
     const table = screen.getByRole('table')
-    expect(Number.parseFloat(table.style.width)).toBeGreaterThanOrEqual(1100)
+    expect(table.style.width).toBe('')
   })
 
   it('hides toolchain operations when the environment has no Runtime', async () => {

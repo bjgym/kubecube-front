@@ -821,7 +821,7 @@ export function ApplicationsView({ context }: { context: AgentEnvContext }) {
                   <Form.Item name={['companion_runtime', 'browser_enabled']} label={msg('包含 noVNC 浏览器')} valuePropName="checked">
                     <Switch />
                   </Form.Item>
-                  <Form.Item name={['companion_runtime', 'template_id']} label={msg('运行时模板 ID（可选）')}>
+                  <Form.Item name={['companion_runtime', 'template_id']} label={msg('环境模板 ID（可选）')}>
                     <Select showSearch allowClear options={runtimes.data?.items?.map((t) => ({ value: t.id, label: t.name }))} />
                   </Form.Item>
                   <Form.Item name={['companion_runtime', 'llm_model']} label={msg('默认模型（可选）')}>

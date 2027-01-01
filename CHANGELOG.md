@@ -1,10 +1,71 @@
+# v1.3.58
+
+- Show only the `租户` selector (hiding `项目`, `集群`, and `空间`) in the header scope bar on `/control/agentenv/llm`, keep tenant switches on `/control/agentenv/llm` instead of redirecting to `空间总览` (`/namespace`), filter `LLM Provider` rows by selected tenant (while keeping `platform` providers visible), show tenant name on tenant-scoped rows, and tighten `LLM Provider` table column widths (`scroll.x: 960`).
+- Cube chart `1.1.135` pins `frontend:v1.3.58@sha256:18c0306ef3e37f43f647c070d0dc137c915ecb7af92d4b5351751eab23fbd4b0` for `linux/amd64` and `linux/arm64`.
+
+# v1.3.57
+
+- Redesign `LLM 配置`: decouple `LLM Provider` from project/cluster/namespace (move `EnvironmentSelect` and troubleshooting popover into `环境虚拟 LLM Key`, move `全平台小助手基础环境模板` to `环境模板` → `模板列表`), rename `上游 LLM Provider` → `LLM Provider`, `默认上游协议` → `客户端协议`, `默认上游 Base URL` → `默认 Base URL`, `客户端格式` → `上游格式`, hide `gemini` from UI dropdowns, drop redundant `上游协议` from compatible routes with blank default Base URL and origin-change API key warning, add `拉取模型` merge-append picker (`POST /v1/llm/providers/fetch-models`), and default new/fetched model `context_window` to `1000000` (1M).
+- Cube chart `1.1.134` pins `frontend:v1.3.57@sha256:7b7226f5f2ac3a862ff0cbf8d49c01ed90bd927f975c88ee47806d89577d06a3` and `agentenv:v0.1.35@sha256:2e03f0938243e26df223d2e4cce272b22429f82dc4fdc57fbab1f48e283f7860` for `linux/amd64` and `linux/arm64`.
+
+# v1.3.56
+
+- Tighten `镜像目录` table column widths (`scroll.x: 920`) so the fixed-right `操作` header never overlaps `引用模板` at `1280×720` or `1440×900`.
+- Cube chart `1.1.133` pins `frontend:v1.3.56@sha256:22ad51c9a7773d324f4021b756383e896f1502a766061f3ef0c2c4f8c9cd50a6` for `linux/amd64` and `linux/arm64`.
+
+# v1.3.55
+
+- Fix horizontal clipping on the `镜像目录` tab info banner (`grid-cols-1`, `min-w-0 break-words`) and invalidate `['agentenv', 'runtime-images']` whenever an environment template is saved or deleted so reference counts update immediately.
+- Cube chart `1.1.132` pins `frontend:v1.3.55@sha256:9353a5c6003e908da21ea0e717771017c0ba37f3432bf40b00079ea943f5060c` for `linux/amd64` and `linux/arm64`.
+
+# v1.3.54
+
+- Unify sidebar menu and template labels from `运行时模版` / `运行时模板` to `环境模板` (route `/control/agentenv/templates` unchanged).
+- Add `镜像目录` tab inside `环境模板` displaying read-only Helm-Chart-managed presets (`agentenv-runtime-ubuntu`, `agentenv-runtime-work`) plus dual-scope (`platform` / `tenant`) custom runtime image CRUD with reference-count delete protection.
+- Replace the template editor `AutoComplete` with grouped `RuntimeImageSelect` (`预置镜像` / `自定义镜像目录` / `其他镜像（手动输入）`) with readable short names, full-ref source hints, and clean edit/disabled echo.
+- Split `网络策略与模型（可选）` into a collapsed `模型配置（可选）` panel placed above `开发工具链（可选）` and `网络策略（可选）` at the bottom.
+- Cube chart `1.1.131` pins `frontend:v1.3.54@sha256:bcd66fa16ed16efbb6b4be059fc32bfc7061dc7acbba4ca673aeef643e751bb0` and `agentenv:v0.1.34@sha256:6841285a472a7634330c6cca6e9bec8dd28559dae9fe1e25462fb198edcd1f02` for `linux/amd64` and `linux/arm64`.
+
+# v1.3.53
+
+- Replace legacy `Git 凭据 Secret` inputs in environment template and custom environment creation modals with protocol-aware `GitCredentialSelect` backed by `integration_credential` (`git_https` / `git_ssh`), with URL protocol auto-detection, host-match sorting, incompatible selection auto-clear, `刷新` / `去新建凭据` shortcuts, and read-only bound credential labels on preset templates.
+- Add `测试连接` / `测试连通性` actions wired to `POST /v1/credentials/{id}/test?tenant=<tenant>` and clarify SSH `known_hosts` (`accept-new` when omitted). (`v1.3.52` was superseded before deployment because it omitted the `tenant` query parameter.)
+- Cube chart `1.1.130` pins `frontend:v1.3.53@sha256:94acda22a6fa5830d2b61ff2fd0268d56b928582d0a0d798431abad3621da0f0` and `agentenv:v0.1.33@sha256:f91f0f07538216b72acbf9720ccba3505908f230a48e5dd64071c59ef2c330fb` for `linux/amd64` and `linux/arm64`.
+
+# v1.3.51
+
+- Fix the final 2px truncation dots on the `类型` pill (`ellipsis: false`, `118px`) and `续期` button spacing inside the `操作` column (`412px`).
+- Cube chart `1.1.129` pins `frontend:v1.3.51@sha256:eccc30bd59356997ff38f5a564851cc1635dcd79dc273c379e8da7f57d2c3904` for `linux/amd64` and `linux/arm64`.
+
+# v1.3.50
+
+- Unify 「工作环境」 list visual design across managed AI environments and custom sandboxes: consistent 2-line `环境` and `命名空间` cells (`所有者` shown on all rows, noisy `• 未归档` pill removed), calm low-saturation `类型` pills (no yellow/blue warning collision), unified `<StatusBadge>` lifecycle labels (`运行中` / `已停用` / `已到期` / `准备中` / `清理中` / `启动失败` / `已删除`) with expiry underneath, fixed-slot vertical alignment (`AI 工作台` / `重新启动` spacer, `云端 IDE`, text-only secondary actions including always-present `详情`, right-aligned `...`), elastic ultrawide column layout, and continuous selected/hover row backgrounds.
+- Cube chart `1.1.128` pins `frontend:v1.3.50@sha256:4434af8a3be06d82b6aee2fc67529658ecc92ce87a1660510ee7f5ba5a96a435` for `linux/amd64` and `linux/arm64`.
+
+# v1.3.49
+
+- Tighten 「工作环境」 table column widths (`scroll.x: max-content`, hide `过期时间` into the status cell below `1380px`, and move the legacy `新建托管工作环境` action link into the disabled `云端 IDE` Tooltip) so `1280×720` and `1440×900` viewports render without clipped columns or internal horizontal scrolling.
+- Cube chart `1.1.127` pins `frontend:v1.3.49@sha256:f1f26f434d49689f7832e1728e516275e182395391b378fccc6e018763390999` for `linux/amd64` and `linux/arm64`.
+
+# v1.3.48
+
+- Unify 「运行时实例」 and 「AI 工作环境」 into a single 「工作环境」 sidebar entry (keeping `/control/agentenv/environments`, bookmarks, RBAC and backend APIs unchanged).
+- Replace the split create dropdown with one 「新建工作环境」 modal offering 「快速创建（推荐）」 and 「自定义配置」, auto-switching to custom mode with a gentle notice when the namespace lacks an AI pool or default model.
+- Keep an iconified 「云端 IDE」 button visible on every row (with clear disabled reasons for stopped AI environments and legacy `ephemeral` / `external_root` volumes), add filter pills (`全部` / `含 AI 工作台` / `IDE 可用` / `自定义沙箱`), rename 「接入 AI」 to 「接入外部 Agent」, and consolidate secondary actions into one 「更多」 menu.
+- Cube chart `1.1.126` pins `frontend:v1.3.48@sha256:4fa8780a09a79e88f2376f7071a7bd821c9b9f0fa293534d3be9358fe86eff5a` for `linux/amd64` and `linux/arm64`.
+
 # Unreleased
+
+- Enable a resource group sandbox in the session wizard, inspect replicas, take control and review verified business changes in the existing approval queue. Deploy the matching Cube and MCP builds together.
 
 - MCP onboarding opens the dsh tab by default for resource sessions, platform grants and AgentEnv credentials. Merge the generated client entry into `~/.dsh/cordis.patch.yml`. Replace the matching entry after token rotation and keep the file out of version control.
 
 - Manage Helm releases from the workspace. Browse Git, HTTPS, OCI and offline charts, review changes, submit for approval, compare revisions and roll back. Platform administrators can manage repositories, project grants and namespace approval rules.
 
 - Manage AI working environments and their runtimes in a single row under 智能体环境 → 运行时实例. Choose 新建环境 to create either kind of environment. Existing AI environment bookmarks open the combined list with the same workspace selection.
+
+- Ship the on-demand companion Cloud IDE for AgentEnv: open a managed workbench from the runtime list, AI workbench and runtime details, share the `managed_v1` workspace PVC and `mise` toolchain with the runtime, keep work across IDE restarts, renew in place, reset the IDE separately, preview services through `ide_port`, and use the official `agentenv-vscode` extension for dual terminals, Runtime-managed processes, middleware and Browser Sidecar views, offline Go/Java/Python/Node LSP and F5 debugging, Git shadow task diffs/reverts, and opt-in S3 `tar.zst` archive recovery. `KubeCube/` has zero Cloud IDE changes.
+- Chart `kubecube-1.1.125` (`appVersion: 1.8.30`, aligned with `origin/master` `95eaba0e` `cube:v1.8.30-amd64` & `mcp:v0.1.15-amd64`) pins formal dual-arch (`linux/amd64`, `linux/arm64`) images on `docker-hub.gitee.work/gitee-test/`: `frontend:v1.3.47@sha256:bf218b65dbb0d796257dc49eb482af3ba6fc0b0bdd9bca43e9c0dc88acb7d99b`, `agentenv:v0.1.32@sha256:d7487cffe208f841edaaaff74033496207f356de9fc82fc221b9a563557674b0`, `agentenv-envd:v0.1.11@sha256:f8c315e512f33d8e28290161765465b4ff5693b46f633803cc423b08fbddfd7f`, `agentenv-browser:v0.1.2@sha256:eec0f273d6aca87fbdb91ba8b13c0473f2fdaa929266b5df3be38c18fa13ee2e`, `agentenv-runtime-ubuntu:v0.1.10@sha256:d3a5b7d9779e64140d570fe6421b70fda76625d0a8b54354d492d87727b28eb2`, `agentenv-ide-vscode:v0.1.6@sha256:e311edbcaae9c17f991be92e8a8283019bc9af5d3d25c751642584e389f0b0f7`. The `agentenv-mise` OCI `ide-presets` catalogs (Go / Java / Python / Node, 7 VSIX per arch) are `cube-m2-amd64-ide-f196db0b-1` (`sha256:41b637bce3527b0cf1a2289b781a783e93859a12acaa75edb17390e20919f98a`) for AMD64 (Cube) and `vm-m2-arm64-ide-v1` (`sha256:7271722092bce7f54dc17043183b5111168d1f0348c23306b52685c6b3f2ed10`, imported via `mise-layout-m2-ide-v1`) for ARM64 (VM).
 
 # v1.3.44
 

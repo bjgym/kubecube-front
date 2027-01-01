@@ -179,7 +179,7 @@ test('login lands on three-level session management and creates a tenant read-on
   expect(spec.tools).not.toContain('request_scale_workload')
 })
 
-test('permanent sessions respect group limits and keep sandbox lifetimes separate', async ({ page }) => {
+test('permanent sessions respect group limits and sandboxes require one finite lifetime', async ({ page }) => {
   await openSessions(page)
   await page.evaluate(async () => {
     const modulePath = '/src/api/mock/fixtures.ts'
@@ -209,19 +209,12 @@ test('permanent sessions respect group limits and keep sandbox lifetimes separat
   dialog = await cloneGroupSession(page, 'sandbox')
   await dialog.locator('[data-test="wizard-name"]').fill('e2e-permanent')
   await chooseSelectOption(page, 'wizard-group', '没有时长上限')
-  await chooseSelectOption(page, 'wizard-ttl', '永久')
-  await dialog.locator('[data-test="wizard-next"]').click()
-  await expect(dialog.locator('[data-test="wizard-quick-sandbox"]')).toHaveAttribute('aria-pressed', 'true')
-  await dialog.locator('[data-test="wizard-next"]').click()
-  await dialog.locator('[data-test="wizard-sandbox-ttl"]').click()
+  await dialog.locator('[data-test="wizard-ttl"]').click()
   await expect(options.filter({ hasText: '永久' })).toHaveCount(0)
-  await options.filter({ hasText: '30 分钟' }).click()
-  await dialog.locator('[data-test="wizard-next"]').click()
-  await expect(dialog.locator('[data-test="wizard-preview-summary"]')).toContainText('永久')
-  await expect(dialog.locator('[data-test="session-preview"]')).toContainText('有效期 永久')
-  await dialog.locator('[data-test="wizard-submit"]').click()
-  await expect(sessionRow(page, 'e2e-permanent')).toContainText('永久')
-  expect(await mockSessionSpec(page, 'e2e-permanent')).toMatchObject({ ttl: '0s', sandbox: { ttl: '30m' } })
+  await options.filter({ hasText: '2 小时' }).click()
+  await expect(dialog.getByRole('checkbox', { name: '启用沙箱' })).toBeChecked()
+  await expect(dialog.locator('[data-test="wizard-steps"]')).not.toContainText('选择使用场景')
+  await expect(dialog.locator('[data-test="wizard-sandbox-ttl"]')).toHaveCount(0)
 })
 
 test('editing an active session can select permanent then explicitly restore the platform default', async ({ page }) => {
@@ -485,8 +478,8 @@ test('at 1280px the session table scrolls horizontally and keeps right-side acti
   const assistantBox = await page.getByRole('button', { name: '打开 KubeCube 助手', exact: true }).boundingBox()
   const actions = row.locator('button')
   const actionCount = await actions.count()
-  // Inline actions are 接入 AI / 查看有效权限 / 更多 / 吊销; the rest live in 更多.
-  expect(actionCount).toBeGreaterThanOrEqual(4)
+  // Inline actions are 接入 AI / 更多 / 吊销; the rest live in 更多.
+  expect(actionCount).toBeGreaterThanOrEqual(3)
   for (let index = 0; index < actionCount; index += 1) {
     const action = actions.nth(index)
     await expect(action).toBeVisible()

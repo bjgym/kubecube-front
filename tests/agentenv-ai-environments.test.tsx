@@ -86,9 +86,12 @@ function renderView(overrides: Partial<AgentEnvContext> = {}, retries = 0) {
 }
 
 async function openCreateDialog() {
-  fireEvent.click(screen.getByRole('button', { name: '新建环境' }))
-  fireEvent.click(await screen.findByRole('menuitem', { name: '新建 AI 工作环境' }))
-  return within(await screen.findByRole('dialog'))
+  fireEvent.click(screen.getByRole('button', { name: '新建工作环境' }))
+  return within(await screen.findByRole('dialog', { name: '新建工作环境' }))
+}
+
+function expectSelectedMode(dialog: ReturnType<typeof within>, label: string) {
+  expect((dialog.getByRole('radio', { name: label }) as HTMLInputElement).checked).toBe(true)
 }
 
 function selectField(field: string) {
@@ -135,7 +138,7 @@ describe('AI working environments in the agent environment console', () => {
     }
     listEnvironments.mockResolvedValue({ items: [runtime, { ...runtime, id: 'unrelated' }], total: 2 })
     renderView()
-    const open = await screen.findByRole('button', { name: '打开 AI 工作台' })
+    const open = await screen.findByRole('button', { name: 'AI 工作台' })
     const merged = within(open.closest('tr')!)
     expect(merged.getByText(workspace.namespace)).toBeTruthy()
     expect(merged.getByRole('button', { name: 'ai-dev' }).getAttribute('data-env-id')).toBe('runtime-1')
@@ -144,11 +147,11 @@ describe('AI working environments in the agent environment console', () => {
     for (const id of ['runtime-1', 'ai-1']) {
       fireEvent.change(filter, { target: { value: id } })
       expect(screen.getAllByText('ai-dev')).toHaveLength(1)
-      expect(screen.getByRole('button', { name: '打开 AI 工作台' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'AI 工作台' })).toBeTruthy()
     }
     fireEvent.change(filter, { target: { value: 'unrelated' } })
     expect(screen.getByRole('button', { name: 'ai-dev' }).getAttribute('data-env-id')).toBe('unrelated')
-    expect(screen.queryByRole('button', { name: '打开 AI 工作台' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'AI 工作台' })).toBeNull()
   })
 
   it('keeps a dedicated runtime visible without offering direct deletion until AI ownership is known', async () => {
@@ -159,7 +162,7 @@ describe('AI working environments in the agent environment console', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'ai-dev 更多操作' }))
     expect((await screen.findByRole('menuitem', { name: '销毁' })).getAttribute('aria-disabled')).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: '重试此空间' }))
-    expect(await screen.findByRole('button', { name: '打开 AI 工作台' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'AI 工作台' })).toBeTruthy()
     expect(screen.getAllByText('ai-dev')).toHaveLength(1)
   })
 
@@ -193,8 +196,8 @@ describe('AI working environments in the agent environment console', () => {
     renderView()
     expect(await screen.findByText('ai-dev')).toBeTruthy()
     expect(screen.getByText('ai-docs')).toBeTruthy()
-    expect(screen.getByText('chat-v1')).toBeTruthy()
-    expect(screen.getAllByRole('button', { name: '打开 AI 工作台' })).toHaveLength(1)
+    expect(screen.getByText('builtin-agent-runtime · chat-v1')).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'AI 工作台' })).toHaveLength(1)
     expect(api.listAIEnvironments).toHaveBeenCalledWith(workspace, expect.anything())
     expect(groups.listResourceGroups).not.toHaveBeenCalled()
     expect(groups.getResourceGroup).not.toHaveBeenCalled()
@@ -261,11 +264,11 @@ describe('AI working environments in the agent environment console', () => {
     )
   })
 
-  it('waits for an explicit namespace and resets the template on a workspace change', async () => {
+  it('probes the first namespace and resets the template on a workspace change', async () => {
     api.listAIEnvironments.mockResolvedValue([])
     renderView({ scope: { ...scope, allNamespaces: true, namespaces: ['team-a', 'team-b'] } })
     await openCreateDialog()
-    expect(api.getAIEnvironmentOptions).not.toHaveBeenCalled()
+    await waitFor(() => expect(api.getAIEnvironmentOptions).toHaveBeenCalledWith({ ...workspace, namespace: 'team-a' }, expect.anything()))
     await choose('namespace', 'team-b')
     await waitFor(() => expect(selectField('template').textContent).toContain('builtin-agent-runtime'))
     expect(api.getAIEnvironmentOptions).toHaveBeenCalledWith({ ...workspace, namespace: 'team-b' }, expect.anything())
@@ -313,36 +316,44 @@ describe('AI working environments in the agent environment console', () => {
     )
   })
 
-  it('blocks creation when the workspace has no available models, even with a template default', async () => {
+  it('falls back to custom configuration when the workspace has no available models', async () => {
     api.getAIEnvironmentOptions.mockResolvedValue({ ...options, models: [] })
     renderView()
     const dialog = await openCreateDialog()
+    expect(await dialog.findByText('当前空间未开通托管工作区隔离池（或暂无可用默认模型），已自动切换为自定义配置。')).toBeTruthy()
+    expectSelectedMode(dialog, '自定义配置')
+    expect(dialog.getByText('完整配置资源组、隔离方式、多 Git 仓库、中间件与凭据密钥')).toBeTruthy()
+    fireEvent.click(dialog.getByText('快速创建（推荐）'))
     expect(await dialog.findByText('当前空间暂无可用模型')).toBeTruthy()
     fireEvent.change(dialog.getByRole('textbox', { name: '环境名称' }), { target: { value: 'without-model' } })
     expect(dialog.getByRole('button', { name: /创\s*建/ }).hasAttribute('disabled')).toBe(true)
     expect(api.createAIEnvironment).not.toHaveBeenCalled()
   })
 
-  it('shows a workspace denial once without reporting a lifetime error or retrying the request', async () => {
+  it('auto-switches to custom configuration with a gentle alert on 403 LOCAL_SCOPE_DENIED and probes once', async () => {
     const reason = '请选择本地环境服务配置的集群和空间'
     const cause = new ApiError(reason, 403, { code: 'LOCAL_SCOPE_DENIED', error: reason })
     api.getAIEnvironmentOptions.mockRejectedValue(new Error(reason, { cause }))
     renderView({}, 1)
     const dialog = await openCreateDialog()
-    expect(await dialog.findByText('当前空间无法创建 AI 工作环境')).toBeTruthy()
-    expect(dialog.getByText(reason)).toBeTruthy()
+    expect(await dialog.findByText('当前空间未开通托管工作区隔离池（或暂无可用默认模型），已自动切换为自定义配置。')).toBeTruthy()
+    expectSelectedMode(dialog, '自定义配置')
+    expect(dialog.getByText('完整配置资源组、隔离方式、多 Git 仓库、中间件与凭据密钥')).toBeTruthy()
     expect(dialog.queryByText('无法读取有效期选项')).toBeNull()
     expect(api.getAIEnvironmentOptions).toHaveBeenCalledTimes(1)
-    expect(dialog.getByRole('button', { name: /创\s*建/ }).hasAttribute('disabled')).toBe(true)
+    expect(dialog.queryByText(reason)).toBeNull()
   })
 
-  it('blocks creation when no template is usable, even if the configured default is listed', async () => {
+  it('falls back to custom configuration when no template is usable', async () => {
     api.getAIEnvironmentOptions.mockResolvedValue({
       ...options,
       templates: options.templates.map((template) => ({ ...template, disabled_reason: '需要填写必填参数' })),
     })
     renderView()
     const dialog = await openCreateDialog()
+    expect(await dialog.findByText('当前空间未开通托管工作区隔离池（或暂无可用默认模型），已自动切换为自定义配置。')).toBeTruthy()
+    expectSelectedMode(dialog, '自定义配置')
+    fireEvent.click(dialog.getByText('快速创建（推荐）'))
     expect(await dialog.findByText('暂无可用的运行时模板')).toBeTruthy()
     fireEvent.change(dialog.getByRole('textbox', { name: '环境名称' }), { target: { value: 'valid-name' } })
     expect(dialog.getByRole('button', { name: /创\s*建/ }).hasAttribute('disabled')).toBe(true)
@@ -361,8 +372,10 @@ describe('AI working environments in the agent environment console', () => {
   it('never widens an empty workspace into an unscoped list', async () => {
     renderView({ scope: { ...scope, namespace: '' } })
     expect(screen.getByText('请先选择命名空间')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '新建环境' }))
-    expect((await screen.findByRole('menuitem', { name: '新建 AI 工作环境' })).getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: '新建工作环境' }))
+    const dialog = within(await screen.findByRole('dialog', { name: '新建工作环境' }))
+    expectSelectedMode(dialog, '自定义配置')
+    expect(api.getAIEnvironmentOptions).not.toHaveBeenCalled()
     expect(api.listAIEnvironments).not.toHaveBeenCalled()
     expect(listEnvironments).not.toHaveBeenCalled()
   })
@@ -370,8 +383,9 @@ describe('AI working environments in the agent environment console', () => {
   it('prevents provisioning in a restricted workspace', async () => {
     api.listAIEnvironments.mockResolvedValue([{ ...environment, state: 'stopped' }])
     renderView({ restricted: true })
-    expect(screen.getByRole('button', { name: '新建环境' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: '新建工作环境' }).hasAttribute('disabled')).toBe(true)
     expect((await screen.findByRole('button', { name: '重新启动' })).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: '云端 IDE' }).hasAttribute('disabled')).toBe(true)
   })
 
   it('follows the newest live task on reopen, retries a failed detail request and stops polling after completion', async () => {
@@ -383,7 +397,7 @@ describe('AI working environments in the agent environment console', () => {
       .mockResolvedValueOnce({ ...live, log_summary: '正在检查版本' })
       .mockResolvedValue(done)
     renderView()
-    const open = await screen.findByRole('button', { name: '打开 AI 工作台' })
+    const open = await screen.findByRole('button', { name: 'AI 工作台' })
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     fireEvent.click(open)
     const dialog = within(await screen.findByRole('dialog', { name: 'AI 工作台' }))
@@ -408,7 +422,7 @@ describe('AI working environments in the agent environment console', () => {
     api.listAIEnvironmentTasks.mockResolvedValue([completed, live, { ...live, id: 'run-1', status: 'running' }])
     api.getAIEnvironmentTask.mockRejectedValueOnce(new Error('连接中断')).mockResolvedValue(live)
     renderView()
-    const open = await screen.findByRole('button', { name: '打开 AI 工作台' })
+    const open = await screen.findByRole('button', { name: 'AI 工作台' })
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     fireEvent.click(open)
     const dialog = within(await screen.findByRole('dialog', { name: 'AI 工作台' }))
@@ -425,7 +439,7 @@ describe('AI working environments in the agent environment console', () => {
 
   it('opens workbench tasks by the stable AI environment ID and protects an existing prompt', async () => {
     renderView()
-    fireEvent.click(await screen.findByRole('button', { name: '打开 AI 工作台' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'AI 工作台' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'AI 工作台' }))
     expect(api.listAIEnvironmentTasks).toHaveBeenCalledWith('ai-1', expect.anything())
     const draft = dialog.getByPlaceholderText(/检查当前环境中可用的开发工具/)
@@ -433,5 +447,143 @@ describe('AI working environments in the agent environment console', () => {
     fireEvent.click(dialog.getByText('检查开发工具'))
     expect((await screen.findAllByText('追加到已有提示词？')).length).toBeGreaterThan(0)
     expect((draft as HTMLTextAreaElement).value).toBe('已有内容')
+  })
+  it('defaults to quick create when the managed pool probe succeeds', async () => {
+    renderView()
+    const dialog = await openCreateDialog()
+    await waitFor(() => expect(selectField('template').textContent).toContain('builtin-agent-runtime'))
+    expectSelectedMode(dialog, '快速创建（推荐）')
+    expect(dialog.getByText('内置 AI 工作台 + 伴生 VS Code + 自动托管工作区，支持随时停用与重启')).toBeTruthy()
+    expect(dialog.queryByText('当前空间未开通托管工作区隔离池（或暂无可用默认模型），已自动切换为自定义配置。')).toBeNull()
+  })
+
+  it('filters rows by AI workbench, IDE availability and custom sandbox', async () => {
+    const runtime = {
+      ...workspace,
+      id: 'runtime-1',
+      name: 'ai-dev',
+      status: 'running',
+      isolation_mode: 'dedicated_ns',
+      workspace_layout: 'managed_v1',
+    }
+    const customManaged = {
+      ...workspace,
+      id: 'env-managed',
+      name: 'custom-managed',
+      status: 'running',
+      isolation_mode: 'space_shared',
+      workspace_layout: 'managed_v1',
+    }
+    const customEphemeral = {
+      ...workspace,
+      id: 'env-ephemeral',
+      name: 'custom-ephemeral',
+      status: 'running',
+      isolation_mode: 'space_shared',
+      workspace_layout: 'ephemeral',
+    }
+    const customPending = {
+      ...workspace,
+      id: 'env-pending',
+      name: 'custom-pending',
+      status: 'pending',
+      isolation_mode: 'space_shared',
+      workspace_layout: 'managed_v1',
+    }
+    listEnvironments.mockResolvedValue({
+      items: [runtime, customManaged, customEphemeral, customPending],
+      total: 4,
+    })
+    api.listAIEnvironments.mockResolvedValue([
+      environment,
+      { ...environment, id: 'ai-2', name: 'ai-idle', environment_id: undefined, state: 'stopped' },
+    ])
+    renderView()
+    await screen.findByText('ai-dev')
+    expect(screen.getByText('custom-managed')).toBeTruthy()
+    expect(screen.getAllByText('托管 · 可停启').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('自定义沙箱').length).toBeGreaterThan(0)
+
+    const filters = screen.getByTestId('agentenv-environment-filters')
+    fireEvent.click(within(filters).getByText('含 AI 工作台'))
+    expect(screen.getByText('ai-dev')).toBeTruthy()
+    expect(screen.getByText('ai-idle')).toBeTruthy()
+    expect(screen.queryByText('custom-managed')).toBeNull()
+    expect(screen.queryByText('custom-ephemeral')).toBeNull()
+
+    fireEvent.click(within(filters).getByText('自定义沙箱'))
+    expect(screen.getByText('custom-managed')).toBeTruthy()
+    expect(screen.getByText('custom-ephemeral')).toBeTruthy()
+    expect(screen.getByText('custom-pending')).toBeTruthy()
+    expect(screen.queryByText('ai-dev')).toBeNull()
+    expect(screen.queryByText('ai-idle')).toBeNull()
+
+    fireEvent.click(within(filters).getByText('IDE 可用'))
+    expect(screen.getByText('ai-dev')).toBeTruthy()
+    expect(screen.getByText('custom-managed')).toBeTruthy()
+    expect(screen.queryByText('ai-idle')).toBeNull()
+    expect(screen.queryByText('custom-ephemeral')).toBeNull()
+    expect(screen.queryByText('custom-pending')).toBeNull()
+
+    fireEvent.click(within(filters).getByText('全部'))
+    for (const name of ['ai-dev', 'ai-idle', 'custom-managed', 'custom-ephemeral', 'custom-pending']) {
+      expect(screen.getByText(name)).toBeTruthy()
+    }
+  })
+
+  it('keeps connect, stop and remove in the single more menu with named confirmations', async () => {
+    const runtime = {
+      ...workspace,
+      id: 'runtime-1',
+      name: 'ai-dev',
+      status: 'running',
+      isolation_mode: 'dedicated_ns',
+      workspace_layout: 'managed_v1',
+    }
+    listEnvironments.mockResolvedValue({ items: [runtime], total: 1 })
+    renderView()
+    const row = within((await screen.findByText('ai-dev')).closest('tr')!)
+    fireEvent.click(row.getByRole('button', { name: 'ai-dev 更多操作' }))
+    expect(await screen.findByRole('menuitem', { name: '接入外部 Agent' })).toBeTruthy()
+    expect(screen.getByTestId('environment-connect-ai-ai-1')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '接入 AI' })).toBeNull()
+    fireEvent.click(await screen.findByRole('menuitem', { name: '停用' }))
+    const stopDialog = await screen.findByRole('dialog')
+    expect(stopDialog.textContent).toContain('停用 AI 工作环境？')
+    expect(stopDialog.textContent).toContain('agentenv-workloads/ai-dev')
+  })
+
+  it('keeps AI environment removal in the single more menu with a named confirmation', async () => {
+    renderView()
+    const row = within((await screen.findByText('ai-dev')).closest('tr')!)
+    fireEvent.click(row.getByRole('button', { name: 'ai-dev 更多操作' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '移除' }))
+    const removeDialog = await screen.findByRole('dialog')
+    expect(removeDialog.textContent).toContain('移除 AI 工作环境')
+    expect(removeDialog.textContent).toContain('agentenv-workloads/ai-dev')
+  })
+
+  it('moves custom sandbox connect and destroy into the single more menu with a named confirmation', async () => {
+    const custom = {
+      ...workspace,
+      id: 'env-custom',
+      name: 'custom-env',
+      status: 'running',
+      isolation_mode: 'space_shared',
+      workspace_layout: 'managed_v1',
+    }
+    listEnvironments.mockResolvedValue({ items: [custom], total: 1 })
+    api.listAIEnvironments.mockResolvedValue([])
+    renderView()
+    await screen.findByText('custom-env')
+    const customRow = within(screen.getByText('custom-env').closest('tr')!)
+    fireEvent.click(customRow.getByRole('button', { name: 'custom-env 更多操作' }))
+    expect(await screen.findByRole('menuitem', { name: '接入外部 Agent' })).toBeTruthy()
+    expect(screen.getByTestId('environment-connect-ai-env-custom')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '接入 AI' })).toBeNull()
+    fireEvent.click(await screen.findByRole('menuitem', { name: '销毁' }))
+    const destroyDialog = await screen.findByRole('dialog')
+    expect(destroyDialog.textContent).toContain('销毁环境 custom-env？')
+    expect(destroyDialog.textContent).toContain('env-custom')
   })
 })

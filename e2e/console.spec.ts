@@ -689,7 +689,7 @@ test('agentenv restores a deleted environment', async ({ page }) => {
   const restore = page.getByRole('dialog', { name: /恢复环境 deleted-env/ })
   await expect(restore).toContainText('旧网关令牌将撤销')
   await restore.getByRole('button', { name: /恢\s*复/ }).click()
-  await expect(row).toContainText('seeding')
+  await expect(row).toContainText('准备中')
   await row.getByRole('button', { name: 'deleted-env 更多操作', exact: true }).click()
   await expect(page.getByRole('menuitem', { name: '销毁', exact: true })).toBeVisible()
 })
@@ -741,13 +741,13 @@ test('workspace and control rails keep their own menu groups and collapse indepe
   const baseline = sidebar.getByRole('button', { name: '应用交付', exact: true })
   const agent = sidebar.getByRole('button', { name: '智能体申请中心', exact: true })
   await expect(agentenv).toHaveAttribute('aria-expanded', 'false')
-  await expect(sidebar.getByRole('button', { name: '运行时实例', exact: true })).toHaveCount(0)
+  await expect(sidebar.getByRole('button', { name: '工作环境', exact: true })).toHaveCount(0)
   const agentenvPadding = await agentenv.evaluate((element) => getComputedStyle(element).paddingLeft)
   expect(agentenvPadding).toBe(cloudPadding)
 
   await agentenv.click()
   await expect(agentenv).toHaveAttribute('aria-expanded', 'true')
-  await expect(sidebar.getByRole('button', { name: '运行时实例', exact: true })).toBeVisible()
+  await expect(sidebar.getByRole('button', { name: '工作环境', exact: true })).toBeVisible()
   await expect(baseline).toHaveAttribute('aria-expanded', 'false')
   await baseline.click()
   await expect(baseline).toHaveAttribute('aria-expanded', 'true')
@@ -764,7 +764,7 @@ test('workspace and control rails keep their own menu groups and collapse indepe
 
   await agentenv.click()
   await expect(agentenv).toHaveAttribute('aria-expanded', 'false')
-  await expect(sidebar.getByRole('button', { name: '运行时实例', exact: true })).toHaveCount(0)
+  await expect(sidebar.getByRole('button', { name: '工作环境', exact: true })).toHaveCount(0)
   await expect(baseline).toHaveAttribute('aria-expanded', 'true')
 })
 
@@ -1583,7 +1583,8 @@ test('group default read and session extra grants stay with the objects they bel
       },
     },
   ])
-  await row.getByRole('button', { name: '查看有效权限' }).click()
+  await row.locator('[data-test^="session-more-"]').click()
+  await page.getByRole('menuitem', { name: '查看有效权限' }).click()
   const effective = page.getByRole('dialog', { name: `有效权限 · ${name}` })
   await expect(effective.locator('[data-test="session-preview"]')).toContainText('继承作用域内允许的资源')
   await expect(effective).toContainText('访问 Secret 内容')

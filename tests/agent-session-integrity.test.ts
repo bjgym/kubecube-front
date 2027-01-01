@@ -25,7 +25,7 @@ it('round-trips dynamic selection and leaves platform default duration unset', (
   expect(spec.ttl).toBeUndefined()
 })
 it('keeps permanent session lifetime separate from the sandbox and the platform default', () => {
-  const permanent = applyQuickConfig({ ...draft, ttl: '0s' }, 'sandbox')
+  const permanent = applyQuickConfig({ ...draft, ttl: '0s' }, 'inspect')
   expect(wizardStepProblem(permanent, 0)).toBeNull()
   expect(wizardStepProblem(permanent, 0, '2h0m0s')).toContain('资源组')
   expect(wizardStepProblem(permanent, 0, '168h')).toContain('资源组')
@@ -37,9 +37,15 @@ it('keeps permanent session lifetime separate from the sandbox and the platform 
   expect(sessionLifetime(session)).toEqual({ label: '永久', expiresAt: undefined })
   const limited = { ...session, status: { expiresAt, conditions: [{ type: 'Permanent', status: 'False' }] } }
   expect(sessionLifetime(limited)).toEqual({ label: '资源组限制', expiresAt })
-  expect(spec.sandbox?.ttl).toBe('2h')
+  expect(spec.sandbox?.ttl).toBeUndefined()
   expect(draftFromSession({ metadata: { name: 'name' }, spec }).ttl).toBe('0s')
-  expect(wizardStepProblem({ ...permanent, sandboxTtl: '0s' }, 2)).toContain('沙箱有效期')
+  const sandbox = applyQuickConfig(permanent, 'sandbox')
+  expect(wizardStepProblem(sandbox, 0)).toContain('有效期')
+  expect(wizardStepProblem(sandbox, 2)).toBeNull()
+  const sandboxSpec = buildUnifiedSpec({ ...sandbox, ttl: '2h' }, 'me')
+  expect(sandboxSpec.selection).toEqual({ mode: 'Explicit', resources: [] })
+  expect(sandboxSpec.sandbox).toEqual({ enabled: true })
+  expect(sandboxSpec.tools).not.toContain('get_resource')
   expect(wizardStepProblem({ ...permanent, ttl: '0h' }, 0)).toContain('有效期')
 })
 it('does not implicitly restore a disabled sandbox', () => {

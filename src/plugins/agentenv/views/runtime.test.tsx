@@ -1,11 +1,21 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AgentEnvApi } from '../domain/api'
 import { EnvironmentsView } from './EnvironmentsView'
 import { EnvTemplatesView } from './EnvTemplatesView'
 
-vi.mock('@/api/agent-environment', () => ({ listAIEnvironments: vi.fn().mockResolvedValue([]) }))
+vi.mock('@/api/agent-environment', () => ({
+  listAIEnvironments: vi.fn().mockResolvedValue([]),
+  getAIEnvironmentOptions: vi.fn().mockResolvedValue({
+    defaultTTLSeconds: 7200,
+    maxTTLSeconds: 604800,
+    templates: [],
+    models: [],
+  }),
+  stopAIEnvironment: vi.fn(),
+  createAIEnvironment: vi.fn(),
+}))
 
 afterEach(cleanup)
 
@@ -31,8 +41,10 @@ function withQueryClient(node: Parameters<typeof QueryClientProvider>[0]['childr
 }
 
 async function openRuntimeDialog() {
-  fireEvent.click(screen.getByRole('button', { name: '新建环境' }))
-  fireEvent.click(await screen.findByRole('menuitem', { name: '创建运行时实例' }))
+  fireEvent.click(screen.getByRole('button', { name: '新建工作环境' }))
+  const dialog = await screen.findByRole('dialog')
+  fireEvent.click(within(dialog).getByText('自定义配置'))
+  return dialog
 }
 
 it('copies both runtime groups and hooks into a new template without the builtin marker', async () => {
@@ -319,13 +331,23 @@ it('renders the compact template summary above the collapsible panels', async ()
 
 it('submits multi-repository git_config from the runtime create modal', async () => {
   const empty = vi.fn().mockResolvedValue({ items: [], total: 0 })
+  const credential = {
+    id: 5,
+    name: 'git-https',
+    scope: 'tenant',
+    tenant: 'tenant-a',
+    type: 'git_https',
+    metadata: { host: 'git.example' },
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+  }
   const api = {
     listEnvironments: empty,
     listEnvTemplates: vi.fn().mockResolvedValue({ items: [], total: 0 }),
     listMiddlewareInstances: empty,
     listMiddlewareTemplates: empty,
     listLLMProviders: empty,
-    listIntegrationCredentials: empty,
+    listIntegrationCredentials: vi.fn().mockResolvedValue({ items: [credential], total: 1 }),
     createEnvironment: vi.fn().mockResolvedValue({}),
   } as unknown as AgentEnvApi
 
@@ -351,16 +373,17 @@ it('submits multi-repository git_config from the runtime create modal', async ()
   const branches = screen.getAllByLabelText('分支')
   const commits = screen.getAllByLabelText('Commit')
   const subdirs = screen.getAllByLabelText('子目录')
-  const authSecrets = screen.getAllByLabelText('Git 凭据 Secret')
   fireEvent.change(repoUrls[0]!, { target: { value: 'https://git.example/frontend' } })
   fireEvent.change(branches[0]!, { target: { value: 'feature/ui' } })
   fireEvent.change(commits[0]!, { target: { value: '1111111' } })
   fireEvent.change(subdirs[0]!, { target: { value: 'frontend' } })
-  fireEvent.change(authSecrets[0]!, { target: { value: 'git-auth' } })
   fireEvent.change(repoUrls[1]!, { target: { value: 'https://git.example/backend' } })
   fireEvent.change(branches[1]!, { target: { value: 'main' } })
   fireEvent.change(commits[1]!, { target: { value: '2222222' } })
   fireEvent.change(subdirs[1]!, { target: { value: 'backend' } })
+  const credentialSelects = await screen.findAllByLabelText('Git HTTPS 凭据（可选）')
+  fireEvent.mouseDown(credentialSelects[0]!)
+  fireEvent.click(await screen.findByText('git-https · git.example（匹配）'))
 
   fireEvent.click(screen.getByRole('button', { name: '创建并编排' }))
   await waitFor(() => expect(api.createEnvironment).toHaveBeenCalledTimes(1))
@@ -369,14 +392,14 @@ it('submits multi-repository git_config from the runtime create modal', async ()
     repo_url: 'https://git.example/frontend',
     branch: 'feature/ui',
     commit: '1111111',
-    auth_secret_name: 'git-auth',
+    auth_credential_id: 5,
     subdir: 'frontend',
     repos: [
       {
         repo_url: 'https://git.example/frontend',
         branch: 'feature/ui',
         commit: '1111111',
-        auth_secret_name: 'git-auth',
+        auth_credential_id: 5,
         subdir: 'frontend',
       },
       {
@@ -481,7 +504,7 @@ it('renders fixed branch/commit override cards for preset template repos and sub
   expect(cards[0]!.textContent).toContain('子目录：svc-a')
   expect(cards[1]!.textContent).toContain('https://git.example/svc-b')
   expect(cards[1]!.textContent).toContain('子目录：svc-b')
-  expect(cards[1]!.textContent).toContain('Git 凭据 Secret：git-auth')
+  expect(cards[1]!.textContent).toContain('旧版 Secret：git-auth')
   expect(screen.queryByRole('button', { name: /添加 Git 仓库/ })).toBeNull()
   expect(screen.queryByRole('button', { name: '移除仓库' })).toBeNull()
   expect(screen.queryByLabelText('Git 仓库地址')).toBeNull()
@@ -621,7 +644,145 @@ it('keeps the repository editor when switching from a preset template back to no
   expect(screen.getByRole('button', { name: '移除仓库' })).toBeTruthy()
 })
 
-it('keeps the 160px environment column and allocates 1180px for the table with Cloud IDE actions', async () => {
+it('shows bound integration credential labels on preset template repositories', async () => {
+  const empty = vi.fn().mockResolvedValue({ items: [], total: 0 })
+  const templateWithCredentials = {
+    ...template,
+    id: 25,
+    name: 'cred-bound-template',
+    env_schema: [],
+    git_config: {
+      repo_url: 'https://git.example/a.git',
+      repos: [
+        { repo_url: 'https://git.example/a.git', auth_credential_id: 5 },
+        { repo_url: 'git@git.example:b.git', auth_credential_id: 6 },
+        { repo_url: 'https://git.example/c.git', auth_credential_id: 7 },
+      ],
+    },
+  }
+  const api = {
+    listEnvironments: empty,
+    listEnvTemplates: vi.fn().mockResolvedValue({ items: [templateWithCredentials], total: 1 }),
+    listMiddlewareInstances: empty,
+    listMiddlewareTemplates: empty,
+    listLLMProviders: empty,
+    listIntegrationCredentials: vi.fn().mockResolvedValue({
+      items: [
+        { id: 5, name: 'osc-wx', scope: 'tenant', tenant: 'tenant-a', type: 'git_https' },
+        { id: 6, name: 'ssh-cred', scope: 'platform', type: 'git_ssh' },
+      ],
+      total: 2,
+    }),
+  } as unknown as AgentEnvApi
+
+  render(
+    withQueryClient(
+      <EnvironmentsView
+        context={{ api, scope }}
+        selectedEnvId=""
+        onSelectEnvironment={vi.fn()}
+        onOpenCredentials={vi.fn()}
+        onOpenRuns={vi.fn()}
+      />,
+    ),
+  )
+  await openRuntimeDialog()
+  await screen.findByLabelText('环境名称')
+  fireEvent.mouseDown(screen.getByLabelText('环境模板'))
+  fireEvent.click(await screen.findByText(/cred-bound-template \(/))
+  fireEvent.click(screen.getByRole('button', { name: 'Git 覆盖（可选）' }))
+  const cards = await screen.findAllByTestId('agentenv-git-template-repo')
+  expect(cards[0]!.textContent).toContain('Git 凭据：osc-wx（HTTPS）')
+  expect(cards[1]!.textContent).toContain('Git 凭据：ssh-cred（SSH）')
+  expect(cards[2]!.textContent).toContain('Git 凭据：凭据 #7')
+})
+
+it('shows the legacy secret note and clears the legacy secret when a template selects an integration credential', async () => {
+  const empty = vi.fn().mockResolvedValue({ items: [], total: 0 })
+  const legacyTemplate = {
+    ...template,
+    id: 31,
+    name: 'legacy-git-template',
+    env_schema: [],
+    git_config: { repo_url: 'https://git.example/app.git', branch: 'main', auth_secret_name: 'git-auth' },
+  }
+  const api = {
+    listEnvTemplates: vi.fn().mockResolvedValue({ items: [legacyTemplate], total: 1 }),
+    listMiddlewareInstances: empty,
+    listMiddlewareTemplates: empty,
+    listLLMProviders: empty,
+    listIntegrationCredentials: vi.fn().mockResolvedValue({
+      items: [
+        {
+          id: 8,
+          name: 'osc-wx',
+          scope: 'tenant',
+          tenant: 'tenant-a',
+          type: 'git_https',
+          metadata: { host: 'git.example' },
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-01T00:00:00Z',
+        },
+      ],
+      total: 1,
+    }),
+    updateEnvTemplate: vi.fn().mockResolvedValue({}),
+  } as unknown as AgentEnvApi
+
+  render(withQueryClient(<EnvTemplatesView context={{ api, scope }} />))
+  await screen.findByText('legacy-git-template')
+  fireEvent.click(screen.getByRole('button', { name: /编\s*辑/ }))
+  await screen.findByText('编辑环境模板')
+  fireEvent.click(screen.getByRole('button', { name: 'Git 仓库（可选）' }))
+  expect(await screen.findByText('旧版模板曾引用 K8s Secret「git-auth」，保存后建议改用集成凭据。')).toBeTruthy()
+  expect(screen.queryByLabelText('Git 凭据 Secret')).toBeNull()
+  const select = await screen.findByLabelText('Git HTTPS 凭据（可选）')
+  fireEvent.mouseDown(select)
+  fireEvent.click(await screen.findByText('osc-wx · git.example（匹配）'))
+  await waitFor(() => expect(screen.queryByText(/旧版模板曾引用/)).toBeNull())
+  fireEvent.click(screen.getByRole('button', { name: '保存模板' }))
+  await waitFor(() => expect(api.updateEnvTemplate).toHaveBeenCalledTimes(1))
+  const payload = vi.mocked(api.updateEnvTemplate).mock.calls[0]![1]
+  expect(payload.git_config).toEqual({
+    repo_url: 'https://git.example/app.git',
+    branch: 'main',
+    auth_credential_id: 8,
+  })
+})
+
+it('preserves a legacy git secret when saving a template without selecting an integration credential', async () => {
+  const empty = vi.fn().mockResolvedValue({ items: [], total: 0 })
+  const legacyTemplate = {
+    ...template,
+    id: 32,
+    name: 'legacy-git-preserve',
+    env_schema: [],
+    git_config: { repo_url: 'https://git.example/app.git', branch: 'main', auth_secret_name: 'git-auth' },
+  }
+  const api = {
+    listEnvTemplates: vi.fn().mockResolvedValue({ items: [legacyTemplate], total: 1 }),
+    listMiddlewareInstances: empty,
+    listMiddlewareTemplates: empty,
+    listLLMProviders: empty,
+    listIntegrationCredentials: empty,
+    updateEnvTemplate: vi.fn().mockResolvedValue({}),
+  } as unknown as AgentEnvApi
+
+  render(withQueryClient(<EnvTemplatesView context={{ api, scope }} />))
+  await screen.findByText('legacy-git-preserve')
+  fireEvent.click(screen.getByRole('button', { name: /编\s*辑/ }))
+  await screen.findByText('编辑环境模板')
+  fireEvent.click(screen.getByRole('button', { name: '保存模板' }))
+  await waitFor(() => expect(api.updateEnvTemplate).toHaveBeenCalledTimes(1))
+  const payload = vi.mocked(api.updateEnvTemplate).mock.calls[0]![1]
+  expect(payload.git_config).toEqual({
+    repo_url: 'https://git.example/app.git',
+    branch: 'main',
+    auth_secret_name: 'git-auth',
+  })
+})
+
+it('keeps elastic environment width and fixed compact column widths with Cloud IDE actions', async () => {
   const empty = vi.fn().mockResolvedValue({ items: [], total: 0 })
   const environment = {
     id: 'env-table',
@@ -666,11 +827,11 @@ it('keeps the 160px environment column and allocates 1180px for the table with C
     Number.parseFloat(col.getAttribute('style')?.match(/width:\s*([\d.]+)px/)?.[1] ?? '0'),
   )
   expect(header).toBeTruthy()
-  expect(colWidths.some((width) => width > 0 && width <= 180)).toBe(true)
-  expect(colWidths).toContain(160)
+  expect(colWidths[0]).toBe(0)
+  expect(colWidths.slice(1)).toEqual([114, 118, 142, 412])
   const table = container.querySelector<HTMLTableElement>('.ant-table-content table')
   expect(table).not.toBeNull()
-  expect(table!.style.width).toBe('1180px')
+  expect(table!.style.width).toBe('')
   const ide = screen.getByRole('button', { name: '云端 IDE' })
   await waitFor(() => expect(ide.hasAttribute('disabled')).toBe(false))
   fireEvent.click(ide)
@@ -717,4 +878,53 @@ it('opens a collapsed panel when validation fails on a hidden field', async () =
   await screen.findByText('请填写API 地址')
   await waitFor(() => expect(envHeader.getAttribute('aria-expanded')).toBe('true'))
   expect(api.createEnvironment).not.toHaveBeenCalled()
+})
+
+it('splits model configuration above the toolchain and network policy panels in the template modal', async () => {
+  const empty = vi.fn().mockResolvedValue({ items: [], total: 0 })
+  const api = {
+    listEnvTemplates: empty,
+    listMiddlewareInstances: empty,
+    listMiddlewareTemplates: empty,
+    listLLMProviders: empty,
+    listIntegrationCredentials: empty,
+  } as unknown as AgentEnvApi
+
+  render(withQueryClient(<EnvTemplatesView context={{ api, scope }} />))
+  fireEvent.click(screen.getByRole('tab', { name: '镜像目录' }))
+  expect(await screen.findByTestId('agentenv-runtime-images-view')).toBeTruthy()
+  fireEvent.click(screen.getByRole('tab', { name: '模板列表' }))
+  fireEvent.click(await screen.findByRole('button', { name: '新建环境模板' }))
+  const dialog = await screen.findByRole('dialog')
+
+  const modelHeader = within(dialog).getByRole('button', { name: '模型配置（可选）' })
+  const toolchainHeader = within(dialog).getByRole('button', { name: '开发工具链（可选）' })
+  const networkHeader = within(dialog).getByRole('button', { name: '网络策略（可选）' })
+  expect(modelHeader.getAttribute('aria-expanded')).toBe('false')
+  expect(modelHeader.compareDocumentPosition(toolchainHeader) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(within(dialog).queryByRole('button', { name: '网络策略与模型（可选）' })).toBeNull()
+
+  fireEvent.click(modelHeader)
+  expect(within(dialog).getByText('绑定 LLM Provider')).toBeTruthy()
+  expect(within(dialog).getByText('允许用户自带模型密钥')).toBeTruthy()
+  fireEvent.click(networkHeader)
+  expect(within(dialog).getByText('Runtime Resources（JSON 对象）')).toBeTruthy()
+})
+
+it('switches to the image catalog and closes an untouched template editor via Manage images', async () => {
+  const empty = vi.fn().mockResolvedValue({ items: [], total: 0 })
+  const api = {
+    listEnvTemplates: empty,
+    listMiddlewareInstances: empty,
+    listMiddlewareTemplates: empty,
+    listLLMProviders: empty,
+    listIntegrationCredentials: empty,
+  } as unknown as AgentEnvApi
+
+  render(withQueryClient(<EnvTemplatesView context={{ api, scope }} />))
+  fireEvent.click(await screen.findByRole('button', { name: '新建环境模板' }))
+  const dialog = await screen.findByRole('dialog')
+  fireEvent.click(within(dialog).getByRole('button', { name: '管理镜像' }))
+  expect(await screen.findByTestId('agentenv-runtime-images-view')).toBeTruthy()
+  expect(screen.getByRole('tab', { name: '镜像目录' }).getAttribute('aria-selected')).toBe('true')
 })

@@ -57,7 +57,7 @@ export function AgentEnvConsole({
   return (
     <AgentEnvContextStore.Provider value={context}>
       <section className="grid min-w-0 grid-cols-1 gap-4" data-testid="agentenv-console">
-        {!scope.cluster && activeView !== 'tool-source' ? (
+        {!scope.cluster && activeView !== 'tool-source' && activeView !== 'llm' ? (
           <Alert
             type="warning"
             showIcon
@@ -78,7 +78,9 @@ export function AgentEnvConsole({
             onOpenRuns={(envId) => onNavigate('runs', envId)}
           />
         ) : null}
-        {activeView === 'templates' ? <EnvTemplatesView context={context} /> : null}
+        {activeView === 'templates' ? (
+          <EnvTemplatesView context={context} initialTab={new URLSearchParams(search).get('tab') === 'images' ? 'images' : 'templates'} />
+        ) : null}
         {activeView === 'tool-source' ? <ToolSourceView context={context} /> : null}
         {activeView === 'middleware-templates' ? (
           <MiddlewareTemplatesView context={context} onDeployed={() => onNavigate('middleware-instances')} />

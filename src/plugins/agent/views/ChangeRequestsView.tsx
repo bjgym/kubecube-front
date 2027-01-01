@@ -1,14 +1,15 @@
+import { FormalDiff } from './SandboxDrawer'
 import { useApprovalDraft } from '@/domain/console-draft'
 import { msg, useMessage } from '@/shell/i18n/messages'
 import { agentRequestFromSearch } from '@/domain/agent-navigation'
 import { matchRequest, queueDelay, sameRequest, type RequestTarget } from '@/domain/approval-search'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Descriptions, Input, Select, Modal, Popconfirm, Space, Typography, message } from 'antd'
+import { Alert, Button, Descriptions, Input, Select, Modal, Popconfirm, Space, Tag, Typography, message } from 'antd'
 import { Rocket, RefreshCw, XCircle } from 'lucide-react'
 import { useRef, useState } from 'react'
 import type { AgentApi } from '@/api/agent'
 import type { Tone } from '@/shell/components/feedback.tsx'
-import { StatusBadge } from '@/shell/components/feedback.tsx'
+import { StatusBadge, toneTagColor } from '@/shell/components/feedback.tsx'
 import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import type { AgentChangeRequest, AgentReceipt } from '@/types/agent'
 import { userFacingError } from '../../shared'
@@ -142,28 +143,76 @@ function ChangeRequestDetail({ change }: { change: AgentChangeRequest }) {
           },
           {
             key: 'approvers',
-            label: msg('审批进度'),
+            label: change.spec.changeSet.sandboxUID ? msg('终审人') : msg('审批进度'),
             children: change.spec.changeSet?.sandboxUID
               ? change.status?.approvalSnapshot?.finalApprovers?.join('、') || change.status?.requester
               : `${change.status?.approvals?.length || 0} / ${change.status?.requiredApprovers ?? 2}`,
           },
+          ...(change.spec.changeSet.sandboxUID
+            ? [
+                { key: 'environment', label: msg('目标环境'), children: change.spec.environment || '—' },
+                { key: 'owner', label: msg('申请人'), children: change.status?.requester || '—' },
+                { key: 'decision', label: msg('批准人'), children: change.status?.approvals?.[0]?.user || '—' },
+              ]
+            : []),
           { key: 'requester', label: msg('发起会话'), children: change.spec.sessionRef?.name || '—' },
         ]}
       />
-      <Alert
-        type="info"
-        showIcon
-        className="mt-3"
-        title={msg('审批与落地确认都是记录')}
-        description={msg(
-          '审批只记录审批人的决定；达到这张变更单所需的审批人数后进入 Accepted。确认已落地只记录人已通过 Helm、流水线等外部通道完成落地，平台不会应用资源。',
-        )}
-      />
+      {change.changes && <FormalDiff changes={change.changes} />}
+      {change.spec.changeSet?.sandboxUID ? (
+        <Alert
+          className="mt-3"
+          type="info"
+          showIcon
+          title={
+            change.spec.evidence?.changeRef
+              ? msg('任一终审人批准后，平台将按快照执行。')
+              : msg('历史单据依赖原沙箱，原始内容不可用时需重新验证并提单。')
+          }
+          description={
+            <>
+              {change.spec.evidence?.checks?.map((c) => (
+                <p key={c.name}>
+                  {c.name} · {c.source} · {c.message}
+                </p>
+              ))}
+              <p>{msg('验证仅覆盖沙箱内测试，不代表真实外部依赖或生产容量。')}</p>
+              {change.status?.conditions?.map(({ reason, message }) => {
+                const outcome: Record<string, string> = {
+                  TargetApplied: msg('执行成功'),
+                  TargetUnconfirmed: msg('执行未确认，请核实目标'),
+                  NotAttempted: msg('未执行'),
+                }
+                return (
+                  outcome[reason] && (
+                    <p key={message}>
+                      {message} · {outcome[reason]}
+                    </p>
+                  )
+                )
+              })}
+              <p>{change.status?.message}</p>
+            </>
+          }
+        />
+      ) : (
+        <Alert
+          type="info"
+          showIcon
+          className="mt-3"
+          title={msg('审批与执行分开记录')}
+          description={
+            change.spec.source === 'Helm'
+              ? msg('达到审批要求后进入已批准状态。执行时平台将调用 Helm 发布流程。')
+              : msg('此次审批只记录决定，不会应用资源。')
+          }
+        />
+      )}
     </div>
   )
 }
 
-/** 变更单：AI 在沙箱产出的变更，由人审批并在外部通道落地后记录结果。 */
+/** Sandbox changes run immediately after the final decision. */
 export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search?: string }) {
   const msg = useMessage()
   const query = new URLSearchParams(search)
@@ -192,6 +241,13 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
   })
 
   const detail = focused ? changes.data?.items.find((c) => sameRequest(c.metadata, focused)) : null
+  const sealed = useQuery({
+    queryKey: ['agent', 'changes', 'snapshot', detail?.metadata.uid, detail?.metadata.name],
+    queryFn: () => api.getChangeRequest(detail!.metadata.namespace || '', detail!.metadata.name),
+    enabled: Boolean(detail?.spec.evidence?.changeRef && detail.spec.changeSet?.sandboxUID),
+    retry: false,
+    gcTime: 0,
+  })
   const draftId = useApprovalDraft('change', detail?.metadata)
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['agent', 'changes'] })
 
@@ -205,7 +261,7 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
       return api.cancelChangeRequest(ns, change.metadata.name)
     },
     onSuccess: (receipt: AgentReceipt) => {
-      const actionLabel = { approve: msg('审批'), land: msg('外部通道落地'), reject: msg('驳回'), cancel: msg('取消') }[action]
+      const actionLabel = { approve: msg('审批'), land: msg('执行结果'), reject: msg('驳回'), cancel: msg('取消') }[action]
       void message.success(
         msg(
           '{{0}}已记录：{{1}}{{2}}',
@@ -219,7 +275,10 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
       setRejectTarget(null)
       setRejectReason('')
     },
-    onError: (error: unknown) => void message.error(userFacingError(error)),
+    onError: (error: unknown) => {
+      invalidate()
+      void message.error(userFacingError(error))
+    },
   })
 
   const approve = useMutation(mutate('approve'))
@@ -249,6 +308,12 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
 
   const requestApproval = (change: AgentChangeRequest) => {
     if (busy) return
+    if (change.spec.evidence?.changeRef && change.spec.changeSet?.sandboxUID) {
+      if (!change.changes?.length) setDetail(change)
+      else if (!busy)
+        runExclusive(`approve-${change.metadata.uid || change.metadata.name}`, (onSettled) => approve.mutate({ change }, { onSettled }))
+      return
+    }
     Modal.confirm({
       title: msg('审批通过变更单 {{0}}？', change.metadata.name),
       content: (
@@ -260,7 +325,7 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
           <ChangeRequestIdentity change={change} />
         </div>
       ),
-      okText: msg('确认审批'),
+      okText: change.spec.changeSet?.sandboxUID ? msg('批准并执行') : msg('确认审批'),
       cancelText: msg('返回'),
       onOk: () => {
         if (!busy) {
@@ -281,7 +346,7 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
       <Panel>
         <div className="px-4 pt-3">
           <Typography.Text type="secondary">
-            {msg('沙箱里验证过的变更不会由平台自动应用。达到审批人数后，可经外部通道执行，再回来确认已落地。发起会话不计入审批人数。')}
+            {msg('沙箱变更单由终审人批准后自动执行。请核对正式目标、字段差异和验证结果。')}
           </Typography.Text>
         </div>
         <PanelToolbar
@@ -346,9 +411,17 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
               render: (_, record) => {
                 const phase = record.status?.phase || 'Pending'
                 const evidence = record.spec.evidence
+                const outcome =
+                  record.spec.changeSet?.sandboxUID &&
+                  record.status?.conditions?.find((c) => ['PartialSuccess', 'ExecutionFailed'].includes(c.reason))
                 return (
                   <div>
-                    <StatusBadge tone={phaseTone[phase]}>{phaseLabel[phase] || phase}</StatusBadge>
+                    <StatusBadge tone={phaseTone[phase]}>
+                      {phase === 'Accepted' && record.spec.changeSet?.sandboxUID ? msg('已批准') : phaseLabel[phase] || phase}
+                    </StatusBadge>
+                    {outcome && (
+                      <Tag color={toneTagColor('danger')}>{outcome.reason === 'PartialSuccess' ? msg('部分成功') : msg('执行失败')}</Tag>
+                    )}
                     {evidence ? (
                       <div className="mt-1 flex flex-wrap gap-1">
                         <StatusBadge tone={evidenceTone[evidence.dryRun || 'not-run']}>{msg('干跑')}</StatusBadge>
@@ -439,16 +512,22 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
                       </Popconfirm>
                     </>
                   ) : null}
-                  {record.status?.phase === 'Accepted' ? (
+                  {record.status?.phase === 'Accepted' && !record.spec.changeSet?.sandboxUID ? (
                     <Popconfirm
-                      title={msg('确认变更单 {{0}} 已在外部通道落地？', record.metadata.name)}
+                      title={
+                        record.spec.source === 'Helm'
+                          ? msg('执行 Helm 变更单 {{0}}？', record.metadata.name)
+                          : msg('确认变更单 {{0}} 已在外部通道落地？', record.metadata.name)
+                      }
                       description={
                         <div>
-                          {msg('此操作只把变更单记录为 Applied，不会应用资源或写入生产集群。')}
+                          {record.spec.source === 'Helm'
+                            ? msg('平台会检查批准的发布计划并在目标集群执行。')
+                            : msg('此操作只把变更单记录为 Applied，不会应用资源或写入生产集群。')}
                           <ChangeRequestIdentity change={record} />
                         </div>
                       }
-                      okText={msg('确认已落地')}
+                      okText={record.spec.source === 'Helm' ? msg('执行发布') : msg('确认已落地')}
                       cancelText={msg('返回')}
                       okButtonProps={{ danger: true, disabled: busy, loading: land.isPending }}
                       onConfirm={() => {
@@ -468,7 +547,7 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
                         disabled={busy}
                         loading={land.isPending}
                       >
-                        {msg('确认已落地')}
+                        {record.spec.source === 'Helm' ? msg('执行发布') : msg('确认已落地')}
                       </Button>
                     </Popconfirm>
                   ) : null}
@@ -491,11 +570,15 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
               <Button
                 type="primary"
                 data-test="approve-in-detail"
-                disabled={busy || detail.canApprove === false}
+                disabled={
+                  busy ||
+                  detail.canApprove === false ||
+                  !!(detail.spec.evidence?.changeRef && detail.spec.changeSet?.sandboxUID && !sealed.data?.changes)
+                }
                 loading={approve.isPending}
-                onClick={() => detail && requestApproval(detail)}
+                onClick={() => detail && requestApproval({ ...detail, changes: sealed.data?.changes })}
               >
-                {msg('审批通过')}
+                {detail?.spec.changeSet?.sandboxUID ? msg('批准并执行') : msg('审批通过')}
               </Button>
             </Space>
           ) : (
@@ -505,7 +588,8 @@ export function ChangeRequestsView({ api, search = '' }: { api: AgentApi; search
         width={640}
         data-test="change-detail-modal"
       >
-        {detail ? <ChangeRequestDetail change={detail} /> : null}
+        {sealed.error && <Alert type="error" title={userFacingError(sealed.error)} />}
+        {detail ? <ChangeRequestDetail change={{ ...detail, changes: sealed.data?.changes }} /> : null}
       </Modal>
       <Modal
         title={msg('驳回变更单 {{0}}？', rejectTarget?.metadata.name || '')}

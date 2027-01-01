@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Button, Spin } from 'antd'
 import { FileText } from 'lucide-react'
 import type { AgentApi } from '@/api/agent'
-import { SESSION_APPROVAL_ACTION_LABELS, SESSION_APPROVAL_OPERATION_LABELS } from '@/domain/agent-session-unified'
+import { compatibleApproval, SESSION_APPROVAL_ACTION_LABELS, SESSION_APPROVAL_OPERATION_LABELS } from '@/domain/agent-session-unified'
 import { useMessage } from '@/shell/i18n/messages'
 
 interface Props {
@@ -75,14 +75,14 @@ export function SessionPolicyDetails({ viewer, api, tenant, project, roles, chil
                 {spec.kindRules?.map((rule, i) => (
                   <div key={i}>
                     {rule.kind} · {rule.operations?.map((op) => SESSION_APPROVAL_OPERATION_LABELS[op] || op).join('、') || msg('全部操作')}{' '}
-                    · {SESSION_APPROVAL_ACTION_LABELS[rule.action]}
+                    · {SESSION_APPROVAL_ACTION_LABELS[compatibleApproval(rule.action, rule.kind)]}
                   </div>
                 ))}
                 {spec.resourceRules?.map((rule, i) => (
                   <div key={i}>
                     {rule.kind} / {rule.name} · UID {rule.uid} ·{' '}
                     {rule.operations?.map((op) => SESSION_APPROVAL_OPERATION_LABELS[op] || op).join('、') || msg('全部操作')} ·{' '}
-                    {SESSION_APPROVAL_ACTION_LABELS[rule.action]}
+                    {SESSION_APPROVAL_ACTION_LABELS[compatibleApproval(rule.action, rule.kind)]}
                   </div>
                 ))}
                 {Boolean(spec.allowedTools?.length) && (

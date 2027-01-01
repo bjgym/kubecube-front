@@ -6,8 +6,12 @@ import type {
   EnvironmentGitConfig,
   EnvironmentGitRepo,
   EnvironmentTemplate,
+  IntegrationCredential,
   LLMProvider,
   MiddlewarePreset,
+  RuntimeDefaults,
+  RuntimeImagePreset,
+  RuntimeImagePurpose,
 } from './types'
 
 export const dnsLabel = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/
@@ -131,6 +135,7 @@ export function gitRepos(config?: EnvironmentGitConfig): EnvironmentGitRepo[] {
         repo_url: config.repo_url,
         branch: config.branch,
         commit: config.commit,
+        auth_credential_id: config.auth_credential_id,
         auth_secret_name: config.auth_secret_name,
         subdir: config.subdir,
       },
@@ -139,14 +144,80 @@ export function gitRepos(config?: EnvironmentGitConfig): EnvironmentGitRepo[] {
   return []
 }
 
+export type GitRepoProtocol = 'https' | 'ssh' | 'unknown'
+
+export function gitRepoProtocol(url?: string): GitRepoProtocol {
+  const value = (url ?? '').trim()
+  if (!value) return 'unknown'
+  const lower = value.toLowerCase()
+  if (lower.startsWith('https://') || lower.startsWith('http://')) return 'https'
+  if (lower.startsWith('ssh://') || /^[^@\s/:]+@[^:\s/]+:.+/.test(value)) return 'ssh'
+  return 'unknown'
+}
+
+export function gitRepoHost(url?: string): string {
+  const value = (url ?? '').trim()
+  if (!value) return ''
+  if (!value.includes('://')) {
+    const scp = /^[^@\s/:]+@([^:\s/]+):/.exec(value)
+    if (scp) return scp[1]!.toLowerCase()
+  }
+  let rest = value
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.exec(rest)
+  if (scheme) rest = rest.slice(scheme[0].length)
+  const slash = rest.search(/[/?#]/)
+  let authority = slash === -1 ? rest : rest.slice(0, slash)
+  const at = authority.lastIndexOf('@')
+  if (at !== -1) authority = authority.slice(at + 1)
+  if (!authority) return ''
+  if (authority.startsWith('[')) {
+    const end = authority.indexOf(']')
+    return end === -1 ? '' : authority.slice(0, end + 1).toLowerCase()
+  }
+  const colon = authority.indexOf(':')
+  if (colon !== -1) authority = authority.slice(0, colon)
+  return authority.toLowerCase()
+}
+
+export function credentialMatchesRepo(cred: IntegrationCredential, url?: string): boolean {
+  const protocol = gitRepoProtocol(url)
+  if (protocol === 'https') return cred.type === 'git_https'
+  if (protocol === 'ssh') return cred.type === 'git_ssh'
+  return false
+}
+
+function credentialHost(cred: IntegrationCredential): string {
+  const host = cred.metadata?.host
+  return typeof host === 'string' ? gitRepoHost(host) : ''
+}
+
+export function sortGitCredentialsForRepo(creds: IntegrationCredential[], url?: string): IntegrationCredential[] {
+  const host = gitRepoHost(url)
+  return creds
+    .map((cred, index) => ({
+      cred,
+      index,
+      matched: Boolean(host) && credentialHost(cred) === host,
+      matches: credentialMatchesRepo(cred, url),
+    }))
+    .filter((item) => item.matches)
+    .sort((left, right) => Number(right.matched) - Number(left.matched) || left.index - right.index)
+    .map((item) => item.cred)
+}
+
 function trimGitRepo(row: EnvironmentGitRepo): EnvironmentGitRepo {
   const next: EnvironmentGitRepo = { repo_url: (row.repo_url ?? '').trim() }
   const branch = row.branch?.trim()
   const commit = row.commit?.trim()
-  const auth = row.auth_secret_name?.trim()
+  const credentialId =
+    typeof row.auth_credential_id === 'number' && Number.isFinite(row.auth_credential_id) && row.auth_credential_id > 0
+      ? row.auth_credential_id
+      : undefined
+  const auth = credentialId ? undefined : row.auth_secret_name?.trim()
   const subdir = row.subdir?.trim()
   if (branch) next.branch = branch
   if (commit) next.commit = commit
+  if (credentialId) next.auth_credential_id = credentialId
   if (auth) next.auth_secret_name = auth
   if (subdir) next.subdir = subdir
   return next
@@ -156,7 +227,7 @@ export function buildGitConfig(base: EnvironmentGitConfig | undefined, rows: Env
   const cleaned: EnvironmentGitRepo[] = []
   for (const row of rows) {
     const repo = trimGitRepo(row)
-    if (!repo.repo_url && !repo.branch && !repo.commit && !repo.auth_secret_name && !repo.subdir) continue
+    if (!repo.repo_url && !repo.branch && !repo.commit && !repo.auth_credential_id && !repo.auth_secret_name && !repo.subdir) continue
     if (!repo.repo_url) throw new Error(msg('请输入 Git 仓库地址'))
     if (repo.subdir && !isSafeGitSubdir(repo.subdir)) throw new Error(msg('Git 仓库子目录不合法：{{0}}', repo.subdir))
     cleaned.push(repo)
@@ -174,6 +245,7 @@ export function buildGitConfig(base: EnvironmentGitConfig | undefined, rows: Env
   const config: EnvironmentGitConfig = { repo_url: first.repo_url }
   if (first.branch) config.branch = first.branch
   if (first.commit) config.commit = first.commit
+  if (first.auth_credential_id) config.auth_credential_id = first.auth_credential_id
   if (first.auth_secret_name) config.auth_secret_name = first.auth_secret_name
   if (first.subdir) config.subdir = first.subdir
   if (cleaned.length > 1) {
@@ -200,6 +272,32 @@ export function lines(value: string): string[] {
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+export function shortImageRef(ref: string): string {
+  const withoutDigest = ref.trim().split('@')[0] ?? ''
+  const slash = withoutDigest.lastIndexOf('/')
+  return slash >= 0 ? withoutDigest.slice(slash + 1) : withoutDigest
+}
+
+export function runtimeImagePurposeLabel(purpose: RuntimeImagePurpose): string {
+  if (purpose === 'general') return msg('通用开发')
+  if (purpose === 'work') return msg('办公文档')
+  return msg('自定义')
+}
+
+export function resolveRuntimeImagePresetList(defaults?: RuntimeDefaults): RuntimeImagePreset[] {
+  if (defaults?.presets?.length) return defaults.presets
+  if (!defaults?.runtime_image) return []
+  return [
+    {
+      key: 'ubuntu',
+      label: msg('通用开发'),
+      purpose: 'general',
+      image_ref: defaults.runtime_image,
+      source: defaults.builtin_image ? 'builtin_fallback' : 'chart',
+    },
+  ]
 }
 
 export function llmProviderRouteLabel(provider: LLMProvider): string {

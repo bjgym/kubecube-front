@@ -26,7 +26,6 @@ import {
   approvalRows,
   permissionDefault,
   type ApprovalRow as PermissionMatrixRow,
-  durationSeconds,
   applyQuickConfig,
   permissionKindOf,
   isSpecialTarget,
@@ -42,6 +41,7 @@ import {
   permissionRowsForDraft,
   quickConfigsForLevel,
   ordinaryAgentEnvPreviewMatches,
+  replicaDescription,
   removeResourceRule,
   resourceRuleKey,
   resourcesForDraft,
@@ -145,6 +145,7 @@ export function SessionWizard({
   const scopeNamespace = scope.namespace || ''
   const scopeCluster = scope.cluster || ''
   const [step, setStep] = useState(0)
+  const [replicaUIDs, setReplicaUIDs] = useState<string[]>()
   const [selectedKind, setSelectedKind] = useState('')
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [submitError, setSubmitError] = useState('')
@@ -162,6 +163,7 @@ export function SessionWizard({
     if (sourceSession) {
       const fromSession = draftFromSession(sourceSession)
       if (mode === 'clone') {
+        if (fromSession.sandboxEnabled) fromSession.selectionResources = []
         fromSession.name = suggestCloneSessionName(sourceSession.metadata.name, existingNames)
       }
       return fromSession
@@ -356,7 +358,7 @@ export function SessionWizard({
   }, [members, selectedGroup, draft.groupNamespace, groupNamespace])
   const needsGroup = draft.level === 'ResourceGroup' && !selectedGroup
   const ttlLimit = draft.level === 'ResourceGroup' ? selectedGroup?.spec.agent?.maxSessionTTL : undefined
-  const ttlOptions = sessionTtlOptions(ttlLimit, !needsGroup)
+  const ttlOptions = sessionTtlOptions(ttlLimit, !needsGroup && !draft.sandboxEnabled)
   const permanent = draft.ttl === PERMANENT_SESSION_TTL
   const unavailable = permanent && !ttlOptions.some((item) => item.value === draft.ttl)
   const selectedQuickConfig = quickConfigsForLevel(draft.level).find((config) => config.id === draft.quickConfig)
@@ -446,14 +448,28 @@ export function SessionWizard({
   const previewNamespace = draft.level === 'ResourceGroup' ? draft.groupNamespace || groupNamespace : undefined
   const previewCluster = groupCluster || scopeCluster || undefined
   const groupKinds = (permissionOptionsQuery.data?.kinds || []).map((k) => k.apiVersion + '/' + k.kind)
+  // Removing all external access must also work when the original source
+  // inventory is unavailable. The patch still goes through server validation.
+  const clearingReads = mode === 'edit' && draft.sandboxEnabled && !draft.selectionResources.length
   const previewQuery = useQuery({
     queryKey: ['agent', 'session-preview', previewCluster, previewNamespace, currentUser, JSON.stringify(previewSpec)],
     queryFn: () => api.previewAgentSession(previewSpec, { namespace: previewNamespace, cluster: previewCluster }),
-    enabled: step >= 2,
+    enabled: !clearingReads && (step >= 2 || (draft.sandboxEnabled && Boolean(draft.groupUID))),
     staleTime: 0,
     gcTime: 0,
     retry: false,
   })
+  const replicas = previewQuery.data?.replicas ?? []
+  const eligible = replicas.filter((r) => !r.blocked)
+  const selection = replicaUIDs ?? eligible.map((r) => r.source.uid)
+  const previewReplicas = useQuery({
+    queryKey: ['agent', 'replica-preview', previewCluster, previewNamespace, previewSpec, replicaUIDs],
+    queryFn: () => api.previewAgentSession(previewSpec, { namespace: previewNamespace, cluster: previewCluster, replicaUIDs }),
+    enabled: draft.sandboxEnabled && Boolean(replicaUIDs?.length) && mode !== 'edit',
+    retry: false,
+    gcTime: 0,
+  })
+  const resolvedReplicas = replicaUIDs ? previewReplicas.data?.replicas : replicas
   const discoveredKinds = previewQuery.data?.permissions ?? groupKinds
   const permissionMatrixRows = approvalRows(effectiveDraft, discoveredKinds)
   const kindLabel = (row: PermissionMatrixRow) =>
@@ -726,10 +742,12 @@ export function SessionWizard({
   }
 
   const chooseGroup = (value: string) => {
+    setReplicaUIDs(undefined)
     const found = groupChoices.find((choice) => choice.value === value)
     if (!found) return
     updateDraft((current) => ({
       ...current,
+      ...(current.sandboxEnabled ? { selectionResources: [] } : {}),
       groupName: found.group.metadata.name,
       groupNamespace: found.group.metadata.namespace || '',
       groupUID: found.group.metadata.uid || found.group.status?.groupUID || '',
@@ -756,7 +774,7 @@ export function SessionWizard({
   const chooseExplicitResources = (keys: string[]) => {
     const byKey = new Map(memberResources.map((resource) => [resourceKey(resource), resource]))
     updateDraft((current) => {
-      const preserved = current.selectionResources.filter((resource) => !byKey.has(resourceKey(resource)))
+      const preserved = current.sandboxEnabled ? [] : current.selectionResources.filter((resource) => !byKey.has(resourceKey(resource)))
       const chosen = keys.map((key) => byKey.get(key)).filter((resource): resource is AgentTargetObject => Boolean(resource))
       return { ...current, selectionResources: [...preserved, ...chosen] }
     })
@@ -855,6 +873,13 @@ export function SessionWizard({
   }
 
   const checkStep = (i: number) => {
+    if (i === 0 && draft.sandboxEnabled && draft.groupUID && mode !== 'edit') {
+      if (previewQuery.isError || (replicaUIDs && previewReplicas.isError)) return msg('复刻预览失败，请重试')
+      if (previewQuery.isFetching || (replicaUIDs && previewReplicas.isFetching)) return msg('正在检查可复刻资源')
+      if (!selection.length || !resolvedReplicas?.length) return msg('请至少选择一项可安全复刻的资源')
+      if (resolvedReplicas.some((r) => r.blocked && ['Deployment', 'StatefulSet'].includes(r.source.kind)))
+        return msg('存在无法安全隔离的工作负载，请缩小复刻范围')
+    }
     if (migration && restricted) return msg('受限工作空间不支持重建环境凭据')
     if (i === 0 && migration && draft.level === 'Project' && initialTenant && initialTenant !== scope.tenant)
       return msg('请先将工作空间切换到原凭据所属租户，再重建项目会话')
@@ -879,16 +904,14 @@ export function SessionWizard({
       if (agentEnvCatalogue.isError) return msg('固定环境工具目录加载失败，请重试')
       if (!agentEnvCatalogue.isSuccess) return msg('正在读取固定环境工具目录，请稍候')
     }
-    if (i === 3 && previewQuery.data?.truncated) return msg('结果已截断，请缩小范围')
+    if (i === 3 && !clearingReads && previewQuery.data?.truncated) return msg('结果已截断，请缩小范围')
     if (i === 3 && gateway && previewQuery.isSuccess && !gatewayPreviewMatches(gateway, previewQuery.data.agentEnvGateway))
       return msg('服务端预览未确认相同的网关范围和工具白名单，请核对版本和授权后重试')
     if (i === 3 && !gateway && previewQuery.isSuccess && !ordinaryAgentEnvPreviewMatches(previewSpec, previewQuery.data))
       return msg('服务端预览未确认相同的普通 AgentEnv 工具或固定环境，请核对后重试')
     if (i === 2 && migration?.kind === 'environment' && !draft.tools.length) return msg('原凭据中没有受支持的环境工具')
     if (i === 0 && permanent && needsGroup) return msg('请先选择资源组并确认会话有效期上限')
-    if (i === 2 && draft.sandboxEnabled && draft.sandboxTtl && ttlLimit && durationSeconds(draft.sandboxTtl) > durationSeconds(ttlLimit))
-      return msg('沙箱有效期超过资源组上限，请重新选择')
-    if (i === 2) {
+    if (i === 2 && !draft.sandboxEnabled) {
       const timeoutProblem = modificationDecisionTimeoutError(draft.decisionTimeout || '')
       if (timeoutProblem) return timeoutProblem
     }
@@ -901,17 +924,18 @@ export function SessionWizard({
       return
     }
     setSubmitError('')
-    setStep((current) => Math.min(3, current + 1))
+    setStep((current) => (draft.sandboxEnabled && current === 0 ? 2 : Math.min(3, current + 1)))
   }
 
   const goBack = () => {
     setSubmitError('')
-    setStep((current) => Math.max(0, current - 1))
+    setStep((current) => (draft.sandboxEnabled && current === 2 ? 0 : Math.max(0, current - 1)))
   }
 
   const submit = () => {
     if (busy) return
     for (let index = 0; index < 3; index += 1) {
+      if (draft.sandboxEnabled && index === 1) continue
       const problem = checkStep(index)
       if (problem) {
         setStep(index)
@@ -919,7 +943,7 @@ export function SessionWizard({
         return
       }
     }
-    if (step === 3 && (!previewQuery.data || previewQuery.isFetching || previewQuery.isError)) {
+    if (step === 3 && !clearingReads && (!previewQuery.data || previewQuery.isFetching || previewQuery.isError)) {
       setSubmitError(msg('请等待生效权限预览完成后再提交'))
       return
     }
@@ -967,6 +991,7 @@ export function SessionWizard({
     }
     const namespace = draft.level === 'ResourceGroup' ? draft.groupNamespace || groupNamespace : undefined
     createMutation.mutate({
+      ...(draft.sandboxEnabled ? { replicaUIDs: resolvedReplicas?.filter((r) => !r.blocked).map((r) => r.source.uid) } : {}),
       name: draft.name.trim(),
       ...(namespace ? { namespace } : {}),
       ...(previewCluster ? { cluster: previewCluster } : {}),
@@ -986,7 +1011,7 @@ export function SessionWizard({
   const submitText =
     mode === 'edit' ? msg('保存修改') : mode === 'rebuild' ? msg('重建会话') : mode === 'clone' ? msg('克隆会话') : msg('创建会话')
   const stepProblem = checkStep(step)
-  const previewReady = Boolean(previewQuery.data) && !previewQuery.isFetching && !previewQuery.isError
+  const previewReady = clearingReads || (Boolean(previewQuery.data) && !previewQuery.isFetching && !previewQuery.isError)
   const nameLocked = mode === 'rebuild' || mode === 'edit'
   // A restricted workspace only creates resource-group read-only sessions, and a
   // group-scoped page pins the target group; both stay locked in the wizard.
@@ -1038,13 +1063,17 @@ export function SessionWizard({
       <div className="grid gap-4">
         <Steps
           size="small"
-          current={step}
-          items={[
-            { title: msg('选择使用范围') },
-            { title: msg('选择使用场景') },
-            { title: msg('配置权限与审批') },
-            { title: msg('确认生效权限') },
-          ]}
+          current={draft.sandboxEnabled && step > 0 ? step - 1 : step}
+          items={
+            draft.sandboxEnabled
+              ? [{ title: msg('选择使用范围') }, { title: msg('选择沙箱外可读资源') }, { title: msg('确认生效权限') }]
+              : [
+                  { title: msg('选择使用范围') },
+                  { title: msg('选择使用场景') },
+                  { title: msg('配置权限与审批') },
+                  { title: msg('确认生效权限') },
+                ]
+          }
           data-test="wizard-steps"
         />
         {migration && (
@@ -1168,6 +1197,58 @@ export function SessionWizard({
                   onChange={(value) => chooseGroup(String(value || ''))}
                   data-test="wizard-group"
                 />
+                {!restricted && !migration && (
+                  <div className="mt-2">
+                    <Checkbox
+                      data-test="wizard-sandbox-enabled"
+                      disabled={mode === 'edit'}
+                      checked={draft.sandboxEnabled}
+                      onChange={(e) =>
+                        updateDraft((current) => ({
+                          ...applyQuickConfig(current, e.target.checked ? 'sandbox' : 'inspect'),
+                          selectionResources: [],
+                          environmentTargets: [],
+                          helmTargets: [],
+                          decisionTimeout: '',
+                          permissions: undefined,
+                          ttl: e.target.checked && current.ttl === '0s' ? '' : current.ttl,
+                        }))
+                      }
+                    >
+                      {msg('启用沙箱')}
+                    </Checkbox>
+                  </div>
+                )}
+                {draft.sandboxEnabled && draft.groupUID && mode !== 'edit' && (
+                  <details className="mt-2 rounded-md border border-line-soft p-3">
+                    <summary className="cursor-pointer">
+                      {previewQuery.isError || previewReplicas.isError
+                        ? msg('复刻预览失败')
+                        : previewQuery.isFetching || previewReplicas.isFetching
+                          ? msg('正在预览复刻清单')
+                          : msg('预计自动复刻 {{0}} 项资源 · 查看复刻清单', resolvedReplicas?.filter((r) => !r.blocked).length ?? 0)}
+                    </summary>
+                    <p>{msg('默认复刻可安全隔离的业务资源，自动包含必要依赖。沙箱内业务操作无需审批，随会话回收。')}</p>
+                    {previewQuery.isError || previewReplicas.isError ? (
+                      <Button onClick={() => void (replicaUIDs ? previewReplicas : previewQuery).refetch()}>{msg('重试')}</Button>
+                    ) : null}
+                    <Table
+                      size="small"
+                      pagination={false}
+                      rowKey={(r) => r.source.uid}
+                      dataSource={replicas}
+                      rowSelection={{
+                        selectedRowKeys: selection,
+                        onChange: (keys) => setReplicaUIDs(keys.map(String)),
+                        getCheckboxProps: (r) => ({ disabled: !!r.blocked }),
+                      }}
+                      columns={[
+                        { title: msg('资源'), render: (_, r) => r.source.kind + '/' + r.source.name },
+                        { title: msg('复刻处理'), render: (_, r) => replicaDescription(r) },
+                      ]}
+                    />
+                  </details>
+                )}
                 {groupsQuery.isError ? (
                   <Alert
                     className="mt-2"
@@ -1408,7 +1489,34 @@ export function SessionWizard({
             onChange={(agentEnvGateway) => updateDraft((current) => ({ ...current, agentEnvGateway }))}
           />
         )}
-        {step === 2 ? (
+        {step === 2 && draft.sandboxEnabled ? (
+          <div className="grid gap-3" data-test="wizard-step-config">
+            <Alert
+              type="info"
+              title={msg('沙箱外可读资源（可选）')}
+              description={msg('只允许读取勾选的外部资源，禁止外部写入。留空时仅可访问沙箱副本。')}
+            />
+            <Select
+              mode="multiple"
+              showSearch={{ optionFilterProp: 'label' }}
+              allowClear
+              loading={membersQuery.isFetching}
+              aria-label={msg('沙箱外可读资源')}
+              placeholder={msg('搜索资源名称或类型')}
+              options={memberOptions}
+              value={draft.selectionResources.map(resourceKey)}
+              onChange={(keys) => chooseExplicitResources(keys)}
+              data-test="wizard-resource-select"
+            />
+            <Space>
+              {draft.selectionResources.length ? msg('已选 {{0}} 项', draft.selectionResources.length) : msg('未授权外部读取')}
+              <Button type="link" onClick={() => chooseExplicitResources([])}>
+                {msg('清空')}
+              </Button>
+            </Space>
+            {membersQuery.isError && <Alert type="error" title={userFacingError(membersQuery.error)} />}
+          </div>
+        ) : step === 2 ? (
           <div className="grid gap-4" data-test="wizard-step-config">
             {ordinaryAgentEnv ? (
               <div className="rounded-md border border-line-soft p-3" data-test="wizard-agentenv">
@@ -1771,56 +1879,19 @@ export function SessionWizard({
                   </div>
                 </div>
               ) : null}
-              {draft.capabilities.includes('sandbox') && !restricted ? (
-                <div className="mt-3 rounded-md border border-line-soft p-3">
-                  <span data-test="wizard-sandbox-enabled">
-                    <Checkbox
-                      disabled={draft.capabilities.includes('sandbox')}
-                      checked={draft.sandboxEnabled}
-                      onChange={(event) => updateDraft((current) => ({ ...current, sandboxEnabled: event.target.checked }))}
-                    >
-                      {msg('启用独立沙箱（此配置必需，切换配置可关闭）')}
-                    </Checkbox>
-                  </span>
-                  <div className="mt-1 text-xs text-ink-weak">
-                    {msg('沙箱是资源组级会话的独立能力，与直接操作资格分开；会话有效期与沙箱有效期彼此独立。')}
-                  </div>
-                  <Select
-                    className="mt-2 !w-48"
-                    aria-label={msg('沙箱有效期')}
-                    value={draft.sandboxTtl}
-                    disabled={!draft.sandboxEnabled || restricted}
-                    options={sessionTtlOptions(ttlLimit, false)}
-                    onChange={(value) => updateDraft((current) => ({ ...current, sandboxTtl: String(value || '') }))}
-                    data-test="wizard-sandbox-ttl"
-                  />
-                </div>
-              ) : null}
-            </div>
-            <div>
-              {draft.sandboxEnabled ? (
-                <Alert
-                  type="info"
-                  title={msg('外部可读资源')}
-                  description={msg('默认不能读取外部资源。勾选下方选项可指定只读资源。沙箱内允许修改，验证通过后可提交正式变更单。')}
-                />
-              ) : (
-                <Button
-                  block
-                  className="!h-auto !justify-start !py-3"
-                  aria-expanded={advancedOpen}
-                  icon={advancedOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-                  onClick={() => setAdvancedOpen((value) => !value)}
-                  data-test="wizard-advanced-toggle"
-                >
-                  {msg('高级选项')} <span className="text-xs text-ink-weak">{msg('额外添加资源、额外限制资源')}</span>
-                </Button>
-              )}
-              {!gateway && (draft.sandboxEnabled || draft.selectionMode !== 'All' || selectionLocked) && (
-                <details open={draft.sandboxEnabled || undefined} className="mt-2 rounded-md border border-line-soft p-3">
-                  <summary className="cursor-pointer font-medium">
-                    {draft.sandboxEnabled ? msg('选择沙箱外可读资源') : SESSION_SELECTION_MODE_LABELS[draft.selectionMode]}
-                  </summary>
+              <Button
+                block
+                className="!h-auto !justify-start !py-3"
+                aria-expanded={advancedOpen}
+                icon={advancedOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                onClick={() => setAdvancedOpen((value) => !value)}
+                data-test="wizard-advanced-toggle"
+              >
+                {msg('高级选项')} <span className="text-xs text-ink-weak">{msg('额外添加资源、额外限制资源')}</span>
+              </Button>
+              {!gateway && (draft.selectionMode !== 'All' || selectionLocked) && (
+                <details className="mt-2 rounded-md border border-line-soft p-3">
+                  <summary className="cursor-pointer font-medium">{SESSION_SELECTION_MODE_LABELS[draft.selectionMode]}</summary>
                   <div className="mt-1">
                     <Checkbox
                       checked={draft.selectionMode === 'Explicit'}
@@ -2074,6 +2145,20 @@ export function SessionWizard({
           <div className="grid gap-3" data-test="wizard-step-preview">
             <div className="rounded-md border border-line-soft p-3" data-test="wizard-preview-summary">
               <div className="grid gap-1 text-sm">
+                {draft.sandboxEnabled && (
+                  <Alert
+                    type="info"
+                    title={msg('沙箱内业务资源全权操作，禁止修改外部资源。到期或吊销后自动回收。')}
+                    description={
+                      mode === 'edit'
+                        ? msg('编辑外部读取清单不会重新复刻。')
+                        : resolvedReplicas
+                            ?.filter((r) => !r.blocked)
+                            .map((r) => r.source.kind + '/' + r.source.name)
+                            .join('、')
+                    }
+                  />
+                )}
                 <div>
                   <Typography.Text type="secondary">{msg('会话名称：')}</Typography.Text>
                   <Typography.Text strong>{draft.name.trim() || '—'}</Typography.Text>
@@ -2095,7 +2180,7 @@ export function SessionWizard({
                   <Typography.Text>{sessionTtlLabel(draft.ttl)}</Typography.Text>
                 </div>
                 <div>
-                  <Typography.Text type="secondary">{msg('资源范围：')}</Typography.Text>
+                  <Typography.Text type="secondary">{draft.sandboxEnabled ? msg('沙箱外可读资源：') : msg('资源范围：')}</Typography.Text>
                   <Typography.Text>
                     {gateway
                       ? msg(
@@ -2106,7 +2191,9 @@ export function SessionWizard({
                       : draft.selectionMode === 'Explicit'
                         ? explicitResources.length
                           ? explicitResources.map(resourceLabel).join(msg('、'))
-                          : msg('仅指定资源（空）')
+                          : draft.sandboxEnabled
+                            ? msg('未授权外部读取')
+                            : msg('仅指定资源（空）')
                         : draft.selectionMode === 'Dynamic'
                           ? msg('动态匹配') + ' ' + JSON.stringify(draft.dynamicSelection)
                           : draft.sandboxEnabled
@@ -2128,32 +2215,45 @@ export function SessionWizard({
                     </div>
                   </>
                 )}
-                <div>
-                  <Typography.Text type="secondary">{msg('能力：')}</Typography.Text>
-                  <span className="inline-flex flex-wrap gap-1 align-middle">
-                    {draft.capabilities.map((capability) => (
-                      <Tag key={capability}>{SESSION_CAPABILITY_LABELS[capability] || capability}</Tag>
-                    ))}
-                    {draft.level === 'ResourceGroup' &&
-                      draft.environmentCapabilities.map((capability) => (
-                        <Tag key={`env-${capability}`}>
-                          {msg('环境 ·')}{' '}
-                          {ENVIRONMENT_CAPABILITY_OPTIONS.find((option) => option.value === capability)?.label || capability}
-                        </Tag>
+                {!draft.sandboxEnabled && (
+                  <div>
+                    <Typography.Text type="secondary">{msg('能力：')}</Typography.Text>
+                    <span className="inline-flex flex-wrap gap-1 align-middle">
+                      {draft.capabilities.map((capability) => (
+                        <Tag key={capability}>{SESSION_CAPABILITY_LABELS[capability] || capability}</Tag>
                       ))}
-                  </span>
-                </div>
+                      {draft.level === 'ResourceGroup' &&
+                        draft.environmentCapabilities.map((capability) => (
+                          <Tag key={`env-${capability}`}>
+                            {msg('环境 ·')}{' '}
+                            {ENVIRONMENT_CAPABILITY_OPTIONS.find((option) => option.value === capability)?.label || capability}
+                          </Tag>
+                        ))}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
-            <Typography.Text type="secondary" className="text-xs">
-              {msg('以下权限预览由后端依据当前配置、资源组与上级限制实际计算；前端不自行推断。')}
-            </Typography.Text>
-            <SessionEffectivePreview
-              preview={previewQuery.data}
-              loading={previewQuery.isFetching}
-              error={previewQuery.error ? userFacingError(previewQuery.error) : ''}
-              onRetry={() => void previewQuery.refetch()}
-            />
+            {!draft.sandboxEnabled && (
+              <>
+                <Typography.Text type="secondary" className="text-xs">
+                  {msg('以下权限预览由后端依据当前配置、资源组与上级限制实际计算；前端不自行推断。')}
+                </Typography.Text>
+                <SessionEffectivePreview
+                  preview={previewQuery.data}
+                  loading={previewQuery.isFetching}
+                  error={previewQuery.error ? userFacingError(previewQuery.error) : ''}
+                  onRetry={() => void previewQuery.refetch()}
+                />
+              </>
+            )}
+            {draft.sandboxEnabled && !clearingReads && previewQuery.isError && (
+              <Alert
+                type="error"
+                title={userFacingError(previewQuery.error)}
+                action={<Button onClick={() => void previewQuery.refetch()}>{msg('重试')}</Button>}
+              />
+            )}
           </div>
         ) : null}
         {mode === 'edit' && <Alert type="info" message={msg('编辑时范围固定。要更换作用域，请从原会话选择克隆。')} />}

@@ -21,7 +21,7 @@ const agentEnvViews: Array<{
   {
     view: 'environments',
     get label() {
-      return msg('运行时实例')
+      return msg('工作环境')
     },
     icon: Boxes,
     order: 10,
@@ -29,7 +29,7 @@ const agentEnvViews: Array<{
   {
     view: 'templates',
     get label() {
-      return msg('运行时模版')
+      return msg('环境模板')
     },
     icon: LayoutTemplate,
     order: 20,

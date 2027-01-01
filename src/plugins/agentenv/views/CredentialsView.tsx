@@ -18,12 +18,14 @@ import { errorMessage } from '../domain/helpers'
 import { credentialScopeLabel, integrationCredentialTypeLabel, registryModeLabel } from '../domain/labels'
 import type {
   CreateMCPGatewayTokenPayload,
+  CredentialTestResult,
   IntegrationCredential,
   IntegrationCredentialType,
   MCPSession,
   MCPGatewayToken,
 } from '../domain/types'
 import { StateBlock } from '../components/StateBlock'
+import { CredentialTestAlert, sanitizeCredentialTestText } from '../components/CredentialTestAlert'
 import { Panel, PanelBody, Section } from '@/shell/components/primitives.tsx'
 import { AgentEnvTable } from '../components/AgentEnvTable'
 import { McpOnboardingDialog } from '../../shared/McpOnboardingDialog'
@@ -239,6 +241,11 @@ export function CredentialsView({
     enabled: gatewayTokenOpen && Boolean(gatewayTokenScope),
   })
   const [usageTarget, setUsageTarget] = useState<IntegrationCredential>()
+  const [testTarget, setTestTarget] = useState<IntegrationCredential | null>(null)
+  const [testRepoUrl, setTestRepoUrl] = useState('')
+  const [testResult, setTestResult] = useState<CredentialTestResult>()
+  const [testError, setTestError] = useState('')
+  const [testPending, setTestPending] = useState(false)
   const usage = useQuery({
     queryKey: ['agentenv', 'integration-credential-usage', usageTarget?.id, context.scope.tenant, context.currentUser],
     queryFn: ({ signal }) => context.api.getIntegrationCredentialUsage(usageTarget!.id, context.scope.tenant, { signal }),
@@ -464,6 +471,27 @@ export function CredentialsView({
     })
     setGatewayTokenOpen(true)
   }
+  const openCredentialTest = (row: IntegrationCredential) => {
+    setTestTarget(row)
+    setTestRepoUrl('')
+    setTestResult(undefined)
+    setTestError('')
+  }
+  const runCredentialTest = async () => {
+    if (!testTarget || testPending) return
+    const repoUrl = testRepoUrl.trim()
+    if (!repoUrl) return
+    setTestPending(true)
+    setTestError('')
+    setTestResult(undefined)
+    try {
+      setTestResult(await context.api.testIntegrationCredential(testTarget.id, repoUrl, testTarget.tenant || context.scope.tenant))
+    } catch (error) {
+      setTestError(errorMessage(error))
+    } finally {
+      setTestPending(false)
+    }
+  }
 
   if (!context.scope.cluster) return <Alert type="info" showIcon title={msg('选择集群后管理模型与 MCP 凭据。')} />
 
@@ -590,11 +618,18 @@ export function CredentialsView({
                     {
                       title: msg('操作'),
                       key: 'actions',
-                      width: 90,
+                      width: 180,
                       render: (_value, row) => (
-                        <Button type="link" danger size="small" icon={<Trash2 size={13} />} onClick={() => setUsageTarget(row)}>
-                          {msg('删除')}
-                        </Button>
+                        <Space size={0} wrap>
+                          {row.type === 'git_https' || row.type === 'git_ssh' ? (
+                            <Button type="link" size="small" onClick={() => openCredentialTest(row)}>
+                              {msg('测试连通性')}
+                            </Button>
+                          ) : null}
+                          <Button type="link" danger size="small" icon={<Trash2 size={13} />} onClick={() => setUsageTarget(row)}>
+                            {msg('删除')}
+                          </Button>
+                        </Space>
                       ),
                     },
                   ]}
@@ -643,6 +678,38 @@ export function CredentialsView({
             </span>
           </Space>
         ) : null}
+      </Modal>
+      <Modal
+        open={Boolean(testTarget)}
+        title={testTarget ? msg('测试连通性 · {{0}}', testTarget.name) : msg('测试连通性')}
+        width="min(560px, 96vw)"
+        destroyOnHidden
+        okText={msg('测试')}
+        cancelText={msg('关闭')}
+        confirmLoading={testPending}
+        okButtonProps={{ disabled: !testRepoUrl.trim() }}
+        onCancel={() => setTestTarget(null)}
+        onOk={() => void runCredentialTest()}
+      >
+        <div className="grid gap-3">
+          <div>
+            <label className="mb-1 block text-xs text-ink-sub" htmlFor="agentenv-credential-test-repo-url">
+              {msg('Git 仓库地址')}
+            </label>
+            <Input
+              id="agentenv-credential-test-repo-url"
+              aria-label={msg('Git 仓库地址')}
+              value={testRepoUrl}
+              placeholder="https://git.example.com/group/repo.git"
+              onChange={(event) => setTestRepoUrl(event.target.value)}
+              onPressEnter={() => {
+                if (testRepoUrl.trim() && !testPending) void runCredentialTest()
+              }}
+            />
+          </div>
+          {testError ? <Alert type="error" showIcon title={msg('测试失败')} description={sanitizeCredentialTestText(testError)} /> : null}
+          {testResult ? <CredentialTestAlert result={testResult} /> : null}
+        </div>
       </Modal>
 
       {section === 'registry' ? (
@@ -1103,7 +1170,11 @@ export function CredentialsView({
               <Form.Item name="private_key" label={msg('SSH 私钥')} rules={[{ required: true, message: msg('请输入 SSH 私钥') }]}>
                 <MaskedPrivateKey />
               </Form.Item>
-              <Form.Item name="known_hosts" label={msg('known_hosts（可选）')}>
+              <Form.Item
+                name="known_hosts"
+                label={msg('known_hosts（可选）')}
+                extra={msg('可选。填写后严格校验主机指纹（StrictHostKeyChecking=yes）；留空时将使用 accept-new。')}
+              >
                 <Input.TextArea className="font-mono" rows={3} />
               </Form.Item>
             </>

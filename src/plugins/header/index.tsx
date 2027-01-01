@@ -195,11 +195,13 @@ function ScopeFields({
   scope,
   drawer = false,
   tenantProjectOnly = false,
+  tenantOnly = false,
 }: {
   ctx: Context
   scope: ScopeState
   drawer?: boolean
   tenantProjectOnly?: boolean
+  tenantOnly?: boolean
 }) {
   const msg = useMessage()
 
@@ -254,15 +256,17 @@ function ScopeFields({
         false,
         (value) => set('tenant', value),
       )}
-      {field(
-        'project',
-        t('header.scope_project'),
-        scope.project,
-        scope.projects.map((item) => ({ label: resourceLabel(item), value: item.metadata.name })),
-        !scope.tenant,
-        (value) => set('project', value),
-      )}
-      {tenantProjectOnly ? null : (
+      {tenantOnly
+        ? null
+        : field(
+            'project',
+            t('header.scope_project'),
+            scope.project,
+            scope.projects.map((item) => ({ label: resourceLabel(item), value: item.metadata.name })),
+            !scope.tenant,
+            (value) => set('project', value),
+          )}
+      {tenantOnly || tenantProjectOnly ? null : (
         <>
           {field(
             'cluster',
@@ -299,7 +303,9 @@ function ScopeBar({ ctx }: { ctx: Context }) {
   const t = useT()
   const scope = useScopeState()
   const mobile = useMediaQuery(compactNavigation)
-  const tenantProjectOnly = useRouterPath(ctx) === '/namespace'
+  const currentPath = useRouterPath(ctx)
+  const tenantOnly = currentPath === '/control/agentenv/llm'
+  const tenantProjectOnly = currentPath === '/namespace'
   const [drawerOpen, setDrawerOpen] = useState(false)
   const currentCluster = scope.clusters.find((item) => item.clusterName === scope.cluster)
   const currentTenant = scope.tenants.find((item) => item.metadata.name === scope.tenant)
@@ -313,16 +319,20 @@ function ScopeBar({ ctx }: { ctx: Context }) {
     : scope.allNamespaces
       ? t('header.scope_all_namespaces')
       : t('header.scope_unselected')
-  const summary = tenantProjectOnly
-    ? `${currentTenant ? resourceLabel(currentTenant) : t('header.scope_unselected')} / ${
-        currentProject ? resourceLabel(currentProject) : t('header.scope_unselected')
-      }`
-    : `${clusterText} / ${namespaceText}`
+  const summary = tenantOnly
+    ? currentTenant
+      ? resourceLabel(currentTenant)
+      : t('header.scope_unselected')
+    : tenantProjectOnly
+      ? `${currentTenant ? resourceLabel(currentTenant) : t('header.scope_unselected')} / ${
+          currentProject ? resourceLabel(currentProject) : t('header.scope_unselected')
+        }`
+      : `${clusterText} / ${namespaceText}`
 
   return (
     <>
       <div className="scope-bar" aria-label={t('header.scope')}>
-        <ScopeFields ctx={ctx} scope={scope} tenantProjectOnly={tenantProjectOnly} />
+        <ScopeFields ctx={ctx} scope={scope} tenantProjectOnly={tenantProjectOnly} tenantOnly={tenantOnly} />
         <Tooltip title={t('header.scope_refresh')}>
           <button
             className="rail-button"
@@ -344,7 +354,7 @@ function ScopeBar({ ctx }: { ctx: Context }) {
       <Drawer
         title={t('header.scope')}
         placement="bottom"
-        size={tenantProjectOnly ? 'min(395px, 90dvh)' : 'min(620px, 90dvh)'}
+        size={tenantOnly ? 'min(320px, 90dvh)' : tenantProjectOnly ? 'min(395px, 90dvh)' : 'min(620px, 90dvh)'}
         open={mobile && drawerOpen}
         onClose={() => setDrawerOpen(false)}
         closable={{ placement: 'end' }}
@@ -354,10 +364,12 @@ function ScopeBar({ ctx }: { ctx: Context }) {
           <div>
             {t('header.scope_tenant')} · {currentTenant ? resourceLabel(currentTenant) : ''} ({scope.tenant || '—'})
           </div>
-          <div>
-            {t('header.scope_project')} · {currentProject ? resourceLabel(currentProject) : ''} ({scope.project || '—'})
-          </div>
-          {!tenantProjectOnly && (
+          {!tenantOnly && (
+            <div>
+              {t('header.scope_project')} · {currentProject ? resourceLabel(currentProject) : ''} ({scope.project || '—'})
+            </div>
+          )}
+          {!tenantOnly && !tenantProjectOnly && (
             <>
               <div>
                 {t('header.scope_cluster')} · {clusterText} ({scope.cluster || '—'})
@@ -369,7 +381,7 @@ function ScopeBar({ ctx }: { ctx: Context }) {
           )}
         </div>
         <div className="scope-drawer-fields">
-          <ScopeFields ctx={ctx} scope={scope} drawer tenantProjectOnly={tenantProjectOnly} />
+          <ScopeFields ctx={ctx} scope={scope} drawer tenantProjectOnly={tenantProjectOnly} tenantOnly={tenantOnly} />
         </div>
       </Drawer>
     </>

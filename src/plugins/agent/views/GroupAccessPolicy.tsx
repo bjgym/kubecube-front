@@ -7,6 +7,7 @@ import { useState, type ReactNode } from 'react'
 import type { AgentApi } from '@/api/agent'
 import type { AgentEnvironmentPolicy, AgentOperationLimit, AgentReadPolicy, ResourceGroup } from '@/types/agent'
 import {
+  groupApprovalAction,
   ENVIRONMENT_CAPABILITY_OPTIONS,
   SESSION_APPROVAL_ACTION_LABELS,
   SESSION_APPROVAL_ACTION_OPTIONS,
@@ -168,7 +169,7 @@ export function cleanOperationLimits(input?: AgentOperationLimit[] | null): { li
       return { limits, problem: msg('操作「{{0}}」重复设置', OPERATION_LABELS_FOR_LIMIT[operation] || operation) }
     }
     seen.add(operation)
-    limits.push({ operation, action: entry.action || 'Deny' })
+    limits.push({ operation, action: groupApprovalAction(operation, entry.action || 'Deny') })
   }
   return { limits, problem: null }
 }
@@ -289,7 +290,10 @@ export function GroupAccessPolicy({
   })
 
   const readPolicy = group.spec.readPolicy || {}
-  const operationLimits = group.spec.operationLimits || []
+  const operationLimits = (group.spec.operationLimits || []).map((limit) => ({
+    ...limit,
+    action: groupApprovalAction(limit.operation, limit.action),
+  }))
   const operationOptions = OPERATION_GROUPS.map((group) => ({
     label: group.label,
     options: group.operations.map((value) => ({ value, label: OPERATION_LABELS_FOR_LIMIT[value] || value })),

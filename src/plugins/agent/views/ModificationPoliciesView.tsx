@@ -1,5 +1,6 @@
 import {
   approvalKindsForCapabilities,
+  compatibleApproval,
   operationsForApprovalKind,
   approvalActionsForKindOperation,
   SESSION_APPROVAL_ACTION_LABELS,
@@ -83,8 +84,8 @@ function draftForCreate(identities: RoleIdentities | undefined, tenant: string, 
 
 function draftFromPolicy(policy: AgentModificationPolicy): PolicyDraft {
   return {
-    kindRules: policy.spec.kindRules,
-    resourceRules: policy.spec.resourceRules,
+    kindRules: policy.spec.kindRules?.map((r) => ({ ...r, action: compatibleApproval(r.action, r.kind) })),
+    resourceRules: policy.spec.resourceRules?.map((r) => ({ ...r, action: compatibleApproval(r.action, r.kind) })),
     scope: isAdminScope(policy.spec.scope) ? policy.spec.scope : preferredScope(undefined),
     tenant: policy.spec.tenant || '',
     project: policy.spec.project || '',
@@ -534,8 +535,8 @@ function PolicyRules({ draft, update }: { draft: PolicyDraft; update: (value: Po
   const operations = (kinds.length ? operationsForApprovalKind(kinds[0]!) : []).filter((op) =>
     kinds.every((k) => operationsForApprovalKind(k).includes(op)),
   )
-  const actions = (Object.keys(SESSION_APPROVAL_ACTION_LABELS) as AgentSessionApprovalAction[]).filter((a) =>
-    kinds.every((k) => ops.every((op) => approvalActionsForKindOperation(k, op).includes(a))),
+  const actions = (Object.keys(SESSION_APPROVAL_ACTION_LABELS) as AgentSessionApprovalAction[]).filter(
+    (a) => a !== 'ChangeRequest' && kinds.every((k) => ops.every((op) => approvalActionsForKindOperation(k, op).includes(a))),
   )
   const add = () => {
     const rule = { operations: ops, action }

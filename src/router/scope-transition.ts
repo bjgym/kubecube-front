@@ -42,7 +42,7 @@ export function scopeChangeQuery(field: ScopeField, value: string, current: Scop
  * list. Tenant and project changes normally return to the workspace overview.
  */
 export function scopeChangePath(field: ScopeField, route: RouteContext): string {
-  if (field === 'tenant' && route.path === '/control/agentenv/templates') return route.path
+  if (field === 'tenant' && (route.path === '/control/agentenv/templates' || route.path === '/control/agentenv/llm')) return route.path
   if (field === 'tenant' || field === 'project') return '/namespace'
   if (route.path.startsWith('/control/agent/resource-groups/')) return '/control/agent/resource-groups'
   const workload = route.params?.workload

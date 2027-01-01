@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentEnvApi, ApiError } from './api'
 import { isReservedRuntimePort } from './baseline'
-import { ideDisabledReason, ideError, openIDE } from './ide'
-import type { EnvironmentIDE } from './types'
+import { availableIDEProfiles, ideDisabledReason, ideError, openIDE, workspaceUsagePercent } from './ide'
+import type { EnvironmentIDE, WorkspaceCacheCleanupResult, WorkspaceUsage } from './types'
 
 const api = new AgentEnvApi('/api/v1/agentenv')
 const root = '/api/v1/agentenv/v1/environments/env-1/ide'
@@ -89,5 +89,65 @@ describe('Cloud IDE navigation', () => {
     expect(open).not.toHaveBeenCalled()
     await expect(openIDE(api, 'env-1', { ...running, subdomain_url: origin })).rejects.toThrow('拦截')
     expect(fetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('Cloud IDE profiles and workspace usage', () => {
+  const usage: WorkspaceUsage = {
+    total_bytes: 10_000,
+    used_bytes: 4_000,
+    available_bytes: 6_000,
+    workspace_bytes: 1_000,
+    mise_bytes: 2_000,
+    vscode_bytes: 3_000,
+    caches: [{ key: 'pip', label: 'pip 缓存', path: '/home/agent/.cache/pip', size_bytes: 500, in_use: false }],
+    cleanable_bytes: 500,
+  }
+  const cleanup: WorkspaceCacheCleanupResult = {
+    freed_bytes: 500,
+    cleaned_keys: ['pip'],
+    skipped_keys: [],
+    usage,
+  }
+
+  it('sends an explicit resource profile, fetches usage and confirms cleanup', async () => {
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json(running))
+      .mockResolvedValueOnce(Response.json(usage))
+      .mockResolvedValueOnce(Response.json(cleanup))
+    await api.startEnvironmentIDE('env-1', 'light')
+    await api.getWorkspaceUsage('env-1')
+    await api.cleanupWorkspaceCache('env-1', ['pip'])
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      root + '/vscode/start',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ profile: 'light' }) }),
+    )
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      '/api/v1/agentenv/v1/environments/env-1/workspace/usage',
+      expect.objectContaining({ method: 'GET' }),
+    )
+    expect(fetch).toHaveBeenNthCalledWith(
+      3,
+      '/api/v1/agentenv/v1/environments/env-1/workspace/cleanup-cache',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ confirm: true, keys: ['pip'] }) }),
+    )
+  })
+
+  it('uses fallback resource profiles and clean error copy', () => {
+    expect(availableIDEProfiles(running).map((profile) => profile.name)).toEqual(['light', 'standard', 'enhanced'])
+    expect(availableIDEProfiles(running).map((profile) => profile.label)).toEqual([
+      '轻量 (1C / 1.5Gi)',
+      '标准 (2C / 3Gi)',
+      '增强 (3C / 4Gi)',
+    ])
+    expect(availableIDEProfiles({ ...running, available_profiles: [{ name: 'light', label: 'Custom' }] })).toEqual([
+      { name: 'light', label: 'Custom' },
+    ])
+    expect(workspaceUsagePercent(usage)).toBe(60)
+    expect(workspaceUsagePercent({ total_bytes: 0, available_bytes: 0 })).toBe(0)
+    expect(ideError(new ApiError(409, 'WORKSPACE_BUSY', 'busy'))).toContain('任务')
   })
 })

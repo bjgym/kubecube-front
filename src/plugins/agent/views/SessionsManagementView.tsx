@@ -1,3 +1,4 @@
+import { SandboxDrawer } from './SandboxDrawer'
 import { msg as currentMessage, useMessage } from '@/shell/i18n/messages'
 import type { Context } from '@deepseek-ai/cordis'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -12,6 +13,7 @@ import { Panel, PanelToolbar } from '@/shell/components/primitives.tsx'
 import { useCompactLayout } from '@/shell/use-media-query'
 import type { AgentSessionUnified } from '@/types/agent-session-unified'
 import {
+  compatibleApproval,
   SESSION_APPROVAL_ACTION_LABELS,
   SESSION_APPROVAL_OPERATION_LABELS,
   SESSION_CAPABILITY_LABELS,
@@ -200,6 +202,7 @@ function UnifiedSessionsView({
     source?: AgentSessionUnified
     prepared?: { draftId: string; name?: string; ttl?: string; client?: string }
   } | null>(null)
+  const [sandboxSession, setSandboxSession] = useState<AgentSessionUnified | null>(null)
   const [previewSession, setPreviewSession] = useState<AgentSessionUnified | null>(null)
   const [policySession, setPolicySession] = useState<AgentSessionUnified | null>(null)
   const [recordSession, setRecordSession] = useState<AgentSessionUnified | null>(null)
@@ -431,7 +434,31 @@ function UnifiedSessionsView({
     // Configured only by the owner who also holds the patch permission; a
     // restricted workspace stays read-only.
     const canConfigure = owner && !updateDenied && !restricted
+    const sandbox = session.spec.sandbox?.enabled
+    const ready =
+      sandbox &&
+      owner &&
+      phase === 'Ready' &&
+      session.status?.sandboxNamespaceUID &&
+      session.metadata.annotations?.['kubecube.io/sandbox-replica-uids'] &&
+      Date.parse(session.status.expiresAt || '') > Date.now() &&
+      (!session.status.sandboxExpiresAt || Date.parse(session.status.sandboxExpiresAt) > Date.now())
     const extraActions: MenuProps['items'] = [
+      ...(ready
+        ? [
+            {
+              key: 'sandbox',
+              label: <span data-test={`open-sandbox-${session.metadata.name}`}>{msg('进入沙箱')}</span>,
+              onClick: () => setSandboxSession(session),
+            },
+          ]
+        : []),
+      {
+        key: 'effective',
+        icon: <Eye size={13} />,
+        label: <span data-test={`session-effective-${session.metadata.name}`}>{msg('查看有效权限')}</span>,
+        onClick: () => setPreviewSession(session),
+      },
       ...(canConfigure
         ? [
             {
@@ -442,12 +469,16 @@ function UnifiedSessionsView({
             },
           ]
         : []),
-      {
-        key: 'approval',
-        icon: <ShieldCheck size={13} />,
-        label: <span data-test={`session-approval-${session.metadata.name}`}>{msg('查看审批策略')}</span>,
-        onClick: () => setPolicySession(session),
-      },
+      ...(sandbox
+        ? []
+        : [
+            {
+              key: 'approval',
+              icon: <ShieldCheck size={13} />,
+              label: <span data-test={`session-approval-${session.metadata.name}`}>{msg('查看审批策略')}</span>,
+              onClick: () => setPolicySession(session),
+            },
+          ]),
       {
         key: 'records',
         icon: <ScrollText size={13} />,
@@ -484,15 +515,6 @@ function UnifiedSessionsView({
         ) : (
           select
         )}
-        <Button
-          size="small"
-          type="link"
-          icon={<Eye size={13} />}
-          data-test={`session-effective-${session.metadata.name}`}
-          onClick={() => setPreviewSession(session)}
-        >
-          {msg('查看有效权限')}
-        </Button>
         <Dropdown menu={{ items: extraActions }} trigger={['click']} placement="bottomRight">
           <Button
             size="small"
@@ -759,7 +781,7 @@ function UnifiedSessionsView({
                 key: 'scenario',
                 width: 190,
                 render: (_, session) => {
-                  const summary = sessionApprovalRuleSummary(session.spec.approval)
+                  const summary = session.spec.sandbox?.enabled ? '' : sessionApprovalRuleSummary(session.spec.approval)
                   return (
                     <div>
                       <div>{sessionScenarioText(session)}</div>
@@ -841,6 +863,15 @@ function UnifiedSessionsView({
           }}
         />
       ) : null}
+      {sandboxSession && (
+        <SandboxDrawer
+          api={api}
+          session={sandboxSession}
+          cluster={sessionClusterOf(sandboxSession, scope.cluster)}
+          onClose={() => setSandboxSession(null)}
+          onRecords={() => setRecordSession(sandboxSession)}
+        />
+      )}
       {previewSession ? (
         <SessionEffectivePermissionsDialog
           api={api}
@@ -902,12 +933,26 @@ function SessionEffectivePermissionsDialog({
         <Typography.Text type="secondary" className="text-xs">
           {msg('以下内容由后端依据当前会话、资源组与上级限制实时计算；前端不自行推导。')}
         </Typography.Text>
-        <SessionEffectivePreview
-          preview={query.data}
-          loading={query.isFetching}
-          error={query.error ? userFacingError(query.error) : ''}
-          onRetry={() => void query.refetch()}
-        />
+        {session.spec.sandbox?.enabled && query.data && !query.isError && (
+          <Alert
+            type="info"
+            showIcon
+            title={query.data.tools?.includes('sandbox_apply') ? msg('就绪后可直接操作沙箱业务资源，无需审批') : msg('当前未开放沙箱写入')}
+            description={
+              query.data.selection?.mode === 'Explicit' && query.data.selection.resources?.length
+                ? msg('外部仅允许读取所选资源，实际访问受当前权限限制。禁止外部写入。')
+                : msg('未授权外部读取。禁止外部写入。')
+            }
+          />
+        )}
+        {(!session.spec.sandbox?.enabled || !query.isSuccess || !!query.data?.selection?.resources?.length) && (
+          <SessionEffectivePreview
+            preview={query.data}
+            loading={query.isFetching}
+            error={query.error ? userFacingError(query.error) : ''}
+            onRetry={() => void query.refetch()}
+          />
+        )}
       </div>
     </Modal>
   )
@@ -946,7 +991,11 @@ function SessionApprovalPolicyDialog({ session, onClose }: { session: AgentSessi
         <div className="flex flex-wrap items-center gap-2">
           <Typography.Text strong>{msg('默认审批方式')}</Typography.Text>
           <StatusBadge tone="info">
-            {approval?.defaultAction ? SESSION_APPROVAL_ACTION_LABELS[approval.defaultAction] : msg('继承管理员默认')}
+            {approval?.defaultAction
+              ? SESSION_APPROVAL_ACTION_LABELS[
+                  compatibleApproval(approval.defaultAction, session.spec.capabilities?.includes('helm') ? 'HelmRelease' : undefined)
+                ]
+              : msg('继承管理员默认')}
           </StatusBadge>
           <Tag>{SESSION_SCOPE_LEVEL_LABELS[session.spec.scope?.kind || 'ResourceGroup']}</Tag>
           <Tag>{sessionScopeText(session)}</Tag>
@@ -965,7 +1014,9 @@ function SessionApprovalPolicyDialog({ session, onClose }: { session: AgentSessi
                           .join(msg('、'))
                       : msg('全部操作')}
                   </span>
-                  <span className="ml-2 text-ink-weak">→ {SESSION_APPROVAL_ACTION_LABELS[rule.action] || rule.action}</span>
+                  <span className="ml-2 text-ink-weak">
+                    → {SESSION_APPROVAL_ACTION_LABELS[compatibleApproval(rule.action, rule.kind)] || rule.action}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -991,7 +1042,7 @@ function SessionApprovalPolicyDialog({ session, onClose }: { session: AgentSessi
                           .map((operation) => SESSION_APPROVAL_OPERATION_LABELS[operation] || operation)
                           .join(msg('、'))
                       : msg('全部操作')}{' '}
-                    → {SESSION_APPROVAL_ACTION_LABELS[rule.action] || rule.action}
+                    → {SESSION_APPROVAL_ACTION_LABELS[compatibleApproval(rule.action, rule.kind)] || rule.action}
                   </span>
                 </li>
               ))}

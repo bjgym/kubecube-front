@@ -63,16 +63,20 @@ async function openEnvironment(
   await page.getByPlaceholder('请输入账号').fill('admin')
   await page.getByPlaceholder('请输入密码').fill('Admin@12345')
   await page.getByRole('button', { name: /登\s*录/ }).click()
-  const open = page.getByRole('row').filter({ hasText: 'shop-test' }).getByRole('button', { name: '重置', exact: true })
-  await open.click()
+  const row = page.getByRole('row').filter({ hasText: 'shop-test' })
+  const openReset = async () => {
+    await row.getByRole('button', { name: 'shop-test 更多操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: '重置', exact: true }).click()
+  }
+  await openReset()
   const dialog = page.getByRole('dialog', { name: '重置环境：shop-test' })
   await expect(dialog).toBeVisible()
-  return { open, dialog, submissions, submit: dialog.getByRole('button', { name: '执行重置' }) }
+  return { openReset, dialog, submissions, submit: dialog.getByRole('button', { name: '执行重置' }) }
 }
 
 test('environment name stays visible alongside actions on desktop and narrow screens', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  const { dialog, open, submissions } = await openEnvironment(page)
+  const { dialog, submissions } = await openEnvironment(page)
   await dialog.getByRole('button', { name: /取\s*消/ }).click()
   const row = page.getByRole('row').filter({ hasText: environment.name })
   const name = row.getByRole('button', { name: environment.name, exact: true })
@@ -80,10 +84,9 @@ test('environment name stays visible alongside actions on desktop and narrow scr
   await expect(name).toBeInViewport({ ratio: 1 })
   await page.setViewportSize({ width: 320, height: 844 })
   await expect(row.getByRole('cell')).toHaveCount(1)
-  await expect(row.getByText(environment.id, { exact: true })).toBeVisible()
+  await expect(row.getByText(`${environment.id} · 临时卷`, { exact: true })).toBeVisible()
   await expect(name).toBeInViewport({ ratio: 1 })
   await expect(row.getByRole('button', { name: '云端 IDE' })).toBeInViewport({ ratio: 1 })
-  await expect(open).toBeInViewport({ ratio: 1 })
   const more = row.getByRole('button', { name: 'shop-test 更多操作' })
   await expect(more).toBeInViewport({ ratio: 1 })
   await more.click()
@@ -95,7 +98,7 @@ test('environment name stays visible alongside actions on desktop and narrow scr
 })
 
 test('workspace reset previews both checkouts, requires opt-in and cancels without a write', async ({ page }) => {
-  const { dialog, open, submissions, submit } = await openEnvironment(page)
+  const { dialog, openReset, submissions, submit } = await openEnvironment(page)
   for (const fragment of [
     'production-shanghai / online-shop',
     '/workspace/app',
@@ -120,7 +123,7 @@ test('workspace reset previews both checkouts, requires opt-in and cancels witho
   await git.check()
   await dialog.getByRole('button', { name: /取\s*消/ }).click()
   await expect(dialog).toBeHidden()
-  await open.click()
+  await openReset()
   await expect(git).not.toBeChecked()
   await expect(submit).toBeDisabled()
   expect(submissions).toEqual([])
@@ -144,7 +147,7 @@ test('workspace reset previews both checkouts, requires opt-in and cancels witho
 })
 
 test('Git and IDE resets are independent even when the IDE is active', async ({ page }) => {
-  const { dialog, open, submissions, submit } = await openEnvironment(page, { ide: true })
+  const { dialog, openReset, submissions, submit } = await openEnvironment(page, { ide: true })
   const ide = dialog.getByRole('checkbox', { name: /重置 IDE 设置和扩展/ })
   const git = dialog.getByRole('checkbox', { name: '重置 Git 工作区' })
   await expect(dialog).toContainText('将先停止云端 IDE 并撤销 IDE 预览端口')
@@ -152,7 +155,7 @@ test('Git and IDE resets are independent even when the IDE is active', async ({ 
   await git.check()
   await submit.click()
   await expect(dialog).toBeHidden()
-  await open.click()
+  await openReset()
   await expect(git).not.toBeChecked()
   await ide.check()
   await submit.click()

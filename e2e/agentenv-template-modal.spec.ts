@@ -164,23 +164,47 @@ test('env template modal keeps optional sections collapsed and saves multi-repos
   await page.route('**/api/v1/agentenv/v1/middleware/templates', (route) =>
     route.fulfill(json({ items: [{ id: 1, name: 'mysql', type: 'mysql' }], total: 1 })),
   )
-  const secretQueries: Array<{ method: string; cluster: string | null; namespace: string | null; name: string | null }> = []
+  const gitSecretRequests: string[] = []
   await page.route('**/api/v1/agentenv/v1/git-secrets?*', (route) => {
+    gitSecretRequests.push(route.request().url())
+    return route.fulfill(json({ names: [] }))
+  })
+  await page.route('**/api/v1/agentenv/v1/credentials*', (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    return route.fulfill(
+      json({
+        items: [
+          {
+            id: 55,
+            name: 'osc-wx',
+            scope: 'tenant',
+            tenant: 'digital-retail',
+            type: 'git_https',
+            metadata: { host: 'git.example' },
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-01T00:00:00Z',
+          },
+        ],
+        total: 1,
+      }),
+    )
+  })
+  await page.route('**/api/v1/agentenv/v1/credentials/55/test*', (route) => {
     const request = route.request()
-    const params = new URL(request.url()).searchParams
-    const cluster = params.get('cluster'),
-      namespace = params.get('namespace'),
-      name = params.get('name')
-    secretQueries.push({ method: request.method(), cluster, namespace, name })
-    if (
-      cluster !== 'production-shanghai' ||
-      namespace !== 'online-shop' ||
-      request.method() !== 'GET' ||
-      (name !== null && name !== 'git-auth')
-    ) {
-      return route.fulfill(json({ code: 'FORBIDDEN', error: 'Secret metadata not authorized' }, 403))
-    }
-    return route.fulfill(json(name ? { name } : { names: ['git-auth', 'git-backend'] }))
+    expect(request.method()).toBe('POST')
+    expect(request.postDataJSON()).toEqual({ repo_url: 'https://git.example/existing.git' })
+    return route.fulfill(
+      json({
+        ok: true,
+        credential_id: 55,
+        credential_type: 'git_https',
+        repo_url: 'https://git.example/existing.git',
+        host: 'git.example',
+        status: 'ok',
+        message: 'ls-remote succeeded',
+        duration_ms: 18,
+      }),
+    )
   })
   await page.route('**/api/v1/agentenv/v1/env-templates', (route) => {
     const request = route.request()
@@ -224,12 +248,14 @@ test('env template modal keeps optional sections collapsed and saves multi-repos
   await expect(dialog.getByText('编辑环境模板', { exact: true })).toBeVisible()
 
   const collapsedLabels = [
+    '模型配置（可选）',
     '开发工具链（可选）',
     'Browser Sidecar（可选）',
     'Git 仓库（可选）',
     '内置 shell 脚本（可选）',
     '实例环境变量（可选）',
     '中间件预设（可选）',
+    '网络策略（可选）',
   ]
   for (const label of collapsedLabels) {
     const header = collapseHeader(dialog, label)
@@ -238,6 +264,14 @@ test('env template modal keeps optional sections collapsed and saves multi-repos
   }
   await expect(dialog.getByText('Git 与 Bootstrap（可选）', { exact: true })).toHaveCount(0)
   await expect(dialog.getByText('Bootstrap 脚本', { exact: true })).toHaveCount(0)
+  await expect(dialog.getByText('网络策略与模型（可选）', { exact: true })).toHaveCount(0)
+  const collapseOrder = await dialog
+    .locator('.ant-collapse-item')
+    .evaluateAll((items) => items.map((item) => item.querySelector('.ant-collapse-header')?.textContent?.trim() ?? ''))
+  expect(collapseOrder.indexOf('模型配置（可选）')).toBeLessThan(collapseOrder.indexOf('开发工具链（可选）'))
+  await expect(dialog.getByLabel('Runtime 基础镜像')).toBeVisible()
+  await expect(dialog.getByText('其他镜像（手动输入）', { exact: true })).toBeVisible()
+  await expect(dialog.getByLabel('自定义镜像引用')).toHaveValue('runtime:legacy')
   await page.setViewportSize({ width: 1280, height: 860 })
   await page.waitForTimeout(300)
   await screenshot(page, 'modal-collapsed')
@@ -283,10 +317,15 @@ test('env template modal keeps optional sections collapsed and saves multi-repos
   const gitPanel = collapsePanel(dialog, 'Git 仓库（可选）')
   const repoUrls = gitPanel.getByLabel('Git 仓库地址', { exact: true })
   await expect(repoUrls).toHaveCount(1)
-  await expect(gitPanel.getByLabel('Git 凭据 Secret', { exact: true })).toHaveValue('git-auth')
-  await expect(gitPanel.getByText(/当前目标为 production-shanghai\/online-shop/)).toBeVisible()
-  expect(secretQueries).toContainEqual({ method: 'GET', cluster: 'production-shanghai', namespace: 'online-shop', name: null })
+  await expect(gitPanel.getByLabel('Git 凭据 Secret', { exact: true })).toHaveCount(0)
+  await expect(gitPanel.getByText('旧版模板曾引用 K8s Secret「git-auth」，保存后建议改用集成凭据。')).toBeVisible()
   await expect(repoUrls.first()).toHaveValue('https://git.example/existing.git')
+  await gitPanel.getByLabel('Git HTTPS 凭据（可选）', { exact: true }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('osc-wx · git.example（匹配）', { exact: true }).click()
+  await expect(gitPanel.getByText(/旧版模板曾引用/)).toHaveCount(0)
+  await gitPanel.getByRole('button', { name: '测试连接', exact: true }).click()
+  await expect(gitPanel.getByText('ls-remote succeeded')).toBeVisible()
+  await expect(gitPanel.getByText(/耗时：18 ms/)).toBeVisible()
   await gitPanel.getByRole('button', { name: '添加 Git 仓库', exact: true }).click()
   await expect(repoUrls).toHaveCount(2)
   await repoUrls.nth(1).fill('https://git.example/backend.git')
@@ -296,7 +335,6 @@ test('env template modal keeps optional sections collapsed and saves multi-repos
   await dialog.getByRole('button', { name: '保存模板', exact: true }).click()
   await expect(gitPanel.getByText(/Git 仓库子目录重复/).first()).toBeVisible()
   expect(updateCount).toBe(0)
-  expect(secretQueries.filter((q) => q.name)).toEqual([])
   await expect(dialog).toBeVisible()
 
   await subdirs.nth(0).fill('frontend')
@@ -317,9 +355,7 @@ test('env template modal keeps optional sections collapsed and saves multi-repos
   await dialog.getByRole('button', { name: '保存模板', exact: true }).click()
   await expect(dialog).toBeHidden()
   await expect.poll(() => updateCount).toBe(1)
-  expect(secretQueries.filter((q) => q.name)).toEqual([
-    { method: 'GET', cluster: 'production-shanghai', namespace: 'online-shop', name: 'git-auth' },
-  ])
+  expect(gitSecretRequests).toEqual([])
   expect(updateRequest).not.toBeNull()
   expect(updateRequest!.method).toBe('PUT')
   expect(updateRequest!.path).toBe('/api/v1/agentenv/v1/env-templates/7')
@@ -328,6 +364,7 @@ test('env template modal keeps optional sections collapsed and saves multi-repos
     repo_url?: string
     branch?: string
     subdir?: string
+    auth_credential_id?: number
     auth_secret_name?: string
     repos?: Array<Record<string, unknown>>
   }
@@ -335,7 +372,7 @@ test('env template modal keeps optional sections collapsed and saves multi-repos
     {
       repo_url: 'https://git.example/existing.git',
       branch: 'main',
-      auth_secret_name: 'git-auth',
+      auth_credential_id: 55,
       subdir: 'frontend',
     },
     { repo_url: 'https://git.example/backend.git', branch: 'main', subdir: 'backend' },
@@ -343,13 +380,13 @@ test('env template modal keeps optional sections collapsed and saves multi-repos
   expect(gitConfig).toEqual({
     repo_url: 'https://git.example/existing.git',
     branch: 'main',
-    auth_secret_name: 'git-auth',
+    auth_credential_id: 55,
     subdir: 'frontend',
     repos: [
       {
         repo_url: 'https://git.example/existing.git',
         branch: 'main',
-        auth_secret_name: 'git-auth',
+        auth_credential_id: 55,
         subdir: 'frontend',
       },
       { repo_url: 'https://git.example/backend.git', branch: 'main', subdir: 'backend' },
